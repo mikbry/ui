@@ -653,6 +653,9 @@ pub struct TextProps {
 pub struct ButtonProps {
     pub label: String,
     pub variant: ButtonVariant,
+    /// What the button fires. In a live tree, change it with
+    /// [`AppTree::set_button_props`]: a write through [`AppTree::get_mut`] is
+    /// not supported as a way to share an action.
     pub on_press: Option<ActionId>,
     #[serde(default)]
     pub disabled: bool,
@@ -708,6 +711,19 @@ pub struct AppTree {
     /// waits for its end. Kept off the node, so its revision does not move.
     /// Never printed.
     compositions: std::collections::HashMap<NodeId, Composition>,
+    /// How far [`AppTree::position_among_unkeyed`] has counted under a parent.
+    counted: std::cell::RefCell<std::collections::HashMap<NodeId, Counted>>,
+}
+
+/// The unkeyed children of one parent, counted by kind up to `next`.
+#[derive(Default)]
+struct Counted {
+    skip: usize,
+    next: usize,
+    /// The child before `next`, to see whether the children have moved.
+    last: Option<NodeId>,
+    kinds: std::collections::HashMap<(std::mem::Discriminant<NodeKind>, Option<String>), usize>,
+    seen: std::collections::HashSet<NodeId>,
 }
 
 #[derive(Clone)]
@@ -977,6 +993,7 @@ impl AppTree {
             // The draft collects only its own reports.
             reports: Default::default(),
             compositions: self.compositions.clone(),
+            counted: Default::default(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -1010,6 +1027,7 @@ impl AppTree {
             building: false,
             reports: Default::default(),
             compositions: Default::default(),
+            counted: Default::default(),
         };
         // The root is allocated like any other node so its NodeId follows the
         // same `(index, generation)` shape FFI handles use.
@@ -1280,9 +1298,60 @@ impl AppTree {
     /// Identify a node among its siblings across runs of a view.
     #[doc(hidden)]
     pub fn set_key(&mut self, id: NodeId, key: crate::reconcile::NodeKey) {
-        if self.get(id).is_some() {
-            self.nodes[id.index as usize].key = Some(key);
+        let Some(node) = self.get(id) else {
+            return;
+        };
+        if let Some(parent) = node.parent {
+            let counted = self.counted.get_mut();
+            if counted.get(&parent).is_some_and(|c| c.seen.contains(&id)) {
+                counted.remove(&parent);
+            }
         }
+        self.nodes[id.index as usize].key = Some(key);
+    }
+
+    /// How many children of `parent` before `id`, after its first `skip`, have
+    /// no key and are of the kind of `id`. It counts on from the last call, so
+    /// that asking for the children in turn does not count them each time.
+    pub(crate) fn position_among_unkeyed(&self, parent: NodeId, id: NodeId, skip: usize) -> usize {
+        let children = self.get(parent).map_or(&[][..], |node| &node.children);
+        if children.get(skip) == Some(&id) {
+            return 0;
+        }
+        let kind_of = |node: &Node| {
+            let (kind, name) = crate::reconcile::kind_of(node);
+            (kind, name.map(str::to_owned))
+        };
+        let mut all = self.counted.borrow_mut();
+        let counted = all.entry(parent).or_default();
+        let ahead = |from: usize| children.get(from..).is_some_and(|rest| rest.contains(&id));
+        let moved = counted.next > 0 && children.get(counted.next - 1).copied() != counted.last;
+        // `id` is usually at `next` or just after it.
+        if counted.skip != skip || counted.next < skip || moved || !ahead(counted.next) {
+            *counted = Counted {
+                skip,
+                next: skip,
+                last: skip.checked_sub(1).and_then(|at| children.get(at).copied()),
+                ..Counted::default()
+            };
+        }
+        for &child in children.iter().skip(counted.next) {
+            if child == id {
+                break;
+            }
+            if let Some(found) = self.get(child) {
+                if self.nodes[child.index as usize].key.is_none() {
+                    *counted.kinds.entry(kind_of(found)).or_default() += 1;
+                }
+            }
+            counted.seen.insert(child);
+            counted.last = Some(child);
+            counted.next += 1;
+        }
+        let wanted = self.get(id).map(kind_of);
+        wanted
+            .and_then(|kind| counted.kinds.get(&kind).copied())
+            .unwrap_or(0)
     }
 
     /// Where building under `parent` stands, for
@@ -1298,9 +1367,8 @@ impl AppTree {
     #[doc(hidden)]
     pub fn discard_built(&mut self, parent: NodeId, mark: (usize, u64)) {
         let later = self.get(parent).map(|node| node.children.clone());
-        for child in later.into_iter().flatten().skip(mark.0) {
-            self.remove_node(child);
-        }
+        let later: Vec<_> = later.into_iter().flatten().skip(mark.0).collect();
+        self.remove_nodes(&later);
         self.actions.remove_born_after(mark.1);
     }
 
@@ -1316,11 +1384,14 @@ impl AppTree {
     /// only some of the nodes that name one.
     pub(crate) fn note_names(&mut self, id: NodeId) {
         for action in crate::reconcile::named_actions(self, id) {
-            let nodes = &self.nodes;
-            self.actions.add_namer(action, id, |other| {
-                let slot = &nodes[other.index as usize];
-                slot.generation == other.generation && slot.node.is_some()
-            });
+            self.actions.add_namer(action, id);
+        }
+    }
+
+    /// Drop `id` from the namers of what it names, before that changes.
+    pub(crate) fn forget_names(&mut self, id: NodeId) {
+        for action in crate::reconcile::named_actions(self, id) {
+            self.actions.forget_namer(action, id);
         }
     }
 
@@ -1524,7 +1595,20 @@ impl AppTree {
     }
 
     /// Mutable lookup. Same staleness guard as [`AppTree::get`].
+    ///
+    /// Do not give a `Button` an action through it: writing
+    /// [`ButtonProps::on_press`] here is not supported as a way to share an
+    /// action, which would then not be kept for that button. Use
+    /// [`set_button_props`](Self::set_button_props).
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        // The caller may change its list of children.
+        self.counted.get_mut().remove(&id);
+        self.node_mut(id)
+    }
+
+    /// [`get_mut`](Self::get_mut) for a write that leaves the list of children
+    /// alone, or only adds to its end.
+    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         let slot = self.nodes.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -2018,7 +2102,8 @@ impl AppTree {
     ) -> Result<NodeId, ClassParseError> {
         let id = self.push_custom(parent, type_name, serde_json::Value::Null, class)?;
         let value = self.with_owned_actions(id, |tree| props(tree.actions_mut()));
-        if let NodeKind::Custom { props, .. } = &mut self.get_mut(id).expect("just inserted").kind {
+        if let NodeKind::Custom { props, .. } = &mut self.node_mut(id).expect("just inserted").kind
+        {
             *props = value;
         }
         Ok(id)
@@ -2040,7 +2125,7 @@ impl AppTree {
     /// if `id` is stale/missing or does not name a `Text` node.
     pub fn set_text(&mut self, id: NodeId, content: &str) -> bool {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Text(text) = &mut node.kind else {
@@ -2074,7 +2159,7 @@ impl AppTree {
     /// Keeps the node, variant and action. Equal or invalid targets return false.
     pub fn set_button_state(&mut self, id: NodeId, label: &str, disabled: bool) -> bool {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Button(button) = &mut node.kind else {
@@ -2142,7 +2227,7 @@ impl AppTree {
                     return;
                 };
                 if node.resolved != style {
-                    if let Some(node) = self.get_mut(id) {
+                    if let Some(node) = self.node_mut(id) {
                         node.resolved = style;
                     }
                     self.touch(id);
@@ -2168,7 +2253,7 @@ impl AppTree {
     /// [`StyleClass::parse`]).
     pub fn set_class(&mut self, id: NodeId, class: &str) -> Result<bool, ClassParseError> {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return Ok(false);
             };
             if node.class.raw() == class {
@@ -2194,7 +2279,7 @@ impl AppTree {
     /// the tree), `false` if `id` is stale/missing or not a `Text` node.
     pub fn set_text_props(&mut self, id: NodeId, content: &str, variant: TextVariant) -> bool {
         let (content_changed, variant_changed) = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Text(text) = &mut node.kind else {
@@ -2232,8 +2317,9 @@ impl AppTree {
         variant: ButtonVariant,
         on_press: Option<ActionId>,
     ) -> bool {
+        let before = crate::reconcile::named_actions(self, id);
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Button(button) = &mut node.kind else {
@@ -2252,6 +2338,9 @@ impl AppTree {
             }
         };
         if changed {
+            for action in before {
+                self.actions.forget_namer(action, id);
+            }
             self.note_names(id);
             self.touch(id);
         }
@@ -2446,7 +2535,7 @@ impl AppTree {
     /// selection, focus and HTML id. Returns `false` when unchanged, stale or
     /// not a TextField.
     pub fn set_text_field_invalid(&mut self, id: NodeId, invalid: bool) -> bool {
-        let changed = match self.get_mut(id).map(|node| &mut node.kind) {
+        let changed = match self.node_mut(id).map(|node| &mut node.kind) {
             Some(NodeKind::TextField(props)) if props.invalid != invalid => {
                 props.invalid = invalid;
                 true
@@ -2496,7 +2585,7 @@ impl AppTree {
             .filter(|a| *a != caret);
         let mut text_changed = false;
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return (false, false);
             };
             let NodeKind::TextField(field) = &mut node.kind else {
@@ -2554,8 +2643,9 @@ impl AppTree {
         } else {
             props
         };
+        let before = crate::reconcile::named_actions(self, id);
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Custom { props: current, .. } = &mut node.kind else {
@@ -2569,6 +2659,9 @@ impl AppTree {
             }
         };
         if changed {
+            for action in before {
+                self.actions.forget_namer(action, id);
+            }
             self.note_names(id);
             self.touch(id);
         }
@@ -2591,7 +2684,7 @@ impl AppTree {
         }
         let rotation = if rotation == 0.0 { 0.0 } else { rotation };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.rotation.to_bits() == rotation.to_bits() {
@@ -2620,7 +2713,7 @@ impl AppTree {
         }
         let scale = if scale == 0.0 { 0.0 } else { scale };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.scale.to_bits() == scale.to_bits() {
@@ -2647,7 +2740,7 @@ impl AppTree {
         let opacity = opacity.clamp(0.0, 1.0);
         let opacity = if opacity == 0.0 { 0.0 } else { opacity };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.opacity.to_bits() == opacity.to_bits() {
@@ -2688,17 +2781,10 @@ impl AppTree {
             return false;
         }
         // Validate `order` is a permutation of the current children
-        // before mutating anything (O(n^2) swap-remove match — fine for
-        // the small sibling lists this targets; a caller with thousands
-        // of siblings would want a different structure regardless).
-        let mut remaining = node.children.clone();
-        for id in order {
-            match remaining.iter().position(|c| c == id) {
-                Some(pos) => {
-                    remaining.swap_remove(pos);
-                }
-                None => return false,
-            }
+        // before mutating anything.
+        let mut remaining: std::collections::HashSet<_> = node.children.iter().collect();
+        if !order.iter().all(|id| remaining.remove(id)) {
+            return false;
         }
         let Some(node) = self.get_mut(parent) else {
             return false;
@@ -2732,7 +2818,7 @@ impl AppTree {
             self.nodes[id.index as usize].meta = meta;
         }
         // Attach to parent in a second step so the borrow checker is happy.
-        if let Some(parent_node) = self.get_mut(parent) {
+        if let Some(parent_node) = self.node_mut(parent) {
             parent_node.children.push(id);
         }
         self.note_names(id);
@@ -2753,24 +2839,100 @@ impl AppTree {
     /// [`NodeId`]'s docs: a lookup against the pre-removal id must return
     /// `None` immediately, not only after the slot happens to be recycled.
     ///
-    /// Nothing prevents two `Button`s from sharing one [`ActionId`] (the C
-    /// and Python bindings' `register_callback` explicitly allow it: hand
-    /// the same id to two `*_child` calls). Removing either button
-    /// unregisters that shared id via [`ActionRegistry::remove`] — the
-    /// other button's `on_press` silently stops firing too. This is the
-    /// issue's mandated behavior (unregister on removal, no refcounting),
-    /// not an oversight; a caller that needs two live buttons to survive
-    /// one removal must register two separate actions.
+    /// Two `Button`s may share one [`ActionId`] (the C and Python bindings'
+    /// `register_callback` allow it: hand the same id to two `*_child` calls).
+    /// An action of the removed nodes that a node outside them still names is
+    /// kept, and then belongs to such a node, so it goes with the last one.
     pub fn remove_node(&mut self, id: NodeId) -> Option<Node> {
         let node = self.get(id)?;
         let parent = node.parent?;
-        let removed = self.free_subtree(id);
+        let mut actions = Vec::new();
+        let removed = self.free_subtree(id, &mut actions);
         self.remove_windowed_row(parent, id);
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.retain(|child| *child != id);
         }
         self.touch(parent);
+        self.settle_actions(actions);
         removed
+    }
+
+    /// [`remove_node`](Self::remove_node) for many nodes. One that is gone,
+    /// with a node above it, is skipped. Each parent's list of children is gone
+    /// through once.
+    #[doc(hidden)]
+    pub fn remove_nodes(&mut self, ids: &[NodeId]) {
+        let mut actions = Vec::new();
+        let mut parents = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &id in ids {
+            let Some(parent) = self.get(id).and_then(|node| node.parent) else {
+                continue;
+            };
+            self.free_subtree(id, &mut actions);
+            self.remove_windowed_row(parent, id);
+            if seen.insert(parent) {
+                parents.push(parent);
+            }
+        }
+        for parent in parents {
+            let Some(node) = self.get(parent) else {
+                continue;
+            };
+            let kept = node.children.iter().copied();
+            let kept: Vec<_> = kept.filter(|&child| self.get(child).is_some()).collect();
+            if let Some(node) = self.get_mut(parent) {
+                node.children = kept;
+            }
+            self.touch(parent);
+        }
+        self.settle_actions(actions);
+    }
+
+    /// The nodes that owned or pressed `actions` are freed. Give each one that
+    /// a live node still names to such a node, and remove the others. Handlers
+    /// are dropped last, when the tree is whole: dropping one may panic.
+    fn settle_actions(&mut self, actions: Vec<ActionId>) {
+        let mut seen = std::collections::HashSet::new();
+        let mut gone = Vec::new();
+        for action in actions {
+            // Many of the nodes may have named the same one.
+            if !seen.insert(action) {
+                continue;
+            }
+            let mut namers = self.actions.namers(action);
+            let heir = namers.find(|&id| {
+                self.get(id).is_some()
+                    && crate::reconcile::named_actions(self, id).contains(&action)
+            });
+            drop(namers);
+            match heir {
+                Some(heir) => {
+                    let owner = self.actions.owner(action);
+                    if !owner.is_some_and(|owner| self.get(owner).is_some()) {
+                        self.actions.set_owner(action, heir);
+                    }
+                }
+                None => gone.extend(self.actions.remove(action)),
+            }
+        }
+        // One by one, since a second panic during the first would end the
+        // process. The caller gets the first.
+        let mut first = None;
+        for handler in gone {
+            let dropping = std::panic::AssertUnwindSafe(|| drop(handler));
+            if let Err(panic) = std::panic::catch_unwind(dropping) {
+                if first.is_none() {
+                    first = Some(panic);
+                } else {
+                    // Its destructor may panic too.
+                    std::mem::forget(panic);
+                }
+            }
+        }
+        if let Some(panic) = first {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     /// Retire callbacks allocated during construction with their owning
@@ -2804,23 +2966,26 @@ impl AppTree {
     /// `children` list — the caller ([`AppTree::remove_node`]) does that
     /// once, for the subtree root only; a freed descendant's parent is
     /// being freed in the same pass, so patching its `children` Vec would
-    /// be wasted work.
-    fn free_subtree(&mut self, id: NodeId) -> Option<Node> {
+    /// be wasted work. What the nodes owned or pressed is added to `actions`,
+    /// for [`AppTree::settle_actions`].
+    fn free_subtree(&mut self, id: NodeId, actions: &mut Vec<ActionId>) -> Option<Node> {
         let node = self.get(id)?.clone();
         for row in self.take_parked_windowed_rows(id) {
-            self.free_subtree(row);
+            self.free_subtree(row, actions);
         }
-        self.actions.remove_owned(id);
+        self.forget_names(id);
+        self.counted.get_mut().remove(&id);
+        actions.extend(self.actions.take_owned(id));
         self.compositions.remove(&id);
         for child in node.children.clone() {
-            self.free_subtree(child);
+            self.free_subtree(child, actions);
         }
         if let NodeKind::Button(ButtonProps {
             on_press: Some(action_id),
             ..
         }) = &node.kind
         {
-            self.actions.remove(*action_id);
+            actions.push(*action_id);
         }
         // #312: a removed `TextField` can't stay the focused one — leaving
         // a stale `NodeId` in `focused_text_field` would let a later
@@ -2949,6 +3114,10 @@ impl std::fmt::Debug for AppTree {
             .finish()
     }
 }
+
+#[cfg(test)]
+#[path = "tree_position_tests.rs"]
+mod position_tests;
 
 #[cfg(test)]
 mod tests {

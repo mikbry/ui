@@ -6,7 +6,6 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -269,23 +268,7 @@ pub(crate) fn access(application: u64) -> Result<Rc<Inner>, StateError> {
     find(application).ok_or(StateError::Closed)
 }
 
-/// Run application code and keep its panic. With `panic=abort` there is nothing
-/// to keep: the panic ends the program, and in the browser nothing may resume
-/// the stopped instance.
-pub(crate) fn contain<R>(run: impl FnOnce() -> R) -> Result<R, String> {
-    catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
-        let text = payload
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a value that is not text".to_string());
-        // The payload's destructor is application code too.
-        if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-            std::mem::forget(again);
-        }
-        text
-    })
-}
+pub(crate) use mikui_runtime::contain;
 
 /// Drop something of the application's, so that a panic in its destructor
 /// does not skip the drops that follow.

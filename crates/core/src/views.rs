@@ -14,7 +14,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use mikui_runtime::reconcile::{
-    path_below, reconcile_checked, reconcile_node_checked, same_kind, Matches, NodeKey, Step,
+    path_below, reconcile_checked, reconcile_node_checked, same_kind, Matches, NodeKey,
+    ReconcileError, Step,
 };
 use mikui_runtime::tree::Retired;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
@@ -73,9 +74,9 @@ impl std::fmt::Debug for Cx {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ViewError {
-    /// Its function or one of its handlers panicked, and it has ended. If the
-    /// run it panicked in was discarded, which is reported too, it goes on as
-    /// the run before left it.
+    /// Its function, one of its handlers or code of it that a comparison calls
+    /// panicked, and it has ended. If the run it panicked in was discarded,
+    /// which is reported too, it goes on as the run before left it.
     #[error("{component} panicked: {message}")]
     Panicked { component: String, message: String },
     /// A run was not applied. The screen is as the run before left it.
@@ -168,11 +169,17 @@ pub(crate) struct Run {
     forget: HashSet<Key>,
     /// Every view whose function was called, whatever came of it.
     built: Vec<Key>,
+    /// Those opened inside the run, to look them up.
+    opened: HashSet<Key>,
     /// Closed or freed again when the run is discarded.
     made_states: Vec<Key>,
     made_views: Vec<Key>,
     /// Those of a view that is not applied are dropped once the run is over.
     resources: Vec<Declared>,
+    /// The slots of those that start.
+    starting: HashSet<Key>,
+    /// The views that have read each state in this run.
+    readers: HashMap<Key, Vec<Key>>,
     /// Owners of rows that came from another call for the same table.
     taken: HashSet<Key>,
     /// Why the run cannot be applied.
@@ -200,14 +207,15 @@ impl Run {
 
     pub(crate) fn record_read(&mut self, state: Key) {
         if let Some(frame) = self.frames.last_mut() {
-            frame.next.reads.insert(state);
+            if frame.next.reads.insert(state) {
+                self.readers.entry(state).or_default().push(frame.view);
+            }
         }
     }
 
     /// Whether this run gave `resource` its first key or a new one.
     pub(crate) fn starts(&self, resource: Key) -> bool {
-        let mut declared = self.resources.iter();
-        declared.any(|declared| declared.slot == resource && declared.starts)
+        self.starting.contains(&resource)
     }
 
     /// Note that work was started or cancelled during the run.
@@ -263,6 +271,7 @@ impl Run {
         let mut frame = Frame::new(view, &data, false, base, start);
         frame.old = old;
         self.built.push(view);
+        self.opened.insert(view);
         Some(frame)
     }
 
@@ -520,12 +529,11 @@ impl Cx {
             if kept.is_none() {
                 Self::made(run, index, declared.slot);
             }
-            let aside = run.suspended.values().map(|(_, frame)| frame);
-            let frames = run.frames.iter().chain(&run.done).chain(aside);
-            declared.early = frames
-                .filter(|frame| frame.next.reads.contains(&declared.slot))
-                .map(|frame| frame.view)
-                .collect();
+            let early = run.readers.get(&declared.slot).into_iter().flatten();
+            declared.early = early.copied().collect();
+            if declared.starts {
+                run.starting.insert(declared.slot);
+            }
             run.resources.push(declared);
         }
         resource
@@ -741,37 +749,51 @@ pub(crate) fn report(errors: &mut Vec<ViewError>, error: ViewError) {
     errors.push(error);
 }
 
-/// End a view: its nodes go and its owner closes. `retired` is dropped by the
-/// caller.
-fn end(engine: &Inner, tree: &mut AppTree, view: Key, retired: &mut Retired) {
-    let Some((parent, node)) =
-        (engine.core.borrow().views.get(&view)).map(|data| (data.parent, data.node))
-    else {
-        return;
-    };
-    let gone = match parent {
-        None => tree.get(tree.root()).map(|root| root.children.clone()),
-        Some(_) => node.map(|node| vec![node]),
-    };
+/// End views: their nodes go and their owners close, in the order given.
+/// `retired` is dropped by the caller.
+fn end(engine: &Inner, tree: &mut AppTree, views: &[Key], retired: &mut Retired) {
+    let mut gone = Vec::new();
+    // The ones that go from each view above them.
+    let mut places: HashMap<Key, HashSet<Key>> = HashMap::new();
+    for &view in views {
+        let core = engine.core.borrow();
+        let Some(data) = core.views.get(&view) else {
+            continue;
+        };
+        match data.parent {
+            None => gone.extend(tree.get(tree.root()).into_iter().flat_map(|r| &r.children)),
+            Some(parent) => {
+                gone.extend(data.node);
+                places.entry(parent).or_default().insert(view);
+            }
+        }
+    }
     let mut live = retired.scope(tree);
-    for node in gone.into_iter().flatten() {
-        // A header checkbox counts the rows below it.
-        let table = std::iter::successors(live.get(node), |node| live.get(node.parent?))
+    // A header checkbox counts the rows below it, so each table is synced,
+    // once, when its rows are gone.
+    let table_above = |&node: &NodeId| {
+        std::iter::successors(live.get(node), |node| live.get(node.parent?))
             .skip(1)
             .find(|node| matches!(node.kind, NodeKind::Table(_)))
-            .map(|node| node.id);
-        live.remove_node(node);
-        if let Some(table) = table {
+            .map(|node| node.id)
+    };
+    let mut seen = HashSet::new();
+    let tables: Vec<_> = gone.iter().filter_map(table_above).collect();
+    live.remove_nodes(&gone);
+    for table in tables.into_iter().filter(|&table| seen.insert(table)) {
+        if live.get(table).is_some() {
             crate::components::checkbox::sync_table_selection(&mut live, table);
         }
     }
     drop(live);
-    if let Some(parent) = parent {
+    for (parent, ended) in places {
         if let Some(data) = engine.core.borrow_mut().views.get_mut(&parent) {
-            data.places.retain(|_, &mut other| other != view);
+            data.places.retain(|_, other| !ended.contains(other));
         }
     }
-    engine.close_owner(view);
+    for &view in views {
+        engine.close_owner(view);
+    }
 }
 
 /// The views that a run has built, and why it was discarded, if it was.
@@ -854,7 +876,7 @@ fn attempt(
                 },
             );
             abandon(engine, &run);
-            end(engine, tree, view, &mut retired);
+            end(engine, tree, &[view], &mut retired);
             discard(spare);
         }
         Ok(lowered) => {
@@ -982,7 +1004,7 @@ fn apply(
         }
         own
     };
-    let outcome = if place {
+    let applied = if place {
         let node = main.next.node.filter(|&node| tree.get(node).is_some());
         let Some(node) = node else {
             discard(spare);
@@ -994,8 +1016,21 @@ fn apply(
         let spare_root = spare.root();
         reconcile_checked(tree, root, spare, spare_root, retired, &check)
     };
-    let nodes = match outcome {
-        Ok(outcome) => outcome.nodes,
+    let (nodes, panics) = match applied {
+        Ok(outcome) => (outcome.nodes, outcome.panics),
+        Err(ReconcileError::Panicked { at, message }) => {
+            // Nothing is written. The holder is named, and goes on.
+            let frames = || run.done.iter().chain([&main]);
+            let holder = at
+                .iter()
+                .find_map(|&node| frames().find(|frame| frame.root == Some(node)));
+            let component = holder.unwrap_or(&main).next.label.to_string();
+            run.reports.push(ViewError::Panicked {
+                component,
+                message: message.clone(),
+            });
+            return Err(discarded(format!("it panicked: {message}")));
+        }
         Err(error) => {
             let moved = moved.into_inner();
             return Err(if moved.is_empty() {
@@ -1006,7 +1041,8 @@ fn apply(
         }
     };
 
-    let mut ran = Vec::new();
+    let applied_view = main.view;
+    let mut ran = HashSet::new();
     let mut left = Vec::new();
     let mut stale = Vec::new();
     let mut replaced = Vec::new();
@@ -1042,7 +1078,7 @@ fn apply(
         }
         core.views.insert(view, frame.next);
         replaced.extend([old, frame.old]);
-        ran.push(view);
+        ran.insert(view);
     }
     // Components that were made and then dropped again, after a panic.
     let unused = run.made_views.iter().filter(|view| !ran.contains(view));
@@ -1053,6 +1089,15 @@ fn apply(
     for view in stale {
         engine.request(view);
     }
+    // With the records written, and before anything of theirs starts.
+    end_panicked(
+        engine,
+        tree,
+        applied_view,
+        panics,
+        &mut run.reports,
+        retired,
+    );
     // The old work is over, so the new work starts.
     let declared = std::mem::take(&mut run.resources);
     let (applied, lost): (Vec<_>, Vec<_>) = (declared.into_iter())
@@ -1138,39 +1183,80 @@ pub(crate) fn run_due(engine: &Inner, registry: &LoweringRegistry, windows: &mut
     }
 }
 
+/// For each node, given with the nodes above it and innermost first, the
+/// innermost view, component or row of the window of `main` that holds it:
+/// `main` where no other does.
+fn holders(engine: &Inner, main: Key, nodes: &[Vec<NodeId>]) -> Vec<Key> {
+    let views: Vec<_> = engine
+        .core
+        .borrow()
+        .views
+        .iter()
+        .filter_map(|(&view, data)| Some((view, data.node?)))
+        .collect();
+    let mut places = HashMap::new();
+    for (view, node) in views {
+        if let Some((_, depth)) = main_of(engine, view).filter(|&(of, _)| of == main) {
+            let deepest = places.entry(node).or_insert((depth, view));
+            *deepest = (*deepest).max((depth, view));
+        }
+    }
+    let holder = |chain: &Vec<NodeId>| {
+        let found = chain.iter().find_map(|node| places.get(node));
+        found.map_or(main, |&(_, view)| view)
+    };
+    nodes.iter().map(holder).collect()
+}
+
+fn label_of(engine: &Inner, view: Key) -> Option<String> {
+    let core = engine.core.borrow();
+    core.views.get(&view).map(|data| data.label.to_string())
+}
+
+/// Code panicked while the run of `ran` was written: report it, and end what
+/// holds each of the nodes, once.
+fn end_panicked(
+    engine: &Inner,
+    tree: &mut AppTree,
+    ran: Key,
+    panics: Vec<(Vec<NodeId>, String)>,
+    reports: &mut Vec<ViewError>,
+    retired: &mut Retired,
+) {
+    if panics.is_empty() {
+        return;
+    }
+    let Some((main, _)) = main_of(engine, ran) else {
+        return;
+    };
+    let (nodes, messages): (Vec<_>, Vec<_>) = panics.into_iter().unzip();
+    let found = holders(engine, main, &nodes);
+    let mut seen = HashSet::new();
+    let mut ending = Vec::new();
+    for (holder, message) in found.into_iter().zip(messages) {
+        if !seen.insert(holder) {
+            continue;
+        }
+        let Some(component) = label_of(engine, holder) else {
+            continue;
+        };
+        reports.push(ViewError::Panicked { component, message });
+        ending.push(holder);
+    }
+    end(engine, tree, &ending, retired);
+}
+
 /// A handler of `node` panicked: the innermost component that holds the node
 /// ends.
 pub(crate) fn end_at(engine: &Inner, window: &mut RunningWindow, node: NodeId, message: String) {
     let Some(main) = window.view else {
         return;
     };
-    let places: HashMap<NodeId, (usize, Key)> = {
-        let views: Vec<_> = engine
-            .core
-            .borrow()
-            .views
-            .iter()
-            .filter_map(|(&view, data)| Some((view, data.node?)))
-            .collect();
-        let mut places = HashMap::new();
-        for (view, node) in views {
-            if let Some((_, depth)) = main_of(engine, view).filter(|&(of, _)| of == main) {
-                let deepest = places.entry(node).or_insert((depth, view));
-                *deepest = (*deepest).max((depth, view));
-            }
-        }
-        places
-    };
-    let mut at = window.tree.get(node);
-    let view = loop {
-        let Some(node) = at else { break main };
-        if let Some(&(_, view)) = places.get(&node.id) {
-            break view;
-        }
-        at = node.parent.and_then(|parent| window.tree.get(parent));
-    };
-    let Some(label) = (engine.core.borrow().views.get(&view)).map(|data| data.label.to_string())
-    else {
+    let above = |node: &&mikui_runtime::Node| window.tree.get(node.parent?);
+    let chain = std::iter::successors(window.tree.get(node), above);
+    let chain = chain.map(|node| node.id).collect();
+    let view = holders(engine, main, &[chain])[0];
+    let Some(label) = label_of(engine, view) else {
         return;
     };
     report(
@@ -1181,7 +1267,7 @@ pub(crate) fn end_at(engine: &Inner, window: &mut RunningWindow, node: NodeId, m
         },
     );
     let mut retired = Retired::default();
-    end(engine, &mut window.tree, view, &mut retired);
+    end(engine, &mut window.tree, &[view], &mut retired);
     window.interaction.prune(&window.tree);
     discard(retired);
 }

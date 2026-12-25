@@ -895,7 +895,7 @@ pub unsafe extern "C" fn mikui_app_image_child_from_texture(
 }
 
 /// Remove `node` and every descendant from the tree, unregistering any
-/// action a removed `Button` held (#83). Returns `MikuiErrorCode::
+/// action a removed `Button` held (#83) that no other node names. Returns `MikuiErrorCode::
 /// MikuiSuccess` on success, or `MikuiErrorCode::MikuiInvalidParameter` if
 /// `node` is stale/missing or names the root (the root has no parent to
 /// detach from and the tree always carries exactly one).
