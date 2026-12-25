@@ -125,6 +125,10 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node as a
     /// tooltip.
     HelpTag,
+    /// Specializes a non-pressable [AccessibilityRole::Group] as a dialog.
+    Dialog,
+    /// [Self::Dialog] for one that asks for an answer.
+    AlertDialog,
 }
 
 // Keep the public Eq contract even for invalid candidates containing NaN.
@@ -168,7 +172,9 @@ impl PartialEq for AccessibilityValue {
             | (Self::Menu, Self::Menu)
             | (Self::MenuBar, Self::MenuBar)
             | (Self::ListBox, Self::ListBox)
-            | (Self::HelpTag, Self::HelpTag) => true,
+            | (Self::HelpTag, Self::HelpTag)
+            | (Self::Dialog, Self::Dialog)
+            | (Self::AlertDialog, Self::AlertDialog) => true,
             _ => false,
         }
     }
@@ -230,7 +236,7 @@ impl AccessibilityValue {
                     && !node.pressable
                     && !node.parent.is_some_and(|id| bars.contains(&id))
             }
-            Self::Menu | Self::MenuBar | Self::ListBox => {
+            Self::Menu | Self::MenuBar | Self::ListBox | Self::Dialog | Self::AlertDialog => {
                 node.role == AccessibilityRole::Group && !node.pressable
             }
             Self::MenuItem { .. } => matches!(
@@ -373,6 +379,9 @@ struct State {
     focus: Option<u64>,
     announced_focus: Option<u64>,
     needs_restoration: bool,
+    // Where each element was painted, if the publisher said. Hit testing
+    // takes the last one painted under the point.
+    paint: HashMap<u64, u32>,
 }
 
 impl State {
@@ -645,9 +654,23 @@ struct HitPoint {
     y: f64,
 }
 
-/// Of the published elements under `point` below `parent`, keep in `best` the one in the
-/// most popups and, of those, the last in order. A parent's frame does not
-/// bound its children: a submenu lies outside the item that opens it.
+/// Where an element was painted, if its publication said.
+fn painted_at(object: Id) -> Option<u32> {
+    ELEMENTS
+        .try_with(|entries| {
+            let (owner, id, _) = entries.try_borrow().ok()?.get(&object).cloned()?;
+            let owner = owner.upgrade()?;
+            let state = owner.state.try_borrow().ok()?;
+            state.paint.get(&id).copied()
+        })
+        .ok()
+        .flatten()
+}
+
+/// Of the published elements under `point` below `parent`, keep in `best` the one
+/// painted last. Where the publication did not say, that is the one in the most
+/// popups and, of those, the last in order. A parent's frame does not bound its
+/// children: a submenu lies outside the item that opens it.
 unsafe fn find_hit(parent: Id, point: HitPoint, popups: usize, best: &mut Option<(usize, Id)>) {
     let children: Id = send0(parent, sel("accessibilityChildren"));
     if children.is_null() {
@@ -668,12 +691,13 @@ unsafe fn find_hit(parent: Id, point: HitPoint, popups: usize, best: &mut Option
         .into_iter()
         .any(|popup| from_objc_bool(send1(role, sel("isEqualToString:"), popup)));
         let popups = popups + usize::from(popup);
+        let rank = painted_at(child).map_or(popups, |at| at as usize);
         let frame = send0_rect(child, sel("accessibilityFrame"));
         if (frame.x..frame.x + frame.width).contains(&point.x)
             && (frame.y..frame.y + frame.height).contains(&point.y)
-            && best.is_none_or(|(above, _)| popups >= above)
+            && best.is_none_or(|(above, _)| rank >= above)
         {
-            *best = Some((popups, child));
+            *best = Some((rank, child));
         }
         find_hit(child, point, popups, best);
     }
@@ -1026,16 +1050,41 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
+        self.publish_ordered(ticket, nodes, focus, values, (bars, popup), HashMap::new())
+    }
+
+    /// [Self::publish_with_values], with where each element was painted: of
+    /// two elements under a point, the one with the higher number is on top.
+    /// Numbers may repeat, and then the later or inner element is on top.
+    /// Without this, menus, lists and help tags are taken to be above the rest.
+    pub fn publish_in_paint_order(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: HashMap<u64, AccessibilityValue>,
+        paint: HashMap<u64, u32>,
+    ) -> bool {
+        self.publish_ordered(ticket, nodes, focus, values, (&[], None), paint)
+    }
+
+    fn publish_ordered(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: Values,
+        (bars, popup): (&[u64], Option<u64>),
+        paint: HashMap<u64, u32>,
+    ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, values, bars, popup);
-        self.publication
-            .state
-            .borrow_mut()
-            .finish_publication(published);
+        let published = self.publish_candidate(ticket, nodes, focus, values, (bars, popup), paint);
+        let mut state = self.publication.state.borrow_mut();
+        state.finish_publication(published);
         published
     }
 
@@ -1045,8 +1094,8 @@ impl<'window> AccessibilityAttachment<'window> {
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
         values: Values,
-        bars: &[u64],
-        popup: Option<u64>,
+        (bars, popup): (&[u64], Option<u64>),
+        paint: HashMap<u64, u32>,
     ) -> bool {
         if !self.is_current(&ticket) {
             return false;
@@ -1229,6 +1278,8 @@ impl<'window> AccessibilityAttachment<'window> {
                         | AccessibilityValue::MenuItem { checked: None }
                         | AccessibilityValue::ListOption { .. }
                         | AccessibilityValue::HelpTag
+                        | AccessibilityValue::Dialog
+                        | AccessibilityValue::AlertDialog
                         | AccessibilityValue::Slider { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
@@ -1237,6 +1288,19 @@ impl<'window> AccessibilityAttachment<'window> {
                 };
                 if let Some(value) = ax_value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
+                } else if matches!(value, Some(AccessibilityValue::Combobox)) {
+                    // An editor that stops saying its text keeps none.
+                    send1::<_, ()>(object, sel("setAccessibilityValue:"), ptr::null_mut::<()>());
+                }
+                // AppKit has no alert dialog subrole of its own: this is the
+                // one a web browser publishes, which VoiceOver reads as one.
+                let subrole = match value {
+                    Some(AccessibilityValue::Dialog) => Some("AXDialog"),
+                    Some(AccessibilityValue::AlertDialog) => Some("AXApplicationAlertDialog"),
+                    _ => None,
+                };
+                if let Some(subrole) = subrole {
+                    send1::<_, ()>(object, sel("setAccessibilitySubrole:"), ns_string(subrole));
                 }
                 let range = match value {
                     Some(AccessibilityValue::Progress { value, max }) => Some((0., *value, *max)),
@@ -1346,6 +1410,8 @@ impl<'window> AccessibilityAttachment<'window> {
         });
         state.live = true;
         state.nodes = nodes;
+        // With their elements, before any post: a callback may hit test.
+        state.paint = paint;
         state.focus = focus;
         state.geometry = Some(ticket.geometry);
         let changed_values: Vec<_> = state

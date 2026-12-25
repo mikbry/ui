@@ -8,6 +8,7 @@
 //! - Bounds in a popup are the painted, clipped ones. A row scrolled out of a
 //!   popup is absent. A trigger or menu bar with nothing painted stays, with
 //!   empty bounds.
+//! - The panels made of nodes and their triggers are described by [`panels`].
 //! - With a modal open, the tree holds only the modal, and the toasts the
 //!   pointer reaches above it.
 //! - Focus order is `WgpuApp::focus_order`. A highlight that a popup keeps
@@ -20,7 +21,7 @@ use mikui_a11y::{AccessTarget, AccessTree, PartId};
 use mikui_core::components::{
     combobox, context_menu, hover_card, menubar, overlay, select, tooltip,
 };
-use mikui_core::headless::toast::{ToastId, ToastTarget, ToastVariant};
+use mikui_core::headless::toast::{ToastTarget, ToastVariant};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_runtime::{
     declared_access_semantics, explicit_accessible_name, view_geometry::ElementAttributes,
@@ -34,6 +35,12 @@ use crate::toast::WgpuToastAction;
 use crate::types::{Point, Rect, Size};
 use crate::walker::frames::FrameError;
 use crate::walker::{menubar as menubar_panel, trigger_visible, HitTestEntry};
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+mod paint_order;
+mod panels;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub(super) use paint_order::paint_order;
 
 /// What a part stands for. Its owner is the node that paints it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +220,12 @@ pub(super) fn tree_with(
 ) -> AccessTree {
     let root = modal_root(app, tree).unwrap_or_else(|| tree.root());
     let mut access = super::native_accessibility_tree(tree, walk, root);
+    // The traversal of a modal starts at its panel, below what may hide it.
+    let width = app.scene().viewport.width;
+    if root != tree.root() && (hidden(tree, root) || tree.is_hidden_at_viewport(root, width)) {
+        access.retain(|_| false);
+    }
+    panels::place_content(app, tree, walk, hits, &mut access);
     let mut gone = HashSet::new();
     declared_popups(app, tree, walk, &mut access, &mut gone);
     menubars(app, tree, walk, hits, &mut access);
@@ -222,6 +235,7 @@ pub(super) fn tree_with(
     hover_cards(app, tree, walk, hits, &mut access);
     toasts(app, tree, &mut access);
     tooltips(tree, walk, root, &mut access);
+    panels::panels(app, tree, walk, hits, &mut access);
     painted_nodes(app, tree, walk, hits, &mut access);
 
     let order = app.focus_order();
@@ -366,9 +380,14 @@ fn painted_nodes(
         .collect();
     for id in nodes {
         // Their builders know which part of the hit region is the trigger.
-        if ["select", "context_menu_trigger", "hover_card_trigger"]
-            .iter()
-            .any(|name| custom(tree, id, name).is_some())
+        if [
+            "select",
+            "context_menu_trigger",
+            "hover_card_trigger",
+            "alert_dialog_trigger",
+        ]
+        .iter()
+        .any(|name| custom(tree, id, name).is_some())
         {
             continue;
         }
@@ -959,7 +978,9 @@ fn comboboxes(
             node.actions.clear();
         });
         access.set_value(control, field.value.clone());
-        access.set_expanded(control, state.model.is_open());
+        // Open is what is painted: the model can be open in a window too short
+        // for one option.
+        access.set_expanded(control, false);
         let Some((_, rect, rows)) = app
             .comboboxes
             .painted_list()
@@ -977,6 +998,9 @@ fn comboboxes(
         );
         let list = AccessTarget::Part(id);
         access.set_controls(control, list);
+        access.set_expanded(control, true);
+        // A composition owns the editor: no option can be chosen or moved to.
+        let composing = app.preedit.is_some();
         for &(option, row) in rows {
             let row = layout_rect(row.intersect(rect));
             let Some(index) = option else {
@@ -1005,7 +1029,7 @@ fn comboboxes(
                     AccessRole::ListBoxOption(state.is_value(index)),
                     Some(item.label()),
                     unavailable,
-                    true,
+                    !composing,
                 ),
                 row,
             );
@@ -1060,7 +1084,7 @@ fn hover_cards(
             .iter()
             .find(|&&(painted, ..)| painted == source);
         access.set_expanded(trigger, card.is_some());
-        let Some(&(_, rect, text)) = card else {
+        let Some(&(_, rect, text, _)) = card else {
             continue;
         };
         let Some(content) = hover_card::content_id_of(tree, source) else {
@@ -1107,13 +1131,6 @@ fn hover_cards(
     }
 }
 
-/// One toast as a part of its viewport. A toast keeps its key until it leaves.
-fn toast_key(toast: ToastId) -> u32 {
-    let mut hasher = DefaultHasher::new();
-    toast.hash(&mut hasher);
-    hasher.finish() as u32
-}
-
 /// The painted toasts, in paint order, each with its buttons. They are painted
 /// above a modal Drawer and the pointer reaches them there, so they are not
 /// scoped to it. With a Dialog, an Alert Dialog or the mobile Sidebar open none
@@ -1145,7 +1162,9 @@ fn toasts(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
             let Some(entry) = active.iter().find(|entry| entry.id == toast) else {
                 continue;
             };
-            let key = toast_key(toast);
+            let Some(key) = stack.key(toast) else {
+                continue;
+            };
             let id = PartKind::Toast(0).id(mount, key);
             let severity = match entry.variant {
                 ToastVariant::Success => "Success",
@@ -1203,7 +1222,7 @@ pub(super) fn toast_action(app: &WgpuApp, part: PartId) -> Option<WgpuToastActio
                 .stack()
                 .active()
                 .iter()
-                .find(|toast| toast_key(toast.id) == key)?
+                .find(|toast| stack.key(toast.id) == Some(key))?
                 .id;
             let target = match item {
                 MARK_READ => ToastTarget::MarkRead(toast),
@@ -1225,10 +1244,10 @@ fn hidden(tree: &AppTree, node: NodeId) -> bool {
 /// Tooltips the walk painted. Each describes its button, if it has one.
 fn tooltips(tree: &AppTree, walk: &WalkSnapshot, root: NodeId, access: &mut AccessTree) {
     let mut seen = HashMap::new();
-    for &(node, rect) in &walk.frames.tooltips {
+    for &(node, rect, _) in &walk.frames.tooltips {
         seen.insert(node, rect);
     }
-    for &(node, _) in &walk.frames.tooltips {
+    for &(node, ..) in &walk.frames.tooltips {
         let Some(rect) = seen.remove(&node) else {
             continue;
         };
@@ -1266,6 +1285,24 @@ fn tooltips(tree: &AppTree, walk: &WalkSnapshot, root: NodeId, access: &mut Acce
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_keys_are_unique() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ToastViewport::default());
+        let mount = core.tree().get(core.tree().root()).unwrap().children[0];
+        let mut seen = HashSet::new();
+        // Two stacks give their toasts the same ids.
+        for _ in 0..2 {
+            let mut stack = crate::toast::WgpuToastStack::new(core.tree(), mount).unwrap();
+            for index in 0..150_000 {
+                let id = stack.push(ToastVariant::Success, "x", None);
+                let key = stack.key(id).expect("a live toast");
+                assert!(seen.insert(key), "toast {index} repeats a key");
+                assert_eq!(stack.key(id), Some(key));
+            }
+        }
+    }
 
     #[test]
     fn a_part_key_keeps_the_index_of_a_very_long_list() {

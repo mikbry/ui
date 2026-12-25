@@ -30,6 +30,9 @@ pub(super) struct Popup {
     /// Every painted row, disabled ones too, with its option. `None` is the
     /// empty message.
     pub painted: Vec<(Option<usize>, Rect)>,
+    /// The place in the scene where its paint starts.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub at: usize,
     owner: NodeId,
     tree: Weak<()>,
     revision: u64,
@@ -123,6 +126,8 @@ impl Popup {
             rect,
             rows: Vec::with_capacity(count),
             painted: Vec::with_capacity(count),
+            // Set when it is painted, below.
+            at: 0,
         };
         // #1240: `WgpuApp`-only, after the walk; its own `Linear` blend over
         // its walk root backdrop.
@@ -175,6 +180,7 @@ impl Popup {
                 committed: false,
             });
         }
+        popup.at = app.scene.primitives.len();
         app.scene.push_clip(rect);
         let from = app.scene.primitives.len();
         menu_rows(&mut app.scene, rect, None, &rows, theme);
