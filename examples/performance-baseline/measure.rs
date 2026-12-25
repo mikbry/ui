@@ -13,6 +13,10 @@ use mikui_graphics::{
 };
 use serde_json::{json, Value};
 
+#[path = "footprint.rs"]
+mod footprint_reading;
+use footprint_reading::footprint;
+
 const LOGICAL: (u32, u32) = (1280, 720);
 const SCALE: u32 = 2;
 const PHYSICAL: (u32, u32) = (LOGICAL.0 * SCALE, LOGICAL.1 * SCALE);
@@ -137,28 +141,6 @@ impl Gpu {
             self.frame(app, &mut |_| Ok(()))?;
         }
         Ok(())
-    }
-}
-
-/// Physical footprint of this process: `(current, peak)` in bytes.
-fn footprint() -> Result<Option<(u64, u64)>, Failure> {
-    if !cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-    let out = std::process::Command::new("/usr/bin/footprint")
-        .args(["-f", "bytes", "--noCategories", "-p"])
-        .arg(std::process::id().to_string())
-        .output()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let value = |key: &str| {
-        text.lines()
-            .find_map(|line| line.trim().strip_prefix(key))
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|number| number.parse::<u64>().ok())
-    };
-    match (value("phys_footprint:"), value("phys_footprint_peak:")) {
-        (Some(current), Some(peak)) if out.status.success() => Ok(Some((current, peak))),
-        _ => Err("could not read the footprint from /usr/bin/footprint".into()),
     }
 }
 

@@ -1387,13 +1387,18 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     ) -> Result<RenderOutcome, MikuiError> {
         validate_layer_primitives(&scene.primitives)?;
 
-        let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
+        let acquired = crate::frame_probe::drawable(|| self.surface.get_current_texture());
+        let (frame, reconfigure_after_present) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Timeout
             | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return Ok(RenderOutcome::Skipped),
+            | wgpu::CurrentSurfaceTexture::Validation => {
+                crate::frame_probe::frame(false);
+                return Ok(RenderOutcome::Skipped);
+            }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                crate::frame_probe::frame(false);
                 return Ok(RenderOutcome::NeedsReconfigure);
             }
         };
@@ -1405,6 +1410,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         self.frame.queue.submit([commands]);
         drop(view);
         self.frame.queue.present(frame);
+        crate::frame_probe::frame(true);
         if reconfigure_after_present {
             self.reconfigure();
         }

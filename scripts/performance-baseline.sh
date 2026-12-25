@@ -19,10 +19,8 @@ SCREENS=(components native-showcase)
 SETTLE_DEADLINE=300
 RESULTS=examples/performance-baseline/results
 
-die() {
-    echo "performance-baseline: $*" >&2
-    exit 1
-}
+ME=performance-baseline
+. "$(dirname "$0")/measure-lib.sh"
 
 build_only=false
 allow_dirty=false
@@ -66,17 +64,6 @@ if $build_only; then
     exit 0
 fi
 bin_dir=$(cargo metadata --format-version 1 --no-deps --locked | jq -r .target_directory)/release
-rustc_version=$(rustc --version)
-
-# Exact process names. macOS keeps 16 characters of a name, hence the last one.
-BUILDERS='cargo|rustc|clippy-driver|wasm-pack|wasm-bindgen-test-runner|wasm-bindgen-tes'
-building() { pgrep -x "$BUILDERS" >/dev/null; }
-load_average() { sysctl -n vm.loadavg | tr -d '{}' | xargs; }
-refuse_if_building() {
-    if building; then
-        die "a cargo, rustc, clippy or wasm test process is running ($1); not measuring"
-    fi
-}
 
 work=$(mktemp -d)
 watcher=
@@ -92,20 +79,10 @@ trap cleanup EXIT
 refuse_if_building "before measuring"
 cores=$(sysctl -n hw.logicalcpu)
 load_limit=${PERF_MAX_LOAD:-$(awk -v c="$cores" 'BEGIN { print c / 4 }')}
-deadline=$((SECONDS + SETTLE_DEADLINE))
-echo "Waiting for the 1-minute load average to settle under $load_limit"
-while :; do
-    refuse_if_building "while waiting for the load to settle"
-    load=$(load_average)
-    awk -v l="${load%% *}" -v m="$load_limit" 'BEGIN { exit !(l < m) }' && break
-    [ "$SECONDS" -lt "$deadline" ] ||
-        die "load average is still ${load%% *} after ${SETTLE_DEADLINE}s (limit $load_limit)"
-    sleep 5
-done
+wait_for_settled_load "$load_limit" "$SETTLE_DEADLINE"
 load_before=$(load_average)
 
-power_source=$(pmset -g batt | sed -n "1s/.*'\(.*\)'.*/\1/p")
-low_power_mode=$(pmset -g | awk '$1 == "lowpowermode" { print $2 }')
+machine=$(machine_facts)
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 # Catches a build that starts and ends within one run.
@@ -143,13 +120,7 @@ jq -n \
     --arg crates_tree "$crates_tree" \
     --argjson dirty "$dirty" \
     --argjson trial "$allow_dirty" \
-    --arg cpu "$(sysctl -n machdep.cpu.brand_string)" \
-    --argjson memory "$(sysctl -n hw.memsize)" \
-    --argjson cores "$cores" \
-    --arg os "$(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))" \
-    --arg power_source "$power_source" \
-    --argjson low_power_mode "${low_power_mode:-null}" \
-    --arg rustc "$rustc_version" \
+    --argjson machine "$machine" \
     --argjson adapter "$(jq .adapter "$work/run/${SCREENS[0]}-run1.json")" \
     --arg load_before "$load_before" \
     --arg load_after "$load_after" \
@@ -161,14 +132,8 @@ jq -n \
         commit: $commit,
         crates_tree: $crates_tree,
         dirty_paths: $dirty,
-        trial: $trial,
-        cpu: $cpu,
-        memory_bytes: $memory,
-        logical_cores: $cores,
-        os: $os,
-        power_source: $power_source,
-        low_power_mode: $low_power_mode,
-        rustc: $rustc,
+        trial: $trial
+    } + $machine + {
         build_profile: "release",
         features: "screenshot",
         adapter: $adapter,

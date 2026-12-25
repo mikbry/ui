@@ -1,0 +1,239 @@
+{
+  "valid": true,
+  "trial_because": [],
+  "limit_met": false,
+  "commit": "60cbcb2be62d6afc8971eabbfa486d11143f59d9",
+  "crates_tree": "5a2112d01112b9741b857411942772b3e0bc4e2c",
+  "dirty_paths": 0,
+  "a_build_ran_meanwhile": false,
+  "features": "wgpu,macos-winit,slug",
+  "machine": {
+    "cpu": "Apple M4 Max",
+    "memory_bytes": 38654705664,
+    "logical_cores": 14,
+    "os": "macOS 15.7.3 (24G419)",
+    "power_source": "AC Power",
+    "low_power_mode": 0,
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
+  },
+  "load_average_before": [
+    5.03,
+    4.22,
+    6.93
+  ],
+  "load_average_after": [
+    5.03,
+    4.22,
+    6.93
+  ],
+  "samples": [],
+  "mode": "large-close-loading",
+  "seconds": 600,
+  "build_profile": "release",
+  "available_bytes": 16712712192,
+  "events": 76,
+  "events_after_settle": 0,
+  "settle_s": 5,
+  "by_kind": {
+    "started": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 36.43,
+        "p95": 36.43,
+        "p99": 36.43,
+        "max": 36.43
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "wake": {
+      "count": 18,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.05,
+        "p95": 0.06,
+        "p99": 0.06,
+        "max": 0.06
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "waiting": {
+      "count": 18,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "redraw": {
+      "count": 20,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.35,
+        "p95": 0.80,
+        "p99": 8.94,
+        "max": 8.94
+      },
+      "drawable_wait_ms": {
+        "median": 0.35,
+        "p95": 15.80,
+        "p99": 15.81,
+        "max": 15.81
+      }
+    },
+    "resized": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.14,
+        "p95": 0.14,
+        "p99": 0.14,
+        "max": 0.14
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "input": {
+      "count": 2,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "close": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 5.71,
+        "p95": 5.71,
+        "p99": 5.71,
+        "max": 5.71
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "native": {
+      "count": 15,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.02,
+        "p95": 0.02,
+        "p99": 0.02,
+        "max": 0.02
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    }
+  },
+  "frames": {
+    "drawn": 17,
+    "skipped": 3,
+    "skipped_after_first_drawn": 0
+  },
+  "by_minute": [
+    {
+      "events": 76,
+      "drawn": 17,
+      "skipped": 3,
+      "over_limit": 1,
+      "busy_max_ms": 36.43
+    }
+  ],
+  "over_limit": {
+    "limit_ms": 16,
+    "count": 1,
+    "after_first_frame": 0,
+    "events": [
+      {
+        "epoch_ms": 1798216175133,
+        "at_s": 0.000,
+        "kind": "started",
+        "busy_ms": 36.43,
+        "drawable_wait_ms": 0.00,
+        "frame": "None",
+        "before_first_frame": true,
+        "during_memory_sample": false
+      }
+    ]
+  },
+  "close": {
+    "event_busy_ms": 5.71,
+    "until_run_returns_ms": 13.62
+  },
+  "view_runs": 10,
+  "runs_within_frames": true,
+  "data": {
+    "bytes": 2147483648,
+    "percent_loaded": 40,
+    "load_ms": null,
+    "addresses": [
+      {
+        "by": "load",
+        "address": "0x300000000"
+      }
+    ],
+    "same_address": true,
+    "freed_off_interface_thread": true,
+    "free_ms": 5.64,
+    "pieces_accepted": 0,
+    "pieces_refused": 0
+  },
+  "memory": {
+    "at_start": {
+      "footprint_bytes": 2244920,
+      "footprint_peak_bytes": 2261304
+    },
+    "before_close": {
+      "footprint_bytes": 1181615568,
+      "footprint_peak_bytes": 1181599184
+    },
+    "after_run": {
+      "footprint_bytes": 38241216,
+      "footprint_peak_bytes": 1271449112
+    }
+  },
+  "processor": {
+    "cpu_s": 0.31,
+    "wall_s": 0.28,
+    "percent_of_one_core": 110.14
+  }
+}

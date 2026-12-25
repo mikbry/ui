@@ -528,7 +528,15 @@ mod cases {
             }),
             until(|window| window.focused().is_some() && window.focused() == window.field()),
         ];
-        steps.extend(types(FILTER));
+        // Each character waits for an update that came after the one before.
+        for step in types(FILTER) {
+            let mut before = None;
+            steps.push(until(move |window| {
+                let shown = updates_shown(window);
+                shown > *before.get_or_insert(shown)
+            }));
+            steps.push(step);
+        }
         let (noted, flowing) = (Rc::clone(&left), Arc::clone(&feed));
         steps.extend([
             // Put the caret inside the text.

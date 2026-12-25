@@ -1,0 +1,254 @@
+{
+  "valid": true,
+  "trial_because": [],
+  "limit_met": false,
+  "commit": "60cbcb2be62d6afc8971eabbfa486d11143f59d9",
+  "crates_tree": "5a2112d01112b9741b857411942772b3e0bc4e2c",
+  "dirty_paths": 0,
+  "a_build_ran_meanwhile": true,
+  "features": "wgpu,macos-winit,slug",
+  "machine": {
+    "cpu": "Apple M4 Max",
+    "memory_bytes": 38654705664,
+    "logical_cores": 14,
+    "os": "macOS 15.7.3 (24G419)",
+    "power_source": "AC Power",
+    "low_power_mode": 0,
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
+  },
+  "load_average_before": [
+    3.32,
+    3.77,
+    6.87
+  ],
+  "load_average_after": [
+    5.03,
+    4.22,
+    6.93
+  ],
+  "samples": [
+    {
+      "from_epoch_ms": 1798216148614,
+      "to_epoch_ms": 1798216148676,
+      "footprint_bytes": 2616232600,
+      "cpu_s": 0.9
+    }
+  ],
+  "mode": "large",
+  "seconds": 600,
+  "build_profile": "release",
+  "available_bytes": 15684272128,
+  "events": 4250,
+  "events_after_settle": 3477,
+  "settle_s": 5,
+  "by_kind": {
+    "started": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 35.71,
+        "p95": 35.71,
+        "p99": 35.71,
+        "max": 35.71
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "wake": {
+      "count": 1642,
+      "after_settle": 1352,
+      "busy_ms": {
+        "median": 0.05,
+        "p95": 0.20,
+        "p99": 0.30,
+        "max": 1.05
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "waiting": {
+      "count": 1723,
+      "after_settle": 1428,
+      "busy_ms": {
+        "median": 0.02,
+        "p95": 0.02,
+        "p99": 0.02,
+        "max": 0.02
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "redraw": {
+      "count": 855,
+      "after_settle": 676,
+      "busy_ms": {
+        "median": 2.65,
+        "p95": 9.05,
+        "p99": 10.55,
+        "max": 12.74
+      },
+      "drawable_wait_ms": {
+        "median": 0.05,
+        "p95": 0.20,
+        "p99": 16.15,
+        "max": 17.33
+      }
+    },
+    "resized": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.17,
+        "p95": 0.17,
+        "p99": 0.17,
+        "max": 0.17
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "input": {
+      "count": 3,
+      "after_settle": 1,
+      "busy_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "close": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 6.99,
+        "p95": 6.99,
+        "p99": 6.99,
+        "max": 6.99
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "native": {
+      "count": 24,
+      "after_settle": 20,
+      "busy_ms": {
+        "median": 0.03,
+        "p95": 0.03,
+        "p99": 0.03,
+        "max": 0.03
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    }
+  },
+  "frames": {
+    "drawn": 852,
+    "skipped": 3,
+    "skipped_after_first_drawn": 0
+  },
+  "by_minute": [
+    {
+      "events": 4250,
+      "drawn": 852,
+      "skipped": 3,
+      "over_limit": 1,
+      "busy_max_ms": 35.71
+    }
+  ],
+  "over_limit": {
+    "limit_ms": 16,
+    "count": 1,
+    "after_first_frame": 0,
+    "events": [
+      {
+        "epoch_ms": 1798216143573,
+        "at_s": 0.000,
+        "kind": "started",
+        "busy_ms": 35.71,
+        "drawable_wait_ms": 0.00,
+        "frame": "None",
+        "before_first_frame": true,
+        "during_memory_sample": false
+      }
+    ]
+  },
+  "close": {
+    "event_busy_ms": 6.99,
+    "until_run_returns_ms": 13.43
+  },
+  "view_runs": 821,
+  "runs_within_frames": true,
+  "data": {
+    "bytes": 2147483648,
+    "percent_loaded": 100,
+    "load_ms": 460.5,
+    "addresses": [
+      {
+        "by": "load",
+        "address": "0x300000000"
+      },
+      {
+        "by": "view",
+        "address": "0x300000000"
+      },
+      {
+        "by": "worker read",
+        "address": "0x300000000"
+      }
+    ],
+    "same_address": true,
+    "freed_off_interface_thread": true,
+    "free_ms": 21.02,
+    "pieces_accepted": 795,
+    "pieces_refused": 0
+  },
+  "memory": {
+    "at_start": {
+      "footprint_bytes": 2244920,
+      "footprint_peak_bytes": 2261304
+    },
+    "before_close": {
+      "footprint_bytes": 2623064728,
+      "footprint_peak_bytes": 2623081112
+    },
+    "after_run": {
+      "footprint_bytes": 38421608,
+      "footprint_peak_bytes": 2623097496
+    }
+  },
+  "processor": {
+    "cpu_s": 4.37,
+    "wall_s": 30.79,
+    "percent_of_one_core": 14.19
+  }
+}
