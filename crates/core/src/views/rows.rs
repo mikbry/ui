@@ -36,7 +36,7 @@ impl Run {
             let id = PlaceId::Row(call, key.clone());
             let view = old.places.get(&id)?;
             // Another table of this run may have it already.
-            (!self.built.contains(view)).then_some(id)
+            (!self.opened.contains(view)).then_some(id)
         })
     }
 }

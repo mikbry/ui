@@ -248,7 +248,6 @@ fn a_declared_id_that_does_not_parse_is_refused() {
 
 /// A hook runs after the first write, so nothing can be refused any more.
 #[test]
-#[cfg_attr(debug_assertions, should_panic(expected = "an id outside the view"))]
 fn an_unknown_id_looked_up_after_attaching_is_dropped() {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -267,8 +266,13 @@ fn an_unknown_id_looked_up_after_attaching_is_dropped() {
     let (root, spare_root) = (live.root(), spare.root());
     assert!(live.get(NodeId::from_raw(2, 0)).is_some());
     let mut retired = Retired::default();
-    reconcile(&mut live, root, spare, spare_root, &mut retired).unwrap();
-    assert_eq!(found.get(), Some(false));
+    let outcome = reconcile(&mut live, root, spare, spare_root, &mut retired).unwrap();
+    if cfg!(debug_assertions) {
+        let said = &outcome.panics[0].1;
+        assert!(said.contains("an id outside the view"), "{said}");
+    } else {
+        assert_eq!(found.get(), Some(false));
+    }
 }
 
 /// Apply to `id` the first top node of what `build` makes.

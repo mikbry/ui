@@ -284,6 +284,9 @@ belongs on a worker.
 | in a view or a handler | the component it belongs to ends and the panic is reported; the rest of the window goes on |
 | in the browser | the application ends, because a panic cannot be caught there |
 
+Code that a component runs during a comparison counts as the component's: its
+hooks, and the equality and `remap_ids` of what it attaches.
+
 **Runtimes.** No async runtime is required and `mikui-core` gains no
 dependency. The executor uses the standard library and the existing wake. An
 application with a runtime such as tokio starts its input and output there and

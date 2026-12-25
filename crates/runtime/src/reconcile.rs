@@ -14,6 +14,10 @@
 //! has a rule of its own: a `TextField` keeps its selection while its text is
 //! unchanged, and a composition is never interrupted.
 //!
+//! A panic in a hook, or in the equality or `remap_ids` of an attachment, is
+//! caught. While ids are checked it is an error. Once the comparison writes, it
+//! writes the whole tree and lists the panics in [`Outcome::panics`].
+//!
 //! Matching and validation come first and write nothing, so an error leaves
 //! the live tree as it was. A matched node's handlers move into its live
 //! action ids, paired by what each action is for, so an id never passes to a
@@ -25,6 +29,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::Discriminant;
 
 use crate::actions::ActionId;
+use crate::contain;
 use crate::style::StyleClass;
 use crate::tree::{
     clamp_to_char_boundary, AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired,
@@ -110,18 +115,12 @@ pub fn path_below(tree: &AppTree, mut id: NodeId, base: NodeId, skip: usize) -> 
     let mut path = Vec::new();
     while let Some(found) = tree.get(id).filter(|_| id != base) {
         let Some(parent) = found.parent else { break };
-        let key_of = |id: NodeId| tree.nodes[id.index() as usize].key.as_ref();
         let kind = kind_of(found);
-        let (key, at) = if let Some(key) = key_of(id) {
+        let (key, at) = if let Some(key) = &tree.nodes[id.index() as usize].key {
             (Some(key.clone()), 0)
         } else {
             let skip = if parent == base { skip } else { 0 };
-            let earlier = node(tree, parent).children.iter().skip(skip);
-            let at = earlier
-                .take_while(|&&other| other != id)
-                .filter(|&&other| key_of(other).is_none() && kind_of(node(tree, other)) == kind)
-                .count();
-            (None, at)
+            (None, tree.position_among_unkeyed(parent, id, skip))
         };
         path.push(Step {
             key,
@@ -277,6 +276,12 @@ pub enum ReconcileError {
     /// An id in the view's output points outside of it.
     UnknownId,
     Unsupported(&'static str),
+    /// The `remap_ids` of an attachment panicked while the ids were checked.
+    /// `at` is its spare node and the nodes above it, the innermost first.
+    Panicked {
+        at: Vec<NodeId>,
+        message: String,
+    },
 }
 
 /// What a comparison did.
@@ -286,13 +291,28 @@ pub struct Outcome {
     pub changed: bool,
     /// The live node of each spare node that was applied.
     pub nodes: HashMap<NodeId, NodeId>,
+    /// What panicked while the tree was written, as the live node and the
+    /// message, in the order it happened. The tree is whole all the same: a
+    /// node whose [`set_before_compare`](AppTree::set_before_compare) hook
+    /// panicked has the view's kind, values whose equality panicked count as
+    /// different, an attachment whose `remap_ids` panicked is left out, and the
+    /// other [`set_after_run`](AppTree::set_after_run) hooks have run.
+    pub panics: Vec<(NodeId, String)>,
 }
+
+type Panics = Vec<(NodeId, String)>;
 
 /// Make the children of `parent` in `live` equal to those of `spare_root`.
 ///
 /// `spare` is consumed. It and every replaced handler or value go to
 /// `retired`, which the caller drops after it has released the borrow of
 /// `live` (see [`Retired::with_borrow`]).
+///
+/// Build both trees through the component registry of the host, or attachments
+/// that a later view leaves out stay on the live nodes.
+///
+/// A panic in code of a component does not leave this function: see
+/// [`Outcome::panics`] and [`ReconcileError::Panicked`].
 pub fn reconcile(
     live: &mut AppTree,
     parent: NodeId,
@@ -392,9 +412,10 @@ fn run(
         Ok(apply(live, &spare, plan))
     });
     live.retire(spare);
-    result.map(|nodes| Outcome {
+    result.map(|(nodes, panics)| Outcome {
         changed: mark(live) != before,
         nodes,
+        panics,
     })
 }
 
@@ -484,8 +505,9 @@ fn plan_node(
     Ok(plan)
 }
 
-/// Write a validated plan, and return the live node of each spare node.
-fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, NodeId> {
+/// Write a validated plan, and return the live node of each spare node and
+/// what panicked on the way.
+fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> (HashMap<NodeId, NodeId>, Panics) {
     let new_purposes = purposes(spare, plan.pairs.iter().map(|pair| pair.spare));
     let old_purposes = purposes(live, plan.pairs.iter().filter_map(|pair| pair.live));
 
@@ -493,17 +515,17 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, Nod
     let old_presses = presses(live, plan.pairs.iter().filter_map(|pair| pair.live));
 
     // What goes is freed first, so that what comes can take its slots.
-    for &id in &plan.removed {
-        live.remove_node(id);
-    }
+    live.remove_nodes(&plan.removed);
     // An action that a node outside names keeps its handler, and a matched
     // node gets another one.
     let inside: HashSet<_> = plan.pairs.iter().filter_map(|pair| pair.live).collect();
-    let outside = |live: &AppTree, action: ActionId| {
-        let namers = live.actions.namers(action).iter();
-        namers
-            .filter(|id| !inside.contains(id))
-            .any(|&id| named_actions(live, id).contains(&action))
+    // Worked out once, however many of the matched nodes name the action.
+    let mut named_outside = HashMap::new();
+    let mut outside = |live: &AppTree, action: ActionId| {
+        *named_outside.entry(action).or_insert_with(|| {
+            let mut others = live.actions.namers(action);
+            others.any(|id| !inside.contains(&id) && named_actions(live, id).contains(&action))
+        })
     };
     // Handlers are moved, never compared.
     let mut taken = HashSet::new();
@@ -567,9 +589,10 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, Nod
     let mut ids = Ids::new(nodes, actions);
     ids.inserted = inserted;
     ids.applying = true;
+    let mut panics = Panics::new();
     for pair in &plan.pairs {
         let id = ids.nodes[&pair.spare];
-        let changed = write_values(live, id, spare, pair.spare, ids.is_inserted(id), &ids);
+        let changed = write_values(live, id, spare, pair.spare, &ids, &mut panics);
         if changed || changed_actions.contains(&id) {
             live.touch(id);
         }
@@ -604,19 +627,22 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, Nod
     // first, so that it reads what the hooks below it have written.
     for pair in plan.pairs.iter().rev() {
         if let Some(hook) = &spare.nodes[pair.spare.index() as usize].after {
-            (hook.0)(live, ids.nodes[&pair.spare], &ids);
+            let id = ids.nodes[&pair.spare];
+            if let Err(message) = contain(|| (hook.0)(live, id, &ids)) {
+                panics.push((id, message));
+            }
         }
     }
-    ids.nodes
+    (ids.nodes, panics)
 }
 
 fn node(tree: &AppTree, id: NodeId) -> &Node {
     tree.get(id).expect("a node of the plan")
 }
 
-type Kind<'a> = (Discriminant<NodeKind>, Option<&'a str>);
+pub(crate) type Kind<'a> = (Discriminant<NodeKind>, Option<&'a str>);
 
-fn kind_of(node: &Node) -> Kind<'_> {
+pub(crate) fn kind_of(node: &Node) -> Kind<'_> {
     let type_name = match &node.kind {
         NodeKind::Custom { type_name, .. } => Some(type_name.as_str()),
         _ => None,
@@ -889,8 +915,15 @@ fn validate(live: &mut AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reco
     for pair in &plan.pairs {
         for item in &spare.nodes[pair.spare.index() as usize].attachments {
             if let Some(remap) = item.meta.remap {
-                // Its destructor may read the live tree, borrowed here.
-                live.retire(remap(&*item.value, &ids));
+                match contain(|| remap(&*item.value, &ids)) {
+                    // Its destructor may read the live tree, borrowed here.
+                    Ok(copy) => live.retire(copy),
+                    Err(message) => {
+                        let above = |&id: &NodeId| spare.get(id).and_then(|node| node.parent);
+                        let at = std::iter::successors(Some(pair.spare), above).collect();
+                        return Err(ReconcileError::Panicked { at, message });
+                    }
+                }
             }
         }
         match &node(spare, pair.spare).kind {
@@ -1131,13 +1164,16 @@ fn write_values(
     id: NodeId,
     spare: &AppTree,
     from: NodeId,
-    inserted: bool,
     ids: &Ids,
+    panics: &mut Panics,
 ) -> bool {
     let index = id.index() as usize;
+    let inserted = ids.is_inserted(id);
     let new = node(spare, from);
     let new_slot = &spare.nodes[from.index() as usize];
     let facts = facts(spare, from);
+    // What it names is noted again once it is written.
+    live.forget_names(id);
     let old = node(live, id);
     let mut changed = false;
 
@@ -1148,20 +1184,26 @@ fn write_values(
     if !inserted && !facts.own_leading_classes.is_empty() {
         keep_leading_tokens(&mut class, &old.class, facts.own_leading_classes);
     }
-    let mut kind = target_kind(
-        (!inserted).then_some(&old.kind),
-        new.kind.clone(),
-        facts,
-        ids,
-    );
     if !inserted {
-        if let NodeKind::TextField(new) = &kind {
-            let decided = (!facts.own_text).then(|| new.value.clone());
+        if let NodeKind::TextField(field) = &new.kind {
+            let decided = (!facts.own_text).then(|| field.value.clone());
             live.hold_text(id, decided);
         }
-        keep_text(live, id, &mut kind, facts);
-        if let Some(hook) = &new_slot.before {
-            (hook.0)(live, id, &mut kind);
+    }
+    let shown = |live: &AppTree| {
+        let old = (!inserted).then(|| &node(live, id).kind);
+        let mut kind = target_kind(old, new.kind.clone(), facts, ids);
+        if !inserted {
+            keep_text(live, id, &mut kind, facts);
+        }
+        kind
+    };
+    let mut kind = shown(live);
+    if let Some(hook) = new_slot.before.as_ref().filter(|_| !inserted) {
+        if let Err(message) = contain(|| (hook.0)(live, id, &mut kind)) {
+            // The hook may have stopped halfway.
+            kind = shown(live);
+            panics.push((id, message));
         }
     }
     let old = node(live, id);
@@ -1210,26 +1252,49 @@ fn write_values(
     {
         live.nodes[index].meta.clone_from(&new_slot.meta);
     }
-    changed | write_attachments(live, id, &new_slot.attachments, ids)
+    changed | write_attachments(live, id, &new_slot.attachments, ids, panics)
 }
 
-fn write_attachments(live: &mut AppTree, id: NodeId, new: &[Attachment], ids: &Ids) -> bool {
+fn write_attachments(
+    live: &mut AppTree,
+    id: NodeId,
+    new: &[Attachment],
+    ids: &Ids,
+    panics: &mut Panics,
+) -> bool {
     let index = id.index() as usize;
     let mut old = std::mem::take(&mut live.nodes[index].attachments);
     let mut items = Vec::with_capacity(new.len());
     let mut changed = false;
     for item in new {
-        let mut value = match item.meta.remap {
-            Some(remap) => remap(&*item.value, ids),
-            None => item.value.clone(),
-        };
         let same = |other: &Attachment| {
             other.kind == item.kind && (*other.value).type_id() == (*item.value).type_id()
         };
-        match old.iter().position(same) {
-            Some(at) => {
-                let current = old.remove(at).value;
-                if item.meta.own || (item.meta.equal)(&*current, &*value) {
+        let current = old.iter().position(same).map(|at| old.remove(at).value);
+        let copy = match item.meta.remap {
+            Some(remap) => contain(|| remap(&*item.value, ids)),
+            None => Ok(item.value.clone()),
+        };
+        let mut value = match copy {
+            Ok(value) => value,
+            Err(message) => {
+                // Left out: the old one holds what the last view said.
+                panics.push((id, message));
+                changed |= current.is_some();
+                live.retire(current);
+                continue;
+            }
+        };
+        match current {
+            Some(current) => {
+                let equal = item.meta.own
+                    || contain(|| (item.meta.equal)(&*current, &*value)).unwrap_or_else(
+                        |message| {
+                            panics.push((id, message));
+                            false
+                        },
+                    );
+                if equal {
                     live.retire(std::mem::replace(&mut value, current));
                 } else {
                     live.retire(current);

@@ -460,7 +460,7 @@ impl App {
     }
 
     /// Remove `id` and every descendant from the tree, unregistering any
-    /// action a removed `Button` held (#83). Raises `PyValueError` if `id`
+    /// action a removed `Button` held (#83) that no other node names. Raises `PyValueError` if `id`
     /// is stale/missing or names the root (the root has no parent to
     /// detach from and the tree always carries exactly one).
     pub fn remove_node(&self, id: PyNodeId) -> PyResult<()> {
