@@ -844,3 +844,6 @@ fn a_trigger_behind_a_rounded_corner_has_no_bounds() {
     );
     check(Box::new(|| View::new().child(card_of())), "Profile");
 }
+
+#[path = "overlay_accessibility_panel_tests.rs"]
+mod panels;

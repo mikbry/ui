@@ -203,11 +203,15 @@ The original follow-up scope below is retained as historical context.
   Menu, Context Menu, Menubar, Select, Combobox, Tooltip, Toast and
   `HoverCard::new`. A trigger or menu
   bar with nothing painted keeps its place in the focus order, with empty
-  bounds. The Windows and Linux
-  owners do not publish parts yet. Toasts stay outside the modal scope
-  where the pointer reaches them over a modal. The roles of the dialog
-  surfaces are not described yet, and the web and console hosts do not use
-  this.
+  bounds. The host also describes the panels made of nodes: Dialog, Alert
+  Dialog, Drawer, the mobile Sidebar, Popover, a Hover Card that a press
+  opens and Navigation Menu, with the name and description their component
+  declares or holds, and the relations of their triggers. Roles declared as
+  element attributes are read by the walk's own reader, never by
+  `tree_access_semantics`, so DOM and terminal output do not change. The
+  Windows and Linux owners do not publish parts or trigger relations yet.
+  Toasts stay outside the modal scope where the pointer reaches them over a
+  modal. The web and console hosts do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
   supplies the accessible name of an image-backed Avatar. The role stays
   `Image` and the node has no actions. Without an image the Avatar's

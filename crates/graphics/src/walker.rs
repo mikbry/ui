@@ -5212,7 +5212,7 @@ fn paint_automatic_tooltip(
         ctx.registry
             .painted_tooltips
             .borrow_mut()
-            .push((owner, rect));
+            .push((owner, rect, ctx.scene.primitives.len()));
     }
     ctx.scene.quad(Quad {
         rect,

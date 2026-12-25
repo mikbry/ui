@@ -110,6 +110,12 @@ impl Comboboxes {
         let popup = self.popup.as_ref()?;
         Some((popup.editor, popup.rect, &popup.painted))
     }
+
+    /// The place in the scene of the list [`Self::painted_list`] names.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(super) fn painted_at(&self) -> Option<usize> {
+        self.popup.as_ref().map(|popup| popup.at)
+    }
 }
 
 #[cfg(test)]

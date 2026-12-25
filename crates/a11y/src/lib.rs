@@ -40,7 +40,8 @@
 //! now", which satisfies this issue's "hidden nodes are omitted"
 //! acceptance criterion. A subtree with `aria-hidden="true"` is left out
 //! too, and the roles, names and states that components declare as element
-//! attributes on menus, menu rows and tooltips are read here.
+//! attributes on menus, menu rows, tooltips, dialogs and headings are read
+//! here.
 //!
 //! An overlay that the layout omits, or that its owner paints without a
 //! node, is not seen by the walk. A host that knows the painted frame adds it
@@ -48,7 +49,8 @@
 //! [`PartId`], with their bounds, and the relations between a trigger, its
 //! popup, the highlighted row and a description, and the value of a control.
 //! `mikui-graphics` does this for menus, Select, Combobox, tooltips, hover
-//! cards and toasts. See
+//! cards and toasts, and describes the panels made of nodes (dialogs,
+//! drawers, popovers, the mobile sidebar and navigation menus). See
 //! `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
 
 use std::collections::{HashMap, HashSet};

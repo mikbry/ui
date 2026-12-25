@@ -226,6 +226,12 @@ impl MountedSidebar {
         self.model.mode() == SidebarMode::Mobile && self.model.is_open() && !self.suspended
     }
 
+    /// Whether the panel is a drawer over the content, open or not.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub fn is_mobile(&self) -> bool {
+        self.model.mode() == SidebarMode::Mobile
+    }
+
     pub fn is_open(&self) -> bool {
         self.model.is_open()
     }

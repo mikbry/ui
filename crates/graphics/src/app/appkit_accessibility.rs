@@ -14,7 +14,8 @@ use mikui_native::appkit::{
     AccessibilityValue, AppKitWindow,
 };
 use mikui_runtime::{
-    AccessChecked, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx,
+    view_geometry::ElementAttributes, AccessChecked, AccessRole, ActionId, AppTree, LocalAction,
+    NodeId, NodeKind, RuntimeCtx,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -69,6 +70,8 @@ struct Plan {
     nodes: Vec<AccessibilityNode>,
     values: ControlValues,
     focus: Option<u64>,
+    /// Where each element was painted: the higher number is on top.
+    paint: HashMap<u64, u32>,
 }
 
 impl Plan {
@@ -101,6 +104,8 @@ enum PressRoute {
     /// A routed View row or trigger of a menu.
     Overlay,
     Select,
+    /// The trigger of a Dialog or an Alert Dialog.
+    DialogTrigger,
     /// A painted part, with the action it would run.
     Part(PartKind, Option<ActionId>),
 }
@@ -119,6 +124,7 @@ enum Dispatch {
     /// Move a menubar's Tab stop to one of its triggers.
     BarFocus(NodeId),
     SelectPress(NodeId),
+    DialogPress(NodeId),
     ContextRow(NodeId, usize, bool),
     Option(NodeId, usize, bool),
     Toast(PartId),
@@ -325,10 +331,11 @@ impl<'window> AppKitAccessibility<'window> {
         if !window.is_closed() && !window.is_occluded() {
             result.presented = WgpuApp::present_owner_frame(app, present);
         }
-        if let Some((generation, plan)) = plan {
+        if let Some((generation, mut plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
+            let paint = std::mem::take(&mut plan.paint);
             if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
-                attachment.publish_with_values(generation, nodes, focus, values)
+                attachment.publish_in_paint_order(generation, nodes, focus, values, paint)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -406,6 +413,13 @@ impl Published {
         )?;
         let press = action == NativeAction::Press;
         let source = target.owner();
+        // A popup that stands in for its trigger hands the focus to it.
+        let stands_for = || {
+            current
+                .targets()
+                .map(|(trigger, _)| trigger)
+                .find(|&trigger| current.active(trigger) == Some(target))
+        };
         if let AccessTarget::Part(part) = target {
             return match PartKind::of(part)? {
                 PartKind::MenubarTrigger(menu) => {
@@ -423,6 +437,9 @@ impl Published {
                 PartKind::ContextItem(index) => Some(Dispatch::ContextRow(source, index, press)),
                 PartKind::ListOption(index) => Some(Dispatch::Option(source, index, press)),
                 PartKind::Toast(_) => press.then_some(Dispatch::Toast(part)),
+                PartKind::MenubarPopup(_) | PartKind::ListBox | PartKind::HoverCard => {
+                    (!press).then_some(Dispatch::Focus(source))
+                }
                 _ => None,
             };
         }
@@ -435,8 +452,10 @@ impl Published {
                 Dispatch::RowFocus(source)
             } else if overlay_accessibility::is_bar_trigger(&current, target) {
                 Dispatch::BarFocus(source)
-            } else {
+            } else if focus_routes.contains(&source) {
                 Dispatch::Focus(source)
+            } else {
+                Dispatch::Focus(stands_for()?.owner())
             });
         }
         match local? {
@@ -452,6 +471,7 @@ impl Published {
             PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
             PressRoute::Overlay => Some(Dispatch::OverlayPress(source)),
             PressRoute::Select => Some(Dispatch::SelectPress(source)),
+            PressRoute::DialogTrigger => Some(Dispatch::DialogPress(source)),
             PressRoute::Part(..) => None,
         }
     }
@@ -494,7 +514,11 @@ fn routes(
             kind,
             PartKind::MenubarPopup(_) | PartKind::ListBox | PartKind::HoverCard
         ) && node.focusable;
-        let focus = (runs || stands_in) && routed && !node.disabled;
+        // A composition refuses both on a Combobox option.
+        let composing = matches!(kind, PartKind::ListOption(_))
+            && app.preedit.is_some()
+            && app.is_combobox_editor(source);
+        let focus = (runs || stands_in) && routed && !node.disabled && !composing;
         // A toast button is pressed without taking focus.
         let pressed = matches!(kind, PartKind::Toast(_)) && !node.disabled;
         let press = ((focus || pressed) && !node.actions.is_empty())
@@ -514,16 +538,67 @@ fn routes(
         let live = routed && !node.disabled && access.node(target).is_some();
         return (live, live.then_some(PressRoute::Select));
     }
+    // The trigger or link of a Navigation Menu, which its menu routes.
+    if matches!(node.role, AccessRole::Button | AccessRole::Link)
+        && tree
+            .get(source)
+            .is_some_and(|node| matches!(node.kind, NodeKind::View(_)))
+        && mikui_core::components::overlay::routed(tree, source)
+    {
+        let focus = routed && !node.disabled && live_hit();
+        let press = focus && !node.actions.is_empty();
+        return (focus, press.then_some(PressRoute::Overlay));
+    }
+    // A button with no handler whose press opens a preview.
+    if mikui_core::components::overlay::opens_on_press(tree, source)
+        && tree.get(source).is_some_and(
+            |node| matches!(&node.kind, NodeKind::Button(button) if button.on_press.is_none()),
+        )
+    {
+        // Such a button is no focus stop, and a click still opens its card.
+        let live = !node.disabled && live_hit();
+        return (live && routed, live.then_some(PressRoute::Overlay));
+    }
+    // A panel takes focus when it has no control, or stands in for a trigger
+    // that is off screen.
+    if matches!(
+        node.role,
+        AccessRole::Dialog | AccessRole::AlertDialog | AccessRole::Group
+    ) && node.focusable
+        && !node.disabled
+        && access
+            .targets()
+            .any(|(trigger, _)| access.active(trigger) == Some(target))
+    {
+        return (true, None);
+    }
+    let dialog = matches!(node.role, AccessRole::Dialog | AccessRole::AlertDialog);
     let focus = routed
-        && (is_focus_control(tree, walk, source)
+        && (dialog
+            || is_panel_scroll_region(tree, access, target)
+            || is_focus_control(tree, walk, source)
             || tree.get(source).is_some_and(|node| {
                 props(node, "context_menu_trigger").is_some()
                     || props(node, "hover_card_trigger").is_some()
+                    || props(node, "alert_dialog_trigger").is_some()
             }));
     let press = focus
         .then(|| hits.of(source).find_map(|hit| press_route(app, tree, hit)))
         .flatten();
     (focus, press)
+}
+
+/// Whether this is a scroll area of a panel, which the keyboard scrolls.
+fn is_panel_scroll_region(tree: &AppTree, access: &AccessTree, target: AccessTarget) -> bool {
+    let scrolls = tree
+        .get(target.owner())
+        .is_some_and(|node| matches!(node.kind, NodeKind::ScrollArea(_)));
+    scrolls
+        && std::iter::successors(access.parent_of(target), |&t| access.parent_of(t)).any(|t| {
+            access
+                .node(t)
+                .is_some_and(|node| is_panel(tree, node.role, t.owner()))
+        })
 }
 
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
@@ -567,6 +642,13 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             if let Some(action) = action {
                 app.fire_action_id(action);
             }
+        }
+        Some(Dispatch::DialogPress(node)) => {
+            let mut app = app.borrow_mut();
+            app.begin_native_press(node);
+            app.set_focused_node(Some(node));
+            app.invalidate_focus_paint();
+            return app.open_alert_dialog_if_trigger(node);
         }
         Some(Dispatch::Option(node, index, press)) => {
             let mut app = app.borrow_mut();
@@ -766,6 +848,19 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         })
         .ok()?;
     let (nodes, focus, values) = native_nodes(app, tree, &walk, snapshot);
+    let order = overlay_accessibility::paint_order(app, &walk, &access);
+    let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
+    let paint = snapshot
+        .iter()
+        .filter_map(|node| {
+            let target = snapshot
+                .part(node.id)
+                .map(AccessTarget::Part)
+                .or_else(|| node.source.map(AccessTarget::Node))?;
+            Some((node.id.value(), *order.get(&target)?))
+        })
+        .filter(|(id, _)| shown.contains(id))
+        .collect();
     #[cfg(test)]
     let popup = snapshot
         .iter()
@@ -792,6 +887,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         nodes,
         values,
         focus,
+        paint,
     })
 }
 
@@ -848,6 +944,9 @@ fn press_route(
     if enabled_checkbox(node) && hit.action.is_none() {
         return Some(PressRoute::Checkbox);
     }
+    if props(node, "alert_dialog_trigger").is_some() {
+        return Some(PressRoute::DialogTrigger);
+    }
     if props(node, CONTROL).is_some() && app.navigation_menu_index_in(tree, hit.node).is_some() {
         return Some(PressRoute::Navigation);
     }
@@ -891,9 +990,26 @@ fn native_nodes(
         .collect();
     let mut submenu_items = HashSet::new();
     let mut within_menu = HashSet::new();
+    let mut within_panel = HashSet::new();
+    // Controls whose text is their own name: nothing below them is published.
+    let mut labelled = HashSet::new();
     let mut focus = None;
     for node in snapshot.iter() {
         let Some(source) = node.source else { continue };
+        if node.parent.is_some_and(|parent| labelled.contains(&parent)) {
+            labelled.insert(node.id);
+            continue;
+        }
+        if is_panel(tree, node.role, source)
+            || tree.get(source).is_some_and(|runtime| {
+                props(runtime, MENU).is_some() || props(runtime, CONTROL).is_some()
+            })
+            || node
+                .parent
+                .is_some_and(|parent| within_panel.contains(&parent))
+        {
+            within_panel.insert(node.id);
+        }
         if node.parent.is_some_and(|parent| {
             within_menu.contains(&parent)
                 || snapshot
@@ -914,7 +1030,12 @@ fn native_nodes(
         let Some(runtime) = tree.get(source) else {
             continue;
         };
-        if let Some((role, value)) = overlay_role(runtime, snapshot, node) {
+        if let Some((role, value)) = overlay_role(tree, runtime, snapshot, node) {
+            if matches!(runtime.kind, NodeKind::View(_))
+                && matches!(node.role, AccessRole::Button | AccessRole::Link)
+            {
+                labelled.insert(node.id);
+            }
             let Some(frame) = node.bounds else { continue };
             if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
                 continue;
@@ -928,7 +1049,10 @@ fn native_nodes(
             while let Some(id) = parent.filter(|id| opener.is_none() && !groups.contains(id)) {
                 parent = snapshot.get(id).and_then(|node| node.parent);
             }
-            if role == AccessibilityRole::Group {
+            if matches!(
+                role,
+                AccessibilityRole::Group | AccessibilityRole::Navigation
+            ) {
                 groups.insert(node.id);
             }
             if matches!(role, AccessibilityRole::Disclosure { .. })
@@ -936,11 +1060,24 @@ fn native_nodes(
             {
                 submenu_items.insert(node.id);
             }
+            // A declared role can stand on a control, and the host refuses the
+            // whole tree for a popup that is pressed or a focused help tag.
+            let help_tag = matches!(value, Some(AccessibilityValue::HelpTag));
+            let popup = matches!(
+                value,
+                Some(
+                    AccessibilityValue::Menu
+                        | AccessibilityValue::MenuBar
+                        | AccessibilityValue::ListBox
+                        | AccessibilityValue::Dialog
+                        | AccessibilityValue::AlertDialog
+                )
+            );
             let id = node.id.value();
             if let Some(value) = value {
                 values.insert(id, value);
             }
-            let focusable = node.actions.contains(&NativeAction::Focus);
+            let focusable = node.actions.contains(&NativeAction::Focus) && !help_tag;
             if node.id == snapshot.focus && focusable {
                 focus = Some(id);
             }
@@ -964,7 +1101,7 @@ fn native_nodes(
                 .map(|value| f64::from(value) * ui_scale),
                 enabled: !node.disabled,
                 focusable,
-                pressable: node.actions.contains(&NativeAction::Press),
+                pressable: node.actions.contains(&NativeAction::Press) && !popup && !help_tag,
             });
             continue;
         }
@@ -972,6 +1109,10 @@ fn native_nodes(
         if snapshot.part(node.id).is_some() {
             continue;
         }
+        // A scroll area of a panel that takes the keyboard's focus.
+        let region = matches!(runtime.kind, NodeKind::ScrollArea(_))
+            && within_panel.contains(&node.id)
+            && node.actions.contains(&NativeAction::Focus);
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let name = node.name.clone();
         let mut help = node.description.clone();
@@ -1005,7 +1146,7 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::ScrollArea(_), AccessRole::ScrollView)
-                if panel.is_some() && runtime.parent == panel =>
+                if region || panel.is_some() && runtime.parent == panel =>
             {
                 AccessibilityRole::Group
             }
@@ -1015,6 +1156,8 @@ fn native_nodes(
                 AccessibilityRole::StaticText
             }
             (NodeKind::Text(_), AccessRole::Heading(level)) => {
+                // The host takes levels 1 to 6 only.
+                let level = if level == 0 { 2 } else { level.min(6) };
                 value = Some(AccessibilityValue::Heading(level));
                 AccessibilityRole::StaticText
             }
@@ -1108,6 +1251,7 @@ fn native_nodes(
         // panel and its actions survive the catalogue's preview ScrollArea.
         let open_panel = app.popovers.panels().any(|parts| parts.panel == source);
         if table_leaf
+            || region
             || open_panel
             || routed_button
             || matches!(value, Some(AccessibilityValue::Chart(_)))
@@ -1154,9 +1298,24 @@ fn native_nodes(
         if parent.is_some_and(|id| !groups.contains(&id)) {
             continue;
         }
-        let Ok(frame) = walk.frames.get(source) else {
+        let Ok(mut frame) = walk.frames.get(source) else {
             continue;
         };
+        // In a panel the shared tree already says what is painted.
+        if within_panel.contains(&node.id) {
+            match node.bounds {
+                Some(painted) => {
+                    frame.origin.x = painted.origin.x;
+                    frame.origin.y = painted.origin.y;
+                    frame.size.width = painted.size.width;
+                    frame.size.height = painted.size.height;
+                }
+                None => continue,
+            }
+            if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
+                continue;
+            }
+        }
         if matches!(
             role,
             AccessibilityRole::Group | AccessibilityRole::Navigation
@@ -1201,20 +1360,59 @@ fn combobox_help(tree: &AppTree, editor: NodeId) -> Option<String> {
     Some(super::combobox::accessibility_help(&state, &field.value))
 }
 
+/// Whether this element is a panel made of nodes.
+fn is_panel(tree: &AppTree, role: AccessRole, source: NodeId) -> bool {
+    matches!(role, AccessRole::Dialog | AccessRole::AlertDialog)
+        || tree
+            .presentation::<ElementAttributes>(source)
+            .is_some_and(|attributes| {
+                attributes.0.iter().any(|(key, value)| {
+                    *key == "data-slot"
+                        && matches!(
+                            value.as_str(),
+                            "hover-card-content" | "navigation-menu-content"
+                        )
+                })
+            })
+}
+
 /// The AppKit role of a menu, list, tooltip or popup trigger, or of one of
 /// their rows. `None` leaves the element to the other rules.
 fn overlay_role(
+    tree: &AppTree,
     runtime: &mikui_runtime::Node,
     snapshot: &NativeSnapshot,
     node: &mikui_a11y::native::NativeNode,
 ) -> Option<(AccessibilityRole, Option<AccessibilityValue>)> {
     let expanded = snapshot.expanded(node.id);
+    let attribute = |name: &str| {
+        let attributes = &tree.presentation::<ElementAttributes>(runtime.id)?.0;
+        attributes
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
     let disclosure = |expanded| AccessibilityRole::Disclosure { expanded };
     let item = |checked| {
         let role = expanded.map_or(AccessibilityRole::Button, disclosure);
         (role, Some(AccessibilityValue::MenuItem { checked }))
     };
     Some(match node.role {
+        AccessRole::Dialog => (AccessibilityRole::Group, Some(AccessibilityValue::Dialog)),
+        AccessRole::AlertDialog => (
+            AccessibilityRole::Group,
+            Some(AccessibilityValue::AlertDialog),
+        ),
+        // A Navigation Menu, which holds its triggers, panels and links.
+        AccessRole::Navigation if attribute("data-slot") == Some("navigation-menu") => {
+            (AccessibilityRole::Navigation, None)
+        }
+        // A link of a Navigation Menu panel or bar.
+        AccessRole::Link if attribute("data-slot") == Some("navigation-menu-link") => (
+            AccessibilityRole::Link {
+                current: attribute("aria-current").is_some(),
+            },
+            None,
+        ),
         AccessRole::Menu => (AccessibilityRole::Group, Some(AccessibilityValue::Menu)),
         AccessRole::MenuBar => (AccessibilityRole::Group, Some(AccessibilityValue::MenuBar)),
         AccessRole::ListBox => (AccessibilityRole::Group, Some(AccessibilityValue::ListBox)),
