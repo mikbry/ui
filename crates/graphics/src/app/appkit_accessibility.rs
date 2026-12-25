@@ -3,7 +3,9 @@ mod text_field;
 #[cfg(test)]
 use super::menubar::accessibility as menus;
 use super::native_routes::{dispatch_action, dispatch_of, is_panel, routes, Dispatch, PressRoute};
-use super::overlay_accessibility::{self, Hits, PartKind};
+#[cfg(test)]
+use super::overlay_accessibility::PartKind;
+use super::overlay_accessibility::{self, Hits};
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::native::{
