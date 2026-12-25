@@ -483,17 +483,16 @@ mod user {
             let close = Rc::clone(&platform.close);
             let seen = Rc::new(seen);
 
-            // What shows, once the thread has said `event`.
-            let at = |event: &'static str, shown: [&'static str; 2]| {
+            // What shows, once the threads have said `events`, in any order.
+            let at = |events: &[&'static str], shown: [&'static str; 2]| {
                 let seen = Rc::clone(&seen);
-                let mut heard = false;
+                let mut missing = events.to_vec();
                 move |cx: &mut EventContext<'_>| {
-                    heard = heard
-                        || seen.try_recv().is_ok_and(|said| {
-                            assert_eq!(said, event);
-                            true
-                        });
-                    heard && texts(window(cx, 0)) == shown
+                    while let Ok(said) = seen.try_recv() {
+                        let event = missing.iter().position(|event| *event == said);
+                        missing.remove(event.unwrap_or_else(|| panic!("{said}")));
+                    }
+                    missing.is_empty() && texts(window(cx, 0)) == shown
                 }
             };
             let then = |label: &'static str| {
@@ -509,23 +508,22 @@ mod user {
             };
             let shows = |shown: [&'static str; 2]| step(move |cx| texts(window(cx, 0)) == shown);
             let steps = vec![
-                step(at("begin 1", ["", "Loading"])),
+                step(at(&["begin 1"], ["", "Loading"])),
                 give(Ok("Ada")),
                 shows(["Ada", ""]),
                 then("Reload"),
-                step(at("begin 1", ["Ada", "Loading"])),
+                step(at(&["begin 1"], ["Ada", "Loading"])),
                 give(Err("offline")),
                 shows(["Ada", "Error: offline"]),
                 then("User 2"),
-                step(at("begin 2", ["", "Loading"])),
+                step(at(&["begin 2"], ["", "Loading"])),
                 // A newer request takes the place of the running one.
                 then("User 1"),
-                step(at("stop 2", ["", "Loading"])),
-                step(at("begin 1", ["", "Loading"])),
+                step(at(&["stop 2", "begin 1"], ["", "Loading"])),
                 give(Ok("Grace")),
                 shows(["Grace", ""]),
                 then("User 2"),
-                step(at("begin 2", ["", "Loading"])),
+                step(at(&["begin 2"], ["", "Loading"])),
                 step(move |cx| {
                     close.set(Some(cx.shared.window_ids()[0]));
                     true
