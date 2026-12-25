@@ -142,6 +142,10 @@ pub(super) struct OverlayFrames {
     pub viewport: Rect,
 }
 
+/// A tooltip as painted: its node, what shows of it, and the place in the
+/// scene where its paint starts.
+pub(crate) type PaintedTooltip = (NodeId, Rect, usize);
+
 /// Owned geometry, frozen before the walk's source tree can change.
 #[derive(Debug)]
 pub struct FrameSnapshot {
@@ -166,7 +170,7 @@ pub struct FrameSnapshot {
     spinner_geometry: bool,
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
-    pub(crate) tooltips: Vec<(NodeId, Rect)>,
+    pub(crate) tooltips: Vec<PaintedTooltip>,
     /// Hover Card previews, painted after the layout.
     pub(crate) hover_cards: Vec<super::hover_card::PaintedCard>,
 }

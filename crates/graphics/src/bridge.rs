@@ -307,8 +307,8 @@ pub struct WgpuRendererRegistry {
     #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
-    /// Visible rectangles of the tooltips the current walk painted.
-    pub(crate) painted_tooltips: std::cell::RefCell<Vec<(NodeId, crate::types::Rect)>>,
+    /// The tooltips the current walk painted.
+    pub(crate) painted_tooltips: std::cell::RefCell<Vec<crate::walker::frames::PaintedTooltip>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -1868,10 +1868,11 @@ pub mod builtins {
             );
             let shown = shown_part(ctx.scene, rect);
             if shown.size.width > 0. && shown.size.height > 0. {
-                ctx.registry
-                    .painted_tooltips
-                    .borrow_mut()
-                    .push((node.id, shown));
+                ctx.registry.painted_tooltips.borrow_mut().push((
+                    node.id,
+                    shown,
+                    ctx.scene.primitives.len(),
+                ));
             }
             let from = ctx.scene.primitives.len();
             crate::components::tooltip(ctx.scene, rect, content, ctx.theme);

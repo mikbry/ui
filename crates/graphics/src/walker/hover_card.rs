@@ -179,8 +179,9 @@ pub(crate) fn viewport_hit_entry<'a>(
         .find(|entry| admits(tree, entry, layouts, scroll_viewports, viewport, cursor))
 }
 
-/// A preview as painted: its trigger, its card and the text rectangle in it.
-pub(crate) type PaintedCard = (NodeId, Rect, Rect);
+/// A preview as painted: its trigger, its card, the text rectangle in it and
+/// the place in the scene where its paint starts.
+pub(crate) type PaintedCard = (NodeId, Rect, Rect, usize);
 
 pub(super) fn paint(
     tree: &AppTree,
@@ -239,6 +240,7 @@ pub(super) fn paint(
             ctx.current_background,
             ctx.blend_space,
         );
+        let at = ctx.scene.primitives.len();
         let inner = crate::components::popover(ctx.scene, rect, panel);
         let corner_radii = CornerRadii::all(panel.corner_radius);
         ctx.scene.push_clip_rounded(rect, corner_radii);
@@ -248,7 +250,7 @@ pub(super) fn paint(
             style,
         });
         ctx.scene.pop_clip();
-        painted.push((trigger, rect, inner));
+        painted.push((trigger, rect, inner, at));
         // This is a pointer surface, never a keyboard stop or action.
         ctx.hits.push(HitTestEntry {
             node,

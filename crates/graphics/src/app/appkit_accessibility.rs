@@ -575,6 +575,7 @@ fn routes(
     let dialog = matches!(node.role, AccessRole::Dialog | AccessRole::AlertDialog);
     let focus = routed
         && (dialog
+            || is_panel_scroll_region(tree, access, target)
             || is_focus_control(tree, walk, source)
             || tree.get(source).is_some_and(|node| {
                 props(node, "context_menu_trigger").is_some()
@@ -585,6 +586,19 @@ fn routes(
         .then(|| hits.of(source).find_map(|hit| press_route(app, tree, hit)))
         .flatten();
     (focus, press)
+}
+
+/// Whether this is a scroll area of a panel, which the keyboard scrolls.
+fn is_panel_scroll_region(tree: &AppTree, access: &AccessTree, target: AccessTarget) -> bool {
+    let scrolls = tree
+        .get(target.owner())
+        .is_some_and(|node| matches!(node.kind, NodeKind::ScrollArea(_)));
+    scrolls
+        && std::iter::successors(access.parent_of(target), |&t| access.parent_of(t)).any(|t| {
+            access
+                .node(t)
+                .is_some_and(|node| is_panel(tree, node.role, t.owner()))
+        })
 }
 
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
@@ -1046,11 +1060,24 @@ fn native_nodes(
             {
                 submenu_items.insert(node.id);
             }
+            // A declared role can stand on a control, and the host refuses the
+            // whole tree for a popup that is pressed or a focused help tag.
+            let help_tag = matches!(value, Some(AccessibilityValue::HelpTag));
+            let popup = matches!(
+                value,
+                Some(
+                    AccessibilityValue::Menu
+                        | AccessibilityValue::MenuBar
+                        | AccessibilityValue::ListBox
+                        | AccessibilityValue::Dialog
+                        | AccessibilityValue::AlertDialog
+                )
+            );
             let id = node.id.value();
             if let Some(value) = value {
                 values.insert(id, value);
             }
-            let focusable = node.actions.contains(&NativeAction::Focus);
+            let focusable = node.actions.contains(&NativeAction::Focus) && !help_tag;
             if node.id == snapshot.focus && focusable {
                 focus = Some(id);
             }
@@ -1074,7 +1101,7 @@ fn native_nodes(
                 .map(|value| f64::from(value) * ui_scale),
                 enabled: !node.disabled,
                 focusable,
-                pressable: node.actions.contains(&NativeAction::Press),
+                pressable: node.actions.contains(&NativeAction::Press) && !popup && !help_tag,
             });
             continue;
         }
@@ -1082,6 +1109,10 @@ fn native_nodes(
         if snapshot.part(node.id).is_some() {
             continue;
         }
+        // A scroll area of a panel that takes the keyboard's focus.
+        let region = matches!(runtime.kind, NodeKind::ScrollArea(_))
+            && within_panel.contains(&node.id)
+            && node.actions.contains(&NativeAction::Focus);
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let name = node.name.clone();
         let mut help = node.description.clone();
@@ -1115,7 +1146,7 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::ScrollArea(_), AccessRole::ScrollView)
-                if panel.is_some() && runtime.parent == panel =>
+                if region || panel.is_some() && runtime.parent == panel =>
             {
                 AccessibilityRole::Group
             }
@@ -1125,6 +1156,8 @@ fn native_nodes(
                 AccessibilityRole::StaticText
             }
             (NodeKind::Text(_), AccessRole::Heading(level)) => {
+                // The host takes levels 1 to 6 only.
+                let level = if level == 0 { 2 } else { level.min(6) };
                 value = Some(AccessibilityValue::Heading(level));
                 AccessibilityRole::StaticText
             }
@@ -1218,6 +1251,7 @@ fn native_nodes(
         // panel and its actions survive the catalogue's preview ScrollArea.
         let open_panel = app.popovers.panels().any(|parts| parts.panel == source);
         if table_leaf
+            || region
             || open_panel
             || routed_button
             || matches!(value, Some(AccessibilityValue::Chart(_)))

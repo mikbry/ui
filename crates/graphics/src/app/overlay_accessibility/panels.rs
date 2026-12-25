@@ -208,6 +208,23 @@ fn place(
     }
 }
 
+/// Give the content of each open panel its painted bounds. This runs before
+/// the steps that know a control better than its frame does, such as an inline
+/// Select whose frame holds its list too: what they set is the last word.
+pub(super) fn place_content(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
+    for open in open_panels(app, tree) {
+        if access.get(open.panel).is_some() {
+            place(app, tree, walk, hits, access, open.panel);
+        }
+    }
+}
+
 /// Whether `trigger` opens a panel of these kinds, open or not.
 fn opens_a_panel(app: &WgpuApp, tree: &AppTree, trigger: NodeId) -> bool {
     let Some(parent) = tree.get(trigger).and_then(|node| node.parent) else {
@@ -266,7 +283,6 @@ pub(super) fn panels(
                 });
             }
         }
-        place(app, tree, walk, hits, access, id);
         // Open is what is painted.
         let Some(rect) = panel_rect(app, tree, walk, hits, id) else {
             access.set_bounds(target, unpainted());
@@ -330,6 +346,17 @@ pub(super) fn panels(
                 if let Some(menu) = access.parent_of(target).filter(|_| expanded) {
                     access.set_controls(target, menu);
                 }
+            }
+        } else if attribute(tree, id, "data-slot") == Some("navigation-menu-link") {
+            // The text under the title, which a host that reads the link as
+            // one element would otherwise drop.
+            let below = find(tree, id, &|id| {
+                attribute(tree, id, "data-slot") == Some("navigation-menu-description")
+            });
+            if let Some(description) = words(tree, below) {
+                access.amend(target, |node| {
+                    node.description = node.description.take().or(Some(description));
+                });
             }
         } else if access.expanded(target).is_none() && opens_a_panel(app, tree, id) {
             access.set_expanded(target, false);

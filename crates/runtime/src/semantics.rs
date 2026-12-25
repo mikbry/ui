@@ -290,11 +290,9 @@ pub fn declared_access_semantics(
         Some("tooltip") => AccessRole::Tooltip,
         Some("dialog") => AccessRole::Dialog,
         Some("alertdialog") => AccessRole::AlertDialog,
-        Some("heading") if matches!(node.kind, NodeKind::Text(_)) => AccessRole::Heading(
-            attribute("aria-level")
-                .and_then(|level| level.parse().ok())
-                .unwrap_or(2),
-        ),
+        Some("heading") if matches!(node.kind, NodeKind::Text(_)) => {
+            AccessRole::Heading(heading_level(attribute("aria-level")))
+        }
         // Only on a component's own element: a text or view declared as an
         // alert keeps the role hosts already publish for it.
         Some("alert") if matches!(node.kind, NodeKind::Custom { .. }) => AccessRole::Alert,
@@ -316,6 +314,18 @@ pub fn declared_access_semantics(
     };
     semantics.focusable &= !semantics.disabled;
     Some(semantics)
+}
+
+/// A declared `aria-level`. There is no level 0: without a positive whole
+/// number a heading is at level 2.
+fn heading_level(declared: Option<&str>) -> u8 {
+    let digits = declared.filter(|level| level.bytes().all(|byte| byte.is_ascii_digit()));
+    let level = digits.and_then(|level| match level.parse::<u8>() {
+        Ok(level) => Some(level),
+        // Digits that do not fit are still a level, above every other.
+        Err(_) => (!level.is_empty()).then_some(u8::MAX),
+    });
+    level.filter(|&level| level > 0).unwrap_or(2)
 }
 
 /// Derive a node's accessibility semantics from its kind and presentation slot (#68).
@@ -593,6 +603,35 @@ mod tests {
             let node = tree.get(id).unwrap();
             let declared = declared_access_semantics(&tree, node, access_semantics(node));
             assert_eq!(declared.unwrap().role, role);
+        }
+    }
+
+    #[test]
+    fn a_declared_heading_has_a_level_above_zero() {
+        for (declared, level) in [
+            (None, 2),
+            (Some("0"), 2),
+            (Some("-1"), 2),
+            (Some(""), 2),
+            (Some("two"), 2),
+            (Some("3"), 3),
+            (Some("7"), 7),
+            (Some("300"), u8::MAX),
+        ] {
+            let mut tree = AppTree::new();
+            let text = tree
+                .push_text(tree.root(), "Title", TextVariant::Body, "")
+                .unwrap();
+            let mut attributes = vec![("role", "heading".into())];
+            attributes.extend(declared.map(|level| ("aria-level", level.into())));
+            tree.set_presentation(text, ElementAttributes(attributes));
+            let node = tree.get(text).unwrap();
+            let semantics = declared_access_semantics(&tree, node, access_semantics(node));
+            assert_eq!(
+                semantics.unwrap().role,
+                AccessRole::Heading(level),
+                "{declared:?}"
+            );
         }
     }
 

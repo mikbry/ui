@@ -1082,11 +1082,8 @@ impl<'window> AccessibilityAttachment<'window> {
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, values, bars, popup);
+        let published = self.publish_candidate(ticket, nodes, focus, values, (bars, popup), paint);
         let mut state = self.publication.state.borrow_mut();
-        if published {
-            state.paint = paint;
-        }
         state.finish_publication(published);
         published
     }
@@ -1097,8 +1094,8 @@ impl<'window> AccessibilityAttachment<'window> {
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
         values: Values,
-        bars: &[u64],
-        popup: Option<u64>,
+        (bars, popup): (&[u64], Option<u64>),
+        paint: HashMap<u64, u32>,
     ) -> bool {
         if !self.is_current(&ticket) {
             return false;
@@ -1413,6 +1410,8 @@ impl<'window> AccessibilityAttachment<'window> {
         });
         state.live = true;
         state.nodes = nodes;
+        // With their elements, before any post: a callback may hit test.
+        state.paint = paint;
         state.focus = focus;
         state.geometry = Some(ticket.geometry);
         let changed_values: Vec<_> = state

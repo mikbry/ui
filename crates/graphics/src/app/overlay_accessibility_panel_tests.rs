@@ -1151,3 +1151,199 @@ fn a_trigger_behind_a_rounded_corner_stays_out() {
         }
     }
 }
+
+/// The size of the element of the first control `find` takes.
+fn size_of(app: &App, find: fn(&WgpuApp) -> NodeId) -> (f32, f32) {
+    let id = find(&app.borrow());
+    let access = read(app);
+    let node = access.node(id.into()).expect("a published control");
+    (node.bounds.size.width, node.bounds.size.height)
+}
+
+/// A panel that holds a control keeps the bounds the control's own step gave:
+/// an inline Select list is not part of its trigger.
+#[test]
+fn a_control_in_a_panel_keeps_its_own_bounds() {
+    use mikui_core::components::{
+        ContextMenu, Dialog, DropdownMenu, HoverCard, MenuEntry, Menubar, MenubarPanel, Popover,
+        Select, TextField, Tooltip,
+    };
+    type Find = fn(&WgpuApp) -> NodeId;
+    type Open = fn(&App, NodeId);
+    fn select() -> Select {
+        Select::new().option("Apple").option("Plum")
+    }
+    fn field(app: &WgpuApp) -> NodeId {
+        nodes_where(app, |k| matches!(k, NodeKind::TextField(_)))[0]
+    }
+    let by_press: Open = |app, id| press(app, id);
+    // A click only focuses a Combobox editor.
+    let by_arrow: Open = |app, id| {
+        let mut app = app.borrow_mut();
+        app.focus_tab_stop(id);
+        app.rebuild_scene_from_tree();
+        app.combobox_key(PhysicalKey::Code(KeyCode::ArrowDown), false, false);
+        app.rebuild_scene_from_tree();
+    };
+    let by_secondary: Open = |app, id| {
+        let point = on_screen_center(app, id);
+        let mut app = app.borrow_mut();
+        app.handle_secondary_press(point);
+        app.rebuild_scene_from_tree();
+    };
+    let by_focus: Open = |app, id| {
+        app.borrow_mut().focus_tab_stop(id);
+        app.borrow_mut().rebuild_scene_from_tree();
+    };
+    // `shut` lists the hosts the control does not open in: 0 is the Drawer,
+    // 1 the Dialog, 2 the Popover.
+    let run = |name: &str,
+               put: &dyn Fn(u8) -> App,
+               bare: App,
+               find: Find,
+               open: Option<(Open, &[u8])>| {
+        let want = size_of(&bare, find);
+        for host in 0..3 {
+            let app = put(host);
+            let opener = {
+                let app = app.borrow();
+                match host {
+                    1 => custom(&app, "alert_dialog_trigger"),
+                    _ => button(&app, "Host"),
+                }
+            };
+            press(&app, opener);
+            let closed = size_of(&app, find);
+            assert_eq!(closed.1, want.1, "{name}, host {host}");
+            let Some((open, shut)) = open else { continue };
+            let id = find(&app.borrow());
+            open(&app, id);
+            let access = read(&app);
+            let shown = match name {
+                // Its preview and its bubble are parts, not an expanded state.
+                "tooltip" => !role(&access, AccessRole::Tooltip).is_empty(),
+                _ => access.expanded(id.into()) == Some(true),
+            };
+            assert_eq!(shown, !shut.contains(&host), "{name}, host {host}");
+            if shown {
+                assert_eq!(size_of(&app, find), closed, "{name} open, host {host}");
+            }
+        }
+    };
+    macro_rules! case {
+        ($name:literal, $control:expr, $find:expr, $open:expr) => {
+            run(
+                $name,
+                &|host| {
+                    let core = match host {
+                        0 => page(Drawer::new(Button::new("Host"), "Host").child($control)),
+                        1 => page(Dialog::new("Host", "Host").child($control)),
+                        _ => page(Popover::new("Host", "Host").child($control)),
+                    };
+                    shared_app(core, WIDE)
+                },
+                shared_app(page($control), WIDE),
+                $find,
+                $open,
+            )
+        };
+    }
+    let select_of: Find = |app| custom(app, "select");
+    case!("select", select(), select_of, Some((by_press, &[])));
+    case!("native select", Select::native("Fruit"), select_of, None);
+    case!("combobox", fruit(), field, Some((by_arrow, &[1])));
+    case!("text field", TextField::new("abc"), field, None);
+    case!(
+        "context menu",
+        ContextMenu::new("Target").item("Copy"),
+        |app| custom(app, "context_menu_trigger"),
+        Some((by_secondary, &[1]))
+    );
+    case!(
+        "hover card",
+        HoverCard::new("Profile").content("Card"),
+        |app| custom(app, "hover_card_trigger"),
+        // Resting on it opens no preview inside a panel.
+        None
+    );
+    case!(
+        "dropdown",
+        DropdownMenu::new(Button::new("Menu")).entries([MenuEntry::new("Copy")]),
+        |app| button(app, "Menu"),
+        Some((by_press, &[2]))
+    );
+    case!(
+        "tooltip",
+        Tooltip::new("Saves it").trigger(Button::new("Save").on_press(|| {})),
+        |app| button(app, "Save"),
+        Some((by_focus, &[]))
+    );
+    case!(
+        "menubar",
+        Menubar::new("Commands")
+            .dropdown(MenubarPanel::new("File").entries([MenuEntry::new("New")])),
+        |app| nodes_where(app, |k| matches!(k, NodeKind::View(_)))
+            .into_iter()
+            .find(|&id| {
+                let core = app.core().unwrap().borrow();
+                mikui_core::components::overlay::is_trigger(core.tree(), id)
+                    && app.hit_test_entries().iter().any(|hit| hit.node == id)
+                    && core
+                        .tree()
+                        .presentation::<ElementAttributes>(id)
+                        .is_some_and(|found| {
+                            found
+                                .0
+                                .iter()
+                                .any(|(key, value)| *key == "role" && value == "menuitem")
+                        })
+            })
+            .expect("a menubar trigger"),
+        Some((by_press, &[2]))
+    );
+}
+
+/// A Popover inside another panel is its card, not the box laid out for it.
+#[test]
+fn a_nested_popover_is_its_card() {
+    use mikui_core::components::{Dialog, Popover};
+    let inner = || Popover::new("Info", "Details").child(Text::new("Body copy"));
+    for host in 0..3 {
+        let core = match host {
+            0 => page(Drawer::new(Button::new("Host"), "Host").child(inner())),
+            1 => page(Dialog::new("Host", "Host").child(inner())),
+            _ => page(Popover::new("Host", "Host").child(inner())),
+        };
+        let app = shared_app(core, WIDE);
+        let opener = {
+            let app = app.borrow();
+            match host {
+                1 => custom(&app, "alert_dialog_trigger"),
+                _ => button(&app, "Host"),
+            }
+        };
+        press(&app, opener);
+        let trigger = button(&app.borrow(), "Info");
+        press(&app, trigger);
+        let access = read(&app);
+        let found = all(&access, |node| {
+            node.role == AccessRole::Dialog && node.name.as_deref() == Some("Details")
+        });
+        assert_eq!(found.len(), 1, "host {host}");
+        let card = {
+            let app = app.borrow();
+            let panel = app.popovers.panels().find(|parts| parts.trigger == trigger);
+            let panel = panel.expect("an open popover").panel;
+            let core = app.core().unwrap().borrow();
+            let card = core.tree().get(panel).unwrap().children[0];
+            let layout = app.layouts.iter().find(|layout| layout.node == card);
+            layout.expect("a laid out card").rect
+        };
+        let bounds = rect(found[0].1.bounds);
+        assert!(
+            bounds.size.height <= card.size.height + 0.01
+                && bounds.size.width <= card.size.width + 0.01,
+            "host {host}: {bounds:?} {card:?}"
+        );
+    }
+}

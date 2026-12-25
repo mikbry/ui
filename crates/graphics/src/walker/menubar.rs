@@ -171,6 +171,9 @@ pub(crate) struct Popup {
     row_height: f32,
     // Preserve fractional trackpad input separately from the painted row.
     scroll: ScrollState,
+    /// The place in the scene where its paint starts.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub at: usize,
 }
 
 #[cfg(test)]
@@ -388,6 +391,7 @@ pub(crate) fn render_commands(
             committed: false,
         })
         .collect();
+    let at = scene.primitives.len();
     scene.push_clip(rect);
     let from = scene.primitives.len();
     let rows = menu_rows(scene, rect, None, &rows, metrics.theme);
@@ -413,5 +417,6 @@ pub(crate) fn render_commands(
         rows,
         row_height,
         scroll,
+        at,
     })
 }

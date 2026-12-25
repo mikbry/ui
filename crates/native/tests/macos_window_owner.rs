@@ -51,6 +51,24 @@ mod appkit {
         static INVALIDATIONS: Cell<usize> = const { Cell::new(0) };
         static RESIZE_AFTER: Cell<Option<(Id, Id)>> = const { Cell::new(None) };
         static AX_NOTIFICATIONS: RefCell<Vec<(Id, Id)>> = const { RefCell::new(Vec::new()) };
+        // A view and a screen point to hit test at the next layout change.
+        static HIT_DURING_LAYOUT: Cell<Option<(Id, f64, f64)>> = const { Cell::new(None) };
+        static HIT_FOUND: Cell<Option<Id>> = const { Cell::new(None) };
+    }
+
+    unsafe fn hit_test(view: Id, x: f64, y: f64) -> Id {
+        #[repr(C)]
+        struct At {
+            x: f64,
+            y: f64,
+        }
+        let hit: unsafe extern "C" fn(Id, Sel, At) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        hit(
+            view,
+            sel_registerName(c"accessibilityHitTest:".as_ptr()),
+            At { x, y },
+        )
     }
 
     // Capture the adapter's calls at the AppKit boundary without requiring an
@@ -67,6 +85,11 @@ mod appkit {
         AX_NOTIFICATIONS
             .with(|notifications| notifications.borrow_mut().push((target, notification)));
         post(target, notification);
+        if notification == NSAccessibilityLayoutChangedNotification {
+            if let Some((view, x, y)) = HIT_DURING_LAYOUT.with(Cell::take) {
+                HIT_FOUND.with(|found| found.set(Some(hit_test(view, x, y))));
+            }
+        }
         if let Some((window, event)) = RESIZE_AFTER.with(Cell::get) {
             if event == notification {
                 RESIZE_AFTER.with(|next| next.set(None));
@@ -1327,6 +1350,63 @@ mod appkit {
                     assert_eq!(at_center(child(menu, 0)), child(menu, 0));
                 }
             }
+            // The ranks of a frame are in force when it is announced: a hit
+            // test from the callback must not use those of the frame before.
+            let pair = |second: &str| {
+                vec![
+                    at(
+                        [10.0, 10.0, 80.0, 20.0],
+                        node(80, None, group, "Under", false),
+                    ),
+                    at(
+                        [10.0, 10.0, 80.0, 20.0],
+                        node(81, None, group, second, false),
+                    ),
+                ]
+            };
+            let ordered = |nodes, ranks: [(u64, u32); 2]| {
+                attachment.invalidate();
+                attachment.publish_in_paint_order(
+                    attachment.generation().unwrap(),
+                    nodes,
+                    None,
+                    Default::default(),
+                    ranks.into(),
+                )
+            };
+            assert!(ordered(pair("Over"), [(80, 2), (81, 1)]));
+            let first_on_top = child(view, 0);
+            assert_eq!(at_center(first_on_top), first_on_top);
+            let frame: Frame = query(first_on_top, c"accessibilityFrame");
+            let center = (
+                view,
+                frame.x + frame.width / 2.0,
+                frame.y + frame.height / 2.0,
+            );
+            HIT_DURING_LAYOUT.with(|at| at.set(Some(center)));
+            assert!(ordered(pair("Renamed"), [(80, 1), (81, 2)]));
+            let second = child(view, 1);
+            assert_eq!(HIT_FOUND.with(Cell::take), Some(second), "during the post");
+            assert_eq!(at_center(second), second);
+            // Neither a refused candidate nor one interrupted at its first
+            // post leaves an element to hit, and the retry has its own ranks.
+            let (x, y) = (center.1, center.2);
+            let elements = |found: Id| found == first_on_top || found == second;
+            assert!(!ordered(
+                vec![node(0, None, group, "Refused", false)],
+                [(80, 9), (81, 1)]
+            ));
+            assert!(!elements(hit_test(view, x, y)), "after a refusal");
+            RESIZE_AFTER.with(|next| {
+                next.set(Some((
+                    window.as_raw().as_ptr(),
+                    NSAccessibilityLayoutChangedNotification,
+                )))
+            });
+            assert!(!ordered(pair("Interrupted"), [(80, 2), (81, 1)]));
+            assert!(!elements(hit_test(view, x, y)), "after an interruption");
+            assert!(ordered(pair("Retried"), [(80, 2), (81, 1)]));
+            assert_eq!(hit_test(view, x, y), child(view, 0));
         }
 
         window.close();

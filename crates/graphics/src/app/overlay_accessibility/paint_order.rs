@@ -4,72 +4,55 @@
 use std::collections::HashMap;
 
 use mikui_a11y::{AccessTarget, AccessTree, PartId};
-use mikui_core::headless::toast::ToastTarget;
 
 use super::{PartKind, WalkSnapshot, WgpuApp};
-use crate::types::{Primitive, Rect};
 
-/// The place in the scene of the surface painted at `rect`, or the end of the
-/// scene, above everything, if it cannot be told.
-fn surface(app: &WgpuApp, rect: Option<Rect>) -> usize {
-    let primitives = &app.scene().primitives;
-    rect.and_then(|rect| {
-        primitives
-            .iter()
-            .rposition(|primitive| matches!(primitive, Primitive::Quad(quad) if quad.rect == rect))
-    })
-    .unwrap_or(primitives.len())
-}
-
-fn part(app: &WgpuApp, walk: &WalkSnapshot, access: &AccessTree, id: PartId) -> Option<usize> {
+/// Where a part was painted: the place its painter recorded, or the end of the
+/// scene, above everything, if there is none.
+fn part(app: &WgpuApp, walk: &WalkSnapshot, id: PartId) -> Option<usize> {
     let node = || walk.frames.painted_at(id.owner, false);
+    let recorded = |at: Option<usize>| at.unwrap_or(app.scene().primitives.len());
     Some(match PartKind::of(id)? {
         PartKind::MenubarTrigger(_) => node()?,
         PartKind::MenubarPopup(_) | PartKind::MenubarItem(..) => {
-            surface(app, app.menubars.popup.as_ref().map(|popup| popup.rect))
+            recorded(app.menubars.popup.as_ref().map(|popup| popup.at))
         }
         PartKind::ContextPopup | PartKind::ContextItem(_) => {
             let popup = app.context_popup.as_ref();
-            surface(
-                app,
-                popup.and_then(|popup| Some(popup.panel.as_ref()?.rect)),
-            )
+            recorded(popup.and_then(|popup| Some(popup.panel.as_ref()?.at)))
         }
         PartKind::ListBox
         | PartKind::ListHeading(_)
         | PartKind::ListOption(_)
         | PartKind::ListEmpty => {
             match app.comboboxes.painted_list() {
-                Some((editor, rect, _)) if editor == id.owner => surface(app, Some(rect)),
+                Some((editor, ..)) if editor == id.owner => recorded(app.comboboxes.painted_at()),
                 // A Select paints its list with its own node, or lifts it.
                 _ => walk.frames.painted_at(id.owner, true)?,
             }
         }
         PartKind::Tooltip => {
             let mut tooltips = walk.frames.tooltips.iter().rev();
-            let found = tooltips.find(|&&(owner, _)| owner == id.owner);
-            surface(app, found.map(|&(_, rect)| rect))
+            let found = tooltips.find(|&&(owner, ..)| owner == id.owner);
+            recorded(found.map(|&(.., at)| at))
         }
         PartKind::HoverCard | PartKind::HoverText => {
             let mut cards = walk.frames.hover_cards.iter();
             let found = cards.find(|&&(owner, ..)| owner == id.owner);
-            surface(app, found.map(|&(_, rect, _)| rect))
+            recorded(found.map(|&(.., at)| at))
         }
         PartKind::Toast(_) => {
-            // A toast and its buttons stand on its row.
-            let mut row = AccessTarget::Part(id);
-            while let Some(parent) = access.parent_of(row) {
-                row = parent;
-            }
-            let bounds = access.node(row)?.bounds;
-            let found = app.toasts.stacks().iter().find_map(|stack| {
-                stack.layout().hit_regions.iter().find(|region| {
-                    matches!(region.target, ToastTarget::MarkRead(_))
-                        && region.rect.origin.x == bounds.origin.x
-                        && region.rect.origin.y == bounds.origin.y
-                })
+            let key = (id.key >> 32) as u32;
+            let mut stacks = app.toasts.stacks().iter();
+            let found = stacks.find(|stack| {
+                stack.mount == id.owner
+                    && stack
+                        .stack()
+                        .active()
+                        .iter()
+                        .any(|toast| stack.key(toast.id) == Some(key))
             });
-            surface(app, found.map(|region| region.rect))
+            recorded(found.map(|stack| stack.painted_at()))
         }
     })
 }
@@ -88,7 +71,7 @@ pub(in crate::app) fn paint_order(
     for &target in targets.iter().rev() {
         let own = match target {
             AccessTarget::Node(id) => walk.frames.painted_at(id, false),
-            AccessTarget::Part(id) => part(app, walk, access, id),
+            AccessTarget::Part(id) => part(app, walk, id),
         };
         let at = own.or_else(|| below.get(&target).copied());
         let Some(at) = at else { continue };

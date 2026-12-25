@@ -225,6 +225,7 @@ pub(super) fn tree_with(
     if root != tree.root() && (hidden(tree, root) || tree.is_hidden_at_viewport(root, width)) {
         access.retain(|_| false);
     }
+    panels::place_content(app, tree, walk, hits, &mut access);
     let mut gone = HashSet::new();
     declared_popups(app, tree, walk, &mut access, &mut gone);
     menubars(app, tree, walk, hits, &mut access);
@@ -1083,7 +1084,7 @@ fn hover_cards(
             .iter()
             .find(|&&(painted, ..)| painted == source);
         access.set_expanded(trigger, card.is_some());
-        let Some(&(_, rect, text)) = card else {
+        let Some(&(_, rect, text, _)) = card else {
             continue;
         };
         let Some(content) = hover_card::content_id_of(tree, source) else {
@@ -1243,10 +1244,10 @@ fn hidden(tree: &AppTree, node: NodeId) -> bool {
 /// Tooltips the walk painted. Each describes its button, if it has one.
 fn tooltips(tree: &AppTree, walk: &WalkSnapshot, root: NodeId, access: &mut AccessTree) {
     let mut seen = HashMap::new();
-    for &(node, rect) in &walk.frames.tooltips {
+    for &(node, rect, _) in &walk.frames.tooltips {
         seen.insert(node, rect);
     }
-    for &(node, _) in &walk.frames.tooltips {
+    for &(node, ..) in &walk.frames.tooltips {
         let Some(rect) = seen.remove(&node) else {
             continue;
         };

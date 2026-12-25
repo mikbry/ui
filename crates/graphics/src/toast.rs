@@ -34,6 +34,8 @@ pub struct WgpuToastStack {
     keys: Vec<(ToastId, u32)>,
     placement: ToastPlacement,
     layout: PanelLayout<ToastTarget>,
+    // The place in the scene where the last paint of the rows starts.
+    painted_at: usize,
 }
 
 impl WgpuToastStack {
@@ -48,6 +50,7 @@ impl WgpuToastStack {
             deadlines: Vec::new(),
             keys: Vec::new(),
             layout: PanelLayout::default(),
+            painted_at: 0,
         })
     }
 
@@ -155,6 +158,7 @@ impl WgpuToastStack {
             Point::new(viewport.width - GUTTER - width, GUTTER),
             Size::new(width, height),
         );
+        self.painted_at = scene.primitives.len();
         toast_rows(
             scene,
             &mut self.layout,
@@ -164,6 +168,11 @@ impl WgpuToastStack {
             |target| target,
             placement == ToastPlacement::BottomRight,
         );
+    }
+
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(crate) fn painted_at(&self) -> usize {
+        self.painted_at
     }
 
     /// Pointer regions in paint order. Later entries win when regions overlap.
