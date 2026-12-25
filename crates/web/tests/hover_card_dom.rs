@@ -312,6 +312,7 @@ thread_local! {
 ///
 /// The first call replaces `performance.now()` for the rest of the page. It is
 /// never given back: time would run backwards for a card that is still there.
+/// The run time that the test runner prints is therefore too short.
 fn advance(ms: f64) {
     let performance = document().default_view().unwrap().performance().unwrap();
     let now = NOW.get().unwrap_or_else(|| {
@@ -330,12 +331,13 @@ fn stop_time() {
     advance(0.);
 }
 
-/// Wait for a state that must come. The limit only ends a broken test.
+/// Wait for a state that must come. The limit only ends a broken test, and is
+/// short enough for several to fail before the runner stops the whole file.
 async fn until(what: &str, ready: impl Fn() -> bool) {
     let start = js_sys::Date::now();
     while !ready() {
         assert!(
-            js_sys::Date::now() - start < 10_000.,
+            js_sys::Date::now() - start < 5_000.,
             "never happened: {what}"
         );
         sleep_ms(5).await;
@@ -406,7 +408,7 @@ async fn hovering_opens_it_after_the_open_delay_and_leaving_closes_it_after_the_
     assert!(open(), "must not close before the close delay has elapsed");
     advance(2.);
     until("it closes once the close delay has elapsed", || !open()).await;
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -427,7 +429,7 @@ async fn focusing_the_trigger_opens_it_the_same_way_hovering_does() {
 
     advance(31.);
     until("it opens", open).await;
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -464,7 +466,7 @@ async fn escape_closes_it_immediately_and_suppresses_a_reopen_while_still_hoveri
     advance(40.);
     settle().await;
     assert!(!open());
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -505,7 +507,7 @@ async fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later()
     advance(40.);
     settle().await;
     assert!(!open());
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -541,7 +543,7 @@ async fn escape_closes_it_even_while_focus_sits_elsewhere_entirely() {
         .expect("dispatch_event should succeed");
 
     assert!(!open());
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -607,11 +609,13 @@ fn hover(trigger: &web_sys::HtmlButtonElement) {
     trigger.dispatch_event(&enter).expect("dispatch_event");
 }
 
-async fn retire(trigger: &web_sys::HtmlButtonElement) {
+/// Take the card away. One whose trigger has left the page closes at the next
+/// event, so nothing is left to wait for.
+fn retire(trigger: &web_sys::HtmlButtonElement) {
+    trigger.remove();
     let leave = web_sys::MouseEvent::new("mouseleave").expect("MouseEvent::new");
     trigger.dispatch_event(&leave).expect("dispatch_event");
-    trigger.remove();
-    settle().await;
+    assert!(portal().is_none(), "the card is gone with its trigger");
 }
 
 #[wasm_bindgen_test]
@@ -659,7 +663,7 @@ async fn escape_from_a_focused_menu_item_is_left_to_the_menu_while_a_preview_is_
     ));
     bar.remove();
     drop(handler);
-    retire(&trigger).await;
+    retire(&trigger);
 }
 
 #[wasm_bindgen_test]
@@ -685,7 +689,7 @@ async fn clipping_uses_viewport_space_under_a_transformed_ancestor() {
         portal().is_none(),
         "a fully clipped trigger must not open a body portal"
     );
-    retire(&clipped).await;
+    retire(&clipped);
     box_.remove();
 
     // Partly visible: laid out at 30px (viewport 15px), 36px tall, so it still crosses the 20px viewport edge.
@@ -709,7 +713,7 @@ async fn clipping_uses_viewport_space_under_a_transformed_ancestor() {
         &tree.borrow(),
         trigger_node_id(&tree)
     ));
-    retire(&partial).await;
+    retire(&partial);
     box_.remove();
 }
 
@@ -730,7 +734,7 @@ async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_o
     advance(20.);
     until("the portal opens", || portal().is_some()).await;
     assert_eq!(portal().expect("portal").dir(), "rtl");
-    retire(&rtl).await;
+    retire(&rtl);
     scope.remove();
 
     let (nested, _tree) = mount_hover_card(
@@ -749,6 +753,6 @@ async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_o
     advance(20.);
     until("the portal opens", || portal().is_some()).await;
     assert_eq!(portal().expect("portal").dir(), "ltr");
-    retire(&nested).await;
+    retire(&nested);
     scope.remove();
 }
