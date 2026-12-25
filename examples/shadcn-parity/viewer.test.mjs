@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { collectSources } from './build-viewer-sources.mjs';
-import { readCatalogue } from './generate-viewer-catalogue.mjs';
 import { stampBuild } from './stamp-build.mjs';
 import { componentExample } from './viewer-source.mjs';
-import { digest, extractPage, textsFile, textsReport } from './generate-viewer-examples.mjs';
+import { catalogueFile, digest, extractPage, textsFile, textsReport } from './generate-viewer-examples.mjs';
 import { linkUrl, parseText, rowTexts } from './viewer-texts.mjs';
 import { documented, documentationLinks, paneUrls, pendingExamples, viewerState } from './viewer.mjs';
 
@@ -27,12 +26,10 @@ test('sidebar follows the alphabetical Base UI index, with Button Group inside B
   assert.ok(['attachment', 'bubble', 'marker', 'message'].every(id => ids.includes(id)));
 });
 
-test('docs refresh deduplicates navigation links and preserves acronyms and separate controls', () => {
-  const links = [...ids, 'button-group', 'button'].reverse()
-    .map(id => `<a href="/docs/components/base/${id}">${id}</a>`).join('');
-  assert.deepEqual(readCatalogue(links), entries);
+test('the pinned index gives the sidebar, with acronyms and without Button Group and Form', () => {
+  const pages = [...ids, 'button-group', 'form'].reverse();
+  assert.deepEqual(JSON.parse(catalogueFile(JSON.stringify({ pages }))), entries);
   assert.equal(entries.find(entry => entry.id === 'input-otp').label, 'Input OTP');
-  assert.throws(() => readCatalogue(''), /Base UI index/);
 });
 
 test('every selection and theme targets the same component in three live panes', () => {
