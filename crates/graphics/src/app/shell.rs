@@ -22,6 +22,9 @@ struct Shell {
     app: WgpuApp,
     /// The tree it was lent last.
     lent: Option<Weak<()>>,
+    /// A wake changed the tree and nothing was drawn since: what the host knows
+    /// of its layout, the hit areas included, is of the tree before.
+    outdated: bool,
 }
 
 /// Swaps the tree and the state back when dropped, also by a panic.
@@ -50,7 +53,11 @@ impl Shell {
         let core = mikui_core::components::Mikui::new();
         let mut app = crate::high_level::Mikui::from_core(core)?.into_app();
         app.outbox = Some(Rc::default());
-        Ok(Self { app, lent: None })
+        Ok(Self {
+            app,
+            lent: None,
+            outdated: false,
+        })
     }
 
     /// Run `run` on the host while it holds `window`'s tree and state. Every
@@ -127,7 +134,17 @@ impl Shell {
                 let native = shared.borrow_mut().native.take();
                 match native {
                     Some(Native::Window(native_id, event)) => {
+                        let presses = matches!(
+                            event,
+                            WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)
+                        );
+                        let draws = matches!(event, WindowEvent::RedrawRequested);
+                        let refresh = self.outdated && presses;
+                        self.outdated &= !(presses || draws);
                         self.act(window, context.platform, |app| {
+                            if refresh {
+                                app.rebuild_scene_from_tree();
+                            }
                             app.shell_window_event(native_id, event, &mut end);
                         });
                     }
@@ -164,6 +181,7 @@ impl Shell {
                 self.act(window, context.platform, |_| {});
                 // A view or a task changed the tree, and no input will.
                 if window.tree.is_dirty() {
+                    self.outdated = true;
                     context.platform.request_redraw(id);
                 }
             }

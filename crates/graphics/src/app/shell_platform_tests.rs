@@ -753,3 +753,79 @@ fn pointer_focus_and_theme_events_behave_and_reach_the_platform() {
         .expect("the mark");
     assert_eq!(calls[mark + 1..], [Call::Redraw]);
 }
+
+/// Between a press and its release a state turns the button off, and nothing
+/// is drawn: the release finds the button as it is now.
+#[test]
+fn a_release_after_a_view_changed_does_not_use_the_old_hit_areas() {
+    let presses = Rc::new(Cell::new(0));
+    let pressed = Rc::clone(&presses);
+    let application = Application::new();
+    let off = application.state(false);
+    let application = application.window(Window::new().view(move |_| {
+        let pressed = Rc::clone(&pressed);
+        Button::new("press")
+            .disabled(off.get())
+            .on_press(move || pressed.set(pressed.get() + 1))
+    }));
+    let release = || WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Released,
+        button: MouseButton::Left,
+    };
+    let steps = Rc::new(Cell::new(0));
+    let done = Rc::clone(&steps);
+    let mut platform = TestPlatform::new();
+    run_windows(
+        &mut platform,
+        application,
+        Box::new(move |shell, mut context, calls, _| match context.event {
+            PlatformEvent::Started => {
+                act(shell, &mut context, calls, |app| {
+                    app.rebuild_scene_from_tree();
+                    let rect = app.hit_test_entries()[0].rect;
+                    let device_id = DeviceId::dummy();
+                    let position = PhysicalPosition::new(
+                        f64::from(rect.origin.x + rect.size.width / 2.0),
+                        f64::from(rect.origin.y + rect.size.height / 2.0),
+                    );
+                    for event in [
+                        WindowEvent::CursorMoved {
+                            device_id,
+                            position,
+                        },
+                        WindowEvent::MouseInput {
+                            device_id,
+                            state: ElementState::Pressed,
+                            button: MouseButton::Left,
+                        },
+                    ] {
+                        app.own_window_event(event, &mut None);
+                    }
+                });
+                off.set(true);
+                done.set(1);
+            }
+            PlatformEvent::Wake => {
+                handle(shell, context, calls);
+                done.set(2);
+            }
+            PlatformEvent::Redraw(_) => {
+                // The release arrives before the redraw is served. Without a
+                // native window the host only gets ready for it, and the test
+                // hands it over.
+                let native = Native::Window(winit::window::WindowId::dummy(), release());
+                let cell = RefCell::new(Shared::default());
+                cell.borrow_mut().native = Some(native);
+                shell.handle(&mut context, &cell);
+                act(shell, &mut context, calls, |app| {
+                    app.own_window_event(release(), &mut None);
+                });
+                done.set(3);
+            }
+            _ => {}
+        }),
+    );
+    assert_eq!(steps.get(), 3);
+    assert_eq!(presses.get(), 0, "a button that is off was pressed");
+}
