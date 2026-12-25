@@ -1,11 +1,11 @@
 // Manual refresh. Read published example embeds, not snippets in installation
 // instructions or the component definitions in <ComponentSource>. The same
-// pages give the viewer its texts: what each component is for and what each
+// pinned index and pages give the viewer its sidebar and texts: what each component is for and what each
 // example shows. check-reference.mjs compares the files this writes, offline or
 // with the pin. Tests import the extraction without fetching anything.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { linkUrl, parseText } from './viewer-texts.mjs';
@@ -180,9 +180,9 @@ ${without.map(([id, list]) => `- ${id} (${list.length}): ${list.map(example => '
 }
 
 // One file of the pinned docs directory. A slow or busy host is tried again a
-// few times. The error says whether the host was `unreachable`: a page that it
+// few times, until the deadline. The error says whether the host was `unreachable`: a page that it
 // answers is missing is not.
-export async function fetchPinned(name, { fetch = globalThis.fetch, wait = delay, attempts = 4 } = {}) {
+export async function fetchPinned(name, { fetch = globalThis.fetch, wait = delay, attempts = 4, deadline = Infinity } = {}) {
   for (let attempt = 1; ; attempt++) {
     let failure;
     try {
@@ -194,9 +194,24 @@ export async function fetchPinned(name, { fetch = globalThis.fetch, wait = delay
       failure = Error(`${name}: ${error.cause?.code ?? error.message}`, { cause: error });
       failure.unreachable = true;
     }
-    if (!failure.unreachable || attempt >= attempts) throw failure;
+    if (!failure.unreachable || attempt >= attempts || Date.now() >= deadline) throw failure;
     await wait(1000 * 2 ** (attempt - 1));
   }
+}
+
+// Pages of the pinned index that the viewer leaves out.
+const leftOut = {
+  'button-group': 'shown inside Button',
+  form: 'in the index, but without a page',
+};
+
+// The sidebar file for the pinned index, in alphabetical order.
+export function catalogueFile(index) {
+  const label = id => id.split('-').map(word =>
+    word === 'otp' ? 'OTP' : word[0].toUpperCase() + word.slice(1)).join(' ');
+  const entries = JSON.parse(index).pages.filter(id => !Object.hasOwn(leftOut, id)).map(id => ({ id, label: label(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+  return JSON.stringify(entries, null, 2) + '\n';
 }
 
 // Calls `read` for each id, five at a time.
@@ -206,7 +221,7 @@ export async function inBatches(ids, read) {
   return results;
 }
 
-// The three files that hold what the pages say.
+// The files that hold what the pages say.
 export function textFiles(components) {
   const texts = textsFile(components);
   const pages = Object.fromEntries(Object.entries(components).map(([id, page]) => [id, page.examples.map(example => example.name)]));
@@ -214,12 +229,13 @@ export function textFiles(components) {
     'viewer-examples.json': JSON.stringify({ revision, pages }, null, 2) + '\n',
     'viewer-texts.json': JSON.stringify(texts, null, 2) + '\n',
     'VIEWER-TEXTS.md': textsReport(texts),
+    'viewer-catalogue.json': catalogueFile(JSON.stringify({ pages: Object.keys(components) })),
   };
 }
 
 async function main() {
   const file = name => new URL(name, import.meta.url);
-  const catalogue = JSON.parse(await readFile(file('viewer-catalogue.json')));
+  const catalogue = JSON.parse(catalogueFile(await fetchPinned('meta.json')));
   const components = {};
   const pages = await inBatches(catalogue.map(({ id }) => id), async id => [id, extractPage(id, await fetchPinned(`${id}.mdx`))]);
   for (const [id, { description, examples, dropped }] of pages) {

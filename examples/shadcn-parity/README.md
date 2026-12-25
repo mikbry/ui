@@ -39,8 +39,8 @@ node examples/shadcn-parity/check-reference.mjs             # check the stored f
 node examples/shadcn-parity/check-reference.mjs --upstream  # compare with the pinned pages
 ```
 
-The offline check also compares the vendored examples, recipes, images and
-styles with [their digests](viewer-reference/digests.json). After an intended
+The offline check also compares the vendored examples, recipes, images, fonts
+and styles with [their digests](reference-digests.json). After an intended
 change there, run `check-reference.mjs --record` and commit the list.
 
 After a rebuild, reload the page as usual. `build.sh` ends by giving the
@@ -54,8 +54,8 @@ offline. Button Group appears in the Button page, including for bookmarks
 using `?component=button-group`. The native Components example keeps its grouped
 catalogue. The viewer maps Conversation bookmarks to Message.
 
-Run `node examples/shadcn-parity/generate-viewer-catalogue.mjs --check`
-to compare with the live index. Omit `--check` to refresh the snapshot.
+`generate-viewer-examples.mjs` also refreshes the catalogue, from the index at
+the pinned revision.
 
 Button covers the [15 Base UI examples](https://ui.shadcn.com/docs/components/base/button)
 in documentation order. The middle pane uses [pinned Base Nova recipes](viewer-reference/README.md).

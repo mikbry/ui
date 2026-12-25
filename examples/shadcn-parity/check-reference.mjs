@@ -2,7 +2,7 @@
 //
 //   node check-reference.mjs             the stored files against each other and
 //                                        their digests; needs no network
-//   node check-reference.mjs --record    writes the digests of viewer-reference/
+//   node check-reference.mjs --record    writes the digests of the vendored files
 //                                        after an intended change there
 //   node check-reference.mjs --upstream  the stored texts, examples and catalogue
 //                                        against the pinned upstream pages
@@ -11,32 +11,33 @@
 // the first form on every change. Only parity-reference.yml runs the last one.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { catalogueFile } from './generate-viewer-catalogue.mjs';
-import { extractPage, fetchPinned, inBatches, textFiles } from './generate-viewer-examples.mjs';
+import { catalogueFile, extractPage, fetchPinned, inBatches, textFiles } from './generate-viewer-examples.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const digestsFile = 'viewer-reference/digests.json';
+const digestsFile = 'reference-digests.json';
 // What came from upstream, with the changes that viewer-reference/README.md
-// lists. The files that only assemble the page are not part of it.
-const vendored = ['assets', 'examples', 'ui', 'upstream', 'vendor',
-  'language-selector.tsx', 'reference.css', 'rhea-blue.css', 'shadcn-tailwind.css'];
-// Pages of the pinned index that the catalogue leaves out.
-const leftOut = {
-  'button-group': 'shown inside Button',
-  form: 'in the index, but without a page',
-};
+// lists, and what the reference loads with it. The files that only assemble the
+// page are not part of it.
+const kept = [
+  ...['assets', 'examples', 'ui', 'upstream', 'vendor', 'language-selector.tsx', 'reference.css', 'rhea-blue.css', 'shadcn-tailwind.css']
+    .map(name => `viewer-reference/${name}`),
+  'reference/checkbox.tsx', 'fonts', 'images', 'shadcn-source.css', 'tokens.css',
+];
+// Downloads are no longer repeated after this time, so that a host that never
+// answers is reported before the job runs out of its 20 minutes.
+const repeatFor = 8 * 60 * 1000;
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 
 export function referenceDigests(directory = here) {
-  const files = vendored.flatMap(name => name.includes('.') ? [name]
-    : readdirSync(join(directory, 'viewer-reference', name), { recursive: true, withFileTypes: true })
+  const files = kept.flatMap(name => name.includes('.') ? [name]
+    : readdirSync(join(directory, name), { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name !== '.DS_Store')
-      .map(entry => join(entry.parentPath, entry.name).slice(join(directory, 'viewer-reference').length + 1).replaceAll('\\', '/')));
+      .map(entry => relative(directory, join(entry.parentPath, entry.name)).replaceAll('\\', '/')));
   return Object.fromEntries(files.sort().map(file =>
-    [file, createHash('sha256').update(readFileSync(join(directory, 'viewer-reference', file))).digest('hex')]));
+    [file, createHash('sha256').update(readFileSync(join(directory, file))).digest('hex')]));
 }
 
 // The entries that differ between two objects.
@@ -49,12 +50,11 @@ export function storedProblems(directory = here) {
   const read = name => readFileSync(join(directory, name), 'utf8');
   const problems = [];
   const { components } = JSON.parse(read('viewer-texts.json'));
-  const expected = { ...textFiles(components), 'viewer-catalogue.json': json(catalogueFile(Object.keys(components))) };
-  for (const [name, content] of Object.entries(expected)) {
+  for (const [name, content] of Object.entries(textFiles(components))) {
     if (read(name) !== content) problems.push(`${name} was changed by hand, or does not belong to the pin and the stored texts. Run generate-viewer-examples.mjs`);
   }
   for (const file of differing(JSON.parse(read(digestsFile)), referenceDigests(directory))) {
-    problems.push(`viewer-reference/${file} does not match its digest. If the change is intended, run check-reference.mjs --record`);
+    problems.push(`${file} does not match its digest. If the change is intended, run check-reference.mjs --record`);
   }
   return problems;
 }
@@ -66,18 +66,17 @@ export async function upstreamProblems(directory = here, options = {}) {
   const { components } = read('viewer-texts.json');
   const catalogue = read('viewer-catalogue.json').map(({ id }) => id);
   const different = [], unreachable = [];
+  const deadline = Date.now() + repeatFor;
   const attempt = async (name, compare) => {
     try {
-      // Once a file has failed all its attempts the host is down: ask for the
-      // others once, so that the report comes before the job runs out of time.
-      const problem = compare(await fetchPinned(name, unreachable.length ? { ...options, attempts: 1 } : options));
+      const problem = compare(await fetchPinned(name, { deadline, ...options }));
       if (problem) different.push(problem);
     } catch (error) {
       (error.unreachable ? unreachable : different).push(error.message);
     }
   };
   await attempt('meta.json', text => {
-    const pages = JSON.parse(text).pages.filter(id => !(id in leftOut));
+    const pages = JSON.parse(catalogueFile(text)).map(({ id }) => id);
     const changed = [...pages.filter(id => !catalogue.includes(id)), ...catalogue.filter(id => !pages.includes(id))];
     return changed.length ? `viewer-catalogue.json differs from the pinned index: ${changed.join(', ')}` : undefined;
   });

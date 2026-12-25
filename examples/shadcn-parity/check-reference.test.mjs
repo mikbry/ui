@@ -17,9 +17,9 @@ function copy(t) {
   const directory = mkdtempSync(join(tmpdir(), 'mikui-reference-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   for (const file of ['viewer-texts.json', 'viewer-examples.json', 'viewer-catalogue.json', 'VIEWER-TEXTS.md']) cpSync(join(here, file), join(directory, file));
-  cpSync(join(here, 'viewer-reference'), join(directory, 'viewer-reference'), {
-    recursive: true, filter: source => !/viewer-reference\/(node_modules|dist)$/.test(source),
-  });
+  for (const file of ['viewer-reference', 'reference', 'fonts', 'images', 'shadcn-source.css', 'tokens.css', 'reference-digests.json']) {
+    cpSync(join(here, file), join(directory, file), { recursive: true, filter: source => !/reference\/(node_modules|dist)$/.test(source) });
+  }
   return directory;
 }
 
@@ -82,6 +82,8 @@ test('a change by hand in any stored file fails and names the file', async t => 
     ['VIEWER-TEXTS.md', '| Examples |', '| Rows |'],
     ['viewer-reference/examples/accordion-basic.tsx', 'export', ' export'],
     ['viewer-reference/shadcn-tailwind.css', 'height: 0;', 'height: 1px;'],
+    ['tokens.css', ':root {', ':root  {'],
+    ['images/attachment/workspace.webp', 'RIFF', 'RIFX'],
   ]) {
     const directory = copy(t);
     assert.equal((await run(directory)).code, 0);
@@ -125,13 +127,22 @@ test('a failed download is repeated, and then counts as not reachable, not as di
   }
 });
 
-test('a host that is down is reported without repeating every page', async () => {
+test('an unreachable page does not stop another page from being repeated and compared', async () => {
+  const changed = page({ ...stored.components.alert, description: 'Another description.' });
+  const { code, output } = await run(here, ['--upstream'], upstream((name, request) =>
+    name === 'meta.json' ? 503 : name === 'alert.mdx' ? (request === 1 ? 503 : changed) : undefined));
+  assert.equal(code, 1);
+  assert.match(output, /^different: .*alert$/m);
+  assert.match(output, /^not reachable: meta\.json/m);
+});
+
+test('a host that stays down is asked once for each page after the deadline', async () => {
   const host = upstream(() => 503);
-  const { code, output } = await run(here, ['--upstream'], host);
+  const { code, output } = await run(here, ['--upstream'], { ...host, deadline: 0 });
   assert.equal(code, 3);
   const files = Object.keys(stored.components).length + 1;
   assert.equal(output.match(/^not reachable: /gm).length, files);
-  assert.equal(host.requests.length, files + 3);
+  assert.equal(host.requests.length, files);
 });
 
 test('a page or an index that differs fails, also when another page is not reachable', async () => {
@@ -163,7 +174,7 @@ test('CI checks the reference offline, and only its own workflow reads the pinne
   const ci = readFileSync(join(workflows, 'ci.yml'), 'utf8');
   const steps = ci.split('\n').filter(line => !line.trim().startsWith('#')).join('\n');
   assert.match(steps, /run: node examples\/shadcn-parity\/check-reference\.mjs$/m);
-  assert.doesNotMatch(steps, /--upstream|generate-viewer-(examples|catalogue)\.mjs/);
+  assert.doesNotMatch(steps, /--upstream|generate-viewer-examples\.mjs/);
   // Each job that builds the reference does so with its hosts blocked.
   const building = steps.split(/^(?=  [\w-]+:$)/m).filter(job => job.includes('examples/shadcn-parity/build.sh'));
   assert.equal(building.length, 3);
