@@ -5,6 +5,10 @@ Recorded for issue #1333. The design is
 December 2026 on an Apple M4 Max; the raw records are in
 [`20261225T162903Z-5a2112d0`](20261225T162903Z-5a2112d0/summary.md).
 
+The records name a commit of the working branch. Its `crates` tree,
+`5a2112d0`, is the state of the code that ran; the merged code differs from it
+in one test only.
+
 ## Results
 
 All five runs are valid: the screen was unlocked, every frame after the first
