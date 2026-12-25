@@ -2,8 +2,9 @@
 //! makes one event loop in a process, and some systems want it on the main
 //! thread, so each case runs in a child process of this binary.
 //!
-//! On Linux this needs a display. Without one the test says that it was
-//! skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a failure.
+//! On Linux a window needs a display. Without one the cases with a window are
+//! skipped, the test says so, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
+//! failure.
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() {
@@ -41,6 +42,8 @@ mod cases {
     const CASE: &str = "MIKUI_WINIT_CASE";
     /// How long a case may take before it fails.
     const DEADLINE: Duration = Duration::from_secs(60);
+    /// The case that opens no window, so it runs without a display too.
+    const NO_WINDOW: &str = "a_starving_loop_fails_the_flood_check";
 
     const CASES: &[(&str, fn())] = &[
         ("a_wake_from_another_thread_reaches_a_sleeping_window", wake),
@@ -50,7 +53,7 @@ mod cases {
             executor,
         ),
         ("a_flood_of_wakes_delays_nothing", flood),
-        ("a_starving_loop_fails_the_flood_check", starving),
+        (NO_WINDOW, starving),
         ("refused_content_leaves_the_event_loop_unused", refused),
         (
             "the_clipboard_is_the_host_the_platform_was_given",
@@ -72,20 +75,19 @@ mod cases {
             case();
             return;
         }
-        if cfg!(target_os = "linux")
-            && std::env::var_os("DISPLAY").is_none()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none()
-        {
+        let display = !cfg!(target_os = "linux")
+            || std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if !display {
             assert!(
                 std::env::var("MIKUI_REQUIRE_DISPLAY").as_deref() != Ok("1"),
                 "winit_platform: a display is required and none is set"
             );
-            println!("winit_platform: skipped, no display");
-            return;
+            println!("winit_platform: skipped the cases with a window, no display");
         }
         let failed: Vec<_> = CASES
             .iter()
-            .filter(|(name, _)| !passes(name))
+            .filter(|(name, _)| (display || *name == NO_WINDOW) && !passes(name))
             .map(|(name, _)| *name)
             .collect();
         assert!(failed.is_empty(), "winit_platform failed: {failed:?}");
@@ -433,6 +435,8 @@ mod cases {
         /// The wakes seen when the window could be asked to close.
         close_at: Option<usize>,
         closed: bool,
+        /// A turn with its wake has ended since the last answer came.
+        complete: bool,
     }
 
     impl Flood {
@@ -452,9 +456,13 @@ mod cases {
                     self.woken = true;
                 }
                 Seen::Waiting => {
-                    if self.wakes > 0 && !std::mem::take(&mut self.woken) {
+                    let woken = std::mem::take(&mut self.woken);
+                    if self.wakes > 0 && !woken {
                         return Err("the flood stopped: a turn had no wake".into());
                     }
+                    // Only here is it known that the flood went on past the
+                    // last answer.
+                    self.complete |= woken && self.answered();
                 }
                 Seen::Timer => self.timer = true,
                 // A new window draws by itself before it is asked to.
@@ -489,6 +497,10 @@ mod cases {
         }
 
         fn done(&self) -> bool {
+            self.complete
+        }
+
+        fn answered(&self) -> bool {
             self.timer
                 && (self.redraw || !self.draws)
                 && (!self.clicks || (self.input && self.closed))
@@ -605,9 +617,9 @@ mod cases {
             assert!(error.starts_with(with), "{error}, not {with}");
         };
 
-        assert_eq!(run(&asked(&[Redraw, Input, Closed])), Ok(()));
+        assert_eq!(run(&asked(&[Redraw, Input, Closed, Wake, Waiting])), Ok(()));
         // What Linux and Windows wait for.
-        for (draws, events) in [(true, asked(&[Redraw])), (false, asked(&[]))] {
+        for (draws, events) in [(true, asked(&[Redraw, Wake, Waiting])), (false, asked(&[]))] {
             let mut check = Flood::new(draws, false);
             assert!(events.into_iter().all(|seen| check.see(seen).is_ok()) && check.done());
         }
@@ -617,6 +629,15 @@ mod cases {
         refused(&asked(&[Redraw]), "no input");
         refused(&asked(&[Redraw, Input]), "the close request");
         refused(&[Wake, Waiting, Waiting], "the flood stopped");
+        // Wakes that stop as the last answer comes: that turn's end refuses.
+        let mut timer_only = [Wake, Waiting].repeat(ASK_AFTER);
+        timer_only.push(Timer);
+        for (draws, events) in [(false, timer_only), (true, asked(&[Redraw]))] {
+            let mut check = Flood::new(draws, false);
+            assert!(events.into_iter().all(|seen| check.see(seen).is_ok()) && !check.done());
+            let error = check.see(Waiting).expect_err("the flood stopped");
+            assert!(error.starts_with("the flood stopped"), "{error}");
+        }
     }
 
     #[cfg(target_os = "macos")]
