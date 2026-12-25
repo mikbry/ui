@@ -218,7 +218,7 @@ test('a damaged list of stand-ins is refused, so none can show as a match', () =
     { examples: { 'a/x': [{ ...entry, renderers: [] }] } }, { examples: { 'a/x': [{ ...entry, renderers: ['console'] }] } }];
   for (const file of bad) assert.throws(() => standInsData(file), /expected shape/, JSON.stringify(file));
   const stored = standInsData(JSON.parse(readFileSync(new URL('./viewer-stand-ins.json', import.meta.url), 'utf8')));
-  assert.equal(standInsOf(stored, 'dom', 'select', 'demo')[0].shown, 'Native Select');
+  assert.equal(standInsOf(stored, 'dom', 'select', 'demo')[0].part, 'Select');
   assert.deepEqual(standInsOf(stored, 'dom', 'native-select', 'demo'), []);
 });
 
