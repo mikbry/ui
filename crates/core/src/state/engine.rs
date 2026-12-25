@@ -381,6 +381,11 @@ impl Inner {
         true
     }
 
+    /// Keep a view due without waking the loop, for a host that runs it later.
+    pub(crate) fn keep_due(&self, view: Key) {
+        lock(&self.ready).due.insert(view);
+    }
+
     /// The views that are asked for, which a pass takes over.
     pub(crate) fn take_due(&self) -> BTreeSet<Key> {
         std::mem::take(&mut lock(&self.ready).due)

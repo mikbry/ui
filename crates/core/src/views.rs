@@ -1167,6 +1167,12 @@ pub(crate) fn run_due(engine: &Inner, registry: &LoweringRegistry, windows: &mut
             continue;
         }
         let window = &mut windows[index];
+        if window.wait.on {
+            window.wait.held = true;
+            engine.keep_due(view);
+            continue;
+        }
+        window.wait.ran = true;
         let (views, result) =
             run_view(engine, registry, &mut window.tree, view, &mut window.errors);
         built.extend(views.into_iter().map(|view| (view, result.is_ok())));
