@@ -1427,6 +1427,81 @@ fn the_focus_of_an_unmapped_control_goes_to_what_holds_it() {
     assert!(focused.focusable && !focused.actions.contains(&NativeAction::Focus));
 }
 
+/// Asking for the focus a control already has shows it again, once the page
+/// was scrolled away from it.
+#[test]
+fn a_focus_request_shows_the_control_that_already_has_the_focus() {
+    let mut area = ScrollArea::new().class("h-48");
+    for index in 0..4 {
+        area = area.child(Text::new(format!("Line {index}")));
+    }
+    area = area.child(Button::new("Run").on_press(|| {}));
+    for index in 0..20 {
+        area = area.child(Text::new(format!("More {index}")));
+    }
+    let app = shared_app(Mikui::new().child(area), WIDE);
+    let button = nodes_where(&app.borrow(), |k| matches!(k, NodeKind::Button(_)))[0];
+    assert!(tab_to(&mut app.borrow_mut(), button));
+    read(&app);
+    let (mut owner, surface) = owner_of(app);
+    let whole = pressable(&turn(&mut owner, surface), "Run").bounds.unwrap();
+    // Half of the button leaves over the top edge.
+    let by = whole.origin.y + whole.size.height / 2.;
+    let scroll = |app: &mut WgpuApp| {
+        let page = app.scroll_area_ids()[0];
+        assert!(app.scroll_area_by(page, by));
+    };
+    owner
+        .turn(surface, || {}, scroll, |_| true, |_, _, _, _| ())
+        .expect("published");
+    let cut = turn(&mut owner, surface);
+    let run = pressable(&cut, "Run");
+    assert_eq!(cut.focus, run.id, "still focused");
+    let cut_at = run.bounds.unwrap();
+    assert!(cut_at.origin.y < whole.origin.y, "{cut_at:?}");
+    assert!(request(&owner, run.id, NativeAction::Focus));
+    turn(&mut owner, surface);
+    let shown = turn(&mut owner, surface);
+    let run = pressable(&shown, "Run");
+    assert_eq!(shown.focus, run.id);
+    let bounds = run.bounds.unwrap();
+    assert!(bounds.origin.y >= 0., "{bounds:?}");
+    assert_eq!(bounds.size, whole.size);
+}
+
+/// A link or button made of a view hides only the text it already says.
+#[test]
+fn text_a_control_does_not_say_stays_readable() {
+    let app = rest(
+        View::new()
+            .child(
+                Item::new("Billing")
+                    .description("Your last invoice is due")
+                    .link("/billing"),
+            )
+            .child(
+                Marker::new("Three new messages")
+                    .accessible_name("Open the inbox")
+                    .link("/inbox"),
+            )
+            .child(Marker::new("Read more").link("/more")),
+    );
+    let (_, _, snapshot) = check("links of the page", app);
+    let count = |name: &str, role: AccessRole| {
+        named_nodes(&snapshot, name)
+            .iter()
+            .filter(|node| node.role == role)
+            .count()
+    };
+    for link in ["Billing", "Open the inbox", "Read more"] {
+        assert_eq!(count(link, AccessRole::Link), 1, "{link}");
+        assert_eq!(count(link, AccessRole::StaticText), 0, "{link} twice");
+    }
+    for text in ["Your last invoice is due", "Three new messages"] {
+        assert_eq!(count(text, AccessRole::StaticText), 1, "{text}");
+    }
+}
+
 /// Each form, open, in a fresh owner: for the mapping tests of one host.
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub(in crate::app) fn each_overlay(mut run: impl FnMut(&str, Owner, Surface)) {

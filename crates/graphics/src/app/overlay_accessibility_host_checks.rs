@@ -16,7 +16,7 @@ fn is_of_an_overlay(access: &AccessTree, target: AccessTarget, node: &AccessNode
         .filter_map(|t| access.node(t))
         .map(|node| node.role)
         .collect();
-    // The text of a control that is named by it is not an element of its own.
+    // The text inside a control belongs to the control, not to an overlay.
     if above
         .iter()
         .any(|role| matches!(role, AccessRole::Button | AccessRole::Link))

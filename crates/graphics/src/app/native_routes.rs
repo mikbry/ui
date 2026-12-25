@@ -376,6 +376,8 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
                 // The host can move the editor independently of keyboard
                 // focus. Repair only that handoff, preserving live preedit.
                 app.handle_text_field_focus_click(Some(node));
+                // The page may have been scrolled away from it since.
+                app.scroll_into_view(node);
             } else {
                 app.focus_tab_stop(node);
             }

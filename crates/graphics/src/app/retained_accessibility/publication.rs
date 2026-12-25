@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use mikui_a11y::{AccessTarget, AccessTree};
+use mikui_a11y::{AccessNode, AccessTarget, AccessTree};
 use mikui_core::components::{combobox, popover};
 use mikui_runtime::{AccessAction, AccessRole, ActionId, AppTree, NodeId, NodeKind, RuntimeCtx};
 
@@ -166,19 +166,47 @@ fn mapped(tree: &AppTree, placed: &HashSet<NodeId>, id: NodeId) -> bool {
     }
 }
 
-/// Whether what is above an element leaves it out: the text of a control that
-/// is named by it, and the boxes that lay a menu out.
+/// Whether a control already says these words, in its name or description.
+fn says(control: &AccessNode, words: &str) -> bool {
+    let words: Vec<_> = words.split_whitespace().collect();
+    [&control.name, &control.description]
+        .into_iter()
+        .flatten()
+        .any(|said| {
+            let said: Vec<_> = said.split_whitespace().collect();
+            words.is_empty() || said.windows(words.len()).any(|part| part == words)
+        })
+}
+
+/// Whether what is above an element leaves it out: what a control made of a
+/// view already says, and the boxes that lay it or a menu out.
 fn left_out(tree: &AppTree, access: &AccessTree, target: AccessTarget) -> bool {
     let above = || {
         std::iter::successors(access.parent_of(target), |&t| access.parent_of(t))
-            .filter_map(|t| Some((t, access.node(t)?.role)))
+            .filter_map(|t| Some(access.node(t)?.role))
     };
-    let named_by_it = above().any(|(control, role)| {
-        matches!(role, AccessRole::Button | AccessRole::Link)
-            && matches!(control, AccessTarget::Node(id) if matches!(
+    let passive = access.node(target).filter(|node| {
+        !node.focusable
+            && node.actions.is_empty()
+            && matches!(
+                node.role,
+                AccessRole::Generic
+                    | AccessRole::Group
+                    | AccessRole::StaticText
+                    | AccessRole::Heading(_)
+                    | AccessRole::Image
+            )
+    });
+    let said_by_a_control = passive.is_some_and(|node| {
+        std::iter::successors(access.parent_of(target), |&t| access.parent_of(t)).any(|t| {
+            matches!(t, AccessTarget::Node(id) if matches!(
                 tree.get(id).map(|node| &node.kind),
                 Some(NodeKind::View(_))
-            ))
+            )) && access.node(t).is_some_and(|control| {
+                matches!(control.role, AccessRole::Button | AccessRole::Link)
+                    && says(control, node.name.as_deref().unwrap_or_default())
+            })
+        })
     });
     let layout_of_a_menu = matches!(target, AccessTarget::Node(_))
         && access.node(target).is_some_and(|node| {
@@ -187,8 +215,8 @@ fn left_out(tree: &AppTree, access: &AccessTree, target: AccessTarget) -> bool {
                 AccessRole::Generic | AccessRole::Group | AccessRole::ScrollView
             )
         })
-        && above().any(|(_, role)| matches!(role, AccessRole::Menu | AccessRole::MenuBar));
-    named_by_it || layout_of_a_menu
+        && above().any(|role| matches!(role, AccessRole::Menu | AccessRole::MenuBar));
+    said_by_a_control || layout_of_a_menu
 }
 
 fn shows(rect: mikui_layout::Rect) -> bool {
