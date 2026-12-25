@@ -375,7 +375,7 @@ fn trace() -> View {
         .child(
             Collapsible::new("Ran node --version")
                 .quiet_trigger()
-                .open(true)
+                .default_open(true)
                 .child(
                     CodeBlock::new(
                         r##"$ node --version
@@ -390,7 +390,7 @@ v24.18.0"##,
         .child(
             Collapsible::new("Failed to run pnpm dev")
                 .quiet_trigger()
-                .open(true)
+                .default_open(true)
                 .child(
                     CodeBlock::new(
                         r##"$ pnpm dev

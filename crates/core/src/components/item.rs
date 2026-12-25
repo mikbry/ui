@@ -56,11 +56,14 @@ pub struct Item {
     size: ItemRecipeSize,
     class: String,
     link: Option<(String, bool)>,
+    origin: crate::origin::Origin,
 }
 
 impl Item {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             title: title.into(),
             title_detail: None,
             description: None,
@@ -453,6 +456,7 @@ impl LowerToTree for Item {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = item::item(
             self.variant,
             self.size,
@@ -549,11 +553,14 @@ pub struct ItemGroup {
     width: Option<ItemWidth>,
     spacing: Option<ItemSpacing>,
     direction: Option<Direction>,
+    origin: crate::origin::Origin,
 }
 
 impl ItemGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             separated: true,
             class: String::new(),
@@ -674,6 +681,7 @@ impl ItemGroup {
 }
 
 impl Default for ItemGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -688,6 +696,7 @@ impl LowerToTree for ItemGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = item::group(self.width, self.spacing);
         let authored = StyleClass::from_str(&self.class).parse()?;
         let gap = recipe.gap.or_else(|| {

@@ -121,15 +121,29 @@ impl AvatarGroupCount {
 }
 
 /// Display avatars with overlapping inline edges in source order.
-#[derive(Default)]
 pub struct AvatarGroup {
     avatars: Vec<Avatar>,
     compact_limit: Option<usize>,
     count: Option<AvatarGroupCount>,
     class: String,
+    origin: crate::origin::Origin,
+}
+
+impl Default for AvatarGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            avatars: Default::default(),
+            compact_limit: Default::default(),
+            count: Default::default(),
+            class: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl AvatarGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -166,6 +180,7 @@ impl LowerToTree for AvatarGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let mut group =
             View::new().class(format!("{} {class}", mikui_style::avatar::group().class));
@@ -215,6 +230,7 @@ impl LowerToTree for AvatarGroup {
                         handle: resize_group,
                     },
                 );
+                tree.declare_ids::<crate::components::view_input::ViewInput>(id);
             }
         }
         Ok(id)
@@ -270,11 +286,14 @@ pub struct Avatar {
     size: Option<AvatarSize>,
     badge: Option<AvatarBadge>,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Avatar {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(fallback: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             fallback: fallback.into(),
             image: None,
             size: None,
@@ -328,6 +347,7 @@ impl LowerToTree for Avatar {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let size = self
             .size

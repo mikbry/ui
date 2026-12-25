@@ -24,6 +24,7 @@ pub struct Image {
     fit: ImageFit,
     width: u32,
     height: u32,
+    origin: crate::origin::Origin,
 }
 
 impl Image {
@@ -34,11 +35,13 @@ impl Image {
     /// node's source keeps the *original encoded bytes*, not the decoded
     /// pixels, so a backend with its own decoder (a browser's native
     /// `<img>`) never pays for a redundant decode.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_encoded(bytes: impl Into<Vec<u8>>) -> Result<Self, ImageDecodeError> {
         let bytes = bytes.into();
         let format = sniff_format(&bytes)?;
         let decoded = decode_rgba8(&bytes, format)?;
         Ok(Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             alt: None,
             source: Some(ImageSource::Encoded { format, bytes }),
@@ -50,6 +53,7 @@ impl Image {
 
     /// Decode to monochrome with a brightness multiplier (1.0 preserves
     /// luminance). Keep the alpha channel and encode once for all backends.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_monochrome(bytes: &[u8], brightness: f32) -> Result<Self, ImageDecodeError> {
         let mut pixels = decode_rgba8(bytes, sniff_format(bytes)?)?;
         // Slice::as_chunks requires Rust 1.88. The workspace supports 1.87.
@@ -68,6 +72,7 @@ impl Image {
             encoder.write_header()?.write_image_data(&pixels.rgba)?;
         }
         Ok(Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             source: Some(ImageSource::Encoded {
                 format: mikui_runtime::ImageFormat::Png,
@@ -84,8 +89,10 @@ impl Image {
     /// renderer (e.g. `mikui_graphics::Renderer::register_texture`). `width`/
     /// `height` are the host's own — this crate never touches a real GPU
     /// resource to ask a texture its size.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_texture(handle: TextureHandle, width: u32, height: u32) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             alt: None,
             source: Some(ImageSource::Texture(handle)),
@@ -146,6 +153,7 @@ impl LowerToTree for Image {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let source = self
             .source

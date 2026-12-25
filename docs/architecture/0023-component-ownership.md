@@ -254,7 +254,7 @@ View::new()
     .child(
         Checkbox::new()
             .id("alerts")
-            .checked(true)
+            .default_checked(true)
             .indeterminate(false)
             .disabled(false)
             .class("shrink-0")

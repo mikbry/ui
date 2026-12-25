@@ -700,6 +700,8 @@ pub struct AppTree {
     /// caret-visibility decision (should `mikui-graphics` paint one this frame?)
     /// lives in the shared tree, not duplicated per backend.
     focused_text_field: Option<NodeId>,
+    /// A component is being lowered, so what is attached is the view's.
+    building: bool,
     /// Values waiting for a host to fire their handlers, oldest first.
     reports: std::collections::VecDeque<(ActionId, ActionValue)>,
     /// The value each composing `TextField` had before its composition. Kept
@@ -766,6 +768,13 @@ fn remap_value<T: crate::reconcile::RemapIds + 'static>(
     std::rc::Rc::new(value.remap_ids(ids))
 }
 
+#[cfg(debug_assertions)]
+#[derive(Clone, Debug)]
+pub(crate) struct NodeMeta {
+    /// The application line that created the node's component.
+    source: Option<&'static std::panic::Location<'static>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Slot {
     generation: u32,
@@ -780,12 +789,43 @@ pub(crate) struct Slot {
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
     pub(crate) after: Option<crate::reconcile::AfterRun>,
     pub(crate) before: Option<crate::reconcile::BeforeCompare>,
+    /// Facts about the node that no renderer reads. Writing them does not mark
+    /// it. Release builds have none yet.
+    #[cfg(debug_assertions)]
+    pub(crate) meta: Option<Box<NodeMeta>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
     /// `max` of `own_revision` and every descendant's `subtree_revision`
     /// (#229) — the value [`AppTree::subtree_revision`] returns.
     subtree_revision: u64,
+}
+
+/// A tree in which a component is being lowered. Created by
+/// [`AppTree::building`].
+#[doc(hidden)]
+pub struct Building<'a> {
+    tree: &'a mut AppTree,
+    before: bool,
+}
+
+impl std::ops::Deref for Building<'_> {
+    type Target = AppTree;
+    fn deref(&self) -> &AppTree {
+        self.tree
+    }
+}
+
+impl std::ops::DerefMut for Building<'_> {
+    fn deref_mut(&mut self) -> &mut AppTree {
+        self.tree
+    }
+}
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        self.tree.building = self.before;
+    }
 }
 
 /// Application payloads whose destructors can re-enter a retained tree.
@@ -924,6 +964,7 @@ impl AppTree {
             epoch: self.epoch,
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
+            building: self.building,
             collections: self.collections.clone(),
             // The draft collects only its own reports.
             reports: Default::default(),
@@ -958,6 +999,7 @@ impl AppTree {
             epoch: 0,
             actions: ActionRegistry::new(),
             focused_text_field: None,
+            building: false,
             reports: Default::default(),
             compositions: Default::default(),
         };
@@ -1235,11 +1277,51 @@ impl AppTree {
         }
     }
 
+    /// Where building under `parent` stands, for
+    /// [`discard_built`](Self::discard_built).
+    #[doc(hidden)]
+    pub fn built_mark(&self, parent: NodeId) -> (usize, u64) {
+        let children = self.get(parent).map_or(0, |node| node.children.len());
+        (children, self.actions.born())
+    }
+
+    /// Remove the children `parent` got after `mark`, and the actions
+    /// registered since then, also those no node owns yet.
+    #[doc(hidden)]
+    pub fn discard_built(&mut self, parent: NodeId, mark: (usize, u64)) {
+        let later = self.get(parent).map(|node| node.children.clone());
+        for child in later.into_iter().flatten().skip(mark.0) {
+            self.remove_node(child);
+        }
+        self.actions.remove_born_after(mark.1);
+    }
+
+    /// Until the guard is dropped, what is attached belongs to the view, so a
+    /// later comparison removes it when the view no longer sets it.
+    #[doc(hidden)]
+    pub fn building(&mut self) -> Building<'_> {
+        let before = std::mem::replace(&mut self.building, true);
+        Building { tree: self, before }
+    }
+
+    /// Keep track of the actions `id` names, for a comparison that reaches
+    /// only some of the nodes that name one.
+    pub(crate) fn note_names(&mut self, id: NodeId) {
+        for action in crate::reconcile::named_actions(self, id) {
+            let nodes = &self.nodes;
+            self.actions.add_namer(action, id, |other| {
+                let slot = &nodes[other.index as usize];
+                slot.generation == other.generation && slot.node.is_some()
+            });
+        }
+    }
+
     /// Declare which parts of a node are its own state and which hold ids.
     #[doc(hidden)]
     pub fn set_facts(&mut self, id: NodeId, facts: &'static crate::reconcile::Facts) {
         if self.get(id).is_some() {
             self.nodes[id.index as usize].facts = Some(facts);
+            self.note_names(id);
         }
     }
 
@@ -1382,11 +1464,20 @@ impl AppTree {
                     equal: equal_values::<T>,
                     remap: None,
                     own: false,
-                    from_view: false,
+                    from_view: self.building,
                 },
             });
         }
         self.touch(id);
+    }
+
+    /// The file, line and column of the application code that created the
+    /// component `id` belongs to. Development builds only.
+    #[cfg(debug_assertions)]
+    pub fn source(&self, id: NodeId) -> Option<&'static std::panic::Location<'static>> {
+        self.get(id)?;
+        let meta = self.nodes[id.index as usize].meta.as_ref();
+        meta.and_then(|meta| meta.source)
     }
 
     /// Composition belongs to the allocation, outside the public node and snapshot schemas.
@@ -2153,6 +2244,7 @@ impl AppTree {
             }
         };
         if changed {
+            self.note_names(id);
             self.touch(id);
         }
         changed
@@ -2281,7 +2373,8 @@ impl AppTree {
         }
     }
 
-    pub(crate) fn is_composing(&self, id: NodeId) -> bool {
+    #[doc(hidden)]
+    pub fn is_composing(&self, id: NodeId) -> bool {
         self.compositions.contains_key(&id)
     }
 
@@ -2450,6 +2543,7 @@ impl AppTree {
             }
         };
         if changed {
+            self.note_names(id);
             self.touch(id);
         }
         changed
@@ -2600,10 +2694,22 @@ impl AppTree {
             "AppTree::push_*: parent NodeId {parent:?} is stale or never existed"
         );
         let id = self.alloc_node(Some(parent), kind, class);
+        #[cfg(debug_assertions)]
+        {
+            // Only the line passes from a parent to what is made under it.
+            let source = crate::source::current().unwrap_or_else(|| self.source(parent));
+            let meta = source.map(|source| {
+                Box::new(NodeMeta {
+                    source: Some(source),
+                })
+            });
+            self.nodes[id.index as usize].meta = meta;
+        }
         // Attach to parent in a second step so the borrow checker is happy.
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.push(id);
         }
+        self.note_names(id);
         self.touch(id);
         id
     }
@@ -2704,6 +2810,10 @@ impl AppTree {
         slot.field = None;
         slot.key = None;
         slot.facts = None;
+        #[cfg(debug_assertions)]
+        {
+            slot.meta = None;
+        }
         let after = slot.after.take();
         let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
@@ -2752,6 +2862,8 @@ impl AppTree {
                 facts: None,
                 after: None,
                 before: None,
+                #[cfg(debug_assertions)]
+                meta: None,
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,

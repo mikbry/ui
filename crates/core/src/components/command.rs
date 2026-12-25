@@ -1,4 +1,5 @@
 use super::view::set_visible;
+use mikui_runtime::reconcile::Facts;
 use std::rc::Rc;
 
 use mikui_runtime::{
@@ -92,6 +93,50 @@ impl CommandGroup {
     }
 }
 
+/// What is typed and highlighted is the component's own state.
+const QUERY: Facts = Facts {
+    own_props: &["query", "caret", "anchor", "highlighted"],
+    node_props: &[
+        "list",
+        "empty",
+        "groups.*.heading",
+        "groups.*.separator",
+        "groups.*.items.*",
+    ],
+    ..Facts::NONE
+};
+
+/// What shows in the list follows the query.
+const ROW: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// Filter the list again by the live query, for rows the view has just given.
+fn declare(tree: &mut AppTree, query: NodeId) {
+    tree.set_facts(query, &QUERY);
+    let list = list_for_query(tree, query).and_then(|list| tree.get(list));
+    let rows: Vec<_> = list.map_or_else(Vec::new, |list| list.children.clone());
+    for row in rows.into_iter().filter(|&row| row != query) {
+        tree.set_facts(row, &ROW);
+    }
+    tree.set_after_run(query, |tree, query, _| {
+        let Some(state) = read_query_state(tree, query) else {
+            return;
+        };
+        refilter(tree, query, &state.query);
+        // Fewer rows may show than the highlight counts.
+        let visible = visible_button_ids(tree, query).len();
+        if let Some(NodeKind::Custom { props, .. }) = tree.get(query).map(|node| &node.kind) {
+            if props["highlighted"].as_u64() >= Some(visible.max(1) as u64) {
+                let mut props = props.clone();
+                props["highlighted"] = json!(0);
+                tree.set_custom_props(query, &props);
+            }
+        }
+    });
+}
+
 /// Cross-platform `Command` (#582) — shadcn's inline `command.tsx`
 /// (`CommandDialog`, the popover-wrapped variant, is out of scope here;
 /// #582's own text names the component, not a specific shell around it,
@@ -139,11 +184,14 @@ pub struct Command {
     retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Command {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             groups: Vec::new(),
             nova: false,
@@ -205,6 +253,7 @@ impl Command {
 }
 
 impl Default for Command {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -233,6 +282,7 @@ impl LowerToTree for Command {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let items = std::mem::take(&mut self.items);
@@ -368,6 +418,7 @@ impl LowerToTree for Command {
             tree.set_custom_props(query_id, &props);
             refilter(tree, query_id, "");
         }
+        declare(tree, query_id);
 
         Ok(wrapper_id)
     }

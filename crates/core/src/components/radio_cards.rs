@@ -18,13 +18,27 @@ struct OptionLabel {
     badge: Option<String>,
 }
 
-#[derive(Default)]
 pub struct RadioCards {
     options: Vec<OptionLabel>,
     selected: usize,
     name: String,
     on_change: Option<Rc<dyn Fn(usize)>>,
     disabled: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for RadioCards {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            options: Default::default(),
+            selected: Default::default(),
+            name: Default::default(),
+            on_change: Default::default(),
+            disabled: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +51,16 @@ struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Items(Vec<Item>);
+impl mikui_runtime::reconcile::RemapIds for Items {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        let item = |item: &Item| Item {
+            control: ids.node(item.control),
+            mark: ids.node(item.mark),
+            ..item.clone()
+        };
+        Self(self.0.iter().map(item).collect())
+    }
+}
 #[derive(Clone)]
 struct Change(Rc<dyn Fn(usize)>);
 impl PartialEq for Change {
@@ -46,6 +70,7 @@ impl PartialEq for Change {
 }
 
 impl RadioCards {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -88,6 +113,7 @@ impl LowerToTree for RadioCards {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = choice(false);
         let root = tree.push_view(parent, style.group)?;
         let disabled = self.disabled || tree.inherits_disabled(root);
@@ -146,6 +172,7 @@ impl LowerToTree for RadioCards {
             return Ok(root);
         }
         tree.set_binding(root, Items(items));
+        tree.declare_ids::<Items>(root);
         if let Some(handler) = self.on_change.clone() {
             tree.set_binding(root, Change(handler));
             tree.set_binding(root, ViewResponse::default());
@@ -166,6 +193,7 @@ impl LowerToTree for RadioCards {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }

@@ -17,7 +17,6 @@ use mikui_style::{
     },
 };
 
-#[derive(Default)]
 pub struct CodeBlock {
     content: CodeContent,
     controls: Vec<(CodeAction, Button)>,
@@ -27,15 +26,36 @@ pub struct CodeBlock {
     expanded_height: Option<usize>,
     class: String,
     ghost_actions: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for CodeBlock {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            content: Default::default(),
+            controls: Default::default(),
+            small: Default::default(),
+            destructive: Default::default(),
+            max_height: Default::default(),
+            expanded_height: Default::default(),
+            class: Default::default(),
+            ghost_actions: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl CodeBlock {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(source: &str) -> Self {
         Self::highlighted(source, "text")
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn highlighted(source: &str, language: &str) -> Self {
         Self::lines(source.split('\n').map(|s| CodeLine::parse(s, language)))
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lines(lines: impl IntoIterator<Item = CodeLine>) -> Self {
         Self {
             content: CodeContent {
@@ -115,6 +135,7 @@ impl LowerToTree for CodeBlock {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = code_block(self.small, self.destructive);
         let root = tree.push_view(parent, format!("{} {}", recipe.root, self.class))?;
         tree.set_presentation(root, recipe.surface);
@@ -186,6 +207,8 @@ impl LowerToTree for CodeBlock {
                 },
             );
             mounted.update_button(tree, action, id);
+            tree.declare_ids::<ElementCommand>(id);
+            tree.declare_ids::<crate::components::element_command::ButtonState>(id);
             // Another variant keeps the colours its caller chose.
             let ghost = tree.get(id).is_some_and(|node| {
                 matches!(&node.kind, mikui_runtime::NodeKind::Button(button) if button.variant == ButtonVariant::Ghost)
@@ -204,6 +227,7 @@ impl LowerToTree for CodeBlock {
         }
         mounted.project(tree);
         tree.set_binding(root, mounted);
+        tree.declare_ids::<CodeBlockMount>(root);
         Ok(root)
     }
 }
@@ -225,6 +249,20 @@ pub struct CodeBlockMount {
     recipe: CodeBlockRecipe,
     max_height: Option<usize>,
     expanded_height: Option<usize>,
+}
+
+impl mikui_runtime::reconcile::RemapIds for CodeBlockMount {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            body: ids.node(self.body),
+            controls: self
+                .controls
+                .iter()
+                .map(|&(action, id)| (action, ids.node(id)))
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 impl CodeBlockMount {
