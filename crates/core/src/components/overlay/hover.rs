@@ -7,6 +7,14 @@ use std::time::Duration;
 
 pub(crate) fn bind_hover_anchor(tree: &mut AppTree, trigger: NodeId, timing: Timing) {
     tree.set_binding(trigger, timing);
+    // A pin or a running delay is the overlay's state; the rest is the view's.
+    tree.declare_own::<Timing>(trigger);
+    tree.set_after_run(trigger, move |live, trigger, _| {
+        if let Some(mut kept) = live.binding::<Timing>(trigger).copied() {
+            kept.configure(timing);
+            live.set_binding(trigger, kept);
+        }
+    });
 }
 
 pub(crate) fn hover_anchor_pinned(tree: &AppTree, trigger: NodeId) -> bool {

@@ -4,7 +4,8 @@
 //! component. A [`Scope`] names an owner and creates its states and tasks. A
 //! task runs a future on the interface thread and stops with its owner. Another
 //! thread sends changes through a [`Remote`], and off the web a task awaits work
-//! on a thread with `spawn_blocking`. The [`Engine`] underneath knows no type of
+//! on a thread with `spawn_blocking`. A [`Resource`] is data that a view loads
+//! by itself. The [`Engine`] underneath knows no type of
 //! the application's values.
 //!
 //! ```
@@ -33,7 +34,9 @@
 mod blocking;
 pub(crate) mod engine;
 mod handle;
+pub(crate) use handle::expect;
 mod remote;
+pub(crate) mod resource;
 mod task;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,6 +44,7 @@ pub use blocking::{spawn_blocking, Blocking, BlockingError, Stop};
 pub use engine::Engine;
 pub use handle::{Panicked, Scope, State, StateError, StateId};
 pub use remote::{Limits, Remote};
+pub use resource::{Resource, ResourceError};
 pub use task::{Task, TaskError};
 
 /// Marker trait for component state

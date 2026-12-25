@@ -4,14 +4,17 @@ use crate::components::{Field, View};
 use mikui_style::popover_layout as style;
 
 /// A horizontal group of related triggers that wraps in the inherited direction.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn trigger_row() -> View {
     View::new().class(style::TRIGGER_ROW)
 }
 
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn spaced_triggers() -> View {
     View::new().class(style::SPACED_TRIGGERS)
 }
 
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn trigger_stack() -> View {
     View::new().class(style::TRIGGER_STACK)
 }

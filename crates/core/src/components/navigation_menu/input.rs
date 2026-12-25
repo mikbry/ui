@@ -8,6 +8,7 @@ use crate::{
         },
     },
 };
+use mikui_runtime::reconcile::{Ids, RemapIds};
 use mikui_runtime::{AccessSemantics, ActionId, AppTree, Direction, NodeId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,26 @@ struct Group {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Owner(NodeId);
+
+impl RemapIds for Owner {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
+impl RemapIds for Group {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        let remap = |item: &Item| Item {
+            root: ids.node(item.root),
+            control: ids.node(item.control),
+            links: item.links.iter().map(|&id| ids.node(id)).collect(),
+        };
+        Self {
+            items: self.items.iter().map(remap).collect(),
+            ..self.clone()
+        }
+    }
+}
 
 pub(super) fn bind(tree: &mut AppTree, root: NodeId, items: Vec<Item>) {
     let model = NavigationMenu::new(
@@ -44,12 +65,14 @@ pub(super) fn bind(tree: &mut AppTree, root: NodeId, items: Vec<Item>) {
     );
     for item in &items {
         tree.set_binding(item.root, Owner(root));
+        tree.declare_ids::<Owner>(item.root);
         overlay::bind_trigger_group(tree, item.control, root);
         for control in std::iter::once(item.control).chain(item.links.iter().copied()) {
             overlay::bind_route(tree, control, item.root, route);
         }
     }
     tree.set_binding(root, Group { items, model });
+    tree.declare_ids::<Group>(root);
 }
 
 fn destination(tree: &AppTree, target: NodeId) -> NavigationLink {

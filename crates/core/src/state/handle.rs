@@ -1,12 +1,11 @@
 //! The typed handles of a state and of an owner.
 
-use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use super::engine::{access, contain, enter, find, Key};
+use super::engine::{access, contain, enter, find, Inner, Key};
 use super::task::{self, Task};
 
 /// Why a state or an owner cannot be used.
@@ -25,6 +24,18 @@ pub enum StateError {
     /// The state is in use by an enclosing `read` or `update`.
     #[error("the state is already borrowed, so change it after that read or update returns")]
     AlreadyBorrowed,
+    /// A view changes a state, makes one beside its `Cx`, or starts or cancels
+    /// work, while it runs.
+    #[error(
+        "a view is running, so declare its states with `cx.state`, and change states and start or \
+         cancel work in a handler or a task"
+    )]
+    ViewRun,
+    /// A call that belongs to a view's run is made outside of it.
+    #[error(
+        "no run of this `Cx` is going on, so use it only in the view function it was given to"
+    )]
+    OutsideViewRun,
 }
 
 /// Code run with [`Scope::run`] panicked, and its owner is closed.
@@ -122,7 +133,7 @@ impl<T> std::fmt::Debug for State<T> {
 }
 
 #[track_caller]
-pub(super) fn expect<R>(result: Result<R, StateError>) -> R {
+pub(crate) fn expect<R>(result: Result<R, StateError>) -> R {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error}"),
@@ -133,19 +144,42 @@ impl<T> State<T> {
     pub(super) fn id(&self) -> StateId {
         self.id
     }
+
+    /// The handle of a state that is known to hold a `T`.
+    pub(crate) fn from_parts(application: u64, key: Key) -> Self {
+        Self {
+            id: StateId::from_key(application, key),
+            value: PhantomData,
+        }
+    }
+
+    pub(crate) fn key(&self) -> Key {
+        self.id.key
+    }
 }
 
 impl<T: 'static> State<T> {
+    /// A new state of `owner`, also during a run, which then has to free it.
+    pub(crate) fn insert(engine: &Inner, owner: Key, value: T) -> Result<Self, StateError> {
+        let id = engine.insert(owner, Rc::new(RefCell::new(value)))?;
+        Ok(Self {
+            id,
+            value: PhantomData,
+        })
+    }
+
     // The engine is released before the value is borrowed.
-    fn cell(&self) -> Result<Rc<RefCell<T>>, StateError> {
-        let value = access(self.id.application)?.value(self.id.key)?;
+    fn cell(&self, engine: &Inner) -> Result<Rc<RefCell<T>>, StateError> {
+        let value = engine.value(self.id.key)?;
         value.downcast().map_err(|_| StateError::Closed)
     }
 
     /// Call `read` with the value.
     pub fn try_read<R>(&self, read: impl FnOnce(&T) -> R) -> Result<R, StateError> {
-        let cell = self.cell()?;
+        let engine = access(self.id.application)?;
+        let cell = self.cell(&engine)?;
         let value = cell.try_borrow().map_err(|_| StateError::AlreadyBorrowed)?;
+        engine.record_read(self.id.key);
         let result = read(&value);
         drop(value);
         Ok(result)
@@ -176,10 +210,14 @@ impl<T: 'static> State<T> {
 
     /// Call `update` with the value, to change it.
     pub fn try_update<R>(&self, update: impl FnOnce(&mut T) -> R) -> Result<R, StateError> {
-        let cell = self.cell()?;
+        let engine = access(self.id.application)?;
+        engine.check_no_run()?;
+        let cell = self.cell(&engine)?;
         let mut value = cell
             .try_borrow_mut()
             .map_err(|_| StateError::AlreadyBorrowed)?;
+        // Before `update`, which may panic after it has changed something.
+        engine.changed(self.id.key);
         let result = update(&mut value);
         drop(value);
         Ok(result)
@@ -215,7 +253,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub(super) fn new(application: u64, owner: Key) -> Self {
+    pub(crate) fn new(application: u64, owner: Key) -> Self {
         Self {
             application,
             owner,
@@ -223,25 +261,27 @@ impl Scope {
         }
     }
 
-    pub(super) fn application(self) -> u64 {
+    pub(crate) fn application(self) -> u64 {
         self.application
     }
 
-    pub(super) fn key(self) -> Key {
+    pub(crate) fn key(self) -> Key {
         self.owner
     }
 
     /// A state of this owner. On an error the value is dropped.
+    ///
+    /// It is refused while a view runs, whose own states come from
+    /// [`Cx::state`](crate::application::Cx::state): a run that is thrown away
+    /// would leave this one behind.
     pub fn try_state<T: 'static>(&self, value: T) -> Result<State<T>, StateError> {
-        let value: Rc<dyn Any> = Rc::new(RefCell::new(value));
-        let id = access(self.application)?.insert(self.owner, value)?;
-        Ok(State {
-            id,
-            value: PhantomData,
-        })
+        let engine = access(self.application)?;
+        engine.check_no_run()?;
+        State::insert(&engine, self.owner, value)
     }
 
-    /// A state of this owner.
+    /// A state of this owner. Not while a view runs, see
+    /// [`try_state`](Self::try_state).
     #[track_caller]
     pub fn state<T: 'static>(&self, value: T) -> State<T> {
         expect(self.try_state(value))
@@ -265,20 +305,27 @@ impl Scope {
     }
 
     /// A new owner that is closed with this one, or earlier. It is closed
-    /// from the start when this owner is closed, or when another application's
-    /// code asks for it.
+    /// from the start when this owner is closed, when another application's
+    /// code asks for it, or while a view runs, where it is refused as
+    /// [`close`](Self::close) is.
     pub fn child(&self) -> Scope {
-        let child = access(self.application)
-            .ok()
-            .and_then(|engine| engine.child(self.owner));
+        let child = access(self.application).ok().and_then(|engine| {
+            if engine.refuses() {
+                return None;
+            }
+            engine.child(self.owner)
+        });
         Scope::new(self.application, child.unwrap_or(Key::NONE))
     }
 
     /// Stop the owner's tasks and free its states, children first. It may be
-    /// called from anywhere on the interface thread.
+    /// called from anywhere on the interface thread, but not while a view runs,
+    /// where it is refused as [`Cx::spawn`](crate::application::Cx::spawn) is.
     pub fn close(&self) {
         if let Some(engine) = find(self.application) {
-            engine.close_owner(self.owner);
+            if !engine.refuses() {
+                engine.close_owner(self.owner);
+            }
         }
     }
 
@@ -288,7 +335,8 @@ impl Scope {
     }
 
     /// Run code for this owner, with its application current. A panic closes
-    /// this owner and no other, in a build whose panics unwind. With
+    /// this owner and no other, in a build whose panics unwind. While a view
+    /// runs, the owner stays open, as [`close`](Self::close) is refused. With
     /// `panic=abort`, the default for `wasm32-unknown-unknown`, it ends the
     /// whole program.
     pub fn run<R>(&self, run: impl FnOnce() -> R) -> Result<R, Panicked> {

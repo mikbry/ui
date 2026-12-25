@@ -26,14 +26,15 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, View};
 /// toggled purely through [`mikui_runtime::AppTree::set_class`]'s
 /// `"hidden"` class.
 ///
-/// `on_toggle` still fires a plain `Fn()`, same contract as before, purely
-/// as a courtesy to a host that wants to mirror the open/closed state in
-/// its *own* external bookkeeping — the tree's own visual correctness no
-/// longer depends on it ever being called, let alone acted on by a
-/// rebuild.
+/// `on_toggle` receives the new open state. With [`Collapsible::default_open`]
+/// the tree is already right when it fires, so a host may ignore it. With
+/// [`Collapsible::open`] the application decides, and nothing changes until its
+/// view gives another value.
 pub struct Collapsible {
     trigger_label: String,
     open: bool,
+    /// `open` is the application's.
+    decided: bool,
     disabled: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
@@ -42,14 +43,18 @@ pub struct Collapsible {
     quiet_trigger: bool,
     layout: Option<Box<dyn Component>>,
     highlight_open: bool,
-    on_toggle: Option<std::rc::Rc<dyn Fn()>>,
+    on_toggle: Option<std::rc::Rc<dyn Fn(bool)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Collapsible {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             open: false,
+            decided: false,
             disabled: false,
             class: String::new(),
             retired: Default::default(),
@@ -64,6 +69,7 @@ impl Collapsible {
 
     /// Lay out one [`CollapsibleTrigger`] and one [`CollapsibleContent`]
     /// alongside other content. The slots can live in different containers.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn composed(layout: impl Component + 'static) -> Self {
         let mut collapsible = Self::new("");
         collapsible.layout = Some(Box::new(layout));
@@ -95,8 +101,17 @@ impl Collapsible {
         self
     }
 
+    /// Whether it starts open. The component owns the state afterwards.
+    pub fn default_open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    /// Whether it is open, decided by the application. A press reports the
+    /// wanted state to [`on_toggle`](Self::on_toggle) and changes nothing.
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self.decided = true;
         self
     }
 
@@ -117,12 +132,11 @@ impl Collapsible {
         self
     }
 
-    /// Fires when the trigger is pressed, regardless of direction — the
-    /// caller reads its own external `open` flag (which it owns) to
-    /// decide the new value, same contract `Button::on_press` has.
+    /// Receives the new open state after a press, or the wanted one when the
+    /// application decides [`open`](Self::open).
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
-        F: Fn() + 'static,
+        F: Fn(bool) + 'static,
     {
         self.on_toggle = Some(std::rc::Rc::new(handler));
         self
@@ -138,6 +152,7 @@ impl LowerToTree for Collapsible {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         if let Some(layout) = self.layout.take() {
             return self.lower_composition(tree, parent, registry, layout, &class);
@@ -175,12 +190,16 @@ impl LowerToTree for Collapsible {
             None => None,
         };
 
-        let on_toggle_action = self.on_toggle.take().map(|handler| {
-            tree.actions_mut().register_local(move |ctx| {
-                handler();
-                ctx.mark_dirty();
-            })
-        });
+        let [on_toggle_action, on_close_action] = match self.on_toggle.take() {
+            Some(handler) => [true, false].map(|open| {
+                let handler = std::rc::Rc::clone(&handler);
+                Some(tree.actions_mut().register_local(move |ctx| {
+                    handler(open);
+                    ctx.mark_dirty();
+                }))
+            }),
+            None => [None, None],
+        };
 
         let (trigger_id, content_id) = disclosure::push_disclosure_trigger(
             tree,
@@ -188,15 +207,17 @@ impl LowerToTree for Collapsible {
             disclosure::Trigger {
                 label: std::mem::take(&mut self.trigger_label),
                 open: self.open,
+                decided: self.decided,
                 disabled: self.disabled,
                 multiple: true,
                 on_toggle_action,
+                on_close_action,
                 accordion: None,
             },
         )?;
 
         if let Some(text) = text_id {
-            disclosure::declare_preview(tree, text, trigger_id);
+            disclosure::declare_preview(tree, text, self.decided);
         }
 
         if self.quiet_trigger {
@@ -270,23 +291,29 @@ impl Collapsible {
             pending.extend(node.children.iter());
         }
         if let (Some((trigger, mut props)), Some(panel)) = (trigger, panel) {
-            let action = self.on_toggle.take().map(|handler| {
-                tree.register_node_action(trigger, move |ctx| {
-                    handler();
-                    ctx.mark_dirty();
-                })
-            });
+            if let Some(handler) = self.on_toggle.take() {
+                for (name, open) in [("on_toggle_action", true), ("on_close_action", false)] {
+                    let handler = std::rc::Rc::clone(&handler);
+                    let action = tree.register_node_action(trigger, move |ctx| {
+                        handler(open);
+                        ctx.mark_dirty();
+                    });
+                    props[name] = serde_json::json!(action);
+                }
+            }
+            if self.decided {
+                props["decided"] = serde_json::json!(true);
+            }
             props["disabled"] = serde_json::json!(self.disabled || props["disabled"] == true);
             props["open"] = serde_json::json!(self.open);
             props["panel"] = serde_json::json!(panel);
             if self.highlight_open {
                 props["highlight_root"] = serde_json::json!(root);
             }
-            props["on_toggle_action"] = serde_json::json!(action);
             tree.set_custom_props(trigger, &props);
             disclosure::set_disclosure_content_open(tree, panel, self.open);
             let highlight = self.highlight_open.then_some(root);
-            disclosure::declare(tree, trigger, panel, highlight);
+            disclosure::declare(tree, trigger, panel, highlight, self.decided);
             registry.lower_children(&mut self.content, &mut self.retired.scope(tree), panel)?;
         }
         Ok(root)
@@ -299,11 +326,14 @@ pub struct CollapsibleTrigger {
     button: Option<Button>,
     expanded: Option<Button>,
     indicator: Option<(mikui_runtime::IconDocument, mikui_runtime::IconDocument)>,
+    origin: crate::origin::Origin,
 }
 
 impl CollapsibleTrigger {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(button: Button) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             button: Some(button),
             expanded: None,
             indicator: None,
@@ -335,6 +365,7 @@ impl LowerToTree for CollapsibleTrigger {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let (button, class) = self
             .button
             .take()
@@ -364,13 +395,25 @@ impl LowerToTree for CollapsibleTrigger {
 }
 
 /// A retained content slot for a [composed Collapsible](Collapsible::composed).
-#[derive(Default)]
 pub struct CollapsibleContent {
     class: String,
     children: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for CollapsibleContent {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            class: Default::default(),
+            children: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl CollapsibleContent {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -395,6 +438,7 @@ impl LowerToTree for CollapsibleContent {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let panel = View::new()
             .class(format!("collapsible-panel hidden {}", self.class))
             .lower_to_tree(tree, parent, registry)?;
@@ -415,7 +459,7 @@ mod tests {
     fn closed_collapsible_keeps_its_content_in_the_tree_but_hidden() {
         let app = Mikui::new().child(
             Collapsible::new("Section")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("content")),
         );
 
@@ -437,7 +481,7 @@ mod tests {
     fn open_collapsible_shows_its_content() {
         let app = Mikui::new().child(
             Collapsible::new("Section")
-                .open(true)
+                .default_open(true)
                 .child(Text::new("a"))
                 .child(Text::new("b")),
         );
@@ -496,10 +540,10 @@ mod tests {
 
     #[test]
     fn on_toggle_fires_via_toggle_disclosure() {
-        let fired = Rc::new(Cell::new(0));
+        let fired = Rc::new(Cell::new(None));
         let fired_in = Rc::clone(&fired);
-        let mut app = Mikui::new().child(Collapsible::new("Section").on_toggle(move || {
-            fired_in.set(fired_in.get() + 1);
+        let mut app = Mikui::new().child(Collapsible::new("Section").on_toggle(move |open| {
+            fired_in.set(Some(open));
         }));
 
         let root = app.tree().get(app.tree().root()).unwrap();
@@ -509,6 +553,6 @@ mod tests {
             .expect("a disclosure_trigger node")
             .expect("on_toggle registers an action");
         app.tree().actions().fire(action);
-        assert_eq!(fired.get(), 1);
+        assert_eq!(fired.get(), Some(true));
     }
 }

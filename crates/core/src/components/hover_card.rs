@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{
     view_geometry::{ElementAttributes, Frameless, ViewGeometry},
     AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass, TextVariant,
@@ -17,6 +18,12 @@ pub use overlay::AnchorSide as HoverCardSide;
 /// Radix's own `HoverCardPrimitive.Root`, which defaults to `700`/`300`).
 pub const DEFAULT_OPEN_DELAY_MS: u64 = 700;
 pub const DEFAULT_CLOSE_DELAY_MS: u64 = 300;
+
+/// Whether the card is open is its own state.
+const TRIGGER: Facts = Facts {
+    own_props: &["open"],
+    ..Facts::NONE
+};
 
 /// A label trigger with a non-modal, text-only preview. The content subtree
 /// stays hidden in flow even when open. Backends project it separately, using
@@ -38,11 +45,14 @@ pub struct HoverCard {
     open_delay: Duration,
     close_delay: Duration,
     retired: mikui_runtime::tree::Retired,
+    origin: crate::origin::Origin,
 }
 
 impl HoverCard {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             trigger: None,
             content: String::new(),
@@ -63,6 +73,7 @@ impl HoverCard {
     }
 
     /// Create a rich preview using an ordinary button or button link.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_trigger(trigger: Button) -> Self {
         Self {
             trigger: Some(trigger),
@@ -154,6 +165,7 @@ impl LowerToTree for HoverCard {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(trigger) = self.trigger.take() {
             return self.lower_preview(tree, parent, registry, trigger);
         }
@@ -176,7 +188,8 @@ impl LowerToTree for HoverCard {
             "open_delay_ms": self.open_delay.as_millis().min(u64::MAX.into()) as u64,
             "close_delay_ms": self.close_delay.as_millis().min(u64::MAX.into()) as u64,
         });
-        tree.push_custom(wrapper_id, "hover_card_trigger", trigger_props, "")?;
+        let trigger = tree.push_custom(wrapper_id, "hover_card_trigger", trigger_props, "")?;
+        tree.set_facts(trigger, &TRIGGER);
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;

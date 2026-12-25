@@ -1,5 +1,6 @@
 mod fields;
 pub use fields::{RadioFields, RadioItem};
+use mikui_runtime::reconcile::Facts;
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
@@ -7,6 +8,33 @@ use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::RadioGroup as HeadlessRadioGroup;
+
+/// `selected` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
+
+/// A choice that the view no longer offers is no choice.
+fn declare(tree: &mut AppTree, id: NodeId) {
+    tree.set_facts(id, &FACTS);
+    let selected = match tree.get(id).map(|node| &node.kind) {
+        Some(NodeKind::Custom { props, .. }) => props["selected"].clone(),
+        _ => return,
+    };
+    tree.set_before_compare(id, move |live, id, kind| {
+        let no_choice = super::had_no_choice(live, id, kind, "options");
+        if let NodeKind::Custom { props, .. } = kind {
+            let count = props["options"].as_array().map_or(0, Vec::len);
+            if no_choice {
+                props["selected"] = selected.clone();
+            } else if props["selected"].as_u64() >= Some(count as u64) {
+                props["selected"] = serde_json::Value::Null;
+            }
+        }
+    });
+}
 
 /// Cross-platform `RadioGroup` component (#581) — a small, fixed set of
 /// mutually-exclusive options, exactly one selectable at a time (or none,
@@ -27,11 +55,14 @@ pub struct RadioGroup {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl RadioGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             options: Vec::new(),
             selected: None,
             disabled: false,
@@ -89,6 +120,7 @@ impl RadioGroup {
 }
 
 impl Default for RadioGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -107,12 +139,13 @@ impl LowerToTree for RadioGroup {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let on_change = super::take_handler(tree, &mut self.on_change);
-        tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
+        let id = tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
             let option_actions: Vec<Option<ActionId>> = (0..options.len())
                 .map(|index| {
                     on_change.as_ref().map(|handler| {
@@ -137,7 +170,9 @@ impl LowerToTree for RadioGroup {
                 props["id"] = id.into();
             }
             props
-        })
+        })?;
+        declare(tree, id);
+        Ok(id)
     }
 }
 

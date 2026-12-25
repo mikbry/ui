@@ -155,7 +155,7 @@ impl Payments {
         };
         let mut checkbox = Checkbox::new()
             .id(format!("payment-{id}"))
-            .checked(selection == PageSelection::All)
+            .default_checked(selection == PageSelection::All)
             .indeterminate(selection == PageSelection::Mixed)
             .disabled(selection == PageSelection::Disabled);
         // The native host reads the retained tree directly. DOM actions

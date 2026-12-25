@@ -91,11 +91,14 @@ pub struct Badge {
     nova: bool,
     details: Option<Box<ButtonDetails>>,
     palette: Option<BadgePalette>,
+    origin: crate::origin::Origin,
 }
 
 impl Badge {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             variant: BadgeVariant::default(),
             size: BadgeSize::default(),
@@ -187,6 +190,7 @@ impl LowerToTree for Badge {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let mut props = json!({
             "label": self.label,

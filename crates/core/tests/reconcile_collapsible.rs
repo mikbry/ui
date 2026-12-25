@@ -56,12 +56,12 @@ fn base(input: Input) -> Collapsible {
         )
         .highlight_open(input.form == Form::Highlight),
     };
-    collapsible.open(input.open).class(input.class)
+    collapsible.default_open(input.open).class(input.class)
 }
 
 fn view(input: Input, log: &Log) -> Collapsible {
     let log = log.clone();
-    base(input).on_toggle(move || log.borrow_mut().push(input.handler))
+    base(input).on_toggle(move |_| log.borrow_mut().push(input.handler))
 }
 
 fn press(screen: &Screen) {
@@ -175,7 +175,7 @@ fn a_callers_highlight_token_is_told_apart_from_the_components() {
 
 fn counted(form: Form, drops: &Rc<Cell<usize>>) -> Collapsible {
     let token = Token(drops.clone());
-    base(input(form)).on_toggle(move || {
+    base(input(form)).on_toggle(move |_| {
         let _keep = &token;
     })
 }
@@ -229,7 +229,7 @@ fn a_replaced_handler_may_enter_the_tree_again() {
     let screen = Screen::default();
     let build = || {
         let guard = Reenter(Rc::downgrade(&screen.live), drops.clone());
-        base(input(Form::Plain)).on_toggle(move || {
+        base(input(Form::Plain)).on_toggle(move |_| {
             let _keep = &guard;
         })
     };

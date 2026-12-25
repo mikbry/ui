@@ -78,6 +78,7 @@ impl BreadcrumbList {
     }
 
     /// Finish the trail with the current page. It never has a click target.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn page(self, label: impl Into<String>) -> View {
         let page = View::new()
             .structure(Structure::ListItem, &[("data-slot", "breadcrumb-item")])
@@ -120,6 +121,7 @@ pub struct Breadcrumb {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Breadcrumb {
@@ -132,8 +134,10 @@ impl Breadcrumb {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             class: String::new(),
             retired: Default::default(),
@@ -164,6 +168,7 @@ impl Breadcrumb {
 }
 
 impl Default for Breadcrumb {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -178,6 +183,7 @@ impl LowerToTree for Breadcrumb {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let items = std::mem::take(&mut self.items);
         let class = std::mem::take(&mut self.class);

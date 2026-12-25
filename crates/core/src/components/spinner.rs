@@ -9,11 +9,23 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// The DOM exposes a named status. The opt-in AppKit adapter exposes the name
 /// as nonfocusable static text. Neither guarantees a spoken announcement.
 /// Console displays the name as text.
-#[derive(Default)]
 pub struct Spinner {
     label: String,
     decorative: bool,
     class: String,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Spinner {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            label: Default::default(),
+            decorative: Default::default(),
+            class: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl Spinner {
@@ -21,6 +33,7 @@ impl Spinner {
     pub const SIZE: f32 = 16.0;
     pub const DEFAULT_LABEL: &'static str = "Loading";
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -57,6 +70,7 @@ impl LowerToTree for Spinner {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let mut name = self.label.trim();
         if name.is_empty() {
             name = Self::DEFAULT_LABEL;

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
 };
@@ -40,6 +41,23 @@ pub enum ContextMenuKey {
 
 pub use crate::headless::MenuListItem as ContextMenuItem;
 
+/// Whether the menu is open, and its highlight, are its own state.
+const TRIGGER: Facts = Facts {
+    own_props: &["open", "highlighted"],
+    ..Facts::NONE
+};
+
+/// The host keeps whether a rich menu is open.
+const RICH_TRIGGER: Facts = Facts {
+    action_props: &["actions.*"],
+    ..Facts::NONE
+};
+
+const CONTENT: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
 /// A labelled trigger and a flat list of actions. The trigger owns the open
 /// state and highlight. Its sibling view owns the original button actions.
 /// Floating hosts leave that view out of layout. The explicit tree API still
@@ -55,11 +73,14 @@ pub struct ContextMenu {
     retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl ContextMenu {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             items: Vec::new(),
             rich: Vec::new(),
@@ -135,6 +156,7 @@ impl LowerToTree for ContextMenu {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let trigger_label = std::mem::take(&mut self.trigger_label);
@@ -182,6 +204,7 @@ impl LowerToTree for ContextMenu {
                 props["actions"] = json!(actions);
                 tree.set_custom_props(id, &props);
             }
+            tree.set_facts(id, &RICH_TRIGGER);
             return Ok(wrapper_id);
         }
 
@@ -191,11 +214,13 @@ impl LowerToTree for ContextMenu {
             "highlighted": 0,
             "disabled": disabled,
         });
-        tree.push_custom(wrapper_id, "context_menu_trigger", trigger_props, "")?;
+        let trigger = tree.push_custom(wrapper_id, "context_menu_trigger", trigger_props, "")?;
+        tree.set_facts(trigger, &TRIGGER);
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+        tree.set_facts(content_id, &CONTENT);
         for (index, item) in items.into_iter().enumerate() {
             let mut button = Button::new(item.label())
                 .variant(ButtonVariant::Ghost)

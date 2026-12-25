@@ -1,3 +1,4 @@
+use mikui_runtime::reconcile::Facts;
 use mikui_style::element::{ActionHover, Paint, GHOST_HOVER_FILL};
 use std::rc::Rc;
 
@@ -8,6 +9,36 @@ use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
+
+/// The chosen and typed values are start values, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value", "values", "open", "query", "highlighted"],
+    action_props: &["options.*.action"],
+    ..Facts::NONE
+};
+
+/// The properties that point into the options.
+const CHOICES: [&str; 3] = ["value", "values", "highlighted"];
+
+/// Forget the options that a shorter list no longer has.
+fn drop_gone_choices(props: &mut Value) {
+    let Some(mut read) = Props::read(props) else {
+        return;
+    };
+    let count = read.options.len();
+    if read.value.is_some_and(|at| at >= count) {
+        read.value = None;
+        props["value"] = Value::Null;
+    }
+    if read.values.iter().any(|&at| at >= count) {
+        read.values.retain(|&at| at < count);
+        props["values"] = json!(read.values);
+    }
+    if read.highlighted.is_some_and(|at| at >= count) {
+        read.highlighted = None;
+        props["highlighted"] = json!(read.model().selected_index());
+    }
+}
 
 /// Presentation options shared by the DOM and Canvas projections.
 #[derive(Clone, Debug, Default)]
@@ -28,6 +59,7 @@ pub struct Combobox {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 #[derive(Default)]
@@ -55,8 +87,10 @@ struct OptionProps {
 
 impl Combobox {
     /// Creates a combobox with an accessible label.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             props: Props {
                 label: label.into(),
                 placeholder: "Search options…".into(),
@@ -169,6 +203,7 @@ impl LowerToTree for Combobox {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         StyleClass::from_str(&self.class).parse()?;
         let mut props = std::mem::take(&mut self.props);
@@ -228,6 +263,7 @@ impl LowerToTree for Combobox {
             "popup": props.appearance.popup,
             "leading_icon": props.appearance.leading_icon,
         });
+        let given = CHOICES.map(|name| config[name].clone());
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
         // Store the enabled capabilities. tree_access_semantics masks them
         // using the live disabled flag and any inherited disabled scope.
@@ -245,6 +281,20 @@ impl LowerToTree for Combobox {
             tree.set_presentation(id, action_hover(config_multiple, config_popup));
         }
         tree.own_actions(id, actions);
+        tree.set_facts(id, &FACTS);
+        tree.set_before_compare(id, move |live, id, kind| {
+            let no_choice = super::had_no_choice(live, id, kind, "options");
+            let NodeKind::Custom { props, .. } = kind else {
+                return;
+            };
+            if no_choice {
+                for (name, given) in CHOICES.iter().zip(&given) {
+                    props[*name] = given.clone();
+                }
+            } else {
+                drop_gone_choices(props);
+            }
+        });
         Ok(id)
     }
 }

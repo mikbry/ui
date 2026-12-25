@@ -12,7 +12,7 @@ fn main() -> std::io::Result<()> {
     let checkbox = Checkbox::new()
         .indeterminate(true)
         .on_change(move |v| callback.borrow_mut().push(v));
-    let sibling = Checkbox::new().checked(true);
+    let sibling = Checkbox::new().default_checked(true);
     let field = TextField::new("aé界");
     let mut core = mikui_core::components::Mikui::new().child(Text::new("Stationary prefix"));
     core = if nested {

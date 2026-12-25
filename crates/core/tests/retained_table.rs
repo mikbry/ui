@@ -52,7 +52,8 @@ fn summary_includes_prechecked_rows_before_their_page_is_visited() {
     )
     .page_size(1);
     for (name, checked) in [("First", false), ("Second", true)] {
-        let cell = TableCell::new().child(Checkbox::new().select_table_row().checked(checked));
+        let cell =
+            TableCell::new().child(Checkbox::new().select_table_row().default_checked(checked));
         view = view.row(name, name, TableRow::new().cell(cell));
     }
     let app = Mikui::new().child(view);

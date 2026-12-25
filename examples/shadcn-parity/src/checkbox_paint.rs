@@ -200,7 +200,7 @@ mod tests {
                         for keyboard in [false, true] {
                             let app = Mikui::new().child(
                                 Checkbox::new()
-                                    .checked(checked)
+                                    .default_checked(checked)
                                     .indeterminate(mixed)
                                     .disabled(disabled)
                                     .class("w-4 h-4"),

@@ -125,7 +125,7 @@ fn column_picker(controller: &TableController, t: &Labels) -> Popover {
                     name,
                     Checkbox::new()
                         .nova()
-                        .checked(true)
+                        .default_checked(true)
                         .on_change(move |on| target.request(TableAction::Column(index + 1, on))),
                 )
                 .orientation(FieldOrientation::Horizontal),

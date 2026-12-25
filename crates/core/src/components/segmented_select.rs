@@ -1,10 +1,18 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
+
+/// `selected` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
 
 /// Cross-platform `SegmentedSelect`/"Toggle Group" component (#580) — a
 /// small, fixed set of mutually-exclusive options (language picker, a
@@ -36,11 +44,14 @@ pub struct SegmentedSelect {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl SegmentedSelect {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             options: Vec::new(),
             selected: 0,
             disabled: false,
@@ -92,6 +103,7 @@ impl SegmentedSelect {
 }
 
 impl Default for SegmentedSelect {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -106,6 +118,7 @@ impl LowerToTree for SegmentedSelect {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);
@@ -138,6 +151,11 @@ impl LowerToTree for SegmentedSelect {
         });
         let id = tree.push_custom(parent, "segmented_select", props, class)?;
         tree.own_actions(id, option_actions.into_iter().flatten());
+        tree.set_facts(id, &FACTS);
+        let selected = json!(selected);
+        tree.set_before_compare(id, move |live, id, kind| {
+            super::keep_in_range(live, id, kind, ("selected", &selected), "options");
+        });
         Ok(id)
     }
 }

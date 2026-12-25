@@ -48,7 +48,6 @@ enum Navigation {
 }
 
 /// Transcripts may include arbitrary component content. Anchors start a new turn.
-#[derive(Default)]
 pub struct MessageScroller {
     title: String,
     description: String,
@@ -65,8 +64,34 @@ pub struct MessageScroller {
     chat: chat::Options,
     rows: Vec<Row>,
     retired: Retired,
+    origin: crate::origin::Origin,
+}
+
+impl Default for MessageScroller {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            title: Default::default(),
+            description: Default::default(),
+            hint: Default::default(),
+            balance_hint: Default::default(),
+            position: Default::default(),
+            margin: Default::default(),
+            nav: Default::default(),
+            footer: Default::default(),
+            history_hint: Default::default(),
+            history_notice: Default::default(),
+            end_marker: Default::default(),
+            turns: Default::default(),
+            chat: Default::default(),
+            rows: Default::default(),
+            retired: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 impl MessageScroller {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -475,6 +500,7 @@ impl LowerToTree for MessageScroller {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, recipe::COLUMN)?;
         part(tree, root, "message-scroller");
         tree.set_presentation(
@@ -597,6 +623,10 @@ impl LowerToTree for MessageScroller {
         let mut rows = Vec::new();
         for row in self.rows.drain(..) {
             let item = tree.push_view(content, recipe::ITEM)?;
+            // Before the child, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(row.child.as_ref()) {
+                tree.set_key(item, key);
+            }
             let anchor = row.label.is_some() || row.role == Some(AnchorRole::User);
             roles.push(row.role);
             row_links.push(row.label.as_ref().and_then(|_| outline.next()));

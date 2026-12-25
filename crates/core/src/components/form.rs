@@ -13,11 +13,14 @@ pub struct Form {
     content: View,
     width: Option<FieldWidth>,
     submit: Option<Box<dyn Fn()>>,
+    origin: crate::origin::Origin,
 }
 
 impl Form {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Component + 'static) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             content: View::new()
                 .class(mikui_style::field::field().form)
                 .child(content),
@@ -45,6 +48,7 @@ impl LowerToTree for Form {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let id = self.content.lower_to_tree(tree, parent, registry)?;
         if self.width.is_some() {
             tree.set_presentation(id, field_geometry(self.width, ""));

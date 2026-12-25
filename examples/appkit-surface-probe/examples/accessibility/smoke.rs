@@ -490,7 +490,12 @@ fn checkboxes(
                 .class(ROW_CLASS)
                 .child(alerts)
                 .child(Label::new("Alerts").for_id("alerts"))
-                .child(Checkbox::new().id("locked").checked(true).disabled(true))
+                .child(
+                    Checkbox::new()
+                        .id("locked")
+                        .default_checked(true)
+                        .disabled(true),
+                )
                 .child(Label::new("Locked").for_id("locked"))
                 .child(
                     TextField::new("José")

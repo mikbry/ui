@@ -494,7 +494,7 @@ fn unsupported_subtrees_and_component_context_reject_with_live_handlers() {
     let mount = app
         .child(
             Collapsible::new("toggle")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("projected")),
         )
         .mount()

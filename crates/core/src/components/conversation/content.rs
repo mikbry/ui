@@ -47,6 +47,7 @@ pub(super) fn attach_edge(
 
 impl Bubble {
     /// Compose the bubble as an intrinsic-width surface inside a message.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn message(content: impl Into<String>) -> Self {
         Self {
             in_message: true,
@@ -173,12 +174,14 @@ pub(super) fn fit_attachment(tree: &mut AppTree, root: NodeId) {
 
 impl Attachment {
     /// An image-only preview without an empty title or metadata column.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn preview(image: Image) -> Self {
         Self::file("")
             .orientation(AttachmentOrientation::Vertical)
             .image(image)
     }
     /// A file with optional media and independently focusable actions.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn file(title: impl Into<String>) -> Self {
         Self {
             in_message: true,

@@ -3,6 +3,7 @@ use std::rc::Rc;
 pub mod slots;
 pub use crate::headless::InputOtpPattern;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -23,6 +24,13 @@ pub enum InputOtpKey {
     Backspace,
 }
 
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    action_props: &["on_complete_action"],
+    ..Facts::NONE
+};
+
 /// Cross-platform `InputOtp` (#582) — a fixed-length one-time-code field,
 /// shadcn's `input-otp.tsx` (itself a thin wrapper around the `input-otp`
 /// library). Lowers through `NodeKind::Custom` (`type_name =
@@ -40,11 +48,14 @@ pub struct InputOtp {
     class: String,
     on_complete: Option<Rc<dyn Fn()>>,
     slots: Option<slots::Options>,
+    origin: crate::origin::Origin,
 }
 
 impl InputOtp {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(length: usize) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             value: String::new(),
             length,
             disabled: false,
@@ -94,6 +105,7 @@ impl LowerToTree for InputOtp {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(options) = self.slots.take() {
             return slots::lower(self, options, tree, parent, _registry);
         }
@@ -117,6 +129,15 @@ impl LowerToTree for InputOtp {
             "on_complete_action": on_complete_action,
         });
         let id = tree.push_custom(parent, "input_otp", props, class)?;
+        tree.set_facts(id, &FACTS);
+        // The view may have shortened the code.
+        tree.set_before_compare(id, |_, _, kind| {
+            if let NodeKind::Custom { props, .. } = kind {
+                let length = props["length"].as_u64().unwrap_or_default() as usize;
+                let value = props["value"].as_str().unwrap_or_default();
+                props["value"] = json!(HeadlessInputOtp::from_value(value, length).value());
+            }
+        });
         tree.own_actions(id, on_complete_action);
         Ok(id)
     }

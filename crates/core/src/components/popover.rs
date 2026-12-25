@@ -21,11 +21,14 @@ pub struct Popover {
     title: String,
     class: String,
     children: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
 }
 
 impl Popover {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger: Button::new(trigger).variant(ButtonVariant::Outline),
             title: title.into(),
             class: String::new(),
@@ -34,6 +37,7 @@ impl Popover {
     }
 
     /// Compose an anchored, non-modal panel with an ordinary Button trigger.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_trigger(trigger: Button) -> PopoverContent {
         PopoverContent::new(trigger)
     }
@@ -64,6 +68,7 @@ impl LowerToTree for Popover {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, std::mem::take(&mut self.class))?;
         let result = tree.with_owned_actions(root, |tree| {
             let mut trigger = std::mem::replace(&mut self.trigger, Button::new(""));

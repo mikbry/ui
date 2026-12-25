@@ -144,7 +144,7 @@ fn a_closed_collapsible_has_its_content_display_none_and_opens_on_click() {
     let (wrapper, _tree) = mount(
         CoreMikui::new().child(
             Collapsible::new("Section")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("content")),
         ),
     );
@@ -194,7 +194,8 @@ fn the_trigger_glyph_is_in_its_own_aria_hidden_span_not_the_accessible_name() {
     // folding the glyph into the whole button's `textContent` would
     // make the accessible name "v Section"/"> Section", redundant noise
     // once `aria-expanded` already states the open/closed fact.
-    let (wrapper, _tree) = mount(CoreMikui::new().child(Collapsible::new("Section").open(false)));
+    let (wrapper, _tree) =
+        mount(CoreMikui::new().child(Collapsible::new("Section").default_open(false)));
     let trigger = &disclosure_triggers(&wrapper)[0];
 
     let glyph_span = trigger
@@ -222,7 +223,8 @@ fn the_trigger_glyph_is_in_its_own_aria_hidden_span_not_the_accessible_name() {
 
 #[wasm_bindgen_test]
 fn the_trigger_advertises_aria_controls_matching_its_contents_id() {
-    let (wrapper, _tree) = mount(CoreMikui::new().child(Collapsible::new("Section").open(false)));
+    let (wrapper, _tree) =
+        mount(CoreMikui::new().child(Collapsible::new("Section").default_open(false)));
     let trigger = &disclosure_triggers(&wrapper)[0];
     let content = trigger.next_element_sibling().expect("content sibling");
 
@@ -248,7 +250,11 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
     let (wrapper, tree) = mount(
         CoreMikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("One").open(true).child(Text::new("1")))
+                .item(
+                    AccordionItem::new("One")
+                        .default_open(true)
+                        .child(Text::new("1")),
+                )
                 .item(AccordionItem::new("Two").child(Text::new("2"))),
         ),
     );
@@ -313,7 +319,7 @@ fn accordion_uses_headings_named_panels_and_decorative_chevrons() {
                 .multiple(true)
                 .item(
                     AccordionItem::new("First")
-                        .open(true)
+                        .default_open(true)
                         .child(Text::new("Content A")),
                 )
                 .item(AccordionItem::new("Second").child(Text::new("Content B"))),
@@ -353,7 +359,7 @@ fn disabled_accordion_item_can_take_focus_and_cannot_toggle() {
     let (wrapper, _) = mount(
         CoreMikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("First").open(true))
+                .item(AccordionItem::new("First").default_open(true))
                 .item(AccordionItem::new("Disabled").disabled(true))
                 .item(AccordionItem::new("Third")),
         ),
@@ -401,7 +407,7 @@ fn production_accordion_styles_inset_bordered_rtl_items_and_keep_internal_rules(
                     .bordered(true)
                     .item(
                         AccordionItem::new("ראשון")
-                            .open(true)
+                            .default_open(true)
                             .child(Text::new("תוכן")),
                     )
                     .item(AccordionItem::new("אחרון")),
@@ -438,8 +444,13 @@ fn production_accordion_styles_inset_bordered_rtl_items_and_keep_internal_rules(
 
 #[wasm_bindgen_test]
 fn a_disabled_trigger_is_disabled_and_never_toggles() {
-    let (wrapper, _tree) =
-        mount(CoreMikui::new().child(Collapsible::new("Section").open(false).disabled(true)));
+    let (wrapper, _tree) = mount(
+        CoreMikui::new().child(
+            Collapsible::new("Section")
+                .default_open(false)
+                .disabled(true),
+        ),
+    );
     let trigger = &disclosure_triggers(&wrapper)[0];
     let content = trigger.next_element_sibling().expect("content sibling");
     assert!(trigger.disabled());
@@ -457,8 +468,8 @@ fn a_disabled_trigger_is_disabled_and_never_toggles() {
 fn two_collapsibles_on_the_same_page_get_distinct_content_ids() {
     let (wrapper, _tree) = mount(
         CoreMikui::new()
-            .child(Collapsible::new("A").open(false))
-            .child(Collapsible::new("B").open(false)),
+            .child(Collapsible::new("A").default_open(false))
+            .child(Collapsible::new("B").default_open(false)),
     );
     let triggers = disclosure_triggers(&wrapper);
     let controls_a = triggers[0].get_attribute("aria-controls").unwrap();
@@ -494,7 +505,7 @@ fn opening_still_shows_the_content_even_when_a_hidden_class_rule_is_loaded() {
     let (wrapper, _tree) = mount(
         CoreMikui::new().child(
             Collapsible::new("Section")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("content")),
         ),
     );

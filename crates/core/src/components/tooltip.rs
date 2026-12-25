@@ -1,6 +1,7 @@
 //! Tooltip schema shared with the existing WGPU atom: controlled by its host, or
 //! attached to a button.
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -8,6 +9,18 @@ use super::{overlay, Button, Component, KbdGroup, LowerToTree, LoweringRegistry}
 use crate::geometry::{Point, Rect, Size};
 use crate::headless::TooltipState;
 use crate::overlay::{place_anchored, Anchor, Side};
+
+/// A tooltip with a trigger shows and places itself.
+const AUTOMATIC: Facts = Facts {
+    own_props: &[
+        "visible",
+        "anchor_x",
+        "anchor_y",
+        "anchor_width",
+        "anchor_height",
+    ],
+    ..Facts::NONE
+};
 
 /// A floating description. Attached to a button with [`Tooltip::trigger`], it
 /// opens on that button's hover and focus in the DOM and Graphics renderers.
@@ -19,6 +32,7 @@ pub struct Tooltip {
     props: Value,
     class: String,
     trigger: Option<Button>,
+    origin: crate::origin::Origin,
 }
 
 /// A keyboard hint attached to a focusable control.
@@ -26,6 +40,7 @@ pub struct ShortcutTooltip {
     trigger: Button,
     caption: String,
     keys: Option<KbdGroup>,
+    origin: crate::origin::Origin,
 }
 
 impl Component for ShortcutTooltip {}
@@ -37,6 +52,7 @@ impl LowerToTree for ShortcutTooltip {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
 
         let recipe = mikui_style::tooltip::tooltip();
@@ -129,12 +145,14 @@ impl LowerToTree for ShortcutTooltip {
 
 impl Tooltip {
     /// Compose an anchored description with a shortcut on an inverse surface.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn shortcut(
         trigger: Button,
         caption: impl Into<String>,
         keys: KbdGroup,
     ) -> ShortcutTooltip {
         ShortcutTooltip {
+            origin: crate::origin::Origin::caller(),
             trigger,
             caption: caption.into(),
             keys: Some(keys.inverted()),
@@ -142,16 +160,20 @@ impl Tooltip {
     }
 
     /// A timed description for a button with no keyboard shortcut.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn description(trigger: Button, caption: impl Into<String>) -> ShortcutTooltip {
         ShortcutTooltip {
+            origin: crate::origin::Origin::caller(),
             trigger,
             caption: caption.into(),
             keys: None,
         }
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             props: json!({"content": content.into(), "visible": false}),
             class: String::new(),
             trigger: None,
@@ -212,16 +234,18 @@ impl LowerToTree for Tooltip {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(mut trigger) = self.trigger.take() {
             let root = tree.push_view(parent, "flex flex-col")?;
             let result = (|| {
                 trigger.lower_to_tree(tree, root, registry)?;
-                tree.push_custom(
+                let id = tree.push_custom(
                     root,
                     "tooltip",
                     self.props.clone(),
                     std::mem::take(&mut self.class),
                 )?;
+                tree.set_facts(id, &AUTOMATIC);
                 Ok(root)
             })();
             if result.is_err() {

@@ -13577,7 +13577,7 @@ mod tests {
     fn toggling_the_second_accordion_item_in_single_mode_closes_the_first() {
         let mut core = mikui_core::components::Mikui::new().child(
             mikui_core::components::Accordion::new()
-                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("One").default_open(true))
                 .item(mikui_core::components::AccordionItem::new("Two")),
         );
         let triggers = disclosure_trigger_nodes(&core);

@@ -55,11 +55,14 @@ struct Options {
 pub struct Questionnaire {
     model: Model,
     options: Options,
+    origin: crate::origin::Origin,
 }
 
 impl Questionnaire {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(items: Vec<Item>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             model: Model::new(items),
             options: Options {
                 submit_label: "Submit".into(),
@@ -176,6 +179,7 @@ impl LowerToTree for Questionnaire {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let (root, parts) = parts::lower(tree, parent, registry, &self.model, &self.options)?;
         let controls = parts.controls();
         let interactive = parts.interactive();
@@ -208,6 +212,7 @@ impl LowerToTree for Questionnaire {
                 handle: input::handle,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }

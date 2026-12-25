@@ -42,11 +42,14 @@ pub struct Label {
     class: String,
     for_id: Option<String>,
     standalone: bool,
+    origin: crate::origin::Origin,
 }
 
 impl Label {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             content: content.into(),
             class: String::new(),
             for_id: None,
@@ -82,6 +85,7 @@ impl LowerToTree for Label {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let content = std::mem::take(&mut self.content);
         let authored = std::mem::take(&mut self.class);
         let class = if self.standalone {

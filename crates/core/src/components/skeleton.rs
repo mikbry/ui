@@ -16,11 +16,14 @@ pub struct Skeleton {
     width: Option<f32>,
     height: Option<f32>,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Skeleton {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             width: None,
             height: None,
             class: String::new(),
@@ -44,6 +47,7 @@ impl Skeleton {
 }
 
 impl Default for Skeleton {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -58,6 +62,7 @@ impl LowerToTree for Skeleton {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let props = json!({
             "width": self.width,

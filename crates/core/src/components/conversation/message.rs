@@ -18,15 +18,29 @@ use crate::components::{
 };
 
 /// A close group of consecutive messages, typically from the same author.
-#[derive(Default)]
 pub struct MessageGroup {
     class: String,
     children: Vec<Box<dyn Component>>,
     retired: Retired,
     inline: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for MessageGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            class: Default::default(),
+            children: Default::default(),
+            retired: Default::default(),
+            inline: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl MessageGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -91,6 +105,7 @@ impl LowerToTree for MessageGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        let _origin = self.origin.enter();
         if self.inline {
             return self.lower_stack(tree, parent, registry, message_group(), "message-group");
         }
@@ -111,13 +126,25 @@ impl LowerToTree for MessageGroup {
 }
 
 /// A thread of messages, close groups and related content such as markers.
-#[derive(Default)]
 pub struct MessageThread {
     group: MessageGroup,
     spacious: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for MessageThread {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            group: Default::default(),
+            spacious: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl MessageThread {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -148,6 +175,7 @@ impl LowerToTree for MessageThread {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        let _origin = self.origin.enter();
         self.group.lower_stack(
             tree,
             parent,
@@ -256,7 +284,6 @@ enum Portrait {
 }
 
 /// A message with optional author avatar, header, and delivery or action footer.
-#[derive(Default)]
 pub struct Message {
     align: MessageAlign,
     avatar: Option<Portrait>,
@@ -271,9 +298,33 @@ pub struct Message {
     footer_class: String,
     inline: bool,
     flush_captions: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Message {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            align: Default::default(),
+            avatar: Default::default(),
+            header: Default::default(),
+            footer: Default::default(),
+            children: Default::default(),
+            retired: Default::default(),
+            class: Default::default(),
+            avatar_class: Default::default(),
+            content_class: Default::default(),
+            header_class: Default::default(),
+            footer_class: Default::default(),
+            inline: Default::default(),
+            flush_captions: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl Message {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -479,6 +530,7 @@ impl LowerToTree for Message {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        let _origin = self.origin.enter();
         if self.inline {
             return self.lower_shared(tree, parent, registry);
         }

@@ -73,6 +73,7 @@ pub struct Icon {
     props: Option<IconProps>,
     /// Whether [`Self::size`] was called.
     sized: bool,
+    origin: crate::origin::Origin,
 }
 
 impl Icon {
@@ -82,12 +83,15 @@ impl Icon {
     ///
     /// The default size is 16 logical pixels, the colour follows the text
     /// ([`IconColor::Text`]) and the Console fallback glyph is `'•'`.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_document(document: Document, label: IconLabel) -> Self {
         Self::from_image(IconImage::Document(IconDocument::new(document)), label)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from_image(image: IconImage, label: IconLabel) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             props: Some(IconProps {
                 image,
@@ -104,6 +108,7 @@ impl Icon {
     /// `status`, 6 logical pixels wide, with `'\u{25CF}'` as the Console
     /// fallback glyph. It is typed data ([`IconImage::Status`]), so this
     /// cannot fail. The usual setters (`size`, `fallback`, `class`) still apply.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn status(status: IconStatus, label: IconLabel) -> Self {
         Self::status_from(false, STATUS_SIZE, status, label)
     }
@@ -112,10 +117,12 @@ impl Icon {
     /// painted with the same colour at 35 % opacity. The default size is 9
     /// logical pixels, so the circle itself keeps the diameter of
     /// [`Icon::status`].
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn status_with_halo(status: IconStatus, label: IconLabel) -> Self {
         Self::status_from(true, STATUS_HALO_SIZE, status, label)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn status_from(halo: bool, size: u32, status: IconStatus, label: IconLabel) -> Self {
         Self::from_image(IconImage::Status { halo }, label)
             .size(size)
@@ -182,6 +189,7 @@ impl LowerToTree for Icon {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let props = self
             .props

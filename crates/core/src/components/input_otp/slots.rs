@@ -188,6 +188,20 @@ pub(super) fn lower(
         field = field.id(id);
     }
     let editor = field.lower_to_tree(tree, anchor, registry)?;
+    let (length, pattern) = (input.length, options.pattern);
+    // The view may have shortened the code. A composition is not interrupted.
+    tree.set_before_compare(editor, move |live, id, kind| {
+        let NodeKind::TextField(field) = kind else {
+            return;
+        };
+        let model =
+            HeadlessInputOtp::from_value_with_pattern(field.value.as_str(), length, pattern);
+        if field.value != model.value() && !live.is_composing(id) {
+            field.value = model.value().to_owned();
+            field.caret = field.caret.min(model.caret());
+            field.anchor = field.anchor.map(|anchor| anchor.min(model.caret()));
+        }
+    });
     let mut attrs = vec![
         ("data-slot", "input-otp".into()),
         ("maxlength", input.length.to_string()),

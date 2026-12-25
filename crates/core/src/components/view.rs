@@ -19,11 +19,14 @@ pub struct View {
     class: String,
     retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
 }
 
 impl View {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             direction: None,
             structure: None,
             class: String::new(),
@@ -79,6 +82,7 @@ impl View {
 }
 
 impl Default for View {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -93,6 +97,7 @@ impl LowerToTree for View {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let style = StyleClass::from_str(class);
         // Validate eagerly so showcase typos surface at construction.

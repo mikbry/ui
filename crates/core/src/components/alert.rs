@@ -43,11 +43,14 @@ pub struct Alert {
     direction: Option<Direction>,
     retired: mikui_runtime::tree::Retired,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Alert {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             title: title.into(),
             description: String::new(),
             variant: AlertVariant::default(),
@@ -121,6 +124,7 @@ impl LowerToTree for Alert {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let variant = self.variant.as_wire_str();
         let palette = self.palette.or_else(|| default_palette(variant));

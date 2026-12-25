@@ -1,8 +1,15 @@
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::TextareaEditState;
+
+/// The value is a start value: the area then owns its text and selection.
+const FACTS: Facts = Facts {
+    own_props: &["value", "caret", "anchor", "preferred_column"],
+    ..Facts::NONE
+};
 
 /// Cross-platform `Textarea` component (#581) — a multi-line editable text
 /// area.
@@ -29,11 +36,14 @@ pub struct Textarea {
     html_id: Option<String>,
     accessible_name: Option<String>,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Textarea {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             value: value.into(),
             placeholder: String::new(),
             rows: 3,
@@ -90,6 +100,7 @@ impl Textarea {
 }
 
 impl Default for Textarea {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new("")
     }
@@ -108,6 +119,7 @@ impl LowerToTree for Textarea {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let value = std::mem::take(&mut self.value);
         let placeholder = std::mem::take(&mut self.placeholder);
         let class = std::mem::take(&mut self.class);
@@ -126,6 +138,7 @@ impl LowerToTree for Textarea {
             props["id"] = id.into();
         }
         let id = tree.push_custom(parent, "textarea", props, class)?;
+        tree.set_facts(id, &FACTS);
         if self.autosize {
             tree.set_presentation(
                 id,

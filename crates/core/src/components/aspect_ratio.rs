@@ -20,11 +20,14 @@ pub struct AspectRatio {
     ratio: AspectRatioValue,
     view: View,
     image: Option<Image>,
+    origin: crate::origin::Origin,
 }
 
 impl AspectRatio {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             ratio: AspectRatioValue::new(1, 1).unwrap(),
             view: View::new(),
             image: None,
@@ -60,6 +63,7 @@ impl AspectRatio {
 }
 
 impl Default for AspectRatio {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -74,6 +78,7 @@ impl LowerToTree for AspectRatio {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         // Keep the reference's ratio wrapper + content structure, using the
         // existing View path so layout, painting, semantics and events compose.
         let id = tree.push_view(parent, "")?;

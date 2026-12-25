@@ -167,7 +167,7 @@ fn checkout(copy: &CheckoutCopy, suffix: &str) -> FieldGroup {
                     copy.shipping,
                     Checkbox::new()
                         .id(id("checkout-7j9-same-as-shipping-wgm"))
-                        .checked(true),
+                        .default_checked(true),
                 )),
             )
             .description(copy.billing_description),
@@ -299,7 +299,7 @@ fn checkbox() -> FieldGroup {
         .child(
             Field::new(
                 "Sync Desktop & Documents folders",
-                Checkbox::new().id("finder-pref-9k2-sync-folders-nep").checked(true),
+                Checkbox::new().id("finder-pref-9k2-sync-folders-nep").default_checked(true),
             )
             .orientation(FieldOrientation::Horizontal)
             .description("Your Desktop & Documents folders are being synced with iCloud Drive. You can access them from other devices."),
@@ -350,7 +350,7 @@ fn group() -> FieldGroup {
                 "Responses",
                 FieldGroup::new().compact().child(checkbox_row(
                     "Push notifications",
-                    Checkbox::new().id("push").checked(true).disabled(true),
+                    Checkbox::new().id("push").default_checked(true).disabled(true),
                 )),
             )
             .description("Get notified when ChatGPT responds to requests that take time, like research or image generation.")

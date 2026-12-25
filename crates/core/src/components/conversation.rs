@@ -82,13 +82,25 @@ fn children(
 
 macro_rules! container {
     ($name:ident, $classes:literal) => {
-        #[derive(Default)]
         pub struct $name {
             class: String,
             children: Vec<Box<dyn Component>>,
             retired: Retired,
+            origin: crate::origin::Origin,
+        }
+        impl Default for $name {
+            #[cfg_attr(debug_assertions, track_caller)]
+            fn default() -> Self {
+                Self {
+                    class: Default::default(),
+                    children: Default::default(),
+                    retired: Default::default(),
+                    origin: crate::origin::Origin::caller(),
+                }
+            }
         }
         impl $name {
+            #[cfg_attr(debug_assertions, track_caller)]
             pub fn new() -> Self {
                 Self::default()
             }
@@ -109,6 +121,7 @@ macro_rules! container {
                 parent: NodeId,
                 registry: &LoweringRegistry,
             ) -> Lowered {
+                let _origin = self.origin.enter();
                 let root = view(
                     tree,
                     parent,
@@ -134,7 +147,6 @@ mod message;
 pub use message::{Message, MessageFooter, MessageGroup, MessageThread};
 
 /// A chat bubble with text or composed content and an optional reaction.
-#[derive(Default)]
 pub struct Bubble {
     content: String,
     child: Option<Box<dyn Component>>,
@@ -146,6 +158,26 @@ pub struct Bubble {
     rhea: bool,
     in_message: bool,
     reaction_label: Option<String>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Bubble {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            content: Default::default(),
+            child: Default::default(),
+            button: Default::default(),
+            variant: Default::default(),
+            align: Default::default(),
+            reactions: Default::default(),
+            class: Default::default(),
+            rhea: Default::default(),
+            in_message: Default::default(),
+            reaction_label: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 enum BubbleReaction {
@@ -154,6 +186,7 @@ enum BubbleReaction {
 }
 
 impl Bubble {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -221,6 +254,7 @@ impl LowerToTree for Bubble {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        let _origin = self.origin.enter();
         if self.in_message {
             return self.lower_message(tree, parent, registry);
         }
@@ -338,7 +372,6 @@ enum Media {
 
 /// Caller-supplied file metadata. State is purely presentational. A trigger
 /// and any secondary actions are separate sibling controls.
-#[derive(Default)]
 pub struct Attachment {
     title: String,
     in_message: bool,
@@ -351,9 +384,31 @@ pub struct Attachment {
     actions: Vec<Button>,
     class: String,
     retired: Retired,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Attachment {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            title: Default::default(),
+            in_message: Default::default(),
+            description: Default::default(),
+            state: Default::default(),
+            orientation: Default::default(),
+            size: Default::default(),
+            media: Default::default(),
+            trigger: Default::default(),
+            actions: Default::default(),
+            class: Default::default(),
+            retired: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl Attachment {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -425,6 +480,7 @@ impl LowerToTree for Attachment {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        let _origin = self.origin.enter();
         // Preserve the full-card trigger hit area, independent secondary actions,
         // and transfer/size variants through the existing attachment projection.
         if self.in_message

@@ -28,11 +28,14 @@ pub struct Pagination {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<std::rc::Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Pagination {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(current_page: usize, total_pages: usize) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             current_page,
             total_pages,
             sibling_count: 1,
@@ -72,6 +75,7 @@ impl LowerToTree for Pagination {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let on_select = super::take_handler(tree, &mut self.on_select);

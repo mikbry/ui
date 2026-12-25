@@ -4,6 +4,7 @@ use mikui_core::components::{Button, Component, LowerToTree, LoweringRegistry, S
 use mikui_core::headless::{ButtonVariant, SidebarSide, TextVariant};
 #[cfg(native_shell)]
 use mikui_core::headless::{Sidebar, SidebarMode};
+use mikui_core::origin::Origin;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -27,15 +28,18 @@ pub struct WgpuSidebar {
     retired: mikui_runtime::tree::Retired,
     navigation: Option<Box<dyn Component>>,
     content: Option<Box<dyn Component>>,
+    origin: Origin,
 }
 
 impl WgpuSidebar {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         label: impl Into<String>,
         navigation: impl Component + 'static,
         content: impl Component + 'static,
     ) -> Self {
         Self {
+            origin: Origin::caller(),
             label: label.into(),
             side: SidebarSide::Left,
             default_open: true,
@@ -65,6 +69,7 @@ impl LowerToTree for WgpuSidebar {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let scope = tree.push_view(parent, "flex flex-1")?;
         if self.side == SidebarSide::Left {
             self.lower_panel(tree, scope, registry)?;

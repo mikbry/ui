@@ -302,7 +302,7 @@ fn component_owned_text_rejects_while_disclosure_handlers_remain_live() {
     let mount = app
         .child(
             Collapsible::new("open")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("projected")),
         )
         .mount()

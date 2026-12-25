@@ -24,11 +24,14 @@ pub struct Button {
     command: Option<element_command::ButtonCommand>,
     feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
     details: Option<Box<ButtonDetails>>,
+    origin: crate::origin::Origin,
 }
 
 impl Button {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             content: content.into(),
             title: None,
             avatar: None,
@@ -263,6 +266,7 @@ impl LowerToTree for Button {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if self.shortcut.is_some() {
             self.details().size.get_or_insert(ButtonSize::Default);
         }

@@ -2,11 +2,18 @@ pub(crate) mod rail;
 mod range;
 pub use range::RangeSlider;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
+
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    ..Facts::NONE
+};
 
 /// Cross-platform `Slider` component (#580) — a stepped, keyboard/pointer-
 /// operable numeric range.
@@ -35,6 +42,7 @@ pub struct Slider {
     value: f32,
     disabled: bool,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Slider {
@@ -52,8 +60,10 @@ impl Slider {
         super::View::new().class(format!("{} {}", mikui_style::slider::ROOT, self.class))
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             min: 0.0,
             max: 1.0,
             step: 0.1,
@@ -95,6 +105,7 @@ impl Slider {
 }
 
 impl Default for Slider {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -109,6 +120,7 @@ impl LowerToTree for Slider {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
 
         // Route the construction-time value through the headless
@@ -127,7 +139,15 @@ impl LowerToTree for Slider {
             "value": state.value,
             "disabled": state.disabled,
         });
-        tree.push_custom(parent, "slider", props, class)
+        let id = tree.push_custom(parent, "slider", props, class)?;
+        tree.set_facts(id, &FACTS);
+        // The view may have moved the range or the step.
+        tree.set_before_compare(id, |_, _, kind| {
+            if let NodeKind::Custom { props, .. } = kind {
+                props["value"] = json!(model(props).state().value);
+            }
+        });
+        Ok(id)
     }
 }
 

@@ -21,11 +21,14 @@ pub struct ScrollArea {
     children: Vec<Box<dyn Component>>,
     windowed: Option<(WindowedRows, RowBuilder)>,
     focusable_rows: Option<Vec<usize>>,
+    origin: crate::origin::Origin,
 }
 
 impl ScrollArea {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             retired: Default::default(),
             children: Vec::new(),
@@ -52,6 +55,7 @@ impl ScrollArea {
     /// viewport (for example `h-48`) and give each row content that fits
     /// its slot. Each item occupies one terminal line in the console.
     /// The row index is its stable key while it stays mounted.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn windowed<C: Component + 'static>(
         count: usize,
         row_height: NonZeroU32,
@@ -84,6 +88,7 @@ impl ScrollArea {
 }
 
 impl Default for ScrollArea {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -98,6 +103,7 @@ impl LowerToTree for ScrollArea {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;

@@ -108,6 +108,12 @@ pub(crate) fn link_view(tree: &mut AppTree, root: NodeId, name: &str, href: &str
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct EditorLabel(pub NodeId);
 
+impl mikui_runtime::reconcile::RemapIds for EditorLabel {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
 pub fn editor_target(tree: &AppTree, id: NodeId) -> Option<NodeId> {
     if let Some(target) = tree.binding::<EditorLabel>(id) {
         return tree.get(target.0).map(|node| node.id);
@@ -308,6 +314,23 @@ pub struct ViewInput {
     pub(crate) observe_children: NodeId,
     pub(crate) projected_children: Vec<NodeId>,
     pub(crate) handle: fn(&mut AppTree, NodeId, ViewEvent<'_>, f32) -> bool,
+}
+
+impl mikui_runtime::reconcile::RemapIds for ViewInput {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        let all = |list: &[NodeId]| list.iter().map(|&id| ids.node(id)).collect();
+        Self {
+            controls: all(&self.controls),
+            interactive: all(&self.interactive),
+            outputs: all(&self.outputs),
+            projected_children: all(&self.projected_children),
+            focus: self.focus.map(|id| ids.node(id)),
+            drag_surface: self.drag_surface.map(|id| ids.node(id)),
+            swipe_surface: self.swipe_surface.map(|id| ids.node(id)),
+            observe_children: ids.node(self.observe_children),
+            ..self.clone()
+        }
+    }
 }
 
 impl PartialEq for ViewInput {
@@ -552,6 +575,7 @@ mod tests {
                 handle: |_, _, _, _| true,
             },
         );
+        tree.declare_ids::<ViewInput>(owner);
         DelayedTick::request(&mut tree, owner, Duration::ZERO);
         assert!(DelayedTick::take(&tree, owner).is_some());
         assert!(!ViewInput::dispatch(

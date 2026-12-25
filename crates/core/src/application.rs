@@ -3,7 +3,8 @@
 //! [`Application`] holds what every window shares and the windows declared on
 //! it. [`Application::run_on`] runs them on a [`Platform`]. It delivers the
 //! platform's events and does not interpret input. It also runs the
-//! application's tasks ([`crate::state`]).
+//! application's tasks ([`crate::state`]) and, after each wake, the views whose
+//! states changed ([`Window::view`]).
 //!
 //! Not part of the prelude.
 
@@ -12,7 +13,7 @@ use std::future::Future;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
-use mikui_runtime::AppTree;
+use mikui_runtime::{ActionId, ActionValue, AppTree, NodeId, RuntimeCtx};
 
 use crate::components::{lower_tree, Component, LowerToTree, LoweringRegistry, Mikui};
 use crate::error::MikuiError;
@@ -21,9 +22,12 @@ use crate::interaction::InteractionState;
 use crate::platform::{
     ApplicationState, Platform, PlatformError, PlatformEvent, WakeHandle, WindowId, WindowOptions,
 };
-use crate::state::engine::{discard, enter};
+use crate::state::engine::{contain, discard, enter, find, Key};
 use crate::state::{Engine, Limits, Scope, State, Task};
 use crate::theme::ThemeMode;
+use crate::views::{self, Build};
+
+pub use crate::views::{Cx, ViewError};
 
 /// A window to open: its options and its content.
 #[must_use]
@@ -31,6 +35,7 @@ use crate::theme::ThemeMode;
 pub struct Window {
     options: WindowOptions,
     children: Vec<Box<dyn Component>>,
+    view: Option<Build>,
 }
 
 impl Window {
@@ -55,6 +60,25 @@ impl Window {
         self.children.push(Box::new(child));
         self
     }
+
+    /// Set the content to a view: a function that runs again after a state it
+    /// read has changed. Only what differs changes on screen. A window has
+    /// children or a view, not both.
+    ///
+    /// Only [`Application::run_on`] runs views.
+    pub fn view<C: Component>(mut self, view: impl Fn(Cx) -> C + 'static) -> Self {
+        self.view = Some(Rc::new(move |cx| Box::new(view(cx))));
+        self
+    }
+
+    fn check(&self) -> Result<(), MikuiError> {
+        if self.view.is_some() && !self.children.is_empty() {
+            return Err(MikuiError::initialization(
+                "a window has children or a view, not both",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for Window {
@@ -62,6 +86,7 @@ impl std::fmt::Debug for Window {
         f.debug_struct("Window")
             .field("options", &self.options)
             .field("children", &self.children.len())
+            .field("view", &self.view.is_some())
             .finish()
     }
 }
@@ -124,6 +149,8 @@ pub struct RunningWindow {
     /// Focus, hover, scroll and text-gesture state, bound to [`Self::tree`].
     pub interaction: InteractionState,
     scope: Scope,
+    pub(crate) view: Option<Key>,
+    pub(crate) errors: Vec<ViewError>,
 }
 
 impl RunningWindow {
@@ -139,6 +166,41 @@ impl RunningWindow {
     /// The window's own owner, closed when the window closes.
     pub fn scope(&self) -> Scope {
         self.scope
+    }
+
+    /// What went wrong in this window's views since the last call, oldest
+    /// first. Only the latest ones are kept.
+    pub fn take_errors(&mut self) -> Vec<ViewError> {
+        std::mem::take(&mut self.errors)
+    }
+
+    /// Fire the action of a press on `node`. In a window with a view, a
+    /// handler that panics ends the component that holds `node`, and the panic
+    /// is reported; [`AppTree::fire_action`] lets it pass.
+    pub fn fire_action(&mut self, node: NodeId, action: ActionId) -> RuntimeCtx {
+        self.fire(node, |tree| tree.fire_action(action))
+    }
+
+    /// [`fire_action`](Self::fire_action) with a value for the handler.
+    pub fn fire_action_with(
+        &mut self,
+        node: NodeId,
+        action: ActionId,
+        value: ActionValue,
+    ) -> RuntimeCtx {
+        self.fire(node, |tree| tree.fire_action_with(action, value))
+    }
+
+    fn fire(&mut self, node: NodeId, fire: impl FnOnce(&mut AppTree) -> RuntimeCtx) -> RuntimeCtx {
+        let engine = find(self.scope.application());
+        let (Some(engine), Some(_)) = (engine, self.view) else {
+            return fire(&mut self.tree);
+        };
+        let _current = enter(self.scope.application());
+        contain(|| fire(&mut self.tree)).unwrap_or_else(|message| {
+            views::end_at(&engine, self, node, message);
+            RuntimeCtx::default()
+        })
     }
 
     /// Drop the tree, whose callbacks may use states, then close the owner.
@@ -272,9 +334,14 @@ impl Application {
     /// The single window of a platform that has one, with its content lowered.
     ///
     /// Fails when the application has no window or several, when a component
-    /// type is not registered, or when it has a state or a task, which this
-    /// path has no loop to serve.
+    /// type is not registered, or when it has a view, a state or a task, which
+    /// this path has no loop to serve.
     pub fn into_single_window(mut self) -> Result<(WindowOptions, Mikui), MikuiError> {
+        if self.windows.iter().any(|window| window.view.is_some()) {
+            return Err(MikuiError::initialization(
+                "this platform has no loop to run a view again; run the application with run_on",
+            ));
+        }
         if !self.engine.is_empty() {
             return Err(MikuiError::initialization(
                 "this platform has no loop for states and tasks; run the application with run_on",
@@ -346,10 +413,19 @@ impl Application {
     }
 }
 
+/// A window whose content is built and that is not created yet.
+struct Pending {
+    options: WindowOptions,
+    tree: AppTree,
+    scope: Scope,
+    view: Option<Key>,
+    errors: Vec<ViewError>,
+}
+
 /// What the loop owns. Dropping it closes every window, then the application.
 struct Running<H> {
     open: Vec<RunningWindow>,
-    pending: Vec<(WindowOptions, AppTree)>,
+    pending: Vec<Pending>,
     handler: Option<H>,
     shared: SharedState,
     engine: Engine,
@@ -358,9 +434,31 @@ struct Running<H> {
 impl<H: FnMut(EventContext<'_>)> Running<H> {
     fn lower(&mut self, windows: Vec<Window>) -> Result<(), MikuiError> {
         let _current = enter(self.engine.id());
+        windows.iter().try_for_each(Window::check)?;
         for window in windows {
-            let tree = lower_tree(&self.shared.registry, window.children).map_err(content_error)?;
-            self.pending.push((window.options, tree));
+            let scope = self.shared.scope.child();
+            let mut pending = Pending {
+                options: window.options,
+                tree: lower_tree(&self.shared.registry, window.children).map_err(content_error)?,
+                scope,
+                view: None,
+                errors: Vec::new(),
+            };
+            if let Some(build) = window.view {
+                let engine = self.engine.inner();
+                let view = views::declare_main(engine, scope, build);
+                pending.view = Some(view);
+                views::run_view(
+                    engine,
+                    &self.shared.registry,
+                    &mut pending.tree,
+                    view,
+                    &mut pending.errors,
+                )
+                .1
+                .map_err(|error| MikuiError::initialization(format!("window content: {error}")))?;
+            }
+            self.pending.push(pending);
         }
         Ok(())
     }
@@ -370,7 +468,14 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
         let wake = platform.wake_handle();
         self.engine.attach(wake.clone());
         self.shared.wake = Some(wake);
-        for (options, tree) in std::mem::take(&mut self.pending) {
+        for pending in std::mem::take(&mut self.pending) {
+            let Pending {
+                options,
+                tree,
+                scope,
+                view,
+                errors,
+            } = pending;
             match platform.create_window(&options) {
                 Ok(id) => {
                     let mut interaction = InteractionState::default();
@@ -381,7 +486,9 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
                         options,
                         tree,
                         interaction,
-                        scope: self.shared.scope.child(),
+                        scope,
+                        view,
+                        errors,
                     });
                 }
                 Err(error) => {
@@ -409,6 +516,7 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
         // Before the handler, so that it sees the changed states.
         if event == PlatformEvent::Wake {
             self.engine.turn();
+            views::run_due(self.engine.inner(), &self.shared.registry, &mut self.open);
         }
 
         let named = match &event {
@@ -460,7 +568,9 @@ impl<H> Drop for Running<H> {
         for window in self.open.drain(..) {
             window.close();
         }
-        self.pending.drain(..).for_each(discard);
+        for pending in self.pending.drain(..) {
+            discard(pending.tree);
+        }
         // What the handler captured may use states too.
         discard(self.handler.take());
         self.engine.close();

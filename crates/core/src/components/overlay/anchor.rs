@@ -130,6 +130,7 @@ pub(crate) fn bind_anchor(
     spec: AnchorSpec,
 ) {
     tree.set_presentation(panel, OutOfFlow);
+    tree.set_facts(panel, &super::PANEL);
     tree.set_binding(panel, spec);
     tree.declare_ids::<AnchorSpec>(panel);
     tree.set_binding(trigger, Control::Open(root));

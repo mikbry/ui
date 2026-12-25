@@ -40,11 +40,14 @@ pub struct Separator {
     orientation: SeparatorOrientation,
     decorative: bool,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Separator {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             orientation: SeparatorOrientation::Horizontal,
             decorative: true,
             class: String::new(),
@@ -68,6 +71,7 @@ impl Separator {
 }
 
 impl Default for Separator {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -82,6 +86,7 @@ impl LowerToTree for Separator {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let props = json!({
             "orientation": self.orientation.as_str(),

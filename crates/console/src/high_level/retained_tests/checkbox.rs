@@ -24,7 +24,7 @@ fn checkbox_live_mixed_checked_disabled_and_callback_updates_reuse_siblings() {
                 .indeterminate(true)
                 .on_change(move |v| callback.borrow_mut().push(v)),
         )
-        .child(Checkbox::new().checked(true))
+        .child(Checkbox::new().default_checked(true))
         .child(TextField::new("aé界"))
         .child(Text::new("stationary"));
     app.handle_resize((80, 24));
@@ -107,7 +107,7 @@ fn checkbox_props_and_keyed_moves_preserve_active_unicode_focus_and_generations(
         .unwrap()
         .child(Checkbox::new())
         .child(TextField::new("aé界"))
-        .child(Checkbox::new().checked(true))
+        .child(Checkbox::new().default_checked(true))
         .child(Text::new("stationary"));
     app.handle_resize((80, 24));
     let root = app.core.tree().root();

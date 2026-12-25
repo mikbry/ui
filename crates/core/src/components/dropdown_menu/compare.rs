@@ -10,7 +10,7 @@ use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::Surface;
 
-use super::{input, overlay, AnchorSpec, ChoiceLabel, Kind, Level, Row, SHOWN};
+use super::{input, overlay, AnchorSpec, Kind, Level, Row, SHOWN};
 
 impl RemapIds for Level {
     fn remap_ids(&self, ids: &Ids) -> Self {
@@ -60,18 +60,9 @@ const REFLECTED: Facts = Facts {
     ..Facts::NONE
 };
 
-/// The trigger of a menu that reflects its choice, and the label the view gave.
-fn reflected(tree: &AppTree, top: NodeId) -> Option<(NodeId, String)> {
-    let (trigger, _) = overlay::parts(tree, top)?;
-    tree.presentation::<ChoiceLabel>(trigger)?;
-    match &tree.get(trigger)?.kind {
-        NodeKind::Button(button) => Some((trigger, button.label.clone())),
-        _ => None,
-    }
-}
-
-/// Declare what a comparison must keep of a freshly lowered menu.
-pub(super) fn keep_state(tree: &mut AppTree, top: NodeId) {
+/// Declare what a comparison must keep of a freshly lowered menu. `given` is a
+/// trigger that reflects the choice and the label the view gave it.
+pub(super) fn keep_state(tree: &mut AppTree, top: NodeId, given: Option<(NodeId, String)>) {
     let view = levels(tree, top);
     for (root, panel, level, _) in &view {
         tree.declare_ids::<Level>(*root);
@@ -86,7 +77,6 @@ pub(super) fn keep_state(tree: &mut AppTree, top: NodeId) {
             }
         }
     }
-    let given = reflected(tree, top);
     if let Some((trigger, _)) = &given {
         tree.set_facts(*trigger, &REFLECTED);
     }
@@ -288,5 +278,37 @@ mod tests {
         choose_large(&mut live);
         run(&mut live, menu("Size", "Larger", false));
         assert_eq!(label(&live), "Larger");
+    }
+
+    #[test]
+    fn a_start_value_that_is_not_taken_does_not_label_the_trigger() {
+        use crate::application::{Application, Window};
+        use crate::platform::{PlatformEvent, TestPlatform, TimerToken};
+        use std::time::Duration;
+
+        let app = Application::new();
+        let chosen = app.state(false);
+        let app = app.window(Window::new().view(move |_| menu("Size", "Large", chosen.get())));
+        let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+        let taken = std::rc::Rc::clone(&steps);
+        app.run_on(&mut TestPlatform::new(), move |mut cx| {
+            match cx.event {
+                PlatformEvent::Started => {}
+                PlatformEvent::Timer(_) => {
+                    let id = cx.shared.window_ids()[0];
+                    let window = cx.windows.get_mut(id).expect("open");
+                    // The entry stays unchecked, so the given label stays.
+                    assert_eq!(label(&window.tree), "Size");
+                    chosen.set(true);
+                    taken.set(taken.get() + 1);
+                }
+                _ => return,
+            }
+            if taken.get() < 2 {
+                cx.platform.set_timer(Duration::ZERO, TimerToken::new(1));
+            }
+        })
+        .expect("run");
+        assert_eq!(steps.get(), 2);
     }
 }

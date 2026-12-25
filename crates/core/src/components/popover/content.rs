@@ -33,6 +33,7 @@ pub struct PopoverContent {
     disabled: bool,
     reset_fields: bool,
     retired: Retired,
+    origin: crate::origin::Origin,
 }
 
 enum Child {
@@ -41,8 +42,10 @@ enum Child {
 }
 
 impl PopoverContent {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn new(trigger: Button) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger,
             title: None,
             description: None,
@@ -147,6 +150,7 @@ impl LowerToTree for PopoverContent {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = style::popover(self.spacious);
         let mut trigger = std::mem::replace(&mut self.trigger, Button::new(""));
         if self.disabled

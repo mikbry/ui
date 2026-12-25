@@ -6,6 +6,7 @@ use super::{
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use mikui_core::components::{Button, Component, LowerToTree, LoweringRegistry};
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+use mikui_core::origin::Origin;
 use mikui_runtime::{AppTree, ClassParseError, Node, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -23,9 +24,11 @@ pub struct ConsoleResizable {
     retired: mikui_runtime::tree::Retired,
     panes: [Option<Box<dyn Component>>; 2],
     on_resize: Option<Box<dyn Fn()>>,
+    origin: Origin,
 }
 
 impl ConsoleResizable {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         model: Resizable,
         rows: u16,
@@ -33,6 +36,7 @@ impl ConsoleResizable {
         secondary: impl Component + 'static,
     ) -> Self {
         Self {
+            origin: Origin::caller(),
             model,
             rows: rows.max(if model.orientation() == ResizableOrientation::Vertical {
                 2
@@ -67,6 +71,7 @@ impl LowerToTree for ConsoleResizable {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let limits = self.model.limits();
         let props = json!({
             "vertical": self.model.orientation() == ResizableOrientation::Vertical,

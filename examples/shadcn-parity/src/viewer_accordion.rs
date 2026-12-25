@@ -28,7 +28,7 @@ fn questions(
         .fold(root, |accordion, (index, (title, body))| {
             accordion.item(
                 AccordionItem::new(title)
-                    .open(first_open && index == 0)
+                    .default_open(first_open && index == 0)
                     .disabled(disabled == Some(index))
                     .child(Text::new(body).class("w-full text-sm")),
             )
