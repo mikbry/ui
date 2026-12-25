@@ -6,6 +6,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::future::{poll_fn, Future};
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -206,7 +207,7 @@ pub(crate) struct Declared {
     /// It is new, or its key is, so the run reads it as loading.
     pub(crate) starts: bool,
     /// The views that read it in this run before it was declared.
-    pub(crate) early: Vec<Key>,
+    pub(crate) early: HashSet<Key>,
     commit: Box<Commit>,
 }
 
@@ -215,7 +216,7 @@ type Commit = dyn FnOnce(&Inner, &dyn Fn(Key) -> bool);
 impl Declared {
     /// Take over the key and the function of the applied run, and start the
     /// request if there is one. The views in `ran` were part of the run.
-    pub(crate) fn commit(self, engine: &Inner, ran: &[Key]) {
+    pub(crate) fn commit(self, engine: &Inner, ran: &HashSet<Key>) {
         let early = self.early;
         (self.commit)(engine, &|view| {
             ran.contains(&view) && !early.contains(&view)
@@ -273,7 +274,7 @@ where
         view,
         slot,
         starts,
-        early: Vec::new(),
+        early: HashSet::new(),
         commit: Box::new(commit),
     };
     Ok((Resource::new(engine.id, slot), declared))
@@ -292,7 +293,7 @@ where
     F: Future<Output = Result<T, E>> + 'static,
 {
     let (resource, declared) = declare(engine, owner, None, (), move |()| load())?;
-    declared.commit(engine, &[]);
+    declared.commit(engine, &HashSet::new());
     Ok(resource)
 }
 

@@ -23,7 +23,7 @@
 //! See the crate-level docs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -110,9 +110,10 @@ struct Slot {
     purpose: Option<&'static str>,
     /// Counts registrations, so that the later ones can be found.
     born: u64,
-    /// The nodes that have named this action in a press or a declared
-    /// property. One may be gone or name another by now.
-    namers: Vec<NodeId>,
+    /// The nodes that name this action in a press or a declared property, as
+    /// their index and generation. A write through `AppTree::get_mut` is not
+    /// seen here.
+    namers: BTreeSet<(u32, u32)>,
 }
 
 impl ActionRegistry {
@@ -227,7 +228,7 @@ impl ActionRegistry {
                 owner: self.allocation_owner,
                 purpose: None,
                 born,
-                namers: Vec::new(),
+                namers: BTreeSet::new(),
             });
             ActionId {
                 index,
@@ -288,26 +289,39 @@ impl ActionRegistry {
         }
     }
 
-    /// Note that `node` names `id`, and forget the namers that `keep` refuses.
-    pub(crate) fn add_namer(&mut self, id: ActionId, node: NodeId, keep: impl Fn(NodeId) -> bool) {
+    /// Note that `node` names `id`.
+    pub(crate) fn add_namer(&mut self, id: ActionId, node: NodeId) {
         if self.contains(id) {
             let namers = &mut self.slots[id.index as usize].namers;
-            if !namers.contains(&node) {
-                // Only when it has doubled, for an action that many nodes share.
-                if namers.len().is_power_of_two() {
-                    namers.retain(|&other| keep(other));
-                }
-                namers.push(node);
-            }
+            namers.insert((node.index(), node.generation()));
         }
     }
 
-    pub(crate) fn namers(&self, id: ActionId) -> &[NodeId] {
+    /// Note that `node` no longer names `id`.
+    pub(crate) fn forget_namer(&mut self, id: ActionId, node: NodeId) {
         if self.contains(id) {
-            &self.slots[id.index as usize].namers
-        } else {
-            &[]
+            let namers = &mut self.slots[id.index as usize].namers;
+            namers.remove(&(node.index(), node.generation()));
         }
+    }
+
+    pub(crate) fn namers(&self, id: ActionId) -> impl Iterator<Item = NodeId> + '_ {
+        let slot = self.contains(id).then(|| &self.slots[id.index as usize]);
+        let namers = slot.into_iter().flat_map(|slot| &slot.namers);
+        namers.map(|&(index, generation)| NodeId::from_raw(index, generation))
+    }
+
+    /// The node that owns `id`.
+    pub(crate) fn owner(&self, id: ActionId) -> Option<NodeId> {
+        self.contains(id)
+            .then(|| self.slots[id.index as usize].owner)
+            .flatten()
+    }
+
+    /// Take the list of what `owner` owns. The caller gives each of them a new
+    /// owner or removes it.
+    pub(crate) fn take_owned(&mut self, owner: NodeId) -> Vec<ActionId> {
+        self.node_actions.remove(&owner).unwrap_or_default()
     }
 
     /// How many registrations there have been.
