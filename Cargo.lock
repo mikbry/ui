@@ -3049,6 +3049,7 @@ dependencies = [
  "mikui-console",
  "mikui-core",
  "mikui-graphics",
+ "mikui-runtime",
  "mikui-web",
  "wasm-bindgen",
  "web-sys",

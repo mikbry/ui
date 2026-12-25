@@ -23,7 +23,7 @@ use crate::application::RunningWindow;
 use crate::components::{
     Component, DirectionProvider, LowerToTree, LoweringRegistry, ScrollArea, View,
 };
-use crate::state::engine::{access, contain, discard, Inner, Key};
+use crate::state::engine::{access, contain, current, discard, Inner, Key};
 use crate::state::resource::{self, Declared};
 use crate::state::{expect, Resource, Scope, State, StateError, Task};
 
@@ -670,9 +670,16 @@ impl LowerToTree for Placed {
     }
 }
 
+/// The view, component or row whose run is lowering, if one is.
+pub(crate) fn running_view() -> Option<Scope> {
+    let engine = current()?;
+    let run = engine.run.try_borrow().ok()?;
+    let view = run.as_ref()?.frames.last()?.view;
+    Some(Scope::new(engine.id, view))
+}
+
 /// Ask for another run of a view. A state write does the same for each view
 /// that read it. A closed view, or one of another application, is refused.
-#[cfg(test)]
 pub(crate) fn request_run(view: Scope) -> bool {
     access(view.application()).is_ok_and(|engine| engine.request(view.key()))
 }

@@ -23,7 +23,8 @@ use crate::platform::{
     ApplicationState, Platform, PlatformError, PlatformEvent, WakeHandle, WindowId, WindowOptions,
 };
 use crate::state::engine::{contain, discard, enter, find, Key};
-use crate::state::{Engine, Limits, Scope, State, Task};
+use crate::state::resource;
+use crate::state::{expect, Engine, Limits, Resource, Scope, State, Task};
 use crate::theme::ThemeMode;
 use crate::views::{self, Build};
 
@@ -295,6 +296,22 @@ impl Application {
         self.shared.scope
     }
 
+    /// Data that the application loads by itself, as
+    /// [`Cx::resource`] does for a view. The load starts when the loop runs and
+    /// ends with the application; it goes on when a window closes. Until then
+    /// [`loading`](Resource::loading) is true. Every view that reads it runs
+    /// again when it changes.
+    #[track_caller]
+    pub fn resource<T, E, F>(&self, load: impl Fn() -> F + 'static) -> Resource<T, E>
+    where
+        T: 'static,
+        E: 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        let scope = self.scope();
+        expect(resource::of_owner(self.engine.inner(), scope.key(), load))
+    }
+
     /// A state of the application, freed when it ends.
     #[track_caller]
     pub fn state<T: 'static>(&self, value: T) -> State<T> {
@@ -334,8 +351,8 @@ impl Application {
     /// The single window of a platform that has one, with its content lowered.
     ///
     /// Fails when the application has no window or several, when a component
-    /// type is not registered, or when it has a view, a state or a task, which
-    /// this path has no loop to serve.
+    /// type is not registered, or when it has a view, a state, a resource or a
+    /// task, which this path has no loop to serve.
     pub fn into_single_window(mut self) -> Result<(WindowOptions, Mikui), MikuiError> {
         if self.windows.iter().any(|window| window.view.is_some()) {
             return Err(MikuiError::initialization(
@@ -344,7 +361,8 @@ impl Application {
         }
         if !self.engine.is_empty() {
             return Err(MikuiError::initialization(
-                "this platform has no loop for states and tasks; run the application with run_on",
+                "this platform has no loop for states, resources and tasks; run the application \
+                 with run_on",
             ));
         }
         let count = self.windows.len();

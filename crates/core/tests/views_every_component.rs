@@ -137,6 +137,25 @@ fn type_field(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
     None
 }
 
+/// A field whose text the view gives. Changes of that text are tested in
+/// `decided_values.rs`: the caret stays, unlike in a field built fresh.
+fn decided_field(alt: bool) -> TextField {
+    TextField::new("")
+        .value("Ada")
+        .placeholder(pick(alt, "a", "b"))
+}
+
+/// What stays of a user's work in a decided field: where the caret is.
+fn move_caret(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "text_field");
+    let NodeKind::TextField(field) = &tree.get(id).unwrap().kind else {
+        unreachable!("a text field");
+    };
+    let text = field.value.clone();
+    tree.set_text_field_value(id, &text, 0, None);
+    None
+}
+
 fn type_area(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
     let id = custom(tree, root, "textarea");
     textarea::edit(tree, id, |text| text.insert_char('x'));
@@ -633,6 +652,27 @@ fn cases() -> Vec<Case> {
                 )
             },
             type_field,
+        ),
+        used(
+            "TextField decided",
+            |v, a| v.child(decided_field(a)),
+            move_caret,
+        ),
+        used(
+            "InputGroup decided",
+            |v, a| v.child(InputGroup::new(decided_field(a))),
+            move_caret,
+        ),
+        used(
+            "InputButtonGroup decided",
+            |v, a| v.child(ButtonGroup::new().input(decided_field(a)).child(press("c"))),
+            move_caret,
+        ),
+        used(
+            "Field decided",
+            // With an id of its own: the automatic one differs between builds.
+            |v, a| v.child(Field::new("Name", decided_field(a).id("name"))),
+            move_caret,
         ),
         used(
             "InputGroup",

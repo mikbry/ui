@@ -45,8 +45,9 @@ What the code does today:
 - The engine underneath holds no Rust type, so every language gets the same
   rules.
 
-All code in this ADR is target code. **None of it compiles yet**, and names may
-still move while it is implemented.
+The [four programs](#four-programs) are compiled and run on the test platform.
+Real windows do not run views yet, and names may still move while the rest is
+implemented.
 
 ### State
 
@@ -390,12 +391,13 @@ The trial also compares the peak memory of the two candidates.
 
 ### Four programs
 
-Target code. These programs do not compile yet.
+`crates/mikui/tests/adr_programs.rs` compiles these programs word for word and
+runs their views on the test platform. Real windows do not run views yet: there
+`mikui::run` and `Application::run` return an error for a view.
 
 A counter:
 
 ```rust
-// Target API, not compiled.
 use mikui::prelude::*;
 
 fn counter(cx: Cx) -> impl Component {
@@ -414,7 +416,7 @@ A live table fed by a thread. The latest snapshot wins. The thread notices that
 the application has ended within the time limit of one read:
 
 ```rust
-// Target API, not compiled. `read_quotes` waits for the next snapshot and
+// `read_quotes` waits for the next snapshot and
 // returns `None` after the given time without one.
 use mikui::prelude::*;
 use std::time::Duration;
@@ -427,8 +429,8 @@ struct Quote {
 
 fn quotes_table(cx: Cx, quotes: State<Vec<Quote>>) -> impl Component {
     quotes.read(|quotes| {
-        // Proposed spelling: the records, their key, and a builder for one row
-        // with the row's own `Cx`.
+        // The records, their key, and a builder for one row with the row's
+        // own `Cx`.
         Table::new().rows(cx, quotes, |quote| quote.id, |_row, quote| {
             TableRow::new()
                 .cell(TableCell::text(quote.symbol.clone()))
@@ -457,7 +459,6 @@ Two windows on one document. Both follow an edit; the zoom is made in the
 preview's main view, so it belongs to that window alone:
 
 ```rust
-// Target API, not compiled.
 use mikui::prelude::*;
 
 struct Document {
@@ -497,7 +498,7 @@ An async request that starts when the screen opens, with loading, an error, and
 a newer request that replaces the older. Closing the window stops it:
 
 ```rust
-// Target API, not compiled. `fetch_user(id, stop)` blocks and returns
+// `fetch_user(id, stop)` blocks and returns
 // `Result<String, String>`.
 use mikui::prelude::*;
 
@@ -544,14 +545,10 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 
 ### Not decided
 
-- **How `mikui::run` takes both a component and a view function.** Two plain
-  blanket implementations of one trait would overlap in Rust, so it needs a
-  marker type. If inference or error messages become poor, view functions get a
-  second name, `run_view`. No macro.
-- **The spelling of table rows.** `TableRow` is not a `Component` today, so
-  `cx.component` cannot return one. The direction is the one of the live table:
-  a key for each record, and a builder that receives `cx` and the record and
-  returns a `TableRow`.
+- **How `mikui::run` takes both a component and a view function** is decided:
+  one trait with a marker type. A closure that uses its argument names its type,
+  `|cx: Cx|`.
+- **The spelling of table rows** is decided: `Table::rows(cx, records, key, row)`.
 - **Moving rows on the Web.** `Element.moveBefore` is preferred. Without it, a
   fallback removes and inserts the row, never during a composition, and reports
   focus and selection it could not restore. The trial shows how much is lost.
