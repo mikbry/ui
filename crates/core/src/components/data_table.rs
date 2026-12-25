@@ -63,9 +63,11 @@ pub struct DataTableView {
     next: String,
     empty: String,
     page_size: usize,
+    origin: crate::origin::Origin,
 }
 
 impl DataTableView {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         controller: TableController,
         query: TextField,
@@ -73,6 +75,7 @@ impl DataTableView {
         header: TableRow,
     ) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             controls: View::new()
                 .class(data_table().controls)
                 .child(query)
@@ -120,6 +123,7 @@ impl LowerToTree for DataTableView {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, data_table().root)?;
         let controls = self.controls.lower_to_tree(tree, root, registry)?;
         let filter = tree.get(controls).unwrap().children[0];

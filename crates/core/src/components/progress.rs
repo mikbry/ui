@@ -20,11 +20,14 @@ pub struct Progress {
     disabled: bool,
     class: String,
     composed: Option<composed::Options>,
+    origin: crate::origin::Origin,
 }
 
 impl Progress {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             name: name.into(),
             value: None,
             max: 100.0,
@@ -141,6 +144,7 @@ impl LowerToTree for Progress {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(options) = self.composed.as_ref() {
             return composed::lower(tree, parent, self, options);
         }

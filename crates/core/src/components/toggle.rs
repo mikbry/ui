@@ -1,10 +1,34 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Toggle as HeadlessToggle;
+
+/// `checked` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["checked"],
+    action_props: &["on_check_action", "on_uncheck_action"],
+    ..Facts::NONE
+};
+
+/// What the toggle is called and whether it is pressed, from its properties.
+fn describe(tree: &mut AppTree, id: NodeId) {
+    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+        return;
+    };
+    let label = props["label"].as_str().filter(|label| !label.is_empty());
+    let semantics = mikui_runtime::AccessSemantics {
+        role: mikui_runtime::AccessRole::ToggleButton(props["checked"] == true),
+        name: label.map(str::to_owned),
+        focusable: true,
+        actions: vec![mikui_runtime::AccessAction::Press],
+        ..Default::default()
+    };
+    tree.set_presentation(id, semantics);
+}
 
 /// A checked switch by default. Use [`Self::pressed`] for a toggle button.
 ///
@@ -27,11 +51,14 @@ pub struct Toggle {
     disabled: bool,
     class: String,
     on_change: Option<Rc<dyn Fn(bool)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Toggle {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: String::new(),
             aria_label: String::new(),
             button: false,
@@ -91,6 +118,7 @@ impl Toggle {
 }
 
 impl Default for Toggle {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -105,6 +133,7 @@ impl LowerToTree for Toggle {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let label = std::mem::take(&mut self.label);
         let class = std::mem::take(&mut self.class);
         let checked = self.checked;
@@ -145,17 +174,11 @@ impl LowerToTree for Toggle {
             "on_uncheck_action": on_uncheck_action,
         });
         let id = tree.push_custom(parent, "toggle", props, class)?;
-        tree.set_presentation(
-            id,
-            mikui_runtime::AccessSemantics {
-                role: mikui_runtime::AccessRole::ToggleButton(checked),
-                name: (!label.is_empty()).then_some(label),
-                focusable: true,
-                actions: vec![mikui_runtime::AccessAction::Press],
-                ..Default::default()
-            },
-        );
+        describe(tree, id);
         tree.own_actions(id, on_check_action.into_iter().chain(on_uncheck_action));
+        tree.set_facts(id, &FACTS);
+        tree.declare_own::<mikui_runtime::AccessSemantics>(id);
+        tree.set_after_run(id, |tree, id, _| describe(tree, id));
         Ok(id)
     }
 }

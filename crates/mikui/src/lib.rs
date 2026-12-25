@@ -136,7 +136,7 @@ mod application;
     all(feature = "web", feature = "wgpu"),
     all(feature = "console", feature = "wgpu"),
 )))]
-pub use application::{run, Application, Window};
+pub use application::{run, Application, Cx, Window};
 
 #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
 const NO_RENDERER: &str = "No mikui backend feature enabled (enable `web`, `console`, or `wgpu`)";
@@ -607,7 +607,7 @@ pub mod prelude {
         all(feature = "web", feature = "wgpu"),
         all(feature = "console", feature = "wgpu"),
     )))]
-    pub use crate::application::{run, Application, Window};
+    pub use crate::application::{run, Application, Cx, Window};
     #[cfg(not(any(
         all(feature = "web", feature = "console"),
         all(feature = "web", feature = "wgpu"),

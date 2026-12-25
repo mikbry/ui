@@ -36,16 +36,31 @@ struct Parts {
 
 /// A timeline label with an optional icon. Use [`Self::inline`] to select the
 /// shared marker recipe when composing it outside the legacy conversation.
-#[derive(Default)]
 pub struct Marker {
     content: String,
     variant: MarkerVariant,
     media: Option<Media>,
     class: String,
     parts: Option<Parts>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Marker {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            content: Default::default(),
+            variant: Default::default(),
+            media: Default::default(),
+            class: Default::default(),
+            parts: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl Marker {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -281,6 +296,7 @@ impl LowerToTree for Marker {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(mut parts) = self.parts.take() {
             return self.lower_inline(tree, parent, registry, &mut parts);
         }
@@ -367,14 +383,27 @@ fn lower_icon(
 }
 
 /// A vertical group with consistent marker widths and spacing.
-#[derive(Default)]
 pub struct MarkerGroup {
     children: Vec<Box<dyn Component>>,
     spacing: MarkerSpacing,
     retired: Retired,
+    origin: crate::origin::Origin,
+}
+
+impl Default for MarkerGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            children: Default::default(),
+            spacing: Default::default(),
+            retired: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl MarkerGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -404,6 +433,7 @@ impl LowerToTree for MarkerGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = marker_group(self.spacing);
         let root = tree.push_view(parent, recipe.class)?;
         tree.set_presentation(root, Passive);

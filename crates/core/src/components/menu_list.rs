@@ -1,9 +1,17 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
+
+/// `selected_index` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected_index"],
+    action_props: &["item_actions.*"],
+    ..Facts::NONE
+};
 
 /// Cross-platform `MenuList` component — a title-screen/pause-style list
 /// with one current selection.
@@ -35,11 +43,14 @@ pub struct MenuList {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl MenuList {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             item_disabled: Vec::new(),
             disabled: false,
@@ -116,6 +127,7 @@ impl MenuList {
 }
 
 impl Default for MenuList {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -130,6 +142,7 @@ impl LowerToTree for MenuList {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let items = std::mem::take(&mut self.items);
         let item_disabled = std::mem::take(&mut self.item_disabled);
@@ -173,6 +186,11 @@ impl LowerToTree for MenuList {
         });
         let id = tree.push_custom(parent, "menu_list", props, class)?;
         tree.own_actions(id, item_actions.into_iter().flatten());
+        tree.set_facts(id, &FACTS);
+        let selected = json!(selected_index);
+        tree.set_before_compare(id, move |live, id, kind| {
+            super::keep_in_range(live, id, kind, ("selected_index", &selected), "items");
+        });
         Ok(id)
     }
 }

@@ -5,9 +5,47 @@ use crate::{
     headless::{ToggleGroupMode, ToggleGroupState, ToggleItemState},
     input::Key,
 };
+use mikui_runtime::reconcile::{Facts, Ids};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 use std::rc::Rc;
+
+/// `pressed` is a start value, which the item then owns, with the tab stop.
+const ITEM: Facts = Facts {
+    own_props: &["pressed", "tab_stop"],
+    action_props: &["on_press_action", "on_release_action"],
+    ..Facts::NONE
+};
+
+/// After a comparison, a group keeps one tab stop, and a single choice one
+/// pressed item, preferably one it already had.
+fn settle(tree: &mut AppTree, group: NodeId, ids: &Ids) {
+    let Some(node) = tree.get(group) else { return };
+    let NodeKind::Custom { props, .. } = &node.kind else {
+        return;
+    };
+    let single = props["multiple"] != true;
+    let mut items = node.children.clone();
+    items.sort_by_key(|&item| ids.is_inserted(item));
+    for (name, one) in [("pressed", single), ("tab_stop", true)] {
+        let has =
+            |tree: &AppTree, item| props_of(tree, item).is_some_and(|props| props[name] == true);
+        let kept = items.iter().copied().find(|&item| has(tree, item));
+        let missing = kept.is_none() && name == "tab_stop";
+        let kept = kept.or_else(|| items.first().copied().filter(|_| missing));
+        for &item in items.iter().filter(|_| one) {
+            if has(tree, item) != (Some(item) == kept) {
+                let mut props = props_of(tree, item).cloned().expect("an item");
+                props[name] = json!(Some(item) == kept);
+                tree.set_custom_props(item, &props);
+            }
+        }
+    }
+}
+
+fn props_of(tree: &AppTree, id: NodeId) -> Option<&serde_json::Value> {
+    props(tree, id, "toggle_button")
+}
 
 #[derive(Default)]
 pub struct ToggleGroupItem {
@@ -66,13 +104,13 @@ impl ToggleGroupItem {
             }
             tree.set_custom_props(id, &props);
         }
+        tree.set_facts(id, &ITEM);
         Ok(id)
     }
 }
 
 /// A named group with one tab stop. Arrows move focus without selecting.
 /// In single mode pressing the selected item clears the group.
-#[derive(Default)]
 pub struct ToggleGroup {
     label: String,
     mode: ToggleGroupMode,
@@ -80,9 +118,26 @@ pub struct ToggleGroup {
     disabled: bool,
     class: String,
     on_change: Option<Rc<dyn Fn(usize, bool)>>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for ToggleGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            label: Default::default(),
+            mode: Default::default(),
+            items: Default::default(),
+            disabled: Default::default(),
+            class: Default::default(),
+            on_change: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl ToggleGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn single(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -90,6 +145,7 @@ impl ToggleGroup {
         }
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn multiple(label: impl Into<String>) -> Self {
         Self {
             mode: ToggleGroupMode::Multiple,
@@ -129,6 +185,7 @@ impl LowerToTree for ToggleGroup {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let multiple = self.mode == ToggleGroupMode::Multiple;
         let id = tree.push_custom(
             parent,
@@ -159,6 +216,7 @@ impl LowerToTree for ToggleGroup {
                 handler,
             )?;
         }
+        tree.set_after_run(id, settle);
         Ok(id)
     }
 }

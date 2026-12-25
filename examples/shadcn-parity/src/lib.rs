@@ -772,7 +772,7 @@ pub fn collapsibles(harness: bool) -> View {
         ))
         .child(
             Collapsible::new("Can I use this in my project?")
-                .open(true)
+                .default_open(true)
                 .child(Text::new(
                     "Yes. Free to use for personal and commercial projects.",
                 ))
@@ -780,7 +780,7 @@ pub fn collapsibles(harness: bool) -> View {
         )
         .child(
             Collapsible::new("Is it accessible?")
-                .open(false)
+                .default_open(false)
                 .child(Text::new("Yes, keyboard and focus semantics follow Radix."))
                 .class(harness_class("parity-collapsible-closed", harness)),
         )
@@ -795,7 +795,7 @@ pub fn accordions(harness: bool) -> View {
             Accordion::new()
                 .item(
                     AccordionItem::new("Is it styled?")
-                        .open(true)
+                        .default_open(true)
                         .child(Text::new("Yes, it comes with default styles.")),
                 )
                 .item(
@@ -983,12 +983,12 @@ fn checkbox_row(harness: bool, measured_geometry: bool) -> View {
         ))
         .child(
             Checkbox::new()
-                .checked(false)
+                .default_checked(false)
                 .class(class("parity-checkbox")),
         )
         .child(
             Checkbox::new()
-                .checked(true)
+                .default_checked(true)
                 .class(class("parity-checkbox")),
         )
         .child(
@@ -998,7 +998,7 @@ fn checkbox_row(harness: bool, measured_geometry: bool) -> View {
         )
         .child(
             Checkbox::new()
-                .checked(false)
+                .default_checked(false)
                 .disabled(true)
                 .class(class("parity-checkbox-disabled")),
         )

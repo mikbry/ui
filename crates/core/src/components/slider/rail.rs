@@ -30,6 +30,17 @@ pub(crate) struct Rail {
     inset: f32,
 }
 
+impl mikui_runtime::reconcile::RemapIds for Rail {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            track: ids.node(self.track),
+            thumb: ids.node(self.thumb),
+            bars: self.bars.map(|id| ids.node(id)),
+            ..self.clone()
+        }
+    }
+}
+
 impl Rail {
     pub fn lower(
         tree: &mut AppTree,

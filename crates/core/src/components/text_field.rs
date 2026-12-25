@@ -31,6 +31,7 @@ pub struct TextField {
     id: Option<String>,
     accessible_name: Option<String>,
     on_change: Option<Rc<dyn Fn(String)>>,
+    origin: crate::origin::Origin,
 }
 
 /// The value is a start value: the field then owns its text and selection.
@@ -40,8 +41,10 @@ const FACTS: Facts = Facts {
 };
 
 impl TextField {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             value: value.into(),
             placeholder: String::new(),
             class: String::new(),
@@ -157,6 +160,7 @@ impl LowerToTree for TextField {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let value = std::mem::take(&mut self.value);
         let placeholder = std::mem::take(&mut self.placeholder);
         let mut class = std::mem::take(&mut self.class);

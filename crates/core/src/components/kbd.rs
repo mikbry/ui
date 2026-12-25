@@ -19,11 +19,14 @@ pub struct Kbd {
     class: String,
     inline: bool,
     inverted: bool,
+    origin: crate::origin::Origin,
 }
 
 impl Kbd {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             accessible_name: None,
             class: String::new(),
@@ -67,6 +70,7 @@ impl LowerToTree for Kbd {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let name = self
             .accessible_name
             .as_deref()
@@ -96,7 +100,6 @@ impl LowerToTree for Kbd {
 /// use mikui_core::components::KbdGroup;
 /// let copy = KbdGroup::new().key("Ctrl").key("C").separator("+");
 /// ```
-#[derive(Default)]
 pub struct KbdGroup {
     keys: Vec<String>,
     separator: Option<String>,
@@ -104,9 +107,26 @@ pub struct KbdGroup {
     inline: bool,
     inverted: bool,
     surrounding: Option<(String, String)>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for KbdGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            keys: Default::default(),
+            separator: Default::default(),
+            class: Default::default(),
+            inline: Default::default(),
+            inverted: Default::default(),
+            surrounding: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl KbdGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -143,6 +163,7 @@ impl KbdGroup {
     }
 
     /// Arrange inline chords in a centered vertical stack.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn stack(chords: impl IntoIterator<Item = Self>) -> View {
         chords
             .into_iter()
@@ -166,6 +187,7 @@ impl LowerToTree for KbdGroup {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let separator = self.separator.as_deref().filter(|s| !s.is_empty());
         let name = self.keys.join(&format!(" {} ", separator.unwrap_or("+")));
         if self.inline {

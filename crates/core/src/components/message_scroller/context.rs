@@ -68,6 +68,7 @@ impl Peek {
         );
         input.drag_surface = Some(peek.rail.track);
         tree.set_binding(root, input);
+        tree.declare_ids::<ViewInput>(root);
         peek.project(tree, false, true);
         Ok(peek)
     }

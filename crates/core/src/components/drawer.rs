@@ -22,6 +22,7 @@ pub struct Drawer {
     children: Vec<Box<dyn Component>>,
     footer: Vec<(Box<dyn Component>, bool)>,
     placeholder: bool,
+    origin: crate::origin::Origin,
 }
 
 fn actionable(button: Button) -> Button {
@@ -33,8 +34,10 @@ fn actionable(button: Button) -> Button {
 }
 
 impl Drawer {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger: Button, title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger: actionable(trigger),
             recipe: drawer(),
             title: title.into(),
@@ -115,6 +118,7 @@ impl LowerToTree for Drawer {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = self.recipe;
         let root = tree.push_view(parent, style.root)?;
         tree.set_presentation(
