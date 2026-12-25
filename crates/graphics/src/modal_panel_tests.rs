@@ -355,8 +355,14 @@ fn a_drawer_stays_in_the_visible_viewport_and_a_dialog_in_its_own() {
         height: visible.size.height,
     };
     assert!(overlay::activate(&mut tree, trigger, bounds).is_some());
-    let input = overlay::layers(&tree, bounds)[0].rect;
     let painted = rect_of(&walk(&mut tree, visible), panel);
+    // As the renderer does after a frame: the panel is as high as its content.
+    assert!(overlay::record_extent(
+        &mut tree,
+        panel,
+        painted.size.height
+    ));
+    let input = overlay::layers(&tree, bounds)[0].rect;
     assert_eq!(painted.origin, Point::new(input.x, input.y));
     assert_eq!(painted.size, Size::new(input.width, input.height));
 

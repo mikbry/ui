@@ -118,6 +118,7 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         ":where(dialog[data-mikui-fixed-popup]){z-index:1}",
         ":where(dialog[data-mikui-floating-view])::backdrop{",
         "background:rgb(0 0 0 / var(--mikui-overlay-backdrop,0));",
+        "backdrop-filter:var(--mikui-overlay-filter,none);",
         "}",
         ":where(dialog[data-mikui-floating-view]:popover-open)::backdrop{pointer-events:none}",
         ":where(dialog[data-mikui-floating-view] [data-mikui-overlay-title]){margin:0}",
@@ -480,6 +481,29 @@ impl Panel {
         Ok(saved)
     }
 
+    /// The height of a shown panel's content, leaving its box and the scroll
+    /// offsets of its parts as they were.
+    fn content_height(&self, width: f32) -> Result<f32, JsValue> {
+        let element: &Element = self.element.as_ref();
+        let parts = element.children();
+        let scrolled: Vec<_> = (0..parts.length())
+            .filter_map(|index| parts.item(index))
+            .map(|part| (part.scroll_top(), part))
+            .collect();
+        let style = self.element.style();
+        let height = style.get_property_value("height")?;
+        style.set_property("width", &format!("{width}px"))?;
+        style.set_property("height", "auto")?;
+        let content = element.get_bounding_client_rect().height();
+        style.set_property("height", &height)?;
+        for (top, part) in scrolled {
+            if part.scroll_top() != top {
+                part.set_scroll_top(top);
+            }
+        }
+        Ok(content as f32)
+    }
+
     fn set_layer(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
         self.reveal(tree, layer.panel)?;
         let style = self.element.style();
@@ -496,6 +520,12 @@ impl Panel {
             "--mikui-overlay-backdrop",
             &layer.scrim.alpha.clamp(0.0, 1.0).to_string(),
         )?;
+        let filter = if layer.scrim.blur > 0.0 {
+            format!("blur({}px)", layer.scrim.blur)
+        } else {
+            "none".into()
+        };
+        style.set_property("--mikui-overlay-filter", &filter)?;
         if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
             let mut shadows = format!(
                 "0 0 0 {}px color-mix(in srgb, var(--foreground, currentColor) {}%, transparent)",
@@ -1587,6 +1617,29 @@ impl Router {
         for mount in &mounts {
             mount.refresh(&desired, initialize)?;
         }
+        // A content-sized panel is measured once it is shown. A new height
+        // moves it, and whatever is stacked on it.
+        let resized = owner.try_borrow_mut().ok().and_then(|mut tree| {
+            let mut changed = false;
+            for layer in &desired {
+                if !overlay::is_content_sized(&tree, layer.panel, frame.width) {
+                    continue;
+                }
+                let Some(panel) = panel(layer.panel) else {
+                    continue;
+                };
+                if let Ok(height) = panel.content_height(layer.rect.width) {
+                    changed |= overlay::record_extent(&mut tree, layer.panel, height);
+                }
+            }
+            changed.then(|| overlay::layers(&tree, frame))
+        });
+        if let Some(desired) = &resized {
+            for mount in &mounts {
+                mount.refresh(desired, false)?;
+            }
+        }
+        let desired = resized.unwrap_or(desired);
         let recovery = owner
             .try_borrow()
             .ok()

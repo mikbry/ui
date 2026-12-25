@@ -282,6 +282,21 @@ pub struct PanelRecipe {
     pub stack_offset: f32,
 }
 
+/// What a painter draws around a modal panel on an edge or in the middle. A
+/// panel carrying it is as high as its content where its edge leaves the
+/// height free.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelFrame {
+    /// The panel's border on an edge: the panel colour, and the border colour
+    /// in a dark theme. It takes space.
+    pub border: f32,
+    pub shadows: [crate::ShadowLayer; 2],
+    /// A centered panel has a ring in the foreground colour, not a border.
+    pub ring_width: f32,
+    pub ring_alpha: f32,
+    pub dark_ring_alpha: f32,
+}
+
 /// Exterior decoration for a floating surface, outside its content clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Elevation {
