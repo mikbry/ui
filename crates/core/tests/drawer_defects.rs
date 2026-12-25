@@ -309,6 +309,7 @@ fn a_centered_side_is_a_centered_panel_below_the_breakpoint() {
 #[test]
 fn a_hidden_close_button_takes_no_focus() {
     for (side, wide, width, button) in [
+        (Edge::Bottom, Edge::Bottom, 800.0, false),
         (Edge::Bottom, Edge::Center, 800.0, false),
         (Edge::Bottom, Edge::Center, 1000.0, true),
         (Edge::Center, Edge::Bottom, 800.0, true),

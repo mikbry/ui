@@ -12,10 +12,10 @@ use std::{
 use js_sys::WeakMap;
 use mikui_core::components::overlay::{self, Bounds, Edge, Input, Layer};
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, Spacing},
+    view_geometry::{ElementAttributes, Frameless, Spacing},
     AppTree, NodeId, NodeKind,
 };
-use mikui_style::element::{PanelRecipe, Surface};
+use mikui_style::element::{BalancedText, PanelRecipe, Surface};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, FocusEvent, HtmlDialogElement, HtmlElement,
@@ -32,9 +32,16 @@ use crate::{
 const MARKER: &str = "data-mikui-floating-view";
 const HANDLE: &str = "[data-overlay-swipe-handle]";
 
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "overlay_scroll_tests.rs"]
+mod scroll_tests;
+
 thread_local! {
     static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
     static ROUTERS: RefCell<Vec<Weak<Router>>> = const { RefCell::new(Vec::new()) };
+    /// How many times the parts of a panel have been walked.
+    #[cfg(test)]
+    static WALKS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Reconcile a stack changed by a retained input before returning focus.
@@ -129,6 +136,21 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         "}",
     )));
     Ok(style)
+}
+
+/// A panel, its sections and what each section holds. The body of a panel with
+/// content is a scroll area, whose children are the application's; so is what
+/// a part of the footer holds.
+fn drawer_parts(tree: &AppTree, panel: NodeId) -> Vec<NodeId> {
+    let children = |id| tree.get(id).map_or(&[][..], |node| &node.children);
+    let mut parts = vec![panel];
+    for &section in children(panel) {
+        parts.push(section);
+        if tree.presentation::<Frameless>(section).is_none() {
+            parts.extend_from_slice(children(section));
+        }
+    }
+    parts
 }
 
 /// Keep the width the page's media queries see, which a classic scrollbar does
@@ -321,6 +343,17 @@ struct Panel {
     trigger: HtmlElement,
     element: HtmlDialogElement,
     hover: Option<TimedAnchor>,
+    /// What an edge panel's parts were last given.
+    styled: Cell<Option<Styled>>,
+}
+
+/// The parts change only with their tree or the edge they are on.
+#[derive(Clone, Copy, PartialEq)]
+struct Styled {
+    revision: Option<u64>,
+    epoch: u64,
+    edge: Edge,
+    past: bool,
 }
 
 struct TimedAnchor {
@@ -439,6 +472,7 @@ impl Panel {
             trigger,
             element,
             hover,
+            styled: Cell::default(),
         })
     }
 
@@ -558,12 +592,16 @@ impl Panel {
             }
             style.set_property("box-shadow", &shadows)?;
         }
-        if layer.swipe.is_some() {
-            self.element.set_attribute("data-mikui-can-swipe", "")?;
-        } else {
-            self.element.remove_attribute("data-mikui-can-swipe")?;
+        let swipes = layer.swipe.is_some();
+        if self.element.has_attribute("data-mikui-can-swipe") != swipes {
+            self.element
+                .toggle_attribute_with_force("data-mikui-can-swipe", swipes)?;
         }
-        if self.trigger.has_attribute("aria-expanded") {
+        if self
+            .trigger
+            .get_attribute("aria-expanded")
+            .is_some_and(|expanded| expanded != "true")
+        {
             self.trigger.set_attribute("aria-expanded", "true")?;
         }
         Ok(())
@@ -1255,43 +1293,69 @@ impl Mount {
     }
 
     /// Tell the stylesheet which edge a panel placed on one is on and whether
-    /// it is past its breakpoint, and give it and its parts the attributes and
-    /// spacing that a later run of the view may have changed.
-    fn style_edge_panel(&self, tree: &AppTree, panel: NodeId) -> Result<(), JsValue> {
-        let (Some(element), Some(recipe)) = (
-            self.panels.get(&panel).map(|p| &p.element),
-            tree.presentation::<PanelRecipe>(panel),
-        ) else {
+    /// it is past its breakpoint, and give it and its parts the attributes,
+    /// visibility and spacing that a later run of the view may have changed.
+    /// A scroll also comes through here, so nothing is done until the tree or
+    /// the edge has changed.
+    fn style_edge_panel(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
+        let (Some(panel), Some(recipe)) =
+            (self.panels.get(&id), tree.presentation::<PanelRecipe>(id))
+        else {
             return Ok(());
         };
         let width = super::viewport_width_px(self.router.document.default_view().as_ref());
-        let edge = match overlay::panel_edge(tree, panel, width) {
-            Some(Edge::Top) => "top",
-            Some(Edge::Right) => "right",
-            Some(Edge::Bottom) => "bottom",
-            Some(Edge::Left) => "left",
-            Some(Edge::Center) => "center",
-            None => return Ok(()),
+        let Some(edge) = overlay::panel_edge(tree, id, width) else {
+            return Ok(());
         };
-        if element.get_attribute("data-edge").as_deref() != Some(edge) {
-            element.set_attribute("data-edge", edge)?;
+        let styled = Styled {
+            revision: tree.subtree_revision(id),
+            epoch: tree.epoch(),
+            edge,
+            past: width >= recipe.breakpoint,
+        };
+        if panel.styled.get() == Some(styled) {
+            return Ok(());
         }
-        let past = width >= recipe.breakpoint;
-        if element.has_attribute("data-past-breakpoint") != past {
-            element.toggle_attribute_with_force("data-past-breakpoint", past)?;
+        let element: &Element = panel.element.as_ref();
+        let name = match edge {
+            Edge::Top => "top",
+            Edge::Right => "right",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+            Edge::Center => "center",
+        };
+        if element.get_attribute("data-edge").as_deref() != Some(name) {
+            element.set_attribute("data-edge", name)?;
         }
-        let mut pending = vec![panel];
-        while let Some(id) = pending.pop() {
-            let Some(node) = tree.get(id) else { continue };
-            pending.extend(node.children.iter().copied());
-            let Some(element) = self.elements.get(&id) else {
+        if element.has_attribute("data-past-breakpoint") != styled.past {
+            element.toggle_attribute_with_force("data-past-breakpoint", styled.past)?;
+        }
+        #[cfg(test)]
+        WALKS.set(WALKS.get() + 1);
+        for part in drawer_parts(tree, id) {
+            let Some(element) = self.elements.get(&part) else {
                 continue;
             };
-            super::view_geometry::project_attributes(tree, id, element)?;
-            if let Some(spacing) = tree.presentation::<Spacing>(id) {
+            super::view_geometry::project_attributes(tree, part, element)?;
+            super::view_geometry::project_visibility(tree, part, element)?;
+            if let Some(spacing) = tree.presentation::<Spacing>(part) {
                 super::view_geometry::project_spacing(spacing, element)?;
             }
+            // A centered panel's description is not balanced; one that a view
+            // moved there, or back, was mounted as the other.
+            if element.get_attribute("data-slot").as_deref() == Some("drawer-description") {
+                let style = super::table_element_style(element)?;
+                if tree
+                    .presentation::<BalancedText>(part)
+                    .is_some_and(|balanced| balanced.below_px.is_none())
+                {
+                    style.set_property("text-wrap", "balance")?;
+                } else {
+                    style.remove_property("text-wrap")?;
+                }
+            }
         }
+        panel.styled.set(Some(styled));
         Ok(())
     }
 

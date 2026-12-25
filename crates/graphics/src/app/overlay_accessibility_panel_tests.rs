@@ -1355,6 +1355,7 @@ pub(in crate::app) mod hosts;
 fn a_close_button_follows_the_drawers_breakpoint_for_focus_and_assistive_technology() {
     use mikui_core::components::drawer::Edge;
     for (side, wide, breakpoint, shown) in [
+        (Edge::Bottom, Edge::Bottom, 600.0, false),
         (Edge::Bottom, Edge::Center, 1000.0, false),
         (Edge::Bottom, Edge::Center, 600.0, true),
         (Edge::Center, Edge::Bottom, 1000.0, true),

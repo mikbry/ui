@@ -269,6 +269,7 @@ mod tests {
     fn a_drawers_close_button_is_a_control_only_where_it_is_shown() {
         use mikui_core::components::drawer::Edge;
         for (side, wide, controls) in [
+            (Edge::Bottom, Edge::Bottom, 0),
             (Edge::Center, Edge::Bottom, 0),
             (Edge::Bottom, Edge::Center, 1),
         ] {

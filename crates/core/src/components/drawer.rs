@@ -245,13 +245,7 @@ impl Drawer {
                     style.mobile_handle_row
                 },
             )?;
-            let mut attributes = vec![
-                ("data-overlay-swipe-handle", "".into()),
-                ("aria-hidden", "true".into()),
-                ("data-slot", "drawer-handle".into()),
-            ];
             if !self.handle {
-                attributes.push(("data-narrow-only", "".into()));
                 let shown = ShownAt {
                     from,
                     narrow: true,
@@ -259,7 +253,14 @@ impl Drawer {
                 };
                 tree.set_presentation(row, shown);
             }
-            tree.set_presentation(row, ElementAttributes(attributes));
+            tree.set_presentation(
+                row,
+                ElementAttributes(vec![
+                    ("data-overlay-swipe-handle", "".into()),
+                    ("aria-hidden", "true".into()),
+                    ("data-slot", "drawer-handle".into()),
+                ]),
+            );
             tree.set_presentation(
                 row,
                 ViewGeometry {
@@ -454,43 +455,41 @@ impl Drawer {
                 }
             }
         }
-        // Last, so that the content keeps the initial focus.
-        if narrow_center || center {
-            let corner = Button::new("")
-                .accessible_name("Close")
-                .size(super::ButtonSize::IconSm)
-                .variant(mikui_runtime::ButtonVariant::Secondary)
-                .icon(
-                    super::ButtonIconPosition::Start,
-                    super::icon::glyph::cross_document(),
-                )
-                .on_press(|| {});
-            let mut corner = corner;
-            corner.set_rounded(style.round_controls);
-            let id = corner.lower_to_tree(tree, panel, registry)?;
-            if narrow_center != center {
-                let shown = ShownAt {
-                    from,
-                    narrow: narrow_center,
-                    wide: center,
-                };
-                tree.set_presentation(id, shown);
-            }
-            // Against the panel's corner, not its padded content.
-            let inset = space.close_inset - space.center_padding;
-            tree.set_presentation(
-                id,
-                CornerPinned {
-                    end: inset,
-                    top: inset,
-                },
-            );
-            tree.set_presentation(
-                id,
-                ElementAttributes(vec![("data-slot", "drawer-close-button".into())]),
-            );
-            close.push(id);
-        }
+        // Last, so that the content keeps the initial focus. Every Drawer has
+        // it: the DOM adds no element to an open panel, so a view that centers
+        // one can only show a button that is there already.
+        let corner = Button::new("")
+            .accessible_name("Close")
+            .size(super::ButtonSize::IconSm)
+            .variant(mikui_runtime::ButtonVariant::Secondary)
+            .icon(
+                super::ButtonIconPosition::Start,
+                super::icon::glyph::cross_document(),
+            )
+            .on_press(|| {});
+        let mut corner = corner;
+        corner.set_rounded(style.round_controls);
+        let id = corner.lower_to_tree(tree, panel, registry)?;
+        let shown = ShownAt {
+            from,
+            narrow: narrow_center,
+            wide: center,
+        };
+        tree.set_presentation(id, shown);
+        // Against the panel's corner, not its padded content.
+        let inset = space.close_inset - space.center_padding;
+        tree.set_presentation(
+            id,
+            CornerPinned {
+                end: inset,
+                top: inset,
+            },
+        );
+        tree.set_presentation(
+            id,
+            ElementAttributes(vec![("data-slot", "drawer-close-button".into())]),
+        );
+        close.push(id);
         overlay::bind(
             tree,
             root,

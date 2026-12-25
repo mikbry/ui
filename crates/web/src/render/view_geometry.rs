@@ -1,6 +1,7 @@
 use mikui_runtime::{
     view_geometry::{
-        ElementAttributes, FollowChildVisibility, ReverseRow, TextContentHeight, ViewGeometry,
+        ElementAttributes, FollowChildVisibility, ReverseRow, ShownAt, TextContentHeight,
+        ViewGeometry,
     },
     AppTree, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
@@ -23,6 +24,9 @@ struct LayoutFrame {
 struct ViewportLayout {
     frames: [LayoutFrame; 3],
     display: String,
+    /// Kept apart from the frames: its width is any width, theirs are the
+    /// stylesheet's two.
+    shown: Option<ShownAt>,
 }
 
 struct ResizeBinding {
@@ -60,15 +64,19 @@ impl ViewportLayout {
         if let Some(direction) = frame.direction {
             style.set_property("flex-direction", direction)?;
         }
+        let hidden = frame.hidden || self.shown.is_some_and(|shown| !shown.at(width));
         let managed_hidden = element.has_attribute(LAYOUT_HIDDEN);
         // A structural wrapper only owns the visibility it added. Allow a
         // surrounding host to hide it independently.
         if frame.direction.is_none() && element.has_attribute("hidden") && !managed_hidden {
             return Ok(());
         }
-        if frame.hidden {
-            element.set_attribute(LAYOUT_HIDDEN, "")?;
-            element.set_attribute("hidden", "")?;
+        if hidden {
+            for name in [LAYOUT_HIDDEN, "hidden"] {
+                if !element.has_attribute(name) {
+                    element.set_attribute(name, "")?;
+                }
+            }
             style.set_property("display", "none")?;
         } else if managed_hidden || frame.direction.is_some() {
             element.remove_attribute(LAYOUT_HIDDEN)?;
@@ -90,7 +98,8 @@ fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(),
     let geometry =
         matches!(node.kind, NodeKind::View(_)) && tree.presentation::<ViewGeometry>(id).is_some();
     let followed = FollowChildVisibility::source(tree, id);
-    if !geometry && followed.is_none() {
+    let shown = tree.presentation::<ShownAt>(id).copied();
+    if !geometry && followed.is_none() && shown.is_none() {
         return Ok(());
     }
     let delegated = node
@@ -129,14 +138,15 @@ fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(),
             Some(display) => display,
             None => style.get_property_value("display")?,
         },
+        shown,
     };
     let window = element.owner_document().and_then(|doc| doc.default_view());
     layout.apply(element, super::viewport_width_px(window.as_ref()))?;
     if let Some(key) = key {
         RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.insert(key, layout));
-    } else if let Some(window) =
-        window.filter(|_| followed.is_some() || frames[0] != frames[1] || frames[1] != frames[2])
-    {
+    } else if let Some(window) = window.filter(|_| {
+        shown.is_some() || followed.is_some() || frames[0] != frames[1] || frames[1] != frames[2]
+    }) {
         install_resize(element, &window, layout)?;
     }
     Ok(())
@@ -173,6 +183,20 @@ fn install_resize(
     }
     RESIZE_KEYS.with(|keys| keys.set(element, &key.into()));
     RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.insert(key, layout));
+    Ok(())
+}
+
+/// Bring an element that is, or was, shown on only some widths up to date with
+/// the tree.
+pub(super) fn project_visibility(
+    tree: &AppTree,
+    id: NodeId,
+    element: &Element,
+) -> Result<(), JsValue> {
+    let managed = || RESIZE_KEYS.with(|keys| keys.has(element));
+    if tree.presentation::<ShownAt>(id).is_some() || managed() {
+        project_viewport(tree, id, element)?;
+    }
     Ok(())
 }
 
@@ -485,6 +509,10 @@ pub(super) fn project_spacing(
     }
     Ok(())
 }
+
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "view_geometry_shown_tests.rs"]
+mod shown_tests;
 
 #[cfg(all(test, target_arch = "wasm32"))]
 mod tests {

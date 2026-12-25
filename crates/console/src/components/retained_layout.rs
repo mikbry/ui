@@ -17,8 +17,7 @@ impl LeafContext {
     fn for_container(self, tree: &AppTree, node: &Node) -> Self {
         Self {
             ancestor_style: self.ancestor_style.for_node(tree, node),
-            // Same visibility probe as the full walker. Each leaf's own
-            // visibility is already part of its Node comparison.
+            // Same visibility probe as the full walker.
             ancestor_hidden: self.ancestor_hidden || tree.is_node_hidden_at(node, f32::INFINITY),
         }
     }
@@ -26,6 +25,8 @@ impl LeafContext {
 
 struct Leaf {
     node: Node,
+    /// What [`Node`] does not hold: a presentation can hide it too.
+    hidden: bool,
     context: LeafContext,
     lines: Vec<Line>,
     selectables: Vec<Selectable>,
@@ -87,18 +88,18 @@ impl RetainedLayout {
         for (node, context) in inputs {
             // Floating Toast rows are composed after the page. Re-evaluate
             // visibility even when every ordinary leaf is reused.
+            let hidden = tree.is_node_hidden_at(node, f32::INFINITY);
             if matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == crate::toast::ToastViewport::TYPE_NAME)
             {
-                if !context.ancestor_hidden && !node.resolved.at_viewport(f32::INFINITY).hidden {
+                if !context.ancestor_hidden && !hidden {
                     stats.toast_viewport.get_or_insert(node.id);
                 }
                 continue;
             }
-            let leaf = match old
-                .remove(&node.id)
-                .filter(|leaf| leaf.node == *node && leaf.context == context)
-            {
+            let leaf = match old.remove(&node.id).filter(|leaf| {
+                leaf.node == *node && leaf.hidden == hidden && leaf.context == context
+            }) {
                 Some(leaf) => {
                     #[cfg(test)]
                     {
@@ -126,6 +127,7 @@ impl RetainedLayout {
                     );
                     Leaf {
                         node: node.clone(),
+                        hidden,
                         context,
                         lines,
                         selectables,
@@ -239,6 +241,10 @@ fn is_supported_leaf(node: &Node) -> bool {
             _ => false,
         }
 }
+
+#[cfg(test)]
+#[path = "retained_layout_tests.rs"]
+mod shown_tests;
 
 #[cfg(test)]
 mod tests {

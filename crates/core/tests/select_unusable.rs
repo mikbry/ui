@@ -288,3 +288,113 @@ fn close_works_on_a_list_that_props_made_unusable() {
         assert_eq!(prop(&tree, "open"), false, "a disabled list opened");
     }
 }
+
+/// Type into an open native list, have the view say `change`, give the list its
+/// options back and type again, all within the search's half second.
+fn selected_after_typing_across(change: Option<Change>) -> serde_json::Value {
+    let app = Application::new().register::<Boxed>();
+    let changed: State<u8> = app.state(0);
+    let app = app.window(Window::new().view(move |_| {
+        let change = change.filter(|_| changed.get() == 1);
+        let _ = changed.get();
+        let fruit = |value: &str| SelectOption::new(value, value);
+        let mut select = Select::native("Fruit");
+        if change != Some(Change::NoOption) {
+            select = select
+                .item(fruit("apple"))
+                .item(fruit("cherry"))
+                .item(fruit("banana"));
+        }
+        View::new().child(select)
+    }));
+    let found = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&found);
+    drive(
+        app,
+        vec![
+            step(move |window| {
+                let id = find(&window.tree);
+                select::open(&mut window.tree, id);
+                select::typeahead(&mut window.tree, id, 'c', 0.);
+                changed.set(1);
+            }),
+            step(move |_| changed.set(2)),
+            step(move |window| {
+                let id = find(&window.tree);
+                select::typeahead(&mut window.tree, id, 'b', 100.);
+                seen.set(prop(&window.tree, "selected").as_u64());
+            }),
+        ],
+    );
+    serde_json::json!(found.get())
+}
+
+#[test]
+fn a_list_that_a_run_closed_starts_a_new_search() {
+    // "b" alone finds banana; "cb" finds nothing.
+    assert_eq!(selected_after_typing_across(Some(Change::NoOption)), 2);
+}
+
+#[test]
+fn a_run_of_a_closed_list_keeps_the_search() {
+    let app = Application::new();
+    let changed: State<bool> = app.state(false);
+    let app = app.window(Window::new().view(move |_| {
+        let _ = changed.get();
+        let fruit = |value: &str| SelectOption::new(value, value);
+        View::new().child(
+            Select::native("Fruit")
+                .item(fruit("apple"))
+                .item(fruit("cat"))
+                .item(fruit("citrus")),
+        )
+    }));
+    drive(
+        app,
+        vec![
+            step(move |window| {
+                let id = find(&window.tree);
+                select::typeahead(&mut window.tree, id, 'c', 0.);
+                changed.set(true);
+            }),
+            step(|window| {
+                let id = find(&window.tree);
+                select::typeahead(&mut window.tree, id, 'i', 100.);
+                assert_eq!(prop(&window.tree, "selected"), 2, "\"ci\" is citrus");
+            }),
+        ],
+    );
+}
+
+#[test]
+fn a_run_that_leaves_a_list_open_keeps_the_search() {
+    let app = Application::new();
+    let changed: State<bool> = app.state(false);
+    let app = app.window(Window::new().view(move |_| {
+        let _ = changed.get();
+        let fruit = |value: &str| SelectOption::new(value, value);
+        View::new().child(
+            Select::native("Fruit")
+                .item(fruit("apple"))
+                .item(fruit("cat"))
+                .item(fruit("citrus")),
+        )
+    }));
+    drive(
+        app,
+        vec![
+            step(move |window| {
+                let id = find(&window.tree);
+                select::open(&mut window.tree, id);
+                select::typeahead(&mut window.tree, id, 'c', 0.);
+                changed.set(true);
+            }),
+            step(|window| {
+                let id = find(&window.tree);
+                assert_eq!(prop(&window.tree, "open"), true);
+                select::typeahead(&mut window.tree, id, 'i', 100.);
+                assert_eq!(prop(&window.tree, "highlighted"), 2, "\"ci\" is citrus");
+            }),
+        ],
+    );
+}

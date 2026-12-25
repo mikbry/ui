@@ -185,8 +185,9 @@ impl Spacing {
 }
 
 /// Show a View only on the named sides of the viewport width `from`. Elsewhere
-/// it takes no space, paint or focus and is not announced. The DOM renderer
-/// does not read this: its stylesheet has to hide such an element itself.
+/// it takes no space, paint or focus and is not announced. Each renderer
+/// applies this itself, so it needs no stylesheet. On the Web the width is the
+/// one a media query sees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShownAt {
     pub from: f32,

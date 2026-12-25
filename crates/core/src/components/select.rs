@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
@@ -33,6 +33,9 @@ fn declare(
     tree.declare_own::<Typeahead>(id);
     tree.declare_own::<RowWindow>(id);
     tree.set_binding(id, options.clone());
+    // Whether the comparison in progress closes an open list.
+    let closing = Rc::new(Cell::new(false));
+    let closed = Rc::clone(&closing);
     tree.set_before_compare(id, move |live, id, kind| {
         super::follow_item(live, id, kind, "selected", &options);
         super::follow_item(live, id, kind, "highlighted", &options);
@@ -43,18 +46,26 @@ fn declare(
             if !can_choose(props) {
                 props["open"] = json!(false);
             }
+            closing.set(is_open(live, id) && props["open"] != true);
         }
     });
     // What an open list keeps outside its props survives a comparison.
-    tree.set_after_run(id, |live, id, _| {
-        let open = matches!(
-            live.get(id).map(|node| &node.kind),
-            Some(NodeKind::Custom { props, .. }) if props["open"] == true
-        );
-        if !open {
+    tree.set_after_run(id, move |live, id, _| {
+        // A new search, as after `close`.
+        if closed.replace(false) {
+            clear_typeahead(live, id);
+        }
+        if !is_open(live, id) {
             set_raised(live, id, false);
         }
     });
+}
+
+fn is_open(tree: &AppTree, id: NodeId) -> bool {
+    matches!(
+        tree.get(id).map(|node| &node.kind),
+        Some(NodeKind::Custom { props, .. }) if props["open"] == true
+    )
 }
 
 fn can_choose(props: &Value) -> bool {

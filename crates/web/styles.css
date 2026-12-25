@@ -3095,9 +3095,7 @@
       &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
     }
   }
-  [data-slot="drawer-close-button"] { display: none !important; }
   dialog[data-slot="drawer-content"][data-past-breakpoint] {
-    & > [data-slot="drawer-handle"][data-narrow-only] { display: none !important; }
     & > [data-slot="drawer-header"] {
       gap: var(--mikui-wide-gap, 6px);
       padding: var(--mikui-wide-top, 16px) var(--mikui-wide-inline, 16px)
@@ -3136,7 +3134,6 @@
       > [data-slot="drawer-title"].text-base:not([class*="leading-"]) { line-height: 1rem; }
     & > [data-slot="drawer-header"] > [data-slot="drawer-description"] { text-wrap: wrap; }
     & > [data-slot="drawer-close-button"] {
-      display: flex !important;
       position: absolute;
       inset-block-start: 16px;
       inset-inline-end: 16px;

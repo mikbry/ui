@@ -12,7 +12,7 @@
 
 use mikui_core::components::{
     drawer::{Edge, SnapPoint},
-    Button, Drawer, Mikui as CoreMikui,
+    Button, Drawer, Mikui as CoreMikui, View,
 };
 use mikui_runtime::reconcile::reconcile;
 use mikui_runtime::tree::Retired;
@@ -37,6 +37,20 @@ impl Drop for Page {
 }
 
 fn open(drawer: Drawer, dir: &str) -> (Page, web_sys::HtmlElement, Rc<RefCell<AppTree>>) {
+    let css = format!(
+        "{} p {{ margin: 0 }} .flex {{ display: flex }} .flex-col {{ flex-direction: column }} \
+         .hidden {{ display: none }} @media (min-width: 768px) {{ .md\\:flex {{ display: flex }} \
+         .md\\:hidden {{ display: none }} }}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    );
+    open_with(drawer, dir, &css)
+}
+
+fn open_with(
+    drawer: Drawer,
+    dir: &str,
+    sheet: &str,
+) -> (Page, web_sys::HtmlElement, Rc<RefCell<AppTree>>) {
     // A failed case never drops its page: remove what it left.
     let left = document()
         .query_selector_all("[data-case]")
@@ -47,12 +61,7 @@ fn open(drawer: Drawer, dir: &str) -> (Page, web_sys::HtmlElement, Rc<RefCell<Ap
     }
     let css = document().create_element("style").expect("style");
     css.set_attribute("data-case", "").expect("mark");
-    css.set_text_content(Some(&format!(
-        "{} p {{ margin: 0 }} .flex {{ display: flex }} .flex-col {{ flex-direction: column }} \
-         .hidden {{ display: none }} @media (min-width: 768px) {{ .md\\:flex {{ display: flex }} \
-         .md\\:hidden {{ display: none }} }}",
-        mikui_web::DEFAULT_COMPONENT_CSS
-    )));
+    css.set_text_content(Some(sheet));
     let (mut tree, _) = CoreMikui::new().child(drawer).into_parts();
     if dir == "rtl" {
         let root = tree.get(tree.root()).expect("root").children[0];
@@ -389,29 +398,138 @@ fn a_later_run_leaves_an_attribute_it_did_not_change() {
 /// placed inside the width the scrollbar leaves.
 #[wasm_bindgen_test]
 fn beside_a_scrollbar_the_media_querys_width_decides_the_breakpoint() {
-    let css = document().create_element("style").expect("style");
-    css.set_text_content(Some(
-        "html { overflow-y: scroll } ::-webkit-scrollbar { width: 15px }",
-    ));
-    let body = document().body().expect("body");
-    body.append_child(&css).expect("append");
     let root = document().document_element().expect("root");
-    let (outer, inner) = (window_width(), root.client_width() as f32);
+    let inner = root.client_width() as f32;
+    // Whether a scrollbar takes width depends on the system, so the window
+    // says that one of 15 px does. The parity check of Drawer has a real one.
+    let window = web_sys::window().expect("window");
+    let outer = inner + 15.0;
+    let real = window.inner_width().expect("width");
+    window.set_inner_width(&outer.into()).expect("replaceable");
     // The breakpoint lies between the two widths.
-    let breakpoint = outer - 5.0;
-    let found = (inner < breakpoint).then(|| {
-        let (_page, panel, _) = open(drawer(Edge::Bottom, Edge::Center, breakpoint), "ltr");
-        let rect = panel.get_bounding_client_rect();
-        (read(&panel), rect.width(), rect.x() + rect.width() / 2.0)
-    });
-    css.remove();
-    let (found, width, middle) = found
-        .unwrap_or_else(|| panic!("no classic scrollbar: innerWidth {outer}, clientWidth {inner}"));
+    let (_page, panel, _) = open(drawer(Edge::Bottom, Edge::Center, outer - 5.0), "ltr");
+    let found = read(&panel);
+    let rect = panel.get_bounding_client_rect();
+    window.set_inner_width(&real).expect("restore");
     assert_eq!(found, expected(Edge::Center, true), "{outer} and {inner}");
     // The geometry has switched too: a centered panel, not one on the bottom.
-    assert_eq!(width, 425.0, "the panel's width");
+    assert_eq!(rect.width(), 425.0, "the panel's width");
+    let middle = rect.x() + rect.width() / 2.0;
     assert!(
         (middle - f64::from(inner) / 2.0).abs() < 1.0,
         "centered at {middle} of {inner}"
     );
+}
+
+/// Whether a page without a stylesheet shows the narrow-window handle and the
+/// close button, those the panel has.
+fn shown_without_a_stylesheet(panel: &web_sys::Element) -> (bool, bool) {
+    let shown = |slot: &str| {
+        panel
+            .query_selector(&format!("[data-slot={slot}]"))
+            .expect("selector")
+            .is_some_and(|part| style(&part, "display") != "none")
+    };
+    (shown("drawer-handle"), shown("drawer-close-button"))
+}
+
+fn responsive(breakpoint: f32) -> Drawer {
+    drawer(Edge::Bottom, Edge::Center, breakpoint).mobile_swipe_handle(true)
+}
+
+#[wasm_bindgen_test]
+fn without_a_stylesheet_each_side_of_the_breakpoint_shows_its_own_parts() {
+    for (breakpoint, handle, close) in [(above(), true, false), (below(), false, true)] {
+        let (_page, panel, _) = open_with(responsive(breakpoint), "ltr", "");
+        assert_eq!(
+            shown_without_a_stylesheet(&panel),
+            (handle, close),
+            "from {breakpoint}"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn without_a_stylesheet_a_later_breakpoint_is_followed() {
+    let (_page, panel, tree) = open_with(responsive(above()), "ltr", "");
+    run_again(&tree, responsive(below()));
+    assert_eq!(shown_without_a_stylesheet(&panel), (false, true));
+    run_again(&tree, responsive(above()));
+    assert_eq!(shown_without_a_stylesheet(&panel), (true, false));
+}
+
+#[wasm_bindgen_test]
+fn without_a_stylesheet_a_handle_for_every_width_is_shown() {
+    let of = || drawer(Edge::Bottom, Edge::Bottom, below());
+    let (_page, panel, tree) = open_with(of().mobile_swipe_handle(true), "ltr", "");
+    assert!(!shown_without_a_stylesheet(&panel).0, "for narrow windows");
+    run_again(&tree, of().swipe_handle(true));
+    assert!(shown_without_a_stylesheet(&panel).0, "for every width");
+    run_again(&tree, of().mobile_swipe_handle(true));
+    assert!(
+        !shown_without_a_stylesheet(&panel).0,
+        "for narrow windows again"
+    );
+}
+
+/// A view can center a panel that is open, and put it back on an edge.
+#[wasm_bindgen_test]
+fn an_open_panel_that_a_view_centers_has_a_working_close_button() {
+    for sheet in [true, false] {
+        let of = |edge| drawer(edge, edge, above());
+        let (_page, panel, tree) = if sheet {
+            open(of(Edge::Bottom), "ltr")
+        } else {
+            open_with(of(Edge::Bottom), "ltr", "")
+        };
+        let focused = document().active_element();
+        run_again(&tree, of(Edge::Center));
+        assert_eq!(document().active_element(), focused, "focus stays");
+        let close = find(&panel, "[data-slot=drawer-close-button]");
+        let description = find(&panel, "[data-slot=drawer-description]");
+        assert_ne!(style(&close, "display"), "none", "sheet {sheet}");
+        // A centered panel does not balance its description.
+        assert_eq!(style(&description, "text-wrap"), "wrap", "sheet {sheet}");
+        run_again(&tree, of(Edge::Bottom));
+        assert_eq!(style(&close, "display"), "none", "sheet {sheet}");
+        assert_eq!(style(&description, "text-wrap"), "balance", "sheet {sheet}");
+        run_again(&tree, of(Edge::Center));
+        close.click();
+        assert!(!panel.has_attribute("open"), "sheet {sheet}");
+    }
+}
+
+/// A scroll with no change in the tree writes nothing to a long panel. On a
+/// side the panel is as high as the window, so nothing is measured again.
+#[wasm_bindgen_test]
+fn a_scroll_writes_nothing_to_an_open_panel() {
+    let mut list = View::new().class("flex flex-col");
+    for index in 0..200 {
+        list = list.child(Button::new(format!("Row {index}")));
+    }
+    let (page, panel, _) = open(drawer(Edge::Left, Edge::Left, above()).child(list), "ltr");
+    let body = find(&panel, "[data-slot=drawer-body]");
+    let observer =
+        web_sys::MutationObserver::new(&js_sys::Function::new_no_args("")).expect("observer");
+    let options = web_sys::MutationObserverInit::new();
+    options.set_attributes(true);
+    options.set_child_list(true);
+    options.set_subtree(true);
+    // The wrapper holds the trigger too.
+    observer
+        .observe_with_options(&page.0[1], &options)
+        .expect("observe");
+    for top in [40, 80, 120] {
+        body.set_scroll_top(top);
+        assert_eq!(body.scroll_top(), top, "the body did not scroll");
+        body.dispatch_event(&web_sys::Event::new("scroll").expect("event"))
+            .expect("scroll");
+    }
+    let written: Vec<_> = observer
+        .take_records()
+        .iter()
+        .map(|record| record.unchecked_into::<web_sys::MutationRecord>())
+        .map(|record| record.attribute_name().unwrap_or_else(|| "child".into()))
+        .collect();
+    assert_eq!(written, Vec::<String>::new());
 }
