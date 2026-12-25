@@ -238,9 +238,8 @@ impl WgpuApp {
             .is_some_and(|core| owner(core.borrow().tree(), node).is_some())
     }
 
-    /// Choose an option of the open list, or only move the highlight to it,
-    /// through the steps the keyboard takes, the short way. A composition owns
-    /// the editor, as it does for the keyboard and the pointer.
+    /// Choose an option of the open list, or only move the highlight to it. A
+    /// composition owns the editor, as it does for the keyboard and the pointer.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(super) fn choose_combobox_option(
         &mut self,
@@ -254,26 +253,14 @@ impl WgpuApp {
         if press {
             return self.interact_combobox(editor, Interaction::Choose(index));
         }
-        let Some(core) = self.core.clone() else {
-            return false;
-        };
-        let state = || owner(core.borrow().tree(), editor).map(|(_, state)| state.model);
-        for _ in 0..=state().map_or(0, |model| model.len()) {
-            let Some(model) = state().filter(|model| {
-                model.is_open() && model.is_item_visible(index) && !model.is_item_disabled(index)
-            }) else {
-                return false;
-            };
-            let step = match model.selected_index() {
-                Some(current) if current == index => return true,
-                Some(current) if current > index => Interaction::Previous,
-                _ => Interaction::Next,
-            };
-            if !self.interact_combobox(editor, step) {
-                return false;
-            }
-        }
-        false
+        let usable = self.core.as_ref().is_some_and(|core| {
+            owner(core.borrow().tree(), editor).is_some_and(|(_, state)| {
+                state.model.is_open()
+                    && state.model.is_item_visible(index)
+                    && !state.model.is_item_disabled(index)
+            })
+        });
+        usable && self.interact_combobox(editor, Interaction::Highlight(index))
     }
 
     pub(super) fn combobox_key(&mut self, key: PhysicalKey, repeat: bool, synthetic: bool) -> bool {

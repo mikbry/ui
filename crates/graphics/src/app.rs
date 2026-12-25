@@ -2312,6 +2312,7 @@ impl WgpuApp {
                 .reconcile(core.borrow().tree(), &output.layouts);
             // The walk painted the ring; keys go to the focused divider.
             registry.resizable.set_focus(self.interaction.focused_node);
+            self.record_overlay_extents(&output.layouts);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();

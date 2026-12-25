@@ -2,8 +2,8 @@ use super::*;
 use crate::platform::{KeyCode, PhysicalKey};
 use crate::WgpuRendererRegistry;
 use mikui_core::components::{
-    Button, ContextMenu, DropdownMenu, MenuEntry, Menubar, MenubarMenu, MenubarPanel, Mikui,
-    ScrollArea, Select, SelectOption, Text, ToastViewport, Tooltip,
+    Button, ContextMenu, Drawer, DropdownMenu, MenuEntry, Menubar, MenubarMenu, MenubarPanel,
+    Mikui, ScrollArea, Select, SelectOption, Text, ToastViewport, Tooltip,
 };
 use mikui_core::headless::toast::ToastVariant;
 use mikui_native::appkit::accessibility_tree_is_publishable;
@@ -554,7 +554,7 @@ fn a_list_without_a_usable_option_is_no_focus_stop_beside_its_editor() {
 
 /// The row above the highlight is one step away, not a turn through the list.
 #[test]
-fn focusing_the_option_above_takes_one_step() {
+fn focusing_an_option_takes_one_step_from_anywhere() {
     let app = app((0..200).fold(
         mikui_core::components::Combobox::new("Fruit"),
         |combo, index| combo.item(format!("Row {index}")),
@@ -587,6 +587,13 @@ fn focusing_the_option_above_takes_one_step() {
         .as_deref()
         .unwrap()
         .contains("Row 0"));
+    let (far, jump) = steps(&first, "Row 4");
+    assert_eq!(jump, down);
+    assert!(named(&far, "Fruit")
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("Row 4"));
 }
 
 fn first_child(app: &App) -> NodeId {
@@ -711,4 +718,39 @@ fn named_any<'a>(plan: &'a Plan, name: &str) -> &'a AccessibilityNode {
         .first()
         .copied()
         .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes))
+}
+
+/// The frame that paints a Drawer at a new height is the one published: its
+/// actions must work without another frame.
+#[test]
+fn drawer_actions_resolve_in_the_frame_that_changes_its_height() {
+    let (count, pressed) = counter();
+    let app = app(Drawer::new(Button::new("Open"), "Details")
+        .child(mikui_core::components::View::new().class("h-64"))
+        .close(Button::new("Done").on_press(pressed)));
+    let closed = frame(&app, None, || {
+        app.borrow_mut().set_surface_size(600, 300, 1.0)
+    });
+    let open = run(&app, &closed, named(&closed, "Open").id, Press);
+    let height = || {
+        let app = app.borrow();
+        let core = app.core().unwrap().borrow();
+        let panel = mikui_core::components::overlay::modal_panel(core.tree()).unwrap();
+        let frame = app.layouts.iter().find(|frame| frame.node == panel);
+        frame.unwrap().rect.size.height
+    };
+    let before = height();
+    let resized = frame(&app, Some(&open), || {
+        app.borrow_mut().set_surface_size(600, 500, 1.0)
+    });
+    assert!(height() > before);
+    let done = named(&resized, "Done").id;
+    for action in [Focus, Press] {
+        let request = resized
+            .published
+            .resolve_action(&app.borrow(), done, action);
+        assert!(request.is_some(), "{action:?}");
+    }
+    run(&app, &resized, done, Press);
+    assert_eq!(count.get(), 1);
 }
