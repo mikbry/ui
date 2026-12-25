@@ -187,7 +187,7 @@ pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
 #[doc(hidden)]
 pub use app::shell::__debug_run_application;
 #[cfg(winit_shell)]
-pub use app::shell::run_application;
+pub use app::shell::{run_application, run_application_with_host};
 #[cfg(all(native_shell, not(winit_shell)))]
 #[doc(hidden)]
 pub use high_level::run_application;

@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use mikui_core::application::{Application, EventContext, RunningWindow};
 use mikui_core::error::MikuiError;
-use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken, WindowId};
+use mikui_core::platform::{
+    Platform, PlatformEvent, PlatformHost, TestPlatform, TimerToken, WindowId,
+};
 
 use super::*;
 use crate::winit_platform::{Native, Shared, WinitPlatform};
@@ -20,6 +22,9 @@ struct Shell {
     app: WgpuApp,
     /// The tree it was lent last.
     lent: Option<Weak<()>>,
+    /// A wake changed the tree and nothing was drawn since: what the host knows
+    /// of its layout, the hit areas included, is of the tree before.
+    outdated: bool,
 }
 
 /// Swaps the tree and the state back when dropped, also by a panic.
@@ -46,9 +51,12 @@ impl Drop for Lent<'_> {
 impl Shell {
     fn new() -> Result<Self, MikuiError> {
         let core = mikui_core::components::Mikui::new();
+        let mut app = crate::high_level::Mikui::from_core(core)?.into_app();
+        app.outbox = Some(Rc::default());
         Ok(Self {
-            app: crate::high_level::Mikui::from_core(core)?.into_app(),
+            app,
             lent: None,
+            outdated: false,
         })
     }
 
@@ -69,6 +77,24 @@ impl Shell {
             lent.app.tree_replaced();
         }
         run(&mut *lent.app)
+    }
+
+    /// [`lend`](Self::lend), then hand what the host asked of its window to
+    /// `platform` while the tree is still in place. What ended since the last
+    /// call is applied first.
+    fn act<R>(
+        &mut self,
+        window: &mut RunningWindow,
+        platform: &mut dyn Platform,
+        run: impl FnOnce(&mut WgpuApp) -> R,
+    ) -> R {
+        let id = window.id();
+        self.lend(window, |app| {
+            app.hand_over(id, platform);
+            let result = run(app);
+            app.hand_over(id, platform);
+            result
+        })
     }
 
     fn handle(&mut self, context: &mut EventContext<'_>, shared: &RefCell<Shared>) {
@@ -97,7 +123,7 @@ impl Shell {
         match context.event {
             PlatformEvent::Started => {
                 let native = shared.borrow().window(id);
-                self.lend(window, |app| {
+                self.act(window, context.platform, |app| {
                     app.shell_resumed(|_| native.ok_or_else(|| "no window".into()), &mut end);
                 });
             }
@@ -107,12 +133,24 @@ impl Shell {
             | PlatformEvent::Input { .. } => {
                 let native = shared.borrow_mut().native.take();
                 match native {
-                    Some(Native::Window(native_id, event)) => self.lend(window, |app| {
-                        app.shell_window_event(native_id, event, &mut end);
-                    }),
+                    Some(Native::Window(native_id, event)) => {
+                        let presses = matches!(
+                            event,
+                            WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)
+                        );
+                        let draws = matches!(event, WindowEvent::RedrawRequested);
+                        let refresh = self.outdated && presses;
+                        self.outdated &= !(presses || draws);
+                        self.act(window, context.platform, |app| {
+                            if refresh {
+                                app.rebuild_scene_from_tree();
+                            }
+                            app.shell_window_event(native_id, event, &mut end);
+                        });
+                    }
                     Some(Native::Resumed) => {
                         let native = shared.borrow().window(id);
-                        self.lend(window, |app| {
+                        self.act(window, context.platform, |app| {
                             app.shell_resumed(
                                 |_| native.ok_or_else(|| "no window".into()),
                                 &mut end,
@@ -120,9 +158,12 @@ impl Shell {
                         });
                     }
                     Some(Native::Suspended) => {
-                        self.lend(window, |app| app.set_surface_suspended(true));
+                        self.act(window, context.platform, |app| {
+                            app.set_surface_suspended(true);
+                        });
                     }
-                    None => {}
+                    // Nothing native behind it: only hand over what is due.
+                    None => self.act(window, context.platform, |_| {}),
                 }
             }
             PlatformEvent::CloseRequested(_) => {
@@ -136,13 +177,16 @@ impl Shell {
                 });
             }
             PlatformEvent::Wake => {
+                // A clipboard call may be what woke the loop.
+                self.act(window, context.platform, |_| {});
                 // A view or a task changed the tree, and no input will.
                 if window.tree.is_dirty() {
+                    self.outdated = true;
                     context.platform.request_redraw(id);
                 }
             }
             PlatformEvent::Waiting => {
-                let next = self.lend(window, |app| app.on_about_to_wait_tick());
+                let next = self.act(window, context.platform, |app| app.on_about_to_wait_tick());
                 if let Some(next) = next {
                     context
                         .platform
@@ -183,10 +227,33 @@ fn one_window(context: &EventContext<'_>) -> Result<(), MikuiError> {
 /// renderer fails, or a component type is not registered. Several windows are
 /// created before they are refused.
 pub fn run_application(application: Application) -> Result<(), MikuiError> {
+    run_on_winit(application, None)
+}
+
+/// [`run_application`] with `host`'s clipboard. Without a host the clipboard
+/// shortcuts do nothing.
+///
+/// # Errors
+///
+/// As [`run_application`].
+pub fn run_application_with_host(
+    application: Application,
+    host: Rc<dyn PlatformHost>,
+) -> Result<(), MikuiError> {
+    run_on_winit(application, Some(host))
+}
+
+fn run_on_winit(
+    application: Application,
+    host: Option<Rc<dyn PlatformHost>>,
+) -> Result<(), MikuiError> {
     if std::env::var_os("HEADLESS").is_some() {
         return run_headless(application);
     }
     let mut platform = WinitPlatform::new();
+    if let Some(host) = host {
+        platform.set_platform_host(host);
+    }
     __debug_run_application(application, &mut platform, |_| {})
 }
 
@@ -254,6 +321,10 @@ fn lay_out_once(
     let failure = failure.borrow_mut().take();
     failure.map_or(Ok(()), Err)
 }
+
+#[cfg(test)]
+#[path = "shell_platform_tests.rs"]
+mod platform_tests;
 
 #[cfg(test)]
 mod tests {

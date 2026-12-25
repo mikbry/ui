@@ -6,8 +6,8 @@
 //! [`PlatformEvent::Native`]. The Graphics renderer reads every window event
 //! from the cell the platform shares with it.
 //!
-//! Clipboard and share report [`PlatformError::Unsupported`], and menus do
-//! nothing.
+//! The clipboard is the [`PlatformHost`] the platform is given; without one it
+//! reports [`PlatformError::Unsupported`]. So does share, and menus do nothing.
 
 mod turns;
 
@@ -20,8 +20,8 @@ use mikui_core::error::MikuiError;
 use mikui_core::geometry::{Rect, Size};
 use mikui_core::input::InputEvent;
 use mikui_core::platform::{
-    ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, ShareRequest,
-    TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
+    ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, PlatformHost,
+    ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -70,6 +70,9 @@ struct State {
     turns: Turns,
     last_window: u64,
     visible: bool,
+    host: Option<Rc<dyn PlatformHost>>,
+    /// Windows whose input method is on.
+    ime_on: Vec<WindowId>,
 }
 
 impl State {
@@ -84,17 +87,39 @@ impl State {
         };
         // Dropped outside the borrow: closing may call back into the system.
         drop(closed);
+        self.ime_on.retain(|&window| window != id);
     }
 
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool) {
         let window = self.shared.borrow().window(id);
-        if let Some(window) = window {
+        let Some(window) = window else { return };
+        if enabled != self.ime_on.contains(&id) {
             window.set_ime_allowed(enabled);
+            if enabled {
+                self.ime_on.push(id);
+            } else {
+                self.ime_on.retain(|&window| window != id);
+                // The trait has no step for this: AppKit keeps marked text
+                // after the input method is off.
+                #[cfg(target_os = "macos")]
+                crate::app::macos_ime::discard_marked_text(&window);
+            }
+        }
+        // A caret that is being left stays where it was.
+        if enabled {
             window.set_ime_cursor_area(
                 LogicalPosition::new(caret.origin.x, caret.origin.y),
                 LogicalSize::new(caret.size.width, caret.size.height),
             );
         }
+    }
+
+    fn clipboard_read(&self, done: Box<dyn FnOnce(Result<String, PlatformError>)>) {
+        read_from(self.host.as_deref(), done);
+    }
+
+    fn clipboard_write(&self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
+        write_to(self.host.as_deref(), text, done);
     }
 
     fn set_cursor(&mut self, id: WindowId, cursor: CursorKind) {
@@ -122,6 +147,35 @@ impl State {
 
 fn no_clipboard() -> PlatformError {
     PlatformError::Unsupported("clipboard")
+}
+
+fn failed(error: MikuiError) -> PlatformError {
+    PlatformError::Failed(error.to_string())
+}
+
+fn read_from(
+    host: Option<&dyn PlatformHost>,
+    done: Box<dyn FnOnce(Result<String, PlatformError>)>,
+) {
+    match host {
+        Some(host) => {
+            host.paste_from_clipboard(Box::new(move |result| done(result.map_err(failed))));
+        }
+        None => done(Err(no_clipboard())),
+    }
+}
+
+fn write_to(
+    host: Option<&dyn PlatformHost>,
+    text: &str,
+    done: Box<dyn FnOnce(Result<(), PlatformError>)>,
+) {
+    match host {
+        Some(host) => {
+            host.copy_to_clipboard_then(text, Box::new(move |result| done(result.map_err(failed))))
+        }
+        None => done(Err(no_clipboard())),
+    }
 }
 
 /// Windows and the event loop of winit.
@@ -161,6 +215,8 @@ impl WinitPlatform {
                 turns: Turns::default(),
                 last_window: 0,
                 visible: true,
+                host: None,
+                ime_on: Vec::new(),
             },
             source: Some(source),
         }
@@ -168,6 +224,11 @@ impl WinitPlatform {
 
     pub(crate) fn shared(&self) -> Rc<RefCell<Shared>> {
         Rc::clone(&self.state.shared)
+    }
+
+    /// Use `host`'s clipboard as the platform's.
+    pub fn set_platform_host(&mut self, host: Rc<dyn PlatformHost>) {
+        self.state.host = Some(host);
     }
 
     /// Create windows that are never shown, for tests.
@@ -247,11 +308,11 @@ impl Platform for WinitPlatform {
     }
 
     fn clipboard_read(&mut self, done: Box<dyn FnOnce(Result<String, PlatformError>)>) {
-        done(Err(no_clipboard()));
+        self.state.clipboard_read(done);
     }
 
-    fn clipboard_write(&mut self, _: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
-        done(Err(no_clipboard()));
+    fn clipboard_write(&mut self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
+        self.state.clipboard_write(text, done);
     }
 
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool) {
@@ -327,11 +388,11 @@ impl Platform for Running<'_> {
     }
 
     fn clipboard_read(&mut self, done: Box<dyn FnOnce(Result<String, PlatformError>)>) {
-        done(Err(no_clipboard()));
+        self.state.clipboard_read(done);
     }
 
-    fn clipboard_write(&mut self, _: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
-        done(Err(no_clipboard()));
+    fn clipboard_write(&mut self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
+        self.state.clipboard_write(text, done);
     }
 
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool) {
@@ -495,5 +556,69 @@ mod neutral_tests {
             of(WindowEvent::Moved(PhysicalPosition::new(1, 2))),
             PlatformEvent::Native(id)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use mikui_core::platform::NoopPlatformHost;
+
+    use super::*;
+
+    type Seen<T> = Rc<RefCell<Option<Result<T, PlatformError>>>>;
+    type Done<T> = Box<dyn FnOnce(Result<T, PlatformError>)>;
+
+    fn seen<T: 'static>() -> (Seen<T>, Done<T>) {
+        let seen = Seen::default();
+        let kept = Rc::clone(&seen);
+        (
+            seen,
+            Box::new(move |result| *kept.borrow_mut() = Some(result)),
+        )
+    }
+
+    /// Holds one text and refuses to take another.
+    struct Full;
+
+    impl PlatformHost for Full {
+        fn copy_to_clipboard(&self, _: &str) -> Result<(), MikuiError> {
+            Err(MikuiError::generic("full"))
+        }
+
+        fn share(&self, _: ShareRequest) -> Result<(), MikuiError> {
+            Ok(())
+        }
+
+        fn paste_from_clipboard(&self, done: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+            done(Ok("held".into()));
+        }
+    }
+
+    #[test]
+    fn without_a_host_the_clipboard_is_unsupported() {
+        let (read, done) = seen();
+        read_from(None, done);
+        assert_eq!(read.take(), Some(Err(no_clipboard())));
+        let (written, done) = seen();
+        write_to(None, "text", done);
+        assert_eq!(written.take(), Some(Err(no_clipboard())));
+    }
+
+    #[test]
+    fn the_clipboard_is_the_hosts() {
+        let (read, done) = seen();
+        read_from(Some(&Full), done);
+        assert_eq!(read.take(), Some(Ok("held".to_string())));
+        let (written, done) = seen();
+        write_to(Some(&Full), "text", done);
+        assert!(matches!(
+            written.take(),
+            Some(Err(PlatformError::Failed(error))) if error.contains("full")
+        ));
+        let (written, done) = seen();
+        write_to(Some(&NoopPlatformHost), "text", done);
+        assert_eq!(written.take(), Some(Ok(())));
     }
 }
