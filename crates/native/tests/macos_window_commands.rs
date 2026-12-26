@@ -411,17 +411,19 @@ mod appkit {
             );
         }
 
-        /// Returns the window's own class, to give back before it closes.
-        pub unsafe fn window_stays_hidden(window: Id) -> Id {
+        /// Adds to the class of owned windows, for the rest of the process.
+        /// AppKit observes a window through its class, so the window keeps it.
+        pub unsafe fn window_stays_hidden(window: Id) {
             KEY_WINDOW.with(|key| key.set(window));
-            subclass(
-                window,
-                c"MikuiStagedTestWindow",
-                &[
-                    (c"isKeyWindow", is_key as *const c_void, c"B@:"),
-                    (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
-                ],
-            )
+            let class = class(c"MikuiNativeWindow");
+            for (method, implementation, types) in [
+                (c"isKeyWindow", is_key as *const c_void, c"B@:"),
+                (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
+            ] {
+                let added =
+                    class_addMethod(class, selector(method), implementation, types.as_ptr());
+                assert!(yes(added));
+            }
         }
 
         /// Queue a key event behind those already there.
@@ -523,7 +525,7 @@ mod appkit {
         edit_menu();
         let owned = window("Driven");
         let raw = owned.as_raw().as_ptr();
-        let own_class = staged::window_stays_hidden(raw);
+        staged::window_stays_hidden(raw);
         let lease = owned.attach_commands().unwrap();
         lease.set_available(true, true);
         let view = copying_view();
@@ -531,10 +533,6 @@ mod appkit {
 
         let mut log: Vec<String> = Vec::new();
         let mut step = 0;
-        let close = |owned: &AppKitWindow| {
-            unsafe { object_setClass(raw, own_class) };
-            owned.close();
-        };
         // The batch ends with a release that nothing else reacts to.
         let batch = |events: &[(usize, usize, &CStr, u16)]| {
             for &(kind, flags, key, code) in events {
@@ -570,7 +568,7 @@ mod appkit {
                     } else if !taken.is_empty() {
                         log.push("served".into());
                         if scenario == "close" {
-                            close(&owned);
+                            owned.close();
                         } else {
                             panic!("from the command");
                         }
@@ -616,7 +614,7 @@ mod appkit {
                         assert_eq!(TURNS_INSIDE_KEY_DOWN.with(Cell::get), Some(0));
                         assert_eq!(log[..2], ["before []", "after [Copy]"], "{log:?}");
                         step = 4;
-                        close(&owned);
+                        owned.close();
                     }
                     _ => {}
                 }
@@ -635,7 +633,6 @@ mod appkit {
                 let payload = run.unwrap_err();
                 assert_eq!(payload.downcast_ref::<&str>(), Some(&"from the command"));
                 assert_eq!(log, ["after [Copy]", "served"]);
-                object_setClass(raw, own_class);
             }
         }
         pass::<_, ()>(

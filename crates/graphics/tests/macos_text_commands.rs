@@ -477,6 +477,17 @@ mod appkit {
         (app, clipboard)
     }
 
+    /// Add methods to the class of owned windows, for the rest of the process.
+    /// AppKit observes a window through its class, so the window keeps it.
+    unsafe fn stage_windows(methods: &[(&CStr, *const c_void, &CStr)]) {
+        let class = objc_getClass(c"MikuiNativeWindow".as_ptr());
+        assert!(!class.is_null());
+        for &(method, implementation, types) in methods {
+            let added = class_addMethod(class, selector(method), implementation, types.as_ptr());
+            assert_eq!(added, Bool::from(true));
+        }
+    }
+
     /// One batch of events through the shipped host and the standalone loop,
     /// with the Edit menu installed. The window is never shown.
     unsafe fn driven(scenario: &str) {
@@ -500,15 +511,11 @@ mod appkit {
         let window = AppKitWindow::new("Driven", [100.0, 100.0], [400.0, 240.0]);
         let raw = window.as_raw().as_ptr();
         KEY_WINDOW.with(|key| key.set(raw));
-        let own_class = subclass(
-            raw,
-            c"MikuiStagedTestWindow",
-            &[
-                (c"isKeyWindow", is_key as *const c_void, c"B@:"),
-                (c"occlusionState", occlusion as *const c_void, c"Q@:"),
-                (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
-            ],
-        );
+        stage_windows(&[
+            (c"isKeyWindow", is_key as *const c_void, c"B@:"),
+            (c"occlusionState", occlusion as *const c_void, c"Q@:"),
+            (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
+        ]);
         let page = if scenario == "copy" {
             selectable_page()
         } else {
@@ -558,10 +565,10 @@ mod appkit {
                     post(raw, 11, 0, c"z", 6);
                     return;
                 }
-                finish(&window, raw, own_class);
+                window.close();
             } else if step == 2 && released == 2 {
                 step = 3;
-                finish(&window, raw, own_class);
+                window.close();
             }
         });
         host.finish();
@@ -572,11 +579,6 @@ mod appkit {
             None => assert_eq!(*page.clipboard.0.borrow(), ["first\nsecond"]),
             Some(field) => assert_eq!(value(field), "x", "{scenario}"),
         }
-    }
-
-    unsafe fn finish(window: &AppKitWindow, raw: Id, own_class: Id) {
-        object_setClass(raw, own_class);
-        window.close();
     }
 
     /// Print each Objective-C exception and where it was raised. One that
