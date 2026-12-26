@@ -17,6 +17,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { evaluate, withPage } from '../measure-input-text.mjs';
+import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
 import { cellValues, drive, expand, fill, layers } from './measure.mjs';
 
@@ -31,8 +32,9 @@ const PAINTED = 1;
 const PIXEL = 1;
 const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
 
-// The canvas is either blended in linear light, where its attachment is read,
-// or drawn directly, where the screen is read. Only the direct one has layers.
+// The canvas is either blended in linear light or drawn directly. Only the
+// direct one has layers. What was drawn is read, not the screen: a headless
+// browser with a software adapter does not show the canvas.
 const MODES = [
   { name: 'linear', query: '', linear: true },
   { name: 'direct', query: '&canvasRenderMode=direct', linear: false, only: cell => cell.disabled === 'true' },
@@ -45,6 +47,9 @@ const over = ([r, g, b, a], under, linear = false) => [r, g, b].map((v, i) => li
   ? encode(a * decode(v) + (1 - a) * decode(under[i]))
   : a * v + (1 - a) * under[i]);
 const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v * 255) - Math.round(b[i] * 255))));
+// A software adapter blends in 8 bits of linear light. One step there is six
+// of the 255 near black, so half a step is what rounding can add.
+const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
 const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
 
 // Runs in the page: colours as the browser converts them. The alpha is read
@@ -417,6 +422,9 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       if (Date.now() > end) throw new Error(`${url}: the canvas is not ready`);
     }
     await delay(500);
+    const info = await evaluate(cdp, `navigator.gpu.requestAdapter().then(({ info: { vendor, architecture, device, description, isFallbackAdapter } }) =>
+      ({ vendor, architecture, device, description, isFallbackAdapter }))`, { awaitPromise: true });
+    const rounds = adapterKind(info) === 'software';
     const run = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
     // Each control, with the view around it that has the class.
     const report = async () => {
@@ -474,30 +482,17 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       const [x, y, width, height] = first;
       const box = { x: origin.x + x, y: origin.y + y, width, height };
       const clip = around(box);
-      // A software adapter may be late to show a presented canvas.
-      const shot = async () => {
-        for (let attempt = 1; ; attempt++) {
-          const taken = await screenshot(cdp, box, instance.spots);
-          const blank = Object.values(taken).every(color => color.every(v => v === 0));
-          if (!blank) return taken;
-          if (attempt === 10) return;
-          await delay(100);
-        }
-      };
-      const found = mode.linear
-        ? await evaluate(cdp, `(async () => {
-            await window.messagePaintDone();
-            const image = await window.readMessagePaint(${clip.x} - scrollX, ${clip.y} - scrollY, ${clip.width}, ${clip.height});
-            return ${picked(box, clip, instance.spots)};
-          })()`, { awaitPromise: true })
-        : await shot();
-      if (!found) return at(Object.keys(spec.parts)[0], 'screenshot', 'drawn', 'blank');
+      const found = await evaluate(cdp, `(async () => {
+        await window.messagePaintDone();
+        const image = await window.readMessagePaint(${clip.x} - scrollX, ${clip.y} - scrollY, ${clip.width}, ${clip.height});
+        return ${picked(box, clip, instance.spots)};
+      })()`, { awaitPromise: true });
       tally.reads++;
       for (const [name, color] of Object.entries(reference.pixels.get(`${state} ${pass} ${instance.id}`))) {
         const difference = apart(color, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
-        if (difference > PIXEL) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
+        if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
   });

@@ -33,6 +33,35 @@ export const CANVAS_BACKDROP = `window.compositeCanvasBackdrop = ${compositeCanv
 export function trackMessagePaint() {
   const create = GPUDevice.prototype.createTexture;
   let target;
+  // A canvas drawn directly has no such attachment, and its own texture is
+  // gone once it is shown: keep a copy of every frame.
+  let shown, frame;
+  const configure = GPUCanvasContext.prototype.configure;
+  GPUCanvasContext.prototype.configure = function(options) {
+    const usage = (options.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC;
+    shown = {device: options.device, format: options.format};
+    return configure.call(this, {...options, usage});
+  };
+  const current = GPUCanvasContext.prototype.getCurrentTexture;
+  GPUCanvasContext.prototype.getCurrentTexture = function() {
+    frame = current.call(this);
+    // The page shows the frame when this task ends.
+    queueMicrotask(() => { frame = null; });
+    return frame;
+  };
+  const submit = GPUQueue.prototype.submit;
+  GPUQueue.prototype.submit = function(commands) {
+    submit.call(this, commands);
+    if (target || !frame || this !== shown.device.queue) return;
+    const {device, format} = shown, {width, height} = frame;
+    if (shown.texture?.width !== width || shown.texture.height !== height) {
+      shown.texture?.destroy();
+      shown.texture = create.call(device, {size: [width, height], format, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST});
+    }
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToTexture({texture: frame}, {texture: shown.texture}, [width, height]);
+    submit.call(this, [encoder.finish()]);
+  };
   GPUDevice.prototype.createTexture = function(descriptor) {
     if (descriptor.label !== 'mikui-web readable sRGB attachment') return create.call(this, descriptor);
     const texture = create.call(this, {...descriptor, usage: descriptor.usage | GPUTextureUsage.COPY_SRC});
@@ -41,15 +70,16 @@ export function trackMessagePaint() {
   };
 
   /** Resolves once everything submitted so far is drawn. */
-  window.messagePaintDone = () => target?.device.queue.onSubmittedWorkDone();
+  window.messagePaintDone = () => (target ?? shown)?.device.queue.onSubmittedWorkDone();
 
   window.readMessagePaint = async (x, y, width, height) => {
     const api = await import('./pkg-canvas/shadcn_parity.js');
     const canvas = document.querySelector('canvas');
-    if (!api.debug_uses_readable_srgb()) throw Error('Canvas is not rendering in readable sRGB mode');
-    if (!target) throw Error('No sRGB attachment captured for canvas ' + [canvas.width, canvas.height]);
-    const {device, texture} = target;
-    if (texture.format !== 'rgba8unorm-srgb' || texture.width !== canvas.width || texture.height !== canvas.height)
+    const readable = api.debug_uses_readable_srgb();
+    const {device, texture} = (readable ? target : shown) ?? {};
+    if (!texture) throw Error('No drawn texture captured for canvas ' + [canvas.width, canvas.height]);
+    const formats = readable ? ['rgba8unorm-srgb'] : ['rgba8unorm', 'bgra8unorm'];
+    if (!formats.includes(texture.format) || texture.width !== canvas.width || texture.height !== canvas.height)
       throw Error('Unexpected attachment format or size: ' + [texture.format, texture.width, texture.height]);
     const bounds = canvas.getBoundingClientRect();
     const sx = texture.width / bounds.width, sy = texture.height / bounds.height;
@@ -77,6 +107,11 @@ export function trackMessagePaint() {
       for (let row = 0; row < h; row++) {
         const offset = row * bytesPerRow;
         image.data.set(mapped.subarray(offset, offset + w * 4), row * w * 4);
+      }
+      if (texture.format === 'bgra8unorm') {
+        for (let i = 0; i < image.data.length; i += 4) {
+          [image.data[i], image.data[i + 2]] = [image.data[i + 2], image.data[i]];
+        }
       }
       window.compositeCanvasBackdrop(image.data, texture.format, canvas);
       return image;

@@ -81,7 +81,7 @@ async function run(mode, expected, maxMs) {
     catch (error) { console.error(error.message); process.exitCode = 1; }
     finally { closeServer(); }
   `], { env: { ...process.env, CHROME_BIN: mode === 'spawn' ? join(root, 'missing-chrome') : fake,
-    CHROME_EXTRA_ARGS: '', TMPDIR: dir, LAUNCH_MODE: mode, LAUNCH_MARKER: marker,
+    CHROME_EXTRA_ARGS: '', PARITY_PORT: '', TMPDIR: dir, LAUNCH_MODE: mode, LAUNCH_MARKER: marker,
     LAUNCH_DESCENDANT: descendantScript },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
@@ -192,7 +192,7 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
     } finally { closeServer(); }
   `], { detached: Boolean(group), stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CHROME_BIN: standIn ? fake : chrome, REAL_CHROME: realChrome, TMPDIR: dir,
-      LAUNCH_MODE: 'timeout', LAUNCH_MARKER: join(dir, 'launch-stand-in') } });
+      PARITY_PORT: '', LAUNCH_MODE: 'timeout', LAUNCH_MARKER: join(dir, 'launch-stand-in') } });
   let output = '', ended = null;
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
