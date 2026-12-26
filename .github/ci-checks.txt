@@ -240,7 +240,7 @@ run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNN
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
 run shadcn-parity-measured: done
 run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs
-run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/4 --budget-minutes 25 --pictures differing
+run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/6 --budget-minutes 25 --pictures differing
 run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-comparison/table.md

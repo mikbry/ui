@@ -1132,7 +1132,7 @@ jobs:
 
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
-    # panes, a quarter of the components per job (`compare-parts.mjs`). It
+    # panes, a sixth of the work per job (`compare-parts.mjs`). It
     # reports and never gates: a difference does not fail a part, but a part
     # that produces no result does. The tests of the tool are among the checks
     # of `shadcn-parity-browser`.
@@ -1142,9 +1142,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
-    # About 12 minutes of comparison on the software adapter; the budget is 25.
+    # About 8 minutes of comparison on the software adapter, and up to twice that
+    # on a slow machine; the budget is 25.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -1154,7 +1155,7 @@ jobs:
           # WebGPU on Lavapipe, and a pointing device so hover styles apply.
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/4 --budget-minutes 25 --pictures differing
+        run: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/6 --budget-minutes 25 --pictures differing
       - name: Upload this part of the comparison
         if: always()
         uses: actions/upload-artifact@v4
