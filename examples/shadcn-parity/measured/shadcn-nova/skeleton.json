@@ -364,7 +364,7 @@
             "float": "none",
             "flood-color": "rgb(0, 0, 0)",
             "flood-opacity": "1",
-            "font-family": "Lato, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+            "font-family": "Lato, \"Noto Sans Arabic\", \"Noto Sans Hebrew\", -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
             "font-feature-settings": "normal",
             "font-kerning": "auto",
             "font-language-override": "normal",
@@ -1035,7 +1035,7 @@
             "float": "none",
             "flood-color": "rgb(0, 0, 0)",
             "flood-opacity": "1",
-            "font-family": "Lato, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+            "font-family": "Lato, \"Noto Sans Arabic\", \"Noto Sans Hebrew\", -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
             "font-feature-settings": "normal",
             "font-kerning": "auto",
             "font-language-override": "normal",
@@ -1364,11 +1364,11 @@
     }
   },
   "pin": {
-    "reference-digests.json": "583da9a81474f085266a16d83f373fa519267acd5e0ff0507663db78cb4d6496",
+    "reference-digests.json": "1704b64db3e8bf6fcd698348e4b2ec297675e411e1f41fc543a90cb52203b5e9",
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "57189de14baf9826f9739e795560388a7281b46013f13ff25f44d1b892cf4dfc",
+  "served": "fa309b7219a0122712ab328ce346812ace39c8f65e62251d0e1f51ccf0cbd1ff",
   "system": "shadcn-nova",
   "variables": {
     "dark": {
