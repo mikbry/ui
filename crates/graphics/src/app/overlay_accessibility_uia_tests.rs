@@ -42,6 +42,9 @@ fn line(snapshot: &NativeSnapshot, node: &NativeNode, element: &Element) -> Stri
     if element.press {
         out.push_str(" invoke");
     }
+    if element.press && element.press_apart {
+        out.push_str(" apart");
+    }
     if let Some(open) = element.expanded {
         out.push_str(if open { " expanded" } else { " collapsed" });
         if element.stays_open {
@@ -104,6 +107,31 @@ fn each_listed_overlay_says_what_it_is() {
     }
 }
 
+/// A Hover Card that only a hover or focus opens, on a button with a handler
+/// of its own: the press stays, and neither Expand nor Collapse runs it.
+#[test]
+fn a_press_that_leaves_a_preview_as_it_is_neither_expands_nor_collapses() {
+    for open_it in [false, true] {
+        let app = shared_app(page(preview()), WIDE);
+        read(&app);
+        if open_it {
+            open_preview(&app, "Profile");
+        }
+        let (mut owner, surface) = owner_of(app);
+        let snapshot = turn(&mut owner, surface);
+        let (_, element) = row(&owner, &snapshot, "Profile");
+        assert_eq!(element.expanded, Some(open_it));
+        assert!(element.press && element.press_apart);
+        for want in [false, true] {
+            let toggles = element.press && !element.press_apart;
+            assert_eq!(
+                elements::expand(false, toggles, open_it, element.stays_open, want),
+                Request::Refuse(Refusal::NotSupported)
+            );
+        }
+    }
+}
+
 /// Run `form` of the listed overlays in a fresh owner.
 fn one(form: &str, run: impl FnOnce(Owner, Surface)) {
     let mut run = Some(run);
@@ -138,9 +166,9 @@ fn expand_and_collapse_run_nothing_where_the_state_already_holds() {
         let snapshot = turn(&mut owner, surface);
         for (node, element) in triggers_of(&owner, &snapshot) {
             let open = element.expanded.unwrap();
-            let request =
-                elements::expand(node.disabled, element.press, open, element.stays_open, open);
-            let expected = if element.press {
+            let toggles = element.press && !element.press_apart;
+            let request = elements::expand(node.disabled, toggles, open, element.stays_open, open);
+            let expected = if toggles {
                 Request::Nothing
             } else {
                 Request::Refuse(Refusal::NotSupported)
@@ -164,7 +192,7 @@ fn a_trigger_opens_and_closes_as_expand_and_collapse_say() {
             let snapshot = turn(&mut owner, surface);
             count = triggers_of(&owner, &snapshot)
                 .iter()
-                .filter(|(_, element)| element.press)
+                .filter(|(_, element)| element.press && !element.press_apart)
                 .count();
         });
         for index in 0..count {
@@ -172,7 +200,7 @@ fn a_trigger_opens_and_closes_as_expand_and_collapse_say() {
                 let before = turn(&mut owner, surface);
                 let (node, element) = triggers_of(&owner, &before)
                     .into_iter()
-                    .filter(|(_, element)| element.press)
+                    .filter(|(_, element)| element.press && !element.press_apart)
                     .nth(index)
                     .expect("the same state");
                 let open = element.expanded.unwrap();
@@ -854,4 +882,169 @@ fn the_highlighted_option_is_the_focused_element() {
         snapshot.get(snapshot.focus).map(|node| node.role),
         Some(AccessRole::ComboBox)
     );
+}
+
+/// Change the props of the Select, as its application would.
+fn change_select(owner: &mut Owner, surface: Surface, change: impl FnOnce(&mut serde_json::Value)) {
+    owner
+        .turn(
+            surface,
+            || {},
+            |app| {
+                let id = custom(app, "select");
+                let core = app.core().unwrap().clone();
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                    panic!("a Select");
+                };
+                let mut props = props.clone();
+                change(&mut props);
+                tree.set_custom_props(id, &props);
+            },
+            |_| true,
+            |_, _, _, _| (),
+        )
+        .expect("published");
+}
+
+/// A native Select with these values and labels, the second chosen, and what
+/// its window was told of it.
+fn chosen_second(options: [(&str, &str); 3], open: bool) -> (Owner, Surface, Heard<NativeNodeId>) {
+    let select = options
+        .iter()
+        .fold(Select::native("Fruit"), |select, &(value, label)| {
+            select.item(SelectOption::new(value, label))
+        });
+    let app = rest(select.selected(1));
+    if open {
+        click_on(&app, |app| custom(app, "select"));
+        read(&app);
+    }
+    let (mut owner, surface) = owner_of(app);
+    let mut heard = Heard::default();
+    tells(&mut owner, surface, &mut heard);
+    (owner, surface, heard)
+}
+
+const FRUIT: [(&str, &str); 3] = [("a", "Apple"), ("b", "Banana"), ("c", "Cherry")];
+
+/// Put the options in the order `order`, the choice staying on its option.
+fn reorder(props: &mut serde_json::Value, order: [usize; 3]) {
+    for list in ["options", "option_meta"] {
+        let before = props[list].clone();
+        for (to, from) in order.into_iter().enumerate() {
+            props[list][to] = before[from].clone();
+        }
+    }
+    let chosen = props["selected"].as_u64().expect("a choice") as usize;
+    let now = order.iter().position(|&from| from == chosen);
+    props["selected"] = now.into();
+}
+
+#[test]
+fn a_choice_that_is_moved_or_translated_is_not_a_new_one() {
+    for open in [false, true] {
+        let (mut owner, surface, mut heard) = chosen_second(FRUIT, open);
+        change_select(&mut owner, surface, |props| reorder(props, [1, 2, 0]));
+        let (_, notices) = tells(&mut owner, surface, &mut heard);
+        assert_eq!(notices, [], "reordered, open {open}");
+        change_select(&mut owner, surface, |props| {
+            props["options"][0] = "Banane".into();
+        });
+        let (_, notices) = tells(&mut owner, surface, &mut heard);
+        assert_eq!(notices, [], "translated, open {open}");
+    }
+}
+
+#[test]
+fn a_new_value_is_told_once_on_its_row() {
+    for open in [false, true] {
+        let (mut owner, surface, mut heard) = chosen_second(FRUIT, open);
+        // Another option, after they changed places.
+        change_select(&mut owner, surface, |props| {
+            reorder(props, [2, 0, 1]);
+            props["selected"] = 0.into();
+        });
+        let (now, notices) = tells(&mut owner, surface, &mut heard);
+        let expected = if open {
+            Notice::Selected(row(&owner, &now, "Cherry").0.id)
+        } else {
+            let control = now.iter().find(|node| node.role == AccessRole::ComboBox);
+            Notice::Chose(control.expect("a combo box").id)
+        };
+        assert_eq!(notices, [expected], "open {open}");
+        assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+    }
+}
+
+#[test]
+fn a_change_between_options_that_share_a_value_is_told() {
+    let shared = [("x", "Apple"), ("x", "Banana"), ("c", "Cherry")];
+    let (mut owner, surface, mut heard) = chosen_second(shared, false);
+    change_select(&mut owner, surface, |props| props["selected"] = 0.into());
+    assert_eq!(tells(&mut owner, surface, &mut heard).1.len(), 1);
+}
+
+#[test]
+fn a_choice_without_a_value_is_told_by_its_index_and_label() {
+    let (mut owner, surface) = owner_of(rest(Select::new().option("One").option("Two")));
+    let mut heard = Heard::default();
+    tells(&mut owner, surface, &mut heard);
+    change_select(&mut owner, surface, |props| props["selected"] = 1.into());
+    assert_eq!(tells(&mut owner, surface, &mut heard).1.len(), 1);
+    change_select(&mut owner, surface, |props| {
+        props["options"][1] = "Zwei".into();
+    });
+    assert_eq!(tells(&mut owner, surface, &mut heard).1.len(), 1);
+    assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+}
+
+/// The choices of several are in the order of the options, each once, however
+/// the component holds them, so that another order of them is no change.
+#[test]
+fn the_choices_of_a_combobox_are_read_in_option_order() {
+    let app = rest(
+        fruit().appearance(mikui_core::components::combobox::ComboboxAppearance {
+            multiple: true,
+            ..Default::default()
+        }),
+    );
+    let (mut owner, surface) = owner_of(app);
+    let hold = |owner: &mut Owner, values: serde_json::Value| {
+        owner
+            .turn(
+                surface,
+                || {},
+                |app| {
+                    let id = custom(app, mikui_core::components::combobox::TYPE_NAME);
+                    let core = app.core().unwrap().clone();
+                    let mut core = core.borrow_mut();
+                    let tree = core.tree_mut();
+                    let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                        panic!("a Combobox");
+                    };
+                    let mut props = props.clone();
+                    props["values"] = values;
+                    tree.set_custom_props(id, &props);
+                },
+                |_| true,
+                |_, _, _, _| (),
+            )
+            .expect("published");
+    };
+    let mut heard = Heard::default();
+    hold(&mut owner, serde_json::json!([0, 2]));
+    tells(&mut owner, surface, &mut heard);
+    hold(&mut owner, serde_json::json!([2, 7, 0, 2]));
+    let (now, notices) = tells(&mut owner, surface, &mut heard);
+    assert_eq!(notices, []);
+    let control = now
+        .iter()
+        .find(|node| node.role == AccessRole::ComboBox)
+        .expect("a combo box");
+    let details = &owner.published.as_ref().unwrap().providers.details;
+    let (_, chosen) = details.choices.control(control.id).expect("a control");
+    let chosen: Vec<_> = chosen.iter().map(|key| key.index).collect();
+    assert_eq!(chosen, [0, 2]);
 }

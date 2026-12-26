@@ -41,8 +41,10 @@ fn describe(node: &mut Node, element: &Element, providers: &Providers) {
         node.set_expanded(open);
     }
     // Which of the two a press does. Both change nothing but what `Click`
-    // runs; they tell the provider where a press cannot close.
+    // runs; they tell the provider where a press cannot close. A press that
+    // does neither has neither.
     match element.expanded {
+        _ if element.press_apart => {}
         Some(false) if element.press => node.add_action(Action::Expand),
         Some(true) if element.press && !element.stays_open => node.add_action(Action::Collapse),
         _ => {}

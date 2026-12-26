@@ -1348,5 +1348,120 @@ fn a_nested_popover_is_its_card() {
     }
 }
 
+// ---------------------------------------------------------------- previews
+
+/// Panels that only a hover or focus opens. No input opens them on this
+/// renderer: a host that drives the timer itself does.
+fn described(shortcut: bool) -> mikui_core::components::tooltip::ShortcutTooltip {
+    let save = Button::new("Save").on_press(|| {});
+    if shortcut {
+        Tooltip::shortcut(save, "Saves it", KbdGroup::new().key("S"))
+    } else {
+        Tooltip::description(save, "Saves it")
+    }
+}
+
+/// Open the preview of the button `label`, as a host that times it does.
+fn open_preview(app: &App, label: &str) {
+    let trigger = button(&app.borrow(), label);
+    let viewport = app.borrow().scene().viewport;
+    let bounds = mikui_core::components::overlay::Bounds {
+        x: 0.,
+        y: 0.,
+        width: viewport.width,
+        height: viewport.height,
+    };
+    let core = app.borrow().core().unwrap().clone();
+    mikui_core::components::overlay::update_preview(
+        core.borrow_mut().tree_mut(),
+        trigger,
+        true,
+        true,
+        Duration::from_secs(1),
+        bounds,
+    );
+    read(app);
+}
+
+fn close_preview(app: &App, label: &str) {
+    let trigger = button(&app.borrow(), label);
+    let core = app.borrow().core().unwrap().clone();
+    assert!(mikui_core::components::overlay::dismiss_hover_anchor(
+        core.borrow_mut().tree_mut(),
+        trigger
+    ));
+}
+
+#[test]
+fn a_described_tooltip_that_a_host_opens_is_a_tooltip() {
+    for shortcut in [false, true] {
+        let app = shared_app(page(described(shortcut)), WIDE);
+        open_preview(&app, "Save");
+        let save = button(&app.borrow(), "Save");
+        let access = read(&app);
+        let found = role(&access, AccessRole::Tooltip);
+        assert_eq!(found.len(), 1, "shortcut {shortcut}");
+        let (target, node) = &found[0];
+        // The key is part of what the shortcut form shows, and is said once.
+        let text = if shortcut { "Saves it S" } else { "Saves it" };
+        assert_eq!(node.name.as_deref(), Some(text), "shortcut {shortcut}");
+        assert!(node.actions.is_empty() && !node.focusable);
+        assert_eq!(access.described_by(save.into()), Some(*target));
+        let trigger = access.node(save.into()).expect("the trigger");
+        assert_eq!(trigger.description.as_deref(), Some(text));
+        assert_eq!(access.expanded(save.into()), None);
+        assert_eq!(access.controls(save.into()), None);
+        let bounds = rect(node.bounds);
+        let (quads, _) = on_screen(&app);
+        assert!(
+            quads.iter().any(|&quad| close_to(quad, bounds)),
+            "{bounds:?} is not painted: {quads:?}"
+        );
+
+        close_preview(&app, "Save");
+        let access = read(&app);
+        assert!(role(&access, AccessRole::Tooltip).is_empty());
+        assert_eq!(access.described_by(save.into()), None);
+    }
+}
+
+#[test]
+fn a_hover_card_that_a_host_opens_is_a_group_its_trigger_controls() {
+    let app = shared_app(page(preview()), WIDE);
+    let follow = |access: &AccessTree| all(access, |node| node.name.as_deref() == Some("Follow"));
+    let access = read(&app);
+    let profile = button(&app.borrow(), "Profile");
+    assert_eq!(access.expanded(profile.into()), Some(false));
+    assert!(follow(&access).is_empty());
+
+    open_preview(&app, "Profile");
+    let access = read(&app);
+    let found = all(&access, |node| {
+        node.role == AccessRole::Group && node.name.as_deref() == Some("Person")
+    });
+    assert_eq!(found.len(), 1);
+    let (target, node) = &found[0];
+    assert!(node.actions.is_empty());
+    assert_eq!(access.expanded(profile.into()), Some(true));
+    assert_eq!(access.controls(profile.into()), Some(*target));
+    let bounds = rect(node.bounds);
+    let (quads, _) = on_screen(&app);
+    assert!(
+        quads.iter().any(|&quad| close_to(quad, bounds)),
+        "{bounds:?} is not painted: {quads:?}"
+    );
+    assert_eq!(follow(&access).len(), 1);
+    assert!(below(&access, *target)
+        .iter()
+        .any(|(_, node)| node.name.as_deref() == Some("Follow")));
+    assert_order(&app, &access);
+
+    close_preview(&app, "Profile");
+    let access = read(&app);
+    assert_eq!(access.expanded(profile.into()), Some(false));
+    assert_eq!(access.controls(profile.into()), None);
+    assert!(follow(&access).is_empty());
+}
+
 #[path = "overlay_accessibility_host_tests.rs"]
 pub(in crate::app) mod hosts;

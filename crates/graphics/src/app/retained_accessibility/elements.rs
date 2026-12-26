@@ -14,8 +14,53 @@ use mikui_runtime::{view_geometry::ElementAttributes, AccessRole, AppTree, NodeK
 use crate::app::overlay_accessibility::{modal_root, paint_order, PartKind};
 use crate::app::{WalkSnapshot, WgpuApp};
 
-/// One committed choice of a Select or a Combobox: its index and its label.
-pub(in crate::app) type Key = (usize, String);
+/// One committed choice of a Select or a Combobox, or the option that a row
+/// is. There is no `==`: within one frame a row is an option by its index
+/// ([`Key::same_row`]), and across frames a choice is the same by the value of
+/// its option ([`Key::same_choice`]).
+#[derive(Clone, Debug)]
+pub(in crate::app) struct Key {
+    pub(in crate::app) index: usize,
+    pub(in crate::app) label: String,
+    /// The value of the option, where it has one that no other option of its
+    /// Select has. A Combobox option has none, so there the index and the
+    /// label have to do.
+    value: Option<String>,
+}
+
+impl Key {
+    /// Whether both, of one frame, are the same option.
+    fn same_row(&self, other: &Self) -> bool {
+        self.index == other.index
+    }
+
+    /// Whether a choice of one frame is that of another: by value, so that
+    /// options that are reordered or translated are no new choice. Where
+    /// either has no value of its own, by index and label.
+    fn same_choice(&self, other: &Self) -> bool {
+        match (&self.value, &other.value) {
+            (Some(value), Some(other)) => value == other,
+            _ => self.index == other.index && self.label == other.label,
+        }
+    }
+}
+
+/// The value of each option of a Select that has one of its own.
+fn own_values(props: &serde_json::Value) -> Vec<Option<String>> {
+    let meta = props["option_meta"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let mut count = HashMap::<&str, usize>::new();
+    for value in meta.iter().filter_map(|option| option["value"].as_str()) {
+        *count.entry(value).or_default() += 1;
+    }
+    meta.iter()
+        .map(|option| {
+            let value = option["value"].as_str()?;
+            (count[value] == 1).then(|| value.to_owned())
+        })
+        .collect()
+}
 
 /// What each Select and Combobox has chosen, as its component holds it, and
 /// which option each row is. A chosen row may have no element, as one that is
@@ -52,7 +97,7 @@ impl<Id: Copy + Eq + std::hash::Hash> Choices<Id> {
     pub(in crate::app) fn others(&self, row: Id) -> Option<bool> {
         let (control, key) = self.rows.get(&row)?;
         let (_, chosen) = self.control(*control)?;
-        Some(chosen.iter().any(|other| other.0 != key.0))
+        Some(chosen.iter().any(|other| !other.same_row(key)))
     }
 
     /// The same under the IDs a host gives the elements.
@@ -83,6 +128,8 @@ pub(in crate::app) struct Details {
     chosen: HashMap<NativeNodeId, String>,
     /// Triggers whose press opens and does not close.
     stays_open: HashSet<NativeNodeId>,
+    /// Triggers whose press neither opens nor closes their panel.
+    pub(in crate::app) press_apart: HashSet<NativeNodeId>,
     pub(in crate::app) choices: Choices<NativeNodeId>,
     /// Triggers that open a preview or navigation links, which is no popup:
     /// no menu, list or dialog.
@@ -93,32 +140,35 @@ pub(in crate::app) struct Details {
     pub(in crate::app) paint: HashMap<NativeNodeId, u32>,
 }
 
+/// The `data-slot` of the panel that the trigger `source` is bound to.
+fn bound_slot(tree: &AppTree, source: mikui_runtime::NodeId) -> Option<&str> {
+    let root = overlay::is_trigger(tree, source)
+        .then(|| tree.get(source)?.parent)
+        .flatten()?;
+    let (_, panel) = overlay::parts(tree, root).filter(|&(trigger, _)| trigger == source)?;
+    tree.presentation::<ElementAttributes>(panel)?
+        .0
+        .iter()
+        .find_map(|(key, value)| (*key == "data-slot").then_some(value.as_str()))
+}
+
 /// Whether what this trigger opens is a preview or navigation links, as the
 /// components declare no popup for those.
 fn opens_no_popup(tree: &AppTree, source: mikui_runtime::NodeId) -> bool {
-    if matches!(tree.get(source).map(|node| &node.kind),
+    matches!(tree.get(source).map(|node| &node.kind),
         Some(NodeKind::Custom { type_name, .. })
             if type_name == "hover_card_trigger" || type_name == "navigation_control")
-    {
-        return true;
-    }
-    let bound = overlay::is_trigger(tree, source)
-        .then(|| tree.get(source)?.parent)
-        .flatten()
-        .and_then(|root| overlay::parts(tree, root))
-        .filter(|&(trigger, _)| trigger == source);
-    bound.is_some_and(|(_, panel)| {
-        tree.presentation::<ElementAttributes>(panel)
-            .is_some_and(|attributes| {
-                attributes.0.iter().any(|(key, value)| {
-                    *key == "data-slot"
-                        && matches!(
-                            value.as_str(),
-                            "hover-card-content" | "navigation-menu-content"
-                        )
-                })
-            })
-    })
+        || matches!(
+            bound_slot(tree, source),
+            Some("hover-card-content" | "navigation-menu-content")
+        )
+}
+
+/// Whether a press on this trigger leaves its preview as it is: only a hover
+/// or focus opens and closes a Hover Card without `open_on_press`, and a press
+/// runs the button's own handler.
+fn press_is_apart(tree: &AppTree, source: mikui_runtime::NodeId) -> bool {
+    bound_slot(tree, source) == Some("hover-card-content") && !overlay::opens_on_press(tree, source)
 }
 
 /// The triggers of a mounted Navigation Menu whose panel only a hover opened:
@@ -140,27 +190,62 @@ fn previews(app: &WgpuApp, tree: &AppTree) -> HashSet<mikui_runtime::NodeId> {
         .collect()
 }
 
+/// What a control holds: whether it can hold several choices, those it holds,
+/// and the value of each option that has one of its own.
+struct Committed {
+    multiple: bool,
+    chosen: Vec<Key>,
+    values: Vec<Option<String>>,
+}
+
 /// What a Select or a Combobox has chosen, by the node that is its control.
-fn committed(tree: &AppTree, source: mikui_runtime::NodeId) -> Option<(bool, Vec<Key>)> {
+fn committed(tree: &AppTree, source: mikui_runtime::NodeId) -> Option<Committed> {
     match &tree.get(source)?.kind {
         NodeKind::Custom { type_name, props } if type_name == "select" => {
-            let chosen = select::selected_index(props)
-                .and_then(|index| Some((index, props["options"].get(index)?.as_str()?.to_owned())));
-            Some((false, chosen.into_iter().collect()))
+            let values = own_values(props);
+            let chosen = select::selected_index(props).and_then(|index| {
+                Some(Key {
+                    index,
+                    label: props["options"].get(index)?.as_str()?.to_owned(),
+                    value: values.get(index).cloned().flatten(),
+                })
+            });
+            Some(Committed {
+                multiple: false,
+                chosen: chosen.into_iter().collect(),
+                values,
+            })
         }
         // The control of a Combobox is its editor.
         NodeKind::TextField(_) => match &tree.get(tree.get(source)?.parent?)?.kind {
             NodeKind::Custom { type_name, props } if type_name == combobox::TYPE_NAME => {
                 let state = combobox::Snapshot::from_props(props)?;
-                let chosen = state
-                    .model
-                    .items()
-                    .iter()
-                    .enumerate()
-                    .filter(|&(index, _)| state.is_value(index))
-                    .map(|(index, item)| (index, item.label().to_owned()))
+                let multiple = state.appearance.multiple;
+                // Read by index, not by a search of every option.
+                let mut chosen = if multiple {
+                    state.values.clone()
+                } else {
+                    state.model.value().into_iter().collect()
+                };
+                // In the order of the options, each once, however they are held.
+                chosen.sort_unstable();
+                chosen.dedup();
+                let items = state.model.items();
+                let chosen = chosen
+                    .into_iter()
+                    .filter_map(|index| {
+                        Some(Key {
+                            index,
+                            label: items.get(index)?.label().to_owned(),
+                            value: None,
+                        })
+                    })
                     .collect();
-                Some((state.appearance.multiple, chosen))
+                Some(Committed {
+                    multiple,
+                    chosen,
+                    values: Vec::new(),
+                })
             }
             _ => None,
         },
@@ -180,7 +265,7 @@ impl Details {
         let previews = previews(app, tree);
         let modal = modal_root(app, tree);
         // A control comes before its list, so its rows find it here.
-        let mut controls = HashMap::new();
+        let mut controls = HashMap::<_, (NativeNodeId, Vec<Option<String>>)>::new();
         for node in snapshot.iter() {
             let Some(source) = node.source else { continue };
             let part = snapshot.part(node.id);
@@ -189,10 +274,13 @@ impl Details {
                 details.paint.insert(node.id, at);
             }
             if let Some(PartKind::ListOption(index)) = part.and_then(PartKind::of) {
-                if let Some(&control) = controls.get(&source) {
-                    let label = node.name.clone().unwrap_or_default();
-                    let row = (control, (index, label));
-                    details.choices.rows.insert(node.id, row);
+                if let Some((control, values)) = controls.get(&source) {
+                    let key = Key {
+                        index,
+                        label: node.name.clone().unwrap_or_default(),
+                        value: values.get(index).cloned().flatten(),
+                    };
+                    details.choices.rows.insert(node.id, (*control, key));
                 }
             }
             if part.is_some() {
@@ -218,11 +306,15 @@ impl Details {
             if opens_no_popup(tree, source) {
                 details.plain.insert(node.id);
             }
+            if press_is_apart(tree, source) {
+                details.press_apart.insert(node.id);
+            }
             if node.role != AccessRole::ComboBox {
                 continue;
             }
-            if let Some(chosen) = committed(tree, source) {
-                controls.insert(source, node.id);
+            if let Some(held) = committed(tree, source) {
+                controls.insert(source, (node.id, held.values));
+                let chosen = (held.multiple, held.chosen);
                 details.choices.controls.insert(node.id, chosen);
             }
             if let Some(NodeKind::Custom { type_name, props }) =
@@ -341,6 +433,13 @@ pub(in crate::app) struct Element {
         allow(dead_code)
     )]
     pub(in crate::app) stays_open: bool,
+    /// A press neither opens nor closes it, so it can do neither on request.
+    /// The press, where there is one, is the button's own.
+    #[cfg_attr(
+        not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+        allow(dead_code)
+    )]
+    pub(in crate::app) press_apart: bool,
     /// What it expands is a menu, a list or a dialog.
     #[cfg_attr(
         not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
@@ -412,6 +511,7 @@ pub(in crate::app) fn element(
         expanded: snapshot.expanded(id),
         has_popup: snapshot.expanded(id).is_some() && !details.plain.contains(&id),
         stays_open,
+        press_apart: details.press_apart.contains(&id),
         modal: details.modal.contains(&id),
         toggled: match node.role {
             AccessRole::MenuItemCheckbox(checked) => Some(checked),
@@ -522,7 +622,11 @@ pub(in crate::app) fn add_to_selection(choice: Choice) -> Request {
 }
 
 /// Stop choosing this one.
-#[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+#[cfg(any(
+    test,
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility")
+))]
 pub(in crate::app) fn remove_from_selection(choice: Choice) -> Request {
     if !choice.disabled && choice.selected && !choice.multiple {
         return Request::Refuse(Refusal::Invalid);
@@ -702,31 +806,35 @@ impl<Id: Copy + Eq + std::hash::Hash> Heard<Id> {
             {
                 notices.push(Notice::Selected(new.id));
             }
-            let held = old.and_then(|old| old.choice.as_ref());
-            let (Some(before), Some(after)) = (held, new.choice.as_ref()) else {
+            let last = old.and_then(|old| old.choice.as_ref());
+            let (Some(before), Some(after)) = (last, new.choice.as_ref()) else {
                 continue;
             };
-            let row = |key: &Key| {
+            // The row of this frame for a choice.
+            let row = |is: &dyn Fn(&Key) -> bool| {
                 now.iter()
                     .find(|row| {
                         row.of
                             .as_ref()
-                            .is_some_and(|of| of.0 == new.id && of.1 == *key)
+                            .is_some_and(|(control, key)| *control == new.id && is(key))
                     })
                     .map(|row| row.id)
             };
+            let held =
+                |choices: &[Key], key: &Key| choices.iter().any(|other| other.same_choice(key));
             let mut told = Vec::new();
-            for key in after.iter().filter(|key| !before.contains(key)) {
-                told.push(match row(key) {
+            for key in after.iter().filter(|key| !held(before, key)) {
+                told.push(match row(&|other| other.same_row(key)) {
                     Some(row) if new.multiple => Notice::Added(row),
                     Some(row) => Notice::Selected(row),
                     None => Notice::Chose(new.id),
                 });
             }
             let cleared = new.multiple || after.is_empty();
-            for key in before.iter().filter(|key| !after.contains(key)) {
+            for key in before.iter().filter(|key| !held(after, key)) {
                 if cleared {
-                    told.push(match row(key) {
+                    // A choice of the last frame: found by what it is now.
+                    told.push(match row(&|other| other.same_choice(key)) {
                         Some(row) if new.multiple => Notice::Removed(row),
                         _ => Notice::Chose(new.id),
                     });

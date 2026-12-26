@@ -267,3 +267,32 @@ Group
   Button "Save" invoke described_by=ToolTip:Saves it
   ToolTip "Saves it"
 Button "After" invoke
+== tooltip described, hover
+Text "Text before"
+Group
+  Button "Save" invoke described_by=ToolTip:Saves it
+  ToolTip "Saves it"
+    Text "Saves it"
+Button "After" invoke
+== tooltip shortcut, hover
+Text "Text before"
+Group
+  Button "Save" invoke described_by=ToolTip:Saves it S
+  ToolTip "Saves it S"
+    Text "Saves it"
+    Text "S"
+      Text "S"
+        Text "S"
+Button "After" invoke
+== hover card, hover
+Text "Text before"
+Group
+  Button "Profile" invoke apart expanded controls=Group:Person
+  Group "Person"
+    Group
+      Group
+        Heading(4) "Person"
+        Text "Card body"
+        Group
+          Button "Follow" invoke
+Button "After" invoke
