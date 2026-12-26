@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-mod model;
+pub(super) mod model;
 mod responder;
 use model::{validate, Editor};
 

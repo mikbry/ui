@@ -6,7 +6,7 @@ pub(super) const NOT_FOUND: usize = isize::MAX as usize;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct NsRange {
+pub(in crate::macos) struct NsRange {
     pub location: usize,
     pub length: usize,
 }
@@ -33,7 +33,7 @@ impl NsRange {
         Some(boundary(self.location)?..boundary(end)?)
     }
 
-    pub fn from_bytes(text: &str, range: Range<usize>) -> Self {
+    pub(in crate::macos) fn from_bytes(text: &str, range: Range<usize>) -> Self {
         Self::new(
             text[..range.start].encode_utf16().count(),
             text[range].encode_utf16().count(),

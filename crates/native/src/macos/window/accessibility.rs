@@ -7,9 +7,12 @@ use crate::macos::{
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
+
+mod selection;
 
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
@@ -261,6 +264,8 @@ impl AccessibilityValue {
 }
 
 type Values = HashMap<u64, AccessibilityValue>;
+/// Where each element was painted, and the selected bytes of its name.
+type Extras = (HashMap<u64, u32>, HashMap<u64, Range<usize>>);
 
 type Reviewed = (
     HashMap<Option<u64>, Vec<u64>>,
@@ -382,6 +387,7 @@ struct State {
     // Where each element was painted, if the publisher said. Hit testing
     // takes the last one painted under the point.
     paint: HashMap<u64, u32>,
+    selections: selection::Selections,
 }
 
 impl State {
@@ -414,6 +420,7 @@ impl State {
         if published {
             // Establish initial values and retire omissions only on success.
             self.delivered_values.clone_from(&self.values);
+            self.selections.delivered();
             self.needs_restoration = false;
         } else {
             self.note_unpublished_frame();
@@ -514,7 +521,13 @@ impl Publication {
                 ptr::null_mut::<()>(),
             )
         };
-        for element in state.elements.values() {
+        let State {
+            elements,
+            selections,
+            ..
+        } = &mut *state;
+        selections.reset(elements);
+        for element in elements.values() {
             unsafe { clear(element.0) };
         }
     }
@@ -1050,7 +1063,14 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
-        self.publish_ordered(ticket, nodes, focus, values, (bars, popup), HashMap::new())
+        self.publish_ordered(
+            ticket,
+            nodes,
+            focus,
+            values,
+            (bars, popup),
+            Default::default(),
+        )
     }
 
     /// [Self::publish_with_values], with where each element was painted: of
@@ -1065,7 +1085,39 @@ impl<'window> AccessibilityAttachment<'window> {
         values: HashMap<u64, AccessibilityValue>,
         paint: HashMap<u64, u32>,
     ) -> bool {
-        self.publish_ordered(ticket, nodes, focus, values, (&[], None), paint)
+        self.publish_ordered(
+            ticket,
+            nodes,
+            focus,
+            values,
+            (&[], None),
+            (paint, HashMap::new()),
+        )
+    }
+
+    /// [Self::publish_in_paint_order], with the selected part of static texts
+    /// and headings. A range is in bytes of the node's name; an empty one says
+    /// that nothing of this text is selected, and a node without one answers
+    /// as AppKit's elements do. A range that does not fit its node is left out.
+    /// `NSAccessibilitySelectedTextChangedNotification` is posted for each
+    /// element whose selected part changed.
+    pub fn publish_with_selection(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: HashMap<u64, AccessibilityValue>,
+        paint: HashMap<u64, u32>,
+        selection: HashMap<u64, Range<usize>>,
+    ) -> bool {
+        self.publish_ordered(
+            ticket,
+            nodes,
+            focus,
+            values,
+            (&[], None),
+            (paint, selection),
+        )
     }
 
     fn publish_ordered(
@@ -1075,14 +1127,14 @@ impl<'window> AccessibilityAttachment<'window> {
         focus: Option<u64>,
         values: Values,
         (bars, popup): (&[u64], Option<u64>),
-        paint: HashMap<u64, u32>,
+        extras: Extras,
     ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, values, (bars, popup), paint);
+        let published = self.publish_candidate(ticket, nodes, focus, values, (bars, popup), extras);
         let mut state = self.publication.state.borrow_mut();
         state.finish_publication(published);
         published
@@ -1095,7 +1147,7 @@ impl<'window> AccessibilityAttachment<'window> {
         focus: Option<u64>,
         values: Values,
         (bars, popup): (&[u64], Option<u64>),
-        paint: HashMap<u64, u32>,
+        (paint, selection): Extras,
     ) -> bool {
         if !self.is_current(&ticket) {
             return false;
@@ -1400,6 +1452,14 @@ impl<'window> AccessibilityAttachment<'window> {
                     .map(|id| state.elements[id].0),
             );
         }
+        {
+            let State {
+                elements,
+                selections,
+                ..
+            } = &mut *state;
+            selections.apply(&nodes, &values, &selection, elements);
+        }
         ELEMENTS.with(|entries| {
             let mut entries = entries.borrow_mut();
             let owner = Rc::downgrade(&self.publication);
@@ -1425,6 +1485,7 @@ impl<'window> AccessibilityAttachment<'window> {
             })
             .collect();
         let layout_changed = state.announce_layout(values);
+        let reselected = state.selections.changed(&state.nodes, &new_ids);
         drop(state);
         if layout_changed {
             unsafe {
@@ -1446,6 +1507,19 @@ impl<'window> AccessibilityAttachment<'window> {
             unsafe {
                 NSAccessibilityPostNotification(target.0, NSAccessibilityValueChangedNotification)
             };
+            current = self.review(&ticket);
+        }
+        for id in reselected {
+            if !current {
+                break;
+            }
+            let target = {
+                let mut state = self.publication.state.borrow_mut();
+                let target = Element(unsafe { send0(state.elements[&id].0, sel("retain")) });
+                state.selections.announced(id);
+                target
+            };
+            unsafe { selection::post_changed(target.0) };
             current = self.review(&ticket);
         }
         if current {

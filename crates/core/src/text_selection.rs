@@ -302,7 +302,8 @@ struct Sight<'a> {
 /// between the cells, so an empty cell keeps its place. Any other two texts,
 /// two of one cell included, are separated by a line break. When the copy
 /// covers more than one row, the cells without selectable text at the start of
-/// the first row and at the end of the last keep their places too.
+/// the first row and at the end of the last keep their places too. The empty
+/// table rows inside a cell keep theirs only next to text of the tables there.
 #[derive(Clone, Debug, Default)]
 pub struct CopiedText {
     viewport_width: Option<f32>,
@@ -313,8 +314,21 @@ pub struct CopiedText {
     leading: usize,
     /// Whether the texts are from more than one row.
     rows: bool,
-    /// The tabs of each empty table row since the last text.
-    empty_rows: Vec<usize>,
+    /// The empty table rows since the last text.
+    empty_rows: Vec<EmptyRow>,
+    /// Keep one mark for the part of each text instead of the part, to learn
+    /// whether anything would be written.
+    measure: bool,
+    /// The cells around the table row of the last text.
+    cells: Vec<NodeId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct EmptyRow {
+    tabs: usize,
+    /// For a row inside a cell: that cell, and whether a row of a table in it
+    /// has the text before this one.
+    nested: Option<(NodeId, bool)>,
 }
 
 /// A visible cell and its place among the visible cells of its row.
@@ -413,12 +427,18 @@ impl CopiedText {
                 Under::TableRow(_) => false,
             });
         // The texts of a collection in the row may all be out of view.
-        if filled || holds_collection(tree, row) {
+        if filled || holds_collection(tree, row, sight) {
             return;
         }
         let cells = visible_cells(tree, row, sight).len();
         if cells > 0 {
-            self.empty_rows.push(cells - 1);
+            let nested = cells_around(tree, row)
+                .next()
+                .map(|cell| (cell, self.cells.contains(&cell)));
+            self.empty_rows.push(EmptyRow {
+                tabs: cells - 1,
+                nested,
+            });
         }
     }
 
@@ -430,12 +450,24 @@ impl CopiedText {
         if self.last.is_none() {
             self.leading = cell.map_or(0, |cell| cell.empty_before);
         }
+        let cells: Vec<_> = ancestors(tree, node)
+            .find(|node| matches!(node.kind, NodeKind::TableRow(_)))
+            .into_iter()
+            .flat_map(|row| cells_around(tree, row.id))
+            .collect();
+        // Empty rows in a cell with no table text to copy next to them do not
+        // come between the texts around that cell.
+        self.empty_rows.retain(|row| {
+            row.nested
+                .is_none_or(|(cell, before)| before || cells.contains(&cell))
+        });
+        self.cells = cells;
         if let Some(last) = self.last.filter(|_| !self.empty_rows.is_empty()) {
             self.rows = true;
             self.tabs(last.map_or(0, |last| last.count - 1 - last.at));
-            for tabs in std::mem::take(&mut self.empty_rows) {
+            for row in std::mem::take(&mut self.empty_rows) {
                 self.text.push('\n');
-                self.tabs(tabs);
+                self.tabs(row.tabs);
             }
             self.text.push('\n');
             self.tabs(cell.map_or(0, |cell| cell.at));
@@ -455,7 +487,11 @@ impl CopiedText {
         }
         let start = boundary(source, range.start);
         let end = boundary(source, range.end).max(start);
-        self.text.push_str(&source[start..end]);
+        if !self.measure {
+            self.text.push_str(&source[start..end]);
+        } else if end > start {
+            self.text.push('.');
+        }
         self.last = Some(cell);
     }
 
@@ -561,6 +597,28 @@ impl InteractionState {
     /// Select from the first to the last selectable text of `container`. In a
     /// collection with rows out of view, no row is built for it.
     pub fn select_all(&mut self, tree: &mut AppTree, container: NodeId) -> bool {
+        let Some((anchor, focus)) = self.edges(tree, container) else {
+            return false;
+        };
+        self.set_text_selection(tree, container, anchor, focus)
+    }
+
+    /// Whether [`InteractionState::select_all`] would select something in
+    /// `container`. It changes nothing and builds no row.
+    pub fn can_select_all(&self, tree: &AppTree, container: NodeId) -> bool {
+        let normal = |position: TextPosition| match position {
+            TextPosition::Node { node, offset } => TextPosition::at(tree, container, node, offset),
+            row => Some(row),
+        };
+        self.reads(tree)
+            && self
+                .edges(tree, container)
+                .is_some_and(|(anchor, focus)| normal(anchor) != normal(focus))
+    }
+
+    /// The positions before the first and after the last selectable text of
+    /// `container`.
+    fn edges(&self, tree: &AppTree, container: NodeId) -> Option<(TextPosition, TextPosition)> {
         let edge = |reverse| {
             if !is_container(tree, container) {
                 return None;
@@ -596,10 +654,7 @@ impl InteractionState {
             });
             found
         };
-        let (Some(anchor), Some(focus)) = (edge(false), edge(true)) else {
-            return false;
-        };
-        self.set_text_selection(tree, container, anchor, focus)
+        Some((edge(false)?, edge(true)?))
     }
 
     /// Select the word at `offset` of the text `node`.
@@ -1283,13 +1338,37 @@ fn texts_under(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
         .collect()
 }
 
-/// Whether there is a collection of its own below `root`.
-fn holds_collection(tree: &AppTree, root: NodeId) -> bool {
-    tree.get(root).is_some_and(|node| {
-        node.children
-            .iter()
-            .any(|&child| tree.windowed_rows(child).is_some() || holds_collection(tree, child))
+/// Whether below `root` there is a collection of its own that can add text to
+/// a copy: one with rows, on screen and where text can be selected.
+fn holds_collection(tree: &AppTree, root: NodeId, sight: Sight<'_>) -> bool {
+    let children = tree.get(root).into_iter().flat_map(|node| &node.children);
+    children.copied().any(|child| {
+        let Some(node) = tree.get(child) else {
+            return false;
+        };
+        if hidden(tree, node, sight)
+            || tree.local_selectable(child) == Some(false)
+            || is_control(tree, node)
+        {
+            return false;
+        }
+        match tree.windowed_rows(child) {
+            Some(rows) => rows.count > 0,
+            None => holds_collection(tree, child, sight),
+        }
     })
+}
+
+/// `node` and the nodes around it, from the inside out.
+fn ancestors(tree: &AppTree, node: NodeId) -> impl Iterator<Item = &Node> {
+    std::iter::successors(tree.get(node), |node| tree.get(node.parent?))
+}
+
+/// The table cells that `node` is in, from the inside out.
+fn cells_around(tree: &AppTree, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    ancestors(tree, node)
+        .filter(|node| matches!(node.kind, NodeKind::TableCell(_)))
+        .map(|node| node.id)
 }
 
 fn visible_cells(tree: &AppTree, row: NodeId, sight: Sight<'_>) -> Vec<NodeId> {

@@ -3,6 +3,10 @@ mod complete;
 #[path = "on_screen_tests.rs"]
 mod on_screen;
 
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[path = "command_tests.rs"]
+mod commands;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
