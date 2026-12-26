@@ -23,6 +23,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Both keep the cached `target` folders small. Backtraces keep their lines.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 # All jobs (fmt, clippy, test, test-doc, cargo-doc, build-release, msrv, cargo-deny, cargo-audit) are active.
 #
@@ -30,6 +33,18 @@ env:
 # if Cargo.lock is stale relative to manifests, instead of silently regenerating
 # mid-CI (Sprint 2 close — only the version-bump's lockfile-update saved main
 # from being shipped stale).
+#
+# The Rust version is in `rust-toolchain.toml` and nowhere else: every job that
+# uses Rust installs it with `.github/actions/rust` (`msrv` asks that action for
+# the minimum of `Cargo.toml`). `toolchain.test.mjs` checks this.
+#
+# Caches: `.github/actions/cargo-cache` restores in every run and saves only on a
+# push to `main`. The repository has 10 GB for all of them, so only the `test`
+# groups, `clippy` and `shadcn-parity-build` keep `target`
+# (without the workspace's own build, `.github/actions/cargo-prune`). The other
+# jobs share one entry per system with the downloaded crates, which
+# `mikui-backend-matrix` (Linux) and `windows-uia` save. `test-legs.test.mjs`
+# checks this.
 #
 # `-D warnings` is scoped to the clippy command only; do NOT re-introduce
 # `RUSTFLAGS: -D warnings` at workflow scope (Sprint 2 retro Lesson 2).
@@ -149,9 +164,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
+      - uses: ./.github/actions/rust
       - run: cargo fmt --all -- --check
 
   clippy:
@@ -185,28 +198,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-          # wasm32 (#277): `mikui-graphics` (both with and without its own
-          # `slug` default) and `mikui-web --features webgpu` (which, as of
-          # #374, always carries `slug` — see that crate's Cargo.toml doc)
-          # both build for this target below — the opt-in WebGPU `<canvas>`
-          # path's actual compile target.
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-clippy-
+          name: clippy
       # `--exclude` the three backend-pinned showcase examples: each enables a
       # different primary backend on `mikui`, and Cargo feature unification
       # would otherwise enable all three at once and trip the one-backend
@@ -303,177 +301,52 @@ jobs:
       - run: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
       # mikui-color (#1242): dependency-free colour crate, a wasm32 target.
       - run: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+      - uses: ./.github/actions/cargo-prune
 
   test:
-    # Package-aware feature matrix (#105). The default `--workspace` leg runs
-    # default features only; feature-gated code (`mikui-runtime`'s `snapshot`,
-    # `mikui-core`'s `serde`, …) would rot undetected without exercising it where
-    # it lives. A naive workspace `--all-features` cannot be used: Cargo feature
-    # unification would enable conflicting backends on the `mikui` bridge at once
-    # and trip the #102 one-backend `compile_error!`, and `mikui-py`'s
-    # interpreter-linked `parity-test` mode is mutually exclusive with its
-    # default `extension-module` link. So the axis is PER-CRATE instead:
+    # The legs are in `.github/scripts/test-legs.mjs`, in groups that share
+    # dependencies and so one `target`. `run-test-legs.mjs` runs each leg as a
+    # cargo call of its own, goes on after a failure and names all of them.
     #
-    #   * Compatible crates get `--all-features` (mutually-compatible per crate).
-    #   * The `mikui` bridge is tested per-individual-backend AND
-    #     `--no-default-features` — NEVER all backends together (#102).
-    #
-    # Two crates can't take `--all-features` and are handled package-aware:
-    #   * `mikui-c` — its `web` + `console` features each forward a *different*
-    #     primary backend to `mikui`, so `--all-features` enables two backends
-    #     and hits the #102 guard. Tested per-backend instead.
-    #   * `mikui-graphics` — `--all-features` pulls `gpu-tests`, which asserts a real
-    #     Vulkan/Lavapipe adapter and fails (no silent skip) on the displayless
-    #     runner. Compiled with `--no-run` here; the `gpu-offscreen` job owns the
-    #     actual GPU execution of `gpu-tests` (+ `slug`).
-    #
-    # `mikui-py` is NOT in this matrix — its dedicated `mikui-py-bindings` job
-    # owns its interpreter-linked feature combinations and is not duplicated.
-    #
-    # macOS matrix (#23): the package-aware legs below are nested under a
-    # `leg:` object-dimension (not `include:`) crossed with `os:`. GitHub
-    # Actions' `include:` merge semantics against a sibling base dimension
-    # are notoriously underspecified/surprising (entries can silently merge
-    # into — and overwrite fields of — combinations they weren't meant to,
-    # instead of producing a clean cross product); simply adding
-    # `os: [...]` next to the old bare `include:` list risked collapsing or
-    # duplicating legs rather than cleanly multiplying out 18 legs x 2 OSes.
-    # Nesting the legs as `matrix.leg` (an object per entry, crossed with
-    # `os:` as an ordinary second dimension) has unambiguous full-cross-
-    # product semantics and produces the intended 36 combinations.
-    #
-    # On macOS, the `workspace-default` leg additionally excludes `mikui-py`
-    # — see the `clippy` job's doc comment for why. Every other leg is
-    # package-aware (`-p ...`) and never touches `mikui-py`, so no further
-    # exclusion is needed there.
-    #
-    # Label-gated macOS legs (#609): see the `fmt` job's doc comment — same
-    # dynamic-matrix shape. `os` is a sibling dimension of `leg` here (not
-    # nested under it), so computing `os`'s own value list this way applies
-    # uniformly across all 18 legs: every `(leg, ubuntu-latest)` combination
-    # stays unconditional, every `(leg, macos-latest)` combination exists
-    # only when `ci:full-matrix` is on (or it's a push to `main`).
+    # macOS matrix (#23), label-gated (#609): see the `fmt` job's doc comment —
+    # same dynamic-matrix shape. Every `(group, ubuntu-latest)` combination is
+    # unconditional, every `(group, macos-latest)` combination exists only when
+    # `ci:full-matrix` is on (or it's a push to `main`).
     #
     # `!cancelled()` in `if:` (#609 review fix): see the `fmt` job's doc
-    # comment — without it, a `changes` job failure would skip all 36
-    # `(leg, os)` combinations outright, not just the macOS half.
-    name: test (${{ matrix.leg.name }}, ${{ matrix.os }})
+    # comment — without it, a `changes` job failure would skip every
+    # combination outright, not just the macOS half.
+    name: test (${{ matrix.group }}, ${{ matrix.os }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
-      # `fail-fast: true` (#151, Win 1). #105 landed this package-aware matrix
-      # with `fail-fast: false` for clear failure attribution — reasonable then,
-      # expensive in practice: one failing feature combo let the other 13 legs
-      # run to completion. Attribution stays clear because the leg that STOPS
-      # the matrix is the failing one; the surviving legs' logs add ~30-50% of
-      # wasted runner minutes on a red run for no diagnostic gain.
-      fail-fast: true
+      # A second fault has to show in the same run, so a failing group does not
+      # cancel the others, as a failing leg does not stop its group.
+      fail-fast: false
       matrix:
         os: ${{ needs.changes.outputs.full-matrix == 'false' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest","macos-latest"]') }}
-        leg:
-          # Default-feature workspace test (integration + examples + default
-          # paths). Backend-pinned examples excluded — they can't be unified
-          # into one build under the #102 one-backend guard; the `mikui-examples`
-          # job covers them package-aware.
-          - name: workspace-default
-            args: --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase
-          # Compatible crates: `--all-features` per-crate.
-          - name: mikui-core
-            args: -p mikui-core --all-features
-          - name: mikui-runtime
-            args: -p mikui-runtime --all-features
-          - name: mikui-text
-            args: -p mikui-text --all-features
-          - name: mikui-web
-            args: -p mikui-web --all-features
-          - name: mikui-console
-            args: -p mikui-console --all-features
-          - name: mikui-color
-            args: -p mikui-color --all-features
-          - name: mikui-vector
-            args: -p mikui-vector --all-features
-          - name: mikui-vector2d-wgpu
-            args: -p mikui-vector2d-wgpu --all-features
-          # mikui-graphics: compile-only `--all-features` (gpu-tests can't run here).
-          - name: mikui-graphics-compile
-            args: -p mikui-graphics --all-features --no-run
-          # mikui-graphics, actual crate default (slug ON as of the 2026-11-17
-          # promotion) — sanity check that the real default a consumer gets
-          # actually builds and passes with no flags at all.
-          - name: mikui-graphics-default
-            args: -p mikui-graphics
-          # mikui-graphics, `--no-default-features`: every other leg (workspace-
-          # default, host-embed-wgpu's own default-on from #259, and
-          # mikui-graphics-default above) now agrees on slug ON, so nothing
-          # exercises `mikui-graphics`'s `cfg(not(feature = "slug"))` path (e.g.
-          # `dot::tests::off_slug_dot_is_byte_identical_to_v0_10_0`) unless
-          # pinned explicitly here. Bitmap/triangulated-`Quad` stays the
-          # permanent debug-fallback and visual-regression oracle per ADR
-          # 0002 — this leg is what keeps it from silently rotting.
-          - name: mikui-graphics-no-slug
-            args: -p mikui-graphics --no-default-features --features winit
-          # mikui-c: per-backend (web+console can't coexist — #102).
-          - name: mikui-c-console
-            args: -p mikui-c --no-default-features --features console
-          - name: mikui-c-web
-            args: -p mikui-c --no-default-features --features web
-          # mikui bridge: each primary backend separately + no-default-features.
-          - name: mikui-bridge-web
-            args: -p mikui --no-default-features --features web
-          - name: mikui-bridge-console
-            args: -p mikui --no-default-features --features console
-          # `--no-default-features` here suppresses mikui's own `default =
-          # ["slug"]` (#311): `wgpu` alone (without `--no-default-features`)
-          # still resolves `slug` ON, same as every other consumer that
-          # doesn't explicitly opt out. This leg's behavior flipped from
-          # implicit slug-on to real slug-off in #311 — it's the bitmap/
-          # no-slug bridge-level coverage `native-showcase`'s own
-          # `--no-default-features --features wgpu` opt-out path relies on.
-          - name: mikui-bridge-wgpu
-            args: -p mikui --no-default-features --features wgpu
-          # The explicit `slug` forward (#311, `slug = ["mikui-graphics?/slug"]`,
-          # a *weak* dependency feature) — what `native-showcase`'s own
-          # default now exercises through the declarative bridge.
-          # `macos-winit` builds the winit window on macOS, so `winit_state`
-          # runs there; it changes nothing on other systems. The leg above
-          # keeps the AppKit-only build.
-          - name: mikui-bridge-wgpu-slug
-            args: -p mikui --no-default-features --features "wgpu,slug,macos-winit"
-          - name: mikui-bridge-no-default
-            args: -p mikui --no-default-features
+        group: [workspace, graphics, crates]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-
-            ${{ runner.os }}-cargo-test-
+          name: test-${{ matrix.group }}
+      # For `mikui-graphics-compile`. No other leg of the group enables
+      # `linux-accessibility`, the only feature whose build reads them.
       - name: Install system headers for the opt-in AT-SPI bridge
-        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
+        if: runner.os == 'Linux' && matrix.group == 'graphics'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
-      - name: Run test leg (macOS workspace-default also excludes mikui-py — see clippy job doc comment)
-        run: |
-          set -euo pipefail
-          args="${{ matrix.leg.args }}"
-          if [ "${{ matrix.os }}" = "macos-latest" ] && [ "${{ matrix.leg.name }}" = "workspace-default" ]; then
-            args="$args --exclude mikui-py"
-          fi
-          cargo test $args --locked
+      - name: Run the test legs of this group
+        run: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
       - name: Test the winit platform with a display
-        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.group == 'graphics' }}
         run: |
           # winit loads the X11 and keyboard libraries at run time.
           sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 \
@@ -486,7 +359,7 @@ jobs:
           MIKUI_REQUIRE_DISPLAY=1 timeout 900 xvfb-run -a \
             cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state
       - name: Run retained accessibility tests without a display
-        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.group == 'graphics' }}
         run: |
           # The production translation unit alone, with build.rs flags: the tests
           # define _GNU_SOURCE and would mask a missing feature macro.
@@ -501,6 +374,7 @@ jobs:
           cargo test --locked -p mikui-graphics --all-features --lib accessibility
           # The adapter must supply its own winit shell with Slug disabled.
           cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+      - uses: ./.github/actions/cargo-prune
 
   windows-uia:
     # #605: these tests own hidden HWNDs and call the COM providers directly.
@@ -514,17 +388,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-windows-uia-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-windows-uia-
+          name: registry
+          target: 'false'
+      # Every crate of the lockfile, so that the shared entry is complete.
+      - run: cargo fetch --locked
       - name: Test HWND teardown, structure changes, retained UIA providers, patterns, events and overlay mapping
         shell: bash
         run: |
@@ -599,7 +469,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - name: Install Mesa/Lavapipe Vulkan ICD + Vulkan Validation Layers (#153)
         run: |
           sudo apt-get update
@@ -687,16 +557,11 @@ jobs:
             exit 1
           fi
           echo "Confirmed: VK_LAYER_KHRONOS_validation is active for gpu-offscreen (vulkaninfo instance)."
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-gpu-offscreen-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-gpu-offscreen-
+          name: registry
+          target: 'false'
+          save: 'false'
       # `RUST_LOG=wgpu_hal=debug,wgpu_core=info` + `--nocapture` (#153): the
       # "confirm active" step above only proves `vulkaninfo`'s own instance
       # sees the layer, not that *this* process's wgpu instance requested it.
@@ -746,19 +611,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          components: clippy
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-feature-slug-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-feature-slug-
+          name: registry
+          target: 'false'
+          save: 'false'
       # The new acyclic adapter crate (default features).
       - run: cargo clippy -p mikui-vector2d-wgpu --all-targets --locked -- -D warnings
       - run: cargo test -p mikui-vector2d-wgpu --locked
@@ -884,17 +742,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-mikui-backend-matrix-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mikui-backend-matrix-
+          name: registry
+          target: 'false'
+      # Every crate of the lockfile, so that the shared entry is complete.
+      - run: cargo fetch --locked
       - name: Valid single-backend (and no-backend) builds must succeed
         run: |
           set -euo pipefail
@@ -940,24 +794,19 @@ jobs:
     # aggregate `--workspace` jobs used before #102, so this is coverage at
     # parity, not new coverage. The actual `wasm32-unknown-unknown` build of
     # the web path lives in the dedicated `wasm32` job below (#121) — kept
-    # separate so this job's cache key and native toolchain stay untouched.
+    # separate so this job's native toolchain stays untouched.
     name: mikui-examples
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-mikui-examples-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mikui-examples-
+          name: registry
+          target: 'false'
+          save: 'false'
       - name: Build console-showcase (console backend)
         run: cargo build -p console-showcase --locked
       - name: Build native-showcase (wgpu backend, Slug default)
@@ -1033,19 +882,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-wasm32-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm32-
+          name: registry
+          target: 'false'
+          save: 'false'
       - name: Build mikui-core (wasm32-unknown-unknown)
         run: cargo build -p mikui-core --target wasm32-unknown-unknown --locked
       # `--no-run`: wasm32 tests need a JS/Node/browser host to execute, which
@@ -1114,19 +956,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-wasm32-browser-tests-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm32-browser-tests-
+          name: registry
+          target: 'false'
+          save: 'false'
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
@@ -1196,19 +1031,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-shadcn-parity-build-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-shadcn-parity-build-
+          name: shadcn-parity-build
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
@@ -1234,8 +1060,10 @@ jobs:
           path: ${{ runner.temp }}/build.tar.gz
           # Already compressed.
           compression-level: 0
-          retention-days: 3
+          # As long as GitHub lets the failed jobs of a run be started again.
+          retention-days: 30
           overwrite: true
+      - uses: ./.github/actions/cargo-prune
 
   shadcn-parity-browser:
     # #411, #1378: the browser checks of `examples/shadcn-parity`, listed in its
@@ -1253,13 +1081,14 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
-    # About 13 minutes of checks, and room for one check that hangs until its limit.
+    # About 13 minutes of checks. The budget ends before the job's time, so that
+    # the summary appears even when several checks hang.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       - name: Run the checks of this part
-        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8
+        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
 
   shadcn-parity-measured:
     # #1367: both renderers against the measured reference data. Fails on any
@@ -1333,7 +1162,8 @@ jobs:
           name: viewer-comparison-part-${{ matrix.part }}
           path: examples/shadcn-parity/dist/viewer-comparison-part-${{ matrix.part }}
           if-no-files-found: warn
-          retention-days: 3
+          # As long as GitHub lets the failed jobs of a run be started again.
+          retention-days: 30
           overwrite: true
 
   shadcn-parity-compare-table:
@@ -1423,20 +1253,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-test-doc-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-test-doc-
+          name: registry
+          target: 'false'
+          save: 'false'
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --doc --locked
 
@@ -1452,8 +1277,8 @@ jobs:
     # `RUSTDOCFLAGS` is job-scoped (not set in `Cargo.toml [build]`), so it
     # never affects a developer's local `cargo doc`. `--no-deps` keeps doc
     # warnings scoped to this workspace's own crates. `--all-features` is
-    # deliberately not used — see the clippy/test jobs' #102 one-backend
-    # `compile_error!` note; the three backend-pinned showcase examples are
+    # deliberately not used — see the #102 one-backend
+    # `compile_error!` note in `.github/scripts/test-legs.mjs`; the three backend-pinned showcase examples are
     # excluded for the same reason.
     name: cargo-doc
     needs: changes
@@ -1463,27 +1288,22 @@ jobs:
       RUSTDOCFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-doc-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-doc-
+          name: registry
+          target: 'false'
+          save: 'false'
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase
       # `examples/host-embed-wgpu` defaults its own `slug` feature on (#259),
       # which unifies `mikui-graphics`'s `slug` feature ON across the whole
       # `--workspace` build above — so that invocation no longer builds
       # `mikui-graphics`'s docs with `slug` off. Pin that leg here too (same
-      # rationale as the `test`/`clippy` jobs' `mikui-graphics-default` leg); the
+      # rationale as the `mikui-graphics-default` test leg); the
       # job-level `RUSTDOCFLAGS` above already applies.
       - run: cargo doc -p mikui-graphics --no-deps --locked
 
@@ -1499,20 +1319,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-build-release-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-build-release-
+          name: registry
+          target: 'false'
+          save: 'false'
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - name: Build release workspace (macOS also excludes mikui-py — see clippy job doc comment)
         run: |
@@ -1525,12 +1340,12 @@ jobs:
 
   msrv:
     # MSRV gate: `Cargo.toml` declares the workspace's minimum supported Rust
-    # version, but every other job uses `dtolnay/rust-toolchain@stable`, which
-    # floats to whatever stable is current and never exercises the promised
-    # floor. This job pins the toolchain to the declared MSRV so a dep that
-    # silently requires a newer compiler fails here instead of on a user's
-    # fresh-MSRV install. Keep this pin in lockstep with
-    # `[workspace.package].rust-version` in Cargo.toml.
+    # version, but every other job uses the newer one of `rust-toolchain.toml`
+    # and never exercises the promised floor. This job reads `rust-version` from
+    # Cargo.toml, so that a dep that silently requires a newer compiler fails
+    # here instead of on a user's fresh-MSRV install. `rust-toolchain.toml`
+    # overrides rustup's default, so the minimum is set through
+    # RUSTUP_TOOLCHAIN, for the whole job.
     #
     # `cargo check` (not `test`) is enough to catch the compile-floor break
     # without paying the full test-suite CI time. `mikui-py` is included now
@@ -1543,20 +1358,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.87.0
+      - name: Read the minimum Rust version from Cargo.toml
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^rust-version = "\([0-9.]*\)"$/\1/p' Cargo.toml)"
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml has no rust-version"
+            exit 1
+          fi
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/rust
+      - name: Check that the minimum version is the one in use
+        run: |
+          set -euo pipefail
+          rustc -V
+          [[ "$(rustc -V)" == "rustc $RUSTUP_TOOLCHAIN"[.\ ]* ]]
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-msrv-
+          name: registry
+          target: 'false'
+          save: 'false'
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
       - run: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
@@ -1606,20 +1430,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-py-bindings-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-py-bindings-
+          name: registry
+          target: 'false'
+          save: 'false'
       - name: Run mikui-py interpreter-linked binding tests
         # `--no-default-features` turns off `extension-module` so PyO3
         # links against libpython (the test binary EMBEDS Python). The
@@ -1647,17 +1466,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-cbindgen-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-cbindgen-
+          name: registry
+          target: 'false'
+          save: 'false'
       - name: Build mikui-c (regenerates include/mikui.h)
         run: cargo build -p mikui-c --locked
       - name: Assert mikui.h is up to date with cbindgen output
@@ -1672,6 +1486,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The action runs in a container with a Rust of its own and reads only
+      # metadata with it. With `rust-toolchain.toml` present, rustup in the
+      # container would download that version first.
+      - run: rm rust-toolchain.toml
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
@@ -1687,6 +1505,8 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v4
+      # The audit action compiles `cargo-audit` when the runner has none.
+      - uses: ./.github/actions/rust
       # `rustsec/audit-check` is the maintained successor to the archived
       # `actions-rs/audit-check`. It reads `.cargo/audit.toml` for the
       # ignore list (kept in sync with `deny.toml`'s `[advisories].ignore`).
@@ -1707,19 +1527,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-browser-scripts-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-browser-scripts-
+          name: registry
+          target: 'false'
+          save: 'false'
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
@@ -1764,17 +1577,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-terminal-scripts-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-terminal-scripts-
+          name: registry
+          target: 'false'
+          save: 'false'
       # Builds console-showcase and the mikui-console examples (`--locked`),
       # then runs every crates/console/tests/*_pty.py against its binary.
       - name: Terminal scripts

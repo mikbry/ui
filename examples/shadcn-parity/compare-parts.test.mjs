@@ -201,3 +201,20 @@ test('`--join` writes what the viewer and the job read, and fails without a part
   assert.equal(short.status, 1);
   assert.match(short.stderr, /every part must be there once/);
 });
+
+test('joined parts of one renderer show no change against the record', () => {
+  // Both tables of a run of the machine whose record is committed.
+  const tables = (name, parts) => {
+    const out = join(folder, name, 'joined');
+    const done = spawnSync(process.execPath, [join(here, 'compare-viewer.mjs'), '--join', ...write(name, parts), '--out', out], { encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return [readFileSync(join(out, 'table.md'), 'utf8'), renderTable(JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')))];
+  };
+  const parts = split(synthetic(documented), COMPARE_PARTS);
+  const [both, bothPlain] = tables('both', parts);
+  assert.notEqual(both, bothPlain, 'a run of both renderers is held against the record');
+  const dom = list => list.filter(item => item.renderer === 'dom');
+  const [one, onePlain] = tables('one', parts.map(part => (
+    { ...part, partial: [...part.partial, 'selection'], rows: dom(part.rows), states: dom(part.states) })));
+  assert.equal(one, onePlain);
+});
