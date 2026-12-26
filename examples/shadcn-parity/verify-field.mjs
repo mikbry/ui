@@ -2,13 +2,22 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {PANES, compare, presses, snapshot} from './switch-page.mjs';
 
-const hosts = {dom:'mikui.html', reference:'viewer-reference/index.html', gpu:'webgpu.html'};
+const hosts = PANES;
 const rows = JSON.parse(readFileSync(new URL('./viewer-field-rows.json',import.meta.url)));
 const height = rows.reduce((sum,row) => sum + row.height,0) + 16;
 const labels = ['Payment Method','Username','Feedback','Department','Price Range','Address Information',
   'Show these items on the desktop','Subscription Plan','Multi-factor authentication','Compute Environment',
   'Responses','طريقة الدفع','Profile'];
+// The reference's snapshot of the Switch row, by width.
+const expected = new Map();
+const press = async (cdp, point) => {
+  for(const type of ['mousePressed','mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent',{type,...point,clickCount:1,button:'left'});
+  }
+  await delay(100);
+};
 
 async function verify(cdp, host) {
   const gpu = host === 'gpu';
@@ -47,6 +56,10 @@ async function verify(cdp, host) {
   for(const width of [840,320]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     await delay(520);
+    const theirs=expected.get(width);
+    const mine=()=>snapshot(cdp,host,'switch',host==='reference'?undefined:theirs);
+    compare(await mine(),theirs,host+' switch at '+width);
+    await presses(mine,point=>press(cdp,point),theirs,host+' switch at '+width);
     const all=await elements();
     const fields=await controls();
     let top=0;
@@ -139,6 +152,15 @@ async function verify(cdp, host) {
 }
 
 try {
+  await withPage('http://127.0.0.1:'+port+'/'+hosts.reference+'?component=field',async cdp=>{
+    for(const width of [840,320]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+      await delay(520);
+      const found=await snapshot(cdp,'reference','switch');
+      assert.equal(found.switches.length,1,'reference switch');
+      expected.set(width,found);
+    }
+  });
   for(const host of process.argv.length>2 ? process.argv.slice(2) : Object.keys(hosts)) {
     const url='http://127.0.0.1:'+port+'/'+hosts[host]+'?component=field';
     await withPage(url,cdp=>verify(cdp,host));

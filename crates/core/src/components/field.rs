@@ -108,6 +108,10 @@ impl From<Slider> for FieldControl {
 /// A labelled input with optional supporting text and validation messages.
 /// A supplied control ID is preserved. Omit it for an automatic association.
 ///
+/// For an on or off setting give it a [`Switch`]: the label names the switch,
+/// and in a row the switch follows the text. A pressed [`Toggle`] is a button,
+/// not a setting, and takes no [`Self::choice_card`].
+///
 /// ```
 /// use mikui_core::components::{Field, FieldGroup, FieldSet, Mikui, TextField};
 /// let fields = FieldGroup::new().child(
