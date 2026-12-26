@@ -8,6 +8,7 @@ use super::bidi::{plan_bidi_label, plan_bidi_text, BidiPlan, ParagraphDirection}
 use super::bidi_wrap::wrap_bidi_label;
 use super::layout::{metrics_template, validate_spec};
 use super::{LatinLayoutError, ShapeError, MAX_CANDIDATES, MAX_SOURCE_BYTES};
+use crate::shaping::SourceCluster;
 use crate::{
     CompositeTextSystem, FontId, GlyphFormat, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign,
     TextLayout,
@@ -69,7 +70,9 @@ pub fn layout_bidi_line(
 ) -> Result<BidiLayout, BidiLayoutError> {
     validate_spec(spec, max_width_px)?;
     let plan = plan_bidi_text(system, source, spec.font_size_px, candidates, direction)?;
-    layout_plan(system, source, spec, plan)
+    // The selected face, not `spec.font_id`, sets the metrics.
+    let selected = plan.clusters().first().map_or(spec.font_id, |c| c.font_id);
+    layout_plan(system, source, spec, selected, plan)
 }
 
 const LABEL_CACHE_CAPACITY: usize = 32;
@@ -137,14 +140,8 @@ impl BidiLabelCache {
             if spec.max_lines == Some(1) {
                 return None;
             }
-            // Intrinsic shaping already found a face that covers the paragraph.
-            let font_id = measured.runs.first()?.font_id;
             measured = self.cached(source, &intrinsic, Some(width.to_bits()), || {
-                let shaped_spec = LayoutSpec {
-                    font_id,
-                    ..intrinsic.clone()
-                };
-                layout_wrapped(system, source, &shaped_spec, width).map(Arc::new)
+                layout_wrapped(system, source, &intrinsic, width).map(Arc::new)
             })?;
         }
         if spec
@@ -155,7 +152,12 @@ impl BidiLabelCache {
         }
         let mut runs = measured.runs.clone();
         if let Some(width) = width {
-            for (run, line) in runs.iter_mut().zip(&measured.lines) {
+            for run in &mut runs {
+                // A line holds a run for each of its faces, on one baseline.
+                let line = measured
+                    .lines
+                    .iter()
+                    .find(|line| line.baseline_px == run.line_y_baseline_px)?;
                 let spare = (width - line.width_px).max(0.0);
                 run.origin_x_px += match spec.align {
                     TextAlign::Start => 0.0,
@@ -174,12 +176,9 @@ impl BidiLabelCache {
         spec: &LayoutSpec,
     ) -> Option<Arc<TextLayout>> {
         self.cached(source, spec, None, || {
-            let candidates: Vec<_> = std::iter::once(spec.font_id)
-                .chain(system.fallback.chain(spec.font_id).iter().copied())
-                .take(MAX_CANDIDATES)
-                .collect();
+            let candidates = candidates(system, spec.font_id);
             let plan = plan_bidi_label(system, source, spec.font_size_px, &candidates).ok()?;
-            let layout = layout_plan(system, source, spec, plan).ok()?;
+            let layout = layout_plan(system, source, spec, spec.font_id, plan).ok()?;
             Some(Arc::new(layout.measured))
         })
     }
@@ -225,7 +224,8 @@ fn layout_wrapped(
     spec: &LayoutSpec,
     width: f32,
 ) -> Option<TextLayout> {
-    let plan = wrap_bidi_label(system, source, spec.font_size_px, spec.font_id, width).ok()?;
+    let candidates = candidates(system, spec.font_id);
+    let plan = wrap_bidi_label(system, source, spec.font_size_px, &candidates, width).ok()?;
     let template = metrics_template(system, spec).ok()?;
     let mut runs = Vec::new();
     // LayoutRun::cluster uses scalar indices, whereas the planner records UTF-8 bytes.
@@ -236,9 +236,9 @@ fn layout_wrapped(
     for (index, line) in plan.lines().iter().enumerate() {
         let bytes = line.bytes();
         let visible_end = bytes.start + source[bytes.clone()].trim_end().len();
-        let mut run = template.clone();
-        run.glyphs.clear();
-        run.line_y_baseline_px += index as f32 * spec.line_height_px;
+        let mut line_template = template.clone();
+        line_template.line_y_baseline_px += index as f32 * spec.line_height_px;
+        let first_run = runs.len();
         let mut line_start = None;
         for placed in line.place() {
             let source = line.cluster_bytes(placed.logical_index);
@@ -247,16 +247,65 @@ fn layout_wrapped(
             if source.start >= visible_end || cluster.glyphs.is_empty() {
                 continue;
             }
-            let mut pen = placed.left_px - *line_start.get_or_insert(placed.left_px);
-            for glyph in &cluster.glyphs {
-                run.glyphs
-                    .push(layout_glyph(glyph, pen, scalars[source.start]));
-                pen += glyph.advance_px;
-            }
+            let x = placed.left_px - *line_start.get_or_insert(placed.left_px);
+            let scalar = scalars[source.start];
+            push_cluster(
+                system,
+                &line_template,
+                &mut runs,
+                first_run,
+                cluster,
+                x,
+                scalar,
+            )?;
         }
-        runs.push(run);
+        // A line of spaces alone still counts.
+        if runs.len() == first_run {
+            line_template.glyphs.clear();
+            runs.push(line_template);
+        }
     }
     Some(TextLayout::from_runs(runs, spec))
+}
+
+/// The primary face and its chain, as far as the planner takes them.
+fn candidates(system: &CompositeTextSystem, primary: FontId) -> Vec<FontId> {
+    std::iter::once(primary)
+        .chain(system.fallback.chain(primary).iter().copied())
+        .take(MAX_CANDIDATES)
+        .collect()
+}
+
+/// Add `cluster`, at `x` from the line's left edge, to the line's last run, or
+/// start a run if its face differs. Every run keeps the metrics of `template`.
+/// `None` if the face cannot be painted with them.
+fn push_cluster(
+    system: &CompositeTextSystem,
+    template: &LayoutRun,
+    runs: &mut Vec<LayoutRun>,
+    first_run: usize,
+    cluster: &SourceCluster,
+    x: f32,
+    scalar: u32,
+) -> Option<()> {
+    if cluster.render_class != template.render_class {
+        return None;
+    }
+    if runs.len() == first_run || runs.last()?.font_id != cluster.font_id {
+        let mut run = template.clone();
+        run.glyphs.clear();
+        run.font_id = cluster.font_id;
+        run.font_generation = system.font_generation(cluster.font_id)?;
+        run.origin_x_px = x;
+        runs.push(run);
+    }
+    let run = runs.last_mut()?;
+    let mut pen = x - run.origin_x_px;
+    for glyph in &cluster.glyphs {
+        run.glyphs.push(layout_glyph(glyph, pen, scalar));
+        pen += glyph.advance_px;
+    }
+    Some(())
 }
 
 fn layout_glyph(glyph: &crate::shaping::ClusterGlyph, pen: f32, cluster: u32) -> LayoutGlyph {
@@ -278,18 +327,17 @@ fn layout_plan(
     system: &CompositeTextSystem,
     source: &str,
     spec: &LayoutSpec,
+    metrics_face: FontId,
     plan: BidiPlan,
 ) -> Result<BidiLayout, BidiLayoutError> {
     if plan.paragraphs().len() != 1 || source.contains(['\n', '\r', '\u{2029}']) {
         return Err(BidiLayoutError::Paragraph);
     }
-    let selected = plan.clusters()[0].font_id;
-    let selected_spec = LayoutSpec {
-        font_id: selected,
+    let metrics_spec = LayoutSpec {
+        font_id: metrics_face,
         ..spec.clone()
     };
-    let mut run = metrics_template(system, &selected_spec)?;
-    run.glyphs.clear();
+    let template = metrics_template(system, &metrics_spec)?;
     let mut scalar = 0;
     let ranges: Vec<_> = plan
         .clusters()
@@ -300,25 +348,28 @@ fn layout_plan(
             (c.bytes.clone(), start..scalar)
         })
         .collect();
+    let mut runs = Vec::new();
     for placed in plan.place_paragraph(0).expect("one paragraph") {
         let cluster = &plan.clusters()[placed.logical_index];
-        if cluster.font_id != selected || cluster.render_class != run.render_class {
-            return Err(LatinLayoutError::Geometry.into());
+        if cluster.glyphs.is_empty() {
+            continue;
         }
-        let mut pen = placed.left_px;
-        for glyph in &cluster.glyphs {
-            run.glyphs.push(layout_glyph(
-                glyph,
-                pen,
-                ranges[placed.logical_index].1.start as u32,
-            ));
-            pen += glyph.advance_px;
-        }
+        let scalar = ranges[placed.logical_index].1.start as u32;
+        push_cluster(
+            system,
+            &template,
+            &mut runs,
+            0,
+            cluster,
+            placed.left_px,
+            scalar,
+        )
+        .ok_or(LatinLayoutError::Geometry)?;
     }
-    if run.glyphs.is_empty() {
+    if runs.is_empty() {
         return Err(LatinLayoutError::Geometry.into());
     }
-    let measured = TextLayout::from_runs(vec![run], &selected_spec);
+    let measured = TextLayout::from_runs(runs, &metrics_spec);
     Ok(BidiLayout {
         plan,
         ranges,
@@ -426,3 +477,7 @@ mod tests {
         assert_ne!(system.layout(label, &spec, None)[0].font_id, arabic);
     }
 }
+
+#[cfg(test)]
+#[path = "bidi_layout_tests.rs"]
+mod face_tests;

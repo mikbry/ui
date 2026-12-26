@@ -11,7 +11,7 @@
 //! measured), else between clusters when one word exceeds the width; a line
 //! always makes progress. Width is assumed to grow with the prefix, so each line
 //! is found by binary search over break opportunities (kerning that shrinks a
-//! longer prefix is not modelled).
+//! longer prefix is not modelled). Labels also break at hyphens and dashes.
 
 use std::ops::Range;
 
@@ -21,7 +21,9 @@ use crate::bidi::{
 use crate::shaping::{ClusterLine, Direction, PlacedCluster, SourceCluster};
 use crate::{CompositeTextSystem, FontId};
 
-use super::bidi::{itemize, shape_items, validate_scripts, ParagraphDirection, PlannedRun};
+use super::bidi::{
+    itemize, label_faces, shape_items, validate_scripts, Faces, ParagraphDirection, PlannedRun,
+};
 use super::{shape_face, ShapeError, MAX_CANDIDATES, MAX_OUTPUT_GLYPHS, MAX_SOURCE_BYTES};
 use harfrust::Script;
 
@@ -211,14 +213,14 @@ pub(super) fn wrap_bidi_label(
     system: &CompositeTextSystem,
     source: &str,
     size_px: f32,
-    font: FontId,
+    candidates: &[FontId],
     max_width_px: f32,
 ) -> Result<WrappedBidiPlan, ShapeError> {
     wrap_bidi_text(
         system,
         source,
         size_px,
-        &[font],
+        candidates,
         ParagraphDirection::Auto,
         max_width_px,
         true,
@@ -232,7 +234,7 @@ fn wrap_bidi_text(
     candidates: &[FontId],
     direction: ParagraphDirection,
     max_width_px: f32,
-    allow_hebrew: bool,
+    label: bool,
 ) -> Result<WrappedBidiPlan, ShapeError> {
     if source.len() > MAX_SOURCE_BYTES || candidates.len() > MAX_CANDIDATES {
         return Err(ShapeError::Limit);
@@ -245,7 +247,7 @@ fn wrap_bidi_text(
     {
         return Err(ShapeError::Size);
     }
-    validate_scripts(source, allow_hebrew)?;
+    validate_scripts(source, label)?;
     let base = match direction {
         ParagraphDirection::Auto => BaseDirection::Auto,
         ParagraphDirection::Ltr => BaseDirection::Ltr,
@@ -260,14 +262,26 @@ fn wrap_bidi_text(
             font: None,
         });
     }
+    let wrapped = |font, faces: Faces, info: BidiInfo| {
+        let lines = wrap_with(system, source, size_px, &faces, &info, max_width_px)?;
+        Some(WrappedBidiPlan {
+            source: source.to_owned(),
+            info,
+            lines,
+            font: Some(font),
+        })
+    };
+    if label {
+        return label_faces(system, source, size_px, candidates)
+            .and_then(|faces| wrapped(candidates[0], faces, info))
+            .ok_or(ShapeError::NoUsableFace);
+    }
     for &font in candidates {
-        if let Some(lines) = wrap_with(system, source, size_px, font, &info, max_width_px) {
-            return Ok(WrappedBidiPlan {
-                source: source.to_owned(),
-                info,
-                lines,
-                font: Some(font),
-            });
+        if shape_face(system, " ", size_px, font, Direction::Ltr, Script::LATIN).is_none() {
+            continue;
+        }
+        if let Some(plan) = wrapped(font, Faces::One(font), info.clone()) {
+            return Ok(plan);
         }
     }
     Err(ShapeError::NoUsableFace)
@@ -277,17 +291,16 @@ fn wrap_with(
     system: &CompositeTextSystem,
     source: &str,
     size: f32,
-    font: FontId,
+    faces: &Faces,
     info: &BidiInfo,
     max_width: f32,
 ) -> Option<Vec<WrappedLine>> {
-    shape_face(system, " ", size, font, Direction::Ltr, Script::LATIN)?;
     let mut lines = Vec::new();
     let mut glyphs = 0;
     for (pi, para) in info.paragraphs().iter().enumerate() {
         let mut pos = para.range.start;
         while pos < para.range.end {
-            let line = best_line(system, source, size, font, info, pi, pos, max_width)?;
+            let line = best_line(system, source, size, faces, info, pi, pos, max_width)?;
             pos = line.bytes.end;
             glyphs += line
                 .line
@@ -305,12 +318,13 @@ fn wrap_with(
 }
 
 /// Break opportunities in `(pos, end]`: after each run of spaces, and the end.
-fn space_breaks(source: &str, pos: usize, end: usize) -> Vec<usize> {
+/// Labels also break after hyphens and around em dashes.
+fn word_breaks(source: &str, pos: usize, end: usize, dashes: bool) -> Vec<usize> {
     let mut out = Vec::new();
     let mut prev_space = false;
     for (i, c) in source[pos..end].char_indices() {
         let at = pos + i;
-        if prev_space && c != ' ' {
+        if (prev_space && c != ' ') || (dashes && i > 0 && dash_break(source, at, c)) {
             out.push(at);
         }
         prev_space = c == ' ';
@@ -319,6 +333,77 @@ fn space_breaks(source: &str, pos: usize, end: usize) -> Vec<usize> {
         out.push(end);
     }
     out
+}
+
+/// Whether UAX #14 (Unicode 16) allows a line to break before `next`, at byte
+/// `at`, because of a hyphen or dash. Only the classes that the label
+/// repertoire holds appear here.
+fn dash_break(source: &str, at: usize, next: char) -> bool {
+    // LB9: marks and directional controls belong to the character before them.
+    let attaches = |c: char| matches!(bidi_class(c), BidiClass::NSM) || super::bidi::invisible(c);
+    if attaches(next) {
+        return false;
+    }
+    let mut before = source[..at].chars().rev().filter(|&c| !attaches(c));
+    let Some(previous) = before.next() else {
+        return false;
+    };
+    // Classes HY and BA, and B2.
+    let hyphen = |c| matches!(c, '-' | '|' | '\u{2010}' | '\u{2012}' | '\u{2013}');
+    let em = |c| c == '\u{2014}';
+    let glue = |c| matches!(c, '\u{a0}' | '\u{2011}');
+    let quote = |c| {
+        matches!(
+            c,
+            '"' | '\'' | '\u{ab}' | '\u{bb}' | '\u{2018}' | '\u{2019}' | '\u{201b}'
+                ..='\u{201d}' | '\u{201f}'
+        )
+    };
+    // LB7, LB13, LB19, LB21 and LB22: never before these.
+    if next == ' '
+        || hyphen(next)
+        || quote(next)
+        || matches!(
+            next,
+            ')' | ']'
+                | '}'
+                | '!'
+                | '?'
+                | ','
+                | '.'
+                | ':'
+                | ';'
+                | '/'
+                | '\u{60c}'
+                | '\u{61b}'
+                | '\u{61f}'
+                | '\u{2026}'
+        )
+    {
+        return false;
+    }
+    if hyphen(previous) {
+        let earlier = before.next();
+        // LB25: a sign or a range of numbers.
+        let number = previous == '-' && next.is_numeric();
+        // LB20a: a hyphen that starts a word.
+        let initial = matches!(previous, '-' | '\u{2010}')
+            && next.is_alphabetic()
+            && earlier.is_none_or(|c| c == ' ' || glue(c));
+        // LB21a: after a Hebrew letter only another Hebrew letter may follow.
+        let hebrew = |c| matches!(c, '\u{5d0}'..='\u{5ea}');
+        return !(number || initial || earlier.is_some_and(hebrew) && !hebrew(next));
+    }
+    // LB12a and LB17: an em dash keeps glue and another em dash.
+    if em(previous) {
+        return !(em(next) || glue(next));
+    }
+    // LB12, LB14 and LB19: nothing breaks after glue, an opening mark or a quote.
+    em(next)
+        && !(previous == ' '
+            || glue(previous)
+            || quote(previous)
+            || matches!(previous, '(' | '[' | '{' | '\u{201a}' | '\u{201e}'))
 }
 
 /// Character boundaries in `(pos, end]` that do not split a mark from its base.
@@ -338,16 +423,16 @@ fn best_line(
     system: &CompositeTextSystem,
     source: &str,
     size: f32,
-    font: FontId,
+    faces: &Faces,
     info: &BidiInfo,
     paragraph: usize,
     pos: usize,
     max_width: f32,
 ) -> Option<WrappedLine> {
     let end = info.paragraphs()[paragraph].range.end;
-    let try_end = |e: usize| shape_line(system, source, size, font, info, paragraph, pos..e);
+    let try_end = |e: usize| shape_line(system, source, size, faces, info, paragraph, pos..e);
     for breaks in [
-        space_breaks(source, pos, end),
+        word_breaks(source, pos, end, matches!(faces, Faces::PerByte(_))),
         cluster_breaks(info, pos, end),
     ] {
         // Largest break whose measured width fits (binary search).
@@ -398,7 +483,7 @@ fn shape_line(
     system: &CompositeTextSystem,
     source: &str,
     size: f32,
-    font: FontId,
+    faces: &Faces,
     info: &BidiInfo,
     paragraph: usize,
     bytes: Range<usize>,
@@ -409,8 +494,15 @@ fn shape_line(
     let items = itemize(source, bytes.clone(), &levels);
     let mut global = Vec::new();
     let mut glyphs = 0;
-    let (cluster_levels, runs) =
-        shape_items(system, source, size, font, &items, &mut global, &mut glyphs)?;
+    let (cluster_levels, runs) = shape_items(
+        system,
+        source,
+        size,
+        faces,
+        &items,
+        &mut global,
+        &mut glyphs,
+    )?;
     let order = reorder_visual(&cluster_levels);
     let start = bytes.start;
     let mut bounds: Vec<usize> = global.iter().map(|c| c.bytes.start).collect();
@@ -447,3 +539,7 @@ fn shape_line(
         bytes,
     })
 }
+
+#[cfg(test)]
+#[path = "bidi_wrap_tests.rs"]
+mod tests;

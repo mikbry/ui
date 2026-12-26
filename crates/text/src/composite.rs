@@ -886,10 +886,13 @@ impl Default for CompositeTextSystem {
 }
 
 impl CompositeTextSystem {
-    /// Enable OpenType shaping and visual ordering for fitting single-line
-    /// Latin/Arabic/Hebrew labels containing right-to-left text. A configured
-    /// fallback face must cover the whole label. Unsupported or overflowing
-    /// labels use the regular text layout policy.
+    /// Enable OpenType shaping and visual ordering for Latin/Arabic/Hebrew
+    /// labels containing right-to-left text, on one line or wrapped to a width.
+    /// Each character takes the first face of the primary and its fallback
+    /// chain that has it, so a line holds a run for each stretch of one face;
+    /// line metrics are the primary's. A label with a character that no face
+    /// has, outside the repertoire, or too wide for its one permitted line uses
+    /// the regular text layout policy.
     #[cfg(feature = "opentype-shaping")]
     pub fn enable_bidi_labels(&mut self) {
         if self.bidi_labels.is_none() {

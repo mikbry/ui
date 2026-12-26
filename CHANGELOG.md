@@ -83,6 +83,7 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- **A shaped label takes a font for each character.** A label with Arabic or Hebrew was drawn in the one face that covered all of it, so its Latin letters and baseline came from the script font; each character now takes the first face of the primary and its fallback chain that has it, line metrics are the primary's, and such labels also accept U+066B, U+066C and common dashes, quotes, the bullet and the ellipsis, and wrap after hyphens and dashes. (#1368)
 - **An open `Select` closes when a view leaves nothing to choose.** With no option left, only disabled ones, or a disabled `Select` or `Field`, the list stayed open and Escape was used up without closing it, so a `Popover` around it could not be closed by key. `select::close` now also closes a list that cannot be used. (#1364)
 - **The first closing swipe moves a `Drawer` whose active snap point a view removed.** (#1364)
 - **A nested `Drawer` no longer makes its parent higher than the parent's own recipe allows.** A parent held at that limit stays on its edge of the window. (#1364)

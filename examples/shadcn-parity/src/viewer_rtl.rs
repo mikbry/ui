@@ -212,6 +212,10 @@ pub(super) fn rtl() -> View {
     examples(current_language())
 }
 
+#[cfg(all(test, feature = "webgpu-canvas"))]
+#[path = "viewer_rtl_noto_tests.rs"]
+mod noto_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,11 +271,21 @@ mod tests {
                 },
                 Some(width),
             );
-            let [run] = runs.as_slice() else {
-                panic!("expected one shaped run for {label}")
+            // Lato for the Latin, the space and brackets; a script face between.
+            let [before, script, after] = runs.as_slice() else {
+                panic!("expected three shaped runs for {label}")
             };
-            assert_eq!(run.render_class, TextRenderClass::Slug);
-            let visual: Vec<_> = run.glyphs.iter().map(|glyph| glyph.cluster).collect();
+            assert_eq!(before.font_id, lato);
+            assert_ne!(script.font_id, lato);
+            assert_eq!(after.font_id, lato);
+            assert!(runs
+                .iter()
+                .all(|run| run.render_class == TextRenderClass::Slug));
+            let visual: Vec<_> = runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| glyph.cluster)
+                .collect();
             let reversed: Vec<_> = visual
                 .iter()
                 .copied()
@@ -331,30 +345,44 @@ mod tests {
             "לחץ על שכחתי סיסמה בעמוד ההתחברות",
         ] {
             let measured = system.layout(paragraph, &spec, Some(width));
-            assert!(measured.len() >= 2);
+            // A line holds a run for each face, on one baseline.
+            let lines = |runs: &[mikui_text::LayoutRun]| -> Vec<Vec<mikui_text::LayoutRun>> {
+                runs.chunk_by(|a, b| a.line_y_baseline_px == b.line_y_baseline_px)
+                    .map(<[_]>::to_vec)
+                    .collect()
+            };
+            let measured_lines = lines(&measured);
+            assert!(measured_lines.len() >= 2);
             let painted = system.layout(
                 paragraph,
                 &LayoutSpec {
                     align: TextAlign::End,
-                    max_lines: Some(measured.len()),
+                    max_lines: Some(measured_lines.len()),
                     ..spec.clone()
                 },
                 Some(width),
             );
-            assert_eq!(measured.len(), painted.len());
-            for (index, (input, output)) in measured.iter().zip(&painted).enumerate() {
-                assert_eq!(output.render_class, TextRenderClass::Slug);
-                assert_eq!(output.glyphs, input.glyphs);
-                assert_eq!(
-                    output.line_y_baseline_px,
-                    painted[0].line_y_baseline_px + 20.0 * index as f32
-                );
-                assert!(output
-                    .glyphs
-                    .windows(2)
-                    .all(|pair| pair[0].cluster >= pair[1].cluster));
-                let end = output.glyphs.last().unwrap();
-                assert!((output.origin_x_px + end.x_px + end.x_advance_px - width).abs() < 0.001);
+            let painted_lines = lines(&painted);
+            assert_eq!(measured_lines.len(), painted_lines.len());
+            for (index, (input, output)) in measured_lines.iter().zip(&painted_lines).enumerate() {
+                assert_eq!(input.len(), output.len());
+                for (input, output) in input.iter().zip(output) {
+                    assert_eq!(output.render_class, TextRenderClass::Slug);
+                    assert_eq!(output.glyphs, input.glyphs);
+                    assert_eq!(
+                        output.line_y_baseline_px,
+                        painted[0].line_y_baseline_px + 20.0 * index as f32
+                    );
+                }
+                let clusters: Vec<_> = output
+                    .iter()
+                    .flat_map(|run| &run.glyphs)
+                    .map(|glyph| glyph.cluster)
+                    .collect();
+                assert!(clusters.windows(2).all(|pair| pair[0] >= pair[1]));
+                let run = output.last().unwrap();
+                let end = run.glyphs.last().unwrap();
+                assert!((run.origin_x_px + end.x_px + end.x_advance_px - width).abs() < 0.001);
             }
         }
     }
