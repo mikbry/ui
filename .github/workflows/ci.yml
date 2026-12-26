@@ -5,14 +5,21 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # `labeled`/`unlabeled` added for #609: applying/removing `ci:full-matrix`
-    # on an already-open PR (the `.agent-instructions.md` convention — open
-    # the PR, then `gh pr edit --add-label ci:full-matrix`) must itself
-    # trigger a run that re-evaluates the `changes` job's `full-matrix`
-    # output, or the macOS legs would stay gated off until the next push.
-    # `opened`/`synchronize`/`reopened` are the implicit default when `types`
-    # is omitted; listed explicitly here since the key is now present.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # `labeled` added for #609: adding `ci:full-matrix` or `ci:scripts` to an
+    # open PR must itself start a run. `unlabeled` is not listed: removing a
+    # label takes effect with the next push.
+    # Any label restarts the whole run and replaces the older one (see
+    # `concurrency`). Jobs are not skipped for unrelated labels, since that
+    # could show a green summary without tests.
+    types: [opened, synchronize, reopened, labeled]
+
+# One running run per pull request: a newer one cancels the older. Any other
+# run (a push to main) gets a group of its own through `run_id`, so it is never
+# cancelled. A shared group would not be enough, even with `cancel-in-progress`
+# false: it still cancels the run that is waiting in the group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -60,113 +67,43 @@ env:
 jobs:
   changes:
     # Path-filter gate for the cost-reduction work (#151, Win 2 + Win 4).
-    # docs-only PRs (README refresh, CHANGELOG backfill, ADR updates) must not
-    # spin up the expensive code jobs — the Lavapipe GPU lanes and the
-    # interpreter-linked Python bindings are the largest per-run consumers.
+    # A change of documents only must not spin up the expensive code jobs.
     #
     # GitHub Actions exposes no changed-file list in expression context, and
     # there is no job-level `paths:` key (only the workflow-level `on.*.paths`,
     # which would gate the WHOLE workflow and leave required checks stuck on
-    # "Expected — Waiting for status to be reported"). So this tiny job computes
-    # the touched paths once and publishes a boolean the code jobs gate on with
-    # `needs: changes` + `if:`. A job skipped by `if:` reports as "skipped",
-    # which branch protection treats as success — so gating never wedges a
-    # required check.
+    # "Expected — Waiting for status to be reported"). So this tiny job runs
+    # `.github/scripts/changes.mjs` once and publishes booleans the other jobs
+    # gate on with `needs: changes` + `if:`:
+    #   code        false only when every changed path is a document
+    #   full-matrix the `ci:full-matrix` label (#609, #605)
+    #   scripts     the `ci:scripts` label (#1211)
+    # A push to main always gets `true` for all three: the post-merge run is
+    # the backstop and must never be skipped.
     #
-    # `push` (main) always reports `code=true`: the post-merge push-to-main full
-    # run is the backstop and must never be path-skipped. The path set is a
-    # superset of the issue's `crates/**`, `examples/**`, `.github/workflows/**`
-    # — it also includes the root Cargo manifests + lockfile and toolchain/deny
-    # config, so a dependency-bump or MSRV-pin PR still runs the full matrix
-    # (the issue's 3-glob list omits these, which would wrongly skip tests on a
-    # lockfile-only bump).
-    #
-    # Gates use `code != 'false'` (fail-closed), not `code == 'true'`: if this
-    # classifier job itself fails (checkout, git diff, shell error), its output
-    # is missing rather than 'false', and `needs: changes` skips downstream
-    # jobs — which branch protection would treat as success on required checks.
-    # The invert keeps docs-only PRs cheap while ensuring classifier failure
-    # runs the full matrix instead of silently letting a code PR through.
+    # Gates use `!cancelled() && ... != 'false'` (fail-closed): if this job
+    # itself fails, its outputs are missing rather than 'false', and the gated
+    # jobs run. Without a status function in `if:` they would be skipped.
     name: changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
-      full-matrix: ${{ steps.full-matrix.outputs.full-matrix }}
-      scripts: ${{ steps.scripts.outputs.scripts }}
+      code: ${{ steps.decide.outputs.code }}
+      full-matrix: ${{ steps.decide.outputs.full-matrix }}
+      scripts: ${{ steps.decide.outputs.scripts }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: filter
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "Non-PR event (${{ github.event_name }}): running all code jobs."
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          echo "Diffing $base..$head"
-          files="$(git diff --name-only "$base" "$head")"
-          echo "Changed files:"
-          echo "$files"
-          # Any Rust/example/workflow/manifest/toolchain change re-enables the
-          # code jobs. Anything else (docs, *.md, LICENSE, .vscode) is docs-only.
-          if printf '%s\n' "$files" | grep -Eq '^(crates/|examples/|bindings/|\.github/workflows/|Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "Result: code paths touched — running code jobs."
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "Result: docs-only change — skipping GPU + bindings + release + msrv code jobs."
-          fi
-      # Label-gate (#609) for macOS fmt/test and Windows UIA (#605).
-      #
-      # `push` (main) always reports `full-matrix=true`: same backstop
-      # convention as `code` above — the post-merge push-to-main full run is
-      # the last line of defense and must never be gate-skipped.
-      #
-      # Fail-closed like `code`: downstream jobs read `!= 'false'`, not
-      # `== 'true'`, so a failure in this step (missing output) runs the full
-      # matrix instead of silently dropping platform coverage.
-      - id: full-matrix
+      - id: decide
         env:
-          has_label: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full-matrix') }}
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "full-matrix=true" >> "$GITHUB_OUTPUT"
-            echo "Non-PR event (${{ github.event_name }}): running the full OS matrix."
-            exit 0
-          fi
-          if [ "$has_label" = "true" ]; then
-            echo "full-matrix=true" >> "$GITHUB_OUTPUT"
-            echo "Result: ci:full-matrix label present — full OS matrix enabled."
-          else
-            echo "full-matrix=false" >> "$GITHUB_OUTPUT"
-            echo "Result: ci:full-matrix label absent — skipping label-gated jobs."
-          fi
-      # Label-gate (#1211) for the browser and terminal scripts
-      # (`browser-scripts`, `terminal-scripts`). Same pattern as
-      # `full-matrix`: always true on `push` (main), on a PR only with the
-      # `ci:scripts` label, and read fail-closed (`!= 'false'`) downstream.
-      - id: scripts
-        env:
-          has_label: ${{ contains(github.event.pull_request.labels.*.name, 'ci:scripts') }}
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "scripts=true" >> "$GITHUB_OUTPUT"
-            echo "Non-PR event (${{ github.event_name }}): running the browser and terminal scripts."
-            exit 0
-          fi
-          if [ "$has_label" = "true" ]; then
-            echo "scripts=true" >> "$GITHUB_OUTPUT"
-            echo "Result: ci:scripts label present — browser and terminal scripts enabled."
-          else
-            echo "scripts=false" >> "$GITHUB_OUTPUT"
-            echo "Result: ci:scripts label absent — skipping the browser and terminal scripts."
-          fi
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/changes.mjs
 
   fmt:
     # macOS matrix (#23): `cargo fmt --check` doesn't compile anything, so
@@ -183,7 +120,7 @@ jobs:
     # "created then skipped". Linux is unaffected either way: the
     # `ubuntu-latest` entry is unconditional in both branches.
     #
-    # `if: ${{ !cancelled() }}` (#609 review fix): adding `needs: changes`
+    # `!cancelled()` in `if:` (#609 review fix): adding `needs: changes`
     # above — required so `strategy.matrix` can read its output — would
     # otherwise silently regress this job's own reliability. GitHub's
     # default job condition, when no status-check function appears in `if:`,
@@ -202,9 +139,10 @@ jobs:
     # never set it), matching the `code` output's own fail-closed
     # convention. Verified empirically, not just by reasoning about the
     # docs — see PR #633's description for the forced-failure run.
+    # Since #1378 the job is also skipped when `code` is 'false'.
     name: fmt (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       matrix:
         os: ${{ needs.changes.outputs.full-matrix == 'false' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest","macos-latest"]') }}
@@ -235,12 +173,12 @@ jobs:
     # Run both Clippy legs on PRs so platform-specific lint failures are
     # caught before merge, including on PRs without `ci:full-matrix`.
     #
-    # `if: ${{ !cancelled() }}` (#609 review fix): see the `fmt` job's doc
+    # `!cancelled()` in `if:` (#609 review fix): see the `fmt` job's doc
     # comment — without it, a `changes` job failure would skip this job
     # outright (both OSes), not fail closed to the full matrix.
     name: clippy (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -416,12 +354,12 @@ jobs:
     # stays unconditional, every `(leg, macos-latest)` combination exists
     # only when `ci:full-matrix` is on (or it's a push to `main`).
     #
-    # `if: ${{ !cancelled() }}` (#609 review fix): see the `fmt` job's doc
+    # `!cancelled()` in `if:` (#609 review fix): see the `fmt` job's doc
     # comment — without it, a `changes` job failure would skip all 36
     # `(leg, os)` combinations outright, not just the macOS half.
     name: test (${{ matrix.leg.name }}, ${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       # `fail-fast: true` (#151, Win 1). #105 landed this package-aware matrix
@@ -657,7 +595,7 @@ jobs:
     # of quietly losing VVL coverage again.
     name: gpu-offscreen
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -804,7 +742,7 @@ jobs:
     # default displayless runner.
     name: feature-slug
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -942,7 +880,7 @@ jobs:
     # invalid combo compile, which fails this job loudly.
     name: mikui-backend-matrix
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1005,7 +943,7 @@ jobs:
     # separate so this job's cache key and native toolchain stay untouched.
     name: mikui-examples
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1091,7 +1029,7 @@ jobs:
     # on `main`.
     name: wasm32
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1171,7 +1109,7 @@ jobs:
     # path (#114) — this is a Linux-only lane, no macOS/Windows involved.
     name: wasm32-browser-tests
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1261,7 +1199,7 @@ jobs:
     # path prefix, no change needed.
     name: shadcn-parity-browser
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # The full interaction sweep also drives the long transcripts on software WebGPU.
     # It takes about an hour on a fast runner and up to an hour and a half on a slow one.
@@ -1440,7 +1378,7 @@ jobs:
     # difference.
     name: shadcn-parity-measured
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # Mostly the wasm build; the measurements take a few minutes.
     timeout-minutes: 45
@@ -1532,7 +1470,7 @@ jobs:
     # test the tool itself do.
     name: shadcn-parity-compare
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # About 45 minutes of comparison on the software adapter.
     timeout-minutes: 85
@@ -1624,7 +1562,7 @@ jobs:
     # reference, and the list only grows. This one gates.
     name: shadcn-parity-lock (${{ matrix.renderer }})
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1722,6 +1660,8 @@ jobs:
 
   test-doc:
     name: test-doc
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1758,6 +1698,8 @@ jobs:
     # `compile_error!` note; the three backend-pinned showcase examples are
     # excluded for the same reason.
     name: cargo-doc
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
       RUSTDOCFLAGS: "-D warnings"
@@ -1792,7 +1734,7 @@ jobs:
     # job's doc comment for why.
     name: build-release (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -1839,7 +1781,7 @@ jobs:
     # PATH, supplied by `actions/setup-python`.
     name: msrv
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1902,7 +1844,7 @@ jobs:
     # preserving full coverage on code PRs. See PR body "Scope decision".
     name: mikui-py-bindings
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1943,7 +1885,7 @@ jobs:
     # consumer at link time.
     name: cbindgen-header-clean
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1979,6 +1921,8 @@ jobs:
 
   cargo-audit:
     name: cargo-audit
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2000,7 +1944,7 @@ jobs:
     name: browser-scripts
     needs: changes
     # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
-    if: ${{ needs.changes.outputs.scripts != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2057,7 +2001,7 @@ jobs:
     name: terminal-scripts
     needs: changes
     # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
-    if: ${{ needs.changes.outputs.scripts != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2084,3 +2028,59 @@ jobs:
           name: terminal-script-artifacts
           path: target/pty-artifacts
           if-no-files-found: ignore
+
+  # The tests of `.github/scripts`: what runs, what counts as green, and that
+  # this workflow agrees with both.
+  ci-scripts:
+    name: ci-scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test .github/scripts/*.test.mjs
+
+  # The one check to look at, and the one to require. It keeps its name when
+  # other jobs are split or renamed, and it stays last in this file.
+  ci-result:
+    name: ci-result
+    needs:
+      - changes
+      - fmt
+      - clippy
+      - test
+      - windows-uia
+      - gpu-offscreen
+      - feature-slug
+      - mikui-backend-matrix
+      - mikui-examples
+      - wasm32
+      - wasm32-browser-tests
+      - shadcn-parity-browser
+      - shadcn-parity-measured
+      - shadcn-parity-compare
+      - shadcn-parity-lock
+      - test-doc
+      - cargo-doc
+      - build-release
+      - msrv
+      - mikui-py-bindings
+      - cbindgen-header-clean
+      - cargo-deny
+      - cargo-audit
+      - browser-scripts
+      - terminal-scripts
+      - ci-scripts
+    # `always()`, not `!cancelled()`: that would skip this job in a cancelled
+    # run, and a required check accepts "skipped".
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/ci-result.mjs
