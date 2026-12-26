@@ -1,0 +1,165 @@
+// The list of checks against the scripts on disk and `ci.yml`, and the runner
+// with small fake scripts. No browser and no build.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { CHECKS, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { messageScrollerPlan } from './message-scroller-plan.mjs';
+import { environmentOf, limitOf, select } from './run-checks.mjs';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const workflow = readFileSync(join(here, '../../.github/workflows/ci.yml'), 'utf8');
+
+/** The lines of one job of the workflow. */
+function jobText(name) {
+  const match = new RegExp(`^  ${name}:\\n((?:(?:    .*| *)\\n)+)`, 'm').exec(workflow);
+  assert.ok(match, `ci.yml has no job ${name}`);
+  return match[1];
+}
+
+test('every entry has a name of its own, a script and an environment', () => {
+  assert.equal(new Set(CHECKS.map(entry => entry.name)).size, CHECKS.length);
+  for (const entry of CHECKS) {
+    assert.ok(existsSync(join(here, entry.script)), `${entry.name}: no ${entry.script}`);
+    assert.ok(Object.hasOwn(ENVIRONMENTS, entry.env), `${entry.name}: ${entry.env}`);
+    // Without a time an entry gets the default.
+    assert.ok(entry.seconds === undefined || entry.seconds > 0, entry.name);
+  }
+});
+
+test('every entry runs in exactly one part, for 1 to 12 parts', () => {
+  for (let count = 1; count <= 12; count++) {
+    const parts = partition(CHECKS, count);
+    assert.equal(parts.length, count);
+    const names = parts.flatMap(part => part.entries.map(entry => entry.name));
+    assert.deepEqual(names.sort(), CHECKS.map(entry => entry.name).sort(), `${count} parts`);
+    assert.deepEqual(parts, partition(CHECKS, count));
+    for (let index = 1; index <= count; index++) {
+      assert.deepEqual(select(['--part', `${index}/${count}`]), parts[index - 1].entries);
+    }
+  }
+});
+
+test('the longest go first into the emptiest part, and an unmeasured entry gets a default', () => {
+  const entries = [{ name: 'a', seconds: 10 }, { name: 'b' }, { name: 'c', seconds: 200 }, { name: 'd', seconds: 100 }];
+  const parts = partition(entries, 2);
+  assert.deepEqual(parts.map(part => part.entries.map(entry => entry.name)), [['a', 'c'], ['b', 'd']]);
+  assert.deepEqual(parts.map(part => part.seconds), [210, 100 + DEFAULT_SECONDS]);
+  assert.deepEqual(partition([...entries].reverse(), 2).map(part => part.entries.map(entry => entry.name).sort()), [['a', 'c'], ['b', 'd']]);
+});
+
+test('`capture`, which writes over tracked screenshots, runs last in its part', () => {
+  assert.equal(CHECKS.at(-1).name, 'capture');
+});
+
+test('every verify script is listed, run elsewhere, or named as not run in CI', () => {
+  const listed = CHECKS.map(entry => entry.script);
+  const elsewhere = RUN_ELSEWHERE.map(entry => entry.script);
+  const not = NOT_IN_CI.map(entry => entry.script);
+  for (const script of readdirSync(here).filter(name => /^verify-.*\.mjs$/.test(name))) {
+    const places = [listed, elsewhere, not].filter(list => list.includes(script));
+    assert.equal(places.length, 1, `${script} must be in exactly one of CHECKS, RUN_ELSEWHERE and NOT_IN_CI`);
+  }
+  for (const { script, job } of RUN_ELSEWHERE) assert.ok(jobText(job).includes(script), `${job} does not run ${script}`);
+  for (const { script, reason } of NOT_IN_CI) {
+    assert.ok(existsSync(join(here, script)) && reason, script);
+    assert.ok(!workflow.includes(script), `${script} is named in ci.yml`);
+  }
+});
+
+test('the workflow has as many parts as the list', () => {
+  const job = jobText('shadcn-parity-browser');
+  assert.match(job, new RegExp(`^        part: \\[${Array.from({ length: PARTS }, (_, i) => i + 1).join(', ')}\\]$`, 'm'));
+  assert.match(job, /^      fail-fast: false$/m);
+  assert.ok(job.includes(`run: node examples/shadcn-parity/run-checks.mjs --part \${{ matrix.part }}/${PARTS}\n`));
+});
+
+test('the message scroller entries cover every pane, direction and mode once', () => {
+  const runs = CHECKS.filter(entry => entry.script === 'verify-message-scroller.mjs')
+    .flatMap(entry => messageScrollerPlan(entry.args))
+    .map(({ host, dir, motion }) => `${host} ${dir}${motion ? ' motion' : ''}`);
+  const expected = ['dom', 'reference', 'gpu'].flatMap(host => [`${host} ltr`, `${host} rtl`, `${host} ltr motion`]);
+  assert.deepEqual(runs.sort(), expected.sort());
+  // As before the split: the script without arguments, then with `--motion`.
+  assert.deepEqual([...messageScrollerPlan([]), ...messageScrollerPlan(['--motion'])].length, expected.length);
+});
+
+test('the message scroller refuses what would check nothing', () => {
+  for (const args of [['webgpu'], ['--dir'], ['--dir', 'up'], ['--motion', '--dir', 'rtl']]) {
+    assert.throws(() => messageScrollerPlan(args), JSON.stringify(args));
+  }
+  assert.deepEqual(messageScrollerPlan(['gpu'], { VIEWER_HOST: 'dom' }), []);
+});
+
+test('CI replaces the browser variables; a local run keeps them', () => {
+  const caller = { CHROME_EXTRA_ARGS: 'own', CHECKBOX_GATE: 'own', VIEWER_OUT: 'out', NODE_TEST_CONTEXT: 'child' };
+  assert.deepEqual(environmentOf({ env: 'none' }, { ...caller, CI: 'true' }), { VIEWER_OUT: 'out', CI: 'true' });
+  assert.deepEqual(environmentOf({ env: 'headless' }, { ...caller, CI: 'true' }),
+    { VIEWER_OUT: 'out', CI: 'true', CHROME_EXTRA_ARGS: '--no-sandbox' });
+  const local = environmentOf({ env: 'checkbox' }, caller);
+  assert.equal(local.CHROME_EXTRA_ARGS, 'own');
+  assert.equal(local.CHECKBOX_GATE, '1');
+  assert.ok(!('NODE_TEST_CONTEXT' in local));
+});
+
+test('the time limit is well above the listed time', () => {
+  for (const entry of CHECKS) assert.ok(limitOf(entry) >= 2 * (entry.seconds ?? DEFAULT_SECONDS), entry.name);
+});
+
+// ---- the runner -------------------------------------------------------------
+
+const folder = mkdtempSync(join(tmpdir(), 'run-checks-'));
+after(() => rmSync(folder, { recursive: true, force: true }));
+const script = (name, text) => writeFileSync(join(folder, name), text);
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const fake = (name, extra) => ({ name, script: `${name}.mjs`, args: [], env: 'none', seconds: 1, ...extra });
+
+function run(checks, args = [], env = {}) {
+  script('driver.mjs', `import { main } from ${JSON.stringify(new URL('run-checks.mjs', import.meta.url).href)};
+    process.exitCode = await main(${JSON.stringify(args)}, { checks: ${JSON.stringify(checks)}, directory: ${JSON.stringify(folder)}, grace: 200 });`);
+  const base = { ...process.env, ...env };
+  for (const name of ['NODE_TEST_CONTEXT', 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY']) if (!(name in env)) delete base[name];
+  return spawnSync(process.execPath, [join(folder, 'driver.mjs')], { env: base, encoding: 'utf8', timeout: 60000 });
+}
+
+test('every failure is reported with its output, a hanging check included', () => {
+  script('bad.mjs', "console.log('output of bad'); process.exit(3);");
+  script('throws.mjs', "throw new Error('output of throws');");
+  // Ignores the first signal and has a child that does too.
+  script('hangs.mjs', `import { spawn } from 'node:child_process';
+    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'inherit' });
+    console.log('child ' + child.pid);
+    process.on('SIGTERM', () => {});
+    setInterval(() => {}, 1000);`);
+  script('good.mjs', "console.log('output of good');");
+  const summary = join(folder, 'summary.md');
+  const done = run([fake('bad'), fake('hangs', { limit: 2 }), fake('throws'), fake('good')], [],
+    { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary });
+  assert.equal(done.status, 1, done.stdout + done.stderr);
+  const out = done.stdout;
+  assert.match(out, /::group::bad\noutput of bad\n::endgroup::\nFAIL bad in \d+ s: exit 3/);
+  assert.match(out + done.stderr, /output of throws/);
+  assert.match(out, /FAIL hangs in \d+ s: stopped after 2 s/);
+  assert.match(out, /::group::good\noutput of good\n::endgroup::\nPASS good/);
+  assert.match(out, /1 of 4 checks passed\./);
+  for (const name of ['bad', 'hangs', 'throws']) assert.match(out, new RegExp(`::error::FAILED ${name} after \\d+ s`));
+  assert.equal(alive(Number(/child (\d+)/.exec(out)[1])), false, 'the child of the hanging check still runs');
+  assert.match(readFileSync(summary, 'utf8'), /3 of 4 failed[\s\S]*\| bad \| \*\*exit 3\*\* \|[\s\S]*\| good \| passed \|/);
+});
+
+test('a run that passes exits 0, leaves nothing running, and takes names', () => {
+  script('leaves.mjs', `import { spawn } from 'node:child_process';
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+    console.log('left ' + child.pid);
+    child.unref();`);
+  script('other.mjs', "console.log('other ran');");
+  const done = run([fake('leaves'), fake('other')], ['leaves']);
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.doesNotMatch(done.stdout, /other ran/);
+  assert.equal(alive(Number(/left (\d+)/.exec(done.stdout)[1])), false);
+  assert.equal(run([fake('other')], ['nothing']).status, 2);
+});

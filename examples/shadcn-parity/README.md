@@ -98,8 +98,9 @@ lines, icon buttons and their placement, and reloading after a rebuild. The
 [text check](verify-viewer-texts.mjs) covers the descriptions, the row texts
 and the panel.
 
-The [interaction runner](verify-documented.mjs) starts a separate Chrome session
-for each component test. Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
+The [check runner](run-checks.mjs) runs each entry of [the list of
+checks](checks.mjs) in its own process, with its own Chrome session (see [Run
+the checks](#run-the-checks-1378)). Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
 Set `VIEWER_OUT` to retain screenshots and `coverage.json`. Its `missingExamples`
 records which pinned example names still need a separate comparison row.
 A passing load status means the renderer mounted successfully.
@@ -142,8 +143,8 @@ VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-layout.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-texts.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-results.mjs
-# Requires a WebGPU adapter
-VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
+# Every check of the list; requires a WebGPU adapter
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/run-checks.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_
 ```
 
@@ -153,6 +154,39 @@ output directory also contains an open menu, Table and `coverage.json`.
 The GPU check records the open submenu, Login focus and both RTL languages.
 A pane marked `pass` mounted a preview. A `gap` identifies an unavailable preview and
 `unsupported` means the browser could not start WebGPU.
+
+### Run the checks (#1378)
+
+[checks.mjs](checks.mjs) lists every browser check that CI runs here, with its
+script, arguments, environment and measured time. After `./build.sh`:
+
+```sh
+node examples/shadcn-parity/run-checks.mjs                  # every check
+node examples/shadcn-parity/run-checks.mjs dialog drawer    # by name
+node examples/shadcn-parity/run-checks.mjs --list           # the names
+node examples/shadcn-parity/run-checks.mjs --part 2/8       # one CI part
+```
+
+A failing check does not stop the others; the run names all of them at the end
+and exits 1. A check that runs past its limit is stopped, with its children, and
+counts as failed. The browser flags for the CI runner are applied only where
+`CI` is `true`; a local run keeps your own `CHROME_EXTRA_ARGS`. A run of every
+check writes over `screenshots/` (`capture.mjs`).
+
+**A new check** goes into `CHECKS`, with the seconds it took. A `verify-*.mjs`
+script that is neither there nor named as not run in CI fails
+`checks.test.mjs`. Then update the list of everything CI runs, and read its
+diff:
+
+```sh
+node .github/scripts/ci-checks.mjs --write
+```
+
+**CI.** `shadcn-parity-build` builds once and the other parity jobs unpack that
+build ([the setup action](../../.github/actions/parity-setup/action.yml)).
+`shadcn-parity-browser` runs the list in 8 jobs of about the same time; its job
+summary shows the seconds of every check, to update the list. The tests that
+need neither build nor browser are in `shadcn-parity-tools`.
 
 ### Compare every viewer example (#1303)
 
@@ -210,11 +244,21 @@ partial run, another width than 640 px, an unknown adapter, uncommitted changes
 under `crates/` or this example, and a viewer built from another revision. To record a finished run, for example from a CI artifact:
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
 
-**CI.** The `shadcn-parity-compare` job tests the tool
-(`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`,
-`verify-viewer-example.mjs`), runs the comparison
-without gating, adds the table to the job summary and keeps the output for 14
-days as the `viewer-comparison` artifact.
+**CI.** The comparison runs in 4 jobs, `shadcn-parity-compare`, each with a
+quarter of the work (`--part i/N`, [compare-parts.mjs](compare-parts.mjs)).
+`shadcn-parity-compare-table` joins them, adds the table to the job summary and
+keeps the output for 14 days as the `viewer-comparison` artifact:
+
+```sh
+node examples/shadcn-parity/compare-viewer.mjs --join <folder>... --out <folder>
+```
+
+The join refuses a missing part, a component in two parts, and parts of another
+revision, width or thresholds. Parts of two browser versions or graphics
+adapters join with a warning. Differences never gate; a part
+without a result fails. The tests of the tool (`viewer-diff.test.mjs`,
+`verify-viewer-comparison.mjs`, `verify-viewer-example.mjs`) are among the
+checks above.
 
 ### See the results in the viewer (#1334)
 

@@ -1,0 +1,179 @@
+// The browser checks of the parity fixture: one entry per command, run by
+// `run-checks.mjs`. CI spreads them over `PARTS` jobs by their measured time.
+// `checks.test.mjs` holds this list against the scripts on disk and `ci.yml`.
+
+/** The number of CI jobs: `shadcn-parity-browser` in `ci.yml` has this matrix. */
+export const PARTS = 8;
+
+/** The planned time of an entry that was never measured. */
+export const DEFAULT_SECONDS = 120;
+
+// `--no-sandbox`: the CI runner has no user-namespace sandbox for Chrome.
+// Headless Linux can report no pointing device, which disables hover styles.
+const POINTER = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+// Chrome's recipe for WebGPU without a GPU: ANGLE's Vulkan backend on the
+// Lavapipe driver that CI installs.
+const WEBGPU = '--no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu';
+// 60 s, against the scripts' own 30 s: Lavapipe is slow on a shared runner.
+const WAIT = '60000';
+
+/**
+ * `browser` variables describe the CI machine: they are applied only where `CI`
+ * is `true`, so that a local run keeps its own. `always` variables are part of
+ * what a check asserts.
+ */
+export const ENVIRONMENTS = {
+  none: {},
+  // These checks dispatch mouse hover.
+  viewer: { browser: { CHROME_EXTRA_ARGS: `--no-sandbox --disable-gpu ${POINTER}` } },
+  headless: { browser: { CHROME_EXTRA_ARGS: '--no-sandbox' } },
+  webgpu: { browser: { CHROME_EXTRA_ARGS: WEBGPU, WEBGPU_SMOKE_REAL_WAIT_MS: WAIT } },
+  'webgpu-pointer': { browser: { CHROME_EXTRA_ARGS: `${WEBGPU} ${POINTER}`, WEBGPU_SMOKE_REAL_WAIT_MS: WAIT } },
+  checkbox: {
+    browser: { CHROME_EXTRA_ARGS: WEBGPU, WEBGPU_SMOKE_REAL_WAIT_MS: WAIT },
+    always: { CHECKBOX_GATE: '1', CHECKBOX_OUT: 'examples/shadcn-parity/dist/checkbox-measurements' },
+  },
+};
+
+// `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
+const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
+const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
+
+// `seconds` is the slowest of three CI runs; a run prints the times again in
+// its job summary. The two directions of the WebGPU transcript were measured
+// together and are split by halves here.
+export const CHECKS = [
+  check('viewer-tests', 11, 'viewer', 'viewer.test.mjs'),
+  check('viewer-results-tests', 11, 'viewer', 'viewer-results.test.mjs'),
+  check('viewer', 60, 'viewer'),
+  check('viewer-layout', 20, 'viewer'),
+  check('viewer-texts', 20, 'viewer'),
+  check('viewer-results', 10, 'viewer'),
+  check('browser-startup', 47, 'none'),
+  check('checkbox-readiness', 15, 'headless'),
+  // Gates on the `known-gaps.mjs` allowlist.
+  check('computed-styles', 17, 'headless', 'compare-computed-styles.mjs', ['--mode', 'release']),
+  // A real gate, never `continue-on-error`: it drives the page over CDP and
+  // waits in real time (`--virtual-time-budget` only fast-forwards timers, so
+  // it proves nothing about a slow adapter). It logs the time it really waited.
+  check('webgpu-smoke', 84, 'webgpu', 'webgpu-smoke.mjs'),
+
+  check('accordion', 26),
+  check('text-line-height', 30),
+  check('script-fonts', 351),
+  check('hover-effects', 698),
+  check('alert-dialog', 37),
+  check('alert-dialog-focus', 90),
+  check('alert-dialog-panel', 16),
+  check('alert-dialog-parity', 51),
+  check('attachment', 22),
+  check('avatar', 10),
+  check('breadcrumb', 11),
+  check('bubble', 9),
+  check('button-canvas', 16),
+  check('calendar', 27),
+  check('card', 11),
+  check('carousel', 22),
+  check('chart', 7),
+  check('checkbox', 9),
+  check('code-block', 18),
+  check('code-block-reference', 4),
+  check('collapsible', 12),
+  check('combobox', 8),
+  check('command', 8),
+  check('context-menu', 28),
+  check('data-table', 14),
+  check('date-picker', 8),
+  check('dialog', 8),
+  check('dialog-parity', 189),
+  check('viewer-overlays', 54),
+  check('modal-backdrop', 189),
+  check('direction', 13),
+  check('drawer', 41),
+  check('drawer-parity', 168),
+  check('dropdown-menu', 30),
+  check('empty', 21),
+  check('field', 28),
+  check('field-slider', 15),
+  check('hover-card', 14),
+  check('input', 12),
+  check('input-form', 11),
+  check('input-group', 44),
+  check('input-otp', 27),
+  check('item', 31),
+  check('kbd', 17),
+  check('label', 18),
+  check('marker', 17),
+  check('menubar', 36),
+  check('message', 34),
+  scroller('dom', 83, 'dom'),
+  scroller('reference', 83, 'reference'),
+  scroller('gpu-ltr', 645, 'gpu', '--dir', 'ltr'),
+  scroller('gpu-rtl', 660, 'gpu', '--dir', 'rtl'),
+  scroller('motion-dom', 11, 'dom', '--motion'),
+  scroller('motion-reference', 10, 'reference', '--motion'),
+  scroller('motion-gpu', 109, 'gpu', '--motion'),
+  check('native-select', 34),
+  check('navigation-menu', 52),
+  check('pagination', 29),
+  check('popover', 43),
+  check('progress', 29),
+  check('questionnaire', 267),
+  check('radio-group', 31),
+  check('resizable', 61),
+  check('scroll-area', 63),
+  check('select', 67),
+  check('separator', 25),
+  check('sheet', 51),
+  check('sidebar', 52),
+  check('skeleton', 43),
+  check('slider', 39),
+  check('switch', 57),
+  check('spinner', 86),
+
+  // Live DOM pixels and trusted input in all three panes. Some Linux compositor
+  // paths return uniform WebGPU crops; the check reports that canvas evidence as
+  // unavailable and still gates DOM pixels and input.
+  check('checkbox-measure', 46, 'checkbox', 'measure-checkbox.mjs'),
+  // Independently decodes the retained real Chrome screenshots, checks the
+  // captured identities and rejects blank, wrong-size or displaced controls. It
+  // needs no canvas of this run; CI's development Wasm is not claimed to be the
+  // captured release Wasm.
+  check('checkbox-canvas-retained', 1, 'none', 'verify-checkbox-canvas.mjs', ['--retained']),
+
+  // The tools of the viewer comparison and of the viewer lock.
+  check('viewer-diff-tests', 1, 'webgpu-pointer', 'viewer-diff.test.mjs'),
+  check('viewer-comparison', 300, 'webgpu-pointer'),
+  check('viewer-example', 25, 'webgpu-pointer'),
+  check('viewer-lock-tests', 10, 'webgpu-pointer', 'viewer-lock.test.mjs'),
+  check('viewer-lock', 285, 'webgpu-pointer'),
+
+  // Non-gating on pixels: each page's own self-check must pass. It writes over
+  // the files in `screenshots/`, so it stays last in the list and in its part.
+  check('capture', 33, 'headless', 'capture.mjs'),
+];
+
+/** `verify-*.mjs` scripts that another job runs: `{ script, job }`. */
+export const RUN_ELSEWHERE = [];
+
+/** `verify-*.mjs` scripts that no CI job runs. */
+export const NOT_IN_CI = [
+  { script: 'verify-color-scheme.mjs', reason: 'never wired into CI; run by hand (README, #534)' },
+  { script: 'verify-checkbox-focus.mjs', reason: 'rechecks capture folders that are made by hand (README, #276)' },
+];
+
+/**
+ * Splits the entries into `count` parts of about the same time: the longest
+ * first, each into the part with the least time so far. A part keeps the order
+ * of the list.
+ */
+export function partition(entries, count) {
+  const seconds = entry => entry.seconds ?? DEFAULT_SECONDS;
+  const parts = Array.from({ length: count }, () => ({ seconds: 0, names: new Set() }));
+  for (const entry of [...entries].sort((a, b) => seconds(b) - seconds(a) || (a.name < b.name ? -1 : 1))) {
+    const part = parts.reduce((least, candidate) => (candidate.seconds < least.seconds ? candidate : least));
+    part.seconds += seconds(entry);
+    part.names.add(entry.name);
+  }
+  return parts.map(part => ({ seconds: part.seconds, entries: entries.filter(entry => part.names.has(entry.name)) }));
+}
