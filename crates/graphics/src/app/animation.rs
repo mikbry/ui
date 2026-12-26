@@ -890,7 +890,6 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "the engine drops w-full, w-2/3, flex-1 and aspect-video (#1368)"]
         fn bars_follow_width_and_aspect_classes() {
             let view = View::new()
                 .class("flex flex-col w-80 gap-2")

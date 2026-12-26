@@ -2065,11 +2065,19 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return Measured::new(width, height);
         }
         if type_name == "skeleton" {
-            // A placeholder has no content, only authored sizes.
+            // A placeholder has no content, only authored sizes. The
+            // properties are inline styles in the DOM, so they beat classes.
             let prop = |name: &str| props.get(name).and_then(|v| v.as_f64()).map(|v| v as f32);
-            let width = prop("width")
+            let mut width = prop("width")
                 .or_else(|| mikui_layout::explicit_width_px(style))
                 .unwrap_or(100.0);
+            // `flex-1` on an empty box starts from nothing, so a row's
+            // natural width query must not reserve the default for it.
+            let authored =
+                prop("width").is_some() || mikui_layout::explicit_width_px(style).is_some();
+            if style.flex_grow && !authored && _max_width_px.is_none() {
+                width = 0.0;
+            }
             let height = prop("height")
                 .or_else(|| mikui_layout::explicit_height_px(style))
                 .unwrap_or(16.0);

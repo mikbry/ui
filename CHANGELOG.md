@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **Authored widths take effect in the shared layout engine (#1368).** `max-w-xs` to `max-w-3xl`, `w-full`, `w-a/b` and `aspect-video` were dropped as unknown, so boxes spanned their parent and a `Skeleton` stayed 100 x 16; `mikui_runtime::ResolvedStyle` gains the fields `width_fraction` and `aspect_video`, so a struct literal of it must set them.
 - `mikui_runtime::ResolvedStyle` gains the field `rounded_full`, so a struct literal of it needs it. (#1367)
 - **Skeleton has the reference's look and pulse (#1367).** Web gives it a fill, corners and an opacity pulse of two seconds, which an application drew itself before. Graphics rounds it by 8 px (was 6), honours `rounded-full`, `w-N` and `h-N`, and asks for frames while one is visible. Both stand still under reduced motion.
 - `mikui_runtime::reconcile::Outcome` gains the field `panics` and `ReconcileError` the variant `Panicked`, so exhaustive patterns of them need it. (#1364)
