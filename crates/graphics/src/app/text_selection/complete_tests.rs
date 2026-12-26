@@ -335,6 +335,74 @@ fn with_factory(row: Box<Row>) -> Window {
     w
 }
 
+/// Building these registers actions, bindings and closed overlays, none of
+/// which may count as a change of the tree.
+#[test]
+fn rows_of_controls_and_closed_overlays_are_copied() {
+    use mikui_core::components::{
+        Avatar, Badge, Checkbox, Collapsible, Dialog, DropdownMenu, Item, MenuEntry, Select,
+        TextField, Tooltip,
+    };
+
+    type Extra = fn() -> View;
+    let extras: [(&str, Extra); 11] = [
+        ("checkbox", || View::new().child(Checkbox::new())),
+        ("button", || {
+            View::new().child(Button::new("act").on_press(|| {}))
+        }),
+        ("badge", || View::new().child(Badge::new("new"))),
+        ("field", || View::new().child(TextField::new("value"))),
+        ("select", || {
+            View::new().child(Select::new().option("a").option("b"))
+        }),
+        ("native select", || {
+            View::new().child(Select::native("pick").option("a").option("b"))
+        }),
+        ("menu", || {
+            View::new().child(DropdownMenu::new(Button::new("more")).entries([MenuEntry::new("a")]))
+        }),
+        ("dialog", || View::new().child(Dialog::new("open", "title"))),
+        ("tooltip", || {
+            View::new().child(Tooltip::description(Button::new("help"), "caption"))
+        }),
+        ("avatar", || View::new().child(Avatar::new("AB"))),
+        ("item", || {
+            View::new()
+                .child(Item::new("item").link("/there"))
+                .child(Collapsible::new("fold").child(Text::new("inside")))
+        }),
+    ];
+    for (name, extra) in extras {
+        let mut w = window(
+            Mikui::new().child(
+                column().child(
+                    ScrollArea::windowed(200, height(), move |index| {
+                        View::new()
+                            .class("flex gap-4")
+                            .child(Text::new(format!("row {index}")))
+                            .child(extra())
+                    })
+                    .class("h-96"),
+                ),
+            ),
+        );
+        w.click(w.start("row 0"));
+        w.select_all();
+        assert!(w.mounted().len() < 200);
+        let copied = w
+            .copy_without_a_trace()
+            .unwrap_or_else(|| panic!("nothing copied from rows with a {name}"));
+        for index in [0, 199] {
+            assert!(
+                copied
+                    .lines()
+                    .any(|line| line.contains(&format!("row {index}"))),
+                "{name}: row {index}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_edit_by_a_factory_outside_its_row_copies_nothing() {
     let edit = Rc::new(Cell::new(false));

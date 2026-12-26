@@ -87,8 +87,12 @@ own, with an end of the selection part of the way through that collection or
 after it. The texts before the collection can be placed. Scroll the row back into
 view.
 
-`InteractionState::complete_copy` is this copy for a host of your own;
-`copied_text` covers the mounted rows only. Dragging above or below a collection
+The window needs a `PlatformHost` with a clipboard, as for a text field. The
+AppKit host has one; a winit window copies nothing until it is given one.
+
+`InteractionState::complete_copy` is this copy for a host of your own, which
+gives it up when `AppTree::epoch` or the root's `subtree_revision` moves between
+two steps; `copied_text` covers the mounted rows only. Dragging above or below a collection
 reaches its first or last mounted text; there is no automatic scrolling.
 
 ## Fixed-height gap
