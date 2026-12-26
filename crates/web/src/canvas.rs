@@ -268,6 +268,174 @@ fn painted_quads(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Valu
     quads
 }
 
+/// How far outside its node a shape still counts as the node's, as a ring does.
+const PAINT_REACH: f32 = 8.0;
+
+/// Every quad and vector path painted on or just around `within`, as
+/// [`CanvasHandle::debug_painted_shapes`] returns them.
+fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Value> {
+    let mut transforms = vec![ActiveTransform::IDENTITY];
+    let mut layers = Vec::new();
+    let mut shapes = Vec::new();
+    for primitive in primitives {
+        let active = transforms[transforms.len() - 1];
+        let shape = match primitive {
+            Primitive::PushTransform(local) => {
+                transforms.push(active.compose_local(*local));
+                None
+            }
+            Primitive::PopTransform => {
+                transforms.pop();
+                None
+            }
+            Primitive::PushLayer(layer) => {
+                let rect = layer.rect;
+                layers.push(serde_json::json!({
+                    "opacity": layer.opacity,
+                    "rect": [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height],
+                }));
+                None
+            }
+            Primitive::PopLayer => {
+                layers.pop();
+                None
+            }
+            Primitive::Quad(quad) => {
+                let corners = quad.corner_radii;
+                Some(PaintedShape {
+                    rect: quad.rect,
+                    fill: Some(quad.fill),
+                    radii: Some([
+                        corners.top_left,
+                        corners.top_right,
+                        corners.bottom_right,
+                        corners.bottom_left,
+                    ]),
+                    border: quad.stroke.map(|stroke| (stroke.color, stroke.width)),
+                })
+            }
+            Primitive::VectorPath(path) => PaintedShape::path(path),
+            Primitive::VectorPathWithBorder {
+                fill,
+                border,
+                border_color,
+            } => PaintedShape::path(fill).map(|shape| PaintedShape {
+                // The border is the fill's contour and then the inner one.
+                border: contours(&border.commands)
+                    .get(1)
+                    .map(|inner| (*border_color, left(inner) - fill.path.bounds.min.x)),
+                ..shape
+            }),
+            _ => None,
+        };
+        let Some(shape) = shape else { continue };
+        let reach = within.expand(PAINT_REACH);
+        if shape.rect.origin.x < reach.origin.x
+            || shape.rect.origin.y < reach.origin.y
+            || shape.rect.width_end() > reach.width_end()
+            || shape.rect.height_end() > reach.height_end()
+        {
+            continue;
+        }
+        let rect = active.affine.transform_rect_bounds(shape.rect);
+        let scale = active.affine.a.hypot(active.affine.b);
+        let color = |c: mikui_graphics::Color| [c.r, c.g, c.b, c.a];
+        shapes.push(serde_json::json!({
+            "rect": [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height],
+            "fill": shape.fill.map(color),
+            "radii": shape.radii.map(|radii| radii.map(|radius| radius * scale)),
+            "border": shape.border.map(|(ink, width)| {
+                serde_json::json!({"color": color(ink), "width": width * scale})
+            }),
+            "opacity": active.opacity,
+            "layers": layers,
+        }));
+    }
+    shapes
+}
+
+struct PaintedShape {
+    rect: Rect,
+    fill: Option<mikui_graphics::Color>,
+    /// Unknown for a path that is not a rounded box.
+    radii: Option<[f32; 4]>,
+    border: Option<(mikui_graphics::Color, f32)>,
+}
+
+impl PaintedShape {
+    /// A filled path, or the ring between two contours.
+    fn path(path: &mikui_graphics::PlacedVectorPath) -> Option<Self> {
+        let ink = path.fill_color?;
+        let bounds = path.path.bounds;
+        let scale = path.scale_px_per_unit;
+        // Path space is y-up, from the origin.
+        let rect = Rect::new(
+            Point::new(
+                path.origin_px[0] + bounds.min.x * scale,
+                path.origin_px[1] - bounds.max.y * scale,
+            ),
+            Size::new(
+                (bounds.max.x - bounds.min.x) * scale,
+                (bounds.max.y - bounds.min.y) * scale,
+            ),
+        );
+        let contours = contours(&path.path.commands);
+        let radius = contours.first().and_then(|outer| rounded_box_radius(outer));
+        let radii = radius.map(|radius| [(radius - bounds.min.x) * scale; 4]);
+        Some(match contours.get(1) {
+            Some(inner) => Self {
+                rect,
+                fill: None,
+                radii,
+                border: Some((ink, (left(inner) - bounds.min.x) * scale)),
+            },
+            None => Self {
+                rect,
+                fill: Some(ink),
+                radii,
+                border: None,
+            },
+        })
+    }
+}
+
+fn contours(commands: &[mikui_vector::PathCommand]) -> Vec<&[mikui_vector::PathCommand]> {
+    commands
+        .split_inclusive(|command| matches!(command, mikui_vector::PathCommand::Close))
+        .collect()
+}
+
+/// The leftmost x of a contour's on-curve points.
+fn left(contour: &[mikui_vector::PathCommand]) -> f32 {
+    use mikui_vector::PathCommand;
+    contour
+        .iter()
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(point)
+            | PathCommand::LineTo(point)
+            | PathCommand::CubicTo { to: point, .. } => Some(point.x),
+            _ => None,
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Where the top edge of a rounded box starts: a move, four edges each with a
+/// corner, and a close.
+fn rounded_box_radius(contour: &[mikui_vector::PathCommand]) -> Option<f32> {
+    use mikui_vector::PathCommand;
+    match contour {
+        [PathCommand::MoveTo(start), corners @ .., PathCommand::Close]
+            if corners.len() == 8
+                && corners.chunks(2).all(|pair| {
+                    matches!(pair, [PathCommand::LineTo(_), PathCommand::CubicTo { .. }])
+                }) =>
+        {
+            Some(start.x)
+        }
+        _ => None,
+    }
+}
+
 /// What the frame's target is cleared with. The canvas ignores alpha except
 /// while a scrim is mixed by the browser, and a scrim reads the target back as
 /// premultiplied values: a target that is sampled is cleared opaque, or a
@@ -7377,6 +7545,47 @@ impl CanvasHandle {
                 .map(|layout| (layout.node, painted_quads(&scene.primitives, layout.rect)))
                 .collect();
             (linear, nodes)
+        })
+    }
+
+    /// Test/debug: for each custom node in layout order, its box, its hit
+    /// rects, whether it has the focus, and every shape painted on or around
+    /// it, with the transforms and layers in effect.
+    pub fn debug_painted_shapes(&self) -> Vec<(NodeId, serde_json::Value)> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let json = |rect: Rect| {
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            };
+            app.layouts
+                .iter()
+                .filter(|layout| {
+                    let node = app.core.tree().get(layout.node);
+                    node.is_some_and(|node| matches!(node.kind, NodeKind::Custom { .. }))
+                })
+                .map(|layout| {
+                    let hits: Vec<_> = app
+                        .hit_tests
+                        .iter()
+                        .filter(|hit| hit.node == layout.node)
+                        .map(|hit| json(hit.rect))
+                        .collect();
+                    let value = serde_json::json!({
+                        "box": json(layout.rect),
+                        "hits": hits,
+                        "focused": app.interaction.focused_node == Some(layout.node),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                    });
+                    (layout.node, value)
+                })
+                .collect()
         })
     }
 

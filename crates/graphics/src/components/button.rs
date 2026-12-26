@@ -625,20 +625,27 @@ pub(crate) fn emit_focus_ring_with_radii(
     radii: CornerRadii,
     color: Color,
 ) {
-    let outset = FOCUS_RING_HALO_WIDTH_PX;
+    emit_ring(scene, rect, radii, FOCUS_RING_HALO_WIDTH_PX, color);
+}
+
+/// A CSS `box-shadow: 0 0 0 width color` around a box with `radii`.
+pub(crate) fn emit_ring(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    width: f32,
+    color: Color,
+) {
     scene.quad(Quad {
-        rect: rect.expand(outset),
+        rect: rect.expand(width),
         fill: Color::TRANSPARENT,
         corner_radii: CornerRadii {
-            top_left: radii.top_left + outset,
-            top_right: radii.top_right + outset,
-            bottom_left: radii.bottom_left + outset,
-            bottom_right: radii.bottom_right + outset,
+            top_left: radii.top_left + width,
+            top_right: radii.top_right + width,
+            bottom_left: radii.bottom_left + width,
+            bottom_right: radii.bottom_right + width,
         },
-        stroke: Some(Stroke {
-            color,
-            width: FOCUS_RING_HALO_WIDTH_PX,
-        }),
+        stroke: Some(Stroke { color, width }),
     });
 }
 

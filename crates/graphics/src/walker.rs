@@ -1539,52 +1539,18 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return Measured::new(size.width, size.height);
         }
         if type_name == "toggle" {
-            // `"toggle"` is the one `measure_custom` arm an explicit `width`
-            // prop can't simply replace the whole reservation for: both
-            // `ToggleRenderer::render` and `components::toggle_with_label`
-            // always treat `width` as the *track*'s own width and paint any
-            // label starting right after it (`rect.origin.x +
-            // rect.size.width + style.label_gap`), regardless of what
-            // `width` is — so the label's own reservation has to be added
-            // on top of whatever track width is in effect, not dropped by
-            // falling into the generic override below. A review finding
-            // caught the pre-fix version of this: `width: 44.0` alongside a
-            // long label painted that label on top of the *next* sibling,
-            // since the generic override reserved only the bare 44px track
-            // and threw away the measured label width entirely.
-            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-            let label_width = if label.is_empty() {
-                0.0
-            } else {
-                // #580/#598 review follow-up: real glyph measurement, against the same
-                // `text_system`/`slug_font_id` `ToggleRenderer::render`
-                // paints this label with (`FontWeight::Regular` resolves
-                // to `self.slug_font_id` the same way `ctx.slug_font_id`
-                // does there) — not a flat per-glyph average, which
-                // undershot the bundled Lato font badly enough that an
-                // ordinary label like "On" underflowed the render path's
-                // own ellipsis-fallback threshold.
-                let label_style = self.theme.toggle().label_style;
-                crate::components::TOGGLE_LABEL_GAP_PX
-                    + crate::components::measure_label_width(
-                        self.text_system,
-                        self.slug_font_id.unwrap_or(FontId::BITMAP),
-                        label_style.font_size_px,
-                        label_style.line_height_px,
-                        label,
-                    )
-            };
-            let track_width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(44.0);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(24.0);
-            return Measured::new(track_width + label_width, height);
+            // The renderer places the track and the label with the same
+            // numbers (#580): an explicit `width` is the track's, and the
+            // label is still reserved after it.
+            let style = self.theme.toggle_sized(crate::bridge::switch_size(props));
+            let size = crate::components::ToggleMetrics::new(
+                props,
+                &style,
+                self.text_system,
+                self.slug_font_id.unwrap_or(FontId::BITMAP),
+            )
+            .size();
+            return Measured::new(size.width, size.height);
         }
         if matches!(type_name, "kbd" | "kbd_group") {
             let size = crate::components::kbd::layout(
@@ -11565,7 +11531,8 @@ mod tests {
             "a toggle with a label must reserve more width than one without"
         );
         assert_eq!(
-            unlabeled.size.width, 44.0,
+            unlabeled.size.width,
+            theme.toggle().width,
             "an unlabeled toggle keeps the plain track-only default width"
         );
 
@@ -11610,7 +11577,7 @@ mod tests {
             50.0 + (labeled.size.width - unlabeled.size.width),
             "with a label, an explicit `width` sets only the track's own \
              width — the label still reserves the same extra width on top \
-             of it that it does over the plain 44px default track"
+             of it that it does over the default track"
         );
     }
 

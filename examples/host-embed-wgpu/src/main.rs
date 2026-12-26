@@ -1891,11 +1891,12 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         "Audio (M)",
         theme.body_style(),
     );
+    let switch = theme.toggle();
     let toggle_rect = Rect::new(
-        Point::new(rect.width_end() - 44.0, y - 2.0),
-        Size::new(44.0, 24.0),
+        Point::new(rect.width_end() - switch.width, y),
+        Size::new(switch.width, switch.height),
     );
-    toggle(scene, toggle_rect, !hud.mute, &theme.toggle());
+    toggle(scene, toggle_rect, !hud.mute, &switch);
     y += 20.0 + 16.0;
 
     label(

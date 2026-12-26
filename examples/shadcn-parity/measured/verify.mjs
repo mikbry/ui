@@ -5,11 +5,12 @@
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
 // "node" in the WebGPU pane. A spec with "verify" instead has every stored
-// cell driven on the DOM page of its specimens: "renderers" says which are
-// checked, "control" what takes the pointer and the keyboard, and "skip" the
-// axis values that are not on the page. Every difference is printed, then the
-// exit code is 1.
+// cell driven on the pages of its specimens: "renderers" says which are
+// checked, "control" what takes the pointer and the keyboard in the DOM, and
+// "skip" the axis values that are not on the page. verify-canvas.mjs says what
+// "webgpu" also needs. Every difference is printed, then the exit code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } from './measure.mjs';
+
+import { canvasPage } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -45,6 +48,21 @@ const compared = { dom: 0, webgpu: 0, parts: 0 };
 const shown = new Set();
 const differ = (at, renderer, property, expected, found) =>
   differences.add(`${at.component} ${at.part} ${at.cell} ${renderer} ${property}: expected ${expected}, found ${found}`);
+
+// Pages that drive their own browser run side by side.
+const BROWSERS = Math.min(6, availableParallelism());
+let running = 0;
+const waiting = [];
+async function pooled(task) {
+  while (running >= BROWSERS) await new Promise(resume => waiting.push(resume));
+  running++;
+  try {
+    return await task();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
 
 // The functions below run in the page.
 const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -652,6 +670,40 @@ async function verifyCells(system, spec, data, page) {
   return visited.size;
 }
 
+async function verifySpecimens(system, spec, data) {
+  const list = pages(system, spec);
+  const renderers = new Set(spec.verify.renderers);
+  const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells));
+  const skip = Object.entries(spec.verify.skip ?? {});
+  const here = stored.filter(key => !skip.some(([axis, value]) => cellValues(key)[axis] === value)).length;
+  const before = compared.parts;
+  const dom = renderers.has('dom')
+    ? Promise.all(list.map(page => pooled(() => verifyCells(system, spec, data, page)))) : Promise.resolve();
+  const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
+    const check = canvasPage({ origin, system, spec, data, page, report: differ });
+    await pooled(check.before);
+    await Promise.all(check.tasks.map(pooled));
+    return check.after();
+  }));
+  const [, tallies] = await Promise.all([dom, canvas]);
+  const offPage = `${stored.length - here} cells are not on the page (${JSON.stringify(spec.verify.skip)})`;
+  if (renderers.has('dom')) {
+    const states = compared.parts - before;
+    console.log(`${data.component}: compared ${states} part states in DOM: ${here} stored cells`
+      + `${data.pressed ? ` and ${states - here} pressed ones against hover` : ''}; ${offPage}`);
+  } else console.log(`not verified: ${data.component} in DOM`);
+  if (!renderers.has('webgpu')) return console.log(`not verified: ${data.component} in WebGPU`);
+  const sum = read => tallies.reduce((total, tally) => total + read(tally), 0);
+  const largest = {};
+  for (const tally of tallies) {
+    for (const [name, value] of Object.entries(tally.largest)) largest[name] = Math.max(largest[name] ?? 0, value);
+  }
+  console.log(`${data.component}: compared ${sum(t => t.cells.linear.size)} cells of each part in WebGPU, `
+    + `${sum(t => t.cells.direct.size)} of them also drawn directly, and ${sum(t => t.pixels)} pixels; ${offPage}`);
+  console.log(`${data.component}: largest pixel difference from the reference, of 255: `
+    + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
+}
+
 async function main(wantedComponents) {
   const found = new Set(), skipped = new Set();
   for (const name of readdirSync(here).sort()) {
@@ -671,18 +723,9 @@ async function main(wantedComponents) {
       found.add(component);
       const data = json(join(folder, `${component}.json`));
       if (spec.verify) {
-        const unknown = spec.verify.renderers.filter(renderer => renderer !== 'dom');
-        if (unknown.length) throw new Error(`${component}: cells are only checked in DOM, not ${unknown}`);
-        const before = compared.parts;
-        for (const page of pages(system, spec)) await verifyCells(system, spec, data, page);
-        const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells));
-        const skip = Object.entries(spec.verify.skip ?? {});
-        const here = stored.filter(key => !skip.some(([axis, value]) => cellValues(key)[axis] === value)).length;
-        const states = compared.parts - before;
-        console.log(`${component}: compared ${states} part states in DOM: ${here} stored cells`
-          + `${data.pressed ? ` and ${states - here} pressed ones against hover` : ''}; `
-          + `${stored.length - here} cells are not on the page (${JSON.stringify(spec.verify.skip)})`);
-        console.log(`not verified: ${component} in WebGPU`);
+        const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
+        if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
+        await verifySpecimens(system, spec, data);
         continue;
       }
       for (const [id, part] of Object.entries(spec.parts)) {
@@ -707,7 +750,7 @@ async function main(wantedComponents) {
   const unknown = wantedComponents.filter(component => !found.has(component) && !skipped.has(component));
   if (unknown.length || (!found.size && !skipped.size)) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
   for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);
-  console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
+  if (compared.dom || compared.webgpu) console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
   for (const line of differences) console.error(line);
   if (differences.size) {
     console.error(`${differences.size} differences`);

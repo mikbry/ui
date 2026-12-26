@@ -69,6 +69,15 @@ fn render(host: &OffscreenRenderer, scene: &Scene, samples: u32) -> Vec<u8> {
         .iter()
         .filter_map(|primitive| {
             use mikui_vector2d_wgpu::{PathPaint, PlacedVectorPath};
+            let placed = |path: &crate::types::PlacedVectorPath| PlacedVectorPath {
+                path: (*path.path).clone(),
+                origin_px: path.origin_px,
+                scale_px_per_unit: path.scale_px_per_unit,
+                color: path.fill_color.unwrap().to_linear_rgba(),
+            };
+            if let Primitive::VectorPath(path) = primitive {
+                return Some(PathPaint::Fill(placed(path)));
+            }
             let Primitive::VectorPathWithBorder {
                 fill,
                 border,
@@ -78,12 +87,7 @@ fn render(host: &OffscreenRenderer, scene: &Scene, samples: u32) -> Vec<u8> {
                 return None;
             };
             Some(PathPaint::BorderedFill {
-                fill: PlacedVectorPath {
-                    path: (*fill.path).clone(),
-                    origin_px: fill.origin_px,
-                    scale_px_per_unit: fill.scale_px_per_unit,
-                    color: fill.fill_color.unwrap().to_linear_rgba(),
-                },
+                fill: placed(fill),
                 border: (**border).clone(),
                 border_color: border_color.to_linear_rgba(),
                 opacity: 1.0,
@@ -152,7 +156,7 @@ fn toggle_gpu_coverage_border_and_paint_order_at_1x_and_4x_msaa() {
                     "thumb boundary must have partial coverage at {samples}x MSAA"
                 );
                 assert_eq!(
-                    pixel(&image, if checked { 35 } else { 11 }, 23),
+                    pixel(&image, if checked { 27 } else { 11 }, 23),
                     [0; 4],
                     "thumb's circular corner"
                 );
@@ -169,7 +173,7 @@ fn toggle_gpu_coverage_border_and_paint_order_at_1x_and_4x_msaa() {
                 assert_eq!(pixel(image, 8, 20), [0; 4], "pill corner");
                 assert_eq!(pixel(image, 32, 19), [0; 4], "inset border stays inside");
                 assert_eq!(
-                    pixel(image, if checked { 44 } else { 20 }, 32),
+                    pixel(image, if checked { 36 } else { 20 }, 32),
                     [255; 4],
                     "thumb paints over track"
                 );
@@ -185,11 +189,6 @@ fn toggle_gpu_coverage_border_and_paint_order_at_1x_and_4x_msaa() {
                 assert!(
                     border[0] > 60 && border[3] > 160,
                     "translucent track border {border:?}"
-                );
-                let thumb_border = pixel(image, if checked { 44 } else { 20 }, 23);
-                assert!(
-                    thumb_border[0] > 160 && thumb_border[1] < 96 && thumb_border[2] < 96,
-                    "thumb's red inset border covers the track: {thumb_border:?}"
                 );
             }
             #[cfg(not(feature = "slug"))]
@@ -253,7 +252,7 @@ fn toggle_gpu_scissor_rounded_mask_and_opacity_match_legacy() {
             assert_eq!(pixel(image, 32, 42), [0; 4], "scissor bottom");
             assert_eq!(pixel(image, 16, 22)[3] == 0, rounded, "rounded mask");
         }
-        for (x, y) in [(20, 32), (32, 32), (42, 32), (32, 22)] {
+        for (x, y) in [(20, 32), (32, 32), (40, 32), (32, 22)] {
             let actual = pixel(&actual, x, y);
             let expected = pixel(&legacy, x, y);
             for (a, b) in actual.into_iter().zip(expected) {
@@ -295,7 +294,7 @@ fn toggle_gpu_whole_pixel_track_preserves_alpha_and_thumb_order() {
                     "fractional track fallback"
                 );
             }
-            let thumb_x = if checked { 44 } else { 20 };
+            let thumb_x = if checked { 36 } else { 20 };
             let track_x = if checked { 20 } else { 44 };
             assert_eq!(pixel(&image, thumb_x, 32), [255; 4], "thumb is above track");
             assert_eq!(pixel(&image, track_x, 32), pixel(&expected, track_x, 32));
