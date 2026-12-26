@@ -603,3 +603,50 @@ fn the_owned_hosts_idle_turn_times_a_preview() {
     assert!(due && open(&app));
     assert_eq!(deadline, None);
 }
+
+/// The owned host has no redraw of its own for a highlight that is not in the
+/// tree: each input must leave a frame to draw.
+#[test]
+fn the_owned_host_opens_a_context_menu_with_entries_and_repaints_its_hover() {
+    use mikui_core::components::context_menu::ContextEntry;
+    use mikui_core::components::ContextMenu;
+
+    let chosen = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&chosen);
+    let core = Mikui::new().child(
+        ContextMenu::new("Target")
+            .entries([
+                ContextEntry::new("Copy"),
+                ContextEntry::new("More").submenu([ContextEntry::new("Nested")]),
+            ])
+            .on_select(move |index| seen.borrow_mut().push(index)),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_surface_size(600, 400, 1.0);
+    app.update_frame();
+    let hit = app.hit_test_entries()[0].clone();
+    let button = |app: &mut WgpuApp, point, button, pressed| {
+        app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+            position: at(point),
+            button,
+            pressed,
+        });
+    };
+    button(&mut app, hit.rect.center(), 1, true);
+    button(&mut app, hit.rect.center(), 1, false);
+    assert!(app.update_frame(), "the menu is drawn");
+    let open = app.rich_menus.open_context_menu(hit.node).expect("open");
+    let more = open.root.rows[1].center();
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved { position: at(more) });
+    assert!(
+        app.update_frame(),
+        "the highlight and the submenu are drawn"
+    );
+    let open = app.rich_menus.open_context_menu(hit.node).expect("open");
+    let nested = open.child.expect("a submenu").2.rows[0].center();
+    button(&mut app, nested, 0, true);
+    button(&mut app, nested, 0, false);
+    assert_eq!(*chosen.borrow(), [1]);
+    assert!(app.update_frame(), "the menu is gone");
+    assert!(!app.rich_menus.is_open_on(hit.node));
+}

@@ -409,6 +409,9 @@ pub struct WgpuApp {
     menubars: menubar::Menubars,
     #[cfg(not(target_arch = "wasm32"))]
     context_popup: Option<context_menu::Popup>,
+    /// The menus with `entries`. What the user checked in one outlives it.
+    #[cfg(not(target_arch = "wasm32"))]
+    rich_menus: crate::dropdowns::Dropdowns,
     #[cfg(not(target_arch = "wasm32"))]
     popovers: mikui_core::components::popover::Popovers,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
@@ -1071,6 +1074,8 @@ impl WgpuApp {
             menubars: menubar::Menubars::default(),
             #[cfg(not(target_arch = "wasm32"))]
             context_popup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            rich_menus: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             popovers: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2355,9 +2360,11 @@ impl WgpuApp {
                 );
                 context_menu::paint(
                     &mut self.context_popup,
+                    &mut self.rich_menus,
                     core_ref.tree_mut(),
                     &mut out.scene,
                     &mut out.hit_tests,
+                    &out.layouts,
                     &metrics,
                     self.interaction.focused_node,
                     backdrop,
@@ -2673,6 +2680,9 @@ impl WgpuApp {
             self.reset_resizable_input();
             self.menubars
                 .lose_window_focus(self.interaction.focused_node);
+            if self.open_rich_trigger().is_some() {
+                self.dismiss_context_popup();
+            }
             return;
         };
         if !session.accepts(snapshot) {
@@ -2769,6 +2779,9 @@ impl WgpuApp {
                 }
                 if self.move_resizable_drag(pointer, cursor) {
                     return;
+                }
+                if self.open_rich_trigger().is_some() {
+                    self.hover_context_row(cursor);
                 }
                 self.hover_menubar(cursor);
                 self.update_scroll_thumb_drag(cursor);
@@ -4178,7 +4191,8 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        if self.dismiss_context_popup()
+        if self.escape_rich_submenu()
+            || self.dismiss_context_popup()
             || (self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox())
         {
             self.cancel_pending_gestures();
@@ -7529,12 +7543,16 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
             )
         };
-        if !is_trigger {
+        let rich = context_menu::is_rich(core.borrow().tree(), id);
+        if !is_trigger && !rich {
             return false;
         }
 
         if self.ctrl_held || self.cmd_held || self.alt_held {
             return false;
+        }
+        if rich {
+            return self.rich_menu_key(id, physical_key, repeat);
         }
         if physical_key == PhysicalKey::Code(KeyCode::ContextMenu) && !self.shift_held
             || physical_key == PhysicalKey::Code(KeyCode::F10) && self.shift_held

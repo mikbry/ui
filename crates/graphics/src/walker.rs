@@ -2803,6 +2803,7 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
                 | "input_otp"
                 | "command_query"
                 | "context_menu_trigger"
+                | mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER
                 | "hover_card_trigger"
                 | "alert_dialog_trigger"
                 | "disclosure_trigger"

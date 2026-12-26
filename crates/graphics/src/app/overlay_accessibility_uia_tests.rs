@@ -268,7 +268,11 @@ fn a_trigger_opens_and_closes_as_expand_and_collapse_say() {
     // A submenu row, and the trigger of a Drawer that is not modal.
     assert_eq!(
         kept,
-        ["PlainDrawer: Some(\"Open\")", "submenu: Some(\"More\")"]
+        [
+            "PlainDrawer: Some(\"Open\")",
+            "submenu: Some(\"More\")",
+            "context entries, submenu: Some(\"More\")"
+        ]
     );
 }
 

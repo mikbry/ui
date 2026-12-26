@@ -613,14 +613,6 @@ fn press_custom(name: &str, overlay: impl Component + 'static, type_name: &str) 
     record_panel(name, app, closed, trigger, panel);
 }
 
-/// Record an overlay that no input opens on this renderer.
-fn record_closed(name: &str, app: &WgpuApp, panel: Option<NodeId>, why: &str) {
-    if let Some(panel) = panel {
-        assert!(node_frame(app, panel).is_none(), "it stayed closed");
-    }
-    println!("\n=== {name}\nNOT OPENED: {why}");
-}
-
 // ---------------------------------------------------------------- menus
 
 fn entries() -> [MenuEntry; 4] {
@@ -692,18 +684,49 @@ fn context_menu_items() {
 
 #[test]
 fn context_menu_rich_entries() {
-    let mut app = app_with(ContextMenu::new("Target").entries([ContextEntry::new("Copy")]));
+    let mut app = app_with(rich_menu(|_| {}));
+    let closed = texts(&app);
     let trigger = custom(&app, "rich_context_menu_trigger");
     let point = center(&app, trigger);
-    let handled = app.handle_secondary_press(point);
+    assert!(app.handle_secondary_press(point));
     app.rebuild_scene_from_tree();
-    assert!(!handled && app.context_popup.is_none());
-    record_closed(
+    assert!(app.choose_rich_row(trigger, None, 4, true));
+    app.rebuild_scene_from_tree();
+    let open = app.rich_menus.open_context_menu(trigger).expect("open");
+    let panels = [Some(open.root), open.child.map(|child| child.2)];
+    let painted: Vec<_> = panels
+        .into_iter()
+        .flatten()
+        .map(|panel| ("popup".to_owned(), panel.rect))
+        .collect();
+    assert_eq!(painted.len(), 2, "the menu and its submenu");
+    record(
         "Context Menu (rich entries)",
-        &app,
-        None,
-        "handle_secondary_press opened no popup",
+        Open {
+            app,
+            closed,
+            trigger: Some(trigger),
+            panel: None,
+            painted,
+        },
     );
+}
+
+/// A row of each kind: a command, a disabled one, a heading, a checked one
+/// and one with a submenu.
+fn rich_menu(run: impl Fn(usize) + 'static) -> ContextMenu {
+    ContextMenu::new("Target")
+        .entries([
+            ContextEntry::new("Copy").shortcut("Ctrl+C"),
+            ContextEntry::new("Unavailable").disabled(true),
+            ContextEntry::heading("View"),
+            ContextEntry::new("Ticked").checkbox(true, false),
+            ContextEntry::new("More").submenu([
+                ContextEntry::new("Nested"),
+                ContextEntry::new("Small").radio("size", true, false),
+            ]),
+        ])
+        .on_select(run)
 }
 
 #[test]

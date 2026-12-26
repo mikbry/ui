@@ -647,9 +647,8 @@ the code of the key. It does not mean that everything about them is said: the
 limits of the steps above still hold. "no" means that the host publishes nothing
 of the form. "no tree" means that the renderer publishes no accessibility tree
 at all, for the page or for overlays, so nothing of an overlay is told there.
-"not opened" means that no input opens the form on this renderer. "n/a" means
-the form does not exist for that host. The keys are under "Functions named in
-the table".
+"n/a" means the form does not exist for that host. The keys are under "Functions
+named in the table".
 
 The native columns are asserted by tests that run on macOS. No UIA or AT-SPI bus
 and no screen reader was used for this table.
@@ -659,7 +658,7 @@ and no screen reader was used for this table.
 | Dropdown Menu | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Dropdown Menu, submenu | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Context Menu, `item` | yes (A) | yes (W) | yes (L) | no tree | no tree |
-| Context Menu, `entries` | not opened | not opened | not opened | no tree | no tree |
+| Context Menu, `entries` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Menubar, `menu(MenubarMenu)` | yes (A, AM) | yes (W, AM) | yes (L, AM) | no tree | no tree |
 | Menubar, `dropdown(MenubarPanel)` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Navigation Menu, `NavigationMenu` | yes (A) | yes (W) | yes (L) | no tree | no tree |
@@ -729,7 +728,6 @@ The D-Bus methods and signals are tested in
 
 - The canvas and Console renderers publish no accessibility tree.
 - `WgpuSheet` has no node in the app tree.
-- Context Menu `entries` open by no input on this renderer.
 - The tree of a `shortcut` Tooltip holds the key's text at three nested depths,
   as the key's elements declare it. Its name has it once.
 

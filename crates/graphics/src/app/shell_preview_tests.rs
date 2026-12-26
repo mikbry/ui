@@ -1210,3 +1210,6 @@ fn a_first_hover_after_a_blur_or_an_escape_opens() {
         );
     }
 }
+
+#[path = "shell_context_menu_tests.rs"]
+mod context_menu;

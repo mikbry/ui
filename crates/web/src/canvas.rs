@@ -169,8 +169,6 @@ use web_sys::HtmlCanvasElement;
 mod attachment;
 mod calendar;
 mod combobox;
-#[path = "canvas/dropdown.rs"]
-mod dropdown;
 mod editor_semantics;
 mod element_presentation;
 mod file_input;
@@ -179,7 +177,8 @@ mod links;
 mod overlay;
 mod scrim_backdrop;
 mod view_input;
-pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
+use mikui_graphics::dropdowns;
+pub use mikui_graphics::dropdowns::{CanvasDropdown, CanvasDropdownItem};
 
 /// Error surfaced by [`mount`] — the Rust-side half of the unsupported-
 /// WebGPU contract (ADR 0013); the JS-side half is the caller checking
@@ -613,7 +612,7 @@ struct CanvasApp {
     /// previously cleared this for *any* pointer's own buttons-released
     /// move, not just the owning one.
     confirm_dialog_pointer_id: Option<i32>,
-    dropdowns: dropdown::Dropdowns,
+    dropdowns: dropdowns::Dropdowns,
     context_long_press: Option<crate::long_press::LongPress>,
     context_touch_pointer: Option<i32>,
     comboboxes: combobox::Comboboxes,
@@ -7066,7 +7065,7 @@ impl CanvasHandle {
     /// Attach a floating menu to a live, actionable Button in this mount.
     pub fn attach_dropdown(&self, menu: CanvasDropdown) -> Result<(), CanvasError> {
         CanvasApp::update(&self.inner, |app| {
-            let button = app.core.tree().get(menu.trigger).map(|node| &node.kind);
+            let button = app.core.tree().get(menu.trigger()).map(|node| &node.kind);
             if !matches!(button, Some(NodeKind::Button(props)) if props.on_press.is_some()) {
                 return Err(CanvasError(
                     "a canvas dropdown needs a live, actionable Button trigger".into(),
@@ -7962,7 +7961,7 @@ pub async fn mount_with_render_mode(
         self_weak: Weak::new(),
         confirm_dialog: ConfirmDialogController::new(),
         confirm_dialog_pointer_id: None,
-        dropdowns: dropdown::Dropdowns::default(),
+        dropdowns: dropdowns::Dropdowns::default(),
         context_long_press: None,
         context_touch_pointer: None,
         comboboxes: combobox::Comboboxes::default(),

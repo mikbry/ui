@@ -421,6 +421,15 @@ impl WgpuApp {
         synthetic: bool,
     ) -> Option<bool> {
         if code != PhysicalKey::Code(KeyCode::Escape) {
+            if pressed
+                && !synthetic
+                && code == PhysicalKey::Code(KeyCode::Tab)
+                && self.tab_from_rich_menu()
+            {
+                // The ordinary Tab route moves the focus; the menu is gone.
+                self.rebuild_scene_from_tree();
+                return None;
+            }
             if pressed && !synthetic && self.context_popup.is_some() {
                 return Some(self.apply_focused_context_menu_key(code, repeat));
             }
