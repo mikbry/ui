@@ -75,7 +75,7 @@ impl KeyboardActivation {
         let mut current = id;
         for _ in 0..tree.len() {
             let node = tree.get(current)?;
-            if node.resolved.at_viewport(width).hidden {
+            if tree.is_node_hidden_at(node, width) {
                 return None;
             }
             if current == tree.root() {
