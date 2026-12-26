@@ -6,6 +6,9 @@
 //   node run-checks.mjs <name>...       the named checks
 //   node run-checks.mjs --part 2/8      one CI part
 //   node run-checks.mjs --list [...]    print the selection and stop
+//
+// `--budget-minutes N` limits the whole run: a check still running then is
+// stopped, the rest is reported as not run, and both count as failures.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -47,7 +50,7 @@ const signal = (pids, name) => {
   }
 };
 
-function runEntry(entry, { directory, cwd, env, grace }) {
+function runEntry(entry, { directory, cwd, env, grace, limit }) {
   const test = entry.script.endsWith('.test.mjs') ? ['--test'] : [];
   const args = [...test, join(directory, entry.script), ...(entry.args ?? [])];
   return new Promise(done => {
@@ -69,7 +72,7 @@ function runEntry(entry, { directory, cwd, env, grace }) {
       timedOut = true;
       stop('SIGTERM');
       hard = setTimeout(() => stop('SIGKILL'), grace);
-    }, limitOf(entry) * 1000);
+    }, limit * 1000);
     const finish = outcome => {
       clearTimeout(timer);
       clearTimeout(hard);
@@ -81,7 +84,7 @@ function runEntry(entry, { directory, cwd, env, grace }) {
     };
     child.on('error', error => finish(`did not start: ${error.message}`));
     // `exit`, not `close`: a process left behind can hold the output open.
-    child.on('exit', (code, name) => finish(timedOut ? `stopped after ${limitOf(entry)} s` : code === 0 ? null : name ?? `exit ${code}`));
+    child.on('exit', (code, name) => finish(timedOut ? `stopped after ${Math.round(limit)} s` : code === 0 ? null : name ?? `exit ${code}`));
   });
 }
 
@@ -98,12 +101,18 @@ function summaryOf(results) {
   ].join('\n');
 }
 
-export async function runEntries(entries, { directory = here, cwd = resolve(here, '../..'), env = process.env, grace = 5000 } = {}) {
+export async function runEntries(entries, { directory = here, cwd = resolve(here, '../..'), env = process.env, grace = 5000, budgetMinutes = Infinity } = {}) {
   const groups = env.GITHUB_ACTIONS === 'true';
   const results = [];
+  const end = Date.now() + budgetMinutes * 60000;
   for (const entry of entries) {
+    const left = (end - Date.now()) / 1000;
+    if (left <= 0) {
+      results.push({ name: entry.name, listed: entry.seconds, seconds: 0, outcome: 'not run: time budget used up' });
+      continue;
+    }
     console.log(groups ? `::group::${entry.name}` : `\n== ${entry.name}`);
-    const result = await runEntry(entry, { directory, cwd, env, grace });
+    const result = await runEntry(entry, { directory, cwd, env, grace, limit: Math.min(limitOf(entry), left) });
     if (groups) console.log('::endgroup::');
     console.log(`${result.outcome ? 'FAIL' : 'PASS'} ${entry.name} in ${result.seconds} s${result.outcome ? `: ${result.outcome}` : ''}`);
     results.push(result);
@@ -138,6 +147,13 @@ export function select(argv, checks = CHECKS) {
 export async function main(argv, { checks = CHECKS, ...options } = {}) {
   let entries;
   try {
+    const at = argv.indexOf('--budget-minutes');
+    if (at !== -1) {
+      const budgetMinutes = Number(argv[at + 1]);
+      if (!(budgetMinutes > 0)) throw new Error('--budget-minutes needs a positive number');
+      options = { ...options, budgetMinutes };
+      argv = argv.toSpliced(at, 2);
+    }
     entries = select(argv, checks);
   } catch (error) {
     console.error(error.message);

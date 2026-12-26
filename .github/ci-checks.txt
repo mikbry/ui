@@ -227,7 +227,7 @@ run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
 run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-build: examples/shadcn-parity/build.sh
 run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_TEMP/build.tar.gz"
-run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8
+run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
 run shadcn-parity-measured: node --test examples/shadcn-parity/measured/generate.test.mjs
 run shadcn-parity-measured: node examples/shadcn-parity/measured/generate.mjs --check
 run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs

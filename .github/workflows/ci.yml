@@ -1060,7 +1060,8 @@ jobs:
           path: ${{ runner.temp }}/build.tar.gz
           # Already compressed.
           compression-level: 0
-          retention-days: 3
+          # As long as GitHub lets the failed jobs of a run be started again.
+          retention-days: 30
           overwrite: true
       - uses: ./.github/actions/cargo-prune
 
@@ -1080,13 +1081,14 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
-    # About 13 minutes of checks, and room for one check that hangs until its limit.
+    # About 13 minutes of checks. The budget ends before the job's time, so that
+    # the summary appears even when several checks hang.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       - name: Run the checks of this part
-        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8
+        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
 
   shadcn-parity-measured:
     # #1367: both renderers against the measured reference data. Fails on any
@@ -1160,7 +1162,8 @@ jobs:
           name: viewer-comparison-part-${{ matrix.part }}
           path: examples/shadcn-parity/dist/viewer-comparison-part-${{ matrix.part }}
           if-no-files-found: warn
-          retention-days: 3
+          # As long as GitHub lets the failed jobs of a run be started again.
+          retention-days: 30
           overwrite: true
 
   shadcn-parity-compare-table:

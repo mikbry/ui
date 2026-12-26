@@ -165,6 +165,7 @@ node examples/shadcn-parity/run-checks.mjs                  # every check
 node examples/shadcn-parity/run-checks.mjs dialog drawer    # by name
 node examples/shadcn-parity/run-checks.mjs --list           # the names
 node examples/shadcn-parity/run-checks.mjs --part 2/8       # one CI part
+node examples/shadcn-parity/run-checks.mjs --budget-minutes 20  # stops then; what is left counts as failed
 ```
 
 A failing check does not stop the others; the run names all of them at the end
