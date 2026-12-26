@@ -1,0 +1,11 @@
+{
+  "axes": { "size": ["small", "large"] },
+  "states": ["rest"],
+  "parts": {
+    "widget/block": { "selector": "[data-size={size}] .block:not(.pill)", "web": ".widget" }
+  },
+  "overrides": {
+    "pill": { "part": "widget/block", "selector": "[data-size={size}] .block.pill" }
+  },
+  "excluded": {}
+}

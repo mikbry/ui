@@ -3202,3 +3202,25 @@
   background-color: var(--mikui-action-fill);
   opacity: 1;
 }
+
+/* generated: skeleton, start */
+/* From shadcn-nova/skeleton.json, sha256 5983a4aa58a291906a76eb1a49546f287479cb0e30db2a14b2da12a3352a9613. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .skeleton) {
+    background-color: var(--muted, oklch(0.97 0 0));
+    border-radius: calc(var(--radius, 10px) * 0.8);
+  }
+
+  @keyframes mikui-skeleton {
+    0% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+    50% { opacity: 0.5; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+    100% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .skeleton) {
+      animation: mikui-skeleton 2000ms infinite;
+    }
+  }
+}
+/* generated: skeleton, end */

@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Invented design system</title>
+    <style>
+      :root { --paper: oklch(0.99 0 0); --ink: oklch(0.2 0 0); --wash: oklch(0.9 0.02 200); --corner: 20px; }
+      :root.night { --paper: oklch(0.2 0 0); --ink: oklch(0.99 0 0); --wash: oklch(0.35 0.02 200); }
+      body { background: var(--paper); color: var(--ink); }
+      .block { background: color-mix(in oklab, var(--wash) 60%, transparent); border-radius: calc(var(--corner) * 0.5);
+        animation: breathe 3s ease-in-out infinite; height: 30px; transition: background-color 1s; }
+      .block.pill { border-radius: 9999999px; }
+      [data-size=large] .block { height: 60px; }
+      .glow { box-shadow: 0 0 4px var(--ink); }
+      @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
+    </style>
+    <script>
+      const query = new URLSearchParams(location.search)
+      document.documentElement.className = query.get("mode") === "night" ? "night" : ""
+      document.documentElement.dir = query.get("flow")
+      addEventListener("load", () => { document.documentElement.dataset.smoke = "pass" })
+    </script>
+  </head>
+  <body>
+    <div data-size="small" style="width: 200px"><div class="block"></div><div class="block pill"></div></div>
+    <div data-size="large" style="width: 300px"><div class="block"></div><div class="block pill"></div></div>
+    <div class="glow"></div>
+  </body>
+</html>

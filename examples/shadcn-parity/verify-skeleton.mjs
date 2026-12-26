@@ -28,7 +28,7 @@ async function measure(path, width, theme, language) {
           return [...row.querySelectorAll(dom ? '.skeleton' : '[data-slot=skeleton]')].map(e => {
             const b = e.getBoundingClientRect();
             return {x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height),
-              fill: getComputedStyle(e).backgroundColor};
+              fill: getComputedStyle(e).backgroundColor, radius: getComputedStyle(e).borderTopLeftRadius};
           });
         }),
       };
@@ -49,9 +49,11 @@ try {
       ids.forEach((id, index) => {
         const ours = mik.rows[index], theirs = reference.rows[index];
         assert.equal(ours.length, theirs.length, `${context} ${id}`);
-        // Known gap: the web renderer paints no fill.
-        assert.ok(ours.every(box => box.fill === 'rgba(0, 0, 0, 0)'), `${context} ${id}`);
-        assert.ok(theirs.every(box => box.fill !== 'rgba(0, 0, 0, 0)'), `${context} ${id}`);
+        assert.deepEqual(ours.map(b => b.fill), theirs.map(b => b.fill), `${context} ${id}`);
+        // Known gap: this pane has no `rounded-full` utility, so a circle
+        // keeps the default radius.
+        const plain = theirs.find(b => parseFloat(b.radius) < 1e6).radius;
+        assert.deepEqual(ours.map(b => b.radius), ours.map(() => plain), `${context} ${id}`);
         assert.deepEqual(ours.map(b => [b.width, b.height]), theirs.map(b => [b.width, b.height]), `${context} ${id}`);
       });
     }
