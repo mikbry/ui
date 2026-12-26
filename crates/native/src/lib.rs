@@ -41,6 +41,14 @@
 //! menu and act on its id from [`poll_actions`] (e.g. by exiting the
 //! event loop) if the app should keep a Quit shortcut.
 //!
+//! # Copy and Select all
+//!
+//! [`MenuItem::copy`] and [`MenuItem::select_all`] are not reported like other
+//! items. On macOS they send the platform's commands down the responder chain,
+//! and are enabled only while something there answers: an owned AppKit window
+//! with an owner of its content does. The menu takes the item's key, so in a
+//! window that does not answer the key does nothing.
+//!
 //! # Action delivery
 //!
 //! A menu item's [`MenuItem::id`] (and nothing else — no callback
@@ -85,10 +93,10 @@ pub mod appkit {
     pub use crate::macos::window::{
         AccessibilityAction, AccessibilityAttachment, AccessibilityControls,
         AccessibilityGeneration, AccessibilityNode, AccessibilityRole, AccessibilityValue,
-        AppKitApplication, AppKitContentView, AppKitEvent, AppKitEventRef, AppKitTextCaret,
-        AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
-        AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
+        AppKitApplication, AppKitCommand, AppKitCommandAttachment, AppKitContentView, AppKitEvent,
+        AppKitEventRef, AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus,
+        AppKitTextGeneration, AppKitTextInputError, AppKitTextInputSession, AppKitTextState,
+        AppKitTextVersion, AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
     };
     pub use crate::macos::{
         __debug_private_pasteboard_round_trip, pasteboard_text, set_cursor, set_pasteboard_text,

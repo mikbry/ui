@@ -187,6 +187,7 @@ pub(super) fn window_class() -> Id {
             send_event as *const std::ffi::c_void,
             c"v@:@".as_ptr(),
         )));
+        super::commands::add_methods(window);
         objc_registerClassPair(window);
     });
     class("MikuiNativeWindow")

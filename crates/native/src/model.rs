@@ -106,6 +106,28 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
+    /// The id of a standard Copy item: see [`MenuItem::copy`].
+    pub const COPY: MenuItemId = 0x6d69_6b75_6900_0001;
+
+    /// The id of a standard Select all item: see [`MenuItem::select_all`].
+    pub const SELECT_ALL: MenuItemId = 0x6d69_6b75_6900_0002;
+
+    /// The platform's Copy command, with Command+C. On macOS the item has no
+    /// target: it sends `copy:` down the responder chain, whoever answers
+    /// enables it, and [`crate::poll_actions`] never reports it. An owned
+    /// AppKit window answers it. It is recognised by its id, [`Self::COPY`].
+    pub fn copy(title: impl Into<String>) -> Self {
+        Self::new(Self::COPY, title)
+            .key_equivalent(KeyEquivalent::with_modifiers('c', Modifiers::command()))
+    }
+
+    /// The platform's Select all command (`selectAll:`), with Command+A. It
+    /// behaves like [`MenuItem::copy`].
+    pub fn select_all(title: impl Into<String>) -> Self {
+        Self::new(Self::SELECT_ALL, title)
+            .key_equivalent(KeyEquivalent::with_modifiers('a', Modifiers::command()))
+    }
+
     /// `enabled: true`, `checked: false`, no key equivalent — the common
     /// case. Chain [`MenuItem::key_equivalent`]/[`MenuItem::enabled`]/
     /// [`MenuItem::checked`] to change any of those.

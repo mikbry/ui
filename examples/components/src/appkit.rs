@@ -33,7 +33,15 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     let application = AppKitApplication::launch()?;
     let quit = MenuItem::new(1, "Quit Components")
         .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
-    install_menu_bar(&MenuBar::new().menu(Menu::new("Components").item(quit)));
+    // Copy and Select all are answered by the window itself.
+    let edit = Menu::new("Edit")
+        .item(MenuItem::copy("Copy"))
+        .item(MenuItem::select_all("Select All"));
+    install_menu_bar(
+        &MenuBar::new()
+            .menu(Menu::new("Components").item(quit))
+            .menu(edit),
+    );
     let window = AppKitWindow::new("Mik/ui Components", [100.0; 2], [900.0, 480.0]);
     let events = Rc::new(RefCell::new(Vec::new()));
     let pending = Rc::clone(&events);

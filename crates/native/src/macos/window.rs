@@ -13,6 +13,7 @@ use std::sync::Once;
 
 mod accessibility;
 mod application;
+mod commands;
 mod keys;
 mod text_input;
 #[doc(hidden)]
@@ -22,6 +23,7 @@ pub use accessibility::{
     AccessibilityNode, AccessibilityRole, AccessibilityValue,
 };
 pub use application::{AppKitApplication, AppKitEvent, AppKitEventRef, AppKitWake};
+pub use commands::{AppKitCommand, AppKitCommandAttachment};
 pub use text_input::{
     AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
     AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
@@ -62,6 +64,7 @@ struct Events {
     key_session: Cell<Option<AppKitInputSessionId>>,
     key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
     text_receiver: RefCell<std::rc::Weak<text_input::Receiver>>,
+    commands: RefCell<commands::Commands>,
 }
 
 impl Events {

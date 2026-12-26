@@ -561,6 +561,28 @@ impl InteractionState {
     /// Select from the first to the last selectable text of `container`. In a
     /// collection with rows out of view, no row is built for it.
     pub fn select_all(&mut self, tree: &mut AppTree, container: NodeId) -> bool {
+        let Some((anchor, focus)) = self.edges(tree, container) else {
+            return false;
+        };
+        self.set_text_selection(tree, container, anchor, focus)
+    }
+
+    /// Whether [`InteractionState::select_all`] would select something in
+    /// `container`. It changes nothing and builds no row.
+    pub fn can_select_all(&self, tree: &AppTree, container: NodeId) -> bool {
+        let normal = |position: TextPosition| match position {
+            TextPosition::Node { node, offset } => TextPosition::at(tree, container, node, offset),
+            row => Some(row),
+        };
+        self.reads(tree)
+            && self
+                .edges(tree, container)
+                .is_some_and(|(anchor, focus)| normal(anchor) != normal(focus))
+    }
+
+    /// The positions before the first and after the last selectable text of
+    /// `container`.
+    fn edges(&self, tree: &AppTree, container: NodeId) -> Option<(TextPosition, TextPosition)> {
         let edge = |reverse| {
             if !is_container(tree, container) {
                 return None;
@@ -596,10 +618,7 @@ impl InteractionState {
             });
             found
         };
-        let (Some(anchor), Some(focus)) = (edge(false), edge(true)) else {
-            return false;
-        };
-        self.set_text_selection(tree, container, anchor, focus)
+        Some((edge(false)?, edge(true)?))
     }
 
     /// Select the word at `offset` of the text `node`.

@@ -235,23 +235,13 @@ impl WgpuApp {
         if !self.is_select_all_shortcut(logical_key) || self.editor_focused() {
             return None;
         }
-        // The focus before the selection: a press on text moves or clears the
-        // focus, so a focus that is there is the later of the two.
-        let container = {
-            let core = self.core.as_ref()?.borrow();
-            let tree = core.tree();
-            let focused = self
-                .interaction
-                .focused_node
-                .and_then(|node| selection_container(tree, node))
-                .filter(|&container| self.overlay_allows(tree, container));
-            focused.or_else(|| {
-                self.interaction
-                    .text_selection(tree)
-                    .map(|selection| selection.container)
-                    .filter(|&container| self.overlay_allows(tree, container))
-            })?
-        };
+        self.select_all_text()
+    }
+
+    /// Select all of the container of the focused node, or of the selection.
+    /// `None` when there is no container to select.
+    pub(super) fn select_all_text(&mut self) -> Option<bool> {
+        let container = self.select_all_container()?;
         let mut selected = false;
         let changed = self.change_text_selection(|selection, tree| {
             selected = selection.select_all(tree, container);
@@ -259,7 +249,26 @@ impl WgpuApp {
         selected.then_some(changed)
     }
 
-    fn editor_focused(&self) -> bool {
+    /// The container of the focused node, or else of the selection. The focus
+    /// comes first: a press on text moves or clears it, so a focus that is
+    /// there is the later of the two.
+    pub(super) fn select_all_container(&self) -> Option<NodeId> {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        let focused = self
+            .interaction
+            .focused_node
+            .and_then(|node| selection_container(tree, node))
+            .filter(|&container| self.overlay_allows(tree, container));
+        focused.or_else(|| {
+            self.interaction
+                .text_selection(tree)
+                .map(|selection| selection.container)
+                .filter(|&container| self.overlay_allows(tree, container))
+        })
+    }
+
+    pub(super) fn editor_focused(&self) -> bool {
         let Some(core) = &self.core else { return false };
         let core = core.borrow();
         let tree = core.tree();

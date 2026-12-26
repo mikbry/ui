@@ -1,3 +1,4 @@
+mod selection;
 mod text_field;
 
 #[cfg(test)]
@@ -14,13 +15,14 @@ use mikui_a11y::native::{
 use mikui_a11y::AccessTarget;
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-    AccessibilityValue, AppKitWindow,
+    AccessibilityValue, AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
     view_geometry::ElementAttributes, AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Weak;
 
@@ -74,6 +76,8 @@ struct Plan {
     focus: Option<u64>,
     /// Where each element was painted: the higher number is on top.
     paint: HashMap<u64, u32>,
+    /// The selected bytes of the names of the elements with selectable text.
+    selection: HashMap<u64, Range<usize>>,
 }
 
 impl Plan {
@@ -114,6 +118,8 @@ pub struct AppKitAccessibility<'window> {
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
     idle: super::appkit_idle::IdleSchedule,
+    // The window's Copy and Select all, with or without accessibility.
+    commands: Option<AppKitCommandAttachment<'window>>,
 }
 
 impl<'window> AppKitAccessibility<'window> {
@@ -133,6 +139,7 @@ impl<'window> AppKitAccessibility<'window> {
             tree_identity,
             published: None,
             idle: Default::default(),
+            commands: window.attach_commands(),
         }
     }
 
@@ -255,9 +262,14 @@ impl<'window> AppKitAccessibility<'window> {
             attachment,
             tree_identity,
             published,
+            commands,
             ..
         } = self;
         let attachment = attachment.as_ref();
+        // Taken now, run after this turn's input, when the tree is free.
+        let pending = commands
+            .as_ref()
+            .map_or_else(Vec::new, AppKitCommandAttachment::take);
         let change = || {
             result.action_applied = dispatch_action(app, dispatch);
             {
@@ -267,6 +279,11 @@ impl<'window> AppKitAccessibility<'window> {
                 if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
                     app.bind_interaction();
                     *tree_identity = identity;
+                } else if !window.is_closed() {
+                    // A command for a tree that was replaced is dropped.
+                    for command in pending {
+                        app.run_command(command);
+                    }
                 }
             }
             let metrics = window.content_view().metrics();
@@ -298,8 +315,10 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some((generation, mut plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
             let paint = std::mem::take(&mut plan.paint);
+            let selection = std::mem::take(&mut plan.selection);
             if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
-                attachment.publish_in_paint_order(generation, nodes, focus, values, paint)
+                attachment
+                    .publish_with_selection(generation, nodes, focus, values, paint, selection)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -319,6 +338,10 @@ impl<'window> AppKitAccessibility<'window> {
             });
         }
         self.schedule_idle();
+        if let Some(commands) = &self.commands {
+            let (copy, select_all) = self.app.borrow().command_availability();
+            commands.set_available(copy, select_all);
+        }
         result
     }
 
@@ -419,6 +442,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         })
         .ok()?;
     let (nodes, focus, values) = native_nodes(app, tree, &walk, snapshot);
+    let selection = selection::parts(app, tree, snapshot, &nodes, &values);
     let order = overlay_accessibility::paint_order(app, &walk, &access);
     let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
     let paint = snapshot
@@ -459,6 +483,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         values,
         focus,
         paint,
+        selection,
     })
 }
 

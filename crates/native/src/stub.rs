@@ -43,6 +43,15 @@ mod tests {
     }
 
     #[test]
+    fn standard_commands_build_and_install() {
+        let edit = Menu::new("Edit")
+            .item(MenuItem::copy("Copy"))
+            .item(MenuItem::select_all("Select All"));
+        install_menu_bar(&MenuBar::new().menu(edit));
+        assert_eq!(poll_actions(), Vec::new());
+    }
+
+    #[test]
     fn install_status_item_returns_a_handle_and_poll_actions_stays_empty() {
         let _handle = install_status_item(&StatusItem::new().title("42%"));
         assert_eq!(poll_actions(), Vec::new());
