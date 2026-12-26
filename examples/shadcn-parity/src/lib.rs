@@ -148,6 +148,8 @@ mod viewer_stand_ins;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_switch_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
@@ -1440,6 +1442,8 @@ mod web {
                 super::viewer_sheet::mount_sheets()?;
             } else if id == "sidebar" {
                 super::viewer_sidebar::mount_sidebar()?;
+            } else if id == "switch-specimens" {
+                super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
                 super::viewer_breadcrumb::mount_menus()?;
             }
@@ -4335,26 +4339,14 @@ mod tests {
     /// internally-consistent value (195) as a regression guard only.
     ///
     /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
-    /// deliberately **not** asserted against the DOM column above: both
-    /// render DOM-side as a bare native `<input type="checkbox">`/`<input
-    /// type="range">` (`crates/web/src/render.rs`'s `render_toggle`/
-    /// `render_slider`) with no explicit CSS `height` of its own
-    /// (`crates/web/styles.css`'s `.toggle-input`/`.slider` rules set
-    /// `accent-color`/`cursor`/`width` only) — their real rendered height
-    /// is whatever the host browser's own native widget chrome happens to
-    /// be, which varies by platform/engine/version and has no principled
-    /// "correct" pixel value the canvas walker could converge on (unlike
-    /// `card`'s border above, there is no CSS recipe to even point at).
-    /// This is the exact same structural divergence `examples/shadcn-
-    /// parity/parity-targets.mjs`'s own `NOT_COMPARABLE` list already
-    /// documents for `switch`/`slider` in the (separate) DOM-vs-shadcn
-    /// comparison — the canvas-vs-DOM axis this issue adds hits the
-    /// identical wall for the identical reason. The assertions below
-    /// instead pin the walker's own deliberately-chosen track heights
-    /// (`crate::components::toggle`'s `24.0` default height,
-    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`), guarding
-    /// against an accidental *regression* in those without claiming DOM
-    /// parity they structurally cannot have.
+    /// deliberately **not** asserted against the DOM column above. The DOM
+    /// Switch has a measured size that the walker does not use yet, and
+    /// `<input type="range">` (`render_slider`) has no explicit CSS
+    /// `height`: its rendered height is the browser's own widget chrome,
+    /// which has no principled value to converge on. The assertions below
+    /// pin the walker's own track heights (`crate::components::toggle`'s
+    /// `24.0`, `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`)
+    /// against an accidental regression, without claiming DOM parity.
     ///
     /// `toggle-group-row` was the one real, CSS-governed divergence this
     /// bisection found: `mikui-web`'s `SegmentedSelect` renders as a

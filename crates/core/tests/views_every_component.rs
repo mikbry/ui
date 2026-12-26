@@ -740,6 +740,11 @@ fn cases() -> Vec<Case> {
             v.child(KbdGroup::new().key(pick(a, "a", "b")).key("c"))
         }),
         used(
+            "Switch",
+            |v, a| v.child(Switch::new().label(pick(a, "a", "b"))),
+            press_toggle,
+        ),
+        used(
             "Toggle",
             |v, a| v.child(Toggle::new().label(pick(a, "a", "b"))),
             press_toggle,
@@ -1789,6 +1794,8 @@ fn every_constructor_reports_the_line_that_called_it() {
     at!("RangeSlider", RangeSlider::new("a", [0., 1.]));
     at!("Spinner", Spinner::new());
     at!("Spinner", Spinner::default());
+    at!("Switch", Switch::new());
+    at!("Switch", Switch::default());
     at!("Table", Table::new());
     at!("Table", Table::default());
     at!("Tabs", Tabs::new());
