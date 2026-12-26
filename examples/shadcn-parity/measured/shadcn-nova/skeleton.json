@@ -679,11 +679,7 @@
             "zoom": "1"
           }
         },
-        "theme=dark,dir=rtl,state=rest": {
-          "style": {
-            "direction": "rtl"
-          }
-        },
+        "theme=dark,dir=rtl,state=rest": {"style":{"direction":"rtl"}},
         "theme=light,dir=ltr,state=rest": {
           "animations": [
             {
@@ -1354,160 +1350,14 @@
             "zoom": "1"
           }
         },
-        "theme=light,dir=rtl,state=rest": {
-          "style": {
-            "direction": "rtl"
-          }
-        }
+        "theme=light,dir=rtl,state=rest": {"style":{"direction":"rtl"}}
       },
       "overrides": {
         "rounded-full": {
-          "theme=dark,dir=ltr,state=rest": {
-            "box": {
-              "height": 48,
-              "width": 48,
-              "x": 0,
-              "y": 0
-            },
-            "style": {
-              "block-size": {
-                "instance": "48px"
-              },
-              "border-bottom-left-radius": "full",
-              "border-bottom-right-radius": "full",
-              "border-end-end-radius": "full",
-              "border-end-start-radius": "full",
-              "border-start-end-radius": "full",
-              "border-start-start-radius": "full",
-              "border-top-left-radius": "full",
-              "border-top-right-radius": "full",
-              "height": {
-                "instance": "48px"
-              },
-              "inline-size": {
-                "instance": "48px"
-              },
-              "perspective-origin": {
-                "result": "24px 24px"
-              },
-              "transform-origin": {
-                "result": "24px 24px"
-              },
-              "width": {
-                "instance": "48px"
-              }
-            }
-          },
-          "theme=dark,dir=rtl,state=rest": {
-            "box": {
-              "height": 48,
-              "width": 48,
-              "x": 0,
-              "y": 0
-            },
-            "style": {
-              "block-size": {
-                "instance": "48px"
-              },
-              "border-bottom-left-radius": "full",
-              "border-bottom-right-radius": "full",
-              "border-end-end-radius": "full",
-              "border-end-start-radius": "full",
-              "border-start-end-radius": "full",
-              "border-start-start-radius": "full",
-              "border-top-left-radius": "full",
-              "border-top-right-radius": "full",
-              "direction": "rtl",
-              "height": {
-                "instance": "48px"
-              },
-              "inline-size": {
-                "instance": "48px"
-              },
-              "perspective-origin": {
-                "result": "24px 24px"
-              },
-              "transform-origin": {
-                "result": "24px 24px"
-              },
-              "width": {
-                "instance": "48px"
-              }
-            }
-          },
-          "theme=light,dir=ltr,state=rest": {
-            "box": {
-              "height": 48,
-              "width": 48,
-              "x": 0,
-              "y": 0
-            },
-            "style": {
-              "block-size": {
-                "instance": "48px"
-              },
-              "border-bottom-left-radius": "full",
-              "border-bottom-right-radius": "full",
-              "border-end-end-radius": "full",
-              "border-end-start-radius": "full",
-              "border-start-end-radius": "full",
-              "border-start-start-radius": "full",
-              "border-top-left-radius": "full",
-              "border-top-right-radius": "full",
-              "height": {
-                "instance": "48px"
-              },
-              "inline-size": {
-                "instance": "48px"
-              },
-              "perspective-origin": {
-                "result": "24px 24px"
-              },
-              "transform-origin": {
-                "result": "24px 24px"
-              },
-              "width": {
-                "instance": "48px"
-              }
-            }
-          },
-          "theme=light,dir=rtl,state=rest": {
-            "box": {
-              "height": 48,
-              "width": 48,
-              "x": 0,
-              "y": 0
-            },
-            "style": {
-              "block-size": {
-                "instance": "48px"
-              },
-              "border-bottom-left-radius": "full",
-              "border-bottom-right-radius": "full",
-              "border-end-end-radius": "full",
-              "border-end-start-radius": "full",
-              "border-start-end-radius": "full",
-              "border-start-start-radius": "full",
-              "border-top-left-radius": "full",
-              "border-top-right-radius": "full",
-              "direction": "rtl",
-              "height": {
-                "instance": "48px"
-              },
-              "inline-size": {
-                "instance": "48px"
-              },
-              "perspective-origin": {
-                "result": "24px 24px"
-              },
-              "transform-origin": {
-                "result": "24px 24px"
-              },
-              "width": {
-                "instance": "48px"
-              }
-            }
-          }
+          "theme=dark,dir=ltr,state=rest": {"box":{"height":48,"width":48,"x":0,"y":0},"style":{"block-size":{"instance":"48px"},"border-bottom-left-radius":"full","border-bottom-right-radius":"full","border-end-end-radius":"full","border-end-start-radius":"full","border-start-end-radius":"full","border-start-start-radius":"full","border-top-left-radius":"full","border-top-right-radius":"full","height":{"instance":"48px"},"inline-size":{"instance":"48px"},"perspective-origin":{"result":"24px 24px"},"transform-origin":{"result":"24px 24px"},"width":{"instance":"48px"}}},
+          "theme=dark,dir=rtl,state=rest": {"box":{"height":48,"width":48,"x":0,"y":0},"style":{"block-size":{"instance":"48px"},"border-bottom-left-radius":"full","border-bottom-right-radius":"full","border-end-end-radius":"full","border-end-start-radius":"full","border-start-end-radius":"full","border-start-start-radius":"full","border-top-left-radius":"full","border-top-right-radius":"full","direction":"rtl","height":{"instance":"48px"},"inline-size":{"instance":"48px"},"perspective-origin":{"result":"24px 24px"},"transform-origin":{"result":"24px 24px"},"width":{"instance":"48px"}}},
+          "theme=light,dir=ltr,state=rest": {"box":{"height":48,"width":48,"x":0,"y":0},"style":{"block-size":{"instance":"48px"},"border-bottom-left-radius":"full","border-bottom-right-radius":"full","border-end-end-radius":"full","border-end-start-radius":"full","border-start-end-radius":"full","border-start-start-radius":"full","border-top-left-radius":"full","border-top-right-radius":"full","height":{"instance":"48px"},"inline-size":{"instance":"48px"},"perspective-origin":{"result":"24px 24px"},"transform-origin":{"result":"24px 24px"},"width":{"instance":"48px"}}},
+          "theme=light,dir=rtl,state=rest": {"box":{"height":48,"width":48,"x":0,"y":0},"style":{"block-size":{"instance":"48px"},"border-bottom-left-radius":"full","border-bottom-right-radius":"full","border-end-end-radius":"full","border-end-start-radius":"full","border-start-end-radius":"full","border-start-start-radius":"full","border-top-left-radius":"full","border-top-right-radius":"full","direction":"rtl","height":{"instance":"48px"},"inline-size":{"instance":"48px"},"perspective-origin":{"result":"24px 24px"},"transform-origin":{"result":"24px 24px"},"width":{"instance":"48px"}}}
         }
       },
       "web": ".skeleton"

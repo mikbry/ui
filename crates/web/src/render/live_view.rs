@@ -112,8 +112,10 @@ impl Output {
         }
         drop(previous);
         if self.opacity.replace(node.transform.opacity) != node.transform.opacity {
-            super::table_element_style(&self.el)?
-                .set_property("opacity", &node.transform.opacity.to_string())?;
+            super::set_node_opacity(
+                &super::table_element_style(&self.el)?,
+                node.transform.opacity,
+            )?;
         }
         // Keep inline display modes such as line clamping on visible text.
         if node.resolved.hidden || self.el.has_attribute("hidden") {

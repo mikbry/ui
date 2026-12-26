@@ -196,8 +196,15 @@ function condition(where, on, axes, axis, value) {
 
 // Declarations by condition, without their order deciding anything.
 function declarations(where, data, part, cells, axes) {
-  const variables = theme => data.variables[theme ?? 'light'];
-  const found = new Map(properties(where, cells, ['differs', 'target']).map(property =>
+  // A fallback is the light value in every rule, as in the hand-written ones.
+  const { light } = data.variables;
+  const said = properties(where, cells, ['differs', 'target']);
+  // A border style without a width draws a medium border wherever no page
+  // style gives the element one.
+  for (const side of sides) {
+    if (said.includes(`border-${side}-style`) && !said.includes(`border-${side}-width`)) said.push(`border-${side}-width`);
+  }
+  const found = new Map(said.map(property =>
     [property, decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property])]));
   for (const [shorthand, longhands] of Object.entries(shorthands)) {
     const all = longhands.map(name => found.get(name));
@@ -215,8 +222,11 @@ function declarations(where, data, part, cells, axes) {
       // A pseudo element of the reference's part may be an element of its own,
       // which has no content to say: the DOM's needs some to exist.
       const css = property === 'content' && value === 'normal' && pseudo ? '""'
-        : cssValue(where, property, value, variables(at.theme), data.radius);
+        : cssValue(where, property, value, light, data.radius);
       add(conditions, `${property}: ${css};`);
+      // An inline opacity of the node replaces this one: its `calc` multiplies
+      // with the property, so both count.
+      if (property === 'opacity' && !pseudo) add(conditions, `--mikui-disabled-opacity: ${css};`);
     }
   }
   if (pseudo && !found.has('content')) add('', 'content: "";');

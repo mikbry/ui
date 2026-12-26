@@ -30,6 +30,7 @@ use mikui_layout::{
 };
 use mikui_runtime::style::TextSize;
 use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
+use mikui_style::measured::shadcn_nova::switch;
 
 pub(crate) const DEFAULT_ROOT_FONT_SIZE_PX: f32 = 16.0;
 
@@ -197,11 +198,6 @@ impl LeafMeasure for WebMeasure {
                     .unwrap_or("badge");
                 Measured::new(estimate_width_px(label, fs) + 16.0, fs * 1.4 + 4.0)
             }
-            // Mirrors `render_toggle`'s `<input type="checkbox"
-            // role="switch">` + optional `label` text. shadcn's own
-            // switch track is a fixed `2.25rem` (36px) regardless of
-            // content — not text-driven at all, unlike everything
-            // else this measurer estimates.
             "toggle_button" => {
                 let scale = self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX;
                 let label = props["label"].as_str().unwrap_or_default();
@@ -210,15 +206,23 @@ impl LeafMeasure for WebMeasure {
                     36.0 * scale,
                 )
             }
+            // Mirrors `render_toggle`'s control, whose size the stylesheet
+            // gives in pixels, with the `label` text after it.
             "toggle" => {
-                const SWITCH_WIDTH_PX: f32 = 36.0;
-                let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-                let label_width = if label.is_empty() {
-                    0.0
+                let size = if props["size"] == "sm" {
+                    switch::Size::Sm
                 } else {
-                    estimate_width_px(label, fs) + 8.0
+                    switch::Size::Default
                 };
-                Measured::new(SWITCH_WIDTH_PX + label_width, fs * 1.4 + 4.0)
+                let (width, height) = (switch::root_width(size), switch::root_height(size));
+                match props["label"].as_str().filter(|label| !label.is_empty()) {
+                    // The gap of the `.toggle` wrapper is 8px.
+                    Some(label) => Measured::new(
+                        width + 8.0 + estimate_width_px(label, fs),
+                        (fs * 1.4 + 4.0).max(height),
+                    ),
+                    None => Measured::new(width, height),
+                }
             }
             // Mirrors `render_slider`'s track. A slider's width is
             // conventionally container-driven (stretches to fill its

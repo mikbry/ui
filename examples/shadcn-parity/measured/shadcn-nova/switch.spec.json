@@ -88,5 +88,9 @@
     "user-select": "the control draws no text, and an input resets this",
     "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
   },
-  "rendered": false
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} input.switch[role=switch]",
+    "skip": { "card": "true" }
+  }
 }

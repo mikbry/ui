@@ -847,25 +847,12 @@
       0 1px 2px 0 rgb(0 0 0 / 0.05);
   }
 
-  /* `Toggle` ("Switch", #580/#598): a native `<input type="checkbox"
-     role="switch">` plus a `<span class="toggle-label">`, same "native
-     primitive over reimplementing one" choice `.scroll-area`/`.text-field`
-     already make. `accent-color` is the browser's own built-in theming
-     hook for a native checkbox's check/track color — no custom thumb/
-     track markup to paint by hand, unlike `mikui-graphics`'s own
-     `components::toggle` scene primitive. */
-  :where(.toggle-input) {
-    accent-color: var(--primary, oklch(0.205 0 0));
-  }
-
+  /* The wrapper of a Switch with a label text. The control itself is
+     `.switch`, whose rules are generated at the end of this file. */
   :where(.toggle) {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-  }
-
-  :where(.toggle-input:disabled) {
-    cursor: not-allowed;
   }
 
   /* Checkbox chrome follows the pinned shadcn recipe. The native input
@@ -911,7 +898,9 @@
     background-color: var(--primary, oklch(0.205 0 0));
     color: var(--primary-foreground, oklch(0.985 0 0));
   }
-  :where(label.field-option) {
+  /* A Checkbox card. A Switch card has generated rules of the same weight,
+     which these must not reach. */
+  :where(label.field-option:has(.checkbox)) {
     padding: .625rem;
     border: 1px solid var(--border);
     border-radius: .5rem;
@@ -924,7 +913,7 @@
     background: color-mix(in oklab, var(--primary) 5%, transparent);
     border-color: color-mix(in oklab, var(--primary) 30%, transparent);
   }
-  :where(label.field-option:focus-within:has(:focus-visible)) {
+  :where(label.field-option:has(.checkbox):focus-within:has(:focus-visible)) {
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
   }
   :where(.checkbox[aria-invalid="true"]:not(:checked)) {
@@ -949,7 +938,7 @@
   }
 
   /* `Slider`: a native `<input type="range">`, same reasoning as
-     `.toggle-input` above — `accent-color` themes the filled track/thumb
+     `.checkbox` above — `accent-color` themes the filled track/thumb
      without a hand-painted track/thumb of its own. */
   :where(.slider) {
     accent-color: var(--primary, oklch(0.205 0 0));
@@ -992,9 +981,9 @@
   }
 
   /* `SegmentedSelect` ("Toggle Group", #580/#598 review follow-up): a
-     `role="radiogroup"` of plain `<button>`s, unlike `.toggle`'s native
-     `<input type="checkbox">` above — a button has no native "checked"
-     appearance of its own, so (unlike `.toggle`) `aria-checked` alone
+     `role="radiogroup"` of plain `<button>`s, unlike the native
+     `<input type="checkbox">` of `.switch` — a button has no native "checked"
+     appearance of its own, so (unlike a checkbox) `aria-checked` alone
      paints nothing without an explicit opt-in rule; without this the
      selected option was indistinguishable from the rest by sight, even
      though `render_segmented_select`'s `onclick` was already keeping
@@ -1087,7 +1076,7 @@
   }
 
   /* `RadioGroup` (#581): real `<input type="radio">` elements, same
-     `accent-color` reasoning as `.toggle-input`/`.checkbox` above — no
+     `accent-color` reasoning as `.slider` above — no
      hand-painted dot to theme, unlike `.segmented-select-option`'s plain
      `<button>`s (which have no native "checked" look of their own). */
   :where(.radio-group) {
@@ -3204,7 +3193,7 @@
 }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 ff846574a065211f9dd1c4cdc01181888cfe12f10bd2ddb47f3ed54232045d3c. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 a83b2d3420480b06d3b0e087d777cea6bd980baf42f72027f773bf0c92e2afc4. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3225,13 +3214,13 @@
 /* generated: skeleton, end */
 
 /* generated: choice-card, start */
-/* From shadcn-nova/choice-card.json, sha256 ec6a2ac70c33bd6129de52388d94e4294a8ba7a988867defa678f7eb51e9a5df. Do not edit. */
+/* From shadcn-nova/choice-card.json, sha256 252f36e7586450d0587800084046d3591878b6f3473a047fa0f3ebc63d55f1c9. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
     background-color: transparent;
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):hover) {
-    background-color: color-mix(in oklab, var(--muted, oklch(0.269 0 0)) 50%, transparent);
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):not(:hover)) {
     background-color: transparent;
@@ -3240,16 +3229,16 @@
     background-color: transparent;
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):not(:hover)) {
-    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):hover) {
-    background-color: color-mix(in oklab, var(--muted, oklch(0.269 0 0)) 50%, transparent);
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):not(:hover)) {
-    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):hover) {
-    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
     background-color: transparent;
@@ -3289,16 +3278,16 @@
     padding: 10px;
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
-    border-color: var(--border, oklch(1 0 0 / 0.1));
+    border-color: var(--border, oklch(0.922 0 0));
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:focus-visible)) {
-    border-color: var(--ring, oklch(0.556 0 0));
+    border-color: var(--ring, oklch(0.708 0 0));
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:focus-visible))) {
-    border-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 20%, transparent);
+    border-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 20%, transparent);
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:focus-visible)) {
-    border-color: var(--ring, oklch(0.556 0 0));
+    border-color: var(--ring, oklch(0.708 0 0));
   }
   :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
     border-color: var(--border, oklch(0.922 0 0));
@@ -3322,13 +3311,14 @@
 /* generated: choice-card, end */
 
 /* generated: switch, start */
-/* From shadcn-nova/switch.json, sha256 34b778fc76460d2c7a302b2065be31c0838ba6528b2b5186a76cb3207591390c. Do not edit. */
+/* From shadcn-nova/switch.json, sha256 1780647efe9ddb672c343697937e35611665d0e044fce0ace3a8b53dd9f0afae. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] input.switch[role=switch])::after {
     border-bottom-style: solid;
     border-left-style: solid;
     border-right-style: solid;
     border-top-style: solid;
+    border-width: 0px;
     bottom: -8px;
     box-sizing: border-box;
     content: "";
@@ -3372,10 +3362,10 @@
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not(:checked)) {
-    background-color: color-mix(in oklab, var(--input, oklch(1 0 0 / 0.15)) 80%, transparent);
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 80%, transparent);
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *):checked) {
-    background-color: var(--primary, oklch(0.922 0 0));
+    background-color: var(--primary, oklch(0.205 0 0));
   }
   :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not(:checked)) {
     background-color: var(--input, oklch(0.922 0 0));
@@ -3388,16 +3378,16 @@
     box-shadow: none;
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not([aria-invalid=true]):focus-visible) {
-    border-color: var(--ring, oklch(0.556 0 0));
-    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.556 0 0)) 50%, transparent);
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *)[aria-invalid=true]:not(:focus-visible)) {
-    border-color: color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 50%, transparent);
-    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 40%, transparent);
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *)[aria-invalid=true]:focus-visible) {
-    border-color: color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 50%, transparent);
-    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 40%, transparent);
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
   :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not([aria-invalid=true]):not(:focus-visible)) {
     border-color: transparent;
@@ -3443,9 +3433,11 @@
   }
   :where([data-mikui-root] input.switch[role=switch]:not(:disabled)) {
     opacity: 1;
+    --mikui-disabled-opacity: 1;
   }
   :where([data-mikui-root] input.switch[role=switch]:disabled) {
     opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
   }
   :where([data-mikui-root] input.switch[role=switch]:not(:focus-visible)) {
     outline-width: 3px;
@@ -3455,10 +3447,10 @@
   }
 
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not(:checked))::before {
-    background-color: var(--foreground, oklch(0.985 0 0));
+    background-color: var(--foreground, oklch(0.145 0 0));
   }
   :where([data-mikui-root] input.switch[role=switch]:is(.dark *):checked)::before {
-    background-color: var(--primary-foreground, oklch(0.205 0 0));
+    background-color: var(--primary-foreground, oklch(0.985 0 0));
   }
   :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not(:checked))::before {
     background-color: var(--background, oklch(1 0 0));
@@ -3473,6 +3465,7 @@
     border-radius: calc(infinity * 1px);
     border-right-style: solid;
     border-top-style: solid;
+    border-width: 0px;
     box-shadow: none;
     box-sizing: border-box;
     content: "";
@@ -3519,3 +3512,28 @@
   }
 }
 /* generated: switch, end */
+
+/* As for the other controls: removing the transition properties also cancels
+   transitions already running. After the generated rules, which name the
+   thumb's. */
+@layer mikui-defaults {
+  :where(:root[data-mikui-reduced-motion] [data-mikui-root] input.switch[role=switch]) {
+    transition-property: none;
+  }
+  :where(:root[data-mikui-reduced-motion] [data-mikui-root] input.switch[role=switch])::before {
+    transition-property: none;
+  }
+}
+
+/* Forced colours keep the browser's own control, as `.checkbox` has. These
+   rules weigh the same as the generated ones above, so they come after. */
+@layer mikui-defaults {
+  @media (forced-colors: active) {
+    :where([data-mikui-root] input.switch[role=switch]) { appearance: auto; }
+    :where([data-mikui-root] input.switch[role=switch])::before { content: none; }
+    :where([data-mikui-root] input.switch[role=switch]:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+}

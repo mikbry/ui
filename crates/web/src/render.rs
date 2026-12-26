@@ -67,6 +67,9 @@ mod progress;
 mod recipe;
 mod rich_context_menu;
 mod scroll_projection;
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "render/switch_tests.rs"]
+mod switch_tests;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
@@ -2711,15 +2714,37 @@ fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
         if !css.is_empty() {
             css.push(' ');
         }
-        css.push_str(&format!(
-            "opacity:calc(var(--mikui-disabled-opacity, 1) * {0}); --mikui-node-opacity:{0};",
-            transform.opacity
-        ));
+        let [(opacity, scaled), (node, own)] = opacity_declarations(transform.opacity);
+        css.push_str(&format!("{opacity}:{scaled}; {node}:{own};"));
     }
     // `is_identity()` already returned early unless at least one field
     // differs from the default, so one of the two blocks above always ran.
     debug_assert!(!css.is_empty());
     Some(css)
+}
+
+/// The two declarations that say a node's opacity, as [`transform_css`] tells.
+fn opacity_declarations(opacity: f32) -> [(&'static str, String); 2] {
+    [
+        (
+            "opacity",
+            format!("calc(var(--mikui-disabled-opacity, 1) * {opacity})"),
+        ),
+        ("--mikui-node-opacity", opacity.to_string()),
+    ]
+}
+
+/// Write a node's opacity on an element whose style is already there. At 1
+/// the element's own rules apply again.
+fn set_node_opacity(style: &web_sys::CssStyleDeclaration, opacity: f32) -> Result<(), JsValue> {
+    for (property, value) in opacity_declarations(opacity) {
+        if opacity == 1.0 {
+            style.remove_property(property)?;
+        } else {
+            style.set_property(property, &value)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3285,7 +3310,10 @@ fn render_separator(
 }
 
 /// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
-/// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
+/// `<input type="checkbox" role="switch" class="switch">`, which the generated
+/// rules of the stylesheet draw. With a label text it sits in a
+/// `<label class="toggle">` that carries the node's class; without one it is
+/// the node's element, so that a clickable card, itself a label, can hold it.
 ///
 /// Unlike every other backend's activation path (console Space/Enter,
 /// `mikui-graphics`'s click dispatch), this one leans on the *browser's own*
@@ -3306,41 +3334,42 @@ fn render_toggle(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-    let checked = props
-        .get("checked")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
-    let wrapper = document.create_element("label")?;
-    let class = if node.class.raw().is_empty() {
-        "toggle".to_string()
-    } else {
-        format!("toggle {}", node.class.raw())
-    };
-    wrapper.set_class_name(&class);
+    let text = |key: &str| props[key].as_str().filter(|value| !value.is_empty());
+    let label = text("label");
 
     let input = document
         .create_element("input")?
         .dyn_into::<web_sys::HtmlInputElement>()?;
     input.set_type("checkbox");
-    input.set_class_name("toggle-input");
-    if let Some(id) = props.get("id").and_then(|v| v.as_str()) {
+    // Semantically a switch, not a plain checkbox.
+    input.set_attribute("role", "switch")?;
+    let class = match label {
+        None if !node.class.raw().is_empty() => format!("switch {}", node.class.raw()),
+        _ => "switch".to_string(),
+    };
+    input.set_class_name(&class);
+    let size = if props["size"] == "sm" {
+        "sm"
+    } else {
+        "default"
+    };
+    input.set_attribute("data-size", size)?;
+    if props["invalid"] == true {
+        input.set_attribute("aria-invalid", "true")?;
+    }
+    if let Some(id) = text("id") {
         input.set_id(id);
     }
-    input.set_checked(checked);
-    input.set_disabled(disabled);
-    // shadcn's `Switch` is semantically a switch, not a plain checkbox.
-    input.set_attribute("role", "switch")?;
+    if let Some(name) = text("aria_label") {
+        input.set_attribute("aria-label", name)?;
+    }
+    input.set_checked(props["checked"] == true);
+    input.set_disabled(props["disabled"] == true);
 
     // Same "no handler installed on a disabled control" choice
     // `render_button` makes — native `disabled` already suppresses the
     // click/change event entirely.
-    if !disabled {
+    if !input.disabled() {
         let owner = Rc::clone(owner);
         let node_index = id.index();
         let node_generation = id.generation();
@@ -3351,13 +3380,21 @@ fn render_toggle(
         windowed::keep_listener(onchange);
     }
 
+    let Some(label) = label else {
+        return Ok(input.into());
+    };
+    let wrapper = document.create_element("label")?;
+    let class = if node.class.raw().is_empty() {
+        "toggle".to_string()
+    } else {
+        format!("toggle {}", node.class.raw())
+    };
+    wrapper.set_class_name(&class);
     wrapper.append_child(&input)?;
-    if !label.is_empty() {
-        let text = document.create_element("span")?;
-        text.set_class_name("toggle-label");
-        text.set_text_content(Some(label));
-        wrapper.append_child(&text)?;
-    }
+    let text = document.create_element("span")?;
+    text.set_class_name("toggle-label");
+    text.set_text_content(Some(label));
+    wrapper.append_child(&text)?;
     Ok(wrapper)
 }
 

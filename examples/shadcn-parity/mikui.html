@@ -15,6 +15,9 @@
 <style>
   /* Page chrome only — not part of the parity fixture. */
   html:not([data-component]) body { padding: 24px; }
+  /* A control's hit area reaches past it: at the pane's edge it adds no
+     scroll, as in the reference pane. */
+  html[data-component] #app { overflow-x: clip; }
 </style>
 <body>
   <div id="app"></div>

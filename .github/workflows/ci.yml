@@ -1159,6 +1159,11 @@ jobs:
       # own capabilities file instead of an env var).
       - name: Run mikui-web browser tests (wasm-pack test --headless --chrome)
         run: wasm-pack test --headless --chrome crates/web --locked
+      # The tests inside the library skip under Node unless asked for a browser.
+      - name: Run the Switch tests inside the library in the browser
+        env:
+          WASM_BINDGEN_USE_BROWSER: "1"
+        run: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 
   shadcn-parity-tools:
     # The tests of the parity tools that need no build and no browser, so that
@@ -1280,7 +1285,7 @@ jobs:
       - name: Test the measuring tool
         env:
           CHROME_EXTRA_ARGS: --no-sandbox
-        run: node --test examples/shadcn-parity/measured/measure.test.mjs
+        run: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
       # Not against the stored file, which another Chrome version may have
       # written.
       - name: Measuring the reference twice gives the same file

@@ -49,6 +49,21 @@ function pinDigests(paths) {
   return Object.fromEntries(files.sort().map(file => [file, sha256(readFileSync(join(root, file)))]));
 }
 
+// One value per line, except that a cell stored as its difference is one line:
+// the file stays short and a changed cell is a changed line.
+function serialized(data) {
+  const lines = [];
+  for (const { base, cells, overrides } of Object.values(data.parts)) {
+    const first = new Set(Object.values(base));
+    for (const stored of [cells, ...Object.values(overrides)]) {
+      for (const [key, cell] of Object.entries(stored)) {
+        if (stored !== cells || !first.has(key)) stored[key] = `\0${lines.push(JSON.stringify(cell)) - 1}`;
+      }
+    }
+  }
+  return JSON.stringify(data, null, 2).replace(/"\\u0000(\d+)"/g, (_, i) => lines[i]) + '\n';
+}
+
 export function easing(text) {
   const curve = EASINGS[text] ?? /^cubic-bezier\((.+)\)$/.exec(text)?.[1].split(',').map(Number);
   if (!curve) throw new Error(`easing ${text} is not a cubic-bezier`);
@@ -669,7 +684,7 @@ async function measure(systemName, component, directory = here) {
     };
   }
   const bytes = Object.entries(served).map(([path, digests]) => [path, [...digests].sort()]).sort();
-  return JSON.stringify(sorted({
+  return serialized(sorted({
     system: systemName,
     component,
     browser: results[0].browser,
@@ -681,7 +696,7 @@ async function measure(systemName, component, directory = here) {
     ...(pressed && { pressed: 'the same as hover' }),
     variables,
     parts,
-  }), null, 2) + '\n';
+  }));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
