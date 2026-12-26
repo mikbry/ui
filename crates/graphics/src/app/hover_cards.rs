@@ -103,7 +103,14 @@ impl WgpuApp {
             })
             .filter(|entry| !entry.disabled)
             .and_then(|entry| hover_card::trigger_for(tree, entry.node));
+        // As for the page's hover, a drag that selects text enters nothing.
+        let dragging = self.dragging_text();
         let cards = &mut self.hover_cards;
+        let pointer_trigger = if dragging {
+            cards.sources[0]
+        } else {
+            pointer_trigger
+        };
         let sources = [
             pointer_trigger,
             self.interaction

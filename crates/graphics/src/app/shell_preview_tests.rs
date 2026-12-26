@@ -1219,3 +1219,6 @@ mod regressions;
 
 #[path = "shell_overlay_forms_tests.rs"]
 mod overlay_forms;
+
+#[path = "shell_text_selection_tests.rs"]
+mod text_selection;

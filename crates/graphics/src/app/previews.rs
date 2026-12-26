@@ -18,6 +18,8 @@ pub(super) struct PreviewState {
     pub(super) previews: Previews,
     /// The overlay entries last seen as passive previews.
     pub(super) roots: Vec<NodeId>,
+    /// The timed trigger last under the pointer.
+    pointer: Option<NodeId>,
     /// Where the driver's monotonic time starts.
     epoch: Option<Instant>,
 }
@@ -49,8 +51,12 @@ impl WgpuApp {
         let mut previews = self.previews.previews;
         let mut core = core.borrow_mut();
         let tree = core.tree_mut();
+        // As for the page's hover, a drag that selects text enters nothing.
+        if !self.dragging_text() {
+            self.previews.pointer = self.preview_pointer(tree);
+        }
         let input = PreviewInput {
-            pointer: self.preview_pointer(tree),
+            pointer: self.previews.pointer,
             focus: self.interaction.focused_node,
             ring: self.interaction.ring_focus(tree),
             now: now.saturating_duration_since(epoch),
