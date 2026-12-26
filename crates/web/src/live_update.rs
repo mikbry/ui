@@ -898,8 +898,11 @@ impl DomMount {
     /// the composing text, as
     /// [`AppTree::confirm_text_composition`] does, and show the result in the
     /// native element. Returns `false` when the node is not composing. Fields
-    /// that a component projects are not supported. Release any `tree()` read
-    /// guard before calling.
+    /// that a component projects are not supported.
+    ///
+    /// The browser's own composition ends too, so that its later updates cannot
+    /// replace what a program writes next: a focused element loses focus and
+    /// gets it back. Release any `tree()` read guard before calling.
     pub fn confirm_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
         self.close_composition(id, AppTree::confirm_text_composition)
     }
@@ -945,7 +948,20 @@ impl DomMount {
         if !close(&mut tree, id) {
             return Ok(false);
         }
-        let shown = editor.show(&tree, id);
+        // Before the handlers, which may write at once. What the browser puts
+        // in the element on the way is not the user's edit.
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
+        let element = editor.element();
+        let focused =
+            active_element(&self.dom.document, &shadow_ancestry(element)).as_ref() == Some(element);
+        let ended = if focused {
+            editor.end_native_composition()
+        } else {
+            Ok(())
+        };
+        let shown = ended.and(editor.show(&tree, id));
+        field_events.discard_value(id);
+        field_events.commit(&mut tree);
         drop(tree);
         crate::render::fire_action_reports(&self.owner);
         shown.map(|()| true).map_err(DomUpdateError::Dom)

@@ -5337,7 +5337,7 @@ fn end_textarea_composition<const N: usize>(
     area: &ComposingArea,
     then: [TextFieldChange; N],
 ) {
-    let value = read_textarea_event(area).filter(|_| !area.element.disabled());
+    let value = read_textarea_event(area).map(|value| value.last(!area.element.disabled()));
     let end = TextFieldChange::EndComposition(Some(NativeEditor::Area(area.element.clone())));
     update_text_field(owner, id, value.into_iter().chain([end]).chain(then));
 }
@@ -7300,6 +7300,28 @@ pub(crate) enum NativeEditor {
 }
 
 impl NativeEditor {
+    pub(crate) fn element(&self) -> &Element {
+        match self {
+            Self::Input(input, _) => input,
+            Self::Area(area) => area,
+        }
+    }
+
+    /// Make the browser end its own composition in the focused element, which
+    /// only a loss of focus does reliably. It may commit text on the way.
+    pub(crate) fn end_native_composition(&self) -> Result<(), JsValue> {
+        match self {
+            Self::Input(input, native) => {
+                native.blur(input)?;
+                native.focus(input)
+            }
+            Self::Area(area) => {
+                area.blur()?;
+                area.focus()
+            }
+        }
+    }
+
     /// Write the tree's text and selection where the element differs, so
     /// that a later `input` event does not report old text as the user's.
     pub(crate) fn show(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
@@ -7412,6 +7434,9 @@ enum TextFieldChange {
         anchor: Option<usize>,
         start: Option<String>,
     },
+    /// The last value of an element that is disabled: only an open composition
+    /// takes it.
+    IfComposing(Box<TextFieldChange>),
     BeginComposition,
     EndComposition(Option<NativeEditor>),
     Focus,
@@ -7419,6 +7444,15 @@ enum TextFieldChange {
 }
 
 impl TextFieldChange {
+    /// The value read when a composition ends or the element loses focus.
+    fn last(self, enabled: bool) -> Self {
+        if enabled {
+            self
+        } else {
+            Self::IfComposing(Box::new(self))
+        }
+    }
+
     fn apply(self, tree: &mut AppTree, id: NodeId) -> bool {
         match self {
             Self::Value(value, caret, anchor) => tree.edit_text_field(id, &value, caret, anchor),
@@ -7428,6 +7462,7 @@ impl TextFieldChange {
                 anchor,
                 start,
             } => edit_native_textarea(tree, id, value, caret, anchor, start),
+            Self::IfComposing(change) => tree.is_composing(id) && change.apply(tree, id),
             Self::BeginComposition => {
                 tree.begin_text_composition(id);
                 false
@@ -7478,7 +7513,11 @@ impl TextFieldEventGuard {
 
     pub(crate) fn discard_value(&self, id: NodeId) {
         self.0.events.borrow_mut().retain(|(target, change)| {
-            *target != id || !matches!(change, TextFieldChange::Value(..))
+            *target != id
+                || !matches!(
+                    change,
+                    TextFieldChange::Value(..) | TextFieldChange::AreaValue { .. }
+                )
         });
     }
 
@@ -7873,12 +7912,35 @@ fn read_text_field_event(
     native: &NativeTextField,
 ) -> Option<TextFieldChange> {
     let target = event.current_target()?;
+    if !native.is_enabled(target.unchecked_ref()) {
+        return None;
+    }
+    read_text_field(owner, event, composing, native)
+}
+
+/// As [`read_text_field_event`], for an event that ends a composition: one
+/// that is still open takes the text of a disabled input too.
+fn read_last_text_field_event(
+    owner: &Rc<RefCell<AppTree>>,
+    event: &web_sys::Event,
+    composing: bool,
+    native: &NativeTextField,
+) -> Option<TextFieldChange> {
+    let target = event.current_target()?;
+    let enabled = native.is_enabled(target.unchecked_ref());
+    read_text_field(owner, event, composing, native).map(|value| value.last(enabled))
+}
+
+fn read_text_field(
+    owner: &Rc<RefCell<AppTree>>,
+    event: &web_sys::Event,
+    composing: bool,
+    native: &NativeTextField,
+) -> Option<TextFieldChange> {
+    let target = event.current_target()?;
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
     let input: &HtmlInputElement = target.unchecked_ref();
-    if !native.is_enabled(input) {
-        return None;
-    }
     let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
     else {
         return None;
@@ -8033,7 +8095,7 @@ fn render_text_field(
                     update_text_field(&owner, id, [TextFieldChange::BeginComposition]);
                 } else {
                     // The final text first, so the one report carries it.
-                    let value = read_text_field_event(&owner, &event, false, &native);
+                    let value = read_last_text_field_event(&owner, &event, false, &native);
                     let end = TextFieldChange::EndComposition(input_editor(&event, &native));
                     let changes = value.into_iter().chain([end]);
                     update_text_field(&owner, id, changes);
@@ -8061,7 +8123,7 @@ fn render_text_field(
         let composing_on_blur = Rc::clone(&composing);
         let id = node.id;
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            let value = read_text_field_event(
+            let value = read_last_text_field_event(
                 &owner_for_blur,
                 &event,
                 composing_on_blur.get(),

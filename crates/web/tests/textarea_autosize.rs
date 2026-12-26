@@ -6,8 +6,11 @@ use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use mikui_web::{DomMount, Mikui};
-use std::{cell::RefCell, rc::Rc};
-use wasm_bindgen::JsCast;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::{Element, Event, HtmlTextAreaElement};
 
@@ -361,6 +364,114 @@ fn the_mount_ends_a_textarea_composition_and_its_handler_can_borrow() {
         assert_eq!(*seen.borrow(), reports);
         holder.borrow_mut().take();
         host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_mount_ends_the_browsers_composition_of_a_textarea() {
+    for confirm in [false, true] {
+        let seen = Seen::default();
+        let host = document().create_element("div").unwrap();
+        host.set_id("app");
+        document().body().unwrap().append_child(&host).unwrap();
+        let app = Mikui::new().unwrap();
+        host.remove_attribute("id").unwrap();
+        let mount = app.child(reporting(&seen)).mount().unwrap();
+        let area: HtmlTextAreaElement = mount
+            .root()
+            .query_selector("textarea")
+            .unwrap()
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        let id = {
+            let tree = mount.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        area.focus().unwrap();
+        type_text(&area, "typed");
+        dispatch(&area, "compositionstart");
+        type_text(&area, "typed!");
+        seen.borrow_mut().clear();
+
+        // An input method goes on until the element loses focus, and commits
+        // then.
+        let live = Rc::new(Cell::new(true));
+        let (session, target) = (live.clone(), area.clone());
+        let on_blur = Closure::<dyn FnMut()>::new(move || {
+            if session.replace(false) {
+                type_text(&target, "browser");
+                dispatch(&target, "compositionend");
+            }
+        });
+        area.add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.unwrap());
+        // The next update of the same session, if it still runs.
+        if live.get() {
+            type_text(&area, "late");
+            dispatch(&area, "compositionend");
+        }
+        let expected = if confirm { "typed!" } else { "typed" };
+        assert_eq!(area.value(), expected);
+        assert_eq!(shown(&mount.tree(), id), expected);
+        let reports: &[&str] = if confirm { &["typed!"] } else { &[] };
+        assert_eq!(*seen.borrow(), reports);
+        assert_eq!(mount.tree().focused_text_field(), Some(id));
+        assert_eq!(document().active_element().as_ref(), Some(area.as_ref()));
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_textarea_takes_only_the_last_text_of_its_composition() {
+    for name in ["compositionend", "blur"] {
+        for held in [false, true] {
+            let seen: [Seen; 2] = Default::default();
+            let pair = render_pair(&seen, false);
+            let (area, id) = (&pair.areas[0], pair.ids[0]);
+            area.focus().unwrap();
+            type_text(area, "ab");
+            seen[0].borrow_mut().clear();
+            dispatch(area, "compositionstart");
+            type_text(area, "abに");
+            if held {
+                hold(&pair.owner, id, "host");
+            }
+            {
+                let mut tree = pair.owner.borrow_mut();
+                let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                    unreachable!()
+                };
+                // Only the flag: the text would count as a program's write.
+                let mut props = props.clone();
+                props.as_object_mut().unwrap().remove("value");
+                props["disabled"] = true.into();
+                tree.set_custom_props(id, &props);
+            }
+            area.set_attribute("disabled", "").unwrap();
+            area.set_value(if held { "ab" } else { "abにほ" });
+            dispatch(area, name);
+            let expected = if held { "host" } else { "abにほ" };
+            assert_eq!(shown(&pair.owner.borrow(), id), expected, "{name}");
+            assert_eq!(area.value(), expected, "{name}");
+            let reports: &[&str] = if held { &[] } else { &["abにほ"] };
+            assert_eq!(*seen[0].borrow(), reports, "{name}");
+
+            // Without a composition a disabled element is not read.
+            area.set_value("ignored");
+            for name in ["input", "compositionend", "blur"] {
+                dispatch(area, name);
+            }
+            assert_eq!(shown(&pair.owner.borrow(), id), expected);
+            assert_eq!(*seen[0].borrow(), reports, "{name}");
+            pair.root.remove();
+        }
     }
 }
 

@@ -5,9 +5,9 @@ use mikui_core::components::View;
 use mikui_runtime::{Direction, NodeId, NodeKind};
 use mikui_web::prelude::*;
 use mikui_web::render::{render_tree, WebRendererRegistry};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::{Element, Event, HtmlInputElement};
 
@@ -434,6 +434,99 @@ fn the_mount_confirms_and_cancels_a_composition() {
             }
         }
     }
+}
+
+#[wasm_bindgen_test]
+fn an_explicit_close_ends_the_browsers_composition() {
+    for (rtl, start, composing) in TEXTS {
+        for confirm in [true, false] {
+            let pair = Pair::new(rtl);
+            pair.compose(start, composing);
+            let (editor, id) = (&pair.inputs[0], pair.ids[0]);
+            // An input method goes on until the element loses focus, and
+            // commits then.
+            let live = Rc::new(Cell::new(true));
+            let (session, target) = (live.clone(), editor.clone());
+            let on_blur = Closure::<dyn FnMut()>::new(move || {
+                if session.replace(false) {
+                    type_text(&target, "browser");
+                    dispatch(&target, "compositionend");
+                }
+            });
+            editor
+                .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+                .unwrap();
+            let closed = if confirm {
+                pair.mount.confirm_text_composition(id)
+            } else {
+                pair.mount.cancel_text_composition(id)
+            };
+            assert!(closed.unwrap());
+            pair.assert_shows(if confirm { composing } else { start });
+            assert!(pair.write("program", false));
+            // The next update of the same session, if it still runs.
+            if live.get() {
+                type_text(editor, "late");
+                dispatch(editor, "compositionend");
+            }
+            pair.assert_shows("program");
+            let reports: &[&str] = if confirm { &[composing] } else { &[] };
+            assert_eq!(*pair.seen[0].borrow(), reports);
+            assert_eq!(pair.mount.tree().focused_text_field(), Some(id));
+            assert_eq!(
+                document().active_element().as_ref(),
+                Some(editor.as_ref()),
+                "the field keeps focus"
+            );
+            pair.assert_untouched();
+            pair.host.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_field_takes_only_the_last_text_of_its_composition() {
+    for (rtl, start, composing) in TEXTS {
+        for name in ["compositionend", "blur"] {
+            for held in [false, true] {
+                let pair = Pair::new(rtl);
+                pair.compose(start, composing);
+                let editor = &pair.inputs[0];
+                if held {
+                    pair.write("host", false);
+                }
+                let last = format!("{composing}ほ");
+                editor.set_attribute("disabled", "").unwrap();
+                editor.set_value(if held { start } else { &last });
+                dispatch(editor, name);
+                let shown = if held { "host" } else { &last };
+                pair.assert_shows(shown);
+                let reports: &[&str] = if held { &[] } else { &[&last] };
+                assert_eq!(*pair.seen[0].borrow(), reports, "{name}");
+
+                // Without a composition a disabled input is not read.
+                editor.set_value("ignored");
+                for name in ["input", "compositionend", "blur"] {
+                    dispatch(editor, name);
+                }
+                assert_eq!(value(&pair.mount, pair.ids[0]), shown);
+                assert_eq!(*pair.seen[0].borrow(), reports, "{name}");
+                pair.host.remove();
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn disabling_through_the_mount_reports_the_text_not_yet_sent() {
+    let pair = Pair::new(false);
+    pair.compose("ab", "abに");
+    pair.inputs[0].set_value("abにほ");
+    pair.write("host", true);
+    dispatch(&pair.inputs[0], "compositionend");
+    pair.assert_shows("abにほ");
+    assert_eq!(*pair.seen[0].borrow(), ["abにほ"]);
+    pair.host.remove();
 }
 
 #[wasm_bindgen_test]
