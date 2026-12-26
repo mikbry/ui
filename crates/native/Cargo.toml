@@ -44,3 +44,10 @@ path = "tests/macos_run_loop_probe.rs"
 name = "macos_window_owner"
 harness = false
 path = "tests/macos_window_owner.rs"
+
+# The owned window's Copy and Select all, and selected text on its elements.
+# Windows stay hidden; AppKit needs process main.
+[[test]]
+name = "macos_window_commands"
+harness = false
+path = "tests/macos_window_commands.rs"

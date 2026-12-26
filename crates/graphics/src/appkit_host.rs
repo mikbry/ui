@@ -5,7 +5,7 @@
 //! accessibility projection, with no winit. Hosts with their own mutations
 //! (for example the Catalogue) drive the same [`AppKitHost`] through
 //! [`AppKitHooks`].
-use crate::app::{AppKitAccessibility, AppKitRetainedInput};
+use crate::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
 use crate::render::{AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
@@ -145,8 +145,9 @@ impl<'a> AppKitHost<'a> {
             }
             if let AppKitEvent::BeforeDispatch(native) = &event {
                 // Commit callbacks outside keyDown: against the selection
-                // they were sent to before capturing another event.
-                if self.keyboard.has_edits() {
+                // they were sent to before capturing another event. A command
+                // that waits goes before that event too.
+                if self.keyboard.has_edits() || self.owner.has_pending_commands() {
                     self.window.request_redraw();
                     self.draw(hooks)?;
                 }
@@ -180,7 +181,7 @@ impl<'a> AppKitHost<'a> {
                     Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
                 )
             });
-        if self.keyboard.has_edits() {
+        if self.keyboard.has_edits() || self.owner.has_pending_commands() {
             self.window.request_redraw();
             self.draw(hooks)?;
         } else if discrete || matches!(event, AppKitEvent::BeforeWaiting) {
@@ -190,7 +191,21 @@ impl<'a> AppKitHost<'a> {
     }
 
     fn draw(&mut self, hooks: &mut impl AppKitHooks) -> Result<(), MikuiError> {
-        if self.window.is_occluded() {
+        let [w, h] = self
+            .window
+            .content_view()
+            .metrics()
+            .backing_size
+            .map(|size| size.round() as u32);
+        if self.window.is_occluded() || w == 0 || h == 0 {
+            // Nothing can be shown, and the redraw stays requested. A command
+            // still runs now, so that later input does not get ahead of it.
+            if self.owner.has_pending_commands() {
+                let (frame, changed) = self.turn(hooks, |_| false);
+                changed?;
+                self.owner.sync_text_input(&mut self.keyboard)?;
+                hooks.after_frame(self.window, frame.published);
+            }
             return Ok(());
         }
         let fresh = self.window.take_redraw_request();
@@ -198,27 +213,18 @@ impl<'a> AppKitHost<'a> {
             return Ok(());
         }
         self.retry = false;
-        let [w, h] = self
-            .window
-            .content_view()
-            .metrics()
-            .backing_size
-            .map(|size| size.round() as u32);
-        if w == 0 || h == 0 {
-            return Ok(());
-        }
         if self.renderer.is_none() {
             self.renderer = Some(AppKitRenderer::for_appkit_in(
                 &self.application_renderer,
                 self.window,
             )?);
         }
-        let renderer = self.renderer.as_mut().unwrap();
+        let mut renderer = self.renderer.take().unwrap();
         if renderer.size() != (w, h) {
             renderer.resize(w, h);
         }
         let mut outcome = Ok(RenderOutcome::Skipped);
-        let present = |app: &WgpuApp| {
+        let (frame, changed) = self.turn(hooks, |app| {
             #[cfg(feature = "slug")]
             {
                 renderer.set_slug_font(app.slug_font_id());
@@ -227,8 +233,35 @@ impl<'a> AppKitHost<'a> {
             }
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
             matches!(outcome, Ok(RenderOutcome::Drawn))
+        });
+        let renderer = self.renderer.insert(renderer);
+        changed?;
+        self.owner.sync_text_input(&mut self.keyboard)?;
+        if outcome? == RenderOutcome::NeedsReconfigure {
+            renderer.resize(w, h);
+        }
+        // A scene-only app has no accessibility lease to publish, so its
+        // success is the presentation itself.
+        let settled = if self.owner.has_tree() {
+            frame.published
+        } else {
+            frame.presented
         };
+        if !settled && fresh {
+            self.retry = true;
+            self.window.wake_for_retry();
+        }
+        hooks.after_frame(self.window, frame.published);
+        Ok(())
+    }
 
+    /// One owner turn: the queued input or the host's changes, then any
+    /// command of the platform.
+    fn turn(
+        &mut self,
+        hooks: &mut impl AppKitHooks,
+        present: impl FnOnce(&WgpuApp) -> bool,
+    ) -> (AppKitFrame, Result<(), MikuiError>) {
         let dark = self.window.prefers_dark();
         self.dark = Some(dark);
         let mut changed = Ok(());
@@ -262,24 +295,7 @@ impl<'a> AppKitHost<'a> {
                 present,
             )
         };
-        changed?;
-        self.owner.sync_text_input(&mut self.keyboard)?;
-        if outcome? == RenderOutcome::NeedsReconfigure {
-            renderer.resize(w, h);
-        }
-        // A scene-only app has no accessibility lease to publish, so its
-        // success is the presentation itself.
-        let settled = if self.owner.has_tree() {
-            frame.published
-        } else {
-            frame.presented
-        };
-        if !settled && fresh {
-            self.retry = true;
-            self.window.wake_for_retry();
-        }
-        hooks.after_frame(self.window, frame.published);
-        Ok(())
+        (frame, changed)
     }
 }
 

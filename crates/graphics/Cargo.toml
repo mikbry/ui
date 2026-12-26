@@ -266,3 +266,11 @@ required-features = ["winit"]
 [[example]]
 name = "sheet"
 required-features = ["winit"]
+
+# The platform's Copy and Select all through the shipped AppKit owner, on a
+# hidden window with a recording clipboard.
+[[test]]
+name = "macos_text_commands"
+required-features = ["appkit-host"]
+harness = false
+path = "tests/macos_text_commands.rs"

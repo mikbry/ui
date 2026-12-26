@@ -11,8 +11,8 @@ use mikui_core::components::{
     Accordion, AccordionItem, AlertDialog, AlertDialogSize, Button, Collapsible,
     CollapsibleContent, CollapsibleTrigger, Component, ContextMenu, Dialog, Drawer, DropdownMenu,
     HoverCard, MenuEntry, Mikui, NavigationMenu, NavigationMenuLink, Popover, Questionnaire,
-    QuestionnaireLayout, ScrollArea, Table, TableCell, TableRow, Tabs, Text, ToastViewport,
-    Tooltip, View,
+    QuestionnaireLayout, ScrollArea, Table, TableCell, TableRow, Tabs, Text, TextField,
+    ToastViewport, Tooltip, View,
 };
 use mikui_core::headless::questionnaire::{Choice, Item};
 use mikui_runtime::{reconcile::reconcile, AppTree, NodeKind};
@@ -728,4 +728,330 @@ fn a_closed_panel_that_a_class_shows_is_copied_where_it_shows() {
         w.select_all();
         assert_eq!(w.copy().as_deref(), Some(copied), "{width}");
     }
+}
+
+/// What both copy paths give for all of a column that holds `table`.
+fn copy_of(table: Table) -> [Option<String>; 2] {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("top"))
+                .child(table)
+                .child(Text::new("end")),
+        ),
+    );
+    w.click(w.start("top"));
+    w.select_all();
+    [w.selected(), w.copy()]
+}
+
+fn both(text: &str) -> [Option<String>; 2] {
+    let text = format!("top\n{text}\nend");
+    [Some(text.clone()), Some(text)]
+}
+
+/// One row of two cells without text.
+fn empty_table() -> Table {
+    Table::new().row(
+        TableRow::new()
+            .cell(TableCell::new())
+            .cell(TableCell::new()),
+    )
+}
+
+fn holding(child: impl Component + 'static) -> TableCell {
+    TableCell::new().child(child)
+}
+
+fn around(middle: TableCell) -> TableRow {
+    TableRow::new()
+        .cell(TableCell::text("a"))
+        .cell(middle)
+        .cell(TableCell::text("b"))
+}
+
+#[test]
+fn an_empty_table_in_a_cell_does_not_split_the_row_around_it() {
+    let table = Table::new().row(around(holding(empty_table())));
+    assert_eq!(copy_of(table), both("a\t\tb"));
+}
+
+#[test]
+fn a_table_with_text_in_a_cell_has_lines_of_its_own() {
+    let lines = |inner: Table| copy_of(Table::new().row(around(holding(inner))));
+    let pair = |first: &str, second: &str| {
+        TableRow::new()
+            .cell(TableCell::text(first))
+            .cell(TableCell::text(second))
+    };
+    let inner = Table::new().row(pair("x", "y"));
+    assert_eq!(lines(inner), both("a\t\t\nx\ty\n\t\tb"));
+    // Its own empty rows keep their places, at its start and end too.
+    let blank = || {
+        TableRow::new()
+            .cell(TableCell::new())
+            .cell(TableCell::new())
+    };
+    let inner = Table::new()
+        .row(pair("x", "y"))
+        .row(blank())
+        .row(pair("z", "w"));
+    assert_eq!(lines(inner), both("a\t\t\nx\ty\n\t\nz\tw\n\t\tb"));
+    let inner = Table::new().row(blank()).row(pair("x", "y")).row(blank());
+    assert_eq!(lines(inner), both("a\t\t\n\t\nx\ty\n\t\n\t\tb"));
+}
+
+#[test]
+fn an_empty_table_in_the_last_cell_adds_no_line_before_the_next_row() {
+    let table = Table::new()
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("a"))
+                .cell(TableCell::text("b"))
+                .cell(holding(empty_table())),
+        )
+        .row(cells(["c", "d", "e"]));
+    assert_eq!(copy_of(table), both("a\tb\t\nc\td\te"));
+}
+
+#[test]
+fn an_empty_row_that_holds_an_empty_table_is_one_line() {
+    let middle = TableRow::new()
+        .cell(TableCell::new())
+        .cell(holding(empty_table()))
+        .cell(TableCell::new());
+    let table = Table::new()
+        .row(cells(["a", "b", "c"]))
+        .row(middle)
+        .row(cells(["d", "e", "f"]));
+    assert_eq!(copy_of(table), both("a\tb\tc\n\t\t\nd\te\tf"));
+}
+
+#[test]
+fn an_empty_table_in_a_cell_of_a_row_out_of_view_does_not_split_it() {
+    let mut w = window(
+        Mikui::new().child(
+            column().child(
+                ScrollArea::windowed(40, NonZeroU32::new(96).unwrap(), |_| {
+                    Table::new().row(around(holding(empty_table())))
+                })
+                .class("h-24"),
+            ),
+        ),
+    );
+    w.click(w.start("a"));
+    w.select_all();
+    assert_eq!(w.copy(), Some(["a\t\tb"; 40].join("\n")));
+}
+
+/// The copy of three rows, the middle one holding only `child`.
+fn around_only(child: impl Fn() -> View) -> [Option<String>; 2] {
+    let row = |text: &str| TableRow::new().cell(TableCell::text(text));
+    copy_of(
+        Table::new()
+            .row(row("a"))
+            .row(TableRow::new().cell(holding(child())))
+            .row(row("c")),
+    )
+}
+
+fn items_of(count: usize) -> ScrollArea {
+    ScrollArea::windowed(count, NonZeroU32::new(24).unwrap(), |index| {
+        Text::new(format!("item {index}"))
+    })
+    .class("h-24")
+}
+
+#[test]
+fn a_row_whose_collection_can_add_no_text_keeps_its_line() {
+    type Child = fn() -> View;
+    let cases: [(&str, Child); 4] = [
+        ("hidden", || {
+            View::new().child(items_of(3).class("hidden h-24"))
+        }),
+        ("in a hidden view", || {
+            View::new().child(View::new().class("hidden").child(items_of(3)))
+        }),
+        ("not selectable", || {
+            View::new().child(View::new().selectable(false).child(items_of(3)))
+        }),
+        ("without rows", || View::new().child(items_of(0))),
+    ];
+    for (name, child) in cases {
+        assert_eq!(around_only(child), both("a\n\nc"), "{name}");
+    }
+}
+
+/// Two selectable views, the first with a button.
+fn two_columns() -> View {
+    View::new()
+        .class("flex flex-col")
+        .child(
+            column()
+                .child(Button::new("act").on_press(|| {}))
+                .child(Text::new("a one")),
+        )
+        .child(column().child(Text::new("b one")).child(Text::new("b two")))
+}
+
+fn open_sidebar(navigation: View) -> Window {
+    let mut app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(crate::sidebar::WgpuSidebar::new(
+            "Navigation",
+            navigation,
+            View::new(),
+        ))
+        .into_app();
+    let clipboard = Rc::new(Clipboard::default());
+    app.set_platform_host(clipboard.clone());
+    app.resize_scene_viewport(Size::new(500.0, 600.0));
+    let mut w = Window {
+        app,
+        actions: Vec::new(),
+        clipboard,
+        now: Instant::now(),
+    };
+    let trigger = w.sidebar.as_ref().unwrap().trigger;
+    let center = w.rect(trigger).center();
+    w.click(center);
+    assert!(w.sidebar.as_ref().unwrap().is_open());
+    w
+}
+
+/// A window with a modal panel that the button "open" opens.
+fn open_panel(panel: impl Component + 'static) -> Window {
+    let mut w = window(Mikui::new().child(View::new().child(panel)));
+    w.click(w.rect(w.node("open")).center());
+    // The panel takes the height that its first frame measured.
+    w.app.rebuild_scene_from_tree();
+    assert!(
+        w.app.text_at(w.start("b one")).is_some(),
+        "the panel is on screen"
+    );
+    w
+}
+
+fn kept_focus_windows() -> Vec<(&'static str, Window)> {
+    vec![
+        ("sidebar", open_sidebar(two_columns())),
+        (
+            "drawer",
+            open_panel(Drawer::new(Button::new("open"), "title").child(two_columns())),
+        ),
+        (
+            "sheet",
+            open_panel(
+                Drawer::new(Button::new("open"), "title")
+                    .side(Edge::Right)
+                    .child(two_columns()),
+            ),
+        ),
+    ]
+}
+
+fn all_of_the_press(w: &mut Window) -> Option<String> {
+    w.select_all();
+    w.copy()
+}
+
+fn tab_to(w: &mut Window, node: NodeId) {
+    for _ in 0..8 {
+        assert!(w.app.apply_tab_press(false));
+        if w.focused_node == Some(node) {
+            return;
+        }
+    }
+    panic!("no Tab stop");
+}
+
+#[test]
+fn select_all_takes_the_last_of_the_focus_and_the_press_on_text() {
+    let a = Some("a one".to_owned());
+    let b = Some("b one\nb two".to_owned());
+    for (name, mut w) in kept_focus_windows() {
+        let act = w.node("act");
+        for drag in [false, true] {
+            tab_to(&mut w, act);
+            assert_eq!(all_of_the_press(&mut w), a, "{name}: the focus");
+            if drag {
+                w.drag(w.start("b one"), w.end("b one"));
+            } else {
+                w.click(w.start("b one"));
+            }
+            assert_eq!(all_of_the_press(&mut w), b, "{name}, drag {drag}");
+            assert_eq!(all_of_the_press(&mut w), b, "{name}: again");
+            // Away from the button and back to it.
+            tab_to(&mut w, act);
+            assert_eq!(all_of_the_press(&mut w), a, "{name}: Tab");
+        }
+        // A press on the button that has the focus.
+        w.click(w.start("b one"));
+        w.click(w.rect(act).center());
+        if w.focused_node == Some(act) {
+            assert_eq!(all_of_the_press(&mut w), a, "{name}: the button");
+        }
+    }
+}
+
+/// With one Tab stop, Tab goes to the node that has the focus.
+#[test]
+fn a_focus_move_to_the_node_that_has_it_is_after_the_press() {
+    let mut w = open_sidebar(two_columns());
+    let act = w.node("act");
+    tab_to(&mut w, act);
+    w.click(w.start("b one"));
+    w.app.focus_node(act);
+    assert_eq!(all_of_the_press(&mut w).as_deref(), Some("a one"));
+}
+
+/// The press that leaves a field of the sidebar also moves the focus to the
+/// close button, which is no choice of the user's.
+#[test]
+fn a_press_on_text_that_leaves_a_field_of_the_sidebar_wins() {
+    let mut w = open_sidebar(two_columns().child(column().child(TextField::new("typed"))));
+    w.click(w.at("typed", 8.0));
+    w.click(w.start("b one"));
+    assert_eq!(all_of_the_press(&mut w).as_deref(), Some("b one\nb two"));
+}
+
+fn one_row(text: Option<&str>) -> Table {
+    let cell = text.map_or_else(TableCell::new, TableCell::text);
+    Table::new().row(TableRow::new().cell(cell))
+}
+
+/// Rows that are tables of their own, as in a collection, are still rows of
+/// what the cell holds.
+#[test]
+fn an_empty_table_between_tables_with_text_in_a_cell_keeps_its_line() {
+    let stacked = || {
+        View::new()
+            .class("flex flex-col")
+            .child(one_row(Some("x")))
+            .child(one_row(None))
+            .child(one_row(Some("y")))
+    };
+    let table = Table::new().row(around(holding(stacked())));
+    assert_eq!(copy_of(table), both("a\t\t\nx\n\ny\n\t\tb"), "stacked");
+
+    let area = ScrollArea::windowed(3, NonZeroU32::new(24).unwrap(), |index| {
+        one_row([Some("x"), None, Some("y")][index])
+    })
+    .class("h-24");
+    let table = Table::new().row(around(holding(area)));
+    assert_eq!(copy_of(table), both("a\t\t\nx\n\ny\n\t\tb"), "a collection");
+}
+
+#[test]
+fn an_empty_table_after_plain_text_in_a_cell_does_not_split_the_row() {
+    let middle = View::new()
+        .class("flex flex-col")
+        .child(Text::new("x"))
+        .child(empty_table());
+    let table = Table::new().row(
+        TableRow::new()
+            .cell(holding(middle))
+            .cell(TableCell::text("b")),
+    );
+    assert_eq!(copy_of(table), both("x\tb"));
 }

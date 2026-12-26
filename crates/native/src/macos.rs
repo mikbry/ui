@@ -388,6 +388,22 @@ extern "C" fn handle_menu_action(_this: Id, _cmd: Sel, sender: Id) {
     }
 }
 
+/// The responder chain's selector for the id of a standard command.
+fn standard_action(id: MenuItemId) -> Option<&'static str> {
+    match id {
+        MenuItem::COPY => Some("copy:"),
+        MenuItem::SELECT_ALL => Some("selectAll:"),
+        _ => None,
+    }
+}
+
+/// `validateMenuItem:` of the shared target, asked only in a menu that
+/// validates its items.
+extern "C" fn validate_menu_item(_this: Id, _cmd: Sel, item: Id) -> ObjcBool {
+    let disabled: Id = unsafe { send0(item, sel("representedObject")) };
+    to_objc_bool(disabled.is_null())
+}
+
 fn shared_target() -> Id {
     static SHARED_TARGET: OnceLock<SharedTarget> = OnceLock::new();
 
@@ -458,6 +474,23 @@ fn register_target_class() {
         "mikui-native: class_addMethod(handleMenuAction:) failed"
     );
 
+    #[cfg(target_arch = "aarch64")]
+    let validation = c"B@:@";
+    #[cfg(target_arch = "x86_64")]
+    let validation = c"c@:@";
+    let added = unsafe {
+        class_addMethod(
+            new_class,
+            sel("validateMenuItem:"),
+            validate_menu_item as *const c_void,
+            validation.as_ptr(),
+        )
+    };
+    assert!(
+        from_objc_bool(added),
+        "mikui-native: class_addMethod(validateMenuItem:) failed"
+    );
+
     // Best-effort `NSMenuDelegate` conformance: every one of its methods
     // is `@optional` and this class implements none of them (action
     // routing goes through `target`/`action`, not the delegate — see
@@ -493,9 +526,19 @@ fn build_menu(menu: &Menu, target: Id) -> Id {
     let ns_menu: Id = unsafe { send1(ns_menu, sel("initWithTitle:"), title) };
 
     // Without this, AppKit auto-manages `enabled` from target/action
-    // validation instead of honoring `MenuItem::enabled` directly.
+    // validation instead of honoring `MenuItem::enabled` directly. A menu with
+    // a standard command needs that validation; its other items answer it with
+    // their `enabled`.
+    let validated = menu
+        .entries
+        .iter()
+        .any(|entry| matches!(entry, MenuEntry::Item(item) if standard_action(item.id).is_some()));
     unsafe {
-        send1::<ObjcBool, ()>(ns_menu, sel("setAutoenablesItems:"), to_objc_bool(false));
+        send1::<ObjcBool, ()>(
+            ns_menu,
+            sel("setAutoenablesItems:"),
+            to_objc_bool(validated),
+        );
     }
     unsafe {
         send1::<Id, ()>(ns_menu, sel("setDelegate:"), target);
@@ -558,19 +601,33 @@ fn build_menu_item(item: &MenuItem, target: Id) -> Id {
     };
     let key_string = ns_string(&key_text);
 
+    // A standard command goes to the responder chain: no target. A disabled
+    // one has no action either, so that validation cannot enable it.
+    let standard = standard_action(item.id);
+    let action = match standard {
+        Some(name) if item.enabled => sel(name),
+        Some(_) => std::ptr::null(),
+        None => sel("handleMenuAction:"),
+    };
     let ns_item: Id = unsafe { send0(class("NSMenuItem"), sel("alloc")) };
     let ns_item: Id = unsafe {
         send3(
             ns_item,
             sel("initWithTitle:action:keyEquivalent:"),
             title,
-            sel("handleMenuAction:"),
+            action,
             key_string,
         )
     };
 
     unsafe {
-        send1::<Id, ()>(ns_item, sel("setTarget:"), target);
+        if standard.is_none() {
+            send1::<Id, ()>(ns_item, sel("setTarget:"), target);
+            if !item.enabled {
+                // What `validateMenuItem:` reads.
+                send1::<Id, ()>(ns_item, sel("setRepresentedObject:"), ns_string("disabled"));
+            }
+        }
         send1::<NSInteger, ()>(ns_item, sel("setTag:"), item.id as NSInteger);
         send1::<ObjcBool, ()>(ns_item, sel("setEnabled:"), to_objc_bool(item.enabled));
         send1::<NSInteger, ()>(
