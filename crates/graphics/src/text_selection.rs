@@ -12,7 +12,8 @@
 //!
 //! Characters without a glyph (spaces dropped at a wrap or at the start of a
 //! line, `"\n"`, controls, the part cut by an ellipsis) add no rectangle, and
-//! their offsets belong to the edge of the nearest line. When a range runs
+//! their offsets belong to the edge of the nearest line. An ellipsis stands for
+//! the text it hides: it is highlighted when a range reaches into that text. When a range runs
 //! past the end of a line to the next one, the highlight ends at the last
 //! glyph of the line.
 
@@ -46,13 +47,17 @@ struct Line {
     /// The offset shown at each edge between pieces, left to right: one more
     /// than there are pieces.
     slots: Vec<usize>,
+    baseline: f32,
+    top: f32,
+    bottom: f32,
+    /// The left and right edge of an ellipsis, and the source bytes it hides.
+    ellipsis: Option<(f32, f32, Range<usize>)>,
 }
 
 /// Lines of one laid-out text, able to answer where a source offset is.
 #[derive(Debug, Clone)]
 pub(crate) struct TextLines {
     source_len: usize,
-    line_height: f32,
     /// In source order.
     clusters: Vec<SourceCluster>,
     /// The cluster of each character of the source.
@@ -60,7 +65,6 @@ pub(crate) struct TextLines {
     lines: Vec<Line>,
 }
 
-#[allow(dead_code, reason = "selection in a window is not wired up yet")]
 impl TextLines {
     /// `source` is the text the runs were laid out from; `line_height` the
     /// height of a line box. Glyph clusters are character indices of `source`.
@@ -110,16 +114,26 @@ impl TextLines {
                 .map_or(source.len(), |next| next - 1)
         };
 
-        let mut lines = Vec::new();
+        let line_height = if line_height.is_finite() {
+            line_height.max(1.0)
+        } else {
+            1.0
+        };
+        let mut lines: Vec<Line> = Vec::new();
         // The paragraph of the line above, and where its text ended.
         let mut above: Option<(usize, usize)> = None;
         for runs in runs.chunk_by(|a, b| a.line_y_baseline_px == b.line_y_baseline_px) {
             let mut pieces: Vec<Piece> = Vec::new();
             let mut cut = false;
+            let mut dots: Option<(f32, f32)> = None;
             for run in runs {
                 for glyph in &run.glyphs {
                     let Some(&cluster) = cluster_of_char.get(glyph.cluster as usize) else {
                         cut = true;
+                        let left = run.origin_x_px + glyph.x_px;
+                        let right = left + glyph.x_advance_px;
+                        dots =
+                            Some(dots.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
                         continue;
                     };
                     let Some(cluster) = cluster else { continue };
@@ -147,6 +161,7 @@ impl TextLines {
 
             let start = pieces.iter().map(|p| clusters[p.cluster].bytes.start).min();
             let end = pieces.iter().map(|p| clusters[p.cluster].bytes.end).max();
+            let mut kept_end = end;
             let slots = if let (Some(start), Some(end)) = (start, end) {
                 above = Some((paragraph_of(start), end));
                 slots
@@ -167,22 +182,64 @@ impl TextLines {
                         paragraphs[index]
                     }
                 };
+                kept_end = Some(offset);
                 vec![offset]
             };
-            lines.push(Line { pieces, slots });
+            let index = lines.len() as f32;
+            lines.push(Line {
+                pieces,
+                slots,
+                baseline: runs[0].line_y_baseline_px,
+                top: index * line_height,
+                bottom: (index + 1.0) * line_height,
+                // Up to the next line's text, which is found below.
+                ellipsis: dots
+                    .zip(kept_end)
+                    .map(|((left, right), end)| (left, right, end..source.len())),
+            });
+        }
+        let mut next_start = source.len();
+        for line in lines.iter_mut().rev() {
+            if let Some((_, _, hidden)) = &mut line.ellipsis {
+                hidden.end = next_start.max(hidden.start);
+            }
+            if let Some(start) = line
+                .pieces
+                .iter()
+                .map(|p| clusters[p.cluster].bytes.start)
+                .min()
+            {
+                next_start = start;
+            }
         }
 
         Self {
             source_len: source.len(),
-            line_height: if line_height.is_finite() {
-                line_height.max(1.0)
-            } else {
-                1.0
-            },
             clusters,
             cluster_of_char,
             lines,
         }
+    }
+
+    /// Set the boxes of lines that are not all one line height, as rich text
+    /// lays them out: `(baseline, top, bottom)` of each.
+    pub(crate) fn with_line_boxes(mut self, boxes: &[(f32, f32, f32)]) -> Self {
+        for line in &mut self.lines {
+            if let Some(&(_, top, bottom)) = boxes.iter().find(|b| b.0 == line.baseline) {
+                (line.top, line.bottom) = (top, bottom);
+            }
+        }
+        self
+    }
+
+    /// As [`Self::offset_at`], with a point above or below the lines taken on
+    /// the first or the last of them.
+    pub(crate) fn offset_near(&self, point: Point) -> usize {
+        let (Some(first), Some(last)) = (self.lines.first(), self.lines.last()) else {
+            return 0;
+        };
+        let y = point.y.max(first.top).min(last.bottom - 0.5).max(first.top);
+        self.offset_at(Point::new(point.x, y))
     }
 
     /// The source offset nearest to `point`. Above the first line: the start;
@@ -192,8 +249,7 @@ impl TextLines {
         if point.y.is_nan() || point.y < 0.0 {
             return 0;
         }
-        let index = (point.y / self.line_height).floor() as usize;
-        let Some(line) = self.lines.get(index) else {
+        let Some(line) = self.lines.iter().find(|line| point.y < line.bottom) else {
             return self.source_len;
         };
         let pieces = &line.pieces;
@@ -217,9 +273,10 @@ impl TextLines {
     /// origin: merged pieces per line, in visual order.
     pub(crate) fn highlight(&self, range: Range<usize>) -> Vec<Rect> {
         let mut rects = Vec::new();
-        for (index, line) in self.lines.iter().enumerate() {
-            let top = index as f32 * self.line_height;
-            let height = (index + 1) as f32 * self.line_height - top;
+        for line in &self.lines {
+            let top = line.top;
+            let height = line.bottom - top;
+            let first = rects.len();
             let selected = |piece: &Piece| overlaps(&self.clusters[piece.cluster].bytes, &range);
             for group in line.pieces.chunk_by(|a, b| selected(a) == selected(b)) {
                 if !selected(&group[0]) {
@@ -232,8 +289,39 @@ impl TextLines {
                     Size::new(right - left, height),
                 ));
             }
+            if let Some((left, right, hidden)) = &line.ellipsis {
+                if overlaps(hidden, &range) {
+                    // One box with a highlight that reaches the dots.
+                    let touching = rects[first..].iter_mut().find(|rect| {
+                        rect.origin.x <= *right + 0.5 && rect.width_end() >= *left - 0.5
+                    });
+                    if let Some(rect) = touching {
+                        let end = rect.width_end().max(*right);
+                        rect.origin.x = rect.origin.x.min(*left);
+                        rect.size.width = end - rect.origin.x;
+                    } else {
+                        rects.push(Rect::new(
+                            Point::new(*left, top),
+                            Size::new(right - left, height),
+                        ));
+                    }
+                }
+            }
         }
         rects
+    }
+
+    /// Whether a glyph of the line with this baseline is selected: by its
+    /// cluster, or, for an ellipsis, when the range reaches the text it hides.
+    pub(crate) fn selects(&self, baseline: f32, cluster: u32, range: &Range<usize>) -> bool {
+        if (cluster as usize) < self.cluster_of_char.len() {
+            return self.contains(cluster, range);
+        }
+        self.lines
+            .iter()
+            .find(|line| line.baseline == baseline)
+            .and_then(|line| line.ellipsis.as_ref())
+            .is_some_and(|(_, _, hidden)| overlaps(hidden, range))
     }
 
     /// Whether the glyph (by its cluster) is inside a source byte range: used
@@ -312,7 +400,6 @@ fn whole_graphemes(source: &str, clusters: &[SourceCluster]) -> Vec<SourceCluste
 
 /// The clusters of a bidi line, for [`TextLines::with_clusters`].
 #[cfg(feature = "opentype-shaping")]
-#[allow(dead_code, reason = "selection in a window is not wired up yet")]
 pub(crate) fn bidi_clusters(
     layout: &mikui_text::shaping::opentype::BidiLayout,
 ) -> Vec<SourceCluster> {

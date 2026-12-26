@@ -12,6 +12,9 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// text and this setting changes nothing there. In the terminal the selection
 /// is the terminal's own; while an application captures the mouse, as with an
 /// open menu, most terminals need a modifier key held to drag one.
+///
+/// Preformatted text, as in a code block, cannot be selected yet, whatever
+/// this setting says.
 pub struct Text {
     content: TextContent,
     class: String,
@@ -72,6 +75,9 @@ impl Text {
     /// there. In the terminal the selection is the terminal's own; while an
     /// application captures the mouse, as with an open menu, most terminals
     /// need a modifier key held to drag one.
+    ///
+    /// Preformatted text, as in a code block, cannot be selected yet, whatever
+    /// this setting says.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = Some(selectable);
         self

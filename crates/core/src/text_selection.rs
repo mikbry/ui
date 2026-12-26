@@ -5,7 +5,8 @@
 //! [`selectable`](crate::components::View::selectable) setting is `true` and
 //! neither it nor a node around it is a control. The text of a field is never
 //! a `Text` node, and the parts that show a field's value are inside a
-//! control, so no field value takes part.
+//! control, so no field value takes part. Preformatted text, as in a code
+//! block, does not take part.
 //!
 //! A selection belongs to one container (see [`selection_container`]) and is
 //! kept in [`InteractionState`]. Offsets are byte offsets in the source of a
@@ -24,6 +25,7 @@ use std::ops::{ControlFlow, Range};
 
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind};
+use mikui_style::element::PreformattedText;
 
 use crate::components::view_input::{EditorProjection, ViewInput};
 use crate::headless::text_edit::{line_range, word_range};
@@ -586,6 +588,20 @@ impl InteractionState {
             .cloned()
     }
 
+    /// The mounted texts with a selected range, as of the last change or
+    /// refresh, in no particular order.
+    pub fn selected_ranges<'a>(
+        &'a self,
+        tree: &'a AppTree,
+    ) -> impl Iterator<Item = (NodeId, Range<usize>)> + 'a {
+        self.text_selection
+            .iter()
+            .filter(|selection| self.answers(tree, selection.container))
+            .flat_map(|selection| &selection.kept.ranges)
+            .filter(|(&node, range)| !range.is_empty() && tree.get(node).is_some())
+            .map(|(&node, range)| (node, range.clone()))
+    }
+
     /// The selected text of the mounted texts, or `None` when nothing is
     /// selected. Rows that are not mounted and hidden texts are left out. A
     /// text that is hidden stays part of the selection, so that it is back
@@ -802,7 +818,10 @@ fn carry(tree: &AppTree, old: &Kept, mut new: Kept) -> Option<Kept> {
 
 fn source(tree: &AppTree, node: NodeId) -> Option<&str> {
     match &tree.get(node)?.kind {
-        NodeKind::Text(text) => Some(&text.content),
+        // Preformatted text, as in a code block, is not selectable.
+        NodeKind::Text(text) if tree.presentation::<PreformattedText>(node).is_none() => {
+            Some(&text.content)
+        }
         _ => None,
     }
 }
@@ -1042,6 +1061,9 @@ fn walk(
         return ControlFlow::Continue(());
     }
     if matches!(node.kind, NodeKind::Text(_)) {
+        if source(tree, id).is_none() {
+            return ControlFlow::Continue(());
+        }
         return visit(Found::Text(id));
     }
     let low = bounds.low.and_then(<[usize]>::split_first);
@@ -1079,7 +1101,7 @@ fn texts_under(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
         if tree.local_selectable(id) == Some(false) || is_control(tree, node) {
             continue;
         }
-        if matches!(node.kind, NodeKind::Text(_)) {
+        if source(tree, id).is_some() {
             texts.push(id);
         }
         pending.extend(node.children.iter().rev());

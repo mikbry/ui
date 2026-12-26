@@ -87,6 +87,9 @@ mod resizable;
 pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 mod spinner;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "app/text_selection.rs"]
+mod text_pointer;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod skipped_frames;
@@ -602,6 +605,9 @@ pub struct WgpuApp {
     /// Focus, hover, scroll offsets and text-gesture state of this window.
     #[cfg(not(target_arch = "wasm32"))]
     interaction: InteractionState,
+    /// Where the selectable texts are and what of them is selected.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_selection: crate::walker::selection::TextSelectionFrame,
     /// Set when the tree was replaced or the hovered node changed, so the
     /// next frame rebuilds even if the tree is not dirty.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1112,6 +1118,8 @@ impl WgpuApp {
             sidebar: None,
             #[cfg(not(target_arch = "wasm32"))]
             interaction: InteractionState::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            text_selection: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             tree_repaint: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1938,7 +1946,9 @@ impl WgpuApp {
         // Bind before anything reads the state, prune after every repair that
         // reads a dead id has run.
         self.bind_interaction();
+        self.text_selection.lend(&mut self.interaction);
         let rebuilt = self.walk_scene_with_snapshot(snapshot);
+        self.text_selection.give_back(&mut self.interaction);
         if let Some(core) = &self.core {
             self.interaction.prune(core.borrow().tree());
         }
@@ -2212,17 +2222,27 @@ impl WgpuApp {
                             show_caret: preedit.show_caret,
                         });
                 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-                let shaped_walk = self.retained_view_labels.as_ref().and_then(|request| {
-                    let (width, height, os_scale) = self.last_surface_size?;
-                    if self.state.is_some()
-                        || self.sidebar_modal().is_some()
-                        || preedit.is_some()
-                        || self.effective_scale_factor_for(os_scale) != 1.0
-                        || options.viewport != Size::new(width as f32, height as f32)
-                    {
-                        return None;
-                    }
-                    let frame = request.try_walk(core_ref.tree(), registry, &options)?;
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let eligible = self.retained_view_labels.is_some()
+                    && self.state.is_none()
+                    && preedit.is_none()
+                    && self.sidebar_modal().is_none()
+                    && self
+                        .last_surface_size
+                        .is_some_and(|(width, height, os_scale)| {
+                            self.effective_scale_factor_for(os_scale) == 1.0
+                                && options.viewport == Size::new(width as f32, height as f32)
+                        });
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let request = self.retained_view_labels.as_ref().filter(|_| eligible);
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let shaped_walk = request.and_then(|request| {
+                    let frame = request.try_walk(
+                        core_ref.tree(),
+                        registry,
+                        &options,
+                        &mut self.text_selection,
+                    )?;
                     pass_snapshot = Some(frame.snapshot);
                     shaped_view_labels = frame.shaped;
                     Some(frame.walk)
@@ -2258,6 +2278,7 @@ impl WgpuApp {
                             logical_focus: Some(self.interaction.focused_node),
                             scrim_in_alpha: false,
                             anchor_viewport: None,
+                            selection: Some(&mut self.text_selection),
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );

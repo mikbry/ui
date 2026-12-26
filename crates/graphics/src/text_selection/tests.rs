@@ -198,6 +198,27 @@ fn a_highlight_covers_exactly_the_boxes_of_its_glyphs() {
                             None => expected.push((*line, *left, *right)),
                         }
                     }
+                    // An ellipsis stands for what follows the kept text.
+                    let count = case.source.chars().count() as u32;
+                    let dots = runs
+                        .iter()
+                        .flat_map(|run| run.glyphs.iter().map(move |g| (run, g)))
+                        .filter(|(_, g)| g.cluster >= count)
+                        .map(|(run, g)| (run.origin_x_px + g.x_px, g.x_advance_px));
+                    let kept = boxes.iter().map(|(_, bytes, ..)| bytes.end).max();
+                    for (x, width) in dots {
+                        let kept = kept.unwrap_or(0);
+                        if a < case.source.len() && b > kept && a != b {
+                            let line = boxes.iter().map(|b| b.0).max().unwrap_or(0);
+                            match expected
+                                .last_mut()
+                                .filter(|e| e.0 == line && e.2 >= x - 0.5)
+                            {
+                                Some(e) => e.2 = e.2.max(x + width),
+                                None => expected.push((line, x, x + width)),
+                            }
+                        }
+                    }
                     let got = text.highlight(a..b);
                     let name = (provider.name, case.source, a, b);
                     assert_eq!(got.len(), expected.len(), "{name:?} {got:?}");
@@ -307,8 +328,16 @@ fn an_ellipsis_stands_where_the_kept_text_ends() {
         assert!(end < case.source.len(), "{name}");
         let dots = Point::new(right + 3.0, middle(0, LINE));
         assert_eq!(text.offset_at(dots), end, "{name}");
+        // A range that reaches into the hidden text takes the dots with it.
         let all = text.highlight(0..case.source.len());
-        assert!(near(all[0].origin.x + all[0].size.width, right), "{name}");
+        assert_eq!(all.len(), 1, "{name}");
+        assert!(all[0].width_end() > right + 1.0, "{name}");
+        let kept_only = text.highlight(0..end);
+        assert!(near(kept_only[0].width_end(), right), "{name}");
+        // And so does a range inside it.
+        let hidden = text.highlight(end + 2..end + 4);
+        assert_eq!(hidden.len(), 1, "{name}");
+        assert!(near(hidden[0].origin.x, right), "{name}");
     }
 }
 
@@ -383,7 +412,7 @@ fn a_word_and_a_line_around_an_offset() {
 mod bidi {
     use mikui_text::bidi::{BaseDirection, BidiInfo, CaretLine};
     use mikui_text::shaping::opentype::bidi::ParagraphDirection;
-    use mikui_text::shaping::opentype::layout_bidi_line;
+    use mikui_text::shaping::opentype::{layout_bidi_line, plan_wrapped_bidi_text};
 
     use super::*;
 
@@ -501,37 +530,132 @@ mod bidi {
         assert_eq!(text.highlight(2..6).len(), 2);
     }
 
+    /// Wrapped right-to-left text with the clusters of its layout: a ligature,
+    /// spaces at the wraps and left-to-right words on a wrapped line.
     #[test]
     fn wrapped_bidi_lines_keep_their_own_offsets() {
         let (mut system, font) = system();
         system.enable_bidi_labels();
-        let source = "سلام عالم سلام عالم سلام عالم";
-        let spec = LayoutSpec {
-            font_id: font,
-            font_size_px: 14.0,
-            line_height_px: LINE,
-            ..LayoutSpec::default()
-        };
-        let runs = system.layout(source, &spec, Some(70.0));
-        assert!(runs.len() > 1);
-        let info = BidiInfo::new(source, BaseDirection::Auto);
-        let clusters: Vec<SourceCluster> = source
-            .char_indices()
-            .map(|(at, ch)| SourceCluster {
-                bytes: at..at + ch.len_utf8(),
-                level: info.levels()[at],
-            })
-            .collect();
-        let text = TextLines::with_clusters(source, &runs, LINE, &clusters);
-        assert_eq!(text.highlight(0..source.len()).len(), runs.len());
-        // Each line's offsets follow those of the line above.
-        let mut end_above = 0;
-        for index in 0..runs.len() {
-            let offsets = [-10.0, 20.0, 40.0, 500.0]
-                .map(|x| text.offset_at(Point::new(x, middle(index, LINE))));
-            let (low, high) = (offsets.iter().min(), offsets.iter().max());
-            assert!(low >= Some(&end_above), "{index} {offsets:?}");
-            end_above = *high.unwrap();
+        for source in [
+            "سَلَام عالم سَلَام عالم سَلَام عالم",
+            "عالم office def سلام عالم office def سلام عالم",
+        ] {
+            let spec = LayoutSpec {
+                font_id: font,
+                font_size_px: 14.0,
+                line_height_px: LINE,
+                ..LayoutSpec::default()
+            };
+            let width = Some(90.0);
+            let (runs, clusters) = system.layout_with_clusters(source, &spec, width);
+            assert_eq!(runs, system.layout(source, &spec, width));
+            assert!(runs.len() > 1);
+            let clusters: Vec<SourceCluster> = clusters
+                .expect("shaped right to left")
+                .iter()
+                .map(|c| SourceCluster {
+                    bytes: c.bytes.clone(),
+                    level: c.level,
+                })
+                .collect();
+            // A ligature stands for more than one character.
+            assert!(clusters
+                .iter()
+                .any(|c| source[c.bytes.clone()].chars().count() > 1));
+            let starts: Vec<usize> = source.char_indices().map(|(at, _)| at).collect();
+            let text = TextLines::with_clusters(source, &runs, LINE, &clusters);
+            let plan = plan_wrapped_bidi_text(
+                &system,
+                source,
+                14.0,
+                &[font],
+                ParagraphDirection::Auto,
+                90.0,
+            )
+            .unwrap();
+            assert_eq!(plan.lines().len(), runs.len());
+            for (index, (line, run)) in plan.lines().iter().zip(&runs).enumerate() {
+                // The boxes of the clusters that show on this line.
+                let mut boxes: Vec<(Range<usize>, f32, f32)> = Vec::new();
+                for glyph in &run.glyphs {
+                    let at = starts[glyph.cluster as usize];
+                    let cluster = clusters.iter().find(|c| c.bytes.start == at).unwrap();
+                    let (left, right) = (
+                        run.origin_x_px + glyph.x_px,
+                        run.origin_x_px + glyph.x_px + glyph.x_advance_px,
+                    );
+                    match boxes.iter_mut().find(|b| b.0 == cluster.bytes) {
+                        Some(b) => (b.1, b.2) = (b.1.min(left), b.2.max(right)),
+                        None => boxes.push((cluster.bytes.clone(), left, right)),
+                    }
+                }
+                boxes.retain(|b| b.2 > b.1);
+                // One cluster alone, and any part of it, gives its own box.
+                for (bytes, left, right) in &boxes {
+                    let first = bytes.start
+                        ..bytes.start + source[bytes.start..].chars().next().unwrap().len_utf8();
+                    for range in [bytes.clone(), first] {
+                        let rects = text.highlight(range.clone());
+                        assert_eq!(rects.len(), 1, "{source} {range:?}");
+                        assert!(near(rects[0].origin.x, *left), "{source} {range:?}");
+                        assert!(near(rects[0].width_end(), *right), "{source} {range:?}");
+                        assert!(near(rects[0].origin.y, index as f32 * LINE));
+                    }
+                }
+                // The offset at an edge of a line is that side of the cluster
+                // there: on a right-to-left line, the right edge is its start
+                // and the left edge the end of what shows.
+                let start = boxes.iter().map(|b| b.0.start).min().unwrap();
+                let end = boxes.iter().map(|b| b.0.end).max().unwrap();
+                assert!(line.bytes().start <= start && end <= line.bytes().end);
+                let level = |bytes: &Range<usize>| {
+                    clusters.iter().find(|c| &c.bytes == bytes).unwrap().level
+                };
+                let by_x = |a: &&(Range<usize>, f32, f32), b: &&(Range<usize>, f32, f32)| {
+                    a.1.total_cmp(&b.1)
+                };
+                let (first, last) = (
+                    &boxes.iter().min_by(by_x).unwrap().0,
+                    &boxes.iter().max_by(by_x).unwrap().0,
+                );
+                let left = if level(first) % 2 == 1 {
+                    first.end
+                } else {
+                    first.start
+                };
+                let right = if level(last) % 2 == 1 {
+                    last.start
+                } else {
+                    last.end
+                };
+                let y = middle(index, LINE);
+                assert_eq!(
+                    text.offset_at(Point::new(-10.0, y)),
+                    left,
+                    "{source} {index}"
+                );
+                assert_eq!(
+                    text.offset_at(Point::new(500.0, y)),
+                    right,
+                    "{source} {index}"
+                );
+                if boxes.iter().all(|b| level(&b.0) % 2 == 1) {
+                    assert_eq!((left, right), (end, start), "{source} {index}");
+                }
+            }
+            // A part of the source on two lines gives a highlight on both.
+            let middle_of = |line: usize| {
+                let bytes = plan.lines()[line].bytes();
+                starts
+                    .iter()
+                    .copied()
+                    .find(|&at| at >= (bytes.start + bytes.end) / 2)
+                    .unwrap()
+            };
+            let rects = text.highlight(middle_of(0)..middle_of(1));
+            let mut tops: Vec<f32> = rects.iter().map(|r| r.origin.y).collect();
+            tops.dedup();
+            assert_eq!(tops, [0.0, LINE], "{source}");
         }
     }
 }

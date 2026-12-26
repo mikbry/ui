@@ -54,6 +54,9 @@ impl View {
     /// terminal the selection is the terminal's own; while an application
     /// captures the mouse, as with an open menu, most terminals need a modifier
     /// key held to drag one.
+    ///
+    /// Preformatted text, as in a code block, cannot be selected yet, whatever
+    /// this setting says.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = Some(selectable);
         self

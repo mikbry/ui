@@ -18,10 +18,14 @@ use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSystem};
 
 use crate::bidi_text::{prepare_bidi_text, GuardedBidiText};
+#[cfg(native_shell)]
+use crate::walker::selection::TextSelectionFrame;
 use crate::walker::{
     resolved_line_height_px, text_font_size_px, walk_app_tree_with_snapshot, walk_prepared_labels,
     PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
 };
+#[cfg(native_shell)]
+use crate::Color;
 #[cfg(native_shell)]
 use crate::{walker::WgpuLeafMeasure, Point, Size};
 use crate::{Primitive, Rect, WgpuRendererRegistry};
@@ -103,7 +107,7 @@ pub fn walk_root_label(
         return fallback();
     };
     let prepared = [(node.id, prepared_label(&shaped))].into();
-    let (walk, snapshot) = walk_prepared_labels(tree, registry, options, &prepared)?;
+    let (walk, snapshot) = walk_prepared_labels(tree, registry, options, &prepared, None)?;
     let Some(Primitive::PositionedText { origin, color, .. }) = walk.scene.primitives.first()
     else {
         return fallback();
@@ -194,6 +198,7 @@ fn prepare_label(
 fn prepared_label(shaped: &GuardedBidiText) -> PreparedLabel<'_> {
     PreparedLabel {
         measured: shaped.layout().measured(),
+        layout: shaped.layout(),
         paint_runs: shaped.paint_runs(),
     }
 }
@@ -265,6 +270,7 @@ impl ViewLabelRequest {
         tree: &AppTree,
         registry: &WgpuRendererRegistry,
         options: &WalkOptions<'_>,
+        selection: &mut TextSelectionFrame,
     ) -> Option<ViewLabelFrame> {
         let labels = &self.labels;
         if !labels.scope.admits(options, &labels.system) || tree.has_windowed_rows() {
@@ -347,18 +353,33 @@ impl ViewLabelRequest {
             .iter()
             .map(|(id, shape)| (*id, prepared_label(shape)))
             .collect();
-        let (walk, snapshot) = walk_prepared_labels(tree, registry, options, &prepared).ok()?;
+        let (walk, snapshot) =
+            walk_prepared_labels(tree, registry, options, &prepared, Some(&mut *selection)).ok()?;
 
         // Check the final paint stream against the guard before publishing
         // either the scene or the ordered source maps.
-        let mut paint = walk.scene.primitives.iter().peekable();
+        // A selectable leaf is painted from runs, over its highlight and with
+        // its runs split where the selection ends: compare what it paints
+        // without the selection.
+        let selectable = selection.painted();
+        let primitives = &walk.scene.primitives;
+        let mut at = 0;
         let mut selected = shaped.iter().peekable();
         for (node, _) in leaves {
             let id = node.id;
+            let span = match selectable.get(&id) {
+                Some(painted) if painted.primitives.start == at => Some(painted),
+                Some(_) => return None,
+                None => None,
+            };
             if selected.peek().is_some_and(|(node, _)| *node == id) {
                 let (_, shape) = selected.next()?;
-                let Some(Primitive::PositionedText { color, .. }) = paint.peek() else {
-                    return None;
+                let color = match span {
+                    Some(painted) => painted.color,
+                    None => match primitives.get(at)? {
+                        Primitive::PositionedText { color, .. } => *color,
+                        _ => return None,
+                    },
                 };
                 let rect = snapshot.layout.get(id)?;
                 let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
@@ -369,24 +390,68 @@ impl ViewLabelRequest {
                     rect.origin.y + pad_y,
                     shape,
                 )?;
-                let isolated = shape.scene(origin, options.viewport, *color).ok()?;
-                let span = &isolated.primitives;
-                if !line_fits(&snapshot, id, shape) || !paint.by_ref().take(span.len()).eq(span) {
+                let isolated = shape.scene(origin, options.viewport, color).ok()?;
+                let expected = &isolated.primitives;
+                let same = match span {
+                    Some(painted) => {
+                        let painted = primitives.get(painted.primitives.clone())?;
+                        unselected(painted, color) == unselected(expected, color)
+                    }
+                    None => primitives.get(at..at + expected.len()) == Some(expected),
+                };
+                if !line_fits(&snapshot, id, shape) || !same {
                     return None;
                 }
-            } else if !matches!(paint.next(), Some(Primitive::Text(_))) {
+                at = span.map_or(at + expected.len(), |painted| painted.primitives.end);
+            } else if let Some(painted) = span {
+                at = painted.primitives.end;
+            } else if matches!(primitives.get(at), Some(Primitive::Text(_))) {
+                at += 1;
+            } else {
                 return None;
             }
         }
-        if paint.next().is_some() {
+        if at != primitives.len() {
             return None;
         }
+        drop(selectable);
         Some(ViewLabelFrame {
             walk,
             snapshot,
             shaped,
         })
     }
+}
+
+/// The positioned runs of `primitives` in one color and not split, without the
+/// highlight under them.
+#[cfg(native_shell)]
+fn unselected(primitives: &[Primitive], color: Color) -> Vec<Primitive> {
+    let mut joined: Vec<Primitive> = Vec::new();
+    for primitive in primitives {
+        let Primitive::PositionedText { run, origin, .. } = primitive else {
+            continue;
+        };
+        if let Some(Primitive::PositionedText {
+            run: last,
+            origin: last_origin,
+            ..
+        }) = joined.last_mut()
+        {
+            let mut rest = (**run).clone();
+            rest.glyphs.clone_from(&last.glyphs);
+            if last_origin == origin && rest == **last {
+                Arc::make_mut(last).glyphs.extend_from_slice(&run.glyphs);
+                continue;
+            }
+        }
+        joined.push(Primitive::PositionedText {
+            run: run.clone(),
+            origin: *origin,
+            color,
+        });
+    }
+    joined
 }
 
 #[cfg(native_shell)]
@@ -545,7 +610,9 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
         let (ordinary, baseline) = walk_app_tree_with_snapshot(tree, &registry, &options).unwrap();
         RETAINED_LABEL_WALKS.set(0);
-        let frame = request.try_walk(tree, &registry, &options).unwrap();
+        let frame = request
+            .try_walk(tree, &registry, &options, &mut Default::default())
+            .unwrap();
         assert_eq!(RETAINED_LABEL_WALKS.get(), 1);
 
         let selected: Vec<_> = frame
@@ -574,5 +641,167 @@ mod tests {
                 baseline.layout.text_content_width_px(id),
             );
         }
+    }
+
+    /// One leaf is painted from prepared runs and one is not; both are
+    /// selectable, and part of each is selected.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn selected_labels_keep_the_retained_route() {
+        use mikui_core::interaction::InteractionState;
+        use mikui_core::text_selection::TextPosition;
+
+        let mut system = CompositeTextSystem::new();
+        let face = system
+            .register_sfnt_face(
+                Arc::from(
+                    include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf").as_slice(),
+                ),
+                0,
+            )
+            .unwrap();
+        let arabic = system
+            .register_sfnt_face(
+                Arc::from(
+                    include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf").as_slice(),
+                ),
+                0,
+            )
+            .unwrap();
+        let system = Arc::new(system);
+        let view = View::new()
+            .class("p-2")
+            .selectable(true)
+            .child(Label::new("office"))
+            .child(Label::new("\u{65e5}\u{672c} fallback"))
+            .child(Label::new("affine"))
+            .child(Label::new("\u{645}\u{631}\u{62d}\u{628}\u{627}"));
+        let mut app = Mikui::new().child(view);
+        let tree = app.tree_mut();
+        let container = tree.get(tree.root()).unwrap().children[0];
+        let leaves = tree.get(container).unwrap().children.clone();
+        let request = ViewLabelRequest {
+            node: None,
+            labels: RetainedViewLabels {
+                system: system.clone(),
+                candidates: vec![face, arabic],
+                direction: ParagraphDirection::Auto,
+                scope: RootLabelScope::default(),
+            },
+        };
+        let scroll_offsets = Default::default();
+        let options = WalkOptions {
+            viewport: Size::new(512.0, 192.0),
+            theme: WgpuTheme::light(),
+            text_system: &*system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
+        };
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut selection = TextSelectionFrame::default();
+        let resting = request
+            .try_walk(tree, &registry, &options, &mut selection)
+            .unwrap();
+        assert_eq!(resting.shaped.len(), 3);
+        let fill = options.theme.tokens.input_selection_fill;
+        // Every positioned glyph and where it is, however the runs are split.
+        let placed = |frame: &ViewLabelFrame| {
+            let mut placed = Vec::new();
+            for primitive in &frame.walk.scene.primitives {
+                if let Primitive::PositionedText { run, origin, .. } = primitive {
+                    for glyph in &run.glyphs {
+                        placed.push((
+                            glyph.glyph_id,
+                            glyph.cluster,
+                            origin.x + run.origin_x_px + glyph.x_px,
+                            origin.y + run.origin_y_px + glyph.y_px,
+                        ));
+                    }
+                }
+            }
+            placed
+        };
+        let highlights = |frame: &ViewLabelFrame| {
+            let primitives = &frame.walk.scene.primitives;
+            primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(q) if q.fill == fill))
+                .count()
+        };
+
+        let mut state = InteractionState::default();
+        let at = |node, offset| TextPosition::at(tree, container, node, offset).unwrap();
+        // The last text is right to left; two of its letters are selected.
+        let (from, to) = (at(leaves[0], 2), at(leaves[3], 4));
+        assert!(state.set_text_selection(tree, container, from, to));
+        selection.lend(&mut state);
+        let selected = request
+            .try_walk(tree, &registry, &options, &mut selection)
+            .unwrap();
+        assert_eq!(selected.shaped.len(), 3);
+        assert_eq!(highlights(&selected), 4);
+        assert_eq!(placed(&selected), placed(&resting));
+
+        // A leaf that stops being selectable between two frames.
+        selection.give_back(&mut state);
+        assert!(tree.set_selectable(leaves[0], Some(false)));
+        selection.lend(&mut state);
+        let narrowed = request
+            .try_walk(tree, &registry, &options, &mut selection)
+            .unwrap();
+        assert_eq!(narrowed.shaped.len(), 3);
+        assert_eq!(placed(&narrowed), placed(&resting));
+
+        // The same frame and one walk cache: a walk that lays the right to
+        // left text out itself, the retained walk, then the first again,
+        // served from the cache. The offset under a point follows the glyphs
+        // of the latest walk.
+        let mut cache = crate::walker::WalkCache::new();
+        let mut ordinary = |tree: &mut mikui_runtime::AppTree,
+                            selection: &mut TextSelectionFrame| {
+            crate::walker::walk_app_tree_windowed_with_snapshot(
+                tree,
+                &registry,
+                &options,
+                Some(&mut cache),
+                false,
+                crate::walker::WalkPaint {
+                    selection: Some(selection),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap()
+        };
+        tree.clear_dirty();
+        let (first, _) = ordinary(tree, &mut selection);
+        let rtl = leaves[3];
+        let left_of = |layout: &mikui_layout::LayoutResult| {
+            let rect = layout.get(rtl).unwrap();
+            Point::new(rect.origin.x + 1.0, rect.origin.y + rect.size.height / 2.0)
+        };
+        let prepared = request
+            .try_walk(tree, &registry, &options, &mut selection)
+            .unwrap();
+        let point = left_of(&prepared.snapshot.layout);
+        let under =
+            |tree: &mikui_runtime::AppTree, selection: &TextSelectionFrame, walk: &WalkOutput| {
+                selection.text_at(tree, &*system, &walk.hit_tests, point)
+            };
+        // Right to left: the end of the text is at the left.
+        assert_eq!(under(tree, &selection, &prepared.walk), Some((rtl, 10)));
+        let (cached, stats) = ordinary(tree, &mut selection);
+        assert!(stats.reused > 0);
+        assert_eq!(cached.scene, first.scene);
+        assert_eq!(under(tree, &selection, &cached), Some((rtl, 0)));
     }
 }
