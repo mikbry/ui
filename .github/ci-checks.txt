@@ -39,12 +39,7 @@ run clippy: cargo clippy -p mikui-text --target wasm32-unknown-unknown --feature
 run clippy: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
 run test: sudo apt-get update
 run test: sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
-run test: set -euo pipefail
-run test: args="${{ matrix.leg.args }}"
-run test: if [ "${{ matrix.os }}" = "macos-latest" ] && [ "${{ matrix.leg.name }}" = "workspace-default" ]; then
-run test: args="$args --exclude mikui-py"
-run test: fi
-run test: cargo test $args --locked
+run test: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
 run test: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0
 run test: MIKUI_REQUIRE_DISPLAY=1 timeout 600 xvfb-run -a cargo test --locked -p mikui-graphics --all-features --test winit_platform
 run test: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
@@ -54,6 +49,7 @@ run test: cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter crates/graphic
 run test: timeout 30 dbus-run-session -- "$RUNNER_TEMP/bridge-tests"
 run test: cargo test --locked -p mikui-graphics --all-features --lib accessibility
 run test: cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+run windows-uia: cargo fetch --locked
 run windows-uia: set -euo pipefail
 run windows-uia: cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
 run windows-uia: cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- --exact --test-threads=1 --color never app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level app::windows_accessibility::subclass::tests::retained_fragments_reject_queries_during_and_after_native_destruction app::windows_accessibility::subclass::tests::rebinding_invalidates_the_parent_even_without_focus app::windows_accessibility::subclass::tests::replacing_an_unfocused_button_retires_only_the_old_provider app::windows_accessibility::subclass::tests::nullable_uia_results_overwrite_uninitialized_output_slots app::windows_accessibility::subclass::tests::resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox app::windows_accessibility::subclass::tests::retained_progress_exposes_only_the_current_read_only_range app::windows_accessibility::subclass::tests::expand_collapse_reads_and_runs_the_press_only_on_a_change app::windows_accessibility::subclass::tests::a_checkbox_row_toggles app::windows_accessibility::subclass::tests::an_option_is_selected_in_its_list app::windows_accessibility::subclass::tests::a_select_trigger_has_its_choice_as_a_read_only_value app::windows_accessibility::subclass::tests::an_open_dialog_says_it_is_one app::windows_accessibility::subclass::tests::controller_for_and_described_by_name_live_elements app::windows_accessibility::subclass::tests::the_element_from_a_point_is_the_topmost_painted_one app::windows_accessibility::subclass::tests::a_menu_tells_that_it_opens_and_closes app::windows_accessibility::mapping_tests::every_overlay_form_maps_to_its_own_roles app::windows_accessibility::mapping_tests::every_overlay_form_maps_its_states_relations_and_highlight app::windows_accessibility::mapping_tests::a_select_and_its_list_map_their_choice | tee windows-uia.log
@@ -160,6 +156,7 @@ run feature-slug: echo "::error::slug leaked into host-embed-wgpu's --no-default
 run feature-slug: exit 1
 run feature-slug: fi
 run feature-slug: cargo build -p vector-showcase --no-default-features --locked
+run mikui-backend-matrix: cargo fetch --locked
 run mikui-backend-matrix: set -euo pipefail
 run mikui-backend-matrix: for feat in "" "web" "console" "wgpu"; do
 run mikui-backend-matrix: if [ -z "$feat" ]; then
@@ -298,6 +295,10 @@ run browser-scripts: examples/web-showcase/run-browser-checks.sh
 run terminal-scripts: crates/console/tests/run_pty_scripts.sh
 run ci-scripts: node --test .github/scripts/*.test.mjs
 run ci-result: node .github/scripts/ci-result.mjs
+run cargo-prune: set -euo pipefail
+run cargo-prune: cargo clean --workspace --locked
+run cargo-prune: cargo clean --workspace --locked --release
+run cargo-prune: cargo clean --workspace --locked --target wasm32-unknown-unknown
 run parity-setup: examples/shadcn-parity/block-reference-hosts.sh
 run parity-setup: sudo apt-get update
 run parity-setup: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
@@ -342,6 +343,44 @@ run rust: if [[ "$actual" != "rustc $wanted"[.\ ]* ]]; then
 run rust: echo "::error::Expected Rust $wanted"
 run rust: exit 1
 run rust: fi
+leg workspace-default [Linux]: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+leg workspace-default [macOS]: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --locked
+leg mikui-core [Linux]: cargo test -p mikui-core --all-features --locked
+leg mikui-core [macOS]: cargo test -p mikui-core --all-features --locked
+leg mikui-runtime [Linux]: cargo test -p mikui-runtime --all-features --locked
+leg mikui-runtime [macOS]: cargo test -p mikui-runtime --all-features --locked
+leg mikui-text [Linux]: cargo test -p mikui-text --all-features --locked
+leg mikui-text [macOS]: cargo test -p mikui-text --all-features --locked
+leg mikui-web [Linux]: cargo test -p mikui-web --all-features --locked
+leg mikui-web [macOS]: cargo test -p mikui-web --all-features --locked
+leg mikui-console [Linux]: cargo test -p mikui-console --all-features --locked
+leg mikui-console [macOS]: cargo test -p mikui-console --all-features --locked
+leg mikui-color [Linux]: cargo test -p mikui-color --all-features --locked
+leg mikui-color [macOS]: cargo test -p mikui-color --all-features --locked
+leg mikui-vector [Linux]: cargo test -p mikui-vector --all-features --locked
+leg mikui-vector [macOS]: cargo test -p mikui-vector --all-features --locked
+leg mikui-vector2d-wgpu [Linux]: cargo test -p mikui-vector2d-wgpu --all-features --locked
+leg mikui-vector2d-wgpu [macOS]: cargo test -p mikui-vector2d-wgpu --all-features --locked
+leg mikui-graphics-compile [Linux]: cargo test -p mikui-graphics --all-features --no-run --locked
+leg mikui-graphics-compile [macOS]: cargo test -p mikui-graphics --all-features --no-run --locked
+leg mikui-graphics-default [Linux]: cargo test -p mikui-graphics --locked
+leg mikui-graphics-default [macOS]: cargo test -p mikui-graphics --locked
+leg mikui-graphics-no-slug [Linux]: cargo test -p mikui-graphics --no-default-features --features winit --locked
+leg mikui-graphics-no-slug [macOS]: cargo test -p mikui-graphics --no-default-features --features winit --locked
+leg mikui-c-console [Linux]: cargo test -p mikui-c --no-default-features --features console --locked
+leg mikui-c-console [macOS]: cargo test -p mikui-c --no-default-features --features console --locked
+leg mikui-c-web [Linux]: cargo test -p mikui-c --no-default-features --features web --locked
+leg mikui-c-web [macOS]: cargo test -p mikui-c --no-default-features --features web --locked
+leg mikui-bridge-web [Linux]: cargo test -p mikui --no-default-features --features web --locked
+leg mikui-bridge-web [macOS]: cargo test -p mikui --no-default-features --features web --locked
+leg mikui-bridge-console [Linux]: cargo test -p mikui --no-default-features --features console --locked
+leg mikui-bridge-console [macOS]: cargo test -p mikui --no-default-features --features console --locked
+leg mikui-bridge-wgpu [Linux]: cargo test -p mikui --no-default-features --features wgpu --locked
+leg mikui-bridge-wgpu [macOS]: cargo test -p mikui --no-default-features --features wgpu --locked
+leg mikui-bridge-wgpu-slug [Linux]: cargo test -p mikui --no-default-features --features wgpu,slug,macos-winit --locked
+leg mikui-bridge-wgpu-slug [macOS]: cargo test -p mikui --no-default-features --features wgpu,slug,macos-winit --locked
+leg mikui-bridge-no-default [Linux]: cargo test -p mikui --no-default-features --locked
+leg mikui-bridge-no-default [macOS]: cargo test -p mikui --no-default-features --locked
 check viewer-tests: node --test viewer.test.mjs [viewer]
 check viewer-results-tests: node --test viewer-results.test.mjs [viewer]
 check viewer: node verify-viewer.mjs [viewer]

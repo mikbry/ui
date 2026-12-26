@@ -48,7 +48,7 @@ function stepsOfJobs(text) {
 const usesOf = step => /^\s*(?:- )?uses:\s*(\S+)/m.exec(step)?.[1];
 const commandsOf = step => runLines(step).map(([, line]) => line);
 
-const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b/;
+const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b|run-test-legs\.mjs\b/;
 // Actions that call the Rust of the runner.
 const RUST_ACTIONS = /^rustsec\/audit-check@/;
 
@@ -72,7 +72,7 @@ const isMsrv = job => job.path.endsWith('/ci.yml') && job.name === 'msrv';
 
 test('the scan finds the jobs that use Rust', () => {
   assert.ok(rustJobs.length >= 21, `found ${rustJobs.length} jobs`);
-  for (const name of ['clippy', 'windows-uia', 'cargo-audit', 'terminal-scripts', 'browser-scripts', 'measure', 'msrv']) {
+  for (const name of ['clippy', 'test', 'windows-uia', 'cargo-audit', 'terminal-scripts', 'browser-scripts', 'measure', 'msrv']) {
     assert.ok(rustJobs.some(job => job.name === name), name);
   }
 });

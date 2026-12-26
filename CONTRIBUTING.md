@@ -91,5 +91,9 @@ Run what CI runs, with the same flags (`--locked`, warnings denied):
 - on macOS, CI adds `--exclude mikui-py` to both the clippy and the test command
 - for a change under `crates/web`: `wasm-pack test --headless --chrome crates/web --locked`
 
-The full job list, with the per-crate feature combinations, is in
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+The full job list is in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+The per-crate feature combinations are the legs of
+[`.github/scripts/test-legs.mjs`](.github/scripts/test-legs.mjs).
+`node .github/scripts/run-test-legs.mjs --group <name>` runs the legs of one
+group. On Linux, CI also installs headers for the `graphics` group and runs
+display and accessibility tests after it.

@@ -19,8 +19,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Keeps the cached `target` folders small.
+  # As in ci.yml, whose cached build this workflow restores.
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   plan:
@@ -54,16 +55,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/rust
-      - uses: actions/cache@v4
+      # Started by hand, so never saved here: the build of `ci.yml` on `main`.
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-shadcn-parity-measure-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-shadcn-parity-measure-
+          name: shadcn-parity-build
+          save: 'false'
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
