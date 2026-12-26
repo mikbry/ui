@@ -60,6 +60,19 @@ test('the table names the jobs of the workflow', () => {
   assert.deepEqual(Object.keys(GATES).sort(), [...others].sort());
 });
 
+// Jobs that need more than `changes`: what they wait for, and which of those
+// must have succeeded.
+const PARITY_BUILD = 'shadcn-parity-build';
+const usesBuild = { needs: ['changes', PARITY_BUILD], success: [PARITY_BUILD] };
+const NEEDS_MORE = {
+  'shadcn-parity-browser': usesBuild,
+  'shadcn-parity-measured': usesBuild,
+  'shadcn-parity-compare': usesBuild,
+  'shadcn-parity-lock': usesBuild,
+  // Not `success` of the comparison: the join has to say which part is missing.
+  'shadcn-parity-compare-table': { needs: ['changes', PARITY_BUILD, 'shadcn-parity-compare'], success: [PARITY_BUILD] },
+};
+
 test('each `if:` has the gates of the table, and runs when `changes` failed', () => {
   for (const name of others) {
     const job = jobs.get(name);
@@ -68,9 +81,13 @@ test('each `if:` has the gates of the table, and runs when `changes` failed', ()
       assert.equal(job.get('if'), undefined, `${name} has no gate in the table`);
       continue;
     }
-    const conditions = gates.map(gate => `needs.changes.outputs.${gate} != 'false'`);
+    const { needs, success } = NEEDS_MORE[name] ?? { needs: ['changes'], success: [] };
+    const conditions = [
+      ...gates.map(gate => `needs.changes.outputs.${gate} != 'false'`),
+      ...success.map(other => `needs.${other}.result == 'success'`),
+    ];
     assert.equal(job.get('if')?.value, `\${{ !cancelled() && ${conditions.join(' && ')} }}`, name);
-    assert.deepEqual(needsOf(job), ['changes'], name);
+    assert.deepEqual(needsOf(job), needs, name);
   }
 });
 

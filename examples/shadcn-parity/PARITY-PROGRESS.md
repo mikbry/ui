@@ -11,7 +11,7 @@ examples/shadcn-parity/build.sh
 node --test examples/shadcn-parity/*.test.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
-VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/run-checks.mjs
 node examples/shadcn-parity/compare-viewer.mjs # reports visual differences; see README.md
 ```
 

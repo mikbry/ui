@@ -123,6 +123,17 @@ test('a renamed or deleted source counts, and paths keep their spaces', () => {
   assert.equal(decideCode(paths).code, true);
 });
 
+test('a file name cannot write a command into the log', async () => {
+  const repo = repository(['docs/a.md']);
+  repo.write('docs/x\n::error::y');
+  const lines = [];
+  const env = pullRequest(repo.base, repo.commit());
+  const outputs = await decide(env, { cwd: repo.cwd, fetch: labelled(), log: line => lines.push(line) });
+  assert.equal(outputs.code, true);
+  assert.match(lines.join('\n'), /x\\n::error::y/);
+  assert.doesNotMatch(lines.join('\n'), /^\s*::/m);
+});
+
 test('labels present and absent', async () => {
   const repo = repository(['docs/a.md']);
   repo.write('docs/a.md', 'more\n');

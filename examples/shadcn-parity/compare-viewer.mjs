@@ -3,12 +3,13 @@
 // Run ./build.sh first. Usage: README.md "Compare every viewer example".
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
+import { joinRuns, order, partComponents } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
   batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, loadRows, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
@@ -800,6 +801,8 @@ export async function runComparison(input = {}) {
     options.log(`${component}: ${RENDERERS.map(of).join('; ')}`);
   };
 
+  // Seconds per component, summed over the workers: what `WEIGHTS` estimates.
+  const spent = {};
   const worker = async () => {
     let session = null;
     const own = {
@@ -820,6 +823,7 @@ export async function runComparison(input = {}) {
     try {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         let out;
+        const began = Date.now();
         for (let attempt = 1; ; attempt++) {
           out = { rows: [], states: [], images: [] };
           try { await job.run(context, own, job, out); }
@@ -835,6 +839,7 @@ export async function runComparison(input = {}) {
         context.rows.push(...out.rows);
         context.states.push(...out.states);
         for (const image of out.images) saveImages(context, image);
+        spent[job.component] = (spent[job.component] ?? 0) + (Date.now() - began) / 1000;
         report(job.component);
       }
     } finally { await session?.close(); }
@@ -853,8 +858,7 @@ export async function runComparison(input = {}) {
   if (options.panes) partial.push('replaced panes');
   if (options.renderers || options.only) partial.push('selection');
 
-  const order = (a, b) => `${a.component}/${a.example}/${a.theme}/${a.renderer}/${a.state}/${a.n}`
-    .localeCompare(`${b.component}/${b.example}/${b.theme}/${b.renderer}/${b.state}/${b.n}`);
+  options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
   return {
@@ -966,12 +970,62 @@ const verdict = (run, example) => {
   return RENDERERS.map(renderer => `${PANE_NAMES[renderer]}: ${statusWords(statusOf(entry, renderer, component, id))}`).join('; ');
 };
 
-function arguments_(argv) {
-  const { values } = parseArgs({
-    args: argv,
-    options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from', 'example', 'pictures'].map(name => [name, { type: 'string' }])
-      .concat([['record', { type: 'boolean' }]])),
+// ---- parts ----
+
+/** `--join`: the parts that are in `folders`, as one run written to `outDir`. */
+export function joinFolders(folders, outDir, { components = documented } = {}) {
+  const parts = folders.map(folder => {
+    const file = join(folder, 'result.json');
+    if (!existsSync(file)) throw new Error(`${folder} has no result.json: that part produced no result`);
+    return JSON.parse(readFileSync(file, 'utf8'));
   });
+  const run = joinRuns(parts, { components, documented });
+  if (folders.includes(outDir)) throw new Error('--out cannot be the folder of a part');
+  // Each part has its own folder of pictures; the names in them are unique.
+  pruneImages(outDir, readIndex(outDir).runs.full?.id);
+  mkdirSync(outDir, { recursive: true });
+  folders.forEach((folder, i) => {
+    const images = join(folder, 'images', parts[i].id);
+    if (existsSync(images)) cpSync(images, join(outDir, 'images', run.id), { recursive: true });
+  });
+  return run;
+}
+
+/** Writes `result.json`, `table.md` and the local index, and prints the table. */
+function writeRun(run, outDir, renderers) {
+  const key = runKey(run);
+  // No change against the record for a renderer that did not run.
+  const table = renderTable(run, key && !renderers ? readRecords().runs[key] ?? null : null);
+  writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(run)}\n`);
+  writeFileSync(join(outDir, 'table.md'), table);
+  console.log(`\n${table}`);
+  return () => {
+    const unshown = writeLocal(outDir, run);
+    if (unshown) console.log(`the viewer does not show this run (${unshown})`);
+    if (![...run.rows, ...run.states].some(r => r.result.status === 'measured')) throw new Error('nothing was measured');
+  };
+}
+
+function arguments_(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from', 'example', 'pictures', 'part'].map(name => [name, { type: 'string' }])
+      .concat([['record', { type: 'boolean' }], ['join', { type: 'string', multiple: true }]])),
+  });
+  if (positionals.length && !values.join) throw new Error(`unexpected argument ${positionals[0]}`);
+  if (values.join) {
+    const clash = Object.keys(values).filter(name => !['join', 'out', 'record'].includes(name));
+    if (clash.length) throw new Error(`--join cannot be combined with ${clash.map(name => `--${name}`).join(', ')}`);
+  }
+  let part;
+  if (values.part !== undefined) {
+    const clash = ['components', 'example', 'from', 'record'].filter(name => values[name] !== undefined);
+    if (clash.length) throw new Error(`--part cannot be combined with ${clash.map(name => `--${name}`).join(', ')}`);
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(values.part);
+    part = match && { index: Number(match[1]), of: Number(match[2]) };
+    if (!part || part.index > part.of || part.of > documented.length) throw new Error('--part needs i/N with 1 <= i <= N');
+  }
   if (values.example !== undefined) {
     const clash = ['components', 'themes', 'states', 'renderers', 'width', 'record', 'from', 'pictures'].filter(name => values[name] !== undefined);
     if (clash.length) throw new Error(`--example cannot be combined with ${clash.map(name => `--${name}`).join(', ')}`);
@@ -990,16 +1044,17 @@ function arguments_(argv) {
     return n;
   };
   return {
-    record: values.record, from: values.from, example: values.example,
+    record: values.record, from: values.from, example: values.example, part,
+    folders: values.join && [...values.join, ...positionals],
     options: {
-      components: list('components', documented, documented),
+      components: part ? partComponents(documented, part.index, part.of) : list('components', documented, documented),
       themes: list('themes', THEMES, THEMES),
       states: values.states === 'none' ? [] : list('states', STATES, STATES),
       renderers: list('renderers', RENDERERS, undefined),
       width: Math.round(number('width', WIDTH)),
       jobs: Math.round(number('jobs', 4)),
       budgetMinutes: number('budget-minutes', 0),
-      outDir: resolve(values.out ?? DEFAULT_OUT),
+      outDir: resolve(values.out ?? (part ? `${DEFAULT_OUT}-part-${part.index}` : DEFAULT_OUT)),
       pictures: list('pictures', ['measured', 'differing'], ['measured'])[0],
     },
   };
@@ -1007,8 +1062,13 @@ function arguments_(argv) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { record: keep, from, example, options } = arguments_(process.argv.slice(2));
-    if (example !== undefined) {
+    const { record: keep, from, example, part, folders, options } = arguments_(process.argv.slice(2));
+    if (folders) {
+      const run = joinFolders(folders.map(folder => resolve(folder)), options.outDir);
+      writeRun(run, options.outDir)();
+      if (run.partial.length) console.log(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}not one complete run: ${run.partial.join(', ')}`);
+      if (keep) recordRun(run);
+    } else if (example !== undefined) {
       const selected = exampleOptions(example, options);
       const run = await runComparison({ ...selected, keepImages: readIndex(options.outDir).runs[example]?.id });
       (await import('./measure-input-text.mjs')).closeServer();
@@ -1027,15 +1087,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const started = Date.now();
       const run = await runComparison({ ...options, keepImages: readIndex(options.outDir).runs.full?.id });
       (await import('./measure-input-text.mjs')).closeServer();
-      const key = runKey(run);
-      // No change against the record for a renderer that did not run.
-      const table = renderTable(run, key && !options.renderers ? readRecords().runs[key] ?? null : null);
-      writeFileSync(join(options.outDir, 'result.json'), `${JSON.stringify(run)}\n`);
-      writeFileSync(join(options.outDir, 'table.md'), table);
-      console.log(`\n${table}\ntook ${Math.round((Date.now() - started) / 1000)} s; written to ${relative(process.cwd(), options.outDir) || '.'}`);
-      const unshown = writeLocal(options.outDir, run);
-      if (unshown) console.log(`the viewer does not show this run (${unshown})`);
-      if (![...run.rows, ...run.states].some(r => r.result.status === 'measured')) throw new Error('nothing was measured');
+      if (part) run.part = part;
+      const finish = writeRun(run, options.outDir, options.renderers);
+      console.log(`took ${Math.round((Date.now() - started) / 1000)} s; written to ${relative(process.cwd(), options.outDir) || '.'}`);
+      finish();
       if (keep) recordRun(run);
     }
   } catch (error) {
