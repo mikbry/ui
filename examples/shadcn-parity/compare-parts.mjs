@@ -4,8 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { partition } from './checks.mjs';
 
-/** The number of CI jobs: `shadcn-parity-compare` in `ci.yml` has this matrix. */
-export const COMPARE_PARTS = 4;
+/**
+ * The number of CI jobs: `shadcn-parity-compare` in `ci.yml` has this matrix.
+ * One machine can take three times as long as another for the same part, so
+ * the parts are short.
+ */
+export const COMPARE_PARTS = 6;
 
 /**
  * The seconds of each component in CI, summed over the workers of a part (four
