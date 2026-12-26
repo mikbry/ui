@@ -172,6 +172,7 @@ import {
   LanguageSelector,
   useLanguageContext,
 } from "./language-selector"
+import { loadFonts } from "../viewer-pane.mjs"
 
 function LanguagePreview({ children }: { children: ReactNode }) {
   const { language, setLanguage } = useLanguageContext()!
@@ -387,6 +388,9 @@ if (["attachment", "bubble", "code-block", "drawer", "marker", "message", "messa
 if (component === "message-scroller" && params.get("dir") === "rtl") {
   document.documentElement.dir = "rtl"
 }
+
+// Before the first render, as in the other panes.
+await loadFonts()
 
 createRoot(root).render(
   <Reference>

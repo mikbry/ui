@@ -24,11 +24,17 @@ export const BUNDLE_FILES = [
   'shadcn.html',
   'parity-targets.mjs',
   // Served at readiness: the shadcn pane imports the checkbox reference, and
-  // both panes load these Lato faces (tokens.css @font-face).
+  // the component pages load these faces (tokens.css @font-face).
   'dist/checkbox-reference.js',
   'fonts/lato/Lato-Regular.ttf',
   'fonts/lato/Lato-Medium.ttf',
   'fonts/lato/Lato-Bold.ttf',
+  'fonts/arabic/NotoSansArabic-Regular.ttf',
+  'fonts/arabic/NotoSansArabic-Medium.ttf',
+  'fonts/arabic/NotoSansArabic-Bold.ttf',
+  'fonts/hebrew/NotoSansHebrew-Regular.ttf',
+  'fonts/hebrew/NotoSansHebrew-Medium.ttf',
+  'fonts/hebrew/NotoSansHebrew-Bold.ttf',
 ];
 
 /**

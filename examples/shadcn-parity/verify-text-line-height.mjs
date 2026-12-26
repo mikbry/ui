@@ -21,10 +21,6 @@ const components = {
   'data-table': { matched: 8 },
 };
 const panes = { gpu: 'webgpu.html', dom: 'mikui.html' };
-// The canvas has its own Arabic face and the reference the system's, so a text
-// can wrap to another number of lines: count whole lines there, also in the
-// height of a box and in its distance from the first box of the row.
-const wrapsApart = (pane, id) => pane === 'gpu' && id === 'rtl';
 const chosen = process.argv.slice(2);
 for (const id of chosen) assert.ok(components[id], 'unknown component ' + id);
 
@@ -96,7 +92,7 @@ try {
     for (const [index, pane] of Object.keys(panes).entries()) {
       const { result } = drawn[index];
       let top = 0, pairs = 0;
-      const before = failures.length, firstBox = {};
+      const before = failures.length;
       for (const { id, height } of reference.rows) {
         const actual = pane !== 'gpu' ? result.texts[id] : result.texts
           .filter(el => el.kind === 'text' && el.y >= top && el.y < top + height)
@@ -112,8 +108,7 @@ try {
             const wanted = want.line * want.lines, found = got.height ?? got.line * got.lines;
             pairs += 1;
             const where = `${component}/${id} ${pane} "${text.slice(0, 40)}"`;
-            const lines = Math.max(1, Math.round(found / want.line));
-            if (Math.abs((wrapsApart(pane, id) ? lines * want.line : wanted) - found) > 0.3)
+            if (Math.abs(wanted - found) > 0.3)
               failures.push(`${where}: ${want.lines} line(s) of ${want.line}px are ${wanted}px in the reference, ${found}px here`);
           });
         }
@@ -126,16 +121,10 @@ try {
         let end = 0;
         const row = reference.rows.find(({ height }) => want.y < (end += height)).id;
         if (own[pane]?.boxes?.includes(row)) return;
-        const apart = wrapsApart(pane, row);
         const where = `${component}/${row} ${pane} ${boxes} ${index + 1}`;
-        const line = reference.result.texts[row][0].line;
-        const whole = (want, got) => apart ? want + Math.round((got - want) / line) * line : want;
-        const first = apart ? firstBox[row] ??= { want: want.y, got: got.y } : { want: 0, got: 0 };
-        const start = whole(want.y - first.want, got.y - first.got);
-        if (Math.abs(start - (got.y - first.got)) > 0.6)
-          failures.push(`${where}: starts at ${start}px in the reference, ${got.y - first.got}px here${apart ? ', from the first box' : ''}`);
-        const wanted = pane === 'gpu' ? want.withDivider : want.height;
-        const tall = whole(wanted, got.height);
+        if (Math.abs(want.y - got.y) > 0.6)
+          failures.push(`${where}: starts at ${want.y}px in the reference, ${got.y}px here`);
+        const tall = pane === 'gpu' ? want.withDivider : want.height;
         if (heights && Math.abs(tall - got.height) > 0.6)
           failures.push(`${where}: ${tall}px tall in the reference, ${got.height}px here`);
       });

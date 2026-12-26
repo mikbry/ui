@@ -51,31 +51,36 @@ const LANGUAGES: [Language; 3] = [
     },
 ];
 
+/// Puts the Noto faces of the browser panes behind each primary face, which
+/// are the regular, medium and bold one in this order: each takes the script
+/// faces of its own weight, then `after`.
 #[cfg(feature = "webgpu-canvas")]
 pub(super) fn configure_bidi_labels(
     text_system: &mut mikui_text::CompositeTextSystem,
     primary_faces: &[mikui_text::FontId],
+    after: &[mikui_text::FontId],
 ) -> Result<(), &'static str> {
-    use std::sync::Arc;
-
-    let arabic = text_system
-        .register_sfnt_face(
-            Arc::from(
-                &include_bytes!("../../../crates/text/tests/fixtures/amiri/Amiri-Regular.ttf")[..],
-            ),
-            0,
-        )
-        .map_err(|_| "Cannot load Amiri")?;
-    let hebrew = text_system
-        .register_sfnt_face(
-            Arc::from(&include_bytes!("../fonts/hebrew/NotoSansHebrew-Regular.ttf")[..]),
-            0,
-        )
-        .map_err(|_| "Cannot load Noto Sans Hebrew")?;
-    for &face in primary_faces {
+    macro_rules! weight {
+        ($name:literal) => {
+            [
+                &include_bytes!(concat!("../fonts/arabic/NotoSansArabic-", $name, ".ttf"))[..],
+                &include_bytes!(concat!("../fonts/hebrew/NotoSansHebrew-", $name, ".ttf"))[..],
+            ]
+        };
+    }
+    let weights = [weight!("Regular"), weight!("Medium"), weight!("Bold")];
+    for (&face, scripts) in primary_faces.iter().zip(weights) {
+        let mut chain = Vec::new();
+        for bytes in scripts {
+            let script = text_system
+                .register_sfnt_face(std::sync::Arc::from(bytes), 0)
+                .map_err(|_| "Cannot load a Noto script face")?;
+            chain.push(script);
+        }
+        chain.extend_from_slice(after);
         text_system
-            .set_fallback_chain(face, &[arabic, hebrew])
-            .map_err(|_| "Cannot configure the RTL fallback fonts")?;
+            .set_fallback_chain(face, &chain)
+            .map_err(|_| "Cannot configure the fallback fonts")?;
     }
     text_system.enable_bidi_labels();
     Ok(())
@@ -109,8 +114,22 @@ fn current_language() -> usize {
     language_index(&search)
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static TEST_LANGUAGE: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_LANGUAGE) };
+}
+
+/// What the tree builders of this thread take from the page's address.
+#[cfg(all(test, feature = "webgpu-canvas", not(target_arch = "wasm32")))]
+pub(super) fn set_test_language(code: &str) {
+    TEST_LANGUAGE.set(language_index(&format!("?lang={code}")));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn current_language() -> usize {
+    #[cfg(test)]
+    return TEST_LANGUAGE.get();
+    #[cfg(not(test))]
     DEFAULT_LANGUAGE
 }
 
@@ -212,6 +231,10 @@ pub(super) fn rtl() -> View {
     examples(current_language())
 }
 
+#[cfg(all(test, feature = "webgpu-canvas"))]
+#[path = "viewer_rtl_noto_tests.rs"]
+mod noto_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,7 +254,7 @@ mod tests {
                 0,
             )
             .unwrap();
-        configure_bidi_labels(&mut system, &[lato]).unwrap();
+        configure_bidi_labels(&mut system, &[lato], &[]).unwrap();
         let spec = LayoutSpec {
             font_id: lato,
             font_size_px: 14.0,
@@ -267,11 +290,23 @@ mod tests {
                 },
                 Some(width),
             );
-            let [run] = runs.as_slice() else {
-                panic!("expected one shaped run for {label}")
+            // Lato for the Latin, the space and brackets; a script face between.
+            let [before, script, after] = runs.as_slice() else {
+                panic!("expected three shaped runs for {label}")
             };
-            assert_eq!(run.render_class, TextRenderClass::Slug);
-            let visual: Vec<_> = run.glyphs.iter().map(|glyph| glyph.cluster).collect();
+            assert_eq!(before.font_id, lato);
+            assert_ne!(script.font_id, lato);
+            assert_eq!(after.font_id, lato);
+            assert!(runs
+                .iter()
+                .all(|run| run.render_class == TextRenderClass::Slug));
+            // A letter's dots can be glyphs of their own in its cluster.
+            let mut visual: Vec<_> = runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| glyph.cluster)
+                .collect();
+            visual.dedup();
             let reversed: Vec<_> = visual
                 .iter()
                 .copied()
@@ -318,7 +353,7 @@ mod tests {
                 0,
             )
             .unwrap();
-        configure_bidi_labels(&mut system, &[lato]).unwrap();
+        configure_bidi_labels(&mut system, &[lato], &[]).unwrap();
         let spec = LayoutSpec {
             font_id: lato,
             font_size_px: 14.0,
@@ -331,30 +366,44 @@ mod tests {
             "לחץ על שכחתי סיסמה בעמוד ההתחברות",
         ] {
             let measured = system.layout(paragraph, &spec, Some(width));
-            assert!(measured.len() >= 2);
+            // A line holds a run for each face, on one baseline.
+            let lines = |runs: &[mikui_text::LayoutRun]| -> Vec<Vec<mikui_text::LayoutRun>> {
+                runs.chunk_by(|a, b| a.line_y_baseline_px == b.line_y_baseline_px)
+                    .map(<[_]>::to_vec)
+                    .collect()
+            };
+            let measured_lines = lines(&measured);
+            assert!(measured_lines.len() >= 2);
             let painted = system.layout(
                 paragraph,
                 &LayoutSpec {
                     align: TextAlign::End,
-                    max_lines: Some(measured.len()),
+                    max_lines: Some(measured_lines.len()),
                     ..spec.clone()
                 },
                 Some(width),
             );
-            assert_eq!(measured.len(), painted.len());
-            for (index, (input, output)) in measured.iter().zip(&painted).enumerate() {
-                assert_eq!(output.render_class, TextRenderClass::Slug);
-                assert_eq!(output.glyphs, input.glyphs);
-                assert_eq!(
-                    output.line_y_baseline_px,
-                    painted[0].line_y_baseline_px + 20.0 * index as f32
-                );
-                assert!(output
-                    .glyphs
-                    .windows(2)
-                    .all(|pair| pair[0].cluster >= pair[1].cluster));
-                let end = output.glyphs.last().unwrap();
-                assert!((output.origin_x_px + end.x_px + end.x_advance_px - width).abs() < 0.001);
+            let painted_lines = lines(&painted);
+            assert_eq!(measured_lines.len(), painted_lines.len());
+            for (index, (input, output)) in measured_lines.iter().zip(&painted_lines).enumerate() {
+                assert_eq!(input.len(), output.len());
+                for (input, output) in input.iter().zip(output) {
+                    assert_eq!(output.render_class, TextRenderClass::Slug);
+                    assert_eq!(output.glyphs, input.glyphs);
+                    assert_eq!(
+                        output.line_y_baseline_px,
+                        painted[0].line_y_baseline_px + 20.0 * index as f32
+                    );
+                }
+                let clusters: Vec<_> = output
+                    .iter()
+                    .flat_map(|run| &run.glyphs)
+                    .map(|glyph| glyph.cluster)
+                    .collect();
+                assert!(clusters.windows(2).all(|pair| pair[0] >= pair[1]));
+                let run = output.last().unwrap();
+                let end = run.glyphs.last().unwrap();
+                assert!((run.origin_x_px + end.x_px + end.x_advance_px - width).abs() < 0.001);
             }
         }
     }

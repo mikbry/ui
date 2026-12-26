@@ -18,7 +18,7 @@ if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
   process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
 }
 const {closeServer, evaluate, port, withPage} = await import('./measure-input-text.mjs');
-const {DRAWN, escape, ledger, mouse, pixels, resize, until, useAmiri} = await import('./modal-parity.mjs');
+const {DRAWN, escape, ledger, mouse, pixels, resize, until} = await import('./modal-parity.mjs');
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5];
@@ -39,8 +39,6 @@ const at = (...indices) => widths.flatMap(width => indices.map(index => `${width
 // Dialog's own spacing around the body is compared as gaps, which hold.
 const inputs = 'the label and the input have their own heights here (input fields are not part of Dialog), '
   + 'so the body, and what follows it, differ by that much';
-const spaces = 'a browser takes the spaces and punctuation of an Arabic line from the Latin font; '
-  + 'the canvas shapes them with the Arabic one';
 const inset = "the reference's buttons clip their fill inside a transparent 1 px border; the canvas fills "
   + 'the whole button';
 const ring = "the canvas mixes a button's half-transparent focus ring in linear light, a browser on sRGB values";
@@ -50,8 +48,6 @@ const differences = [
   ...at(0, 5).flatMap(key => moved('gpu', key, ['button 1.y'])),
   ...at(0, 1, 5).flatMap(key => moved('gpu', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
   ...at(1).flatMap(key => moved('dom', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
-  ...listed('gpu', at(5), spaces, ['lines.0.left', 'titleLines.0.left']),
-  ...listed('gpu', ['320/5'], spaces, ['lines.1.left']),
   ...['light', 'dark'].flatMap(theme => [
     ...listed(`gpu ${theme}`, painted, inset, ['close hover border']),
     ...listed(`gpu ${theme}`, painted, ring, ['close focus ring', 'close focus corner at 1',
@@ -216,8 +212,6 @@ async function open(host, theme, component, body) {
     if (host === 'gpu') {
       await read(CANVAS_BACKDROP);
       await read(`(${trackMessagePaint})()`);
-    } else {
-      await read(useAmiri);
     }
     return body({cdp, read, drawn, settled});
   });

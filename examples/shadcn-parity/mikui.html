@@ -57,9 +57,10 @@
     async function mount() {
       const component = params.get('component');
       if (component) {
-        const { prepareMikui } = await import('./viewer-pane.mjs');
+        const { loadFonts, prepareMikui } = await import('./viewer-pane.mjs');
         setTheme(params.get('theme'));
         if (!prepareMikui(component)) return;
+        await loadFonts();
       }
       const { default: init } = await import('./pkg/shadcn_parity.js');
       await init();

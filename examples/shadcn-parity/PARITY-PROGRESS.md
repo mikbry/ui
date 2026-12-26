@@ -144,7 +144,7 @@ All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](veri
 
 - WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
 - The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
-- The RTL description shapes with a different Arabic face in WebGPU and wraps onto a second line.
+- WebGPU draws the RTL description at 16 px for the reference's 14 px, so it wraps at another place.
 
 ### Sheet
 

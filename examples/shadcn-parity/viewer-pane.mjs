@@ -12,6 +12,14 @@ export function preparePane(id, content) {
   if (id === 'button') document.body.style.padding = '0';
 }
 
+// A face loads only once text that needs it is laid out, such as that of a
+// panel when it opens. Pages ask for all of them before they draw, so that no
+// text appears late or is measured too early.
+export function loadFonts() {
+  return Promise.all([['Lato', 'a'], ['Noto Sans Arabic', 'ع'], ['Noto Sans Hebrew', 'א']].flatMap(([family, letter]) =>
+    [400, 500, 700].map(weight => document.fonts.load(`${weight} 14px "${family}"`, letter))));
+}
+
 export function previewGap(id, reason) {
   const panel = document.createElement('p');
   panel.setAttribute('role', 'status');
@@ -39,6 +47,8 @@ const noCanvasHost = new Map([
   ['sheet', 'The browser canvas host has no Sheet mount, so this pane has no Sheet examples.'],
   ['sidebar', 'The browser canvas host has no Sidebar mount, so this pane has no Sidebar.'],
 ]);
+
+export { noCanvasHost };
 
 export function prepareMikui(id, canvas) {
   preparePane(id, canvas ?? document.body);

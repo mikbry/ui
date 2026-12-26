@@ -279,3 +279,23 @@ Evidence, all on the real pinned Lato (four faces) and Amiri fonts:
 
 `generate_normalize_data.py` regenerates the Unicode canonical data from the
 standard library `unicodedata`.
+
+## Shaped labels
+
+`CompositeTextSystem::enable_bidi_labels` sends labels with right-to-left text
+through the bidi planner. It differs from the public `plan_bidi_text`,
+`plan_wrapped_bidi_text` and `layout_bidi_line`, which shape the whole input with
+one face:
+
+- Faces are chosen by coverage, as a browser reads a font list: each base
+  character and its marks take the first of the primary and its fallback chain
+  that maps them. If none maps them, the first that the shaper can compose or
+  substitute them in is taken. Joined Arabic letters stay in one face as far as
+  one face has them.
+- One `LayoutRun` for each stretch of one face, in visual order. Baseline, ascent
+  and descent are the primary face's.
+- The repertoire also holds Hebrew letters, geresh and gershayim, U+066B, U+066C,
+  the Persian digits U+06F0 to U+06F9, U+2010 to U+2015, U+2018 to U+201F, U+2022
+  and U+2026.
+- A wrapped label breaks after spaces, after hyphens and dashes, and before em
+  dashes, following UAX #14 (Unicode 16) for these characters.
