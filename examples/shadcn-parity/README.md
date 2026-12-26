@@ -121,8 +121,12 @@ The interactive viewer disables the old capture classes and never loads
 `mikui.css`. It uses Mik/ui’s production CSS and WebGPU renderer. The
 [viewer stylesheet](viewer-layout.css) enables layout utilities. Row heights,
 sample content, icon paths and spacing are example inputs. Both browser
-panes share theme tokens and Lato. For RTL, the browser resolves fallback
-fonts while WebGPU loads Amiri and Noto Sans Hebrew explicitly.
+panes share theme tokens and Lato. All three draw Arabic in
+[Noto Sans Arabic](fonts/arabic/PROVENANCE.md) and Hebrew in
+[Noto Sans Hebrew](fonts/hebrew/PROVENANCE.md), listed after Lato so that Latin
+letters stay in the interface font. The [script font check](verify-script-fonts.mjs)
+compares the lines of every RTL example, and
+[lists](script-fonts-differences.json) what differs for another reason.
 
 Buttons request a size, including Default. In Mik/ui explicit sizes, icons
 and loading spinners select the sized Button appearance. Plain unsized

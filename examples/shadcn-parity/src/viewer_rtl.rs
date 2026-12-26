@@ -51,31 +51,36 @@ const LANGUAGES: [Language; 3] = [
     },
 ];
 
+/// Puts the Noto faces of the browser panes behind each primary face, which
+/// are the regular, medium and bold one in this order: each takes the script
+/// faces of its own weight, then `after`.
 #[cfg(feature = "webgpu-canvas")]
 pub(super) fn configure_bidi_labels(
     text_system: &mut mikui_text::CompositeTextSystem,
     primary_faces: &[mikui_text::FontId],
+    after: &[mikui_text::FontId],
 ) -> Result<(), &'static str> {
-    use std::sync::Arc;
-
-    let arabic = text_system
-        .register_sfnt_face(
-            Arc::from(
-                &include_bytes!("../../../crates/text/tests/fixtures/amiri/Amiri-Regular.ttf")[..],
-            ),
-            0,
-        )
-        .map_err(|_| "Cannot load Amiri")?;
-    let hebrew = text_system
-        .register_sfnt_face(
-            Arc::from(&include_bytes!("../fonts/hebrew/NotoSansHebrew-Regular.ttf")[..]),
-            0,
-        )
-        .map_err(|_| "Cannot load Noto Sans Hebrew")?;
-    for &face in primary_faces {
+    macro_rules! weight {
+        ($name:literal) => {
+            [
+                &include_bytes!(concat!("../fonts/arabic/NotoSansArabic-", $name, ".ttf"))[..],
+                &include_bytes!(concat!("../fonts/hebrew/NotoSansHebrew-", $name, ".ttf"))[..],
+            ]
+        };
+    }
+    let weights = [weight!("Regular"), weight!("Medium"), weight!("Bold")];
+    for (&face, scripts) in primary_faces.iter().zip(weights) {
+        let mut chain = Vec::new();
+        for bytes in scripts {
+            let script = text_system
+                .register_sfnt_face(std::sync::Arc::from(bytes), 0)
+                .map_err(|_| "Cannot load a Noto script face")?;
+            chain.push(script);
+        }
+        chain.extend_from_slice(after);
         text_system
-            .set_fallback_chain(face, &[arabic, hebrew])
-            .map_err(|_| "Cannot configure the RTL fallback fonts")?;
+            .set_fallback_chain(face, &chain)
+            .map_err(|_| "Cannot configure the fallback fonts")?;
     }
     text_system.enable_bidi_labels();
     Ok(())
@@ -109,8 +114,22 @@ fn current_language() -> usize {
     language_index(&search)
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static TEST_LANGUAGE: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_LANGUAGE) };
+}
+
+/// What the tree builders of this thread take from the page's address.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn set_test_language(code: &str) {
+    TEST_LANGUAGE.set(language_index(&format!("?lang={code}")));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn current_language() -> usize {
+    #[cfg(test)]
+    return TEST_LANGUAGE.get();
+    #[cfg(not(test))]
     DEFAULT_LANGUAGE
 }
 
@@ -235,7 +254,7 @@ mod tests {
                 0,
             )
             .unwrap();
-        configure_bidi_labels(&mut system, &[lato]).unwrap();
+        configure_bidi_labels(&mut system, &[lato], &[]).unwrap();
         let spec = LayoutSpec {
             font_id: lato,
             font_size_px: 14.0,
@@ -281,11 +300,13 @@ mod tests {
             assert!(runs
                 .iter()
                 .all(|run| run.render_class == TextRenderClass::Slug));
-            let visual: Vec<_> = runs
+            // A letter's dots can be glyphs of their own in its cluster.
+            let mut visual: Vec<_> = runs
                 .iter()
                 .flat_map(|run| &run.glyphs)
                 .map(|glyph| glyph.cluster)
                 .collect();
+            visual.dedup();
             let reversed: Vec<_> = visual
                 .iter()
                 .copied()
@@ -332,7 +353,7 @@ mod tests {
                 0,
             )
             .unwrap();
-        configure_bidi_labels(&mut system, &[lato]).unwrap();
+        configure_bidi_labels(&mut system, &[lato], &[]).unwrap();
         let spec = LayoutSpec {
             font_id: lato,
             font_size_px: 14.0,

@@ -277,6 +277,7 @@ fn arabic_separators_and_general_punctuation_stay_on_the_shaped_path() {
     let amiri = ttf_parser::Face::parse(AMIRI, 0).unwrap();
     let punctuation = ['\u{66b}', '\u{66c}', '\u{2022}', '\u{2026}']
         .into_iter()
+        .chain('\u{6f0}'..='\u{6f9}')
         .chain('\u{2010}'..='\u{2015}')
         .chain('\u{2018}'..='\u{201f}');
     for ch in punctuation {

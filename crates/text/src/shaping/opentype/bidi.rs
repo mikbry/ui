@@ -488,10 +488,10 @@ fn script(ch: char) -> Option<PlanScript> {
         Some(PlanScript::Invisible)
     } else if arabic_letter(ch)
         || arabic_mark(ch)
-        || matches!(ch, '\u{0660}'..='\u{0669}' | '\u{066b}' | '\u{066c}')
+        || matches!(ch, '\u{0660}'..='\u{0669}' | '\u{066b}' | '\u{066c}' | '\u{06f0}'..='\u{06f9}')
     {
         Some(PlanScript::Arabic)
-    } else if hebrew_letter(ch) {
+    } else if hebrew_letter(ch) || matches!(ch, '\u{05f3}' | '\u{05f4}') {
         Some(PlanScript::Hebrew)
     } else if ch.is_alphabetic() || ('\u{0300}'..='\u{036f}').contains(&ch) {
         Some(PlanScript::Latin)
@@ -552,7 +552,7 @@ pub(super) fn validate_scripts(source: &str, label: bool) -> Result<(), ShapeErr
         } else if matches!(
             ch,
             '\u{060c}' | '\u{061b}' | '\u{061f}' | '\u{0660}'..='\u{0669}'
-        ) || (label && label_punctuation(ch))
+        ) || (label && label_only(ch))
         {
             base = None;
         } else {
@@ -562,9 +562,10 @@ pub(super) fn validate_scripts(source: &str, label: bool) -> Result<(), ShapeErr
     Ok(())
 }
 
-/// Arabic decimal and thousands separators, and the dashes, quotes, bullet and
-/// ellipsis that interface text uses.
-fn label_punctuation(ch: char) -> bool {
-    matches!(ch, '\u{066b}' | '\u{066c}' | '\u{2010}'..='\u{2015}'
-        | '\u{2018}'..='\u{201f}' | '\u{2022}' | '\u{2026}')
+/// What labels take beyond the public planners' repertoire: Hebrew geresh and
+/// gershayim, Arabic decimal and thousands separators, Persian digits, and the
+/// dashes, quotes, bullet and ellipsis that interface text uses.
+fn label_only(ch: char) -> bool {
+    matches!(ch, '\u{05f3}' | '\u{05f4}' | '\u{066b}' | '\u{066c}' | '\u{06f0}'..='\u{06f9}'
+        | '\u{2010}'..='\u{2015}' | '\u{2018}'..='\u{201f}' | '\u{2022}' | '\u{2026}')
 }

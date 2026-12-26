@@ -125,6 +125,8 @@ mod viewer_resizable;
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
+#[cfg(all(test, feature = "webgpu-canvas"))]
+mod viewer_script_labels_tests;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_scroll_area;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -1976,6 +1978,15 @@ mod canvas_demo {
         })
     }
 
+    /// Every painted text and its lines, for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_texts() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), mikui_web::canvas::CanvasHandle::debug_texts)
+        })
+    }
+
     /// Generic modal control state and measured input bounds for browser checks.
     #[wasm_bindgen]
     pub fn debug_dialogs() -> String {
@@ -2428,6 +2439,7 @@ mod canvas_demo {
             super::viewer_rtl::configure_bidi_labels(
                 &mut text_system,
                 &[lato_font_id, lato_medium_font_id, lato_bold_font_id],
+                &[],
             )
             .map_err(JsValue::from_str)?;
         }

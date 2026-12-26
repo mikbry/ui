@@ -1,26 +1,8 @@
 // What the checks of open modal panels share: waiting for drawn frames, input,
-// the Arabic font, pixel reads and the list of remaining differences.
+// pixel reads and the list of remaining differences.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {evaluate} from './measure-input-text.mjs';
-
-// The canvas sets Arabic in its bundled Amiri, while a browser picks a system
-// font that differs between machines. The DOM pages get the same file for the
-// Arabic blocks only, so that the two sides wrap and place one font.
-const amiri = (await readFile(new URL('../../crates/text/tests/fixtures/amiri/Amiri-Regular.ttf', import.meta.url)))
-  .toString('base64');
-// A later @font-face of the page's own family wins for the blocks it names,
-// given the same weight as the face it takes over from.
-export const useAmiri = `(async () => {
-  const family = getComputedStyle(document.body).fontFamily.split(',')[0].replace(/["']/g, '').trim();
-  document.head.append(Object.assign(document.createElement('style'), {textContent: [400, 500, 700].map(weight =>
-    '@font-face { font-family: "' + family + '"; font-weight: ' + weight + '; src: url(data:font/ttf;base64,${amiri});'
-    + ' unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }').join('')}));
-  await Promise.all([400, 500, 700].map(weight => document.fonts.load(weight + ' 16px "' + family + '"', '\\u0644')));
-  await document.fonts.ready;
-  return true;
-})()`;
 
 export async function until(read, label, timeout = 60000) {
   const deadline = Date.now() + timeout;

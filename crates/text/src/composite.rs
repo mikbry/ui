@@ -901,6 +901,16 @@ impl CompositeTextSystem {
         }
     }
 
+    /// Whether `text` takes the shaped label path on one line, or falls back to
+    /// the regular layout policy. For tests.
+    #[doc(hidden)]
+    #[cfg(feature = "opentype-shaping")]
+    pub fn shapes_label(&self, text: &str, spec: &LayoutSpec) -> bool {
+        self.bidi_labels
+            .as_ref()
+            .is_some_and(|labels| labels.layout(self, text, spec, None).is_some())
+    }
+
     /// Build a composite seeded with the built-in bitmap face:
     /// [`FontId::BITMAP`], `ProviderId(0)`, [`TextRenderClass::Bitmap`],
     /// [`FontSource::Builtin`], selectable by [`BITMAP_FAMILY`].

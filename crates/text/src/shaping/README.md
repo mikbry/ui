@@ -294,7 +294,8 @@ one face:
   one face has them.
 - One `LayoutRun` for each stretch of one face, in visual order. Baseline, ascent
   and descent are the primary face's.
-- The repertoire also holds Hebrew letters, U+066B, U+066C, U+2010 to U+2015,
-  U+2018 to U+201F, U+2022 and U+2026.
+- The repertoire also holds Hebrew letters, geresh and gershayim, U+066B, U+066C,
+  the Persian digits U+06F0 to U+06F9, U+2010 to U+2015, U+2018 to U+201F, U+2022
+  and U+2026.
 - A wrapped label breaks after spaces, after hyphens and dashes, and before em
   dashes, following UAX #14 (Unicode 16) for these characters.
