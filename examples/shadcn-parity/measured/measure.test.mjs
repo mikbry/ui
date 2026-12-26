@@ -97,8 +97,9 @@ test('a keyframe the reference does not set is stored as the own value', () => {
   const files = generate(specs, root);
   assert.match(files.get('crates/style/src/measured/acme/lamp.rs'), /value: Some\(0\.2\)[^]*value: None/);
   const css = files.get('crates/web/styles.css');
-  assert.match(css, /0% \{ opacity: 1;/);
-  assert.match(css, /50% \{ opacity: 0\.2;/);
+  // Each frame multiplies with the opacity an application sets on the node.
+  assert.match(css, /0% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 1\);/);
+  assert.match(css, /50% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 0\.2\);/);
   assert.doesNotMatch(css, /100% \{/);
 });
 
