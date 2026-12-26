@@ -609,6 +609,39 @@ fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+/// The byte range of the run of characters around `at`, which must be a
+/// character boundary of `text`: the word the character at `at` belongs to
+/// (alphanumerics and `_`), or the whole run of other characters, such as
+/// spaces or punctuation. Empty, at `at`, when no character starts there.
+pub fn word_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+    let Some(probe) = text[at..].chars().next() else {
+        return at..at;
+    };
+    let class = is_word_char(probe);
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| is_word_char(c) == class)
+        .last()
+        .map_or(at, |(index, _)| index);
+    let end = text[at..]
+        .char_indices()
+        .find(|&(_, c)| is_word_char(c) != class)
+        .map_or(text.len(), |(index, _)| at + index);
+    start..end
+}
+
+/// The byte range of the line holding `at`, a character boundary of `text`:
+/// the text between two `\n`, neither included.
+pub fn line_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    let start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |index| at + index);
+    start..end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

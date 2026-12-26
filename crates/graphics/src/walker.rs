@@ -1152,7 +1152,7 @@ impl WgpuLeafMeasure<'_> {
             ),
             width,
             max_lines,
-            // Per line: a text system may count its clusters from each line.
+            // Per line: right-to-left text is shaped one line at a time.
             || {
                 content
                     .split('\n')
