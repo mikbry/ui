@@ -7,15 +7,15 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 use mikui_core::application::{Application, Window};
 use mikui_core::components::overlay;
 use mikui_core::components::{
-    AlertDialog, Button, Component, Drawer, HoverCard, KbdGroup, LowerToTree, Mikui,
-    NavigationMenu, NavigationMenuGroup, NavigationMenuLink, ScrollArea, TextField, ToastViewport,
-    Tooltip, View,
+    AlertDialog, Button, Component, Drawer, DropdownMenu, HoverCard, KbdGroup, LowerToTree,
+    MenuEntry, Mikui, NavigationMenu, NavigationMenuGroup, NavigationMenuLink, Popover, ScrollArea,
+    TextField, ToastViewport, Tooltip, View,
 };
 use mikui_core::headless::toast::ToastVariant;
 use mikui_core::platform::TestPlatform;
 use mikui_runtime::{NodeId, NodeKind};
 use winit::dpi::PhysicalPosition;
-use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 
 use super::*;
 use crate::app::Clock;
@@ -620,8 +620,9 @@ fn a_blur_closes_it_and_leaves_no_timer() {
                 step(10, |app| over(app, "Save")),
                 // A delay that runs is cancelled too.
                 step(10, move |app| {
+                    assert_eq!(waiting(app), Some(delay - 10), "{form:?}: pending");
                     event(app, WindowEvent::Focused(false));
-                    assert_eq!(waiting(app), None, "{form:?}: pending");
+                    assert_eq!(waiting(app), None, "{form:?}: cancelled");
                 }),
                 step(2_000, move |app| {
                     assert!(!is_open(app, "Save"), "{form:?}");
@@ -951,6 +952,259 @@ fn a_toast_over_the_trigger_takes_the_pointer_from_it() {
                     over(app, "Save");
                     assert!(!is_open(app, "Save"), "{form:?}");
                     assert_eq!(waiting(app), None, "{form:?}");
+                }),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_press_on_a_navigation_menu_that_hover_opened_holds_it_open() {
+    run(
+        Window::new().child(menu()),
+        vec![
+            step(10, |app| over(app, "Learn")),
+            step(60, |app| {
+                assert!(is_open(app, "Learn"), "by hover");
+                click(app, "Learn");
+                assert!(is_open(app, "Learn"), "the press keeps it");
+                leave(app);
+            }),
+            step(1_000, |app| {
+                assert!(is_open(app, "Learn"), "pinned");
+                over(app, "Learn");
+            }),
+            step(10, |app| {
+                click(app, "Learn");
+                assert!(!is_open(app, "Learn"), "the next press closes it");
+            }),
+            step(1_000, |app| {
+                assert!(!is_open(app, "Learn"), "still pointed at");
+                assert_eq!(waiting(app), None);
+            }),
+        ],
+    );
+}
+
+/// A popover with a field and a button with a tooltip, beside another button
+/// with a tooltip, all apart from each other.
+fn popover_window(outside: &Rc<Cell<u32>>, inside: &Rc<Cell<u32>>) -> Window {
+    let (outside, inside) = (Rc::clone(outside), Rc::clone(inside));
+    let count = |of: Rc<Cell<u32>>| move || of.set(of.get() + 1);
+    Window::new()
+        .child(Tooltip::description(
+            Button::new("Outside").on_press(count(outside)),
+            "Out",
+        ))
+        .child(View::new().class("h-40"))
+        .child(
+            Popover::with_trigger(Button::new("Open"))
+                .child(TextField::new("name"))
+                .child(Tooltip::description(
+                    Button::new("Inside").on_press(count(inside)),
+                    "In",
+                )),
+        )
+}
+
+/// The core opens no preview outside the popup in front, so none can stand
+/// between a popup and its press or keys.
+#[test]
+fn no_preview_opens_outside_an_open_popover() {
+    let outside = Rc::new(Cell::new(0));
+    let pressed = Rc::clone(&outside);
+    run(
+        popover_window(&outside, &Rc::default()),
+        vec![
+            step(10, |app| click(app, "Open")),
+            step(10, |app| over(app, "Outside")),
+            step(DESCRIPTION_MS + 10, move |app| {
+                assert!(!is_open(app, "Outside"));
+                assert!(is_open(app, "Open"));
+                click(app, "Outside");
+                assert!(!is_open(app, "Open"), "a press outside the popover");
+                assert_eq!(pressed.get(), 0, "that only closes it");
+            }),
+        ],
+    );
+}
+
+#[test]
+fn a_preview_inside_a_popover_leaves_the_popover_its_press_and_escape() {
+    let inside = Rc::new(Cell::new(0));
+    let pressed = Rc::clone(&inside);
+    run(
+        popover_window(&Rc::default(), &inside),
+        vec![
+            step(10, |app| click(app, "Open")),
+            step(10, |app| over(app, "Inside")),
+            step(DESCRIPTION_MS + 10, move |app| {
+                assert!(is_open(app, "Inside"));
+                click(app, "Inside");
+                assert_eq!(pressed.get(), 1);
+                assert!(!is_open(app, "Inside"));
+                assert!(is_open(app, "Open"));
+                leave(app);
+            }),
+            step(10, |app| over(app, "Inside")),
+            step(DESCRIPTION_MS + 10, |app| {
+                assert!(is_open(app, "Inside"));
+                let before = focused(app);
+                escape(app);
+                assert!(!is_open(app, "Inside"), "the preview first");
+                assert!(is_open(app, "Open"));
+                assert_eq!(focused(app), before);
+                escape(app);
+                assert!(!is_open(app, "Open"), "then the popover");
+                assert_eq!(focused(app), Some(button(app, "Open")));
+            }),
+        ],
+    );
+}
+
+#[test]
+fn keys_reach_an_open_popover_and_menu_while_a_trigger_is_pointed_at() {
+    run(
+        popover_window(&Rc::default(), &Rc::default()),
+        vec![
+            step(10, |app| {
+                click(app, "Open");
+                while focused(app) != Some(field(app).0) {
+                    tab(app);
+                }
+                over(app, "Inside");
+            }),
+            step(DESCRIPTION_MS + 10, |app| {
+                assert!(is_open(app, "Inside"));
+                let before = field(app).1.len();
+                type_a(app);
+                assert_eq!(field(app).1.len(), before + 1);
+                assert!(is_open(app, "Open"));
+            }),
+        ],
+    );
+
+    let window = Window::new()
+        .child(Tooltip::description(
+            Button::new("Outside").on_press(|| {}),
+            "Out",
+        ))
+        .child(View::new().class("h-40"))
+        .child(
+            DropdownMenu::new(Button::new("Menu"))
+                .entries([MenuEntry::new("One"), MenuEntry::new("Two")]),
+        );
+    run(
+        window,
+        vec![
+            step(10, |app| {
+                click(app, "Menu");
+                over(app, "Outside");
+            }),
+            step(DESCRIPTION_MS + 10, |app| {
+                assert!(!is_open(app, "Outside"), "outside the menu");
+                let arrow = |app: &mut WgpuApp| {
+                    let key = PhysicalKey::Code(KeyCode::ArrowDown);
+                    assert!(app.route_anchored_key(key, None, false), "the menu's key");
+                    app.rebuild_scene_from_tree();
+                    focused(app)
+                };
+                let first = arrow(app);
+                assert_ne!(arrow(app), first, "the highlight moves");
+                assert!(is_open(app, "Menu"));
+            }),
+        ],
+    );
+}
+
+#[test]
+fn the_page_scrolls_with_a_preview_open() {
+    let page = ScrollArea::new()
+        .class("h-64")
+        .child(Tooltip::description(
+            Button::new("Save").on_press(|| {}),
+            "Saves it",
+        ))
+        .child(View::new().class("h-96"))
+        .child(View::new().class("h-96"));
+    run(
+        Window::new().child(page),
+        vec![
+            step(10, |app| over(app, "Save")),
+            step(DESCRIPTION_MS + 10, |app| {
+                assert!(is_open(app, "Save"));
+                assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -1.0)));
+            }),
+        ],
+    );
+}
+
+#[test]
+fn a_card_whose_trigger_goes_leaves_no_focus_or_press_behind() {
+    for text in [false, true] {
+        let card = HoverCard::with_trigger(Button::new("Save").on_press(|| {}))
+            .child(Button::new("Follow").on_press(|| {}))
+            .child(TextField::new("note"));
+        run(
+            Window::new()
+                .child(card)
+                .child(Button::new("Other").on_press(|| {})),
+            vec![
+                step(10, tab),
+                step(CARD_MS + 10, move |app| {
+                    assert!(is_open(app, "Save"));
+                    let target = if text {
+                        field(app).0
+                    } else {
+                        button(app, "Follow")
+                    };
+                    for _ in 0..6 {
+                        if focused(app) != Some(target) {
+                            tab(app);
+                        }
+                    }
+                    assert_eq!(focused(app), Some(target), "text {text}");
+                    over(app, "Follow");
+                    mouse(app, ElementState::Pressed);
+                    let core = Rc::clone(app.core().expect("core"));
+                    let mut core = core.borrow_mut();
+                    let tree = core.tree_mut();
+                    let root = tree.get(tree.root()).expect("root").children[0];
+                    tree.remove_node(root);
+                }),
+                step(10, move |app| {
+                    app.rebuild_scene_from_tree();
+                    assert_eq!(waiting(app), None);
+                    let core = app.core().expect("core").borrow();
+                    assert_eq!(core.tree().focused_text_field(), None, "text {text}");
+                    assert!(focused(app).is_none_or(|id| core.tree().get(id).is_some()));
+                    drop(core);
+                    mouse(app, ElementState::Released);
+                    tab(app);
+                    assert_eq!(focused(app), Some(button(app, "Other")), "text {text}");
+                }),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_first_hover_after_a_blur_or_an_escape_opens() {
+    for blur in [false, true] {
+        run(
+            plain(Form::Description),
+            vec![
+                step(10, move |app| {
+                    if blur {
+                        event(app, WindowEvent::Focused(false));
+                        event(app, WindowEvent::Focused(true));
+                    } else {
+                        escape(app);
+                    }
+                }),
+                step(10, |app| over(app, "Save")),
+                step(DESCRIPTION_MS + 10, move |app| {
+                    assert!(is_open(app, "Save"), "blur {blur}");
                 }),
             ],
         );
