@@ -1023,7 +1023,12 @@ mod tests {
                 wgpu::Backends::VULKAN
             };
             let gpu = crate::OffscreenRenderer::with_backends(backends, 32, 32).unwrap();
-            let theme = WgpuTheme::dark();
+            // The capture stores linear 8-bit colour, whose steps are too wide for
+            // the theme's own dark greys. Two of them are under 2 levels here,
+            // where a blend in linear light would be 13 levels too light.
+            let mut theme = WgpuTheme::dark();
+            theme.tokens.surface = Color::rgb(0.35, 0.35, 0.35);
+            theme.tokens.muted = Color::rgb(0.8, 0.8, 0.8);
             let core = Mikui::new().child(Skeleton::new().width(32.0).height(32.0));
             let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
             app.set_theme(theme);
@@ -1050,9 +1055,6 @@ mod tests {
             let pixel = &image[(16 * 32 + 16) * 4..][..3];
             let expected = browser(theme.tokens.muted, surface, 0.5);
             eprintln!("painted {pixel:?}, a browser shows {expected:?}");
-            // The capture stores linear 8-bit colour, as a transparent window
-            // does, which costs a dark colour two levels. Without the
-            // correction of the alpha it would be four levels too light.
             for (&shown, expected) in pixel.iter().zip(expected) {
                 assert!((f64::from(shown) - expected).abs() <= 2.5, "{pixel:?}");
             }
