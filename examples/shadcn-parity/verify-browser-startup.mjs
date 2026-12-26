@@ -2,7 +2,7 @@
 // (CHROME_BIN). The startup failures use a stand-in for the browser, the ends
 // of a script (#1367) real Chrome.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -170,11 +170,13 @@ const ENDS = [
     body: `if (++open === 2) setTimeout(() => { throw Error('uncaught'); }); await forever;` },
   ...['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGKILL'].map(signal => ({ name: signal, signal })),
   { name: 'SIGKILL to the process group', signal: 'SIGKILL', group: true },
+  // As run-checks.mjs stops a check: every process that descends from it.
+  { name: 'SIGKILL to the process tree', signal: 'SIGKILL', tree: true },
   // The stand-in never opens its port and ignores SIGTERM.
   { name: 'SIGKILL during startup', signal: 'SIGKILL', fake: true },
 ];
 
-async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, fake: standIn }) {
+async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, tree, fake: standIn }) {
   const start = performance.now();
   const dir = join(root, `end-${ENDS.findIndex(end => end.name === name)}`);
   await mkdir(dir);
@@ -208,7 +210,14 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
       assert.equal(ended, null, `ended by itself: ${output}`);
       const [launch] = await launches();
       assert(alive(launch.pid) && existsSync(launch.profile), 'the browser runs before the script ends');
-      process.kill(group ? -child.pid : child.pid, signal);
+      const targets = [group ? -child.pid : child.pid];
+      if (tree) {
+        const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
+          .map(line => line.trim().split(/\s+/).map(Number));
+        for (let i = 0; i < targets.length; i++) targets.push(...rows.filter(row => row[1] === targets[i]).map(row => row[0]));
+        assert(targets.includes(launch.pid), 'the browser descends from the script');
+      }
+      for (const pid of targets) try { process.kill(pid, signal); } catch { /* Already gone. */ }
     }
     await until(() => ended, 45000);
     assert.deepEqual(ended, [code, signal], output);
@@ -240,6 +249,7 @@ async function checkEnds() {
   assert.deepEqual(failed, [], 'a script end left its browser or profile folder');
 }
 
+let failure;
 try {
   await checkReload();
   await checkEnds();
@@ -258,15 +268,18 @@ try {
     run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000),
   ]);
   for (const { reason } of slow) if (reason) throw reason;
+} catch (error) {
+  failure = error;
 } finally {
   // Never signal the orphan or a process group. Its own bounded lifetime
   // releases the inherited descriptor even when a regression hangs the runner.
   try {
     const expiryDeadline = performance.now() + 15000;
-    while (performance.now() < expiryDeadline) {
+    while (existsSync(markerOf('retained-stderr')) && performance.now() < expiryDeadline) {
       if (await readFile(markerOf('retained-stderr') + '.expired', 'utf8').catch(() => null)) break;
       await new Promise(done => setTimeout(done, 50));
     }
+    if (failure) throw failure;
     assert.equal(await readFile(markerOf('retained-stderr') + '.expired', 'utf8'), 'self-expired', 'descendant ends itself');
   } finally { await rm(root, { recursive: true, force: true }); }
 }

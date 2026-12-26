@@ -225,18 +225,22 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
     url,
   ];
   const started = Date.now();
-  // Ends the browser and removes the folder if this script goes first. Its own
-  // process group and no shared output: it must outlive us and hold nothing open.
-  const watcher = spawn(process.execPath, [join(here, 'browser-watcher.mjs'), userDataDir],
-    { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  // Ends the browser and removes the folder if this script goes first. It must
+  // outlive us, so it has its own process group and, as the shell ends at once,
+  // is no descendant of ours. The pipe is not its stdin here: Node closes that
+  // one when the shell ends.
+  const watcher = spawn('/bin/sh', ['-c', '"$0" "$1" "$2" <&3 3<&- &',
+    process.execPath, join(here, 'browser-watcher.mjs'), userDataDir],
+    { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+  const lifeline = watcher.stdio[3];
   watcher.on('error', error => { console.error(`browser watcher: ${error.message}`); });
-  watcher.stdin.on('error', () => {});
+  lifeline.on('error', () => {});
   watcher.unref();
-  watcher.stdin.unref();
+  lifeline.unref();
   // Drain stderr, retaining only a bounded tail. Ignore unused stdout so a
   // noisy browser cannot block on a full pipe before opening DevTools.
   const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  if (child.pid) watcher.stdin.write(String(child.pid));
+  if (child.pid) lifeline.write(String(child.pid));
   const stderrLimit = 16 * 1024;
   let stderr = Buffer.alloc(0), stderrBytes = 0, launchError;
   child.stderr.on('data', chunk => {
@@ -331,7 +335,7 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
         }
         // Not reached if the clean-up above failed: the watcher then finishes
         // it when this script ends.
-        watcher.stdin.end();
+        lifeline.end();
       }
     }
   }
