@@ -133,7 +133,7 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 - The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
 - `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
 - `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
-- `Select` ignores the authored `w-full max-w-48` and `max-w-64`. The examples give it `w-48` and `w-64` instead, so it does not shrink in a narrower column.
+- WebGPU `Select` follows `w-full max-w-*`, but the DOM pane's `Select` does not. The examples still give it `w-48` and `w-64`, so it does not shrink in a narrower column.
 - `Field` always has a label. Align Item puts its Select in a Field with an empty one, which gives it the full width and leaves a gap above it that the reference does not have.
 - The placeholder uses the normal text color instead of the muted color.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
@@ -169,10 +169,10 @@ The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the au
 
 ### Skeleton
 
-All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of the WebGPU rows in both themes. The [measured check](README.md#measured-components-1367) compares style and pulse on both panes. Skeletons take no input.
+All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and compare each WebGPU placeholder's painted width, height and area with the reference at both widths and in both themes. The [measured check](README.md#measured-components-1367) compares style and pulse on both panes. Skeletons take no input.
 
 - The DOM pane draws the measured fill, radius and pulse. Avatars are round.
-- WebGPU draws the measured fill, radius and pulse, and follows fixed sizes and `rounded-full`. It ignores the authored percentage, `w-full`, `flex-1`, `max-w-*` and aspect classes (#1368). Until then `verify-skeleton.mjs` only counts the placeholders of the Card, Text, Form and Table rows, and prints their painted area without comparing it.
+- WebGPU draws the measured fill, radius and pulse, and follows fixed sizes, `rounded-full`, width fractions, `w-full`, `flex-1`, `max-w-*` and `aspect-video`.
 - `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
 - The muted fill is closer to the page than the colour threshold of the viewer comparison, so that comparison cannot vouch for these rows. Do not add them to the lock on its result.
 
@@ -186,7 +186,7 @@ All seven [rows](viewer-slider-rows.json) are registered. Range and Controlled u
 - **No three-thumb Slider.** Multiple Thumbs shows one independent slider per value, with a note.
 - **No vertical orientation.** The Vertical row shows two horizontal tracks.
 - **The browser canvas ignores `Slider` keys.** That key handling is compiled for native windows only. `RangeSlider` keys work there.
-- WebGPU does not mirror the `Slider` track in RTL and paints 200px wide instead of the authored `max-w-xs`. A `Slider` has no accessible name in either pane.
+- WebGPU does not mirror the `Slider` track in RTL. A `Slider` has no accessible name in either pane.
 - A language change in the RTL row reloads the pane and puts the value back at 75. The reference keeps it.
 
 The debug probe now reports a native slider's value and disabled state.
@@ -199,14 +199,13 @@ All seven [rows](viewer-switch-rows.json) are registered with `Toggle`, named th
 - `Toggle` has one size, so both Size rows look alike.
 - There is no switch choice card: `Field::checkbox_card` applies to a Checkbox only.
 - An invalid row colors its label and marks the DOM control, but neither pane draws an invalid ring on the switch.
-- WebGPU ignores the authored `max-w-sm`, so field rows span the pane.
 
 ### Spinner
 
 All eight [rows](viewer-spinner-rows.json) are registered with the shared `Spinner` and its holders. [Chrome checks](verify-spinner.mjs) cover spinner counts, motion in all three panes, DOM sizes against the reference, disabled buttons and fields, footer focus, RTL order, 320 and 840 px and both themes.
 
 - `Spinner` cannot replace its glyph, so Customization shows the standard one.
-- WebGPU ignores the authored `size-*` classes and `max-w-*` widths. Every Spinner is 16px and the Item and Input Group rows span the pane.
+- WebGPU ignores the authored `size-*` classes, so every Spinner is 16px. The `max-w-*` widths take effect.
 - `Empty::media` adds no icon tile around the Spinner.
 - A disabled field does not dim its whole Input Group, and the Send button stays enabled, as authored.
 

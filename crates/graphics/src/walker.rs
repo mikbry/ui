@@ -2065,7 +2065,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return Measured::new(width, height);
         }
         if type_name == "skeleton" {
-            // A placeholder has no content, only authored sizes.
+            // A placeholder has no content, only authored sizes. The
+            // properties are inline styles in the DOM, so they beat classes.
             let prop = |name: &str| props.get(name).and_then(|v| v.as_f64()).map(|v| v as f32);
             let width = prop("width")
                 .or_else(|| mikui_layout::explicit_width_px(style))

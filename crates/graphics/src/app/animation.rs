@@ -890,7 +890,6 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "the engine drops w-full, w-2/3, flex-1 and aspect-video (#1368)"]
         fn bars_follow_width_and_aspect_classes() {
             let view = View::new()
                 .class("flex flex-col w-80 gap-2")
@@ -914,6 +913,17 @@ mod tests {
                     (320.0, 180.0)
                 ]
             );
+        }
+
+        #[test]
+        fn a_growing_bar_keeps_its_width_in_a_box_sized_by_its_content() {
+            let view = View::new()
+                .class("flex flex-col w-80 items-center")
+                .child(View::new().class("flex flex-col").child(bar("flex-1")));
+            let app = app(view, WgpuTheme::default());
+            let rect = painted(&app)[0].0.rect;
+            // 100 px, centered in 320 px.
+            assert_eq!((rect.origin.x, rect.size.width), (110.0, 100.0));
         }
 
         #[test]

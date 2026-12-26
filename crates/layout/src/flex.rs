@@ -135,6 +135,12 @@ const TAILWIND_UNIT_PX: f32 = 4.0;
 /// (non-numeric) max-width literal — see [`max_width_px`] for how it
 /// combines with the generic numeric `max-w-*` scale (#380).
 const MAX_W_4XL_PX: f32 = 896.0;
+/// `ResolvedStyle::width_fraction` for the whole parent.
+const FULL_SHARE: u8 = 60;
+/// `aspect-video`, width over height.
+const VIDEO_ASPECT: f32 = 16.0 / 9.0;
+/// Rounding slack when shares are added up to fill a wrapping line.
+const WRAP_EPSILON_PX: f32 = 0.01;
 
 /// Slack added when a `Text` leaf's own padding (#432) is subtracted back
 /// out of an `avail_width` to recover the width its content gets measured
@@ -1178,6 +1184,63 @@ fn intrinsic_horizontal_padding_px(
     (start + border + insets.left + extra) + (end + border + insets.right + extra)
 }
 
+/// The width `w-full` / `w-a/b` asks for in a parent whose inner width is
+/// `inner`. Only a parent calls this, so a share is never taken twice.
+fn share_width(style: &ResolvedStyle, inner: f32) -> Option<f32> {
+    style
+        .width_fraction
+        .map(|sixtieths| inner * f32::from(sixtieths) / f32::from(FULL_SHARE))
+}
+
+fn partial_share(style: &ResolvedStyle) -> bool {
+    style.width_fraction.is_some_and(|share| share < FULL_SHARE)
+}
+
+/// A skeleton's width property is an inline style in the DOM, which beats its
+/// classes; only growing along a row overrides it.
+fn has_width_property(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Custom { type_name, props }
+        if type_name == "skeleton" && props["width"].is_number())
+}
+
+fn is_skeleton(node: &Node) -> bool {
+    matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "skeleton")
+}
+
+/// Whether a leaf takes the width its parent allots, instead of its measured
+/// width: a custom leaf that grows or asks for a share, and a text, button or
+/// field that asks for part of its parent. `w-full` keeps its own rules there.
+fn takes_allotted_width(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> bool {
+    match &node.kind {
+        NodeKind::Custom { type_name, props } => {
+            measure.custom_container_insets(node).is_none()
+                && measure.paints_allotted_width(type_name, props)
+                && (style.flex_grow
+                    || (style.width_fraction.is_some() && !has_width_property(&node.kind)))
+        }
+        NodeKind::Text(_) | NodeKind::Button(_) | NodeKind::TextField(_) => partial_share(style),
+        _ => false,
+    }
+}
+
+fn share_is_custom(node: &Node, viewport_width: f32) -> bool {
+    matches!(node.kind, NodeKind::Custom { .. })
+        && node
+            .resolved
+            .at_viewport(viewport_width)
+            .width_fraction
+            .is_some()
+}
+
+/// `max-w-*` also clamps the leaves whose width is only a box, as it does a
+/// container. Text-bearing leaves keep their measured width.
+fn cap_bare_leaf(type_name: &str, width: f32, style: &ResolvedStyle) -> f32 {
+    match type_name {
+        "skeleton" | "slider" => max_width_px(style).map_or(width, |max| width.min(max)),
+        _ => width,
+    }
+}
+
 fn container_cap(tree: &AppTree, id: NodeId, style: &ResolvedStyle) -> Option<f32> {
     view_geometry::for_node(tree, id)
         .max_width
@@ -1442,10 +1505,12 @@ fn natural_width(
         // would otherwise give it — see `TableColumnPlan`'s own doc.
         NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
-            measure
-                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
+            let style = node.resolved.at_viewport(viewport_width);
+            let width = measure
+                .measure_custom_leaf(tree, node.id, type_name, props, &style, None)
                 .size
-                .width
+                .width;
+            cap_bare_leaf(type_name, width, &style)
         }
         NodeKind::Root
         | NodeKind::View(_)
@@ -1652,10 +1717,12 @@ fn min_content_width(
         // matching split arm.
         NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
-            measure
-                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
+            let style = node.resolved.at_viewport(viewport_width);
+            let width = measure
+                .measure_custom_leaf(tree, node.id, type_name, props, &style, None)
                 .size
-                .width
+                .width;
+            cap_bare_leaf(type_name, width, &style)
         }
         NodeKind::Root
         | NodeKind::View(_)
@@ -1958,19 +2025,25 @@ fn layout_subtree_inner(
         ),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             let fill = fill_width();
+            let resolved = node.resolved.at_viewport(viewport_width);
+            let style = resolved.as_ref();
             let m = measure.measure_custom_leaf(
                 tree,
                 node.id,
                 type_name,
                 props,
-                &node.resolved,
+                style,
                 Some(fill.unwrap_or_else(|| avail_width.max(0.0))),
             );
             // Field controls can have a preferred width wider than their
             // column. Constrain both paint and hit-testing to the allocation.
             let mut size = m.size;
+            size.width = cap_bare_leaf(type_name, size.width, style);
             if let Some(width) = fill {
                 size.width = width;
+            } else if force_width && takes_allotted_width(node, style, measure) {
+                let width = avail_width.max(0.0);
+                size.width = container_cap(tree, id, style).map_or(width, |max| width.min(max));
             } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
                 size.width = size.width.min(avail_width.max(0.0));
             }
@@ -1978,6 +2051,16 @@ fn layout_subtree_inner(
                 text_content_height(tree, measure, viewport_width, node, size.width)
             {
                 size.height = height;
+            }
+            // Only a skeleton keeps the token; an authored height wins.
+            if style.aspect_video
+                && explicit_height_px(style).is_none()
+                && !props["height"].is_number()
+            {
+                // A column that grew the box has already decided.
+                size.height = avail_height
+                    .filter(|_| force_height)
+                    .unwrap_or(size.width / VIDEO_ASPECT);
             }
             ComputedNode::leaf(size)
         }
@@ -2056,6 +2139,11 @@ fn layout_subtree_inner(
                 m.size.height
             };
             let mut size = Size::new(m.size.width + pad_x * 2.0, height + pad_y * 2.0);
+            if force_width
+                && takes_allotted_width(node, &style.at_viewport(viewport_width), measure)
+            {
+                size.width = avail_width.max(0.0);
+            }
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
                 if node.class.conversation() == Some(Slot::MessageAvatar) {
@@ -2080,7 +2168,15 @@ fn layout_subtree_inner(
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
             }
-            if view_geometry::for_node(tree, id).full_width || class_has_token(node, "w-full") {
+            if view_geometry::for_node(tree, id).full_width
+                || class_has_token(node, "w-full")
+                || (force_width
+                    && takes_allotted_width(
+                        node,
+                        &node.resolved.at_viewport(viewport_width),
+                        measure,
+                    ))
+            {
                 size.width = avail_width.max(0.0);
             }
             let mut button = ComputedNode::leaf(size);
@@ -2124,7 +2220,11 @@ fn layout_subtree_inner(
             button
         }
         NodeKind::TextField(f) => {
-            let fill = fill_width();
+            let style = node.resolved.at_viewport(viewport_width);
+            let fill = fill_width().or_else(|| {
+                (force_width && takes_allotted_width(node, &style, measure))
+                    .then(|| avail_width.max(0.0))
+            });
             let m = measure.measure_text_field(
                 &f.value,
                 &f.placeholder,
@@ -2299,6 +2399,37 @@ fn layout_container(
 ) -> ComputedNode {
     let resolved = node.resolved.at_viewport(viewport_width);
     let style = resolved.as_ref();
+    // `aspect-video`: the ratio gives the least height, and taller content
+    // grows the box. A height the caller or a class decided wins.
+    if style.aspect_video
+        && !force_height
+        && explicit_height_px(style).is_none()
+        && view_geometry::for_node(tree, node.id).height.is_none()
+    {
+        let at = |height| {
+            layout_container(
+                tree,
+                measure,
+                viewport_width,
+                node,
+                avail_width,
+                height,
+                force_width,
+                true,
+                custom_insets,
+            )
+        };
+        let content = at(None);
+        let limit = style
+            .max_height
+            .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX);
+        let ratio = (content.size.width / VIDEO_ASPECT).min(limit);
+        return if content.size.height < ratio {
+            at(Some(ratio))
+        } else {
+            content
+        };
+    }
     let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
     let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);
@@ -2576,12 +2707,12 @@ fn layout_container(
             })
             .fold(0.0_f32, f32::max);
         if vertical {
-            if style.width.is_none() {
+            if style.width.is_none() && !partial_share(style) {
                 box_width = cross + horizontal_padding;
             }
         } else {
             content_height = cross;
-            if style.width.is_none() {
+            if style.width.is_none() && !partial_share(style) {
                 box_width = children
                     .iter()
                     .map(|(_, origin, child)| origin.x + child.size.width)
@@ -3109,6 +3240,7 @@ fn resolve_table_column_widths(
             ChildPlan {
                 id: placeholder,
                 is_view: true,
+                allotted: false,
                 shrink_to_zero: false,
                 shrink_0: false,
                 grow: u16::from(plan.grow[j]),
@@ -3353,6 +3485,9 @@ struct ChildPlan {
     /// `layout_row_children`'s `line_min` computation checks this flag
     /// ahead of `shrink_to_zero` rather than folding it into that one bool.
     shrink_0: bool,
+    /// A leaf that takes its allotted width, so a row may also shrink it and
+    /// cap it, as it does a container.
+    allotted: bool,
     grow: u16,
     mt_auto: bool,
     mx_auto: bool,
@@ -3374,6 +3509,7 @@ fn plan_children(
             ChildPlan {
                 id,
                 is_view: is_container(child, measure),
+                allotted: takes_allotted_width(child, &style.at_viewport(viewport_width), measure),
                 shrink_to_zero: (attachment_content
                     || is_scroll_area(tree, id)
                     || tree.presentation::<geometry::ShrinkToFit>(id).is_some())
@@ -3497,7 +3633,7 @@ fn distribute_main_axis(
         let shrinkable: Vec<usize> = children
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.is_view)
+            .filter(|(_, c)| c.is_view || c.allotted)
             .map(|(i, _)| i)
             .collect();
         if shrinkable.is_empty() {
@@ -3584,10 +3720,18 @@ fn layout_column_children(
             let stretch = matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
                 || view_geometry::for_node(tree, p.id).full_width
                 || class_has_token(child, "w-full");
+            let resolved = child.resolved.at_viewport(viewport_width);
+            // `w-full` already fills the column for containers.
+            let shared = (p.allotted
+                && resolved.width_fraction.is_some()
+                && !has_width_property(&child.kind))
+                || (p.is_view && partial_share(&resolved));
+            let share = shared
+                .then(|| share_width(&resolved, inner_width))
+                .flatten();
             if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(p.id) {
                 let cap = inner_width * f32::from(fit.max_percent.min(100)) / 100.;
-                let resolved = child.resolved.at_viewport(viewport_width);
-                let preferred = explicit_width_px(&resolved).unwrap_or_else(|| {
+                let preferred = explicit_width_px(&resolved).or(share).unwrap_or_else(|| {
                     if stretch {
                         inner_width
                     } else {
@@ -3595,6 +3739,10 @@ fn layout_column_children(
                     }
                 });
                 return (preferred.min(cap), true);
+            }
+            if let Some(share) = share {
+                let cap = container_cap(tree, p.id, &resolved);
+                return (cap.map_or(share, |max| share.min(max)), true);
             }
             if stretch {
                 return (inner_width, false);
@@ -3860,6 +4008,21 @@ fn layout_row_children(
                 // Radix's wrapper has width:100%, including as a row item.
                 return inner_width;
             }
+            // `flex-1` starts a skeleton from nothing, whatever its width.
+            if p.grow > 0 && p.allotted && is_skeleton(child) {
+                return 0.0;
+            }
+            let resolved = child.resolved.at_viewport(viewport_width);
+            // Only a box that takes its slot gets a share of the row, and
+            // `w-full` otherwise keeps its content basis here.
+            let shared = p.grow == 0 && (p.allotted || (p.is_view && partial_share(&resolved)));
+            if let Some(share) = shared
+                .then(|| share_width(&resolved, inner_width))
+                .flatten()
+            {
+                let cap = container_cap(tree, p.id, &resolved);
+                return cap.map_or(share, |max| share.min(max));
+            }
             let width = natural_width(tree, measure, viewport_width, p.id);
             // Ordinary leaves are atomic in this flex engine. Bound the
             // breakable marker and wrapped control before line packing.
@@ -3891,7 +4054,8 @@ fn layout_row_children(
             } else {
                 current_width + gap + w
             };
-            if !current.is_empty() && next_width > inner_width {
+            // Shares that add up to the line must not wrap on rounding.
+            if !current.is_empty() && next_width > inner_width + WRAP_EPSILON_PX {
                 lines.push(std::mem::take(&mut current));
                 current_width = w;
             } else {
@@ -3941,7 +4105,14 @@ fn layout_row_children(
                     let p = &plans[i];
                     if p.shrink_0 {
                         line_basis[idx]
-                    } else if p.shrink_to_zero {
+                    } else if p.shrink_to_zero
+                        || (p.allotted
+                            && tree.get(p.id).is_some_and(|child| {
+                                share_is_custom(child, viewport_width)
+                                    || (p.grow > 0 && is_skeleton(child))
+                            }))
+                    {
+                        // A percentage-sized replaced box has no content floor.
                         0.0
                     } else {
                         min_content_width(tree, measure, viewport_width, p.id)
@@ -3966,7 +4137,7 @@ fn layout_row_children(
             .iter()
             .map(|&i| {
                 let plan = &plans[i];
-                if !plan.is_view {
+                if !plan.is_view && !plan.allotted {
                     return f32::INFINITY;
                 }
                 let style = &tree

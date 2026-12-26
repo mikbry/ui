@@ -2275,6 +2275,7 @@ impl AppTree {
         class: &StyleClass,
     ) -> Result<ResolvedStyle, ClassParseError> {
         let mut style = class.parse()?;
+        drop_unused_aspect(kind, &mut style);
         let cell = parent.and_then(|id| self.get(id));
         if !matches!(kind, NodeKind::Text(text) if text.variant == TextVariant::Body)
             || !matches!(cell, Some(node) if matches!(node.kind, NodeKind::TableCell(_)))
@@ -2343,6 +2344,7 @@ impl AppTree {
             } else {
                 node.class.set_raw(class);
                 node.resolved = node.class.parse()?;
+                drop_unused_aspect(&node.kind, &mut node.resolved);
                 true
             }
         };
@@ -3176,6 +3178,21 @@ impl AppTree {
     }
 }
 
+/// `aspect-video` sizes a `View` or a skeleton only. Elsewhere it counts as
+/// unknown, so it is never accepted and then ignored.
+fn drop_unused_aspect(kind: &NodeKind, style: &mut ResolvedStyle) {
+    let used = match kind {
+        NodeKind::View(props) => props.aspect_ratio.is_none(),
+        NodeKind::Custom { type_name, .. } => type_name == "skeleton",
+        _ => false,
+    };
+    if style.aspect_video && !used {
+        style.aspect_video = false;
+        style.unknown_count += 1;
+        eprintln!("mikui-runtime: `aspect-video` has no effect on this node — dropped");
+    }
+}
+
 /// Strip `\r`/`\n` from `s` (#312's `TextField` is single-line, same
 /// constraint `mikui_core::headless::TextEditState::new`/`insert_str`
 /// already enforce). Borrows when there's nothing to strip.
@@ -3495,6 +3512,28 @@ mod tests {
         assert!(node.resolved.flex_grow);
         assert!(node.resolved.items_center);
         assert!(node.resolved.justify_center);
+    }
+
+    #[test]
+    fn aspect_video_counts_as_unknown_where_it_sizes_nothing() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "aspect-video").unwrap();
+        let text = tree
+            .push_text(root, "a", TextVariant::Body, "aspect-video")
+            .unwrap();
+        let skeleton = tree
+            .push_custom(root, "skeleton", serde_json::json!({}), "aspect-video")
+            .unwrap();
+        let counted = |tree: &AppTree, id| {
+            let style = &tree.get(id).unwrap().resolved;
+            (style.aspect_video, style.unknown_count)
+        };
+        assert_eq!(counted(&tree, view), (true, 0));
+        assert_eq!(counted(&tree, skeleton), (true, 0));
+        assert_eq!(counted(&tree, text), (false, 1));
+        tree.set_class(text, "aspect-video w-4").unwrap();
+        assert_eq!(counted(&tree, text), (false, 1));
     }
 
     #[test]
