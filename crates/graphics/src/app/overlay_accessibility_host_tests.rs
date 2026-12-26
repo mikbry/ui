@@ -152,6 +152,70 @@ fn context_open(run: impl Fn() + 'static) -> App {
     app
 }
 
+/// A Context Menu with `entries`, open at its root.
+fn rich_open(run: impl Fn(usize) + 'static) -> App {
+    let app = rest(rich_menu(run));
+    let trigger = custom(&app.borrow(), "rich_context_menu_trigger");
+    let point = center(&app.borrow(), trigger);
+    assert!(app.borrow_mut().handle_secondary_press(point));
+    read(&app);
+    app
+}
+
+/// A client moves through the menu, its submenu and its checkable row, and
+/// each press runs what a click runs.
+#[test]
+fn a_client_uses_a_context_menu_with_entries() {
+    let chosen = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&chosen);
+    let app = rich_open(move |index| seen.borrow_mut().push(index));
+    let trigger = custom(&app.borrow(), "rich_context_menu_trigger");
+    let open = read(&app);
+    let target = AccessTarget::Node(trigger);
+    let menu = role(&open, AccessRole::Menu)[0].0;
+    assert_eq!(open.controls(target), Some(menu));
+    assert_eq!(open.active(target), Some(named(&open, "Copy").0));
+    let ticked = named(&open, "Ticked");
+    assert_eq!(ticked.1.role, AccessRole::MenuItemCheckbox(true));
+    assert_eq!(open.expanded(named(&open, "More").0), Some(false));
+
+    let (mut owner, surface) = owner_of(app);
+    let press = |owner: &mut Owner, name: &str| {
+        let snapshot = turn(owner, surface);
+        let node = pressable(&snapshot, name).id;
+        assert!(request(owner, node, NativeAction::Press), "{name}");
+        turn(owner, surface);
+    };
+    press(&mut owner, "Ticked");
+    assert_eq!(*chosen.borrow(), [3]);
+    press(&mut owner, "More");
+    assert_eq!(*chosen.borrow(), [3], "a branch only opens");
+    let snapshot = turn(&mut owner, surface);
+    let more = pressable(&snapshot, "More").id;
+    assert_eq!(snapshot.expanded(more), Some(true));
+    assert!(snapshot.controls(more).is_some());
+    let after = &named_nodes(&snapshot, "Ticked")[0];
+    assert_eq!(after.role, AccessRole::MenuItemCheckbox(false));
+    press(&mut owner, "Nested");
+    assert_eq!(*chosen.borrow(), [3, 4]);
+    let snapshot = turn(&mut owner, surface);
+    assert!(named_nodes(&snapshot, "Copy").is_empty(), "closed");
+}
+
+/// Checking a row does not make it another element.
+#[test]
+fn a_checked_row_of_a_context_menu_keeps_its_identity() {
+    let app = rich_open(|_| {});
+    let before = named(&read(&app), "Ticked");
+    let trigger = custom(&app.borrow(), "rich_context_menu_trigger");
+    assert!(app.borrow_mut().choose_rich_row(trigger, None, 3, true));
+    let after = named(&read(&app), "Ticked");
+    assert_eq!(before.0, after.0);
+    assert_ne!(before.1.role, after.1.role);
+    escape(&mut app.borrow_mut());
+    assert_closed(&read(&app));
+}
+
 fn menubar_open(run: impl Fn() + 'static) -> App {
     let app = rest(
         Menubar::new("Commands")
@@ -513,6 +577,14 @@ fn other_forms() -> Vec<Opened> {
             hovered(described(true), "Save")
         }),
         ("hover card, hover", || hovered(preview(), "Profile")),
+        ("context entries", || rich_open(|_| {})),
+        ("context entries, submenu", || {
+            let app = rich_open(|_| {});
+            let trigger = custom(&app.borrow(), "rich_context_menu_trigger");
+            assert!(app.borrow_mut().choose_rich_row(trigger, None, 4, true));
+            read(&app);
+            app
+        }),
     ]
 }
 

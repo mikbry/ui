@@ -49,6 +49,8 @@ pub(super) enum Dispatch {
     SelectPress(NodeId),
     DialogPress(NodeId),
     ContextRow(NodeId, usize, bool),
+    /// A row of the submenu that the second value's row owns.
+    ContextSubrow(NodeId, usize, usize, bool),
     Option(NodeId, usize, bool),
     Toast(PartId),
     Menubar(menus::Request),
@@ -96,6 +98,9 @@ pub(super) fn dispatch_of(
             )
             .map(Dispatch::Menubar),
             PartKind::ContextItem(index) => Some(Dispatch::ContextRow(source, index, press)),
+            PartKind::ContextSubitem(owner, index) => {
+                Some(Dispatch::ContextSubrow(source, owner, index, press))
+            }
             PartKind::ListOption(index) => Some(Dispatch::Option(source, index, press)),
             PartKind::Toast(_) => press.then_some(Dispatch::Toast(part)),
             PartKind::MenubarPopup(_) | PartKind::ListBox | PartKind::HoverCard => {
@@ -167,6 +172,7 @@ pub(super) fn routes(
             PartKind::MenubarTrigger(_)
                 | PartKind::MenubarItem(..)
                 | PartKind::ContextItem(_)
+                | PartKind::ContextSubitem(..)
                 | PartKind::ListOption(_)
         );
         // A popup is focusable only to stand in for an owner that is off screen.
@@ -239,6 +245,11 @@ pub(super) fn routes(
             || is_focus_control(tree, walk, source)
             || tree.get(source).is_some_and(|node| {
                 props(node, "context_menu_trigger").is_some()
+                    || props(
+                        node,
+                        mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER,
+                    )
+                    .is_some()
                     || props(node, "hover_card_trigger").is_some()
                     || props(node, "alert_dialog_trigger").is_some()
             }));
@@ -347,17 +358,25 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
         Some(Dispatch::Toast(part)) => {
             let mut app = app.borrow_mut();
             // A toast past its deadline is gone, painted or not.
-            app.refresh_toasts(std::time::Instant::now());
+            let now = app.clock.now();
+            app.refresh_toasts(now);
             let Some(action) = overlay_accessibility::toast_action(&app, part) else {
                 return false;
             };
             return app.apply_toast(action);
+        }
+        Some(Dispatch::ContextSubrow(trigger, owner, index, press)) => {
+            let mut app = app.borrow_mut();
+            return app.choose_rich_row(trigger, Some(owner), index, press);
         }
         Some(Dispatch::ContextRow(trigger, index, press)) => {
             let mut app = app.borrow_mut();
             let Some(core) = app.core().cloned() else {
                 return false;
             };
+            if super::context_menu::is_rich(core.borrow().tree(), trigger) {
+                return app.choose_rich_row(trigger, None, index, press);
+            }
             use mikui_core::components::context_menu;
             let Some(&item) = context_menu::item_ids(core.borrow().tree(), trigger).get(index)
             else {

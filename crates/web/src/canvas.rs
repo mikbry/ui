@@ -170,8 +170,6 @@ use web_sys::HtmlCanvasElement;
 mod attachment;
 mod calendar;
 mod combobox;
-#[path = "canvas/dropdown.rs"]
-mod dropdown;
 mod editor_semantics;
 mod element_presentation;
 mod file_input;
@@ -180,7 +178,8 @@ mod links;
 mod overlay;
 mod scrim_backdrop;
 mod view_input;
-pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
+use mikui_graphics::dropdowns;
+pub use mikui_graphics::dropdowns::{CanvasDropdown, CanvasDropdownItem};
 
 /// Error surfaced by [`mount`] — the Rust-side half of the unsupported-
 /// WebGPU contract (ADR 0013); the JS-side half is the caller checking
@@ -375,6 +374,8 @@ struct CanvasApp {
     /// The text and quad primitives of the last frame with an open Alert
     /// Dialog, for [`CanvasHandle::debug_alert_dialogs`].
     modal_paint: Vec<Primitive>,
+    /// Set while [`CanvasHandle::debug_texts`] draws a frame to read.
+    keep_paint: bool,
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
     files: file_input::CanvasFiles,
@@ -652,7 +653,7 @@ struct CanvasApp {
     /// previously cleared this for *any* pointer's own buttons-released
     /// move, not just the owning one.
     confirm_dialog_pointer_id: Option<i32>,
-    dropdowns: dropdown::Dropdowns,
+    dropdowns: dropdowns::Dropdowns,
     context_long_press: Option<crate::long_press::LongPress>,
     context_touch_pointer: Option<i32>,
     comboboxes: combobox::Comboboxes,
@@ -1504,13 +1505,21 @@ impl CanvasApp {
                 .presentation::<mikui_style::element::PanelFrame>(layer.panel)
                 .is_some()
         });
-        self.modal_paint = if !drawer_open
+        self.modal_paint = if !self.keep_paint
+            && !drawer_open
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
             Vec::new()
         } else {
             let painted = |primitive: &&Primitive| {
-                matches!(primitive, Primitive::Text(_) | Primitive::Quad(_))
+                matches!(
+                    primitive,
+                    Primitive::Text(_)
+                        | Primitive::Quad(_)
+                        | Primitive::PushClip(_)
+                        | Primitive::PushClipRounded(..)
+                        | Primitive::PopClip
+                )
             };
             scene.primitives.iter().filter(painted).cloned().collect()
         };
@@ -1688,6 +1697,7 @@ impl CanvasApp {
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+        self.dropdowns.presented();
         self.active_render_mode = mode;
     }
 
@@ -7105,7 +7115,7 @@ impl CanvasHandle {
     /// Attach a floating menu to a live, actionable Button in this mount.
     pub fn attach_dropdown(&self, menu: CanvasDropdown) -> Result<(), CanvasError> {
         CanvasApp::update(&self.inner, |app| {
-            let button = app.core.tree().get(menu.trigger).map(|node| &node.kind);
+            let button = app.core.tree().get(menu.trigger()).map(|node| &node.kind);
             if !matches!(button, Some(NodeKind::Button(props)) if props.on_press.is_some()) {
                 return Err(CanvasError(
                     "a canvas dropdown needs a live, actionable Button trigger".into(),
@@ -7270,6 +7280,69 @@ impl CanvasHandle {
                 "radius":painted_radius(&app, panel),"closeRadius":close.and_then(|id| painted_radius(&app, id))}))
         }).collect();
         serde_json::to_string(&dialogs).unwrap_or_default()
+    }
+
+    /// Every text a frame paints, for browser checks: its box, its lines, and
+    /// its lines when no width limits it.
+    #[doc(hidden)]
+    pub fn debug_texts(&self) -> String {
+        self.inner.borrow_mut().keep_paint = true;
+        CanvasApp::update(&self.inner, CanvasApp::rebuild_and_render);
+        self.inner.borrow_mut().keep_paint = false;
+        let app = self.inner.borrow();
+        let fonts = [
+            app.slug_font_id,
+            app.slug_font_id_bold,
+            app.slug_font_id_medium,
+        ];
+        let lines = |text: &mikui_graphics::Text| {
+            mikui_graphics::debug_text_lines(text, app.text_system.as_ref(), fonts)
+                .into_iter()
+                .map(|(line, left, right)| serde_json::json!([line, left, right]))
+                .collect::<Vec<_>>()
+        };
+        // The boxes that clip the current primitive, innermost last.
+        let mut clips: Vec<Rect> = Vec::new();
+        let texts: Vec<_> = app
+            .modal_paint
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                    clips.push(*rect);
+                    None
+                }
+                Primitive::PopClip => {
+                    clips.pop();
+                    None
+                }
+                Primitive::Text(text) => {
+                    let (at, size) = (text.rect.origin, text.rect.size);
+                    let visible = text.style.color.a > 0.0
+                        && clips.iter().all(|clip| {
+                            at.x < clip.origin.x + clip.size.width
+                                && at.x + size.width > clip.origin.x
+                                && at.y < clip.origin.y + clip.size.height
+                                && at.y + size.height > clip.origin.y
+                        });
+                    let mut unlimited = text.clone();
+                    unlimited.rect.size.width = 1.0e5;
+                    visible.then(|| {
+                        serde_json::json!({"text":text.content,
+                        "size":text.style.font_size_px,
+                        "weight":match text.style.weight {
+                            mikui_graphics::FontWeight::Regular => 400,
+                            mikui_graphics::FontWeight::Medium => 500,
+                            mikui_graphics::FontWeight::Bold => 700,
+                        },
+                        "x":text.rect.origin.x,"y":text.rect.origin.y,
+                        "width":text.rect.size.width,"height":text.rect.size.height,
+                        "lines":lines(text),"unlimited":lines(&unlimited)})
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        serde_json::to_string(&texts).unwrap_or_default()
     }
 
     /// The lines and corner radius the last frame painted for a node of an
@@ -7983,6 +8056,7 @@ pub async fn mount_with_render_mode(
         overlay: overlay::Input::default(),
         current_cursor: None,
         modal_paint: Vec::new(),
+        keep_paint: false,
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
         files: file_input::CanvasFiles::default(),
@@ -8024,7 +8098,7 @@ pub async fn mount_with_render_mode(
         self_weak: Weak::new(),
         confirm_dialog: ConfirmDialogController::new(),
         confirm_dialog_pointer_id: None,
-        dropdowns: dropdown::Dropdowns::default(),
+        dropdowns: dropdowns::Dropdowns::default(),
         context_long_press: None,
         context_touch_pointer: None,
         comboboxes: combobox::Comboboxes::default(),

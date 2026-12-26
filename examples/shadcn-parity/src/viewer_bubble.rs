@@ -227,13 +227,8 @@ pub(super) fn configure_emoji_labels(
             0,
         )
         .map_err(|_| "Cannot load Noto Emoji")?;
-    for &face in primary_faces {
-        text_system
-            .set_fallback_chain(face, &[emoji])
-            .map_err(|_| "Cannot configure emoji fallback")?;
-    }
-    text_system.enable_bidi_labels();
-    Ok(())
+    // One chain: setting another one would replace the script faces.
+    super::viewer_rtl::configure_bidi_labels(text_system, primary_faces, &[emoji])
 }
 
 #[cfg(test)]

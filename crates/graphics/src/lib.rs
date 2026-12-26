@@ -113,6 +113,7 @@ pub mod prelude;
 // shell itself stays native-only via its own per-item `cfg` inside the
 // module. See `mikui_web`'s `webgpu` feature for the wasm32 host.
 pub mod drawer;
+pub mod dropdowns;
 pub mod render;
 pub mod render_command;
 pub mod renderer;
