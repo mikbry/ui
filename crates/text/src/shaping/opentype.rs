@@ -106,6 +106,20 @@ fn try_face(
     )
 }
 
+/// Whether [`shape_face`] takes this face at all.
+fn shapeable(system: &CompositeTextSystem, font_id: FontId) -> bool {
+    let Some(face) = system.sfnt_face(font_id) else {
+        return false;
+    };
+    let (data, index) = face.shaping_source();
+    if data.len() > MAX_FONT_BYTES {
+        return false;
+    }
+    let backing: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(data.clone());
+    Font::new(backing, index)
+        .is_some_and(|font| font.axes().is_empty() && font.units_per_em() == face.units_per_em())
+}
+
 // Shared source-cluster/outline contract for independent directional spans.
 fn shape_face(
     system: &CompositeTextSystem,

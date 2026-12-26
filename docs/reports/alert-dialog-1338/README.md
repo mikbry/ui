@@ -12,8 +12,8 @@ window 420 or 700 px wide.
 
 Known visible differences:
 
-- Arabic: the reference pictures use the machine's Arabic font, the canvas its
-  bundled Amiri, so glyph shapes and line widths differ. The browser check gives
-  both sides Amiri.
+- Arabic, in these pictures only: the reference ones use the machine's Arabic
+  font, the canvas ones Amiri, so glyph shapes and line widths differ. All panes
+  have since taken the same Noto Sans Arabic files.
 - Filled buttons: the reference's transparent 1 px border leaves 30 px of its
   32 px button filled; the canvas fills all 32 px.

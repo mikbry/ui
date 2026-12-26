@@ -117,6 +117,10 @@ const listed = new Map([
     'combobox/clear/#1/canvas', 'combobox/clear/#1/dom',
   ].map(key => [key, ['the reference has a clear button beside the trigger; Mik/ui has one button that does both',
     ['control not found']]]),
+  // The canvas blends in linear light and the expected colour is mixed in
+  // sRGB; the two agree only where the glyph covers a pixel fully, which this
+  // clear button's cross, placed after an Arabic chip, does nowhere.
+  ['combobox/rtl//canvas/light', ['the cross has no fully covered pixel to sample', ['hover ink']]],
   ...[
     'empty/demo/Learn More/canvas', 'empty/rtl/تعرف على المزيد/canvas',
   ].map(key => [key, ["the reference's link is muted at rest and on hover; this one takes the primary colour",
