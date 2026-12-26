@@ -1,5 +1,6 @@
 // The test legs, their runner, their matrix in the workflow and the caches.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,6 +81,23 @@ test('the runner goes on after a failure and names all of them', () => {
   assert.match(summary, /^\| e \| passed \| \d+ \|$/m);
 });
 
+test('a leg that hangs is stopped with what it started, and the next one runs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ci-hang-'));
+  temporary.push(directory);
+  const command = join(directory, 'cargo');
+  writeFileSync(command, `#!/bin/sh\n[ "$3" = a ] || exit 0\nsleep 60 &\necho $! > "${directory}/child"\nwait\n`);
+  chmodSync(command, 0o755);
+  // The first start of a new file can take seconds: the system checks it.
+  assert.equal(spawnSync(command).status, 0);
+  const { status, output } = run(['--group', 'g'], { command, limit: 3 });
+  assert.equal(status, 1);
+  assert.match(output, /^::error::FAILED a after \d+ s: stopped after 3 s$/m);
+  assert.match(output, /^PASS b /m);
+  const child = Number(readFileSync(join(directory, 'child'), 'utf8'));
+  const state = spawnSync('ps', ['-o', 'stat=', '-p', String(child)], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(state === '' || state.startsWith('Z'), `the child of the leg still runs: ${state}`);
+});
+
 test('a group that passes exits 0', () => {
   assert.equal(run(['--group', 'other']).status, 0);
 });
@@ -126,9 +144,12 @@ test('no cargo cache is saved outside a push to `main`', () => {
     const withOf = step => step.slice(step.indexOf('with:')).split('\n').filter(line => !/^\s*#/.test(line));
     assert.deepEqual(withOf(steps[i]), withOf(steps[i + 1]));
   }
-  for (const step of steps) {
-    assert.match(step, /key: \$\{\{ runner\.os \}\}-cargo-\$\{\{ inputs\.name \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}-\$\{\{ hashFiles\('\*\*\/Cargo\.lock'\) \}\}$/m);
-    assert.match(step, /restore-keys: \|\n +\$\{\{ runner\.os \}\}-cargo-\$\{\{ inputs\.name \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}-\s*$/);
+  for (const [i, step] of steps.entries()) {
+    // A build belongs to one compiler; the downloaded crates do not.
+    const rust = i < 2 ? "${{ hashFiles('rust-toolchain.toml') }}-" : '';
+    const prefix = `\${{ runner.os }}-cargo-\${{ inputs.name }}-${rust}`;
+    assert.ok(step.includes(`        key: ${prefix}\${{ hashFiles('**/Cargo.lock') }}\n`), `key of step ${i}`);
+    assert.match(step.slice(step.indexOf('restore-keys: |\n')), new RegExp(`^restore-keys: \\|\\n +${prefix.replace(/[$.*{}()|]/g, '\\$&')}\\s*(#.*\\s*)?$`), `restore-keys of step ${i}`);
   }
 });
 
