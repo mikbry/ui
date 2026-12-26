@@ -21,9 +21,12 @@
       "selector": "{specimen} [data-slot=field-label]:has(> [data-slot=field])",
       "from": {
         "selector": "> [data-slot=field]",
-        "properties": ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+        "properties": [
+          "padding-top", "padding-right", "padding-bottom", "padding-left",
+          "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end"
+        ]
       },
-      "web": "label.field-option:has(input.switch[role=switch])",
+      "web": "label.field-option:has(input:is(.switch, .checkbox))",
       "every": "[data-slot=field-label]:has(> [data-slot=field])",
       "node": "switch",
       "target": { "tag": "label" }
@@ -31,10 +34,10 @@
   },
   "on": {
     "size": { "sm": ":has(input.switch[data-size=sm])" },
-    "checked": { "true": ":has(input.switch:checked)" },
-    "disabled": { "true": ":has(input.switch:disabled)" },
-    "invalid": { "true": ":has(input.switch[aria-invalid=true])" },
-    "focus": { "true": ":has(input.switch:focus-visible)" },
+    "checked": { "true": ":has(input:is(.switch, .checkbox):checked)" },
+    "disabled": { "true": ":has(input:is(.switch, .checkbox):disabled)" },
+    "invalid": { "true": ":has(input:is(.switch, .checkbox)[aria-invalid=true])" },
+    "focus": { "true": ":has(input:is(.switch, .checkbox):focus-visible)" },
     "hover": { "true": ":hover" },
     "pressed": { "true": ":active" }
   },
@@ -52,5 +55,27 @@
     "user-select": "text selection in the card's content, not its surface",
     "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
   },
-  "rendered": false
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} input.switch[role=switch]",
+    "pointers": [
+      { "reference": "{specimen} [data-slot=field-label]:has(> [data-slot=field])", "web": "{specimen} label.field-option", "canvas": "view" },
+      { "reference": "{specimen} [data-slot=switch]", "web": "{specimen} input.switch[role=switch]", "canvas": "control" }
+    ],
+    "content": {
+      "title": { "reference": "{specimen} [data-slot=field-content] > [data-slot=field-label]", "web": "{specimen} [data-slot=field-label]", "text": "Title" },
+      "description": { "reference": "{specimen} [data-slot=field-description]", "web": "{specimen} [data-slot=field-description]", "text": "Description" },
+      "control": { "reference": "{specimen} [data-slot=switch]", "web": "{specimen} input.switch[role=switch]" }
+    },
+    "node": "s-{size}-{checked}-{disabled}-{invalid}-true",
+    "views": "field-option",
+    "surface": true,
+    "shapes": { "choice-card/root": 0 },
+    "points": {
+      "the surface": [0.5, 0.5, 0, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the ring": [0.5, 0, 0, -1.5],
+      "outside": [0.5, 0, 0, -8]
+    }
+  }
 }

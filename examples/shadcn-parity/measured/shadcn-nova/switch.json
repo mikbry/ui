@@ -4630,12 +4630,12 @@
     }
   },
   "pin": {
-    "reference-digests.json": "583da9a81474f085266a16d83f373fa519267acd5e0ff0507663db78cb4d6496",
+    "reference-digests.json": "1704b64db3e8bf6fcd698348e4b2ec297675e411e1f41fc543a90cb52203b5e9",
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
   "pressed": "the same as hover",
-  "served": "9ed20d6276caf3b74a16d3dc9ba46de66b02057d9f0e3dd1726ac286d335231b",
+  "served": "fa309b7219a0122712ab328ce346812ace39c8f65e62251d0e1f51ccf0cbd1ff",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

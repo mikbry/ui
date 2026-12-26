@@ -61,3 +61,25 @@ test('the reduced motion mark stops the Switch and its thumb', async () => {
     assert.deepEqual(await read(), ['none', 'none']);
   });
 });
+
+test('a focused card stays ringed in forced colours', async () => {
+  const card = (id, input) => `<label id="${id}" class="field-option">${input} Title</label>`;
+  const markup = `<div data-mikui-root>${card('switch', '<input type="checkbox" role="switch" class="switch" data-size="default">')}${card('checkbox', '<input type="checkbox" class="checkbox">')}</div>`;
+  await withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    await evaluate(cdp, `
+      document.head.innerHTML = '<style></style>';
+      document.querySelector('style').textContent = ${JSON.stringify(sheet + "* { transition: none !important; }")};
+      document.body.innerHTML = ${JSON.stringify(markup)};`);
+    const rings = await evaluate(cdp, `[...document.querySelectorAll('label')].map(card => {
+      const read = () => getComputedStyle(card).outlineStyle + ' ' + getComputedStyle(card).outlineWidth;
+      const before = read().split(' ')[0];
+      card.querySelector('input').focus({ focusVisible: true });
+      const after = read();
+      card.querySelector('input').blur();
+      return { id: card.id, before, after };
+    })`);
+    assert.deepEqual(rings, ['switch', 'checkbox'].map(id => ({ id, before: 'none', after: 'solid 2px' })));
+  });
+});

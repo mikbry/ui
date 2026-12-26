@@ -4864,7 +4864,8 @@ fn walk_node_dispatch(
                     let semantics = tree_access_semantics(tree, target);
                     // Editor labels retain their own hit until release. A press on
                     // a caption must never enter the caret/selection drag path.
-                    if matches!(semantics.role, AccessRole::Checkbox(_)) {
+                    let switch = matches!(&target.kind, NodeKind::Custom { type_name, .. } if type_name == "toggle");
+                    if switch || matches!(semantics.role, AccessRole::Checkbox(_)) {
                         ctx.hits.push(HitTestEntry {
                             node: target.id,
                             rect,
@@ -4877,15 +4878,6 @@ fn walk_node_dispatch(
                             transform: None,
                         });
                     }
-                }
-            } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
-                // A sibling control may be enabled, retired, or installed
-                // without revising this label.
-                stats.saw_custom = true;
-                if let Some((checkbox, _, disabled)) =
-                    crate::components::field_checkbox(tree, node.id)
-                {
-                    crate::components::checkbox_field_hit(ctx, checkbox, rect, 0.0, disabled);
                 }
             }
             if tree
@@ -5476,7 +5468,9 @@ fn render_view(
             }),
         });
     }
-    crate::components::checkbox_field_option(ctx, node, rect);
+    if let Some(under) = crate::components::choice_card::field_option(ctx, node, rect) {
+        surface_backdrop = Some(under);
+    }
     conversation::container(ctx, node, layout, rect);
     let bubble = conversation::bubble_chrome(ctx, node, rect);
     crate::components::accordion::container(ctx, node, rect);

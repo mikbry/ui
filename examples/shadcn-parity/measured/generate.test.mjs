@@ -85,7 +85,7 @@ test('the tool, the generator and the check name nothing of a measured reference
       for (const [, id] of read(join(here, system, file)).matchAll(/data-example=([\w-]+)/g)) names.add(id);
     }
   }
-  for (const source of ['measure.mjs', 'generate.mjs', 'verify.mjs', 'verify-canvas.mjs']) {
+  for (const source of ['measure.mjs', 'generate.mjs', 'verify.mjs', 'verify-canvas.mjs', 'content.mjs']) {
     const text = read(join(here, source)).toLowerCase();
     assert.deepEqual([...names].filter(name => text.includes(name.toLowerCase())), [], source);
   }

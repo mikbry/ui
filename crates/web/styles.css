@@ -194,6 +194,9 @@
     border-color: var(--destructive);
   }
   :where([data-slot="field"], [data-slot="field-legend"]) { overflow-wrap: anywhere; }
+  /* A choice card wraps long words in its text, not on its own surface. */
+  :where(label[data-slot="field"]) { overflow-wrap: normal; }
+  :where(label[data-slot="field"] > [data-slot="field-content"]) { overflow-wrap: anywhere; }
   :where([data-slot="field"][data-orientation="horizontal"]) { flex-direction: row; }
   :where([data-slot="field"][data-orientation="responsive"], [data-slot="field-group"][data-orientation="responsive"]) {
     flex-flow: row wrap;
@@ -897,24 +900,6 @@
     border-color: var(--primary, oklch(0.205 0 0));
     background-color: var(--primary, oklch(0.205 0 0));
     color: var(--primary-foreground, oklch(0.985 0 0));
-  }
-  /* A Checkbox card. A Switch card has generated rules of the same weight,
-     which these must not reach. */
-  :where(label.field-option:has(.checkbox)) {
-    padding: .625rem;
-    border: 1px solid var(--border);
-    border-radius: .5rem;
-    cursor: pointer;
-  }
-  :where(label.field-option:hover:has(.checkbox:enabled)) {
-    background: color-mix(in oklab, var(--muted) 50%, transparent);
-  }
-  :where(label.field-option:has(.checkbox:checked)) {
-    background: color-mix(in oklab, var(--primary) 5%, transparent);
-    border-color: color-mix(in oklab, var(--primary) 30%, transparent);
-  }
-  :where(label.field-option:has(.checkbox):focus-within:has(:focus-visible)) {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
   }
   :where(.checkbox[aria-invalid="true"]:not(:checked)) {
     border-color: var(--destructive, oklch(0.577 0.245 27.325));
@@ -3214,57 +3199,57 @@
 /* generated: skeleton, end */
 
 /* generated: choice-card, start */
-/* From shadcn-nova/choice-card.json, sha256 252f36e7586450d0587800084046d3591878b6f3473a047fa0f3ebc63d55f1c9. Do not edit. */
+/* From shadcn-nova/choice-card.json, sha256 97c45b26b162403431efff71e7e20eefe2f9d203d74d50df901269db7b0b862e. Do not edit. */
 @layer mikui-defaults {
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled)):not(:hover)) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled)):hover) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):disabled):not(:hover)) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):disabled):hover) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):disabled)):not(:hover)) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):disabled)):hover) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):disabled):not(:hover)) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):disabled):hover) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 10%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled)):not(:hover)) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled)):hover) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):disabled):not(:hover)) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):disabled):hover) {
     background-color: transparent;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):disabled)):not(:hover)) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):disabled)):hover) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:disabled):not(:hover)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):disabled):not(:hover)) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:disabled):hover) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):disabled):hover) {
     background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch])) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox))) {
     border-bottom-style: solid;
     border-left-style: solid;
     border-radius: var(--radius, 10px);
@@ -3277,41 +3262,52 @@
     outline-width: 3px;
     padding: 10px;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):focus-visible))) {
     border-color: var(--border, oklch(0.922 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:focus-visible)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:focus-visible))) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):focus-visible))) {
     border-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 20%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:focus-visible)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):focus-visible))) {
     border-color: var(--border, oklch(0.922 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:focus-visible)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):not(:has(input:is(.switch, .checkbox):checked)):has(input:is(.switch, .checkbox):focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:focus-visible))) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):not(:has(input:is(.switch, .checkbox):focus-visible))) {
     border-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 30%, transparent);
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:focus-visible)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(.dark *):has(input:is(.switch, .checkbox):checked):has(input:is(.switch, .checkbox):focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(:has(input.switch:focus-visible))) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):not(:has(input:is(.switch, .checkbox):focus-visible))) {
     box-shadow: none;
   }
-  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):has(input.switch:focus-visible)) {
+  :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):has(input:is(.switch, .checkbox):focus-visible)) {
     box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
 }
 /* generated: choice-card, end */
 
+/* Forced colours drop the shadow that rings a focused card. */
+@layer mikui-defaults {
+  @media (forced-colors: active) {
+    label.field-option:has(input.switch:focus-visible),
+    label.field-option:has(.checkbox:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+}
+
 /* generated: switch, start */
-/* From shadcn-nova/switch.json, sha256 1780647efe9ddb672c343697937e35611665d0e044fce0ace3a8b53dd9f0afae. Do not edit. */
+/* From shadcn-nova/switch.json, sha256 ce11b6dd299e39a7c4a389dd15294b829ca5bcf99551fc49e89c6e471ad9d20a. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] input.switch[role=switch])::after {
     border-bottom-style: solid;

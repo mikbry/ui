@@ -407,3 +407,150 @@ fn toggle_is_a_windowed_focus_stop_in_both_directions() {
     assert!(app.handle_activation_key(space, " ", false, false));
     assert_eq!(app.focused_node, Some(id));
 }
+
+#[test]
+fn a_press_anywhere_on_a_choice_card_toggles_its_control_once() {
+    use mikui_core::components::{field::field_part, field::FieldControl, Checkbox, Field};
+    use mikui_runtime::FieldSlot;
+    let controls: [fn() -> FieldControl; 2] = [
+        || mikui_core::components::Switch::new().into(),
+        || Checkbox::new().into(),
+    ];
+    for (control, disabled) in controls
+        .into_iter()
+        .flat_map(|control| [(control, false), (control, true)])
+    {
+        let core = Mikui::new().child(
+            Field::new("Title", control())
+                .description("Description")
+                .disabled(disabled)
+                .choice_card(),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let (card, title, help, target) = {
+            let core = app.core.as_ref().unwrap().borrow();
+            let tree = core.tree();
+            let card = tree.get(tree.root()).unwrap().children[0];
+            let part = |slot| field_part(tree, card, slot).unwrap();
+            (
+                card,
+                part(FieldSlot::Label),
+                part(FieldSlot::Description),
+                part(FieldSlot::Control),
+            )
+        };
+        let rect = |app: &WgpuApp, id| {
+            app.layouts
+                .iter()
+                .find(|layout| layout.node == id)
+                .unwrap()
+                .rect
+        };
+        let whole = rect(&app, card);
+        let surface = crate::types::Point::new(whole.center().x, whole.origin.y + 2.0);
+        let points = [
+            rect(&app, title).center(),
+            rect(&app, help).center(),
+            surface,
+            rect(&app, target).center(),
+        ];
+        let mut expected = false;
+        for point in points {
+            app.handle_mouse_press(point, std::time::Instant::now());
+            app.handle_mouse_release(point);
+            app.update_frame();
+            expected ^= !disabled;
+            let found = checked(&app, target);
+            assert_eq!(found, expected, "disabled={disabled} at {point:?}");
+        }
+        if disabled {
+            app.apply_tab_press(false);
+            assert_ne!(app.focused_node, Some(target));
+        }
+    }
+}
+
+#[test]
+fn a_press_on_the_caption_of_a_switch_field_toggles_once() {
+    use mikui_core::components::{field::field_part, Field};
+    use mikui_runtime::FieldSlot;
+    let core = Mikui::new().child(Field::new("Title", mikui_core::components::Switch::new()));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    let (caption, target) = {
+        let core = app.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let field = tree.get(tree.root()).unwrap().children[0];
+        let part = |slot| field_part(tree, field, slot).unwrap();
+        (part(FieldSlot::Label), part(FieldSlot::Control))
+    };
+    let point = app
+        .layouts
+        .iter()
+        .find(|layout| layout.node == caption)
+        .unwrap()
+        .rect
+        .center();
+    for expected in [true, false] {
+        app.handle_mouse_press(point, std::time::Instant::now());
+        app.handle_mouse_release(point);
+        app.update_frame();
+        assert_eq!(checked(&app, target), expected);
+    }
+}
+
+#[test]
+fn accessibility_names_a_choice_card_by_its_title_and_links_its_description() {
+    use mikui_core::components::{field::field_part, field::FieldControl, Checkbox, Field};
+    use mikui_runtime::FieldSlot;
+    let controls: [FieldControl; 2] = [
+        mikui_core::components::Switch::new().into(),
+        Checkbox::new().into(),
+    ];
+    for control in controls {
+        let core = Mikui::new().child(
+            Field::new("Title", control)
+                .description("Description")
+                .choice_card(),
+        );
+        let app = std::rc::Rc::new(std::cell::RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, frame) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_surface_size(640, 480, 1.0),
+        );
+        let frame = frame.unwrap();
+        let app = app.borrow();
+        let core = app.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let card = tree.get(tree.root()).unwrap().children[0];
+        let target = field_part(tree, card, FieldSlot::Control).unwrap();
+        let access = super::native_accessibility_tree(tree, &frame, tree.root());
+        let mut projection = mikui_a11y::native::NativeProjection::default();
+        let native = projection
+            .update(&access, "Card", None, |_| Default::default())
+            .unwrap();
+        let owner = native.iter().find(|n| n.source == Some(target)).unwrap();
+        assert_eq!(owner.name.as_deref(), Some("Title"));
+        let relations = native.field_relations(owner.id).unwrap();
+        assert_eq!(relations.described_by.len(), 1);
+        let description = native.get(relations.described_by[0]).unwrap();
+        assert_eq!(description.name.as_deref(), Some("Description"));
+        // The title names the control and is its visible text. As every Field,
+        // the card is also a group with that name; nothing else repeats it.
+        let titled: Vec<_> = native
+            .iter()
+            .filter(|n| n.name.as_deref() == Some("Title"))
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(titled.len(), 3, "{titled:?}");
+        assert!(titled.contains(&owner.id));
+        assert!(titled.contains(&relations.labelled_by.unwrap()));
+        let group = native.iter().find(|n| n.source == Some(card)).unwrap();
+        assert!(titled.contains(&group.id));
+    }
+}

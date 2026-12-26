@@ -14,19 +14,19 @@
   },
   "on": {
     "checked": {
-      "true": ":has(input.switch:checked)"
+      "true": ":has(input:is(.switch, .checkbox):checked)"
     },
     "disabled": {
-      "true": ":has(input.switch:disabled)"
+      "true": ":has(input:is(.switch, .checkbox):disabled)"
     },
     "focus": {
-      "true": ":has(input.switch:focus-visible)"
+      "true": ":has(input:is(.switch, .checkbox):focus-visible)"
     },
     "hover": {
       "true": ":hover"
     },
     "invalid": {
-      "true": ":has(input.switch[aria-invalid=true])"
+      "true": ":has(input:is(.switch, .checkbox)[aria-invalid=true])"
     },
     "pressed": {
       "true": ":active"
@@ -102,7 +102,11 @@
             "border-top-width",
             "height",
             "inline-size",
+            "padding-block-end",
+            "padding-block-start",
             "padding-bottom",
+            "padding-inline-end",
+            "padding-inline-start",
             "padding-left",
             "padding-right",
             "padding-top",
@@ -377,7 +381,7 @@
             "float": "none",
             "flood-color": "rgb(0, 0, 0)",
             "flood-opacity": "1",
-            "font-family": "Lato, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+            "font-family": "Lato, \"Noto Sans Arabic\", \"Noto Sans Hebrew\", -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
             "font-feature-settings": "normal",
             "font-kerning": "auto",
             "font-language-override": "normal",
@@ -506,11 +510,11 @@
             "overscroll-behavior-inline": "auto",
             "overscroll-behavior-x": "auto",
             "overscroll-behavior-y": "auto",
-            "padding-block-end": "0px",
-            "padding-block-start": "0px",
+            "padding-block-end": "10px",
+            "padding-block-start": "10px",
             "padding-bottom": "10px",
-            "padding-inline-end": "0px",
-            "padding-inline-start": "0px",
+            "padding-inline-end": "10px",
+            "padding-inline-start": "10px",
             "padding-left": "10px",
             "padding-right": "10px",
             "padding-top": "10px",
@@ -831,7 +835,11 @@
             "border-top-width",
             "height",
             "inline-size",
+            "padding-block-end",
+            "padding-block-start",
             "padding-bottom",
+            "padding-inline-end",
+            "padding-inline-start",
             "padding-left",
             "padding-right",
             "padding-top",
@@ -1106,7 +1114,7 @@
             "float": "none",
             "flood-color": "rgb(0, 0, 0)",
             "flood-opacity": "1",
-            "font-family": "Lato, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+            "font-family": "Lato, \"Noto Sans Arabic\", \"Noto Sans Hebrew\", -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
             "font-feature-settings": "normal",
             "font-kerning": "auto",
             "font-language-override": "normal",
@@ -1235,11 +1243,11 @@
             "overscroll-behavior-inline": "auto",
             "overscroll-behavior-x": "auto",
             "overscroll-behavior-y": "auto",
-            "padding-block-end": "0px",
-            "padding-block-start": "0px",
+            "padding-block-end": "10px",
+            "padding-block-start": "10px",
             "padding-bottom": "10px",
-            "padding-inline-end": "0px",
-            "padding-inline-start": "0px",
+            "padding-inline-end": "10px",
+            "padding-inline-start": "10px",
             "padding-left": "10px",
             "padding-right": "10px",
             "padding-top": "10px",
@@ -1502,16 +1510,16 @@
         "theme=light,dir=rtl,state=rest,size=sm,checked=true,disabled=true,invalid=true": {"differs":{"add":["background-color","border-block-end-color","border-block-start-color","border-bottom-color","border-inline-end-color","border-inline-start-color","border-left-color","border-right-color","border-top-color"],"drop":[]},"style":{"background-color":{"alpha":0.05,"token":"--primary","value":"oklab(0.205 0 0 / 0.05)"},"border-block-end-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-block-start-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-bottom-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-inline-end-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-inline-start-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-left-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-right-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"border-top-color":{"alpha":0.3,"token":"--primary","value":"oklab(0.205 0 0 / 0.3)"},"direction":"rtl"},"target":{"add":[],"drop":["border-block-end-color","border-block-start-color","border-bottom-color","border-inline-end-color","border-inline-start-color","border-left-color","border-right-color","border-top-color"]}}
       },
       "overrides": {},
-      "web": "label.field-option:has(input.switch[role=switch])"
+      "web": "label.field-option:has(input:is(.switch, .checkbox))"
     }
   },
   "pin": {
-    "reference-digests.json": "583da9a81474f085266a16d83f373fa519267acd5e0ff0507663db78cb4d6496",
+    "reference-digests.json": "1704b64db3e8bf6fcd698348e4b2ec297675e411e1f41fc543a90cb52203b5e9",
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
   "pressed": "the same as hover",
-  "served": "9ed20d6276caf3b74a16d3dc9ba46de66b02057d9f0e3dd1726ac286d335231b",
+  "served": "fa309b7219a0122712ab328ce346812ace39c8f65e62251d0e1f51ccf0cbd1ff",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

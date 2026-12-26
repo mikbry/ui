@@ -21,7 +21,7 @@ use crate::headless::Toggle as HeadlessToggle;
 ///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
 /// ```
 pub struct Toggle {
-    label: String,
+    pub(super) label: String,
     aria_label: String,
     button: bool,
     checked: bool,
@@ -50,6 +50,11 @@ impl Toggle {
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
+    }
+
+    /// Whether this is a switch and no pressed button.
+    pub(super) fn is_switch(&self) -> bool {
+        !self.button
     }
 
     /// Render a pressed button instead of the default checked switch.

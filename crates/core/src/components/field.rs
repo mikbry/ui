@@ -1,18 +1,19 @@
 //! Form composition over ordinary Views, Labels and controls. Only controls
 //! with an accessible label target on all three backends are accepted.
 
-use mikui_runtime::view_geometry::{ElementAttributes, ResponsiveRow, ViewGeometry};
+use mikui_runtime::view_geometry::{ContentInsets, ElementAttributes, ResponsiveRow, ViewGeometry};
 pub use mikui_runtime::FieldOrientation;
 use mikui_runtime::{
     AppTree, ButtonVariant, ClassParseError, FieldSlot, NodeId, NodeKind, TextVariant,
 };
 use mikui_style::field::field as field_recipe;
 pub use mikui_style::field::FieldWidth;
+use mikui_style::measured::shadcn_nova::choice_card;
 
 use super::{
     view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component, InputButtonGroup,
     InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select, Separator, Slider,
-    TextField, Textarea, Toggle,
+    Switch, TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -24,6 +25,7 @@ pub enum FieldControl {
     Select(Select),
     RadioGroup(RadioGroup),
     Toggle(Toggle),
+    Switch(Switch),
     Slider(Slider),
     InputGroup(InputGroup),
     InputButtonGroup(InputButtonGroup),
@@ -91,6 +93,12 @@ impl From<Toggle> for FieldControl {
     }
 }
 
+impl From<Switch> for FieldControl {
+    fn from(value: Switch) -> Self {
+        Self::Switch(value)
+    }
+}
+
 impl From<Slider> for FieldControl {
     fn from(value: Slider) -> Self {
         Self::Slider(value)
@@ -119,7 +127,7 @@ pub struct Field {
     invalid: bool,
     required: bool,
     disabled: bool,
-    checkbox_card: bool,
+    choice_card: bool,
     normal_label: bool,
     label_classes: String,
     label_column: Option<&'static str>,
@@ -143,7 +151,7 @@ impl Field {
             invalid: false,
             required: false,
             disabled: false,
-            checkbox_card: false,
+            choice_card: false,
             normal_label: false,
             label_classes: String::new(),
             label_column: None,
@@ -204,10 +212,18 @@ impl Field {
         self
     }
 
-    /// Make the whole field label a padded, clickable option. Applies to a checkbox.
-    pub fn checkbox_card(mut self) -> Self {
-        self.checkbox_card = true;
+    /// Make the whole field a padded, clickable option: a Checkbox before its
+    /// text, or a Switch after it. A Switch's own [`Switch::label`] is left
+    /// out, as the Field's label names it. For any other control, a pressed
+    /// [`Toggle`] included, this does nothing.
+    pub fn choice_card(mut self) -> Self {
+        self.choice_card = true;
         self
+    }
+
+    /// The same as [`Self::choice_card`].
+    pub fn checkbox_card(self) -> Self {
+        self.choice_card()
     }
 
     pub fn description(mut self, description: impl Into<String>) -> Self {
@@ -437,14 +453,32 @@ impl LowerToTree for Field {
         let _origin = self.origin.enter();
         let style = field_recipe();
         let grouped = matches!(self.control, FieldControl::RadioGroup(_));
-        let leading = matches!(self.control, FieldControl::Checkbox(_))
-            && self.orientation != FieldOrientation::Vertical;
-        let checkbox_card =
-            self.checkbox_card && matches!(&self.control, FieldControl::Checkbox(_));
-        let title = checkbox_card || matches!(self.control, FieldControl::Slider(_));
+        let checkbox = matches!(self.control, FieldControl::Checkbox(_));
+        let switch = match &self.control {
+            FieldControl::Switch(_) => true,
+            FieldControl::Toggle(toggle) => toggle.is_switch(),
+            _ => false,
+        };
+        let card = self.choice_card && (checkbox || switch);
+        // A card is always one row, whatever the Field was given.
+        let orientation = if card {
+            FieldOrientation::Horizontal
+        } else {
+            self.orientation
+        };
+        if card {
+            // The title names the Switch: a label of its own would nest.
+            match &mut self.control {
+                FieldControl::Switch(switch) => switch.label.clear(),
+                FieldControl::Toggle(toggle) => toggle.label.clear(),
+                _ => {}
+            }
+        }
+        let leading = checkbox && orientation != FieldOrientation::Vertical;
+        let title = card || matches!(self.control, FieldControl::Slider(_));
         let externally_named = matches!(
             self.control,
-            FieldControl::Toggle(_) | FieldControl::Slider(_)
+            FieldControl::Toggle(_) | FieldControl::Switch(_) | FieldControl::Slider(_)
         );
         let stretches = matches!(
             self.control,
@@ -454,7 +488,7 @@ impl LowerToTree for Field {
                 | FieldControl::InputGroup(_)
                 | FieldControl::InputButtonGroup(_)
         );
-        let responsive_columns = stretches && self.orientation == FieldOrientation::Responsive;
+        let responsive_columns = stretches && orientation == FieldOrientation::Responsive;
         let control: &mut dyn LowerToTree = match &mut self.control {
             FieldControl::Input(c) => c,
             FieldControl::Checkbox(c) => c,
@@ -462,17 +496,19 @@ impl LowerToTree for Field {
             FieldControl::Select(c) => c,
             FieldControl::RadioGroup(c) => c,
             FieldControl::Toggle(c) => c,
+            FieldControl::Switch(c) => c,
             FieldControl::Slider(c) => c,
             FieldControl::InputGroup(c) => c,
             FieldControl::InputButtonGroup(c) => c,
         };
-        let orientation = self.orientation;
         let parts = match orientation {
+            // As the reference aligns a row with text content.
+            _ if card => "flex items-start gap-2",
             FieldOrientation::Vertical => style.field_vertical,
             FieldOrientation::Horizontal if self.description.is_empty() => style.field_centered,
             FieldOrientation::Horizontal | FieldOrientation::Responsive => style.field,
         };
-        let option = if checkbox_card { style.option } else { "" };
+        let option = if card { style.option } else { "" };
         let class = format!("{parts} {option} {}", self.class);
         let field = tree.push_view(parent, class.trim_end())?;
         if orientation == FieldOrientation::Responsive {
@@ -484,9 +520,21 @@ impl LowerToTree for Field {
             );
         }
         let mut geometry = field_geometry(self.width, &self.class);
-        geometry.padding = checkbox_card.then_some(style.option_padding);
+        geometry.padding = card.then_some(style.option_padding);
         if geometry != ViewGeometry::default() {
             tree.set_presentation(field, geometry);
+        }
+        if card {
+            // Room for the border, which the padding lies inside.
+            let border = choice_card::ROOT_BORDER_WIDTH;
+            tree.set_presentation(
+                field,
+                ContentInsets {
+                    inline: border,
+                    top: border,
+                    bottom: border,
+                },
+            );
         }
         let supplied = control.id().filter(|s| !s.trim().is_empty());
         let automatic_id = supplied.is_none();
@@ -494,25 +542,35 @@ impl LowerToTree for Field {
             .map(str::to_owned)
             .unwrap_or_else(|| field_id(field));
         let accessible_name = externally_named.then(|| self.label.clone());
-        let mut label = Label::new(std::mem::take(&mut self.label));
-        if !grouped && !checkbox_card {
-            label = label.for_id(&id);
-        }
+        let mut text = std::mem::take(&mut self.label);
+        // The card is its control's label, so its title is plain text.
+        let mut label = (!card).then(|| {
+            let label = Label::new(std::mem::take(&mut text));
+            if grouped {
+                label
+            } else {
+                label.for_id(&id)
+            }
+        });
         let mut adornment = self.label_adornment.take();
         let mut lower_label = |tree: &mut AppTree, parent| -> Result<NodeId, ClassParseError> {
             let parent = match self.label_column {
                 Some(column) => tree.push_view(parent, column)?,
                 None => parent,
             };
+            let mut caption = |tree: &mut AppTree, parent| match &mut label {
+                Some(label) => label.lower_to_tree(tree, parent, registry),
+                None => tree.push_text(parent, std::mem::take(&mut text), TextVariant::Body, ""),
+            };
             let Some(adornment) = &mut adornment else {
-                return label.lower_to_tree(tree, parent, registry);
+                return caption(tree, parent);
             };
             let class = match adornment {
                 LabelAdornment::Required => style.label_row,
                 LabelAdornment::Badge(_) => style.label_with_badge,
             };
             let row = tree.push_view(parent, class)?;
-            let label = label.lower_to_tree(tree, row, registry)?;
+            let label = caption(tree, row)?;
             match adornment {
                 LabelAdornment::Required if self.required => {
                     let indicator =
@@ -548,7 +606,8 @@ impl LowerToTree for Field {
             let caption = lower_label(tree, content)?;
             self.description.lower(tree, content, registry)?;
             (content, caption, target)
-        } else if orientation == FieldOrientation::Responsive
+        } else if card
+            || orientation == FieldOrientation::Responsive
             || (orientation == FieldOrientation::Horizontal && !self.description.is_empty())
         {
             let content = content_view(tree)?;
@@ -621,6 +680,7 @@ impl LowerToTree for Field {
                 props["invalid"] = invalid.into();
                 if let Some(name) = accessible_name {
                     props["name"] = name.into();
+                    super::switch::describe(tree, target);
                 }
             }
             _ => unreachable!("Field controls lower to a single input or custom leaf"),
@@ -2313,6 +2373,147 @@ mod tests {
                 ViewInput::dispatch(tree, root, ViewEvent::Activate(control), 500.0),
                 !disabled,
             );
+        }
+    }
+
+    fn card_controls() -> [FieldControl; 3] {
+        [
+            Switch::new().label("Own").into(),
+            Toggle::new().label("Own").into(),
+            Checkbox::new().into(),
+        ]
+    }
+
+    fn props(tree: &AppTree, id: NodeId) -> &serde_json::Value {
+        match &tree.get(id).unwrap().kind {
+            NodeKind::Custom { props, .. } => props,
+            _ => panic!("expected a control"),
+        }
+    }
+
+    fn label_nodes(tree: &AppTree) -> usize {
+        tree.nodes()
+            .filter(|node| {
+                matches!(&node.kind, NodeKind::Text(text) if text.variant == TextVariant::Label)
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_choice_card_keeps_the_reference_order_and_one_label() {
+        for control in card_controls() {
+            let checkbox = matches!(control, FieldControl::Checkbox(_));
+            let app = Mikui::new().child(
+                Field::new("Title", control)
+                    .description("Description")
+                    .choice_card(),
+            );
+            let tree = app.tree();
+            let field = only_field(tree);
+            let part = |slot| field_part(tree, field, slot).unwrap();
+            let (content, control) = (part(FieldSlot::Content), part(FieldSlot::Control));
+            let (title, help) = (part(FieldSlot::Label), part(FieldSlot::Description));
+            let order = if checkbox {
+                [control, content]
+            } else {
+                [content, control]
+            };
+            assert_eq!(tree.get(field).unwrap().children, order);
+            assert_eq!(tree.get(content).unwrap().children, [title, help]);
+            assert_eq!(
+                tree.get(field).unwrap().class.raw(),
+                "flex items-start gap-2 field-option"
+            );
+            // The field is the DOM's label: the title is not a second one.
+            assert_eq!(label_nodes(tree), 0);
+            assert!(tree.get(title).unwrap().resolved.font_medium);
+            if !checkbox {
+                assert_eq!(props(tree, control)["label"], "");
+                let semantics =
+                    mikui_runtime::tree_access_semantics(tree, tree.get(control).unwrap());
+                assert_eq!(semantics.name.as_deref(), Some("Title"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_switch_outside_a_card_keeps_its_label_and_takes_the_field_name() {
+        let app =
+            Mikui::new().child(Field::new("Title", Switch::new().label("Own")).description("d"));
+        let tree = app.tree();
+        let control = field_part(tree, only_field(tree), FieldSlot::Control).unwrap();
+        assert_eq!(props(tree, control)["label"], "Own");
+        let semantics = mikui_runtime::tree_access_semantics(tree, tree.get(control).unwrap());
+        assert_eq!(semantics.name.as_deref(), Some("Title"));
+        assert_eq!(label_nodes(tree), 1);
+    }
+
+    #[test]
+    fn a_control_without_a_card_is_left_as_it_was() {
+        let plain =
+            Mikui::new().child(Field::new("B", Toggle::new().pressed(false)).description("d"));
+        let card = Mikui::new().child(
+            Field::new("B", Toggle::new().pressed(false))
+                .description("d")
+                .choice_card(),
+        );
+        for app in [&plain, &card] {
+            let field = only_field(app.tree());
+            assert!(!app
+                .tree()
+                .get(field)
+                .unwrap()
+                .class
+                .raw()
+                .contains("field-option"));
+            assert!(app.tree().presentation::<ContentInsets>(field).is_none());
+            assert_eq!(label_nodes(app.tree()), 1);
+        }
+    }
+
+    #[test]
+    fn a_choice_card_passes_its_flags_on_and_gives_the_switch_its_own_back() {
+        for own in [false, true] {
+            let mut app = Mikui::new().child(
+                Field::new("Title", Switch::new().invalid(own))
+                    .required(true)
+                    .choice_card(),
+            );
+            let tree = app.tree_mut();
+            let field = only_field(tree);
+            let control = field_part(tree, field, FieldSlot::Control).unwrap();
+            let title = field_part(tree, field, FieldSlot::Label).unwrap();
+            let red = |tree: &AppTree| {
+                tree.get(title)
+                    .unwrap()
+                    .class
+                    .raw()
+                    .contains("text-destructive")
+            };
+            assert_eq!(props(tree, control)["invalid"], own);
+            assert!(matches!(
+                tree.field_slot(field),
+                Some(FieldSlot::Field { required: true, .. })
+            ));
+            set_field_errors(tree, field, ["Choose"]).unwrap();
+            assert_eq!(props(tree, control)["invalid"], true);
+            assert!(red(tree));
+            set_field_errors(tree, field, Vec::<String>::new()).unwrap();
+            assert_eq!(props(tree, control)["invalid"], own);
+            assert_eq!(red(tree), own);
+        }
+        for (field, control) in [(true, false), (false, true), (true, true), (false, false)] {
+            let app = Mikui::new().child(
+                Field::new("Title", Switch::new().disabled(control))
+                    .disabled(field)
+                    .choice_card(),
+            );
+            let tree = app.tree();
+            let id = field_part(tree, only_field(tree), FieldSlot::Control).unwrap();
+            let title = field_part(tree, only_field(tree), FieldSlot::Label).unwrap();
+            assert_eq!(props(tree, id)["disabled"], field || control);
+            let faded = tree.get(title).unwrap().transform.opacity < 1.0;
+            assert_eq!(faded, field || control);
         }
     }
 }

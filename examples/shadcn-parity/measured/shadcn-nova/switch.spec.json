@@ -91,8 +91,9 @@
   "verify": {
     "renderers": ["dom", "webgpu"],
     "control": "{specimen} input.switch[role=switch]",
-    "skip": { "card": "true" },
     "node": "s-{size}-{checked}-{disabled}-{invalid}-{card}",
-    "shapes": { "switch/root": 0, "switch/thumb": 1, "switch/hit-area": "hit" }
+    "shapes": { "switch/root": 0, "switch/thumb": 1, "switch/hit-area": "hit" },
+    "views": "field-option",
+    "under": { "when": { "card": "true" }, "component": "choice-card", "part": "choice-card/root" }
   }
 }
