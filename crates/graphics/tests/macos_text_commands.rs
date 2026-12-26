@@ -3,14 +3,15 @@
 //! the clipboard only records. AppKit needs the process main thread.
 #[cfg(target_os = "macos")]
 mod appkit {
-    use mikui_core::components::{Button, Mikui, Text, View};
+    use mikui_core::components::{Button, Mikui, Text, TextField, View};
     use mikui_core::error::MikuiError;
     use mikui_core::platform::{PlatformHost, ShareRequest};
     use mikui_graphics::app::AppKitAccessibility;
+    use mikui_graphics::appkit_host::{AppKitHost, NoHooks};
     use mikui_graphics::{WgpuApp, WgpuRendererRegistry};
-    use mikui_native::appkit::AppKitWindow;
+    use mikui_native::appkit::{AppKitApplication, AppKitEvent, AppKitWindow};
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
-    use mikui_runtime::AppTree;
+    use mikui_runtime::{AppTree, NodeId, NodeKind};
     use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
     use std::rc::Rc;
@@ -366,8 +367,257 @@ mod appkit {
         Mikui::with_tree(tree)
     }
 
+    thread_local! {
+        static COVERED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    unsafe extern "C" fn occlusion(_: Id, _: Sel) -> usize {
+        usize::from(!COVERED.with(Cell::get)) << 1
+    }
+
+    unsafe extern "C" fn ignore(_: Id, _: Sel, _: Id) {}
+    unsafe extern "C" fn ignore_flag(_: Id, _: Sel, _: Bool) {}
+    unsafe extern "C" fn regular(_: Id, _: Sel) -> isize {
+        0
+    }
+
+    /// Queue a key event behind those already there.
+    unsafe fn post(window: Id, kind: usize, flags: usize, key: &CStr, code: u16) {
+        #[repr(C)]
+        struct Point(f64, f64);
+        let number: isize = query(window, c"windowNumber");
+        let string = objc_getClass(c"NSString".as_ptr());
+        let text: Id = pass(string, c"stringWithUTF8String:", key.as_ptr());
+        let make: unsafe extern "C" fn(
+            Id,
+            Sel,
+            usize,
+            Point,
+            usize,
+            f64,
+            isize,
+            Id,
+            Id,
+            Id,
+            Bool,
+            u16,
+        ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let event = make(
+            objc_getClass(c"NSEvent".as_ptr()),
+            selector(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+            kind,
+            Point(0.0, 0.0),
+            flags,
+            0.0,
+            number,
+            std::ptr::null_mut(),
+            text,
+            text,
+            Bool::from(false),
+            code,
+        );
+        let send: unsafe extern "C" fn(Id, Sel, Id, Bool) =
+            std::mem::transmute(objc_msgSend as *const ());
+        send(
+            application(),
+            selector(c"postEvent:atStart:"),
+            event,
+            Bool::from(false),
+        );
+    }
+
+    const COMMAND: usize = 1 << 20;
+
+    /// What one scenario of the standalone loop starts from and ends with.
+    struct Page {
+        app: WgpuApp,
+        clipboard: Rc<Clipboard>,
+        field: Option<NodeId>,
+    }
+
+    fn selectable_page() -> Page {
+        let (mut app, clipboard) = app(page());
+        let button = {
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            let view = tree.get(tree.root()).unwrap().children[0];
+            tree.get(view).unwrap().children[2]
+        };
+        app.update_frame();
+        // The focus names the container.
+        assert!(app.focus_node(button));
+        Page {
+            app,
+            clipboard,
+            field: None,
+        }
+    }
+
+    fn filled_field() -> Page {
+        let (mut app, clipboard) = app(Mikui::new().child(TextField::new("field value")));
+        let field = {
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        app.update_frame();
+        assert!(app.focus_node(field));
+        Page {
+            app,
+            clipboard,
+            field: Some(field),
+        }
+    }
+
+    fn app(core: Mikui) -> (WgpuApp, Rc<Clipboard>) {
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(400, 240, 1.0);
+        let clipboard = Rc::new(Clipboard::default());
+        app.set_platform_host(clipboard.clone());
+        (app, clipboard)
+    }
+
+    /// One batch of events through the shipped host and the standalone loop,
+    /// with the Edit menu installed. The window is never shown.
+    unsafe fn driven(scenario: &str) {
+        let get = key_window as *const c_void;
+        subclass(
+            application(),
+            c"MikuiStagedTestApplication",
+            &[
+                (c"keyWindow", get, c"@@:"),
+                (c"_keyWindow", get, c"@@:"),
+                (c"activationPolicy", regular as *const c_void, c"q@:"),
+                (
+                    c"activateIgnoringOtherApps:",
+                    ignore_flag as *const c_void,
+                    c"v@:B",
+                ),
+            ],
+        );
+        let application = AppKitApplication::launch().unwrap();
+        let _menu = EditMenu::install();
+        let window = AppKitWindow::new("Driven", [100.0, 100.0], [400.0, 240.0]);
+        let raw = window.as_raw().as_ptr();
+        KEY_WINDOW.with(|key| key.set(raw));
+        let own_class = subclass(
+            raw,
+            c"MikuiStagedTestWindow",
+            &[
+                (c"isKeyWindow", is_key as *const c_void, c"B@:"),
+                (c"occlusionState", occlusion as *const c_void, c"Q@:"),
+                (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
+            ],
+        );
+        let page = if scenario == "copy" {
+            selectable_page()
+        } else {
+            filled_field()
+        };
+        let core = page.app.core().unwrap().clone();
+        let value = |field: NodeId| match &core.borrow().tree().get(field).unwrap().kind {
+            NodeKind::TextField(field) => field.value.clone(),
+            _ => panic!("not a field"),
+        };
+        let mut host = AppKitHost::new(&window, page.app).unwrap();
+        let (mut step, mut released) = (0, 0);
+        application.run(&window, |event| {
+            let waiting = matches!(event, AppKitEvent::BeforeWaiting);
+            let before = matches!(event, AppKitEvent::BeforeDispatch(_));
+            host.handle(event, &mut NoHooks).unwrap();
+            // The release that ends a batch reaches the window.
+            if before {
+                let current: Id = query(self::application(), c"currentEvent");
+                released += usize::from(query::<usize>(current, c"type") == 11);
+            }
+            if !waiting {
+                return;
+            }
+            if step == 0 {
+                step = 1;
+                if scenario == "covered" {
+                    COVERED.with(|covered| covered.set(true));
+                }
+                // A key that came before the command is applied before it.
+                if scenario == "typed" {
+                    post(raw, 10, 0, c"x", 7);
+                }
+                post(raw, 10, COMMAND, c"a", 0);
+                if scenario == "copy" || scenario == "typed" {
+                    post(raw, 10, COMMAND, c"c", 8);
+                } else {
+                    post(raw, 10, 0, c"x", 7);
+                }
+                post(raw, 11, 0, c"z", 6);
+            } else if step == 1 && released == 1 {
+                step = 2;
+                if scenario == "covered" {
+                    // Uncovered again, and another event to draw after.
+                    COVERED.with(|covered| covered.set(false));
+                    window.request_redraw();
+                    post(raw, 11, 0, c"z", 6);
+                    return;
+                }
+                finish(&window, raw, own_class);
+            } else if step == 2 && released == 2 {
+                step = 3;
+                finish(&window, raw, own_class);
+            }
+        });
+        host.finish();
+        match page.field {
+            Some(_) if scenario == "typed" => {
+                assert_eq!(*page.clipboard.0.borrow(), ["field valuex"]);
+            }
+            None => assert_eq!(*page.clipboard.0.borrow(), ["first\nsecond"]),
+            Some(field) => assert_eq!(value(field), "x", "{scenario}"),
+        }
+    }
+
+    unsafe fn finish(window: &AppKitWindow, raw: Id, own_class: Id) {
+        object_setClass(raw, own_class);
+        window.close();
+    }
+
+    const SCENARIO: &str = "MIKUI_COMMAND_SCENARIO";
+
+    /// Run one scenario of [driven] in its own process: an application is run
+    /// once. A scenario that hangs is ended. Returns whether it passed.
+    fn drive(scenario: &str) -> bool {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(SCENARIO, scenario)
+            .spawn()
+            .unwrap();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status.success();
+            }
+            if std::time::Instant::now() > limit {
+                child.kill().unwrap();
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     pub fn run() {
+        if let Ok(scenario) = std::env::var(SCENARIO) {
+            unsafe { driven(&scenario) };
+            return;
+        }
         unsafe { owner() };
+        let instance = wgpu::Instance::default();
+        match pollster::block_on(instance.request_adapter(&Default::default())) {
+            Ok(_) => {
+                let failed: Vec<_> = ["copy", "letter", "covered", "typed"]
+                    .into_iter()
+                    .filter(|scenario| !drive(scenario))
+                    .collect();
+                assert!(failed.is_empty(), "failed: {failed:?}");
+            }
+            Err(error) => println!("macos_text_commands: no GPU adapter ({error}); no loop checks"),
+        }
         println!("macos_text_commands: menu commands and selected text passed");
     }
 }

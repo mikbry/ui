@@ -1,7 +1,6 @@
 //! The platform's commands on the owned AppKit window, and whether each would
 //! do something now.
 
-use mikui_core::text_selection::TextPosition;
 use mikui_native::appkit::AppKitCommand;
 use mikui_runtime::{NodeKind, TextFieldKind};
 
@@ -76,19 +75,7 @@ impl WgpuApp {
             }
             _ => {}
         }
-        let Some(selection) = self.interaction.text_selection(tree) else {
-            return false;
-        };
-        // Selected rows that are out of view have text that is not mounted.
-        selection.anchor != selection.focus
-            && (self.interaction.selected_ranges(tree).next().is_some()
-                || [selection.anchor, selection.focus].iter().any(|end| {
-                    let TextPosition::Row { area, row, .. } = *end else {
-                        return false;
-                    };
-                    let mounted = tree.mounted_windowed_rows(area);
-                    !mounted.iter().any(|&(index, _)| index == row)
-                }))
+        self.interaction.copy_would_write(tree)
     }
 
     fn can_select_all(&self) -> bool {

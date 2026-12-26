@@ -163,6 +163,15 @@ unsafe extern "C" fn send_event(window: Id, selector: Sel, event: Id) {
         fn objc_msgSendSuper();
     }
     super::application::dispatch(window, Some(&event));
+    // The window can close and go during dispatch; this keeps its state.
+    let events = window_events(window);
+    let sending = |step: isize| {
+        if let Some(events) = &events {
+            let calls = events.sending.get().saturating_add_signed(step);
+            events.sending.set(calls);
+        }
+    };
+    sending(1);
     if !catch_unwind(AssertUnwindSafe(|| handle_key(window, event))).unwrap_or(false) {
         // Start lookup at NSWindow even when the host subclasses our window.
         let mut target = ObjcSuper {
@@ -173,6 +182,7 @@ unsafe extern "C" fn send_event(window: Id, selector: Sel, event: Id) {
             std::mem::transmute(objc_msgSendSuper as *const ());
         send(&mut target, selector, event);
     }
+    sending(-1);
     super::application::dispatch(window, None);
 }
 

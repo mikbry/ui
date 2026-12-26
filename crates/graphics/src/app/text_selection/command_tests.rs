@@ -6,6 +6,7 @@ use mikui_core::components::{
     Button, Command, InputOtp, Mikui, Popover, ScrollArea, Table, TableCell, TableRow, Text,
     TextField, Textarea, View,
 };
+use mikui_core::text_selection::selection_container;
 use mikui_native::appkit::AppKitCommand;
 use mikui_runtime::TextFieldKind;
 
@@ -372,4 +373,115 @@ fn the_select_all_command_takes_the_press_that_kept_the_focus() {
     assert_eq!(w.focused_node, Some(act), "the focus is kept");
     w.command_select_all();
     assert_eq!(w.command_copy().as_deref(), Some("b one"));
+}
+
+impl Window {
+    /// Select from byte `from.1` of the text `from.0` to byte `to.1` of `to.0`.
+    fn select(&mut self, from: (&str, usize), to: (&str, usize)) {
+        let core = self.core.clone().unwrap();
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let text = |content: &str| {
+            tree.nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.content == content))
+                .unwrap()
+                .id
+        };
+        let (first, last) = (text(from.0), text(to.0));
+        let container = selection_container(tree, first).unwrap();
+        let anchor = TextPosition::at(tree, container, first, from.1).unwrap();
+        let focus = TextPosition::at(tree, container, last, to.1).unwrap();
+        assert!(self
+            .app
+            .interaction
+            .set_text_selection(tree, container, anchor, focus));
+    }
+}
+
+/// Copy is enabled exactly when the copy writes something, and `built` says
+/// that no row was built to answer. Returns what is written.
+fn answers_as_the_copy(w: &mut Window, case: &str, built: &dyn Fn() -> usize) -> Option<String> {
+    let before = built();
+    let can = w.app.command_availability().0;
+    assert_eq!(built(), before, "{case}: a row was built");
+    let written = w.command_copy();
+    assert_ne!(written.as_deref(), Some(""), "{case}: nothing was written");
+    assert_eq!(can, written.is_some(), "{case}: {written:?}");
+    written
+}
+
+#[test]
+fn copy_is_enabled_exactly_when_a_copy_writes_something() {
+    let row = |cells: &[&str]| {
+        cells.iter().fold(TableRow::new(), |row, &cell| {
+            row.cell(TableCell::text(cell))
+        })
+    };
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("one"))
+                .child(Text::new("two"))
+                .child(Text::new("unseen").class("hidden"))
+                .child(
+                    Table::new()
+                        .row(row(&["a", "b", ""]))
+                        .row(row(&["", ""]))
+                        .row(row(&["c", "d"])),
+                ),
+        ),
+    );
+    let none = || 0;
+    for (case, from, to, expected) in [
+        ("a caret", ("one", 1), ("one", 1), None),
+        ("within a text", ("one", 0), ("one", 2), Some("on")),
+        ("only a line break", ("one", 3), ("two", 0), Some("\n")),
+        ("backwards", ("two", 0), ("one", 3), Some("\n")),
+        ("only a tab", ("a", 1), ("b", 0), Some("\t")),
+        (
+            "only empty cells and rows",
+            ("b", 1),
+            ("c", 0),
+            Some("\t\n\t\n"),
+        ),
+        ("up to a hidden text", ("two", 3), ("unseen", 0), None),
+    ] {
+        w.select(from, to);
+        let written = answers_as_the_copy(&mut w, case, &none);
+        assert_eq!(written.as_deref(), expected, "{case}");
+    }
+
+    // Of 200 rows, a few are mounted.
+    let builds = Rc::new(std::cell::Cell::new(0));
+    let count = builds.clone();
+    let mut w = window(
+        Mikui::new().child(
+            View::new().class("flex flex-col").selectable(true).child(
+                ScrollArea::windowed(200, NonZeroU32::new(24).unwrap(), move |index| {
+                    count.set(count.get() + 1);
+                    Table::new().row(
+                        TableRow::new()
+                            .cell(TableCell::text(format!("row {index}")))
+                            .cell(TableCell::text(format!("end {index}"))),
+                    )
+                })
+                .class("h-96"),
+            ),
+        ),
+    );
+    let built = || builds.get();
+    for (case, from, to, expected) in [
+        ("a caret in a row", ("row 0", 1), ("row 0", 1), None),
+        ("a tab in a row", ("row 0", 5), ("end 0", 0), Some("\t")),
+        ("between rows", ("end 0", 5), ("row 1", 0), Some("\n")),
+    ] {
+        w.select(from, to);
+        let written = answers_as_the_copy(&mut w, case, &built);
+        assert_eq!(written.as_deref(), expected, "{case}");
+    }
+    let at = w.start("row 0");
+    w.click(at);
+    w.command_select_all();
+    let all = answers_as_the_copy(&mut w, "every row", &built).unwrap();
+    assert!(all.ends_with("row 199\tend 199"));
 }

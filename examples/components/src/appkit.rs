@@ -4,7 +4,7 @@ mod ax;
 mod smoke;
 
 use crate::catalogue::{Catalogue, Entry, Event};
-use mikui_graphics::app::{AppKitAccessibility, AppKitRetainedInput};
+use mikui_graphics::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
 use mikui_graphics::render::AppKitRenderer;
 use mikui_graphics::{RenderOutcome, WgpuApp};
 use mikui_native::appkit::{
@@ -113,8 +113,9 @@ impl Host<'_> {
             }
             if let AppKitEvent::BeforeDispatch(native) = &event {
                 // Commit callbacks outside keyDown: against the selection
-                // they were sent to before capturing another event.
-                if self.keyboard.has_edits() {
+                // they were sent to before capturing another event. A command
+                // that waits goes before that event too.
+                if self.keyboard.has_edits() || self.owner.has_pending_commands() {
                     self.window.request_redraw();
                     self.draw()?;
                 }
@@ -143,7 +144,7 @@ impl Host<'_> {
                     Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
                 )
             });
-        if self.keyboard.has_edits() {
+        if self.keyboard.has_edits() || self.owner.has_pending_commands() {
             self.window.request_redraw();
             self.draw()?;
         } else if discrete || matches!(event, AppKitEvent::BeforeWaiting) {
@@ -153,7 +154,19 @@ impl Host<'_> {
     }
 
     fn draw(&mut self) -> Result<()> {
-        if self.window.is_occluded() {
+        let [w, h] = self
+            .window
+            .content_view()
+            .metrics()
+            .backing_size
+            .map(|size| size.round() as u32);
+        if self.window.is_occluded() || w == 0 || h == 0 {
+            // Nothing can be shown, and the redraw stays requested. A command
+            // still runs now, so that later input does not get ahead of it.
+            if self.owner.has_pending_commands() {
+                self.turn(|_| false).1?;
+                self.owner.sync_text_input(&mut self.keyboard)?;
+            }
             return Ok(());
         }
         let fresh = self.window.take_redraw_request();
@@ -161,24 +174,15 @@ impl Host<'_> {
             return Ok(());
         }
         self.retry = false;
-        let [w, h] = self
-            .window
-            .content_view()
-            .metrics()
-            .backing_size
-            .map(|size| size.round() as u32);
-        if w == 0 || h == 0 {
-            return Ok(());
-        }
         if self.renderer.is_none() {
             self.renderer = Some(AppKitRenderer::for_appkit(self.window)?);
         }
-        let renderer = self.renderer.as_mut().unwrap();
+        let mut renderer = self.renderer.take().unwrap();
         if renderer.size() != (w, h) {
             renderer.resize(w, h);
         }
         let mut outcome = Ok(RenderOutcome::Skipped);
-        let present = |app: &WgpuApp| {
+        let (frame, changed) = self.turn(|app| {
             #[cfg(feature = "slug")]
             {
                 renderer.set_slug_font(app.slug_font_id());
@@ -187,8 +191,28 @@ impl Host<'_> {
             }
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
             matches!(outcome, Ok(RenderOutcome::Drawn))
-        };
+        });
+        let renderer = self.renderer.insert(renderer);
+        changed?;
+        self.owner.sync_text_input(&mut self.keyboard)?;
+        if outcome? == RenderOutcome::NeedsReconfigure {
+            renderer.resize(w, h);
+        }
+        if !frame.published && fresh {
+            self.retry = true;
+            self.window.wake_for_retry();
+        }
+        if let Some(proof) = &mut self.proof {
+            if frame.published && self.window.is_key() && self.events.borrow().is_empty() {
+                proof.observe(self.window);
+            }
+        }
+        Ok(())
+    }
 
+    /// One owner turn: the queued input or the catalogue's changes, then any
+    /// command of the platform.
+    fn turn(&mut self, present: impl FnOnce(&WgpuApp) -> bool) -> (AppKitFrame, Result<()>) {
         // Drain callbacks only after dispatch releases the tree. AX requests
         // enter through redraw, never through an unvalidated action id.
         let events = self.events.take();
@@ -233,21 +257,7 @@ impl Host<'_> {
             };
             self.owner.update(|app| changed = apply(app), present)
         };
-        changed?;
-        self.owner.sync_text_input(&mut self.keyboard)?;
-        if outcome? == RenderOutcome::NeedsReconfigure {
-            renderer.resize(w, h);
-        }
-        if !frame.published && fresh {
-            self.retry = true;
-            self.window.wake_for_retry();
-        }
-        if let Some(proof) = &mut self.proof {
-            if frame.published && self.window.is_key() && self.events.borrow().is_empty() {
-                proof.observe(self.window);
-            }
-        }
-        Ok(())
+        (frame, changed)
     }
 }
 

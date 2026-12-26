@@ -5,7 +5,7 @@
 mod appkit {
     use mikui_native::appkit::{
         AccessibilityAttachment, AccessibilityNode, AccessibilityRole, AccessibilityValue,
-        AppKitCommand, AppKitTextCaret, AppKitWindow,
+        AppKitApplication, AppKitCommand, AppKitEvent, AppKitTextCaret, AppKitWindow,
     };
     use mikui_native::{install_menu_bar, poll_actions, Menu, MenuBar, MenuItem};
     use std::cell::{Cell, RefCell};
@@ -381,6 +381,293 @@ mod appkit {
         pass::<_, ()>(app, c"setMainMenu:", std::ptr::null_mut::<c_void>());
     }
 
+    /// NSApplication and the window as they are for a window on screen, while
+    /// nothing is shown, activated or given a Dock icon. Events take their own
+    /// way through the queue and through the window's `sendEvent:`.
+    mod staged {
+        use super::*;
+
+        unsafe extern "C" fn ignore(_: Id, _: Sel, _: Id) {}
+        unsafe extern "C" fn ignore_flag(_: Id, _: Sel, _: Bool) {}
+        unsafe extern "C" fn regular(_: Id, _: Sel) -> isize {
+            0
+        }
+
+        /// Call before the application is launched.
+        pub unsafe fn application_stays_back() {
+            subclass(
+                application(),
+                c"MikuiStagedTestApplication",
+                &[
+                    (c"keyWindow", key_window as *const c_void, c"@@:"),
+                    (c"_keyWindow", key_window as *const c_void, c"@@:"),
+                    (c"activationPolicy", regular as *const c_void, c"q@:"),
+                    (
+                        c"activateIgnoringOtherApps:",
+                        ignore_flag as *const c_void,
+                        c"v@:B",
+                    ),
+                ],
+            );
+        }
+
+        /// Returns the window's own class, to give back before it closes.
+        pub unsafe fn window_stays_hidden(window: Id) -> Id {
+            KEY_WINDOW.with(|key| key.set(window));
+            subclass(
+                window,
+                c"MikuiStagedTestWindow",
+                &[
+                    (c"isKeyWindow", is_key as *const c_void, c"B@:"),
+                    (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
+                ],
+            )
+        }
+
+        /// Queue a key event behind those already there.
+        pub unsafe fn post(window: Id, kind: usize, flags: usize, key: &CStr, code: u16) {
+            #[repr(C)]
+            struct Point(f64, f64);
+            let number: isize = query(window, c"windowNumber");
+            let text = ns_string(key);
+            let make: unsafe extern "C" fn(
+                Id,
+                Sel,
+                usize,
+                Point,
+                usize,
+                f64,
+                isize,
+                Id,
+                Id,
+                Id,
+                Bool,
+                u16,
+            ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+            let event = make(
+                class(c"NSEvent"),
+                selector(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+                kind,
+                Point(0.0, 0.0),
+                flags,
+                0.0,
+                number,
+                std::ptr::null_mut(),
+                text,
+                text,
+                Bool::from(false),
+                code,
+            );
+            let post: unsafe extern "C" fn(Id, Sel, Id, Bool) =
+                std::mem::transmute(objc_msgSend as *const ());
+            post(
+                application(),
+                selector(c"postEvent:atStart:"),
+                event,
+                Bool::from(false),
+            );
+        }
+    }
+
+    const COMMAND: usize = 1 << 20;
+    const KEY_DOWN: usize = 10;
+    const KEY_UP: usize = 11;
+
+    thread_local! {
+        static TURNS: Cell<usize> = const { Cell::new(0) };
+        static TURNS_INSIDE_KEY_DOWN: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// A host view that asks its window to copy from inside `keyDown:`.
+    unsafe extern "C" fn copy_on_key(view: Id, _: Sel, _: Id) {
+        let turns = TURNS.with(Cell::get);
+        let window: Id = query(view, c"window");
+        assert!(perform(window, c"copy:"));
+        TURNS_INSIDE_KEY_DOWN.with(|seen| seen.set(Some(TURNS.with(Cell::get) - turns)));
+    }
+
+    unsafe extern "C" fn accepts(_: Id, _: Sel) -> Bool {
+        Bool::from(true)
+    }
+
+    unsafe fn copying_view() -> Id {
+        let own = objc_allocateClassPair(class(c"NSView"), c"MikuiCopyingTestView".as_ptr(), 0);
+        assert!(!own.is_null());
+        class_addMethod(
+            own,
+            selector(c"keyDown:"),
+            copy_on_key as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+        class_addMethod(
+            own,
+            selector(c"acceptsFirstResponder"),
+            accepts as *const c_void,
+            c"B@:".as_ptr(),
+        );
+        objc_registerClassPair(own);
+        query(own, c"new")
+    }
+
+    fn edit_menu() {
+        let edit = Menu::new("Edit")
+            .item(MenuItem::copy("Copy"))
+            .item(MenuItem::select_all("Select All"));
+        install_menu_bar(&MenuBar::new().menu(edit));
+    }
+
+    /// The commands of an owned window under its own loop.
+    unsafe fn driven(scenario: &str) {
+        staged::application_stays_back();
+        let standalone = AppKitApplication::launch().unwrap();
+        edit_menu();
+        let owned = window("Driven");
+        let raw = owned.as_raw().as_ptr();
+        let own_class = staged::window_stays_hidden(raw);
+        let lease = owned.attach_commands().unwrap();
+        lease.set_available(true, true);
+        let view = copying_view();
+        pass::<_, ()>(query::<Id>(raw, c"contentView"), c"addSubview:", view);
+
+        let mut log: Vec<String> = Vec::new();
+        let mut step = 0;
+        let close = |owned: &AppKitWindow| {
+            unsafe { object_setClass(raw, own_class) };
+            owned.close();
+        };
+        // The batch ends with a release that nothing else reacts to.
+        let batch = |events: &[(usize, usize, &CStr, u16)]| {
+            for &(kind, flags, key, code) in events {
+                unsafe { staged::post(raw, kind, flags, key, code) };
+            }
+            unsafe { staged::post(raw, KEY_UP, 0, c"z", 6) };
+        };
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            standalone.run(&owned, |event| {
+                TURNS.with(|turns| turns.set(turns.get() + 1));
+                let taken = lease.take();
+                let key = unsafe {
+                    let current: Id = query(application(), c"currentEvent");
+                    !current.is_null()
+                        && matches!(query::<usize>(current, c"type"), KEY_DOWN | KEY_UP)
+                };
+                match event {
+                    AppKitEvent::BeforeDispatch(_) | AppKitEvent::AfterDispatch
+                        if !key && taken.is_empty() =>
+                    {
+                        return
+                    }
+                    AppKitEvent::BeforeDispatch(_) => log.push(format!("before {taken:?}")),
+                    AppKitEvent::AfterDispatch => log.push(format!("after {taken:?}")),
+                    _ if !taken.is_empty() => log.push(format!("waiting {taken:?}")),
+                    AppKitEvent::BeforeWaiting => {}
+                    _ => return,
+                }
+                if scenario != "order" {
+                    if step == 0 {
+                        step = 1;
+                        batch(&[(KEY_DOWN, COMMAND, c"c", 8), (KEY_DOWN, 0, c"x", 7)]);
+                    } else if !taken.is_empty() {
+                        log.push("served".into());
+                        if scenario == "close" {
+                            close(&owned);
+                        } else {
+                            panic!("from the command");
+                        }
+                    }
+                    return;
+                }
+                let waiting = matches!(event, AppKitEvent::BeforeWaiting);
+                // Each step starts once the queue of the one before is empty.
+                let released = log.iter().filter(|line| line.starts_with("before")).count();
+                match step {
+                    0 if waiting => {
+                        step = 1;
+                        batch(&[(KEY_DOWN, COMMAND, c"a", 0), (KEY_DOWN, 0, c"x", 7)]);
+                    }
+                    1 if waiting && released == 2 => {
+                        assert_eq!(
+                            log,
+                            [
+                                "after [SelectAll]",
+                                "before []",
+                                "after []",
+                                "before []",
+                                "after []"
+                            ],
+                            "served before the key that followed it"
+                        );
+                        log.clear();
+                        // From inside a callback: no second entry, and kept.
+                        let turns = TURNS.with(Cell::get);
+                        assert!(unsafe { perform(raw, c"copy:") });
+                        assert_eq!(TURNS.with(Cell::get), turns);
+                        step = 2;
+                        batch(&[]);
+                    }
+                    2 if released == 1 && waiting => {
+                        assert_eq!(log, ["before [Copy]", "after []"], "kept for the next turn");
+                        log.clear();
+                        assert!(yes(unsafe { pass(raw, c"makeFirstResponder:", view) }));
+                        step = 3;
+                        batch(&[(KEY_DOWN, 0, c"x", 7)]);
+                    }
+                    3 if waiting && released == 2 => {
+                        assert_eq!(TURNS_INSIDE_KEY_DOWN.with(Cell::get), Some(0));
+                        assert_eq!(log[..2], ["before []", "after [Copy]"], "{log:?}");
+                        step = 4;
+                        close(&owned);
+                    }
+                    _ => {}
+                }
+            });
+        }));
+        match scenario {
+            "order" => {
+                run.unwrap();
+                assert_eq!(step, 4);
+            }
+            "close" => {
+                run.unwrap();
+                assert_eq!(log, ["after [Copy]", "served"], "nothing after the close");
+            }
+            _ => {
+                let payload = run.unwrap_err();
+                assert_eq!(payload.downcast_ref::<&str>(), Some(&"from the command"));
+                assert_eq!(log, ["after [Copy]", "served"]);
+                object_setClass(raw, own_class);
+            }
+        }
+        pass::<_, ()>(
+            application(),
+            c"setMainMenu:",
+            std::ptr::null_mut::<c_void>(),
+        );
+    }
+
+    /// Run one scenario of [driven] in its own process: an application is run
+    /// once. A scenario that hangs is ended.
+    fn drive(scenario: &str) {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(SCENARIO, scenario)
+            .spawn()
+            .unwrap();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "scenario {scenario} failed");
+                return;
+            }
+            if std::time::Instant::now() > limit {
+                child.kill().unwrap();
+                panic!("scenario {scenario} did not finish");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    const SCENARIO: &str = "MIKUI_COMMAND_SCENARIO";
+
     fn node(id: u64, name: &str) -> AccessibilityNode {
         AccessibilityNode {
             id,
@@ -528,10 +815,17 @@ mod appkit {
     }
 
     pub fn run() {
+        if let Ok(scenario) = std::env::var(SCENARIO) {
+            unsafe { driven(&scenario) };
+            return;
+        }
         unsafe {
             commands();
             menus();
             selections();
+        }
+        for scenario in ["order", "close", "panic"] {
+            drive(scenario);
         }
         println!("macos_window_commands: commands, menu items and selected text passed");
     }

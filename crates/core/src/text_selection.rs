@@ -316,6 +316,9 @@ pub struct CopiedText {
     rows: bool,
     /// The empty table rows since the last text.
     empty_rows: Vec<EmptyRow>,
+    /// Keep one mark for the part of each text instead of the part, to learn
+    /// whether anything would be written.
+    measure: bool,
     /// The cells around the table row of the last text.
     cells: Vec<NodeId>,
 }
@@ -484,7 +487,11 @@ impl CopiedText {
         }
         let start = boundary(source, range.start);
         let end = boundary(source, range.end).max(start);
-        self.text.push_str(&source[start..end]);
+        if !self.measure {
+            self.text.push_str(&source[start..end]);
+        } else if end > start {
+            self.text.push('.');
+        }
         self.last = Some(cell);
     }
 

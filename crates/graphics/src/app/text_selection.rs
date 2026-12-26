@@ -197,7 +197,7 @@ impl WgpuApp {
 
     /// All of the selected text. A selected row that is not mounted is built
     /// to be read and removed again. `None`, so that nothing is copied, when
-    /// nothing is selected, a row cannot be read, or the tree changes on the
+    /// there is nothing to write, a row cannot be read, or the tree changes on the
     /// way.
     fn whole_selected_text(&mut self) -> Option<String> {
         let owner = Rc::clone(self.core.as_ref()?);
@@ -221,7 +221,8 @@ impl WgpuApp {
             }
             match step {
                 Ok(true) => {}
-                Ok(false) => return copy.finish(),
+                // An empty text would replace what the clipboard holds.
+                Ok(false) => return copy.finish().filter(|text| !text.is_empty()),
                 Err(error) => {
                     eprintln!("mikui-graphics: nothing was copied: {error}");
                     return None;

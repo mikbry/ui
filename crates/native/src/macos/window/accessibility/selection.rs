@@ -5,7 +5,7 @@
 use super::{AccessibilityNode, AccessibilityRole, AccessibilityValue, Element, Values};
 use crate::macos::window::text_input::model::NsRange;
 use crate::macos::{ns_string, sel, send1, Id};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::ptr;
 
@@ -81,19 +81,13 @@ impl Selections {
     /// The published elements whose part is not what observers were told.
     /// A new element has nothing to report a change of.
     pub(super) fn changed(&self, nodes: &[AccessibilityNode], new: &[u64]) -> Vec<u64> {
-        let mut changed: Vec<u64> = self
-            .current
-            .keys()
-            .chain(
-                self.delivered
-                    .keys()
-                    .filter(|id| !self.current.contains_key(id)),
-            )
-            .filter(|id| self.current.get(id) != self.delivered.get(id) && !new.contains(id))
-            .copied()
-            .collect();
+        let new: HashSet<_> = new.iter().copied().collect();
         // Only elements of this publication have an element to post on.
-        changed.retain(|id| nodes.iter().any(|node| node.id == *id));
+        let mut changed: Vec<u64> = nodes
+            .iter()
+            .map(|node| node.id)
+            .filter(|id| !new.contains(id) && self.current.get(id) != self.delivered.get(id))
+            .collect();
         changed.sort_unstable();
         changed
     }
@@ -117,4 +111,50 @@ unsafe fn write(element: Id, text: Id, range: NsRange) {
 
 pub(super) unsafe fn post_changed(element: Id) {
     NSAccessibilityPostNotification(element, NSAccessibilitySelectedTextChangedNotification);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_changes_are_given_once_each_in_order_of_id_for_published_elements() {
+        const COUNT: u64 = 3000;
+        let node = |id| AccessibilityNode {
+            id,
+            parent: None,
+            role: AccessibilityRole::StaticText,
+            name: None,
+            help: None,
+            bounds: [0.0; 4],
+            enabled: true,
+            focusable: false,
+            pressable: false,
+        };
+        let part = |text: &str| (NsRange::new(0, text.len()), text.to_owned());
+        let mut selections = Selections::default();
+        for id in 0..COUNT {
+            // By thirds: newly selected, changed and no longer selected.
+            if id % 3 != 2 {
+                selections.current.insert(id, part("now"));
+            }
+            if id % 3 != 0 {
+                selections.delivered.insert(id, part("then"));
+            }
+        }
+        // Unchanged ones, and one that never had a part.
+        for id in COUNT..COUNT + 10 {
+            selections.current.insert(id, part("same"));
+            selections.delivered.insert(id, part("same"));
+        }
+        // Published backwards, without every seventh, and each fifth is new.
+        let nodes: Vec<_> = (0..COUNT + 11)
+            .rev()
+            .filter(|id| id % 7 != 0)
+            .map(node)
+            .collect();
+        let new: Vec<_> = (0..COUNT).filter(|id| id % 5 == 0).collect();
+        let expected: Vec<_> = (0..COUNT).filter(|id| id % 7 != 0 && id % 5 != 0).collect();
+        assert_eq!(selections.changed(&nodes, &new), expected);
+    }
 }

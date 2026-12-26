@@ -167,6 +167,17 @@ impl<'window> AppKitAccessibility<'window> {
         }
     }
 
+    /// Whether the platform sent the window a Copy or Select all that the next
+    /// turn will run. A host has that turn before AppKit dispatches another
+    /// event, and also while the window is occluded or has no size, with a
+    /// presentation callback that returns false: input received after the
+    /// command must not be applied before it.
+    pub fn has_pending_commands(&self) -> bool {
+        self.commands
+            .as_ref()
+            .is_some_and(AppKitCommandAttachment::has_pending_commands)
+    }
+
     /// Enable or disable this window's native child lease. Returns false if
     /// enabling fails (closed window, scene-only app or unavailable lease).
     /// Enabling schedules the first publication on the next presented frame.

@@ -65,6 +65,8 @@ struct Events {
     key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
     text_receiver: RefCell<std::rc::Weak<text_input::Receiver>>,
     commands: RefCell<commands::Commands>,
+    /// How many `sendEvent:` calls of the window are running.
+    sending: Cell<usize>,
 }
 
 impl Events {
