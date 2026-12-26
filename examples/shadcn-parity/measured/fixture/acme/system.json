@@ -1,0 +1,9 @@
+{
+  "module": "acme",
+  "url": "measured/fixture/page.html?component={component}&mode={mode}&flow={flow}",
+  "themes": { "light": { "mode": "day" }, "dark": { "mode": "night" } },
+  "directions": { "ltr": { "flow": "ltr" }, "rtl": { "flow": "rtl" } },
+  "colors": ["--paper", "--ink", "--wash"],
+  "radius": "--corner",
+  "pin": ["measured/fixture/page.html"]
+}

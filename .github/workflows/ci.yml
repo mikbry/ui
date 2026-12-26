@@ -1435,6 +1435,97 @@ jobs:
       - name: Retained Checkbox screenshot geometry and negative controls
         run: node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 
+  shadcn-parity-measured:
+    # #1367: both renderers against the measured reference data. Fails on any
+    # difference.
+    name: shadcn-parity-measured
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    # Mostly the wasm build; the measurements take a few minutes.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-measured-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-measured-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
+      - name: Block the hosts of the upstream reference
+        run: examples/shadcn-parity/block-reference-hosts.sh
+      # No browser and no build: fail fast.
+      - name: Check the generated values against the stored data
+        run: |
+          node --test examples/shadcn-parity/measured/generate.test.mjs
+          node examples/shadcn-parity/measured/generate.mjs --check
+      - name: Install Mesa/Lavapipe Vulkan ICD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Test the measuring tool
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: node --test examples/shadcn-parity/measured/measure.test.mjs
+      # Not against the stored file, which another Chrome version may have
+      # written.
+      - name: Measuring the reference twice gives the same file
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: |
+          set -euo pipefail
+          cd examples/shadcn-parity/measured
+          for spec in */*.spec.json; do
+            system="${spec%/*}"
+            component="$(basename "$spec" .spec.json)"
+            node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
+            node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
+          done
+      - name: Compare both renderers with the measured data
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/measured/verify.mjs
+
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
     # panes. The comparison reports and never gates; only the two steps that

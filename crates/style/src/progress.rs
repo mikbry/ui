@@ -1,5 +1,6 @@
 //! Shared appearance of an ordinary progress track and its optional labels.
 use crate::element::{InlineRadii, Paint, Paragraph, Surface};
+use crate::motion::cubic_bezier;
 
 pub struct ProgressRecipe {
     pub root: &'static str,
@@ -100,20 +101,35 @@ impl FillTransition {
         if self.elapsed == Self::DURATION {
             return self.end;
         }
-        // CSS transition-timing-function cubic-bezier(.4, 0, .2, 1).
-        // Solve time along the x axis before evaluating the y coordinate.
         let time = self.elapsed.as_secs_f32() / Self::DURATION.as_secs_f32();
-        let (mut lo, mut hi) = (0., 1.);
-        for _ in 0..15 {
-            let t = (lo + hi) * 0.5;
-            let x = t * (1.2 + t * (-1.8 + 1.6 * t));
-            if x < time {
-                lo = t;
-            } else {
-                hi = t;
+        // CSS transition-timing-function cubic-bezier(.4, 0, .2, 1).
+        self.start + (self.end - self.start) * cubic_bezier([0.4, 0., 0.2, 1.], time)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The curve written out as its polynomials for these control points.
+    #[test]
+    fn the_fill_keeps_its_curve() {
+        for millis in 0..=150 {
+            let time = millis as f32 / 150.;
+            let (mut lo, mut hi) = (0., 1.);
+            for _ in 0..15 {
+                let t = (lo + hi) * 0.5;
+                if t * (1.2 + t * (-1.8 + 1.6 * t)) < time {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
             }
+            let t: f32 = (lo + hi) * 0.5;
+            let mut fill = FillTransition::new(20., 70.);
+            fill.advance(std::time::Duration::from_millis(millis));
+            let expected = 20. + 50. * t * t * (3. - 2. * t);
+            assert!((fill.fraction() - expected).abs() < 1e-3, "{millis} ms");
         }
-        let t = (lo + hi) * 0.5;
-        self.start + (self.end - self.start) * t * t * (3. - 2. * t)
     }
 }

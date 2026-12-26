@@ -11,10 +11,10 @@ fn bar(width: f32, height: f32) -> Skeleton {
 }
 
 /// A circle beside two lines, as in the preview, Avatar and RTL examples.
-fn profile(avatar: f32, lines: [f32; 2], layout: &str, gap: &str) -> View {
+fn profile(avatar: f32, circle: &str, lines: [f32; 2], layout: &str, gap: &str) -> View {
     View::new()
         .class(layout)
-        .child(bar(avatar, avatar).class("rounded-full shrink-0"))
+        .child(bar(avatar, avatar).class(circle))
         .child(
             View::new()
                 .class(format!("flex flex-col {gap}"))
@@ -24,11 +24,19 @@ fn profile(avatar: f32, lines: [f32; 2], layout: &str, gap: &str) -> View {
 }
 
 fn demo() -> View {
-    profile(48.0, [250.0, 200.0], "flex items-center gap-4", "gap-2")
+    let layout = "flex items-center gap-4";
+    profile(48.0, "rounded-full", [250.0, 200.0], layout, "gap-2")
 }
 
 fn avatar() -> View {
-    profile(40.0, [150.0, 100.0], "flex items-center gap-4", "gap-2")
+    let layout = "flex items-center gap-4";
+    profile(
+        40.0,
+        "rounded-full shrink-0",
+        [150.0, 100.0],
+        layout,
+        "gap-2",
+    )
 }
 
 /// `CardHeader` takes a title and description only, so both header lines and
@@ -93,7 +101,8 @@ fn rtl() -> View {
         } else {
             Direction::Rtl
         };
-        profile(48.0, [250.0, 200.0], "flex items-center gap-4", "gap-2").direction(direction)
+        let layout = "flex items-center gap-4";
+        profile(48.0, "rounded-full", [250.0, 200.0], layout, "gap-2").direction(direction)
     })
 }
 

@@ -111,7 +111,7 @@ export function collectSources() {
     }
     if (id === 'spinner' || id === 'rtl') {
       ref.Spinner = tsx('ui/spinner');
-      rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}$/);
+      rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animatePaint/, /^}$/);
     }
     ref['Reference layout'] = excerpt(reference + 'reference.css');
     ref['Reference version and adaptations'] = excerpt(reference + 'README.md', /^## Upstream sources/, /^## Select,/, -2);
@@ -611,7 +611,7 @@ export function collectSources() {
           rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
         }
         if (['demo', 'shimmer', 'status'].includes(id)) {
-          rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}$/);
+          rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animatePaint/, /^}$/);
         }
         if (['demo', 'shimmer', 'link-button'].includes(id)) {
           rust['WebGPU text decorations'] = excerpt('crates/graphics/src/walker.rs', /^    let first_glyph = ctx.scene/, /^    if slot.is_some\(\)/, -1);
@@ -780,8 +780,13 @@ export function collectSources() {
       if (component === 'skeleton') {
         rust.Component = excerpt('crates/core/src/components/skeleton.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_skeleton\(/, /^}/);
+        rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/skeleton.rs');
+        rust['DOM rules'] = excerpt('crates/web/styles.css', /^\/\* generated: skeleton, start/, /^\/\* generated: skeleton, end/);
         rust['WebGPU host'] = excerpt('crates/graphics/src/components/skeleton.rs', /^pub fn skeleton/, /^}/);
+        rust['WebGPU pulse'] = excerpt('crates/graphics/src/components/skeleton.rs', /^pub\(crate\) fn paint\(/, /^}/);
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct SkeletonRenderer;/, /^    }$/);
+        rust['WebGPU animation'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animatePaint/, /^}/);
+        rust['WebGPU clock'] = excerpt('crates/web/src/canvas.rs', /pub fn set_animation_time\(/, /^    }/);
         ref['Reference frame'] = tsx('skeleton-examples');
         if (id === 'card') ref.Card = tsx('ui/card');
       }
@@ -821,7 +826,7 @@ export function collectSources() {
         rust['DOM spinner'] = fn('crates/web/src/render.rs', 'spinner_element');
         if (id === 'badge') rust['DOM Badge'] = fn('crates/web/src/render.rs', 'render_badge');
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/spinner.rs', /^pub\(crate\) struct SpinnerRenderer;/);
-        rust['WebGPU animation'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}/);
+        rust['WebGPU animation'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animatePaint/, /^}/);
         rust['WebGPU clock'] = excerpt('crates/web/src/canvas.rs', /pub fn set_animation_time\(/, /^    }/);
         // Buttons and Badges mount no Spinner: their own renderers call the shared painter.
         if (adorned) {

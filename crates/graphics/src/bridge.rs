@@ -306,7 +306,8 @@ pub struct WgpuRendererRegistry {
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
-    pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
+    pub(crate) animation_slots:
+        std::cell::RefCell<Option<Vec<(usize, crate::app::animation::Motion)>>>,
     /// The tooltips the current walk painted.
     pub(crate) painted_tooltips: std::cell::RefCell<Vec<crate::walker::frames::PaintedTooltip>>,
     #[cfg(native_shell)]
@@ -361,8 +362,9 @@ impl WgpuRendererRegistry {
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
         #[cfg(target_arch = "wasm32")]
+        // One turn a second.
         self.set_spinner_rotation(
-            self.animation_seconds.unwrap_or_default() * std::f32::consts::TAU,
+            self.animation_seconds.unwrap_or_default().fract() * std::f32::consts::TAU,
         );
     }
 
@@ -382,7 +384,7 @@ impl WgpuRendererRegistry {
             text_faces: Default::default(),
             animation_seconds: None,
             #[cfg(native_shell)]
-            spinner_slots: Default::default(),
+            animation_slots: Default::default(),
             painted_tooltips: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
@@ -1569,11 +1571,13 @@ pub mod builtins {
         }
     }
 
-    /// Built-in `Skeleton` renderer (#582). Props:
+    /// Built-in `Skeleton` renderer (#582): the generated surface at the size
+    /// layout gave the node, pulsing with the host's clock. Props:
     ///
     /// - `x`, `y` (number, optional) — defaults to the walker's current
     ///   `(content_x, cursor_y)`
-    /// - `width`, `height` (number, optional) — defaults to `(100, 16)`
+    /// - `width`, `height` (number, optional) — used when the node has no
+    ///   layout size, defaults `(100, 16)`
     pub struct SkeletonRenderer;
 
     impl WgpuRenderable for SkeletonRenderer {
@@ -1583,33 +1587,28 @@ pub mod builtins {
 
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(100.0);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(16.0);
-            let x = props
-                .get("x")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.content_x);
-            let y = props
-                .get("y")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.cursor_y);
-            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
-            crate::components::skeleton(ctx.scene, rect, ctx.theme);
-            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            let prop = |name: &str| props.get(name).and_then(|v| v.as_f64()).map(|v| v as f32);
+            let size = ctx.resolved_size.unwrap_or_else(|| {
+                Size::new(
+                    prop("width").unwrap_or(100.0),
+                    prop("height").unwrap_or(16.0),
+                )
+            });
+            let x = prop("x").unwrap_or(ctx.content_x);
+            let y = prop("y").unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), size);
+            let style = node.resolved.at_viewport(ctx.viewport_width);
+            let radius = if style.rounded_full {
+                Some(size.width.min(size.height) / 2.0)
+            } else {
+                style.rounded_lg.then(|| ctx.theme.card().corner_radius)
+            };
+            crate::components::skeleton::paint(ctx, rect, radius);
+            ctx.cursor_y = (y + size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }

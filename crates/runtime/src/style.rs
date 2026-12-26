@@ -420,6 +420,9 @@ pub struct ResolvedStyle {
     pub border_top: bool,
     pub border_bottom: bool,
     pub rounded_lg: bool,
+    /// `rounded-full`. Corners as round as the box allows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rounded_full: bool,
     pub shadow_sm: bool,
     /// Color tokens — keep as `Option<ColorRole>` so renderers map to themed
     /// values, not raw hex.
@@ -712,6 +715,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
         "rounded-lg" => out.rounded_lg = true,
+        "rounded-full" => out.rounded_full = true,
         "bg-muted" => out.background = Some(ColorRole::Muted),
         "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
         "bg-transparent" => out.background = Some(ColorRole::Transparent),
