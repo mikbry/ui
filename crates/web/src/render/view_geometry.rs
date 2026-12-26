@@ -255,7 +255,7 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if let Some(frame) = tree.presentation::<mikui_style::element::PaintMotion>(id) {
         let style = super::table_element_style(element)?;
         let base = tree.get(id).map_or(1., |node| node.transform.opacity);
-        style.set_property("opacity", &(base * frame.opacity).to_string())?;
+        super::set_node_opacity(&style, base * frame.opacity)?;
         if *frame == Default::default() {
             for prop in ["translate", "scale", "transform-origin", "filter"] {
                 style.remove_property(prop)?;
