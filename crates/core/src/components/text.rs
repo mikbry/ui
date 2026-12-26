@@ -4,10 +4,22 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, TextVariant};
 use super::{Component, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Text` component.
+///
+/// In a native window text is not selectable unless
+/// [`selectable`](Self::selectable) is set, because a drag over text belongs to
+/// rows, sliders and scrolling. Set it on a [`View`](super::View) for
+/// everything inside. In a page made by the DOM renderer the browser selects
+/// text and this setting changes nothing there. In the terminal the selection
+/// is the terminal's own; while an application captures the mouse, as with an
+/// open menu, most terminals need a modifier key held to drag one.
+///
+/// Preformatted text, as in a code block, cannot be selected yet, whatever
+/// this setting says.
 pub struct Text {
     content: TextContent,
     class: String,
     variant: TextVariant,
+    selectable: Option<bool>,
     origin: crate::origin::Origin,
 }
 
@@ -24,6 +36,7 @@ impl Text {
             content: TextContent::Plain(content.into()),
             class: String::new(),
             variant: TextVariant::Body,
+            selectable: None,
         }
     }
 
@@ -49,6 +62,24 @@ impl Text {
 
     pub fn variant(mut self, variant: TextVariant) -> Self {
         self.variant = variant;
+        self
+    }
+
+    /// Set whether this text can be selected and copied, over the setting of
+    /// the Views around it.
+    ///
+    /// In a native window text is not selectable unless this is set, because a
+    /// drag over text belongs to rows, sliders and scrolling. Set it on a
+    /// [`View`](super::View) for everything inside. In a page made by the DOM
+    /// renderer the browser selects text and this setting changes nothing
+    /// there. In the terminal the selection is the terminal's own; while an
+    /// application captures the mouse, as with an open menu, most terminals
+    /// need a modifier key held to drag one.
+    ///
+    /// Preformatted text, as in a code block, cannot be selected yet, whatever
+    /// this setting says.
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = Some(selectable);
         self
     }
 
@@ -83,9 +114,13 @@ impl LowerToTree for Text {
         let variant = self.variant;
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(match content {
+        let id = match content {
             TextContent::Plain(text) => tree.push_text_unchecked(parent, text, variant, style),
             TextContent::Rich(text) => tree.push_rich_text_unchecked(parent, text, variant, style),
-        })
+        };
+        if let Some(selectable) = self.selectable {
+            tree.set_selectable(id, Some(selectable));
+        }
+        Ok(id)
     }
 }

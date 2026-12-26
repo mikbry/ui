@@ -170,6 +170,7 @@ mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
 pub(crate) mod preformatted;
+pub(crate) mod selection;
 mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
@@ -623,6 +624,9 @@ pub(crate) struct WalkPaint<'a> {
     /// Where fixed panels, popovers and tooltips stay, when dialogs are
     /// centred in another viewport.
     pub anchor_viewport: Option<Rect>,
+    /// The selectable text of the window: what to highlight, and where each
+    /// selectable text was painted.
+    pub selection: Option<&'a mut selection::TextSelectionFrame>,
     // Only WgpuApp owns the trigger strip and its popup.
     #[cfg(native_shell)]
     pub menubars: Option<&'a crate::app::menubar::Menubars>,
@@ -693,6 +697,9 @@ struct CacheKey {
     /// at full, undimmed strength instead of falling back to the
     /// CPU-dimmed primitives the `false` path would have produced fresh.
     supports_disabled_layers: bool,
+    /// Zero except on the paths to selected texts, where it changes with the
+    /// selection.
+    selection: u64,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -706,6 +713,8 @@ struct CacheEntry {
     hits: Vec<HitTestEntry>,
     layouts: Vec<NodeLayout>,
     marks: frames::PaintMarks,
+    /// How the selectable texts in it are laid out.
+    texts: Vec<(NodeId, selection::Painted)>,
 }
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
@@ -1152,7 +1161,7 @@ impl WgpuLeafMeasure<'_> {
             ),
             width,
             max_lines,
-            // Per line: a text system may count its clusters from each line.
+            // Per line: right-to-left text is shaped one line at a time.
             || {
                 content
                     .split('\n')
@@ -2719,6 +2728,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
             logical_focus: None,
             scrim_in_alpha: false,
             anchor_viewport: None,
+            selection: None,
             #[cfg(native_shell)]
             menubars: None,
         },
@@ -3325,6 +3335,9 @@ pub(crate) fn label_start_offset(width: f32, advance: f32) -> f32 {
 
 pub(crate) struct PreparedLabel<'a> {
     pub measured: &'a mikui_text::TextLayout,
+    /// The layout `measured` comes from, which knows the source clusters.
+    #[cfg(feature = "opentype-shaping")]
+    pub layout: &'a mikui_text::shaping::opentype::BidiLayout,
     pub paint_runs: &'a [mikui_text::LayoutRun],
 }
 
@@ -3338,6 +3351,7 @@ pub(crate) fn walk_prepared_labels(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     labels: &PreparedLabels<'_>,
+    selection: Option<&mut selection::TextSelectionFrame>,
 ) -> Result<(WalkOutput, WalkSnapshot), MikuiError> {
     let mut snapshot = None;
     let (output, _) = walk_app_tree_inner_with_snapshot(
@@ -3346,7 +3360,10 @@ pub(crate) fn walk_prepared_labels(
         options,
         None,
         false,
-        WalkPaint::default(),
+        WalkPaint {
+            selection,
+            ..WalkPaint::default()
+        },
         Some(&mut snapshot),
         Some(labels),
     )?;
@@ -3608,6 +3625,7 @@ struct WalkLayout<'a> {
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
     labels: Option<&'a PreparedLabels<'a>>,
+    selection: Option<&'a selection::TextSelectionFrame>,
 }
 
 impl<'a> WgpuLeafMeasure<'a> {
@@ -3687,6 +3705,7 @@ fn walk_app_tree_inner(
             logical_focus: None,
             scrim_in_alpha: false,
             anchor_viewport: None,
+            selection: None,
             #[cfg(native_shell)]
             menubars: None,
         },
@@ -3729,6 +3748,7 @@ fn walk_app_tree_inner_with_snapshot(
         logical_focus,
         scrim_in_alpha,
         anchor_viewport,
+        mut selection,
         #[cfg(native_shell)]
         menubars,
     }: WalkPaint<'_>,
@@ -3929,6 +3949,11 @@ fn walk_app_tree_inner_with_snapshot(
     }
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
     logical_focus = logical_focus.filter(|&id| tree.get(id).is_some());
+    // Rows are mounted by now.
+    if let Some(selection) = selection.as_deref_mut() {
+        selection.prepare(tree, options.viewport.width, popovers);
+    }
+    let selected = selection.as_deref();
     // A command highlight can move without revising either item button.
     let highlighted_node = logical_focus
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
@@ -4035,6 +4060,7 @@ fn walk_app_tree_inner_with_snapshot(
                     text_offsets,
                     text_measure: &measure,
                     labels,
+                    selection: selected,
                 },
                 0.0,
                 &mut layouts,
@@ -4071,6 +4097,7 @@ fn walk_app_tree_inner_with_snapshot(
                         text_offsets,
                         text_measure: &measure,
                         labels,
+                        selection: selected,
                     },
                     rect,
                     &mut layouts,
@@ -4101,6 +4128,7 @@ fn walk_app_tree_inner_with_snapshot(
                 text_offsets,
                 text_measure: &measure,
                 labels,
+                selection: selected,
             },
             &mut layouts,
             &mut stats,
@@ -4154,6 +4182,7 @@ fn walk_app_tree_inner_with_snapshot(
                         text_offsets,
                         text_measure: &measure,
                         labels,
+                        selection: selected,
                     },
                     rect,
                     &mut layouts,
@@ -4262,6 +4291,7 @@ fn walk_app_tree_inner_with_snapshot(
                     text_offsets,
                     text_measure: &measure,
                     labels,
+                    selection: selected,
                 },
                 rect,
                 &mut layouts,
@@ -4285,6 +4315,10 @@ fn walk_app_tree_inner_with_snapshot(
             logical_focus,
             dismissed_tooltip,
         );
+    }
+
+    if let Some(selection) = selection {
+        selection.take_texts(&mut hit_tests);
     }
 
     if let Some(snapshot) = snapshot {
@@ -4497,6 +4531,9 @@ fn walk_node_or_cached(
         background: ctx.current_background,
         blend_space: ctx.blend_space,
         supports_disabled_layers: ctx.supports_disabled_layers,
+        selection: layout
+            .selection
+            .map_or(0, |selection| selection.key(node.id)),
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -4510,6 +4547,9 @@ fn walk_node_or_cached(
                 tape.hit(node.id, key);
             }
             stats.marks.replay(&entry.marks, ctx.scene);
+            if let Some(selection) = layout.selection {
+                selection.replay(&entry.texts);
+            }
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
@@ -4527,6 +4567,7 @@ fn walk_node_or_cached(
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
     let marks_start = stats.marks.len();
+    let texts_start = layout.selection.map_or(0, |selection| selection.mark());
 
     walk_node(
         tree,
@@ -4561,6 +4602,9 @@ fn walk_node_or_cached(
                 hits: ctx.hits[hits_start..].to_vec(),
                 layouts: layouts[layouts_start..].to_vec(),
                 marks: stats.marks.since(marks_start, primitives_start),
+                texts: layout
+                    .selection
+                    .map_or_else(Vec::new, |selection| selection.since(texts_start)),
             },
         );
         #[cfg(test)]
@@ -6961,7 +7005,6 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
-    let first_glyph = ctx.scene.primitives.len();
     let underline = crate::components::underline::hovered(ctx.tree, ctx.hovered_node, node.id)
         .or_else(|| {
             ctx.tree
@@ -6979,7 +7022,47 @@ fn render_text(
         .tree
         .presentation::<mikui_style::element::Shimmer>(node.id)
         .is_some();
-    if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
+    let prepared = layout.labels.and_then(|labels| labels.get(&node.id));
+    let selectable = layout
+        .selection
+        .filter(|_| mikui_core::text_selection::takes_part(ctx.tree, node.id));
+    let painting = selectable.map(|frame| {
+        #[cfg_attr(not(feature = "opentype-shaping"), allow(unused_mut))]
+        let mut content = content_rect;
+        #[cfg(feature = "opentype-shaping")]
+        let prepared = prepared.map(|label| {
+            if layout.geometry.is_rtl(node.id) {
+                content.origin.x +=
+                    label_start_offset(inner_width, label.measured.logical_width_px);
+            }
+            Arc::new(selection::PreparedRuns {
+                measured: label.measured.runs.clone(),
+                paint: label.paint_runs.to_vec(),
+                clusters: crate::text_selection::bidi_clusters(label.layout),
+            })
+        });
+        #[cfg(not(feature = "opentype-shaping"))]
+        let prepared = None;
+        let shape = selection::TextBox {
+            rect: content,
+            font_size,
+            line_height,
+            align,
+            weight: text_style.weight,
+            faces: layout.text_measure.text_faces(),
+            plain: !(decorated || shimmer),
+            prepared,
+        };
+        (
+            frame,
+            selection::highlight(frame, ctx, node.id, rect, shape, color),
+        )
+    });
+    // After the highlight, which no decoration repaints.
+    let first_glyph = ctx.scene.primitives.len();
+    if let Some((_, painting)) = &painting {
+        painting.glyphs(ctx);
+    } else if let Some(label) = prepared {
         let mut origin = content_rect.origin;
         if layout.geometry.is_rtl(node.id) {
             origin.x += label_start_offset(inner_width, label.measured.logical_width_px);
@@ -7070,6 +7153,7 @@ fn render_text(
             Some(_) => "",
             None => text.content.as_str(),
         };
+        let lines = ctx.scene.primitives.len();
         crate::components::underline::runs(
             ctx.scene,
             shaped.iter().map(|(run, origin)| (run.as_ref(), *origin)),
@@ -7077,6 +7161,9 @@ fn render_text(
             color,
             line,
         );
+        if let Some((_, painting)) = &painting {
+            painting.underlines(ctx, lines);
+        }
     }
     if shimmer {
         if let Some(seconds) = ctx.registry.animation_seconds {
@@ -7089,6 +7176,9 @@ fn render_text(
                 layout.geometry.is_rtl(node.id),
             );
         }
+    }
+    if let Some((frame, painting)) = painting {
+        painting.finish(frame, ctx);
     }
     if slot.is_some() {
         ctx.scene.pop_clip();

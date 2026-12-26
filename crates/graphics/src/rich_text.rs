@@ -112,6 +112,8 @@ pub(crate) struct RichLayout {
     pub width: f32,
     pub height: f32,
     pub lines: usize,
+    /// `(baseline, top, bottom)` of each line.
+    pub line_boxes: Vec<(f32, f32, f32)>,
 }
 
 impl PreparedRichText {
@@ -216,6 +218,8 @@ impl PreparedRichText {
                 }
                 // Preserve the literal character for outline-extraction fallback.
                 glyph.fallback_char = Some(ch);
+                // A character index of the whole source, not of this fragment.
+                glyph.cluster = index as u32;
                 self.glyphs[index] = Some((run_index, glyph));
             }
             self.runs.push((run, extents));
@@ -244,6 +248,7 @@ impl PreparedRichText {
             width: 0.0,
             height: 0.0,
             lines: lines.len(),
+            line_boxes: Vec::with_capacity(lines.len()),
         };
         for line in lines {
             let mut extents = self.base_line;
@@ -277,7 +282,9 @@ impl PreparedRichText {
                 run.glyphs.push(glyph);
             }
             layout.width = layout.width.max(line_width);
+            let top = layout.height;
             layout.height += extents.above + extents.below;
+            layout.line_boxes.push((baseline, top, layout.height));
         }
         layout
     }

@@ -136,6 +136,7 @@ fn translated(before: &CacheEntry, after: &CacheEntry) -> Option<CacheEntry> {
         hits,
         layouts,
         marks: before.marks.clone(),
+        texts: before.texts.clone(),
     })
 }
 
@@ -147,6 +148,7 @@ fn snapshot(cache: &WalkCache, id: NodeId) -> CacheEntry {
         hits: entry.hits.clone(),
         layouts: entry.layouts.clone(),
         marks: entry.marks.clone(),
+        texts: entry.texts.clone(),
     }
 }
 

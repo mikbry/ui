@@ -1012,7 +1012,7 @@ pub fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTest
 /// `ScrollArea` clip inside a transformed subtree lives in that scope's
 /// local space while one outside it lives in screen space, and the entry
 /// keeps a single merged bound with no record of which is which.
-fn entry_local_cursor(entry: &HitTestEntry, cursor: Point) -> Option<Point> {
+pub(crate) fn entry_local_cursor(entry: &HitTestEntry, cursor: Point) -> Option<Point> {
     let local = match &entry.transform {
         Some(transform) => transform.inverse()?.apply(cursor),
         None => cursor,

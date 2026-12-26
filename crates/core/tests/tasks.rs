@@ -831,6 +831,7 @@ fn mikui_core_depends_on_nothing_else_and_on_no_runtime() {
             "serde",
             "serde_json",
             "thiserror",
+            "unicode-segmentation",
             "wasm-bindgen",
         ]
     );

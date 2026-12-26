@@ -694,6 +694,9 @@ pub struct AppTree {
     /// trading precision for safety on the untracked-mutation path.
     epoch: u64,
     pub(crate) actions: ActionRegistry,
+    /// Rows that are built to be read and removed again. A change inside one
+    /// stays inside it: no ancestor is stamped and the tree is not dirtied.
+    pub(crate) temporary_rows: Vec<NodeId>,
     /// At most one `TextField` node is focused at a time (#312) — a
     /// singleton, same as a browser's own "one focused element" invariant,
     /// rather than a per-node `focused` flag every backend would have to
@@ -808,6 +811,7 @@ pub(crate) struct Slot {
     pub(crate) attachments: Vec<Attachment>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     pub(crate) direction: Option<Direction>,
+    pub(crate) selectable: Option<bool>,
     pub(crate) rich_text: Option<Box<crate::rich_text::RichText>>,
     pub(crate) key: Option<crate::reconcile::NodeKey>,
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
@@ -987,6 +991,7 @@ impl AppTree {
             next_revision: self.next_revision,
             epoch: self.epoch,
             actions: self.actions.stage_allocations(),
+            temporary_rows: self.temporary_rows.clone(),
             focused_text_field: self.focused_text_field,
             building: self.building,
             collections: self.collections.clone(),
@@ -1023,6 +1028,7 @@ impl AppTree {
             next_revision: 0,
             epoch: 0,
             actions: ActionRegistry::new(),
+            temporary_rows: Vec::new(),
             focused_text_field: None,
             building: false,
             reports: Default::default(),
@@ -1111,6 +1117,9 @@ impl AppTree {
                 slot.subtree_revision = revision;
             }
         }
+        if self.temporary_rows.contains(&id) {
+            return;
+        }
         let mut current = self.get(id).and_then(|n| n.parent);
         while let Some(ancestor) = current {
             let Some(slot) = self.nodes.get_mut(ancestor.index() as usize) else {
@@ -1120,6 +1129,9 @@ impl AppTree {
                 break;
             }
             slot.subtree_revision = revision;
+            if self.temporary_rows.contains(&ancestor) {
+                return;
+            }
             current = slot.node.as_ref().and_then(|n| n.parent);
         }
         self.dirty = true;
@@ -1216,6 +1228,7 @@ impl AppTree {
         if self.get(id).is_none()
             || self.inherits_disabled(id)
             || self.focused_text_field == Some(id)
+            || self.in_temporary_row(id)
         {
             return false;
         }
@@ -1225,6 +1238,13 @@ impl AppTree {
         }
         self.touch(id);
         true
+    }
+
+    /// A temporary row cannot take the focus: it is gone before any use.
+    fn in_temporary_row(&self, id: NodeId) -> bool {
+        !self.temporary_rows.is_empty()
+            && std::iter::successors(self.get(id), |node| self.get(node.parent?))
+                .any(|node| self.temporary_rows.contains(&node.id))
     }
 
     /// Clear the focused `TextField` slot, if one is set (#312). Returns
@@ -1711,6 +1731,58 @@ impl AppTree {
         slot.direction = direction;
         self.touch(id);
         true
+    }
+
+    /// The text selection setting declared on this Text or View, before
+    /// inheritance. Like [`local_direction`](Self::local_direction), it is
+    /// omitted from structural node snapshots.
+    pub fn local_selectable(&self, id: NodeId) -> Option<bool> {
+        self.get(id)?;
+        self.nodes[id.index() as usize].selectable
+    }
+
+    /// The nearest explicit setting, including the node's own.
+    pub fn selectable_scope(&self, id: NodeId) -> Option<bool> {
+        let mut node = self.get(id)?;
+        loop {
+            if let Some(selectable) = self.local_selectable(node.id) {
+                return Some(selectable);
+            }
+            node = self.get(node.parent?)?;
+        }
+    }
+
+    /// Set whether the text of a Text or View can be selected, or clear the
+    /// setting to restore inheritance. Returns `false` for another kind of
+    /// node and when nothing changes.
+    pub fn set_selectable(&mut self, id: NodeId, selectable: Option<bool>) -> bool {
+        if !matches!(
+            self.get(id).map(|node| &node.kind),
+            Some(NodeKind::View(_) | NodeKind::Text(_))
+        ) {
+            return false;
+        }
+        let slot = &mut self.nodes[id.index() as usize];
+        if slot.selectable == selectable {
+            return false;
+        }
+        slot.selectable = selectable;
+        self.touch(id);
+        self.touch_selectable_heirs(id);
+        true
+    }
+
+    /// Revise every node that inherits the selectable setting of `id`: what
+    /// is painted for it, and kept by its revision, follows that setting.
+    pub(crate) fn touch_selectable_heirs(&mut self, id: NodeId) {
+        let children = |tree: &Self, id| tree.get(id).map(|node| node.children.clone());
+        let mut pending = children(self, id).unwrap_or_default();
+        while let Some(id) = pending.pop() {
+            if self.local_selectable(id).is_none() {
+                pending.extend(children(self, id).unwrap_or_default());
+                self.touch(id);
+            }
+        }
     }
 
     /// Append a `Text` under `parent`.
@@ -2815,6 +2887,13 @@ impl AppTree {
             self.get(parent).is_some(),
             "AppTree::push_*: parent NodeId {parent:?} is stale or never existed"
         );
+        let id = self.attach_new(parent, kind, class);
+        self.touch(id);
+        id
+    }
+
+    /// A new node under `parent`, not yet stamped as a change.
+    fn attach_new(&mut self, parent: NodeId, kind: NodeKind, class: StyleClass) -> NodeId {
         let id = self.alloc_node(Some(parent), kind, class);
         #[cfg(debug_assertions)]
         {
@@ -2832,8 +2911,16 @@ impl AppTree {
             parent_node.children.push(id);
         }
         self.note_names(id);
-        self.touch(id);
         id
+    }
+
+    /// An empty View under `area` that is a temporary row from the start.
+    pub(crate) fn push_temporary_row(&mut self, area: NodeId) -> NodeId {
+        let kind = NodeKind::View(ViewProps::default());
+        let row = self.attach_new(area, kind, StyleClass::default());
+        self.temporary_rows.push(row);
+        self.touch(row);
+        row
     }
 
     /// Remove `id` and every descendant, releasing each freed slot's
@@ -2862,7 +2949,9 @@ impl AppTree {
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.retain(|child| *child != id);
         }
-        self.touch(parent);
+        if !self.temporary_rows.contains(&id) {
+            self.touch(parent);
+        }
         self.settle_actions(actions);
         removed
     }
@@ -3019,6 +3108,7 @@ impl AppTree {
         let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
+        slot.selectable = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -3068,6 +3158,7 @@ impl AppTree {
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,
+                selectable: None,
                 node: Some(Node {
                     id,
                     parent,

@@ -18,6 +18,8 @@ serde = { workspace = true, optional = true }
 # `NodeKind::Custom` extension slot, whose `props` field is a
 # `serde_json::Value` (#189).
 serde_json = { workspace = true }
+# Grapheme clusters, so that a double click keeps a mark with its letter.
+unicode-segmentation = "1.13.2"
 # Decode support for `components::Image`'s encoded-bytes source (#196):
 # PNG via `png` (promoted here from its previous `mikui-graphics` dev-dependency
 # role — see that crate's `Cargo.toml`), WebP via `image-webp`. Decoding

@@ -414,6 +414,14 @@ pub enum TextError {
 /// implementation can be swapped (bitmap → SFNT → Slug) without source
 /// changes on the consumer side.
 ///
+/// Bytes of a source that are shaped together, and their bidi level. See
+/// [`TextSystem::layout_with_clusters`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextCluster {
+    pub bytes: std::ops::Range<usize>,
+    pub level: u8,
+}
+
 /// Implementors must be `Send + Sync + 'static` so the renderer can hold an
 /// `Arc<dyn TextSystem>` across threads.
 pub trait TextSystem: Send + Sync + 'static {
@@ -452,6 +460,23 @@ pub trait TextSystem: Send + Sync + 'static {
     /// widths should instead prepare once and wrap many times (see
     /// [`TextEngine`](crate::TextEngine)) so shaping is not repeated per width.
     fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun>;
+
+    /// [`layout`](Self::layout) together with the source clusters of its
+    /// glyphs, for a caller that maps glyphs back to the source, as text
+    /// selection does.
+    ///
+    /// The clusters are `None` when every character of the source is its own
+    /// left-to-right cluster, which is the default. They are given for text
+    /// shaped right to left, where one glyph can stand for several characters
+    /// and the glyph only names the first of them.
+    fn layout_with_clusters(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<std::sync::Arc<[TextCluster]>>) {
+        (self.layout(text, spec, max_width_px), None)
+    }
 
     /// Perform the **width-invariant** half of layout: shape `text` under
     /// `spec` into glyphs, advances, and vertical line metrics. The result is

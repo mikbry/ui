@@ -285,7 +285,8 @@ impl WgpuApp {
     }
 
     pub(super) fn page_hover(&self, scale: f64) -> Option<NodeId> {
-        if self.over_toast() {
+        // Nothing is hovered while a drag selects text.
+        if self.over_toast() || self.dragging_text() {
             return None;
         }
         self.pointer.hovered(&self.hit_tests, scale)
@@ -382,6 +383,7 @@ impl WgpuApp {
             || self.scroll_drag.is_some()
             || self.interaction.text_field_drag.is_some()
             || self.interaction.text_field_click_gesture.is_some()
+            || self.owns_text_release()
         {
             return false;
         }
@@ -422,6 +424,7 @@ impl WgpuApp {
         self.menubars.cancel_press();
         self.comboboxes.press = None;
         self.cancel_context_press();
+        self.text_gesture = None;
         self.left_press = LeftPress::Idle;
         self.navigation_pointer_press = false;
         self.pointer.cancel();
