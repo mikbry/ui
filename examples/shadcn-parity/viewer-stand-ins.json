@@ -188,9 +188,6 @@
     "field/select": [
       {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
     ],
-    "field/switch": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
     "field/choice-card": [
       {"part": "Radio Group with choice cards", "shown": "Radio Cards", "missing": "nothing in the library: the example does not use Radio Group", "renderers": ["dom", "webgpu"]}
     ],
@@ -357,8 +354,7 @@
       {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
     ],
     "select/align-item": [
-      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today, and the option that aligns the list with the trigger", "renderers": ["dom", "webgpu"]},
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today, and the option that aligns the list with the trigger", "renderers": ["dom", "webgpu"]}
     ],
     "select/groups": [
       {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
@@ -413,26 +409,7 @@
     "spinner/rtl": [
       {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
     ],
-    "switch/demo": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
-    "switch/description": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
-    "switch/choice-card": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer. There is no choice card for it either", "renderers": ["dom", "webgpu"]}
-    ],
-    "switch/disabled": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
-    "switch/invalid": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
-    "switch/sizes": [
-      {"part": "Switch", "shown": "Toggle, twice the same size", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
-    ],
     "switch/rtl": [
-      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]},
       {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
     ]
   }

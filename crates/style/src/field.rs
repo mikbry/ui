@@ -1,5 +1,7 @@
 //! Spacing and typography for ordinary elements in a form field.
 
+use crate::measured::shadcn_nova::choice_card;
+
 /// Maximum inline size for a field or a collection of fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldWidth {
@@ -76,7 +78,7 @@ pub fn field() -> FieldRecipe {
         field_vertical: "flex flex-col gap-2",
         field_centered: "flex items-center gap-2",
         option: "field-option",
-        option_padding: 10,
+        option_padding: choice_card::ROOT_PADDING.left as u32,
         content: "flex flex-col flex-1",
         content_gap: 2,
         responsive_min_width: 448,

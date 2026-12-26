@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use mikui_core::components::{
-    Field, FieldGroup, FieldOrientation, FieldWidth, Select, SelectOption, Toggle, View,
+    Field, FieldGroup, FieldOrientation, FieldWidth, Select, SelectOption, Switch, View,
 };
 
 use super::{viewer_rows::Rows, viewer_rtl::localized_with_query};
@@ -45,7 +45,7 @@ fn align_item() -> FieldGroup {
     FieldGroup::new()
         .width(FieldWidth::Xs)
         .child(
-            Field::new("Align Item", Toggle::new().checked(true))
+            Field::new("Align Item", Switch::new().id("align-item").checked(true))
                 .description("Toggle to align the item with the trigger.")
                 .orientation(FieldOrientation::Horizontal),
         )
