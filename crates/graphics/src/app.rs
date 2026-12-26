@@ -281,6 +281,22 @@ enum LeftPress {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod hover_cards;
+#[cfg(not(target_arch = "wasm32"))]
+mod previews;
+
+/// Real time, unless a test gives its own.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+struct Clock(Option<std::rc::Rc<dyn Fn() -> std::time::Instant>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Clock {
+    fn now(&self) -> std::time::Instant {
+        self.0
+            .as_ref()
+            .map_or_else(std::time::Instant::now, |read| read())
+    }
+}
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
@@ -291,6 +307,9 @@ mod hover_cards;
 /// per-frame hit-test buffer. Both are `Option` so the same struct shape
 /// compiles on wasm consumers that don't pull in winit.
 pub struct WgpuApp {
+    /// The time every retained timer and deadline of this host reads.
+    #[cfg(not(target_arch = "wasm32"))]
+    clock: Clock,
     #[cfg(not(target_arch = "wasm32"))]
     comboboxes: combobox::Comboboxes,
     #[cfg(not(target_arch = "wasm32"))]
@@ -395,6 +414,9 @@ pub struct WgpuApp {
     menubars: menubar::Menubars,
     #[cfg(not(target_arch = "wasm32"))]
     context_popup: Option<context_menu::Popup>,
+    /// The menus with `entries`. What the user checked in one outlives it.
+    #[cfg(not(target_arch = "wasm32"))]
+    rich_menus: crate::dropdowns::Dropdowns,
     #[cfg(not(target_arch = "wasm32"))]
     popovers: mikui_core::components::popover::Popovers,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
@@ -753,6 +775,8 @@ pub struct WgpuApp {
     appkit_key_owner: HashMap<PhysicalKey, Option<NodeId>>,
     #[cfg(not(target_arch = "wasm32"))]
     hover_cards: hover_cards::HoverCards,
+    #[cfg(not(target_arch = "wasm32"))]
+    previews: previews::PreviewState,
     /// Shared flag a clipboard cut/paste callback sets once its mutation
     /// actually applies (#459 review follow-up). `PlatformHost::
     /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
@@ -1065,6 +1089,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             context_popup: None,
             #[cfg(not(target_arch = "wasm32"))]
+            rich_menus: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             popovers: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             layouts: Vec::new(),
@@ -1153,6 +1179,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             key_pressed_button: None,
             #[cfg(not(target_arch = "wasm32"))]
+            clock: Clock::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             caret_blink_anchor: std::time::Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_last_visible: None,
@@ -1164,6 +1192,8 @@ impl WgpuApp {
             appkit_key_owner: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             hover_cards: hover_cards::HoverCards::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            previews: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2126,8 +2156,9 @@ impl WgpuApp {
                 1.0
             }
             Some(anchor) => {
-                let (delta, done) =
-                    mikui_runtime::animation::focus_ring_fade_progress(anchor.elapsed());
+                let (delta, done) = mikui_runtime::animation::focus_ring_fade_progress(
+                    self.clock.now().saturating_duration_since(anchor),
+                );
                 if done {
                     self.focus_ring_fade_anchor = None;
                 }
@@ -2197,7 +2228,7 @@ impl WgpuApp {
                 // before #351, is strictly better than that for a host with
                 // no driver to ever toggle it again.
                 caret_visible: (self.state.is_none() && !self.owner_loop)
-                    || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
+                    || mikui_runtime::animation::caret_visible(self.caret_blink_elapsed()),
                 focus_ring_fade_delta,
                 #[cfg(not(target_arch = "wasm32"))]
                 root_backdrop: self.walk_root_backdrop(),
@@ -2365,9 +2396,11 @@ impl WgpuApp {
                 );
                 context_menu::paint(
                     &mut self.context_popup,
+                    &mut self.rich_menus,
                     core_ref.tree_mut(),
                     &mut out.scene,
                     &mut out.hit_tests,
+                    &out.layouts,
                     &metrics,
                     self.interaction.focused_node,
                     backdrop,
@@ -2399,7 +2432,7 @@ impl WgpuApp {
                 registry.animation_slots.take().unwrap_or_default(),
                 &mut self.scene,
                 pixel,
-                std::time::Instant::now(),
+                self.clock.now(),
             );
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
@@ -2448,12 +2481,14 @@ impl WgpuApp {
             let core = self.core.as_ref().expect("checked Some above");
             let drawer_open = self.sidebar_modal().is_some();
             let backdrop = self.chrome_backdrop();
+            let now = self.clock.now();
             self.toasts.paint(
                 core.borrow().tree(),
                 &mut self.scene,
                 &self.theme,
                 drawer_open,
                 backdrop,
+                now,
             );
             let navigation_changed = self.reconcile_navigation_layout();
             if !self.update_hovered_node()
@@ -2502,7 +2537,7 @@ impl WgpuApp {
     /// dirty in that case, so the next frame's call retries).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_frame(&mut self) -> bool {
-        self.refresh_toasts(std::time::Instant::now());
+        self.refresh_toasts(self.clock.now());
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -2511,9 +2546,7 @@ impl WgpuApp {
             return false;
         };
         if !core.borrow().tree().is_dirty() && !self.tree_repaint {
-            return self
-                .animations
-                .tick(&mut self.scene, std::time::Instant::now());
+            return self.animations.tick(&mut self.scene, self.clock.now());
         }
         self.try_rebuild_scene_from_tree()
     }
@@ -2688,6 +2721,9 @@ impl WgpuApp {
             self.reset_resizable_input();
             self.menubars
                 .lose_window_focus(self.interaction.focused_node);
+            if self.open_rich_trigger().is_some() {
+                self.dismiss_context_popup();
+            }
             return;
         };
         if !session.accepts(snapshot) {
@@ -2792,6 +2828,9 @@ impl WgpuApp {
                 if self.move_resizable_drag(pointer, cursor) {
                     return;
                 }
+                if self.open_rich_trigger().is_some() {
+                    self.hover_context_row(cursor);
+                }
                 self.hover_menubar(cursor);
                 self.update_scroll_thumb_drag(cursor);
                 self.update_slider_drag(cursor);
@@ -2829,7 +2868,7 @@ impl WgpuApp {
                 {
                     return;
                 }
-                self.handle_mouse_press(cursor, std::time::Instant::now());
+                self.handle_mouse_press(cursor, self.clock.now());
             }
             AppKitInput::PointerButton { pressed: false, .. } => {
                 if self.route_toast_mouse(device, Some(crate::platform::ElementState::Released))
@@ -3076,7 +3115,8 @@ impl WgpuApp {
         });
         // This host takes no retry at once from the answer, so pace it.
         if at_once && !drawn {
-            app.retry_skipped_frame(std::time::Instant::now());
+            let now = app.clock.now();
+            app.retry_skipped_frame(now);
         }
         drawn
     }
@@ -3104,7 +3144,7 @@ impl WgpuApp {
     ///   another frame and keep first paint pending.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_render_outcome_for_redraw(&mut self, outcome: RenderOutcome) -> bool {
-        self.record_render_outcome(outcome, std::time::Instant::now())
+        self.record_render_outcome(outcome, self.clock.now())
     }
 
     /// [`handle_render_outcome_for_redraw`](Self::handle_render_outcome_for_redraw)
@@ -3117,6 +3157,7 @@ impl WgpuApp {
                 self.skipped_frames.reset();
                 self.presented_frame_count += 1;
                 self.present_toasts();
+                self.rich_menus.presented();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
@@ -4106,8 +4147,7 @@ impl WgpuApp {
             let interactive_view = matches!(node.kind, NodeKind::View(_))
                 && mikui_core::components::view_input::ViewInput::focus_target(tree, id)
                     == Some(id);
-            if walked.contains(&id)
-                && (interactive_view || crate::walker::is_keyboard_focusable(node))
+            if walked.contains(&id) && (interactive_view || crate::walker::is_tab_stop(tree, node))
             {
                 out.push(id);
             }
@@ -4164,6 +4204,7 @@ impl WgpuApp {
             | self.blur_navigation_menus()
             | self.blur_combobox()
             | self.close_all_open_hover_cards()
+            | self.cancel_previews()
     }
 
     /// Cancel held input when focus or modal ownership changes. A delayed
@@ -4209,11 +4250,23 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        if self.dismiss_context_popup()
+        if self.escape_rich_submenu()
+            || self.dismiss_context_popup()
             || (self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox())
         {
             self.cancel_pending_gestures();
             return true;
+        }
+        if !self.has_open_alert_dialog() {
+            // As on the canvas, an open list or `Popover::new` takes Escape
+            // before a preview does, also one that it stands inside. Context
+            // menus and a Combobox came first above.
+            if self.popovers.top().is_none()
+                && (self.close_select_beside_preview() || self.escape_preview())
+            {
+                return true;
+            }
+            self.cancel_pending_previews(None);
         }
         if self.popovers.top().is_some() && !self.has_open_alert_dialog() {
             if self.close_focused_open_select() || self.close_all_open_context_menus() {
@@ -6120,6 +6173,13 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn caret_blink_elapsed(&self) -> std::time::Duration {
+        self.clock
+            .now()
+            .saturating_duration_since(self.caret_blink_anchor)
+    }
+
     /// Restarts the caret blink phase (#351/#459): resets
     /// [`WgpuApp::caret_blink_anchor`] to "now" and clears
     /// [`WgpuApp::caret_blink_last_visible`] so the next
@@ -6138,7 +6198,7 @@ impl WgpuApp {
     /// two gaps #459 itself was filed for.
     #[cfg(not(target_arch = "wasm32"))]
     fn restart_caret_blink(&mut self) {
-        self.caret_blink_anchor = std::time::Instant::now();
+        self.caret_blink_anchor = self.clock.now();
         self.caret_blink_last_visible = None;
     }
 
@@ -6215,7 +6275,7 @@ impl WgpuApp {
             // phase already happens to be running (which could be "off").
             self.restart_caret_blink();
             // #457: start this field's focus-ring fade from idle chrome.
-            self.focus_ring_fade_anchor = Some(std::time::Instant::now());
+            self.focus_ring_fade_anchor = Some(self.clock.now());
         } else if changed {
             // #457: clicked away from a text field (empty space or another
             // control) — no fade to animate into idle chrome.
@@ -6561,6 +6621,8 @@ impl WgpuApp {
             return self.update_armed_node() || key_cancelled || had_preedit || combobox_closed;
         }
         let preview_closed = self.dismiss_hover_card_outside(cursor);
+        let pressed = crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node);
+        self.cancel_pending_previews(pressed);
         let popup_closed =
             combobox_closed | self.dismiss_menubar_outside(cursor) | self.dismiss_context_popup();
         if popup_closed {
@@ -7556,12 +7618,16 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
             )
         };
-        if !is_trigger {
+        let rich = context_menu::is_rich(core.borrow().tree(), id);
+        if !is_trigger && !rich {
             return false;
         }
 
         if self.ctrl_held || self.cmd_held || self.alt_held {
             return false;
+        }
+        if rich {
+            return self.rich_menu_key(id, physical_key, repeat);
         }
         if physical_key == PhysicalKey::Code(KeyCode::ContextMenu) && !self.shift_held
             || physical_key == PhysicalKey::Code(KeyCode::F10) && self.shift_held
@@ -9119,7 +9185,7 @@ impl WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
-                        if self.handle_mouse_press(cursor, std::time::Instant::now()) {
+                        if self.handle_mouse_press(cursor, self.clock.now()) {
                             self.rebuild_scene_from_tree();
                             self.redraw_window();
                         }
@@ -9140,7 +9206,7 @@ impl WgpuApp {
                 self.apply_font_preference();
                 self.apply_contrast_preference();
                 self.sync_renderer_to_current_window_size();
-                self.refresh_toasts(std::time::Instant::now());
+                self.refresh_toasts(self.clock.now());
                 // If the tree dirtied between events, rebuild before
                 // painting — or (#351) if the caret blink phase flipped
                 // since the last rebuild: `AppTree::is_dirty` has no way
@@ -9256,8 +9322,8 @@ impl WgpuApp {
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
         self.bind_interaction();
-        let now = std::time::Instant::now();
-        let (hover_changed, hover_deadline) = self.update_hover_cards(now);
+        let now = self.clock.now();
+        let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
         let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
         due |= !self.surface_occluded && self.skipped_frames.take_due(now);
         // An expired retry is consumed here, as in the winit tick, so a frame
@@ -9284,7 +9350,7 @@ impl WgpuApp {
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
         if focused {
-            let elapsed = self.caret_blink_anchor.elapsed();
+            let elapsed = self.caret_blink_elapsed();
             let visible = mikui_runtime::animation::caret_visible(elapsed);
             if self.caret_blink_last_visible != Some(visible) {
                 self.caret_blink_last_visible = Some(visible);
@@ -9330,7 +9396,7 @@ impl WgpuApp {
         // delayed an extra tick purely because `resize_redraw_pump_armed`
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
-        let now = std::time::Instant::now();
+        let now = self.clock.now();
         let animation_changed = !self.surface_occluded
             && self.retry_deadline().is_none()
             && self.animations.tick(&mut self.scene, now);
@@ -9345,11 +9411,11 @@ impl WgpuApp {
             self.redraw_window();
         }
         // #582: ticked unconditionally, before the caret-blink early
-        // return just below — a `HoverCard`'s own open/close delay has
+        // return just below — a hover card's or preview's delay has
         // nothing to do with whether a text field happens to be focused,
         // so it must never be skipped by that return.
-        let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
-        if self.refresh_toasts(now) || hover_card_changed {
+        let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
+        if self.refresh_toasts(now) || hover_changed {
             self.rebuild_scene_from_tree();
             self.redraw_window();
         }
@@ -9358,7 +9424,7 @@ impl WgpuApp {
             .core
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
-        let next_deadline = hover_card_deadline
+        let next_deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
@@ -9373,7 +9439,7 @@ impl WgpuApp {
             return next_deadline;
         }
 
-        let elapsed = self.caret_blink_anchor.elapsed();
+        let elapsed = self.caret_blink_elapsed();
         let now_visible = mikui_runtime::animation::caret_visible(elapsed);
         if self.caret_blink_last_visible != Some(now_visible) {
             self.caret_blink_last_visible = Some(now_visible);

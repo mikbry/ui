@@ -3,7 +3,7 @@
 //! them for one event at a time.
 
 use std::sync::Weak;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mikui_core::application::{Application, EventContext, RunningWindow};
 use mikui_core::error::MikuiError;
@@ -222,9 +222,10 @@ impl Shell {
             PlatformEvent::Waiting => {
                 let next = self.act(window, context.platform, |app| app.on_about_to_wait_tick());
                 if let Some(next) = next {
+                    let now = self.app.clock.now();
                     context
                         .platform
-                        .set_timer(next.saturating_duration_since(Instant::now()), TICK);
+                        .set_timer(next.saturating_duration_since(now), TICK);
                 }
             }
             _ => {}
@@ -458,6 +459,9 @@ fn lay_out_once(
 #[path = "shell_platform_tests.rs"]
 mod platform_tests;
 #[cfg(test)]
+#[path = "shell_preview_tests.rs"]
+mod preview_tests;
+#[cfg(test)]
 #[path = "shell_views_tests.rs"]
 mod views_tests;
 
@@ -465,6 +469,7 @@ mod views_tests;
 mod tests {
     use std::cell::Cell;
     use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::time::Instant;
 
     use super::*;
     use mikui_core::application::Window;

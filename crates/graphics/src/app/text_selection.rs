@@ -165,6 +165,7 @@ impl WgpuApp {
         // These popups take the press first.
         if self.over_combobox_popup(cursor)
             || self.context_panel_at(cursor).is_some()
+            || self.rich_menus.contains(cursor)
             || self.over_menubar(cursor)
         {
             return false;

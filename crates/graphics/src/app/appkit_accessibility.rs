@@ -928,7 +928,16 @@ fn overlay_role(
                 }),
             )
         }
-        AccessRole::Group if props(runtime, "context_menu_trigger").is_some() => {
+        AccessRole::Group
+            if props(runtime, "context_menu_trigger")
+                .or_else(|| {
+                    props(
+                        runtime,
+                        mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER,
+                    )
+                })
+                .is_some() =>
+        {
             (AccessibilityRole::Group, None)
         }
         // A toast or a preview, and the buttons of a toast.

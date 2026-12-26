@@ -161,6 +161,7 @@ fn mapped(tree: &AppTree, placed: &HashSet<NodeId>, id: NodeId) -> bool {
                             type_name.as_str(),
                             "select"
                                 | "context_menu_trigger"
+                                | mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER
                                 | "hover_card_trigger"
                                 | "alert_dialog_trigger"
                                 | "menubar"

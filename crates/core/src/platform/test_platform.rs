@@ -81,6 +81,8 @@ pub struct TestPlatform {
     /// Windows with a redraw not yet delivered, each once, oldest first.
     redraws: VecDeque<WindowId>,
     now: Duration,
+    /// `now`, for the readers [`Self::clock`] hands out.
+    shared_now: Arc<Mutex<Duration>>,
     timers: Vec<Timer>,
     timer_order: u64,
     clipboard: String,
@@ -118,6 +120,7 @@ impl TestPlatform {
             events: VecDeque::new(),
             redraws: VecDeque::new(),
             now: Duration::ZERO,
+            shared_now: Arc::default(),
             timers: Vec::new(),
             timer_order: 0,
             clipboard: String::new(),
@@ -158,6 +161,12 @@ impl TestPlatform {
     /// Virtual time: the due time of the last timer that fired.
     pub fn now(&self) -> Duration {
         self.now
+    }
+
+    /// Reads [`Self::now`] while `run` holds the platform.
+    pub fn clock(&self) -> impl Fn() -> Duration + 'static {
+        let now = Arc::clone(&self.shared_now);
+        move || *now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How often the loop was signalled. Coalesced wakes signal it once.
@@ -272,6 +281,10 @@ impl TestPlatform {
         let timer = self.timers.remove(next);
         self.after_redraw = false;
         self.now = timer.due;
+        *self
+            .shared_now
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = timer.due;
         Some(timer.token)
     }
 

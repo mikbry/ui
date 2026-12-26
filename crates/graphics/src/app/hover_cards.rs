@@ -103,7 +103,14 @@ impl WgpuApp {
             })
             .filter(|entry| !entry.disabled)
             .and_then(|entry| hover_card::trigger_for(tree, entry.node));
+        // As for the page's hover, a drag that selects text enters nothing.
+        let dragging = self.dragging_text();
         let cards = &mut self.hover_cards;
+        let pointer_trigger = if dragging {
+            cards.sources[0]
+        } else {
+            pointer_trigger
+        };
         let sources = [
             pointer_trigger,
             self.interaction
@@ -172,6 +179,11 @@ impl WgpuApp {
         changed |= cards.owner.take().is_some() || !cards.overlays.is_empty();
         cards.sources = [None; 2];
         cards.overlays = OverlayStack::default();
+        drop(core);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            changed |= self.cancel_previews();
+        }
         changed
     }
 

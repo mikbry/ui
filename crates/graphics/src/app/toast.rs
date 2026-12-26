@@ -106,12 +106,13 @@ impl RetainedToasts {
         theme: &WgpuTheme,
         drawer_open: bool,
         backdrop: crate::types::Color,
+        now: Instant,
     ) {
         self.painted.clear();
         if self.stacks.is_empty() && self.presented.is_empty() {
             return;
         }
-        self.refresh(tree, Instant::now());
+        self.refresh(tree, now);
         // The walker already painted the modal surface. Keep expiring rows
         // while it owns the window, without painting over it or taking hits.
         self.modal = drawer_open || !alert_dialog::open_trigger_ids(tree).is_empty();
@@ -198,7 +199,7 @@ impl WgpuApp {
             let mut core = core.borrow_mut();
             let tree = core.tree_mut();
             ToastViewport::placement(tree, mount)?;
-            self.toasts.refresh(tree, Instant::now());
+            self.toasts.refresh(tree, self.clock.now());
             let stacks = &mut self.toasts.stacks;
             let stack = match stacks.iter_mut().find(|stack| stack.mount == mount) {
                 Some(stack) => stack,

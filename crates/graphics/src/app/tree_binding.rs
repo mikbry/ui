@@ -48,8 +48,13 @@ impl WgpuApp {
         self.menubars = Default::default();
         self.menubars.escape_held = escape_held;
         self.context_popup = None;
+        self.rich_menus = Default::default();
         self.popovers = Default::default();
         self.hover_cards = Default::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.previews = Default::default();
+        }
         self.navigation_menus.clear();
         self.navigation_pointer_press = false;
         self.sidebar = None;

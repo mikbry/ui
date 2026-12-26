@@ -296,3 +296,28 @@ Group
         Group
           Button "Follow" invoke
 Button "After" invoke
+== context entries
+Text "Text before"
+Group
+  Group "Target" expanded controls=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" invoke
+      MenuItem "Unavailable" disabled
+      Text "View"
+      CheckBoxItem "Ticked" invoke on
+      MenuItem "More" invoke collapsed stays-open
+Button "After" invoke
+== context entries, submenu
+Text "Text before"
+Group
+  Group "Target" expanded controls=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" invoke
+      MenuItem "Unavailable" disabled
+      Text "View"
+      CheckBoxItem "Ticked" invoke on
+      MenuItem "More" invoke expanded stays-open controls=Menu:More
+        Menu "More"
+          MenuItem "Nested" invoke
+          RadioItem "Small" invoke selected
+Button "After" invoke
