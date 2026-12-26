@@ -2420,7 +2420,10 @@ fn layout_container(
             )
         };
         let content = at(None);
-        let ratio = content.size.width / VIDEO_ASPECT;
+        let limit = style
+            .max_height
+            .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX);
+        let ratio = (content.size.width / VIDEO_ASPECT).min(limit);
         return if content.size.height < ratio {
             at(Some(ratio))
         } else {

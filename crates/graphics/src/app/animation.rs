@@ -916,6 +916,17 @@ mod tests {
         }
 
         #[test]
+        fn a_growing_bar_keeps_its_width_in_a_box_sized_by_its_content() {
+            let view = View::new()
+                .class("flex flex-col w-80 items-center")
+                .child(View::new().class("flex flex-col").child(bar("flex-1")));
+            let app = app(view, WgpuTheme::default());
+            let rect = painted(&app)[0].0.rect;
+            // 100 px, centered in 320 px.
+            assert_eq!((rect.origin.x, rect.size.width), (110.0, 100.0));
+        }
+
+        #[test]
         fn fill_and_radius_come_from_the_reference_and_the_class() {
             for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
                 let view = View::new()

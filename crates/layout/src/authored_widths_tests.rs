@@ -5,8 +5,7 @@ use mikui_runtime::{AppTree, ButtonVariant, Direction, NodeId, ResolvedStyle, Te
 
 use super::*;
 
-/// Custom leaves measure as a skeleton does: authored sizes, else 100 x 16,
-/// and nothing for a growing one's natural width.
+/// Custom leaves measure as a skeleton does: authored sizes, else 100 x 16.
 struct Boxes;
 
 impl LeafMeasure for Boxes {
@@ -45,17 +44,13 @@ impl LeafMeasure for Boxes {
         _: &str,
         props: &serde_json::Value,
         style: &ResolvedStyle,
-        width: Option<f32>,
+        _: Option<f32>,
     ) -> Measured {
         let own = props["width"]
             .as_f64()
             .map(|w| w as f32)
             .or_else(|| explicit_width_px(style));
-        let width = if style.flex_grow && own.is_none() && width.is_none() {
-            0.0
-        } else {
-            own.unwrap_or(100.0)
-        };
+        let width = own.unwrap_or(100.0);
         Measured::new(width, explicit_height_px(style).unwrap_or(16.0))
     }
 }
@@ -331,4 +326,20 @@ fn an_authored_width_is_not_a_growing_skeletons_basis() {
     let column = view(&mut tree, root, "flex flex-col w-80 items-center");
     let kept = sized_bar(&mut tree, column, "flex-1 w-full");
     assert_eq!(widths(&tree, 800.0, &[kept]), [96.0]);
+}
+
+#[test]
+fn a_height_cap_applies_to_the_ratio_before_children_are_placed() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let capped = view(
+        &mut tree,
+        root,
+        "w-80 aspect-video max-h-20 flex flex-col justify-center",
+    );
+    let child = view(&mut tree, capped, "h-5");
+    let layout = compute_layout(&tree, Size::new(800.0, 600.0), &Boxes);
+    let (outer, inner) = (layout.get(capped).unwrap(), layout.get(child).unwrap());
+    assert_eq!(outer.size.height, 80.0);
+    assert_eq!(inner.origin.y - outer.origin.y, 30.0);
 }
