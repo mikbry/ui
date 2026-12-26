@@ -158,6 +158,7 @@ impl AppTree {
         if self.takes_no_input(id) {
             return;
         }
+        self.dropped_held.remove(&id);
         self.compositions.entry(id).or_insert(Composition {
             before,
             held: None,
@@ -318,7 +319,9 @@ impl AppTree {
     /// The input method has finished. If the text differs from the one at the
     /// start, queue one report with it and drop the held text: the handler, or
     /// the next view run, decides then. Otherwise show the held text, without
-    /// a report. Does nothing when no composition is open.
+    /// a report. Does nothing when no composition is open. A component that
+    /// normalises its text can still ask for a dropped one with
+    /// [`show_dropped_held_text`](Self::show_dropped_held_text).
     pub fn end_text_composition(&mut self, id: NodeId) {
         let Some(Composition { before, held, .. }) = self.compositions.remove(&id) else {
             return;
@@ -330,9 +333,40 @@ impl AppTree {
             // Not `queue_text_report`: a field disabled meanwhile still
             // reports what was typed.
             self.push_text_report(id);
+            if let Some(held) = held {
+                let dropped = (before.text, shown.text, held);
+                self.dropped_held.insert(id, dropped);
+            }
         } else if let Some(held) = held {
             self.show_held(id, &held);
         }
+    }
+
+    /// Whether [`show_dropped_held_text`](Self::show_dropped_held_text) has
+    /// yet to be asked: the ended text is then best left as it is.
+    pub fn has_dropped_held_text(&self, id: NodeId) -> bool {
+        self.dropped_held.contains_key(&id)
+    }
+
+    /// For a component that normalises its text, after the end of a
+    /// composition that dropped a held write. If `unchanged`, given the text at
+    /// the start and the ended one, says that they read the same, show the held write as after a
+    /// cancel, and return `true`. Ask before writing the normalised text: a
+    /// later write wins, and nothing is shown then. It can be asked once.
+    pub fn show_dropped_held_text(
+        &mut self,
+        id: NodeId,
+        unchanged: impl FnOnce(&str, &str) -> bool,
+    ) -> bool {
+        let Some((start, ended, held)) = self.dropped_held.remove(&id) else {
+            return false;
+        };
+        let untouched = self.editor_text(id).is_some_and(|now| now.text == ended);
+        if !untouched || !unchanged(&start, &ended) {
+            return false;
+        }
+        self.show_held(id, &held);
+        true
     }
 
     fn show_held(&mut self, id: NodeId, held: &HeldText) {

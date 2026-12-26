@@ -6902,7 +6902,7 @@ impl NativeCode {
 
 impl Composer for NativeCode {
     fn is_composing(&self) -> bool {
-        self.composing.borrow().is_some()
+        !self.ending.get() && self.composing.borrow().is_some()
     }
 
     fn close(&self, confirm: bool) -> Result<bool, JsValue> {
@@ -6911,9 +6911,9 @@ impl Composer for NativeCode {
         }
         // Read before the browser may commit something on its way out.
         let shown = (self.input.value(), self.native.read_selection(&self.input)?);
-        end_projected_composition(&self.input, &self.native, &self.ending)?;
+        let (_, ended) = end_projected_composition(&self.input, &self.native, &self.ending);
         let Some(start) = self.composing.borrow_mut().take() else {
-            return Ok(false);
+            return ended.map(|()| false);
         };
         let from = start.0.clone();
         let (text, selection) = if confirm { shown } else { start };
@@ -6922,7 +6922,7 @@ impl Composer for NativeCode {
         if self.input.value() == text {
             self.native.write_selection(&self.input, &selection)?;
         }
-        Ok(true)
+        ended.map(|()| true)
     }
 }
 
@@ -7354,6 +7354,8 @@ pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize 
 /// A control that a component projects, so that the mount cannot close its
 /// composition through the tree alone.
 pub(crate) trait Composer {
+    /// `false` once a close has begun: the host's `blur` handler runs inside
+    /// it, and a close from there does nothing.
     fn is_composing(&self) -> bool;
     /// Keep the composing text, or go back to the start. `false` when nothing
     /// composes. Called with the tree not borrowed.
@@ -7362,21 +7364,22 @@ pub(crate) trait Composer {
 
 /// End the browser's composition in a projected input, while `ending` tells
 /// the control's own listeners to stand by. Returns whether focus left the
-/// input for good, which those listeners did not see.
+/// input for good, which those listeners did not see, and whether the browser
+/// reported an error. The caller closes its composition either way.
 fn end_projected_composition(
     input: &HtmlInputElement,
     native: &Rc<NativeTextField>,
     ending: &Cell<bool>,
-) -> Result<bool, JsValue> {
+) -> (bool, Result<(), JsValue>) {
     let focused =
         || crate::live_update::focused_element(input).as_ref() == Some(input.unchecked_ref());
     if !focused() {
-        return Ok(false);
+        return (false, Ok(()));
     }
     ending.set(true);
     let ended = NativeEditor::Input(input.clone(), Rc::clone(native)).end_native_composition();
     ending.set(false);
-    ended.map(|()| !focused())
+    (!focused(), ended)
 }
 
 /// Focus without moving what the user looks at.

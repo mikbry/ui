@@ -1074,3 +1074,81 @@ fn a_combobox_that_loses_focus_on_the_way_closes() {
         host.remove();
     }
 }
+
+#[wasm_bindgen_test]
+fn closing_a_combobox_again_from_blur_does_nothing() {
+    for (confirm, again) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("confirm: {confirm}, again: {again}");
+        let (host, mount, input, id) = mount_fruit(false);
+        let mount = Rc::new(mount);
+        compose_query(&input, "Ap");
+        let nested = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (inner, seen) = (Rc::clone(&mount), Rc::clone(&nested));
+        let on_blur = Closure::<dyn FnMut()>::new(move || {
+            let composing = inner.is_composing(id);
+            let closed = if again {
+                inner.confirm_text_composition(id)
+            } else {
+                inner.cancel_text_composition(id)
+            };
+            seen.borrow_mut().push((closed.ok(), composing));
+        });
+        input
+            .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        input
+            .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        assert!(closed.unwrap(), "{case}");
+        assert_eq!(*nested.borrow(), [(Some(false), false)], "{case}");
+        assert!(!mount.is_composing(id), "{case}");
+        let (shown, asked) = if confirm {
+            ("Ap", "Ap")
+        } else {
+            ("Banana", "")
+        };
+        assert_eq!(input.value(), shown, "{case}");
+        assert_eq!(query(&mount, id), asked, "{case}");
+        drop(mount);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_combobox_whose_close_fails_is_not_left_composing() {
+    for confirm in [true, false] {
+        // The native `blur` is taken at mount.
+        let restore: js_sys::Function = js_sys::Function::new_no_args(
+            "const prototype = HTMLElement.prototype, blur = prototype.blur;
+             prototype.blur = function () {
+                 if (this.dataset.failBlur) throw new Error('blur');
+                 return blur.call(this);
+             };
+             return () => { prototype.blur = blur; };",
+        )
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .unwrap()
+        .unchecked_into();
+        let (host, mount, input, id) = mount_fruit(false);
+        restore.call0(&wasm_bindgen::JsValue::NULL).unwrap();
+        compose_query(&input, "Ap");
+        input.set_attribute("data-fail-blur", "true").unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.is_err(), "confirm: {confirm}");
+        assert!(!mount.is_composing(id), "confirm: {confirm}");
+        assert_eq!(input.value(), if confirm { "Ap" } else { "Banana" });
+        set_query(&input, "Ban");
+        assert_eq!(query(&mount, id), "Ban", "confirm: {confirm}");
+        drop(mount);
+        host.remove();
+    }
+}

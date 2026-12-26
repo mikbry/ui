@@ -717,6 +717,9 @@ pub struct AppTree {
     /// Held text that the end of a composition put on screen, until a
     /// component takes it. Never printed.
     shown_held: std::collections::HashMap<NodeId, String>,
+    /// Held writes that the end of a composition dropped, with its start and
+    /// ended texts, until [`AppTree::show_dropped_held_text`] is asked.
+    dropped_held: std::collections::HashMap<NodeId, (String, String, HeldText)>,
     /// How far [`AppTree::position_among_unkeyed`] has counted under a parent.
     counted: std::cell::RefCell<std::collections::HashMap<NodeId, Counted>>,
 }
@@ -995,6 +998,7 @@ impl AppTree {
             reports: Default::default(),
             compositions: self.compositions.clone(),
             shown_held: self.shown_held.clone(),
+            dropped_held: self.dropped_held.clone(),
             counted: Default::default(),
         };
         let result = edit(&mut draft);
@@ -1009,6 +1013,7 @@ impl AppTree {
             self.actions.swap_allocations(&mut draft.actions);
             std::mem::swap(&mut self.compositions, &mut draft.compositions);
             std::mem::swap(&mut self.shown_held, &mut draft.shown_held);
+            std::mem::swap(&mut self.dropped_held, &mut draft.dropped_held);
             self.reports.append(&mut draft.reports);
         }
         (result, draft)
@@ -1032,6 +1037,7 @@ impl AppTree {
             reports: Default::default(),
             compositions: Default::default(),
             shown_held: Default::default(),
+            dropped_held: Default::default(),
             counted: Default::default(),
         };
         // The root is allocated like any other node so its NodeId follows the
@@ -3140,6 +3146,7 @@ impl AppTree {
         actions.extend(self.actions.take_owned(id));
         self.compositions.remove(&id);
         self.shown_held.remove(&id);
+        self.dropped_held.remove(&id);
         for child in node.children.clone() {
             self.free_subtree(child, actions);
         }

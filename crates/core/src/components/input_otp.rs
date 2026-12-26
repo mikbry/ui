@@ -228,8 +228,9 @@ pub fn replace_value(tree: &mut AppTree, id: NodeId, raw_value: &str) -> Option<
 }
 
 /// [`replace_value`] for the text that an input method confirmed. `start` is
-/// the value when the composition began: completion is compared with it, not
-/// with what a program wrote meanwhile.
+/// the value when the composition began. The confirmed text is compared with
+/// it, not with what a program wrote meanwhile: if it reads as `start` again,
+/// the user changed nothing and the program's value stays.
 pub fn replace_composed_value(
     tree: &mut AppTree,
     id: NodeId,
@@ -271,6 +272,9 @@ fn replace(
 
     let mut otp = HeadlessInputOtp::new(length);
     otp.paste(raw_value);
+    if start == Some(otp.value()) {
+        return Some(None);
+    }
     let completed = otp.value() != before && otp.is_complete() && !was_complete;
     if otp.value() != current {
         let mut new_props = props.clone();
@@ -342,6 +346,18 @@ mod tests {
         // nothing, so it must not refire.
         let rejected = apply_key(app.tree_mut(), id, InputOtpKey::Insert('x'));
         assert_eq!(rejected, Some(None));
+    }
+
+    #[test]
+    fn composed_text_that_reads_as_the_start_keeps_the_programs_code() {
+        for (raw, program) in [("12-", "56"), ("12あ", "5678")] {
+            let mut app = Mikui::new().child(InputOtp::new(4).value("12").on_complete(|| {}));
+            let id = app.tree().get(app.tree().root()).unwrap().children[0];
+            replace_value(app.tree_mut(), id, program);
+            let outcome = replace_composed_value(app.tree_mut(), id, raw, "12");
+            assert_eq!(outcome, Some(None), "{raw}");
+            assert_eq!(props_of(app.tree(), id)["value"], json!(program), "{raw}");
+        }
     }
 
     #[test]

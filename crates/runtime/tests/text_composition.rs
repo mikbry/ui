@@ -542,3 +542,31 @@ fn debug_output_shows_no_text_of_a_composition() {
         assert!(!debug.contains("secret"), "{kind:?}: {debug}");
     }
 }
+
+#[test]
+fn a_dropped_held_text_shows_only_on_request_and_only_once() {
+    let (mut tree, id, seen) = composing(Kind::Line);
+    Kind::Line.program(&mut tree, id, "held");
+    tree.end_text_composition(id);
+    // The ordinary rule: the user's text wins, with one report.
+    fire(&mut tree);
+    assert_eq!(*seen.borrow(), ["東京"]);
+    assert_eq!(shown(&tree, id), end_of("東京"));
+    let printed = format!("{tree:?}");
+    assert!(!printed.contains("held\"") && !printed.contains("東京"));
+
+    // A draft that fails leaves it.
+    let (_, retired) = tree.edit_nodes(|draft| {
+        assert!(draft.show_dropped_held_text(id, |_, _| true));
+        Err::<(), _>(())
+    });
+    drop(retired);
+    assert_eq!(shown(&tree, id), end_of("東京"));
+    let asked = |start: &str, ended: &str| (start, ended) == ("Rocket", "東京");
+    assert!(tree.show_dropped_held_text(id, asked));
+    assert_eq!(shown(&tree, id), end_of("held"));
+    assert_eq!(tree.take_shown_held_text(id).as_deref(), Some("held"));
+    assert!(!tree.show_dropped_held_text(id, |_, _| true));
+    fire(&mut tree);
+    assert_eq!(*seen.borrow(), ["東京"]);
+}

@@ -210,6 +210,10 @@ same way while it composes, on single-line and multi-line fields:
   text is reported first; then the handler or the next run decides, as a view
   that decides a value does for any change. Without a handler or a view that
   decides, the held write is lost.
+- **A one-time code compares the normalised text** with the start. Text that
+  reads as the start again is not a change, and the held write shows with no
+  report. With projected slots, text that the pattern rejects counts as the
+  start again.
 - **A held write can be withdrawn,** and a writer can put back the one it
   replaced. A view run that does not decide the text removes only what a view
   held.
@@ -227,7 +231,8 @@ same way while it composes, on single-line and multi-line fields:
   `DomMount::is_composing`, `confirm_text_composition` and
   `cancel_text_composition` cover them too. A one-time code is completed by a
   composition that changes the text it started with into a full code, when the
-  start was not one.
+  start was not one. A close ends the browser's composition with a `blur`; a
+  close called again from a handler of it changes nothing.
 
 ### Async work and threads
 

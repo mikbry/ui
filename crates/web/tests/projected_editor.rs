@@ -646,3 +646,182 @@ fn the_mount_confirms_and_cancels_a_one_time_code() {
         }
     }
 }
+
+#[wasm_bindgen_test]
+fn a_held_one_time_code_shows_when_the_users_text_is_the_start_again() {
+    for slots in [false, true] {
+        for order in ENDS {
+            for (ended, held) in [("12-", true), ("12あ", true), ("12-", false)] {
+                let case = format!("slots: {slots}, {order:?}, {ended}, held: {held}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (root, owner, [input, _]) = render_codes(slots, &events, false);
+                input.focus().unwrap();
+                native_edit(&input, "12", 2);
+                events.borrow_mut().clear();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, ended, ended.len() as u32);
+                if held {
+                    let mut tree = owner.borrow_mut();
+                    let view = tree.get(tree.root()).unwrap().children[0];
+                    let code = tree.get(view).unwrap().children[0];
+                    if slots {
+                        let field = tree
+                            .nodes()
+                            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                            .unwrap()
+                            .id;
+                        tree.set_text_field_value(field, "5678", 4, None);
+                    } else {
+                        let NodeKind::Custom { props, .. } = &tree.get(code).unwrap().kind else {
+                            panic!("expected a code");
+                        };
+                        let mut props = props.clone();
+                        props["value"] = "5678".into();
+                        tree.set_custom_props(code, &props);
+                    }
+                }
+                end(&input, ended, order);
+                dispatch(&input, "input");
+                let expected = if held { "5678" } else { "12" };
+                assert_eq!(input.value(), expected, "{case}");
+                assert!(events.borrow().is_empty(), "{case}");
+                root.remove();
+            }
+        }
+    }
+}
+
+/// Call the mount again from the `blur` that ends a composition, and keep
+/// what it answered and whether it said that the control composes.
+type Nested = Rc<RefCell<Vec<(Result<bool, mikui_web::DomUpdateError>, bool)>>>;
+
+fn close_from_blur(
+    mount: &Rc<mikui_web::DomMount>,
+    input: &HtmlInputElement,
+    id: mikui_runtime::NodeId,
+    confirm: bool,
+) -> Nested {
+    let nested = Nested::default();
+    let (inner, seen) = (Rc::clone(mount), Rc::clone(&nested));
+    let on_blur = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        let composing = inner.is_composing(id);
+        let closed = if confirm {
+            inner.confirm_text_composition(id)
+        } else {
+            inner.cancel_text_composition(id)
+        };
+        seen.borrow_mut().push((closed, composing));
+    });
+    input
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    on_blur.forget();
+    nested
+}
+
+#[wasm_bindgen_test]
+fn closing_a_one_time_code_again_from_blur_does_nothing() {
+    for (slots, confirm, again) in [false, true].into_iter().flat_map(|slots| {
+        [(true, true), (true, false), (false, true), (false, false)]
+            .map(|(confirm, again)| (slots, confirm, again))
+    }) {
+        let case = format!("slots: {slots}, confirm: {confirm}, again: {again}");
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (host, mount, input, ids) = mount_code(slots, false, &events);
+        let (mount, id) = (Rc::new(mount), ids[0]);
+        input.focus().unwrap();
+        native_edit(&input, "1", 1);
+        events.borrow_mut().clear();
+        dispatch(&input, "compositionstart");
+        native_edit(&input, "1234", 4);
+        let nested = close_from_blur(&mount, &input, id, again);
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.unwrap(), "{case}");
+        {
+            let nested = nested.borrow();
+            let [(answer, composing)] = nested.as_slice() else {
+                panic!("one blur: {case}");
+            };
+            assert!(!composing, "{case}");
+            // The projected editor's tree is borrowed while it closes.
+            if slots {
+                assert!(
+                    matches!(answer, Err(mikui_web::DomUpdateError::Busy)),
+                    "{case}: {answer:?}"
+                );
+            } else {
+                assert!(matches!(answer, Ok(false)), "{case}: {answer:?}");
+            }
+        }
+        let shown = if confirm { "1234" } else { "1" };
+        let mut reports = Vec::new();
+        if confirm {
+            if slots {
+                reports.push("change 1234".to_owned());
+            }
+            reports.push("complete".to_owned());
+        }
+        assert_eq!(input.value(), shown, "{case}");
+        assert_eq!(*events.borrow(), reports, "{case}");
+        let tree = mount.tree();
+        let model = tree.nodes().find_map(|node| match &node.kind {
+            NodeKind::TextField(field) => Some(field.value.clone()),
+            NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
+                props["value"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        });
+        assert_eq!(model.as_deref(), Some(shown), "{case}");
+        host.remove();
+    }
+}
+
+/// Make the native `blur` throw for elements marked `data-fail-blur`, for
+/// controls that are mounted afterwards. Returns what undoes it.
+fn fail_marked_blurs() -> js_sys::Function {
+    js_sys::Function::new_no_args(
+        "const prototype = HTMLElement.prototype, blur = prototype.blur;
+         prototype.blur = function () {
+             if (this.dataset.failBlur) throw new Error('blur');
+             return blur.call(this);
+         };
+         return () => { prototype.blur = blur; };",
+    )
+    .call0(&wasm_bindgen::JsValue::NULL)
+    .unwrap()
+    .unchecked_into()
+}
+
+#[wasm_bindgen_test]
+fn a_one_time_code_whose_close_fails_is_not_left_composing() {
+    for confirm in [true, false] {
+        let restore = fail_marked_blurs();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (host, mount, input, ids) = mount_code(false, false, &events);
+        restore.call0(&wasm_bindgen::JsValue::NULL).unwrap();
+        input.focus().unwrap();
+        native_edit(&input, "1", 1);
+        events.borrow_mut().clear();
+        dispatch(&input, "compositionstart");
+        native_edit(&input, "1234", 4);
+        input.set_attribute("data-fail-blur", "true").unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(ids[0])
+        } else {
+            mount.cancel_text_composition(ids[0])
+        };
+        assert!(closed.is_err(), "confirm: {confirm}");
+        assert!(!mount.is_composing(ids[0]), "confirm: {confirm}");
+        assert_eq!(input.value(), if confirm { "1234" } else { "1" });
+        let reports: &[&str] = if confirm { &["complete"] } else { &[] };
+        assert_eq!(*events.borrow(), reports);
+        // The next edit reaches the model.
+        native_edit(&input, "12a", 3);
+        assert_eq!(input.value(), "12", "confirm: {confirm}");
+        host.remove();
+    }
+}

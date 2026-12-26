@@ -301,3 +301,224 @@ fn a_textarea_disabled_meanwhile_takes_and_reports_the_text() {
     tree.begin_text_composition(id);
     assert!(!textarea::edit(&mut tree, id, |_| panic!()));
 }
+
+/// A one-time code with slots that reports into `log`, with its editor.
+fn slotted_code(start: &str, log: &Log) -> (Mikui, NodeId, NodeId) {
+    let (changes, completes) = (log.clone(), log.clone());
+    let app = Mikui::new().child(
+        InputOtp::new(4)
+            .value(start)
+            .display_slots()
+            .on_change(move |code| changes.borrow_mut().push(code.to_owned()))
+            .on_complete(move || completes.borrow_mut().push("complete".into())),
+    );
+    let tree = app.tree();
+    let root = tree.get(tree.root()).unwrap().children[0];
+    let editor = editors(tree)[0];
+    (app, root, editor)
+}
+
+fn refresh_code(tree: &mut AppTree, root: NodeId) {
+    ViewUpdate::refresh(tree, root);
+    if let Some(notify) = EditorProjection::take_notification(tree, root) {
+        notify();
+    }
+}
+
+#[test]
+fn a_held_one_time_code_shows_when_the_users_text_is_the_start_again() {
+    // The start, what the input method leaves, and the program's code.
+    for (start, ended, held) in [
+        ("12", "12-", "5678"),
+        ("12", "12あ", "56"),
+        ("1234", "12345", "99"),
+    ] {
+        for confirm in [false, true] {
+            let case = format!("{ended}, confirm: {confirm}");
+            let log = Log::default();
+            let (mut app, root, editor) = slotted_code(start, &log);
+            let tree = app.tree_mut();
+            refresh_code(tree, root);
+            tree.begin_text_composition(editor);
+            if confirm {
+                let shown = (ended, ended.len(), None);
+                assert!(tree.set_text_composition_preedit(editor, Some(shown)));
+            } else {
+                tree.edit_text_field(editor, ended, ended.len(), None);
+            }
+            tree.set_text_field_value(editor, held, held.len(), None);
+            if confirm {
+                assert!(tree.confirm_text_composition(editor));
+            } else {
+                tree.end_text_composition(editor);
+            }
+            refresh_code(tree, root);
+            refresh_code(tree, root);
+            assert_eq!(text(tree, editor), held, "{case}");
+            assert!(log.borrow().is_empty(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_one_time_code_without_a_held_write_returns_to_the_start() {
+    let log = Log::default();
+    let (mut app, root, editor) = slotted_code("12", &log);
+    let tree = app.tree_mut();
+    refresh_code(tree, root);
+    tree.begin_text_composition(editor);
+    tree.edit_text_field(editor, "12-", 3, None);
+    tree.end_text_composition(editor);
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "12");
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_dropped_one_time_code_write_never_comes_back() {
+    let log = Log::default();
+    let (mut app, root, editor) = slotted_code("12", &log);
+    let tree = app.tree_mut();
+    refresh_code(tree, root);
+    let compose = |tree: &mut AppTree, ended: &str, held: Option<&str>| {
+        tree.begin_text_composition(editor);
+        tree.edit_text_field(editor, ended, ended.len(), None);
+        if let Some(held) = held {
+            tree.set_text_field_value(editor, held, held.len(), None);
+        }
+        tree.end_text_composition(editor);
+    };
+    // The user's change wins, with one report.
+    compose(tree, "123", Some("5678"));
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "123");
+    assert_eq!(*log.borrow(), ["123"]);
+    // Neither a later composition nor a focus change brings it back.
+    compose(tree, "123-", None);
+    refresh_code(tree, root);
+    tree.focus_text_field(editor);
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "123");
+
+    // Composing again before the view's sync forgets the earlier write.
+    compose(tree, "123-", Some("9"));
+    compose(tree, "123-", None);
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "123");
+
+    // A write after the end decides.
+    compose(tree, "123-", Some("9"));
+    tree.set_text_field_value(editor, "77", 2, None);
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "77");
+
+    // An arrow key before the view's sync sees the held write first.
+    log.borrow_mut().clear();
+    compose(tree, "77-", Some("5678"));
+    let arrow = EditorInput::Arrow {
+        left: true,
+        extend: false,
+    };
+    assert!(EditorProjection::edit(tree, editor, arrow));
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "5678");
+    assert!(log.borrow().is_empty());
+
+    compose(tree, "5678-", Some("9"));
+    tree.remove_node(root).unwrap();
+    assert!(!tree.show_dropped_held_text(editor, |_, _| true));
+}
+
+#[test]
+fn a_view_run_before_the_sync_keeps_a_held_one_time_code() {
+    let log = Log::default();
+    let view = || {
+        let log = log.clone();
+        InputOtp::new(4)
+            .value("12")
+            .display_slots()
+            .on_change(move |code| log.borrow_mut().push(code.to_owned()))
+    };
+    let screen = Screen::new(view());
+    let editor = editors(&screen.live.borrow())[0];
+    let root = {
+        let tree = screen.live.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    refresh_code(&mut screen.live.borrow_mut(), root);
+    {
+        let mut tree = screen.live.borrow_mut();
+        tree.begin_text_composition(editor);
+        tree.edit_text_field(editor, "12-", 3, None);
+        tree.set_text_field_value(editor, "5678", 4, None);
+        tree.end_text_composition(editor);
+    }
+    screen.run(view()).unwrap();
+    refresh_code(&mut screen.live.borrow_mut(), root);
+    assert_eq!(text(&screen.live.borrow(), editor), "5678");
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_dropped_one_time_code_write_compares_with_the_start_of_its_composition() {
+    // The code that the first, cancelled composition shows, the user's text
+    // of the second, and the code and reports that are then expected.
+    for (first, ended, shown, reports) in [
+        ("1234", "12", "12", &["12"][..]),
+        ("1234", "12345", "99", &[][..]),
+    ] {
+        let log = Log::default();
+        let (mut app, root, editor) = slotted_code("12", &log);
+        let tree = app.tree_mut();
+        refresh_code(tree, root);
+        tree.begin_text_composition(editor);
+        tree.set_text_field_value(editor, first, first.len(), None);
+        assert!(tree.cancel_text_composition(editor));
+        // Composing again before the view's sync.
+        tree.begin_text_composition(editor);
+        tree.edit_text_field(editor, ended, ended.len(), None);
+        tree.set_text_field_value(editor, "99", 2, None);
+        tree.end_text_composition(editor);
+        refresh_code(tree, root);
+        refresh_code(tree, root);
+        assert_eq!(text(tree, editor), shown, "{ended}");
+        assert_eq!(*log.borrow(), reports, "{ended}");
+    }
+}
+
+#[test]
+fn view_runs_keep_a_held_one_time_code_of_a_changed_field() {
+    let log = Log::default();
+    let view = || {
+        let log = log.clone();
+        InputOtp::new(4)
+            .value("12")
+            .display_slots()
+            .on_change(move |code| log.borrow_mut().push(code.to_owned()))
+    };
+    let screen = Screen::new(view());
+    let editor = editors(&screen.live.borrow())[0];
+    let root = {
+        let tree = screen.live.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    refresh_code(&mut screen.live.borrow_mut(), root);
+    screen
+        .live
+        .borrow_mut()
+        .edit_text_field(editor, "34", 2, None);
+    refresh_code(&mut screen.live.borrow_mut(), root);
+    log.borrow_mut().clear();
+    {
+        let mut tree = screen.live.borrow_mut();
+        tree.begin_text_composition(editor);
+        tree.edit_text_field(editor, "34-", 3, None);
+        tree.set_text_field_value(editor, "5678", 4, None);
+    }
+    screen.run(view()).unwrap();
+    screen.live.borrow_mut().end_text_composition(editor);
+    screen.run(view()).unwrap();
+    refresh_code(&mut screen.live.borrow_mut(), root);
+    assert_eq!(text(&screen.live.borrow(), editor), "5678");
+    assert!(log.borrow().is_empty());
+}

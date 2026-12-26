@@ -718,3 +718,54 @@ fn a_close_gives_focus_back_inside_a_shadow_root() {
         outer.remove();
     }
 }
+
+#[wasm_bindgen_test]
+fn closing_a_text_field_again_from_blur_does_nothing() {
+    for (confirm, again) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("confirm: {confirm}, again: {again}");
+        let pair = Pair::new(false);
+        pair.compose("ab", "abに");
+        let Pair {
+            host,
+            mount,
+            ids,
+            inputs,
+            seen,
+            ..
+        } = pair;
+        let (mount, id) = (Rc::new(mount), ids[0]);
+        let nested = Rc::new(RefCell::new(Vec::new()));
+        let (inner, answers) = (Rc::clone(&mount), Rc::clone(&nested));
+        let on_blur = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+            let composing = inner.is_composing(id);
+            let closed = if again {
+                inner.confirm_text_composition(id)
+            } else {
+                inner.cancel_text_composition(id)
+            };
+            // The tree is borrowed while it closes.
+            let busy = matches!(closed, Err(DomUpdateError::Busy));
+            answers.borrow_mut().push((busy, composing));
+        });
+        inputs[0]
+            .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        inputs[0]
+            .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        assert!(closed.unwrap(), "{case}");
+        assert_eq!(*nested.borrow(), [(true, false)], "{case}");
+        let shown = if confirm { "abに" } else { "ab" };
+        assert_eq!(inputs[0].value(), shown, "{case}");
+        assert_eq!(value(&mount, id), shown, "{case}");
+        let reports: &[&str] = if confirm { &["abに"] } else { &[] };
+        assert_eq!(*seen[0].borrow(), reports, "{case}");
+        drop(mount);
+        host.remove();
+    }
+}

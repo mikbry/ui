@@ -917,8 +917,13 @@ impl DomMount {
     ///
     /// The browser's own composition ends too, so that its later updates cannot
     /// replace what a program writes next: a focused element loses focus and
-    /// gets it back, unless a `blur` handler moved it elsewhere. Release any
-    /// `tree()` read guard before calling.
+    /// gets it back, unless a `blur` handler moved it elsewhere. A call from
+    /// that handler changes nothing: it returns `false`, or
+    /// [`DomUpdateError::Busy`] where the tree holds the composition. Release
+    /// any `tree()` read guard before calling.
+    ///
+    /// An error from the browser on the way is returned with the composition
+    /// already closed.
     pub fn confirm_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
         self.close_composition(id, true)
     }
@@ -933,7 +938,8 @@ impl DomMount {
     /// [`confirm_text_composition`](Self::confirm_text_composition), and also
     /// answers for controls whose composition [`AppTree::is_composing`] cannot
     /// see: those that the mount rendered itself, not rows built later by a
-    /// windowed collection. `false` while the tree is borrowed for a write.
+    /// windowed collection. `false` while the tree is borrowed for a write,
+    /// and once a close of the control has begun.
     pub fn is_composing(&self, id: NodeId) -> bool {
         match self.composer(id) {
             Some(composer) => composer.is_composing(),

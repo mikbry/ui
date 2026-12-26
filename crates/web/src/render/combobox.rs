@@ -587,10 +587,14 @@ impl Projection {
 
 impl Composer for Projection {
     fn is_composing(&self) -> bool {
-        Projection::is_composing(self)
+        !self.ending.get() && Projection::is_composing(self)
     }
 
     fn close(&self, confirm: bool) -> Result<bool, JsValue> {
+        // Called again from the `blur` that is ending the composition.
+        if self.ending.get() {
+            return Ok(false);
+        }
         // Read before the browser may commit something on its way out.
         let (text, selection) = match &*self.composing.borrow() {
             Composing::Open { .. } if confirm => {
@@ -601,17 +605,20 @@ impl Composer for Projection {
             } => (text.clone(), selection.clone()),
             _ => return Ok(false),
         };
-        let lost_focus = end_projected_composition(&self.input, &self.native, &self.ending)?;
+        let (lost_focus, ended) =
+            end_projected_composition(&self.input, &self.native, &self.ending);
         self.input.set_value(&text);
         self.end_composition();
-        if self.input.value() == text {
-            self.native.write_selection(&self.input, &selection)?;
-        }
+        let selected = if self.input.value() == text {
+            self.native.write_selection(&self.input, &selection)
+        } else {
+            Ok(())
+        };
         if lost_focus {
             let next = crate::live_update::focused_element(&self.input);
             self.left(next.as_deref());
         }
-        Ok(true)
+        ended.and(selected).map(|()| true)
     }
 }
 
