@@ -60,6 +60,7 @@ export const CHECKS = [
   check('accordion', 29),
   check('text-line-height', 30),
   check('script-fonts', 374),
+  check('authored-widths', 98),
   check('hover-effects', 698),
   check('alert-dialog', 37),
   check('alert-dialog-focus', 90),

@@ -63,6 +63,9 @@ pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
 
 #[cfg(test)]
+mod authored_widths_tests;
+
+#[cfg(test)]
 mod tests {
     use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
     use mikui_text::{

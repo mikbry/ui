@@ -305,10 +305,14 @@ function compare(pane, where, component, reference, actual) {
         return;
       }
       // Lines cannot be compared where the two boxes differ. That is only the
-      // reason if the text takes the same width on both sides without a limit.
+      // reason if the text takes the same width on both sides without a limit,
+      // and the text is listed with why its box differs.
       const natural = item => Math.max(0, ...item.unlimited.map(([, left, right]) => right - left));
-      if (Math.abs(want.box - got.box) > 1 && Math.abs(natural(want) - natural(got)) <= 1) {
-        leftOut.push({ where, text, reason: `the text box is ${got.box.toFixed(1)}px wide, ${want.box.toFixed(1)}px in the reference` });
+      const narrowed = Math.abs(want.box - got.box) > 1 && Math.abs(natural(want) - natural(got)) <= 1;
+      const listed = narrowed && difference(pane, component, entry => entry.boxes?.includes(text));
+      if (listed) {
+        usedDifferences.add(`${component} ${pane} box ${text}`);
+        leftOut.push({ where, text, reason: `the text box is ${got.box.toFixed(1)}px wide, ${want.box.toFixed(1)}px in the reference: ${listed.cause}` });
       } else {
         failures.push(`${where} "${text.slice(0, 40)}": ${wrong.join('; ')} (${styleOf(got)}; box ${got.box.toFixed(1)}px/${want.box.toFixed(1)}px, `
           + `unlimited ${natural(got).toFixed(1)}px/${natural(want).toFixed(1)}px)`);
@@ -469,7 +473,7 @@ try {
   if (!chosen.length) {
     for (const entry of known) {
       for (const pane of entry.panes) {
-        for (const what of entry.styles ?? entry.texts) {
+        for (const what of entry.styles ?? entry.texts ?? entry.boxes.map(text => `box ${text}`)) {
           if (!usedDifferences.has(`${entry.component} ${pane} ${what}`)) failures.push(`stale entry in script-fonts-differences.json: ${entry.component} ${pane} ${what}`);
         }
       }

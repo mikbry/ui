@@ -8,9 +8,6 @@ import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const ids = ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl'];
-// WebGPU gives these rows other box sizes: its layout does not read all their
-// width, flex and aspect classes. Fixing #1368 removes this list.
-const waitingForLayout = ['card', 'text', 'form', 'table'];
 // The pixels a reference box covers: its area less what its corners cut off.
 const covered = ({width, height, radius}) => {
   const r = Math.min(parseFloat(radius), width / 2, height / 2);
@@ -74,18 +71,20 @@ try {
       assert.equal(boxes[0].x > boxes[1].x, mirrored, `${path} ${language}`);
     }
   }
-  for (const theme of ['light', 'dark']) {
-    const reference = await measure('viewer-reference/index.html', 840, theme);
+  for (const [width, theme] of [840, 320].flatMap(width => ['light', 'dark'].map(theme => [width, theme]))) {
+    const context = `webgpu ${width}px ${theme}`;
+    const reference = await measure('viewer-reference/index.html', width, theme);
     await withPage(`${origin}/webgpu.html?component=skeleton&theme=${theme}`, async cdp => {
-      assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', theme);
+      assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', context);
       // A started page proves no paint. Count the pixels of the plain muted fill
-      // in each row against what the reference's boxes cover. A square avatar
-      // and a bar of another width are both more than 3% away.
+      // in each row against what the reference's boxes cover. A square avatar is
+      // more than 3% away. A sum can hide a wrong bar, so each quad's size is
+      // compared too.
       await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
       await evaluate(cdp, CANVAS_BACKDROP);
       await evaluate(cdp, `(${trackMessagePaint})()`);
       // The attachment is tracked from the next resize on.
-      await cdp.send('Emulation.setDeviceMetricsOverride', {width: 840, height: 1600, deviceScaleFactor: 1, mobile: false});
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 1600, deviceScaleFactor: 1, mobile: false});
       await delay(500);
       const {found: painted, placeholders} = await evaluate(cdp, `(async () => {
         const api = ${CANVAS_API};
@@ -105,18 +104,25 @@ try {
         const placeholders = {};
         for (const node of JSON.parse(api.debug_painted_nodes()).nodes) {
           if (node.kind !== 'skeleton') continue;
-          const boxes = node.quads.filter(({rect: [, , width, height]}) => width > 0 && height > 0);
-          placeholders[node.example] = (placeholders[node.example] ?? 0) + boxes.length;
+          const sizes = node.quads.map(({rect: [, , width, height]}) => [width, height])
+            .filter(([width, height]) => width > 0 && height > 0);
+          (placeholders[node.example] ??= []).push(...sizes);
         }
         return {found, placeholders};
       })()`, {awaitPromise: true});
       ids.forEach((id, index) => {
-        const expected = Math.round(reference.rows[index].reduce((sum, box) => sum + covered(box), 0));
-        if (waitingForLayout.includes(id)) {
-          same(placeholders[id], reference.rows[index].length, `webgpu ${theme} ${id} placeholders`);
-          console.log(`webgpu ${theme} ${id}: ${painted[id]} pixels painted, ${expected} expected; not compared until #1368`);
-        } else if (!(Math.abs(painted[id] - expected) <= 0.03 * expected)) {
-          differences.push(`webgpu ${theme} ${id}: ${painted[id]} pixels painted, the reference covers ${expected}`);
+        const boxes = reference.rows[index];
+        const quads = placeholders[id] ?? [];
+        same(quads.length, boxes.length, `${context} ${id} placeholders`);
+        boxes.forEach((box, at) => {
+          const [quadWidth, quadHeight] = quads[at] ?? [];
+          if (!(Math.abs(quadWidth - box.width) <= 1 && Math.abs(quadHeight - box.height) <= 1)) {
+            differences.push(`${context} ${id} placeholder ${at}: ${quadWidth}x${quadHeight}, reference ${box.width}x${box.height}`);
+          }
+        });
+        const expected = Math.round(boxes.reduce((sum, box) => sum + covered(box), 0));
+        if (!(Math.abs(painted[id] - expected) <= 0.03 * expected)) {
+          differences.push(`${context} ${id}: ${painted[id]} pixels painted, the reference covers ${expected}`);
         }
       });
     });

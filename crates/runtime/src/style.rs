@@ -30,6 +30,17 @@
 //!   string still resolves normally — `StyleClass::parse` no longer
 //!   fails-fast on the first typo.
 //!
+//! ## Widths a parent resolves
+//!
+//! `max-w-xs` to `max-w-3xl` are Tailwind's container scale and set the
+//! same [`ResolvedStyle::max_width`] as `max-w-N`, so the last of them wins.
+//! `max-w-4xl` keeps its own field and the smaller cap applies.
+//! `w-full` and `w-a/b` set [`ResolvedStyle::width_fraction`], not
+//! `width`, which stays a length: the layout engine resolves the share once,
+//! against the parent's inner width. The last width utility wins.
+//! `aspect-video` makes the height follow the width of a `View` or a
+//! `Skeleton`; the tree drops and counts it on any other node.
+//!
 //! `transition-colors` remains a documented no-op: it parses cleanly and
 //! contributes nothing to `ResolvedStyle`, same as before #269. `sm:*`/
 //! `md:*` were a no-op through #269 too, but #473 (below) moved them off
@@ -273,6 +284,7 @@ impl ResponsiveOverride {
     fn apply(&self, out: &mut ResolvedStyle) {
         if let Some(width) = self.width {
             out.width = Some(width);
+            out.width_fraction = None;
         }
         if let Some(flex) = self.flex {
             out.flex = flex;
@@ -396,12 +408,19 @@ pub struct ResolvedStyle {
     /// scale/convention as `gap-*`/`h-*`. `None` means content-driven
     /// (no explicit width class present).
     pub width: Option<u32>,
+    /// `w-full` / `w-a/b`: a share of the parent's inner width, in
+    /// sixtieths (60 is `w-full`). Never set together with `width`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_fraction: Option<u8>,
+    /// `aspect-video`: a 16 / 9 box whose height follows its width.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aspect_video: bool,
     /// max-w-* — numeric max-width scale (#380), same units as `width`
     /// above. Generalizes beyond the single named `max_w_4xl` literal
     /// below; a container with both set is clamped to whichever is
     /// smaller (`flex::max_width_px`).
     pub max_width: Option<u32>,
-    /// max-w-4xl — the one named (non-numeric) max-width literal.
+    /// max-w-4xl — the one named limit with its own field.
     pub max_w_4xl: bool,
     /// Text size + weight + alignment.
     pub text_size: Option<TextSize>,
@@ -692,7 +711,16 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "hidden" | "sr-only" => out.hidden = true,
         "shrink-0" => out.shrink_0 = true,
         "h-auto" => out.height_auto = true,
+        "max-w-xs" => out.max_width = Some(80),
+        "max-w-sm" => out.max_width = Some(96),
+        "max-w-md" => out.max_width = Some(112),
+        "max-w-lg" => out.max_width = Some(128),
+        "max-w-xl" => out.max_width = Some(144),
+        "max-w-2xl" => out.max_width = Some(168),
+        "max-w-3xl" => out.max_width = Some(192),
         "max-w-4xl" => out.max_w_4xl = true,
+        "w-full" => set_width_fraction(out, 60),
+        "aspect-video" => out.aspect_video = true,
         "text-xs" => out.text_size = Some(TextSize::Xs),
         "text-sm" => out.text_size = Some(TextSize::Sm),
         "text-base" => out.text_size = Some(TextSize::Base),
@@ -964,10 +992,28 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
     }
     if let Some(n) = scale_suffix(token, "w-") {
         out.width = Some(n);
+        out.width_fraction = None;
+        return true;
+    }
+    if let Some(sixtieths) = token.strip_prefix("w-").and_then(width_fraction) {
+        set_width_fraction(out, sixtieths);
         return true;
     }
 
     false
+}
+
+fn set_width_fraction(out: &mut ResolvedStyle, sixtieths: u8) {
+    out.width_fraction = Some(sixtieths);
+    out.width = None;
+}
+
+/// `a/b` in sixtieths, for the fractions Tailwind has.
+fn width_fraction(value: &str) -> Option<u8> {
+    let (part, whole) = value.split_once('/')?;
+    let part: u8 = part.parse().ok()?;
+    let whole: u8 = whole.parse().ok()?;
+    (matches!(whole, 2..=6 | 12) && part > 0 && part < whole).then(|| 60 / whole * part)
 }
 
 /// `token.strip_prefix(prefix)` followed by a non-negative-integer parse —
@@ -1428,6 +1474,82 @@ mod tests {
         let r = s.parse().unwrap();
         assert_eq!(r.hover, None);
         assert_eq!(r.unknown_count, 1);
+    }
+
+    fn parsed(class: &str) -> ResolvedStyle {
+        StyleClass::from_str(class).parse().unwrap()
+    }
+
+    #[test]
+    fn named_max_widths_follow_the_container_scale() {
+        for (name, px) in [
+            ("xs", 320),
+            ("sm", 384),
+            ("md", 448),
+            ("lg", 512),
+            ("xl", 576),
+            ("2xl", 672),
+            ("3xl", 768),
+        ] {
+            let style = parsed(&format!("max-w-{name}"));
+            assert_eq!(style.max_width, Some(px / 4), "max-w-{name}");
+            assert_eq!(style.unknown_count, 0);
+        }
+        assert_eq!(parsed("max-w-20 max-w-xs").max_width, Some(80));
+        assert_eq!(parsed("max-w-xs max-w-20").max_width, Some(20));
+        let both = parsed("max-w-4xl max-w-xs");
+        assert!(both.max_w_4xl && both.max_width == Some(80));
+    }
+
+    #[test]
+    fn width_fractions_and_aspect_video_parse() {
+        for (token, sixtieths) in [
+            ("w-full", 60),
+            ("w-1/2", 30),
+            ("w-1/3", 20),
+            ("w-2/3", 40),
+            ("w-3/4", 45),
+            ("w-2/5", 24),
+            ("w-5/6", 50),
+            ("w-7/12", 35),
+        ] {
+            let style = parsed(token);
+            assert_eq!(style.width_fraction, Some(sixtieths), "{token}");
+            assert_eq!((style.width, style.unknown_count), (None, 0), "{token}");
+        }
+        let video = parsed("aspect-video");
+        assert!(video.aspect_video && video.unknown_count == 0);
+    }
+
+    #[test]
+    fn the_last_width_utility_wins() {
+        let full = parsed("w-48 w-full");
+        assert_eq!((full.width, full.width_fraction), (None, Some(60)));
+        let fixed = parsed("w-full w-48");
+        assert_eq!((fixed.width, fixed.width_fraction), (Some(48), None));
+
+        let responsive = parsed("w-full sm:w-64");
+        let narrow = responsive.at_viewport(BREAKPOINT_SM_PX - 1.0);
+        assert_eq!((narrow.width, narrow.width_fraction), (None, Some(60)));
+        let wide = responsive.at_viewport(BREAKPOINT_SM_PX);
+        assert_eq!((wide.width, wide.width_fraction), (Some(64), None));
+    }
+
+    #[test]
+    fn other_fractions_stay_unknown() {
+        for token in ["w-1/7", "w-2/2", "w-3/2", "w-0/3", "w-1/0", "w-a/b"] {
+            let style = parsed(token);
+            assert_eq!(style.width_fraction, None, "{token}");
+            assert_eq!(style.unknown_count, 1, "{token}");
+        }
+    }
+
+    #[test]
+    fn a_style_without_a_share_serializes_as_before() {
+        let json = serde_json::to_string(&parsed("flex w-4")).unwrap();
+        assert!(!json.contains("width_fraction") && !json.contains("aspect_video"));
+        let json = serde_json::to_string(&parsed("w-full")).unwrap();
+        assert!(json.contains("width_fraction"));
     }
 
     #[test]
