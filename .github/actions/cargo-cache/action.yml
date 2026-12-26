@@ -46,6 +46,7 @@ runs:
         key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
           ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+    # The downloaded crates are the same for every Rust version.
     - if: inputs.target == 'false' && inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache@v4
       with:
@@ -53,9 +54,9 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+          ${{ runner.os }}-cargo-${{ inputs.name }}-
     - if: inputs.target == 'false' && !(inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main')
       uses: actions/cache/restore@v4
       with:
@@ -63,6 +64,6 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+          ${{ runner.os }}-cargo-${{ inputs.name }}-
