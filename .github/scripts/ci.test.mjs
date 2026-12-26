@@ -1,0 +1,264 @@
+// The workflow and the repository against the two scripts.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { EXCEPTIONS, isDocument } from './changes.mjs';
+import { GATES } from './ci-result.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const read = path => readFileSync(root + path, 'utf8');
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  .split('\0').filter(Boolean);
+const trackedSet = new Set(tracked);
+
+// ---- the workflow ----------------------------------------------------------
+
+const workflow = read('.github/workflows/ci.yml');
+
+// The job-level keys of each job (four spaces), with the lines below each key.
+function parseJobs(text) {
+  const jobs = new Map();
+  let job, key, inJobs = false;
+  for (const line of text.split('\n')) {
+    if (line === 'jobs:') { inJobs = true; continue; }
+    if (!inJobs || /^\s*(#|$)/.test(line)) continue;
+    let match;
+    if ((match = /^  ([\w-]+):\s*$/.exec(line))) jobs.set(match[1], job = new Map());
+    else if ((match = /^    ([\w-]+):\s*(.*?)\s*$/.exec(line))) job.set(match[1], key = { value: match[2], below: [] });
+    else key.below.push(line);
+  }
+  return jobs;
+}
+
+function needsOf(job) {
+  const needs = job.get('needs');
+  if (!needs) return [];
+  if (needs.value.startsWith('[')) return needs.value.slice(1, -1).split(',').map(name => name.trim());
+  if (needs.value) return [needs.value];
+  return needs.below.map(line => /^      - ([\w-]+)\s*$/.exec(line)[1]);
+}
+
+const jobs = parseJobs(workflow);
+const others = [...jobs.keys()].filter(name => name !== 'ci-result');
+
+test('the parser finds the jobs', () => {
+  assert.ok(jobs.size >= 20, `found ${jobs.size} jobs`);
+});
+
+test('`ci-result` needs every other job, comes last and always runs', () => {
+  const result = jobs.get('ci-result');
+  assert.equal([...jobs.keys()].at(-1), 'ci-result');
+  assert.deepEqual(needsOf(result).sort(), [...others].sort());
+  assert.equal(result.get('name').value, 'ci-result');
+  assert.equal(result.get('if').value, '${{ always() }}');
+});
+
+test('the table names the jobs of the workflow', () => {
+  assert.deepEqual(Object.keys(GATES).sort(), [...others].sort());
+});
+
+test('each `if:` has the gates of the table, and runs when `changes` failed', () => {
+  for (const name of others) {
+    const job = jobs.get(name);
+    const gates = GATES[name];
+    if (gates.length === 0) {
+      assert.equal(job.get('if'), undefined, `${name} has no gate in the table`);
+      continue;
+    }
+    const conditions = gates.map(gate => `needs.changes.outputs.${gate} != 'false'`);
+    assert.equal(job.get('if')?.value, `\${{ !cancelled() && ${conditions.join(' && ')} }}`, name);
+    assert.deepEqual(needsOf(job), ['changes'], name);
+  }
+});
+
+test('only a pull request run is cancelled, and only by one of the same pull request', () => {
+  const block = /^concurrency:\n((?:  .*\n)+)/m.exec(workflow)[1];
+  assert.equal(block,
+    "  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n"
+    + "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n");
+  assert.match(workflow, /^    types: \[opened, synchronize, reopened, labeled\]$/m);
+});
+
+test('every test file of the scripts is run', () => {
+  const steps = jobs.get('ci-scripts').get('steps').below.join('\n');
+  assert.match(steps, /run: node --test \.github\/scripts\/\*\.test\.mjs$/m);
+  // The pattern does not reach into folders.
+  for (const path of tracked.filter(path => path.startsWith('.github/scripts/') && path.endsWith('.test.mjs'))) {
+    assert.equal(posix.dirname(path), '.github/scripts', path);
+  }
+});
+
+// ---- documents that are inputs ---------------------------------------------
+
+// Strings and names of Rust source, without its comments.
+function rustTokens(text) {
+  const pattern = /\/\/[^\n]*|\/\*|b?r(#*)"([\s\S]*?)"\1|b?"((?:\\[\s\S]|[^"\\])*)"|'(?:\\[^\n]+?|[^'\\\n])'|([A-Za-z_]\w*)|(\S)/g;
+  const tokens = [];
+  let match;
+  while ((match = pattern.exec(text))) {
+    const [all, , raw, string, name, mark] = match;
+    if (all === '/*') {
+      // Block comments nest.
+      const ends = /\/\*|\*\//g;
+      ends.lastIndex = pattern.lastIndex;
+      let depth = 1, end;
+      while (depth && (end = ends.exec(text))) depth += end[0] === '/*' ? 1 : -1;
+      pattern.lastIndex = depth ? text.length : ends.lastIndex;
+    } else if (raw !== undefined || string !== undefined) tokens.push({ string: raw ?? string });
+    else if (name) tokens.push({ name });
+    else if (mark) tokens.push({ mark });
+  }
+  return tokens;
+}
+
+// The argument of every `include_str!` and `include_bytes!`, as parts: text,
+// `{ manifest }` for CARGO_MANIFEST_DIR and `{ any }` for a macro argument.
+// A form that is not understood throws.
+function embeds(text) {
+  const tokens = rustTokens(text);
+  const found = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (!['include_str', 'include_bytes'].includes(tokens[i].name) || tokens[i + 1]?.mark !== '!') continue;
+    let at = i + 2;
+    const fail = () => { throw new Error(`cannot resolve ${tokens[i].name}! near token ${at}`); };
+    const take = mark => (tokens[at]?.mark === mark ? ++at : 0);
+    const expect = mark => take(mark) || fail();
+    const open = () => take('(') || take('[') || take('{') || fail();
+    const close = () => { take(','); take(')') || take(']') || take('}') || fail(); };
+    const part = () => {
+      const token = tokens[at++];
+      if (token?.string !== undefined) return token.string;
+      if (token?.mark === '$' && tokens[at]?.name) { at++; return { any: true }; }
+      if (token?.name === 'env') {
+        expect('!'); open();
+        if (tokens[at++]?.string !== 'CARGO_MANIFEST_DIR') fail();
+        close();
+        return { manifest: true };
+      }
+      return fail();
+    };
+    open();
+    const parts = [];
+    if (tokens[at]?.name === 'concat') {
+      at++; expect('!'); open();
+      do parts.push(part());
+      while (take(',') && tokens[at]?.mark !== ')');
+      close();
+    } else {
+      parts.push(part());
+    }
+    close();
+    found.push(parts);
+  }
+  return found;
+}
+
+const manifestDirectory = file => {
+  let directory = posix.dirname(file);
+  while (directory !== '.' && !trackedSet.has(`${directory}/Cargo.toml`)) directory = posix.dirname(directory);
+  return directory;
+};
+
+// The tracked files that one embed of `file` names.
+function embedded(file, parts) {
+  const fromManifest = parts[0]?.manifest;
+  const base = fromManifest ? manifestDirectory(file) : posix.dirname(file);
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rest = fromManifest ? parts.slice(1) : parts;
+  assert.ok(rest.every(part => typeof part === 'string' || part.any), `${file}: CARGO_MANIFEST_DIR is not first`);
+  // A marker that no path contains stands for a macro argument.
+  const joined = rest.map(part => (typeof part === 'string' ? part : '\0')).join('');
+  const path = posix.normalize(fromManifest ? `${base}/${joined}` : posix.join(base, joined));
+  const pattern = new RegExp(`^${path.split('\0').map(escape).join('[^/]*')}$`);
+  return tracked.filter(candidate => pattern.test(candidate));
+}
+
+test('the scan reads every form it claims to', () => {
+  const source = `
+    // include_str!("comment.md")
+    /* /* include_str!("nested.md") */ include_str!("block.md") */
+    const A: &str = include_str!(
+        "a.md",
+    );
+    let b = include_bytes![concat!(env!("CARGO_MANIFEST_DIR"), "/b.png")];
+    let c = include_bytes!(concat!("c-", $name, ".ttf"));
+    let text = r#"include_str!("in a string.md")"#;
+    fn f<'a>(x: &'a str) { let quote = '"'; }
+    let d = include_str!("d.md");
+  `;
+  assert.deepEqual(embeds(source), [
+    ['a.md'], [{ manifest: true }, '/b.png'], ['c-', { any: true }, '.ttf'], ['d.md'],
+  ]);
+  assert.throws(() => embeds('include_str!(PATH)'), /cannot resolve/);
+  assert.throws(() => embeds('include_str!(concat!(env!("OUT_DIR"), "/x"))'), /cannot resolve/);
+});
+
+test('no embedded file is a document', () => {
+  let count = 0;
+  for (const file of tracked.filter(path => path.endsWith('.rs'))) {
+    for (const parts of embeds(read(file))) {
+      const targets = embedded(file, parts);
+      assert.ok(targets.length > 0, `${file}: an embed names no tracked file: ${JSON.stringify(parts)}`);
+      for (const target of targets) assert.equal(isDocument(target), false, `${file} embeds ${target}`);
+      count++;
+    }
+  }
+  assert.ok(count >= 150, `resolved only ${count} embeds`);
+});
+
+// Literals that name a document which is not read: [file, literal, document, why].
+const NOT_INPUTS = [
+  ['examples/shadcn-parity/build-viewer-sources.mjs', 'README.md', 'examples/shadcn-parity/README.md',
+    'appended to the viewer-reference folder, which is an exception'],
+];
+
+// Test data of these scripts: names of paths, not files that are read.
+const OWN_TESTS = new Set(['.github/scripts/changes.test.mjs', '.github/scripts/ci.test.mjs']);
+
+function markdownLiterals(file) {
+  const text = read(file);
+  if (file.endsWith('.rs')) return rustTokens(text).map(token => token.string).filter(value => value?.endsWith('.md'));
+  const code = text.split('\n').filter(line => !/^\s*(\/\/|\/?\*|#)/.test(line)).join('\n');
+  return [...code.matchAll(/(["'`])([^"'`\n]*\.md)\1/g)].map(match => match[2]);
+}
+
+test('no file that a script or test names is a document', () => {
+  const scanned = tracked.filter(path => /^(crates|examples|bindings|scripts|\.github)\/.*\.(mjs|js|sh|py|rs)$/.test(path)
+    && !OWN_TESTS.has(path));
+  const unused = new Set(NOT_INPUTS);
+  let count = 0;
+  for (const file of scanned) {
+    for (const literal of markdownLiterals(file)) {
+      // Of a template, what follows its last value.
+      const value = literal.slice(literal.lastIndexOf('}') + 1);
+      const relative = value.replace(/^\//, '');
+      const candidates = new Set([posix.join(posix.dirname(file), relative), posix.normalize(relative)]);
+      if (value.startsWith('/')) candidates.add(posix.join(manifestDirectory(file), relative));
+      for (const target of candidates) {
+        if (!trackedSet.has(target)) continue;
+        count++;
+        if (!isDocument(target)) continue;
+        const known = NOT_INPUTS.find(entry => entry[0] === file && entry[1] === literal && entry[2] === target);
+        assert.ok(known, `${file} names "${literal}": add ${target} to EXCEPTIONS, or to NOT_INPUTS with a reason`);
+        unused.delete(known);
+      }
+    }
+  }
+  assert.ok(count >= 10, `resolved only ${count} literals`);
+  assert.deepEqual([...unused], [], 'entries of NOT_INPUTS that match nothing');
+});
+
+test('every file with a stored digest is code', () => {
+  const digests = Object.keys(JSON.parse(read('examples/shadcn-parity/reference-digests.json')));
+  assert.ok(digests.length >= 100);
+  for (const name of digests) assert.equal(isDocument(`examples/shadcn-parity/${name}`), false, name);
+});
+
+test('every exception still names a tracked file', () => {
+  for (const entry of EXCEPTIONS) {
+    assert.ok(tracked.some(path => (entry.endsWith('/') ? path.startsWith(entry) : path === entry)), entry);
+  }
+});

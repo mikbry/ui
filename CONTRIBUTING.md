@@ -61,9 +61,12 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
    Linux and macOS either way. Add the label for changes to platform code
    (the windowing, input, accessibility and clipboard paths), macOS- or
    Windows-specific paths, crate renames or moves, and workflow or toolchain
-   changes. Apply it once the change is ready; applying or removing it
-   re-runs CI. A green pull request without the label has not run the macOS
-   tests, so it can still turn `main` red.
+   changes. Apply it once the change is ready: adding a label starts the run
+   again, removing one starts nothing. A new push or label replaces the running
+   run. A change of documents only skips the compile jobs; documents that a
+   build or test reads count as code. The one check to look at is `ci-result`.
+   A green pull request without the label has not run the macOS tests, so it
+   can still turn `main` red.
 
 6. **No new component until the conformance checks can fail.**
    No new component is added until the checks of the baselines step of
