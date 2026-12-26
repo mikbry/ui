@@ -50,6 +50,7 @@ mod avatar;
 mod calendar;
 mod chart;
 mod combobox;
+pub(crate) use combobox::Projection as ComboboxProjection;
 mod composed_disclosure;
 mod context_menu;
 mod conversation;
@@ -1535,6 +1536,17 @@ fn render_node(
     crate::live_update::record_node(owner, id, &element);
     overlay::record(owner, id, &element);
     Ok(element)
+}
+
+/// The width that a view's responsive classes are resolved at.
+pub(crate) fn viewport_width() -> f32 {
+    viewport_width_px(web_sys::window().as_ref())
+}
+
+/// What a Combobox gets besides its own projection, again after a run.
+pub(crate) fn project_common(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    element_presentation::action_hover(tree, id, el)?;
+    view_geometry::project(tree, id, el)
 }
 
 /// The viewport of the document containing the Table, with a fallback for

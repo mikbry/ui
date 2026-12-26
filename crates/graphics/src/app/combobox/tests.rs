@@ -1,7 +1,7 @@
 use super::*;
 use crate::platform::{Ime, MouseScrollDelta};
 use crate::{Size, WgpuRendererRegistry};
-use mikui_core::components::{Combobox, Mikui, TextField};
+use mikui_core::components::{Combobox, Mikui, Select, Text, TextField};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -659,4 +659,343 @@ fn popover_child_owns_results_outside_the_panel_and_dismisses_first() {
     assert!(app.popovers.top().is_none());
     assert_eq!(app.focused_node(), Some(trigger));
     assert_eq!(app.focus_order(), [trigger]);
+}
+
+/// What a run of the view can differ in.
+#[derive(Clone, Copy)]
+struct View {
+    /// A label that starts with `-` is a disabled option.
+    options: &'static [&'static str],
+    placeholder: &'static str,
+    empty: &'static str,
+    class: &'static str,
+    disabled: bool,
+    sibling: &'static str,
+    owner: Owner,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Combobox,
+    Select,
+    Gone,
+}
+
+const VIEW: View = View {
+    options: &["Angular", "Astro", "Ember"],
+    placeholder: "Select",
+    empty: "Nothing here",
+    class: "",
+    disabled: false,
+    sibling: "One",
+    owner: Owner::Combobox,
+};
+
+impl View {
+    fn build(self, hits: &Rc<RefCell<Vec<usize>>>) -> Mikui {
+        let log = Rc::clone(hits);
+        let core = match self.owner {
+            Owner::Combobox => {
+                let combo =
+                    (self.options.iter()).fold(Combobox::new("Framework"), |combo, label| {
+                        match label.strip_prefix('-') {
+                            Some(label) => combo.item_disabled(label),
+                            None => combo.item(*label),
+                        }
+                    });
+                Mikui::new().child(
+                    combo
+                        .placeholder(self.placeholder)
+                        .empty_message(self.empty)
+                        .class(self.class)
+                        .disabled(self.disabled)
+                        .on_select(move |i| log.borrow_mut().push(i)),
+                )
+            }
+            Owner::Select => Mikui::new().child(Select::new().option("Astro")),
+            Owner::Gone => Mikui::new(),
+        };
+        core.child(Text::new(self.sibling))
+    }
+}
+
+/// A Combobox that was focused with Tab, in a view that can run again.
+struct Screen {
+    app: WgpuApp,
+    editor: NodeId,
+    owner: NodeId,
+    hits: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Screen {
+    fn new(view: View) -> Self {
+        let hits = Rc::default();
+        let mut app =
+            WgpuApp::with_app_tree(view.build(&hits), WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        assert!(app.apply_tab_press(false));
+        app.rebuild_scene_from_tree();
+        let editor = app.focus_order()[0];
+        let core = app.core().unwrap().borrow();
+        let owner = core.tree().get(editor).unwrap().parent.unwrap();
+        drop(core);
+        Self {
+            app,
+            editor,
+            owner,
+            hits,
+        }
+    }
+
+    /// The same, with `text` typed and its list open.
+    fn typed(view: View, text: &str) -> Self {
+        let mut screen = Self::new(view);
+        assert!(screen
+            .app
+            .apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some(text)));
+        screen.app.rebuild_scene_from_tree();
+        assert!(screen.app.comboboxes.popup.is_some());
+        screen
+    }
+
+    fn run(&mut self, view: View) {
+        let (next, _) = view.build(&self.hits).into_parts();
+        let mut retired = mikui_runtime::tree::Retired::default();
+        {
+            let mut core = self.app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            let (root, next_root) = (tree.root(), next.root());
+            mikui_runtime::reconcile::reconcile(tree, root, next, next_root, &mut retired).unwrap();
+        }
+        drop(retired);
+        self.app.rebuild_scene_from_tree();
+    }
+
+    fn state(&self) -> Snapshot {
+        let core = self.app.core().unwrap().borrow();
+        snapshot(core.tree().get(self.owner).expect("same owner")).unwrap()
+    }
+
+    /// The editor is the same one, with the focus, and its list is open.
+    /// Returns what it holds and what is painted.
+    fn kept(&self) -> (String, usize, Option<usize>, Vec<String>, crate::Rect) {
+        let state = self.state();
+        let core = self.app.core().unwrap().borrow();
+        let tree = core.tree();
+        assert_eq!(tree.get(self.owner).unwrap().children, [self.editor]);
+        assert_eq!(tree.focused_text_field(), Some(self.editor));
+        assert_eq!(self.app.focused_node, Some(self.editor));
+        assert_eq!(self.app.focus_order(), [self.editor]);
+        assert!(state.model.is_open());
+        let NodeKind::TextField(field) = &tree.get(self.editor).unwrap().kind else {
+            panic!("an editor");
+        };
+        assert_eq!(field.value, state.model.query());
+        assert_eq!(field.placeholder, state.placeholder);
+        let (editor, rect, rows) = self.app.comboboxes.painted_list().expect("a list");
+        assert_eq!(editor, self.editor);
+        let painted: Vec<_> = rows
+            .iter()
+            .map(|&(option, _)| match option {
+                Some(i) => state.model.items()[i].label().to_owned(),
+                None => state.empty_message.clone(),
+            })
+            .collect();
+        // Each painted row is on screen as text.
+        for label in &painted {
+            assert!(self
+                .app
+                .scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == *label)));
+        }
+        (
+            field.value.clone(),
+            field.caret,
+            field.anchor,
+            painted,
+            rect,
+        )
+    }
+
+    fn enter(&mut self) {
+        let key = PhysicalKey::Code(KeyCode::Enter);
+        assert!(self.app.combobox_key(key, false, false));
+        self.app.rebuild_scene_from_tree();
+    }
+
+    fn row(&self, slot: usize) -> Point {
+        let (_, _, rows) = self.app.comboboxes.painted_list().expect("a list");
+        rows[slot].1.center()
+    }
+
+    fn closed(&self) {
+        assert!(self.app.comboboxes.popup.is_none());
+        assert!(self.app.comboboxes.overlay.is_empty());
+    }
+}
+
+#[test]
+fn combobox_editor_survives_view_reconciliation() {
+    let mut screen = Screen::typed(VIEW, "Ast");
+    // A selection, so that the caret and the anchor differ.
+    screen.app.shift_held = true;
+    let left = PhysicalKey::Code(KeyCode::ArrowLeft);
+    assert!(screen.app.apply_focused_text_field_key(left, None));
+    screen.app.shift_held = false;
+    screen.app.rebuild_scene_from_tree();
+    let before = screen.kept();
+    assert_eq!((before.0.as_str(), before.1, before.2), ("Ast", 2, Some(3)));
+    assert_eq!(before.3, ["Astro"]);
+    // First change a property, then run the same view again with no change.
+    let next = View {
+        placeholder: "Pick",
+        ..VIEW
+    };
+    for _ in 0..2 {
+        screen.run(next);
+        assert_eq!(screen.state().placeholder, "Pick");
+        assert_eq!(screen.kept(), before);
+    }
+    assert!(screen.app.apply_escape_press());
+    screen.app.rebuild_scene_from_tree();
+    screen.closed();
+    assert_eq!(screen.app.focused_node, Some(screen.editor));
+}
+
+#[test]
+fn a_new_empty_message_and_a_new_option_are_painted_in_the_open_list() {
+    let mut screen = Screen::typed(VIEW, "zz");
+    assert_eq!(screen.kept().3, ["Nothing here"]);
+    let empty = View {
+        empty: "No framework",
+        ..VIEW
+    };
+    screen.run(empty);
+    assert_eq!(screen.kept().3, ["No framework"]);
+
+    let mut screen = Screen::typed(VIEW, "A");
+    assert_eq!(screen.kept().3, ["Angular", "Astro"]);
+    screen.run(View {
+        options: &["Angular", "Astro 5", "Ember"],
+        ..VIEW
+    });
+    assert_eq!(screen.kept().3, ["Angular", "Astro 5"]);
+    assert_eq!(screen.kept().0, "A");
+}
+
+#[test]
+fn a_kept_list_still_closes_when_it_should() {
+    for change in [
+        View {
+            class: "hidden",
+            ..VIEW
+        },
+        View {
+            disabled: true,
+            ..VIEW
+        },
+        View {
+            owner: Owner::Gone,
+            ..VIEW
+        },
+        View {
+            owner: Owner::Select,
+            ..VIEW
+        },
+    ] {
+        let mut screen = Screen::typed(VIEW, "A");
+        screen.run(View {
+            sibling: "Two",
+            ..VIEW
+        });
+        screen.kept();
+        screen.run(change);
+        screen.closed();
+        assert_eq!(screen.app.focused_node, None);
+        let core = screen.app.core().unwrap().borrow();
+        assert_eq!(core.tree().focused_text_field(), None);
+        // A removed or replaced owner takes its editor with it.
+        if change.owner != Owner::Combobox {
+            assert!(core.tree().get(screen.editor).is_none());
+            assert!(core
+                .tree()
+                .nodes()
+                .all(|node| !matches!(node.kind, NodeKind::TextField(_))));
+        }
+    }
+    // A real loss of focus.
+    let mut screen = Screen::typed(VIEW, "A");
+    screen.run(View {
+        sibling: "Two",
+        ..VIEW
+    });
+    let outside = Point::new(470., 310.);
+    screen.app.handle_mouse_press(outside, Instant::now());
+    screen.app.handle_mouse_release(outside);
+    screen.app.rebuild_scene_from_tree();
+    screen.closed();
+    assert!(!screen.state().model.is_open());
+    assert_eq!(screen.app.focused_node, None);
+}
+
+/// Open with all options, and `Astro` highlighted.
+fn open_on_astro() -> Screen {
+    let mut screen = Screen::new(VIEW);
+    for code in [KeyCode::ArrowDown, KeyCode::ArrowDown] {
+        assert!(screen
+            .app
+            .combobox_key(PhysicalKey::Code(code), false, false));
+        screen.app.rebuild_scene_from_tree();
+    }
+    assert_eq!(screen.state().model.selected_index(), Some(1));
+    screen
+}
+
+#[test]
+fn enter_after_the_options_changed_takes_the_highlighted_one_or_none() {
+    for (options, chosen) in [
+        (&["Aurelia", "Angular", "Astro", "Ember"][..], Some(2)),
+        (&["Astro", "Angular", "Ember"], Some(0)),
+        (&["Angular", "Ember"], None),
+        (&["Angular", "-Astro", "Ember"], None),
+    ] {
+        let mut screen = open_on_astro();
+        screen.run(View { options, ..VIEW });
+        screen.kept();
+        assert_eq!(screen.state().model.selected_index(), chosen);
+        screen.enter();
+        assert_eq!(*screen.hits.borrow(), Vec::from_iter(chosen), "{options:?}");
+        assert_eq!(screen.state().model.is_open(), chosen.is_none());
+    }
+}
+
+#[test]
+fn a_press_on_an_option_chooses_only_while_its_list_is_the_same() {
+    for options in [
+        &["Aurelia", "Angular", "Astro", "Ember"][..],
+        &["Astro", "Angular", "Ember"],
+        &["Angular", "Ember"],
+        &["Angular", "-Astro", "Ember"],
+    ] {
+        let mut screen = open_on_astro();
+        let row = screen.row(1);
+        screen.app.handle_mouse_press(row, Instant::now());
+        screen.run(View { options, ..VIEW });
+        screen.app.handle_mouse_release(row);
+        assert!(screen.hits.borrow().is_empty(), "{options:?}");
+    }
+    // Only something else changed.
+    let mut screen = open_on_astro();
+    let row = screen.row(1);
+    screen.app.handle_mouse_press(row, Instant::now());
+    screen.run(View {
+        sibling: "Two",
+        ..VIEW
+    });
+    screen.app.handle_mouse_release(row);
+    screen.app.rebuild_scene_from_tree();
+    assert_eq!(*screen.hits.borrow(), [1]);
 }

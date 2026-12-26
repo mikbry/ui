@@ -817,6 +817,8 @@ pub(crate) struct Slot {
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
     pub(crate) after: Option<crate::reconcile::AfterRun>,
     pub(crate) before: Option<crate::reconcile::BeforeCompare>,
+    /// Added by a renderer, so a comparison of views has no say about it.
+    pub(crate) added_by_renderer: bool,
     /// Facts about the node that no renderer reads. Writing them does not mark
     /// it. Release builds have none yet.
     #[cfg(debug_assertions)]
@@ -1340,6 +1342,25 @@ impl AppTree {
         self.nodes[id.index as usize].key = Some(key);
     }
 
+    /// Declare that a renderer added this node under one that a view made. It
+    /// lives as long as that owner: a comparison of views neither matches it
+    /// nor removes it, and keeps it behind the view's children.
+    pub fn set_added_by_renderer(&mut self, id: NodeId) {
+        let Some(node) = self.get(id) else {
+            return;
+        };
+        if let Some(parent) = node.parent {
+            self.counted.get_mut().remove(&parent);
+        }
+        self.nodes[id.index as usize].added_by_renderer = true;
+    }
+
+    /// Whether [`set_added_by_renderer`](Self::set_added_by_renderer) was
+    /// called for this node.
+    pub fn is_added_by_renderer(&self, id: NodeId) -> bool {
+        self.get(id).is_some() && self.nodes[id.index as usize].added_by_renderer
+    }
+
     /// How many children of `parent` before `id`, after its first `skip`, have
     /// no key and are of the kind of `id`. It counts on from the last call, so
     /// that asking for the children in turn does not count them each time.
@@ -1370,7 +1391,8 @@ impl AppTree {
                 break;
             }
             if let Some(found) = self.get(child) {
-                if self.nodes[child.index as usize].key.is_none() {
+                let slot = &self.nodes[child.index as usize];
+                if slot.key.is_none() && !slot.added_by_renderer {
                     *counted.kinds.entry(kind_of(found)).or_default() += 1;
                 }
             }
@@ -2297,7 +2319,7 @@ impl AppTree {
     }
 
     /// Resolve again the text that inherits from `id`, or `id` itself.
-    fn refresh_inherited_text(&mut self, id: NodeId) {
+    pub(crate) fn refresh_inherited_text(&mut self, id: NodeId) {
         let Some(node) = self.get(id) else { return };
         match &node.kind {
             // Only text in a cell inherits: leave any other style alone.
@@ -3102,6 +3124,7 @@ impl AppTree {
         slot.field = None;
         slot.key = None;
         slot.facts = None;
+        slot.added_by_renderer = false;
         #[cfg(debug_assertions)]
         {
             slot.meta = None;
@@ -3155,6 +3178,7 @@ impl AppTree {
                 facts: None,
                 after: None,
                 before: None,
+                added_by_renderer: false,
                 #[cfg(debug_assertions)]
                 meta: None,
                 attachments: Vec::new(),

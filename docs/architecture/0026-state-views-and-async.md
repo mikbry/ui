@@ -124,6 +124,12 @@ What survives a new run: the state of the component, its resources and tasks,
 the identity of its nodes, and with it focus, scroll position, selection and
 text being typed. "Not decided" names one exception, for older browsers.
 
+A run makes the children of each node equal to the view's, with one exception: a
+child that a renderer declares (`AppTree::set_added_by_renderer`), such as the
+text field of a Combobox. It lives exactly as long as its owner. The other way,
+to lower that field in the shared component, would change every renderer, the
+snapshots and the Console.
+
 **When work starts.** A run has four steps: build, compare, apply, start work.
 What a run declares, that is states, resources, handlers and components, counts
 only once the run is applied. A run that is thrown away starts nothing, cancels

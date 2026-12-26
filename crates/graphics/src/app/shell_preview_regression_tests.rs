@@ -2,7 +2,7 @@
 //! while a view takes a preview away. The harness is the one of the previews.
 
 use mikui_core::components::context_menu::ContextEntry;
-use mikui_core::components::{Combobox, ContextMenu, Menubar, MenubarMenu, Popover, Select};
+use mikui_core::components::{Combobox, ContextMenu, Menubar, MenubarMenu, Popover, Select, Text};
 use mikui_runtime::AppTree;
 use winit::event::Ime;
 
@@ -453,6 +453,86 @@ fn a_card_around_a_pinned_card_waits_for_it_and_then_closes() {
             step(5_000, |app| {
                 assert!(!is_open(app, "Save"), "then the card around it");
                 assert_eq!(waiting(app), None);
+            }),
+        ],
+    );
+}
+
+/// Run the handler of the button `label` without moving the focus to it, as a
+/// change that comes from elsewhere. The view runs before the next step.
+fn change_from_elsewhere(app: &mut WgpuApp, label: &str) {
+    let id = button(app, label);
+    let core = app.core().expect("core").borrow();
+    let NodeKind::Button(props) = &core.tree().get(id).expect("live").kind else {
+        panic!("a button");
+    };
+    let action = props.on_press.expect("a handler");
+    drop(core);
+    app.fire_action_id(action);
+}
+
+#[test]
+fn an_open_combobox_stays_while_a_view_runs_again_for_new_state() {
+    let window = Window::new().view(|cx| {
+        let runs = cx.state(|| 0);
+        let beside = cx.state(|| 0);
+        View::new()
+            .child(
+                Combobox::new("Framework")
+                    .placeholder(format!("Pick {}", runs.get()))
+                    .item("Astro")
+                    .item("Ember"),
+            )
+            .child(Button::new("Next").on_press(move || runs.update(|runs| *runs += 1)))
+            .child(Button::new("Beside").on_press(move || beside.update(|n| *n += 1)))
+            .child(Text::new(format!("beside {}", beside.get())))
+    });
+    let editor = Rc::new(Cell::new(None));
+    let noted = Rc::clone(&editor);
+    let check = move |app: &mut WgpuApp, placeholder: &str| {
+        app.rebuild_scene_from_tree();
+        let id = editor.get().expect("noted");
+        assert_eq!(focused(app), Some(id));
+        let core = app.core().expect("core").borrow();
+        assert_eq!(core.tree().focused_text_field(), Some(id));
+        let (_, state) = crate::app::combobox::owner(core.tree(), id).expect("its editor");
+        assert_eq!(state.placeholder, placeholder);
+        assert_eq!(state.model.query(), "Ast");
+        assert!(state.model.is_open());
+        assert!(app.comboboxes.painted_list().is_some());
+    };
+    let (again, last) = (check.clone(), check.clone());
+    let shown = |app: &WgpuApp, text: &str| {
+        find(
+            app,
+            |kind| matches!(kind, NodeKind::Text(node) if node.content == text),
+        );
+    };
+    run(
+        window,
+        vec![
+            step(10, move |app| {
+                tab(app);
+                let key = PhysicalKey::Code(KeyCode::KeyA);
+                assert!(app.apply_focused_text_field_key(key, Some("Ast")));
+                app.rebuild_scene_from_tree();
+                noted.set(focused(app));
+                change_from_elsewhere(app, "Next");
+            }),
+            step(10, move |app| {
+                check(app, "Pick 1");
+                change_from_elsewhere(app, "Next");
+            }),
+            step(10, move |app| {
+                again(app, "Pick 2");
+                change_from_elsewhere(app, "Beside");
+            }),
+            step(10, move |app| {
+                last(app, "Pick 2");
+                shown(app, "beside 1");
+                assert!(app.apply_escape_press());
+                app.rebuild_scene_from_tree();
+                assert!(app.comboboxes.painted_list().is_none());
             }),
         ],
     );

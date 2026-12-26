@@ -26,6 +26,12 @@ struct Control {
     target: Target,
     rect: Rect,
     rounded_clip: Option<RoundedClipChain>,
+    /// The Combobox as it was painted. A press is for that one only.
+    revision: Option<u64>,
+}
+
+fn revision(tree: &AppTree, editor: NodeId) -> Option<u64> {
+    tree.subtree_revision(tree.get(editor)?.parent?)
 }
 
 impl Control {
@@ -44,7 +50,7 @@ pub(super) struct Comboboxes {
     projected: Option<(NodeId, String)>,
     controls: Vec<Control>,
     popup: Option<(NodeId, Rect)>,
-    press: Option<(i32, NodeId, Target)>,
+    press: Option<(i32, NodeId, Target, Option<u64>)>,
     scroll_index: usize,
     reveal: bool,
 }
@@ -196,9 +202,14 @@ impl Comboboxes {
         for (id, mut state) in combos {
             let editor = match tree.get(id).map(|node| node.children.as_slice()) {
                 Some([editor]) => *editor,
-                Some([]) => tree
-                    .push_text_field(id, "", "", "w-full h-8", false, false, None)
-                    .expect("combobox editor"),
+                Some([]) => {
+                    let editor = tree
+                        .push_text_field(id, "", "", "w-full h-8", false, false, None)
+                        .expect("combobox editor");
+                    // The view has no such child, and must not remove it.
+                    tree.set_added_by_renderer(editor);
+                    editor
+                }
                 _ => continue,
             };
             let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
@@ -215,7 +226,18 @@ impl Comboboxes {
                     self.reveal = true;
                 }
             } else if !current && state.model.is_open() {
-                if let Some((closed, _)) = combobox::interact(tree, id, Interaction::Dismiss) {
+                // Disabled nodes reject all interactions, including Dismiss.
+                if state.disabled {
+                    if let Some(NodeKind::Custom { props, .. }) =
+                        tree.get(id).map(|node| &node.kind)
+                    {
+                        let mut closed = props.clone();
+                        closed["open"] = false.into();
+                        tree.set_custom_props(id, &closed);
+                    }
+                    state.model.close();
+                } else if let Some((closed, _)) = combobox::interact(tree, id, Interaction::Dismiss)
+                {
                     state = closed;
                 }
             }
@@ -292,6 +314,7 @@ impl Comboboxes {
                     rect,
                     target: Target::Backdrop,
                     rounded_clip: None,
+                    revision: None,
                 })
             })
     }
@@ -303,7 +326,7 @@ impl Comboboxes {
         let Some(control) = self.control_at(cursor) else {
             return false;
         };
-        self.press = Some((pointer, control.editor, control.target));
+        self.press = Some((pointer, control.editor, control.target, control.revision));
         true
     }
 
@@ -313,7 +336,7 @@ impl Comboboxes {
         cursor: Point,
         pointer: i32,
     ) -> Option<Option<NodeId>> {
-        let (pressed_pointer, editor, target) = self.press?;
+        let (pressed_pointer, editor, target, pressed) = self.press?;
         if pressed_pointer != pointer {
             return Some(None);
         }
@@ -321,7 +344,7 @@ impl Comboboxes {
         let current = self
             .control_at(cursor)
             .is_some_and(|control| control.target == target && control.editor == editor);
-        if !current {
+        if !current || revision(tree, editor) != pressed {
             return Some(None);
         }
         let Some((_, state)) = owner(tree, editor) else {
@@ -342,7 +365,7 @@ impl Comboboxes {
     }
 
     pub(super) fn cancel(&mut self, pointer: i32) {
-        if self.press.is_some_and(|(active, _, _)| active == pointer) {
+        if self.press.is_some_and(|(active, ..)| active == pointer) {
             self.press = None;
         }
     }
@@ -413,6 +436,9 @@ impl Comboboxes {
         }
         if let Some((anchor, state, rtl)) = popup {
             self.paint_popup(paint, anchor, &state, rtl, viewport, unobscured);
+        }
+        for control in &mut self.controls {
+            control.revision = revision(tree, control.editor);
         }
     }
 
@@ -501,6 +527,7 @@ impl Comboboxes {
                 rect,
                 target,
                 rounded_clip: hit.rounded_clip.clone(),
+                revision: None,
             });
         }
     }
@@ -901,6 +928,7 @@ impl Comboboxes {
                     rect: option,
                     target: Target::Option(index),
                     rounded_clip: None,
+                    revision: None,
                 });
             }
             y += row_height;
@@ -923,9 +951,12 @@ impl Comboboxes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui};
+    use mikui_core::components::{
+        combobox::ComboboxAppearance, Combobox, Mikui, Select, Text as Label,
+    };
     use mikui_graphics::types::Primitive;
-    use std::sync::Arc;
+    use mikui_runtime::{reconcile::reconcile, tree::Retired};
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
@@ -1047,5 +1078,494 @@ mod tests {
         assert!(boxes.popup.is_none());
         assert!(!boxes.press(Point::new(105., 18.), 1));
         assert!(paint.scene.primitives.is_empty());
+    }
+
+    /// What a run of the view can differ in.
+    #[derive(Clone, Copy)]
+    struct View {
+        /// A label that starts with `-` is a disabled option.
+        options: &'static [&'static str],
+        placeholder: &'static str,
+        empty: &'static str,
+        class: &'static str,
+        disabled: bool,
+        sibling: &'static str,
+        owner: Owner,
+        form: Form,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Owner {
+        Combobox,
+        Select,
+        Gone,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Form {
+        Plain,
+        Nova,
+        Multiple,
+        Popup,
+    }
+
+    const FORMS: [Form; 4] = [Form::Plain, Form::Nova, Form::Multiple, Form::Popup];
+
+    const VIEW: View = View {
+        options: &["Angular", "Astro", "Ember"],
+        placeholder: "Pick",
+        empty: "Nothing here",
+        class: "",
+        disabled: false,
+        sibling: "One",
+        owner: Owner::Combobox,
+        form: Form::Plain,
+    };
+
+    type Hits = Rc<RefCell<Vec<usize>>>;
+
+    impl View {
+        fn build(self, hits: &Hits) -> Mikui {
+            let log = Rc::clone(hits);
+            let app = match self.owner {
+                Owner::Combobox => {
+                    let combo = Combobox::new("Framework").appearance(ComboboxAppearance {
+                        nova: self.form != Form::Plain,
+                        multiple: self.form == Form::Multiple,
+                        popup: self.form == Form::Popup,
+                        ..Default::default()
+                    });
+                    let combo = (self.options.iter()).fold(combo, |combo, label| {
+                        match label.strip_prefix('-') {
+                            Some(label) => combo.item_disabled(label),
+                            None => combo.item(*label),
+                        }
+                    });
+                    Mikui::new().child(
+                        combo
+                            .placeholder(self.placeholder)
+                            .empty_message(self.empty)
+                            .class(self.class)
+                            .disabled(self.disabled)
+                            .on_select(move |i| log.borrow_mut().push(i)),
+                    )
+                }
+                Owner::Select => Mikui::new().child(Select::new().option("Astro")),
+                Owner::Gone => Mikui::new(),
+            };
+            app.child(Label::new(self.sibling))
+        }
+    }
+
+    /// The canvas's Combobox state with a focused one, driven a frame at a time.
+    struct Screen {
+        core: Mikui,
+        boxes: Comboboxes,
+        owner: NodeId,
+        editor: NodeId,
+        focused: Option<NodeId>,
+        painted: String,
+        hits: Hits,
+    }
+
+    impl Screen {
+        fn new(view: View) -> Self {
+            let hits = Hits::default();
+            let mut core = view.build(&hits);
+            let mut boxes = Comboboxes::default();
+            boxes.prepare(core.tree_mut(), None);
+            let owner = core.tree().get(core.tree().root()).unwrap().children[0];
+            let editor = core.tree().get(owner).unwrap().children[0];
+            core.tree_mut().focus_text_field(editor);
+            let mut screen = Self {
+                core,
+                boxes,
+                owner,
+                editor,
+                focused: Some(editor),
+                painted: String::new(),
+                hits,
+            };
+            screen.frame();
+            screen
+        }
+
+        /// The same, with `text` typed and its list open.
+        fn typed(view: View, text: &str) -> Self {
+            let mut screen = Self::new(view);
+            let editor = screen.editor;
+            screen.core.tree_mut().set_text_field_state(
+                editor,
+                text,
+                text.len(),
+                Some(0),
+                view.placeholder,
+                false,
+            );
+            screen.frame();
+            screen
+        }
+
+        fn frame(&mut self) {
+            let viewport = rect(0., 0., 320., 480.);
+            let tree = self.core.tree_mut();
+            crate::canvas::clear_focused_node_if_hidden_at_viewport(tree, &mut self.focused, 800.);
+            self.boxes.prepare(tree, self.focused);
+            let shown =
+                tree.get(self.editor).is_some() && !tree.is_hidden_at_viewport(self.editor, 800.);
+            let hit = HitTestEntry {
+                node: self.editor,
+                rect: rect(0., 0., 240., 36.),
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(4.),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+                transform: None,
+            };
+            let hits: &[&HitTestEntry] = if shown { &[&hit] } else { &[] };
+            let mut scene = Scene::new(viewport.size);
+            let mut paint = Paint {
+                scene: &mut scene,
+                theme: &WgpuTheme::default(),
+                system: &mikui_text::BitmapTextSystem::new(),
+                font: mikui_text::FontId::BITMAP,
+                caret: None,
+                cursor: None,
+                blend: mikui_graphics::BlendSpace::Linear,
+            };
+            self.boxes
+                .paint(tree, hits, self.focused, &mut paint, viewport, |_, _| true);
+            self.painted = paint
+                .scene
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Text(text) => Some(format!("{}|", text.content)),
+                    _ => None,
+                })
+                .collect();
+        }
+
+        fn run(&mut self, view: View) {
+            let next = view.build(&self.hits).into_parts().0;
+            let tree = self.core.tree_mut();
+            let (root, next_root) = (tree.root(), next.root());
+            reconcile(tree, root, next, next_root, &mut Retired::default()).unwrap();
+            self.frame();
+        }
+
+        fn key(&mut self, key: &str) -> bool {
+            let handled = self.boxes.key(self.core.tree_mut(), self.editor, key);
+            self.frame();
+            handled
+        }
+
+        fn state(&self) -> Snapshot {
+            owner(self.core.tree(), self.editor).expect("an editor").1
+        }
+
+        fn label(&self, at: Option<usize>) -> Option<String> {
+            at.map(|at| self.state().model.items()[at].label().to_owned())
+        }
+
+        /// The options that have a painted row to press.
+        fn rows(&self) -> Vec<(String, Rect)> {
+            let state = self.state();
+            (self.boxes.controls.iter())
+                .filter_map(|control| match control.target {
+                    Target::Option(at) => {
+                        Some((state.model.items()[at].label().to_owned(), control.rect))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn shown(&self) -> Vec<String> {
+            self.rows().into_iter().map(|(label, _)| label).collect()
+        }
+
+        fn centre(rect: Rect) -> Point {
+            Point::new(
+                rect.origin.x + rect.size.width / 2.,
+                rect.origin.y + rect.size.height / 2.,
+            )
+        }
+
+        fn row(&self, label: &str) -> Point {
+            let row = self.rows().into_iter().find(|(found, _)| found == label);
+            Self::centre(row.expect("a row").1)
+        }
+
+        fn control(&self, wanted: impl Fn(Target) -> bool) -> Point {
+            let found = self.boxes.controls.iter().find(|c| wanted(c.target));
+            Self::centre(found.expect("a control").rect)
+        }
+
+        fn press(&mut self, at: Point) {
+            assert!(self.boxes.press(at, 1));
+        }
+
+        fn release(&mut self, at: Point) {
+            self.boxes.release(self.core.tree_mut(), at, 1);
+            self.frame();
+        }
+
+        /// What a person would lose if the editor were replaced.
+        #[track_caller]
+        fn assert_editing(&self, text: &str) {
+            let tree = self.core.tree();
+            assert_eq!(tree.get(self.owner).unwrap().children, [self.editor]);
+            assert_eq!(tree.focused_text_field(), Some(self.editor));
+            let NodeKind::TextField(field) = &tree.get(self.editor).unwrap().kind else {
+                panic!("a field");
+            };
+            assert_eq!(
+                (field.value.as_str(), field.caret, field.anchor),
+                (text, text.len(), Some(0))
+            );
+            let state = self.state();
+            assert!(state.model.is_open());
+            assert_eq!(state.model.query(), text);
+        }
+
+        #[track_caller]
+        fn assert_closed(&self) {
+            assert!(!self.state().model.is_open());
+            assert!(self.boxes.popup.is_none());
+            assert!(self.shown().is_empty());
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn an_open_list_and_its_editor_stay_when_the_view_runs_again() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            for next in [
+                View {
+                    placeholder: "Choose",
+                    ..view
+                },
+                View {
+                    sibling: "Two",
+                    ..view
+                },
+                View {
+                    options: &["Angular", "Astro", "Elm"],
+                    ..view
+                },
+            ] {
+                let mut screen = Screen::typed(view, "Ast");
+                assert_eq!(screen.shown(), ["Astro"], "{form:?}");
+                screen.key("ArrowDown");
+                for _ in 0..2 {
+                    screen.run(next);
+                    screen.assert_editing("Ast");
+                    assert_eq!(screen.shown(), ["Astro"]);
+                    let active = screen.state().model.selected_index();
+                    let at = (form, next.placeholder, next.sibling, next.options);
+                    assert_eq!(screen.label(active).as_deref(), Some("Astro"), "{at:?}");
+                }
+                assert!(screen.key("Escape"));
+                screen.assert_closed();
+                assert!(screen.hits.borrow().is_empty());
+            }
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn the_painted_empty_message_follows_the_run() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            let mut screen = Screen::typed(view, "zz");
+            assert!(screen.painted.contains("Nothing here|"));
+            screen.run(View {
+                empty: "No match",
+                ..view
+            });
+            screen.assert_editing("zz");
+            assert!(screen.painted.contains("No match|"), "{}", screen.painted);
+            assert!(screen.shown().is_empty());
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn the_list_closes_after_a_run_on_escape_blur_disabled_and_hidden() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            for next in [
+                View {
+                    disabled: true,
+                    ..view
+                },
+                View {
+                    class: "hidden",
+                    ..view
+                },
+            ] {
+                let mut screen = Screen::typed(view, "Ast");
+                screen.run(next);
+                screen.assert_closed();
+                assert!(screen.hits.borrow().is_empty());
+                // Nothing opens it again.
+                screen.run(view);
+                screen.assert_closed();
+            }
+            let mut screen = Screen::typed(view, "Ast");
+            screen.run(view);
+            screen.focused = None;
+            screen.frame();
+            screen.assert_closed();
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_removed_or_replaced_owner_takes_its_editor() {
+        for owner in [Owner::Gone, Owner::Select] {
+            let mut screen = Screen::typed(VIEW, "Ast");
+            let row = screen.row("Astro");
+            screen.press(row);
+            screen.run(View { owner, ..VIEW });
+            assert!(screen.core.tree().get(screen.editor).is_none());
+            assert!(screen.boxes.popup.is_none() && screen.boxes.controls.is_empty());
+            screen.release(row);
+            assert!(screen.hits.borrow().is_empty());
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn enter_after_the_options_changed_chooses_the_highlighted_one_or_none() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            for (options, chosen) in [
+                (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+                (&["Angular", "Ember"], None),
+                (&["Angular", "-Astro", "Ember"], None),
+            ] {
+                let mut screen = Screen::typed(view, "Ast");
+                // A nova list highlights nothing by itself.
+                screen.key("ArrowDown");
+                screen.run(View { options, ..view });
+                screen.assert_editing("Ast");
+                screen.key("Enter");
+                let hits = screen.hits.borrow().clone();
+                let labels: Vec<_> = hits.iter().map(|&at| screen.label(Some(at))).collect();
+                let expected: Vec<_> = chosen.map(|c| Some(c.to_owned())).into_iter().collect();
+                assert_eq!(labels, expected, "{form:?} {options:?}");
+            }
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_press_on_an_old_option_chooses_nothing() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            for options in [
+                &["Aurelia", "Angular", "Astro", "Ember"][..],
+                &["Angular", "-Astro", "Ember"],
+                &["Astro", "Angular", "Ember"],
+            ] {
+                let next = View { options, ..view };
+                // Released in the same place, then on the row the option has now.
+                let mut screen = Screen::typed(view, "A");
+                let old = screen.row("Astro");
+                screen.press(old);
+                screen.run(next);
+                screen.release(old);
+                assert!(screen.hits.borrow().is_empty(), "{form:?} {options:?}");
+                screen.assert_editing("A");
+            }
+            let mut screen = Screen::typed(view, "Ast");
+            let row = screen.row("Astro");
+            screen.press(row);
+            screen.run(View {
+                sibling: "Two",
+                ..view
+            });
+            screen.release(row);
+            assert_eq!(*screen.hits.borrow(), [1], "sibling {form:?}");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_press_on_a_chip_or_the_toggle_does_not_outlive_its_meaning() {
+        for form in [Form::Nova, Form::Popup, Form::Multiple] {
+            let view = View { form, ..VIEW };
+            let mut screen = Screen::typed(view, "Ast");
+            if form == Form::Multiple {
+                assert!(screen.key("ArrowDown"));
+                assert!(screen.key("Enter"));
+                assert_eq!(screen.state().values, [1]);
+            }
+            let wanted = |target| match target {
+                Target::Remove(_) => form == Form::Multiple,
+                Target::Toggle => form != Form::Multiple,
+                _ => false,
+            };
+            let at = screen.control(wanted);
+            let open = screen.state().model.is_open();
+            let chosen = screen.state().values.clone();
+            screen.press(at);
+            screen.run(View {
+                options: &["Aurelia", "Angular", "Astro", "Ember"],
+                ..view
+            });
+            screen.release(at);
+            assert_eq!(screen.state().model.is_open(), open, "{form:?}");
+            assert_eq!(screen.state().values.len(), chosen.len(), "{form:?}");
+
+            let at = screen.control(wanted);
+            screen.press(at);
+            screen.run(View {
+                options: &["Aurelia", "Angular", "Astro", "Ember"],
+                sibling: "Two",
+                ..view
+            });
+            screen.release(at);
+            if form == Form::Multiple {
+                assert!(screen.state().values.is_empty());
+            } else {
+                assert_ne!(screen.state().model.is_open(), open, "{form:?}");
+            }
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn one_editor_in_the_tab_order_and_to_assistive_technology() {
+        for form in FORMS {
+            let view = View { form, ..VIEW };
+            let mut screen = Screen::typed(view, "Ast");
+            let check = |screen: &Screen| {
+                let tree = screen.core.tree();
+                let layouts: Vec<_> = tree
+                    .nodes()
+                    .map(|node| NodeLayout {
+                        node: node.id,
+                        rect: rect(0., 0., 10., 10.),
+                    })
+                    .collect();
+                let order = crate::canvas::focus_order(tree, &layouts);
+                assert_eq!(order, [screen.editor]);
+                let fields: Vec<_> = tree
+                    .nodes()
+                    .filter(|node| matches!(node.kind, NodeKind::TextField(_)))
+                    .collect();
+                assert_eq!(fields.len(), 1);
+                let semantics = mikui_runtime::tree_access_semantics(tree, fields[0]);
+                // The canvas editor is named by its placeholder.
+                let NodeKind::TextField(field) = &fields[0].kind else {
+                    unreachable!()
+                };
+                assert_eq!(semantics.name.as_deref(), Some(field.placeholder.as_str()));
+            };
+            check(&screen);
+            screen.run(View {
+                placeholder: "Choose",
+                ..view
+            });
+            check(&screen);
+        }
     }
 }

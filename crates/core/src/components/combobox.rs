@@ -5,7 +5,7 @@ use std::rc::Rc;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::{json, Value};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{find_item, Component, Identities, Identity, LowerToTree, LoweringRegistry};
 use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
@@ -19,6 +19,48 @@ const FACTS: Facts = Facts {
 
 /// The properties that point into the options.
 const CHOICES: [&str; 3] = ["value", "values", "highlighted"];
+
+/// Move each choice to where its option is now, and forget one whose option is
+/// gone. A position would name another option. An option that only got another
+/// name in its place, as when the language changes, stays chosen, but not
+/// highlighted: Enter chooses nothing that was not seen.
+fn follow_choices(props: &mut Value, old: &Identities, new: &Identities) {
+    let index = |at: &Value| usize::try_from(at.as_u64()?).ok();
+    // Every other option is where it was, so a new one is an old one renamed.
+    let in_place = old.0.len() == new.0.len()
+        && (old.0.iter().zip(&new.0))
+            .all(|(old_one, new_one)| old_one == new_one || !old.0.contains(new_one));
+    let find = |at: &Value| {
+        let at = index(at)?;
+        find_item(old, at, new).or(in_place.then_some(at))
+    };
+    if !props["value"].is_null() {
+        props["value"] = json!(find(&props["value"]));
+    }
+    if !props["highlighted"].is_null() {
+        let at = index(&props["highlighted"]);
+        props["highlighted"] = json!(at.and_then(|at| find_item(old, at, new)));
+    }
+    let mut values = Vec::new();
+    for at in props["values"].as_array().into_iter().flatten() {
+        if let Some(found) = find(at).filter(|found| !values.contains(found)) {
+            values.push(found);
+        }
+    }
+    props["values"] = json!(values);
+}
+
+/// The view's highlight knows nothing of what was typed since. In a list that
+/// is filtered by it, highlight as that filter does.
+fn highlight_under_query(props: &mut Value) {
+    let Some(mut read) = Props::read(props) else {
+        return;
+    };
+    if read.open && read.highlighted.is_some() {
+        read.open = false;
+        props["highlighted"] = json!(read.model().selected_index());
+    }
+}
 
 /// Forget the options that a shorter list no longer has.
 fn drop_gone_choices(props: &mut Value) {
@@ -264,6 +306,12 @@ impl LowerToTree for Combobox {
             "leading_icon": props.appearance.leading_icon,
         });
         let given = CHOICES.map(|name| config[name].clone());
+        // Two groups can each have an option of one label.
+        let identities = Identities(
+            (props.options.iter())
+                .map(|option| Identity::Value(json!([option.group, option.label]).to_string()))
+                .collect(),
+        );
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
         // Store the enabled capabilities. tree_access_semantics masks them
         // using the live disabled flag and any inherited disabled scope.
@@ -282,6 +330,7 @@ impl LowerToTree for Combobox {
         }
         tree.own_actions(id, actions);
         tree.set_facts(id, &FACTS);
+        tree.set_binding(id, identities.clone());
         tree.set_before_compare(id, move |live, id, kind| {
             let no_choice = super::had_no_choice(live, id, kind, "options");
             let NodeKind::Custom { props, .. } = kind else {
@@ -291,7 +340,11 @@ impl LowerToTree for Combobox {
                 for (name, given) in CHOICES.iter().zip(&given) {
                     props[*name] = given.clone();
                 }
+                highlight_under_query(props);
             } else {
+                if let Some(old) = live.binding::<Identities>(id) {
+                    follow_choices(props, old, &identities);
+                }
                 drop_gone_choices(props);
             }
         });
@@ -394,10 +447,18 @@ impl Props {
         if self.open {
             model.open();
         }
-        if let Some(index) = self.highlighted {
-            model.highlight(index);
-        } else if self.appearance.nova && !self.appearance.auto_highlight {
-            model.clear_highlight();
+        // An open list shows what is stored: a run can take the highlighted
+        // option away or disable it, and Enter must not choose another one.
+        match self.highlighted {
+            Some(index) => {
+                if !model.highlight(index) && self.open {
+                    model.clear_highlight();
+                }
+            }
+            None if self.open || (self.appearance.nova && !self.appearance.auto_highlight) => {
+                model.clear_highlight();
+            }
+            None => {}
         }
         model
     }

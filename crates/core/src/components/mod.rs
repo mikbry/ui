@@ -258,9 +258,17 @@ pub(crate) enum Identity {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Identities(pub(crate) Vec<Identity>);
 
+/// Where the item at `at` of the list `old` is in `new`. Of equal items it
+/// takes the one with as many equals before it, or the last of them.
+pub(crate) fn find_item(old: &Identities, at: usize, new: &Identities) -> Option<usize> {
+    let item = old.0.get(at)?;
+    let before = old.0[..at].iter().filter(|&other| other == item).count();
+    let equal = new.0.iter().enumerate().filter(|(_, other)| *other == item);
+    equal.take(before + 1).last().map(|(found, _)| found)
+}
+
 /// Move an index, which `kind` has from the live node, to where its item is in
-/// the view's list. Of equal items it takes the one with as many equals before
-/// it, or the last of them. The index of an item that is gone stays.
+/// the view's list. The index of an item that is gone stays.
 pub(crate) fn follow_item(
     live: &AppTree,
     id: NodeId,
@@ -274,14 +282,7 @@ pub(crate) fn follow_item(
     let Some(at) = props[index].as_u64().map(|at| at as usize) else {
         return;
     };
-    let Some(item) = old.0.get(at) else { return };
-    let before = old.0[..at].iter().filter(|&other| other == item).count();
-    let equal = items
-        .0
-        .iter()
-        .enumerate()
-        .filter(|(_, other)| *other == item);
-    if let Some((found, _)) = equal.take(before + 1).last() {
+    if let Some(found) = find_item(old, at, items) {
         props[index] = serde_json::json!(found);
     }
 }

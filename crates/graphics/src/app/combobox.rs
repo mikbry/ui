@@ -141,9 +141,14 @@ impl WgpuApp {
         let mut blur = false;
         for (id, mut state) in controls {
             let editor = match tree.get(id).unwrap().children.as_slice() {
-                [] => tree
-                    .push_text_field(id, "", "", "", false, false, None)
-                    .expect("static editor class"),
+                [] => {
+                    let editor = tree
+                        .push_text_field(id, "", "", "", false, false, None)
+                        .expect("static editor class");
+                    // The view has no such child, and must not remove it.
+                    tree.set_added_by_renderer(editor);
+                    editor
+                }
                 [field] => *field,
                 _ => continue,
             };

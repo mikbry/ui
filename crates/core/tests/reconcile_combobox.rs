@@ -1,0 +1,266 @@
+//! What a Combobox chose and highlighted stays with its option when a view
+//! runs again with other options.
+
+mod common;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use common::*;
+use mikui_core::components::combobox::{interact, ComboboxAppearance, Interaction, Snapshot};
+use mikui_core::components::Combobox;
+use mikui_runtime::{NodeId, NodeKind};
+
+type Log = Rc<RefCell<Vec<usize>>>;
+
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Plain,
+    Nova,
+    AutoHighlight,
+    Multiple,
+}
+
+const FORMS: [Form; 3] = [Form::Plain, Form::Nova, Form::AutoHighlight];
+
+/// A label that starts with `-` is a disabled option.
+fn fruit(form: Form, options: &[&str], log: &Log) -> Combobox {
+    let log = log.clone();
+    let start = Combobox::new("Fruit").appearance(ComboboxAppearance {
+        nova: !matches!(form, Form::Plain),
+        auto_highlight: matches!(form, Form::AutoHighlight),
+        multiple: matches!(form, Form::Multiple),
+        ..Default::default()
+    });
+    options
+        .iter()
+        .fold(start, |combo, option| match option.strip_prefix('-') {
+            Some(label) => combo.item_disabled(label),
+            None => combo.item(*option),
+        })
+        .on_select(move |at| log.borrow_mut().push(at))
+}
+
+fn owner(screen: &Screen) -> NodeId {
+    screen.live.borrow().get(screen.root()).unwrap().children[0]
+}
+
+fn state(screen: &Screen) -> Snapshot {
+    let tree = screen.live.borrow();
+    let NodeKind::Custom { props, .. } = &tree.get(owner(screen)).unwrap().kind else {
+        panic!("a Combobox");
+    };
+    Snapshot::from_props(props).unwrap()
+}
+
+/// Do something to the Combobox and run the handler it returns.
+fn act(screen: &Screen, interaction: Interaction<'_>) {
+    let id = owner(screen);
+    let (_, action) = interact(&mut screen.live.borrow_mut(), id, interaction).unwrap();
+    if let Some(action) = action {
+        screen.live.borrow_mut().fire_action(action);
+    }
+}
+
+fn label(state: &Snapshot, at: Option<usize>) -> Option<String> {
+    at.map(|at| state.model.items()[at].label().to_owned())
+}
+
+fn chosen(state: &Snapshot) -> (Option<String>, Vec<String>) {
+    let values = state.values.iter();
+    (
+        label(state, state.model.value()),
+        values.filter_map(|&at| label(state, Some(at))).collect(),
+    )
+}
+
+/// An open list with `Banana` highlighted.
+fn open_on_banana(form: Form, log: &Log) -> Screen {
+    let screen = Screen::new(fruit(form, &["Apple", "Banana", "Cherry"], log));
+    act(&screen, Interaction::Open);
+    act(&screen, Interaction::Highlight(1));
+    screen
+}
+
+#[test]
+fn the_highlighted_option_is_followed_and_enter_chooses_it() {
+    for form in FORMS {
+        for next in [
+            &["Date", "Apple", "Banana", "Cherry"][..],
+            &["Cherry", "Apple", "Banana"],
+            &["Banana"],
+        ] {
+            let log = Log::default();
+            let screen = open_on_banana(form, &log);
+            screen.run(fruit(form, next, &log)).unwrap();
+            let state = state(&screen);
+            let highlighted = state.model.selected_index();
+            assert_eq!(label(&state, highlighted).as_deref(), Some("Banana"));
+            act(&screen, Interaction::Confirm);
+            assert_eq!(*log.borrow(), [highlighted.unwrap()], "{form:?} {next:?}");
+        }
+    }
+}
+
+#[test]
+fn a_highlighted_option_that_is_gone_or_disabled_gives_no_choice() {
+    for form in FORMS {
+        for next in [
+            &["Apple", "Cherry"][..],
+            &["Apple", "Date", "Cherry"],
+            &["Apple", "-Banana", "Cherry"],
+        ] {
+            let log = Log::default();
+            let screen = open_on_banana(form, &log);
+            screen.run(fruit(form, next, &log)).unwrap();
+            assert!(state(&screen).model.is_open());
+            assert_eq!(state(&screen).model.selected_index(), None, "{form:?}");
+            act(&screen, Interaction::Confirm);
+            assert!(log.borrow().is_empty(), "{form:?} {next:?}");
+            assert_eq!(state(&screen).model.value(), None);
+            // The arrows start again from the first option.
+            act(&screen, Interaction::Next);
+            assert_eq!(state(&screen).model.selected_index(), Some(0));
+        }
+    }
+}
+
+#[test]
+fn a_value_follows_its_option_and_is_forgotten_with_it() {
+    for form in FORMS {
+        let log = Log::default();
+        let screen = open_on_banana(form, &log);
+        act(&screen, Interaction::Confirm);
+        screen
+            .run(fruit(form, &["Date", "Apple", "Banana"], &log))
+            .unwrap();
+        assert_eq!(chosen(&state(&screen)).0.as_deref(), Some("Banana"));
+        screen.run(fruit(form, &["Banana", "Apple"], &log)).unwrap();
+        assert_eq!(chosen(&state(&screen)).0.as_deref(), Some("Banana"));
+        screen.run(fruit(form, &["Apple", "Cherry"], &log)).unwrap();
+        assert_eq!(chosen(&state(&screen)).0, None, "{form:?}");
+        // It does not come back with another option at its place.
+        screen.run(fruit(form, &["Apple", "Banana"], &log)).unwrap();
+        assert_eq!(chosen(&state(&screen)).0, None);
+    }
+}
+
+#[test]
+fn chosen_values_follow_their_options() {
+    let log = Log::default();
+    let screen = Screen::new(fruit(Form::Multiple, &["Apple", "Banana", "Cherry"], &log));
+    act(&screen, Interaction::Open);
+    act(&screen, Interaction::Choose(1));
+    act(&screen, Interaction::Choose(2));
+    for (next, kept) in [
+        (
+            &["Date", "Apple", "Banana", "Cherry"][..],
+            &["Banana", "Cherry"][..],
+        ),
+        (&["Cherry", "Banana", "Apple"], &["Banana", "Cherry"]),
+        (&["-Cherry", "Banana"], &["Banana", "Cherry"]),
+        (&["Cherry"], &["Cherry"]),
+        (&["Apple", "Banana"], &[]),
+    ] {
+        screen.run(fruit(Form::Multiple, next, &log)).unwrap();
+        assert_eq!(chosen(&state(&screen)).1, kept, "{next:?}");
+    }
+}
+
+#[test]
+fn options_of_one_label_are_told_apart_by_their_group() {
+    let grouped = |groups: &[&str]| {
+        groups.iter().fold(Combobox::new("Size"), |combo, &group| {
+            combo.grouped_item(group, "Large")
+        })
+    };
+    let screen = Screen::new(grouped(&["Shirts", "Shoes"]));
+    act(&screen, Interaction::Open);
+    act(&screen, Interaction::Choose(1));
+    screen.run(grouped(&["Hats", "Shirts", "Shoes"])).unwrap();
+    assert_eq!(state(&screen).model.value(), Some(2));
+}
+
+#[test]
+fn a_list_that_was_empty_takes_the_views_choice_and_an_equal_run_is_no_change() {
+    let log = Log::default();
+    let screen = Screen::new(fruit(Form::Plain, &[], &log).value(1));
+    screen
+        .run(fruit(Form::Plain, &["Apple", "Banana"], &log).value(1))
+        .unwrap();
+    assert_eq!(state(&screen).model.value(), Some(1));
+    act(&screen, Interaction::Open);
+    let outcome = screen
+        .run(fruit(Form::Plain, &["Apple", "Banana"], &log).value(1))
+        .unwrap();
+    assert!(!outcome.changed);
+}
+
+#[test]
+fn options_that_arrive_under_a_typed_filter_get_the_usual_highlight() {
+    for (form, highlighted) in [
+        (Form::Plain, Some(1)),
+        (Form::AutoHighlight, Some(1)),
+        (Form::Nova, None),
+    ] {
+        let log = Log::default();
+        let screen = Screen::new(fruit(form, &[], &log));
+        act(&screen, Interaction::Filter("Ast"));
+        screen
+            .run(fruit(form, &["Angular", "Astro"], &log))
+            .unwrap();
+        assert!(state(&screen).model.is_open());
+        assert_eq!(
+            state(&screen).model.selected_index(),
+            highlighted,
+            "{form:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chosen_option_that_becomes_disabled_is_not_chosen_again() {
+    for form in FORMS {
+        let log = Log::default();
+        let screen = open_on_banana(form, &log);
+        act(&screen, Interaction::Confirm);
+        log.borrow_mut().clear();
+        screen
+            .run(fruit(form, &["Apple", "-Banana", "Cherry"], &log))
+            .unwrap();
+        // As a disabled start value: it is not the value while it is disabled.
+        assert_eq!(state(&screen).model.value(), None, "{form:?}");
+        screen
+            .run(fruit(form, &["Apple", "Banana", "Cherry"], &log))
+            .unwrap();
+        assert_eq!(chosen(&state(&screen)).0.as_deref(), Some("Banana"));
+        screen
+            .run(fruit(form, &["Apple", "-Banana", "Cherry"], &log))
+            .unwrap();
+        act(&screen, Interaction::Open);
+        act(&screen, Interaction::Confirm);
+        assert!(!log.borrow().contains(&1), "{form:?}");
+    }
+}
+
+#[test]
+fn options_renamed_in_place_stay_chosen_but_not_highlighted() {
+    let log = Log::default();
+    let screen = open_on_banana(Form::Plain, &log);
+    act(&screen, Interaction::Confirm);
+    act(&screen, Interaction::Open);
+    screen
+        .run(fruit(Form::Plain, &["Pomme", "Banane", "Cerise"], &log))
+        .unwrap();
+    let shown = state(&screen);
+    assert_eq!(chosen(&shown).0.as_deref(), Some("Banane"));
+    assert_eq!(shown.model.selected_index(), None);
+    act(&screen, Interaction::Confirm);
+    assert_eq!(*log.borrow(), [1], "Enter chose nothing");
+
+    let screen = Screen::new(fruit(Form::Multiple, &["Apple", "Banana"], &log).values([1]));
+    screen
+        .run(fruit(Form::Multiple, &["Pomme", "Banane"], &log))
+        .unwrap();
+    assert_eq!(chosen(&state(&screen)).1, ["Banane"]);
+}
