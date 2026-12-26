@@ -79,6 +79,41 @@ fn the_highlight_follows_an_entry_that_a_view_moved() {
 }
 
 #[test]
+fn enter_does_not_run_an_entry_that_replaced_the_highlighted_one_unseen() {
+    let gone = named(&["Delete", "C"]);
+    let disabled = vec![
+        ContextEntry::new("Delete"),
+        ContextEntry::new("B").disabled(true),
+    ];
+    for next in [gone, disabled] {
+        for code in [KeyCode::Enter, KeyCode::Space] {
+            let next = next.clone();
+            let (window, chosen) = changing(&["A", "B"]);
+            let seen = Rc::clone(&chosen);
+            run(
+                window,
+                vec![step(10, move |app| {
+                    open_at_trigger(app);
+                    press_key(app, KeyCode::ArrowDown);
+                    app.rebuild_scene_from_tree();
+                    replace_entries(app, next.clone());
+                    // Twice, with no frame in between.
+                    for _ in 0..2 {
+                        app.apply_focused_context_menu_key(PhysicalKey::Code(code), false);
+                        assert!(seen.borrow().is_empty(), "{code:?}");
+                        assert!(rich_open(app));
+                    }
+                    app.rebuild_scene_from_tree();
+                    assert_eq!(labels(app), (text("Delete"), None));
+                    press_key(app, code);
+                    assert_eq!(*seen.borrow(), [0]);
+                })],
+            );
+        }
+    }
+}
+
+#[test]
 fn a_release_after_a_change_runs_nothing() {
     let (window, chosen) = changing(&["A", "B"]);
     let seen = Rc::clone(&chosen);

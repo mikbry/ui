@@ -47,6 +47,9 @@ pub struct CanvasDropdown {
     align_left: bool,
     context: Option<CanvasContextMenu>,
     geometry: Option<Panels>,
+    /// Set while the entries differ from the painted ones: the highlight that
+    /// was painted and is still on its entry. Only that one takes Enter.
+    unpainted: Option<Option<MenuTarget>>,
 }
 
 impl CanvasDropdown {
@@ -62,6 +65,7 @@ impl CanvasDropdown {
             align_left: false,
             context: None,
             geometry: None,
+            unpainted: None,
         }
     }
 
@@ -139,7 +143,8 @@ impl CanvasDropdown {
     /// Take the entries that a view changed. An open menu stays open. Its
     /// highlight and its submenu follow the entries they were on, else the
     /// first enabled one is highlighted, as at opening. The painted rows are
-    /// those of the old entries, so none takes a press until the next paint.
+    /// those of the old entries, so none takes a press until the next paint,
+    /// and Enter runs only a highlighted entry that is still there.
     fn refresh(&mut self, props: &serde_json::Value, rtl: bool) {
         let Some(old) = self.context.take() else {
             return;
@@ -155,6 +160,7 @@ impl CanvasDropdown {
         }
         if self.model.is_open() {
             new.open(false);
+            let mut kept = false;
             let root = self.model.selected_index().and_then(|at| {
                 same_entry(old.entries.get(at)?, at, &entries, |index| {
                     !new.model.is_item_disabled(index)
@@ -162,10 +168,18 @@ impl CanvasDropdown {
             });
             if let Some(index) = root {
                 new.model.select_index(index);
-                if self.model.active_submenu().is_some() {
-                    new.follow_submenu(self, &old.entries, &entries, index);
-                }
+                kept = if self.model.active_submenu().is_some() {
+                    new.follow_submenu(self, &old.entries, &entries, index)
+                } else {
+                    // A branch that became a command, or the reverse, does
+                    // something else on Enter.
+                    let was = self.model.selected_index();
+                    was.is_some_and(|was| self.model.submenu(was).is_some())
+                        == new.model.submenu(index).is_some()
+                };
             }
+            let seen = kept && self.confirmable();
+            new.unpainted = Some(new.target().filter(|_| seen));
         }
         let submenu = new.model.active_submenu();
         new.geometry = self.geometry.take().map(|mut panels| {
@@ -179,22 +193,43 @@ impl CanvasDropdown {
         *self = new;
     }
 
+    /// The highlighted row of the open level.
+    fn target(&self) -> Option<MenuTarget> {
+        match self.model.active_submenu() {
+            Some(owner) => {
+                let row = self.model.submenu(owner)?.selected_index()?;
+                Some(MenuTarget::Child(owner, row))
+            }
+            None => self.model.selected_index().map(MenuTarget::Root),
+        }
+    }
+
+    /// Whether a key may confirm the highlight. After a change of the entries
+    /// and before the next paint, only one that the user saw highlighted.
+    fn confirmable(&self) -> bool {
+        match self.unpainted {
+            None => true,
+            Some(seen) => seen.is_some() && seen == self.target(),
+        }
+    }
+
     /// Reopen the submenu of `old` if its owner is now the row `index`.
+    /// Returns whether its highlight is still on the same entry.
     fn follow_submenu(
         &mut self,
         old: &Self,
         before: &[ContextEntry],
         entries: &[ContextEntry],
         index: usize,
-    ) {
+    ) -> bool {
         let Some(owner) = old.model.active_submenu() else {
-            return;
+            return false;
         };
         let moved = before
             .get(owner)
             .and_then(|was| same_entry(was, owner, entries, |_| true));
         if moved != Some(index) || self.model.submenu(index).is_none() {
-            return;
+            return false;
         }
         self.model.handle_key_down("ArrowRight");
         self.select_edge(false);
@@ -211,9 +246,11 @@ impl CanvasDropdown {
         if let Some(row) = row {
             self.model.select_submenu_index(index, row);
         }
+        row.is_some()
     }
 
     fn open(&mut self, last: bool) {
+        self.unpainted = None;
         self.model.open();
         self.model.focus();
         self.select_edge(last);
@@ -245,6 +282,7 @@ impl CanvasDropdown {
         self.model.close();
         self.model.blur();
         self.geometry = None;
+        self.unpainted = None;
         if let Some(context) = &mut self.context {
             context.point = None;
             context_menu::reset_context_checks(&mut context.entries);
@@ -321,6 +359,7 @@ impl CanvasDropdown {
     }
 
     fn paint(&mut self, scene: &mut Scene, theme: &WgpuTheme, anchor: Rect) {
+        self.unpainted = None;
         let roots: Vec<_> = self
             .model
             .items()
@@ -756,7 +795,7 @@ impl Dropdowns {
             "Escape" if menu.model.active_submenu().is_none() => {
                 self.close();
             }
-            "Enter" | " " if !repeat && self.press.is_none() => {
+            "Enter" | " " if !repeat && self.press.is_none() && menu.confirmable() => {
                 menu.confirm();
             }
             "Home" | "End" => menu.select_edge(key == "End"),
