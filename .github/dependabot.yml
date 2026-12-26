@@ -1,0 +1,11 @@
+# Only the Rust version of `rust-toolchain.toml`: each new one is a pull request
+# of its own, so that new lints do not fail an unrelated change.
+version: 2
+updates:
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    # A new compiler is checked on every system.
+    labels:
+      - ci:full-matrix

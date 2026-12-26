@@ -1,0 +1,40 @@
+name: rust
+description: >-
+  Installs the Rust toolchain of `rust-toolchain.toml` with rustup, which the
+  runners have, and checks that it is the one in use. A job that sets
+  RUSTUP_TOOLCHAIN (only `msrv`) gets that version instead. The job checks out
+  the repository first.
+
+runs:
+  using: composite
+  steps:
+    # The script is here and not in a file of its own: a Windows checkout would
+    # give that file line ends that bash does not accept.
+    - name: Install the Rust toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        wanted="${RUSTUP_TOOLCHAIN:-$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')}"
+        if [ -z "$wanted" ]; then
+          echo "::error::rust-toolchain.toml names no channel"
+          exit 1
+        fi
+        # Without a name, rustup installs what the file says: the version, the
+        # components and the targets. A download can fail on the network.
+        for attempt in 1 2 3 4; do
+          if rustup toolchain install ${RUSTUP_TOOLCHAIN:+"$RUSTUP_TOOLCHAIN"} --profile minimal --no-self-update; then
+            break
+          fi
+          if [ "$attempt" = 4 ]; then
+            echo "::error::Rust $wanted could not be installed in $attempt attempts"
+            exit 1
+          fi
+          echo "::warning::Attempt $attempt to install Rust $wanted failed. Trying again."
+          sleep $((attempt * 15))
+        done
+        actual="$(rustc -V)"
+        echo "$actual"
+        if [[ "$actual" != "rustc $wanted"[.\ ]* ]]; then
+          echo "::error::Expected Rust $wanted"
+          exit 1
+        fi

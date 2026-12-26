@@ -129,6 +129,11 @@ letters stay in the interface font. The [script font check](verify-script-fonts.
 compares the lines of every RTL example, and
 [lists](script-fonts-differences.json) what differs for another reason.
 
+The [authored width check](verify-authored-widths.mjs) compares, at 640 and
+320 px, the x and width of examples that limit their width with `max-w-*`, and
+of the parts that fill them, between the reference and both Mik/ui panes. It
+lists the boxes that differ for another reason.
+
 Buttons request a size, including Default. In Mik/ui explicit sizes, icons
 and loading spinners select the sized Button appearance. Plain unsized
 controls keep the older appearance. The trailing Downloading spinner uses
@@ -165,6 +170,7 @@ node examples/shadcn-parity/run-checks.mjs                  # every check
 node examples/shadcn-parity/run-checks.mjs dialog drawer    # by name
 node examples/shadcn-parity/run-checks.mjs --list           # the names
 node examples/shadcn-parity/run-checks.mjs --part 2/8       # one CI part
+node examples/shadcn-parity/run-checks.mjs --budget-minutes 20  # stops then; what is left counts as failed
 ```
 
 A failing check does not stop the others; the run names all of them at the end
@@ -1348,6 +1354,12 @@ checks settled DOM pixels and actual input in all three panes.
 the committed screenshot set. `PARITY_CAPTURE_CDP=1` uses real compositor
 screenshots and the same in-page self-checks through the shared CDP
 harness, for hosts where CLI screenshot capture cannot produce frames.
+
+Checks that use `withPage` leave no browser behind: `browser-watcher.mjs`, one
+small process per browser, ends it and removes its profile folder when the
+script that launched it is gone, also after a `SIGKILL` of that script.
+`verify-browser-startup.mjs` proves it in real Chrome (`CHROME_BIN`) for a
+normal end, an error, `process.exit`, `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGKILL`.
 
 After building, `node examples/shadcn-parity/verify-browser-startup.mjs`
 checks the shared CDP launcher's spawn error, early exit/signal, retained

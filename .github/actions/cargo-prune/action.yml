@@ -1,0 +1,18 @@
+name: cargo-prune
+description: >-
+  Removes what the workspace's own crates built, before `target` is saved. A
+  fresh checkout builds them again in any case, and their test binaries are most
+  of the folder. The dependencies stay. The last step of each job that keeps
+  `target`.
+
+runs:
+  using: composite
+  steps:
+    - name: Remove the workspace's own build before the cache is saved
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo clean --workspace --locked
+        cargo clean --workspace --locked --release
+        cargo clean --workspace --locked --target wasm32-unknown-unknown
