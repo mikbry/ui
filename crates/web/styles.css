@@ -3209,10 +3209,11 @@
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
     border-radius: calc(var(--radius, 10px) * 0.8);
+    --mikui-node-opacity: 1;
   }
 
   @keyframes mikui-skeleton {
-    50% { opacity: 0.5; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+    50% { opacity: calc(var(--mikui-node-opacity, 1) * 0.5); animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
   }
 
   @media (prefers-reduced-motion: no-preference) {

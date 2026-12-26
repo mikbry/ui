@@ -152,10 +152,13 @@ function css(data, source, parts) {
       : radius.factor === 1 ? `var(${variable}, ${light[variable]})`
         : `calc(var(${variable}, ${light[variable]}) * ${radius.factor})`;
     const [fill, dark] = fills.map(color => cssColor(color, light));
+    // An animation wins over the inline opacity of the node's transform, so its
+    // frames multiply with it. Set here, the value is not inherited.
+    const fades = animation?.property === 'opacity';
     let text = `  :where(${scope}) {
     background-color: ${fill};
     border-radius: ${corner};
-  }
+${fades ? '    --mikui-node-opacity: 1;\n' : ''}  }
 `;
     if (dark !== fill) {
       text += `  :where(.dark ${scope}) {
@@ -167,9 +170,10 @@ function css(data, source, parts) {
     // A keyframe left out has the element's own value, and the easing of the
     // shorthand below.
     const bezier = easing => `cubic-bezier(${easing.join(', ')})`;
+    const frame = value => fades ? `calc(var(--mikui-node-opacity, 1) * ${value})` : value;
     const frames = animation.keyframes.filter(frame => frame.properties[animation.property].own === undefined)
       .map(({ offset, easing, properties }) =>
-        `    ${percent(offset)} { ${animation.property}: ${properties[animation.property]}; animation-timing-function: ${bezier(easing)}; }\n`).join('');
+        `    ${percent(offset)} { ${animation.property}: ${frame(properties[animation.property])}; animation-timing-function: ${bezier(easing)}; }\n`).join('');
     return `${text}
   @keyframes ${name} {
 ${frames}  }
