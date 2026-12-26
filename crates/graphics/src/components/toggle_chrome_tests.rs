@@ -14,17 +14,21 @@ fn scene() -> Scene {
 }
 
 // Keep this independent of emit_rounded_chrome and toggle's thumb calculation:
-// inside the border, centred, then moved by the measured share of the thumb.
+// inside the border and centred, at the near edge or the far one.
 fn legacy(checked: bool, style: &ToggleStyle) -> Scene {
     legacy_at(rect(), checked, style)
 }
 
 fn legacy_thumb(rect: Rect, checked: bool, style: &ToggleStyle) -> Rect {
     let size = style.thumb_size;
-    let travel = mikui_style::measured::shadcn_nova::switch::thumb_translation(false, checked).x;
+    let border = style.track_stroke_width;
     Rect::new(
         Point::new(
-            rect.origin.x + style.track_stroke_width + travel.fraction * size + travel.px,
+            if checked {
+                rect.width_end() - border - size
+            } else {
+                rect.origin.x + border
+            },
             rect.origin.y + (rect.size.height - size) * 0.5,
         ),
         Size::new(size, size),

@@ -156,18 +156,18 @@ pub fn toggle_state(
         },
     );
 
-    // Inside the border, centred across, then translated by a share of the
-    // thumb's own size.
+    // Inside the border and centred across. A checked thumb is at the far edge,
+    // where the measured translation takes it, on a track of any width.
     let size = style.thumb_size;
     let translation = measured::thumb_translation(right_to_left, checked);
-    let start = if right_to_left {
+    let thumb_x = if checked != right_to_left {
         rect.width_end() - border - size
     } else {
         rect.origin.x + border
     };
     let thumb_rect = Rect::new(
         Point::new(
-            start + translation.x.fraction * size + translation.x.px,
+            thumb_x,
             rect.origin.y
                 + (rect.size.height - size) * 0.5
                 + translation.y.fraction * size
@@ -508,6 +508,52 @@ mod tests {
         let mut on_scene = Scene::new(Size::new(200.0, 80.0));
         let on = toggle(&mut on_scene, rect(), true, &style);
         assert!(on.thumb_rect.origin.x > off.thumb_rect.origin.x);
+    }
+
+    #[test]
+    fn a_checked_thumb_reaches_the_end_of_any_track() {
+        let theme = WgpuTheme::default();
+        for (width, size) in [(32.0, 16.0), (24.0, 12.0), (60.0, 16.0), (32.0, 10.0)] {
+            let mut style = theme.toggle();
+            style.thumb_size = size;
+            let track = Rect::new(Point::new(10.0, 10.0), Size::new(width, 20.0));
+            for right_to_left in [false, true] {
+                for checked in [false, true] {
+                    let state = ToggleState {
+                        checked,
+                        right_to_left,
+                        ..ToggleState::default()
+                    };
+                    let mut scene = Scene::new(Size::new(200.0, 80.0));
+                    let thumb = toggle_state(&mut scene, track, state, &style).thumb_rect;
+                    let border = style.track_stroke_width;
+                    let (near, far) = (10.0 + border, 10.0 + width - border - size);
+                    let expected = if checked != right_to_left { far } else { near };
+                    let at = (width, size, right_to_left, checked);
+                    assert!(
+                        (thumb.origin.x - expected).abs() < 1e-4,
+                        "{at:?}: {thumb:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The measured translation, a share of the thumb, ends there as well.
+    #[test]
+    fn the_measured_translation_ends_at_the_far_edge() {
+        use measured::Size as Measured;
+        let border = measured::ROOT_BORDER_WIDTH;
+        for size in [Measured::Default, Measured::Sm] {
+            let (width, thumb) = (measured::root_width(size), measured::thumb_width(size));
+            let travel = width - 2.0 * border - thumb;
+            for (right_to_left, direction) in [(false, 1.0), (true, -1.0)] {
+                for (checked, share) in [(false, 0.0), (true, 1.0)] {
+                    let x = measured::thumb_translation(right_to_left, checked).x;
+                    assert!((x.fraction * thumb + x.px - direction * share * travel).abs() < 1e-4);
+                }
+            }
+        }
     }
 
     #[test]

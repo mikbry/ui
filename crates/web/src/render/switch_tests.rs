@@ -388,6 +388,29 @@ fn a_choice_card_is_one_label_named_by_its_title() {
     }
 }
 
+/// As [`mikui_runtime::AccessSemantics`] says it: the caption goes first.
+#[wasm_bindgen_test]
+fn the_caption_of_a_field_names_a_switch_that_has_a_name_of_its_own() {
+    if web_sys::window().is_none() {
+        return;
+    }
+    let named = || Switch::new().aria_label("Own");
+    let page = Page::new(
+        Mikui::new()
+            .child(Field::new("Caption", named()))
+            .child(named()),
+        "",
+    );
+    let field = page.element(0);
+    let input = find(&field, "input");
+    assert_eq!(input.get_attribute("aria-label"), None);
+    let caption = find(&field, "label[data-slot=field-label]");
+    assert_eq!(caption.text_content().as_deref(), Some("Caption"));
+    assert_eq!(caption.get_attribute("for"), Some(input.id()));
+    let alone = page.element(1);
+    assert_eq!(alone.get_attribute("aria-label").as_deref(), Some("Own"));
+}
+
 #[wasm_bindgen_test]
 fn a_press_anywhere_on_a_choice_card_toggles_once() {
     if web_sys::window().is_none() {

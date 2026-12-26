@@ -3360,7 +3360,9 @@ fn render_toggle(
     if let Some(id) = text("id") {
         input.set_id(id);
     }
-    if let Some(name) = text("aria_label") {
+    // In a Field the caption names it, as in the tree's own semantics, and an
+    // `aria-label` would win over that.
+    if let (None, Some(name)) = (text("name"), text("aria_label")) {
         input.set_attribute("aria-label", name)?;
     }
     input.set_checked(props["checked"] == true);

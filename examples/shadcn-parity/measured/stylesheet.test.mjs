@@ -83,3 +83,31 @@ test('a focused card stays ringed in forced colours', async () => {
     assert.deepEqual(rings, ['switch', 'checkbox'].map(id => ({ id, before: 'none', after: 'solid 2px' })));
   });
 });
+
+test('only a pointer that hovers gives a card its hover fill', async () => {
+  // As the reference's own rules. A touch leaves `:hover` on what it pressed.
+  const markup = `<div data-mikui-root><label class="field-option" style="display: block">
+    <input type="checkbox" role="switch" class="switch" data-size="default" checked> Title</label></div>`;
+  await withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
+    const css = `${sheet} * { transition: none !important; }`;
+    const fills = {};
+    for (const hover of ['hover', 'none']) {
+      // The emulated media feature is not in every Chrome: ask the rules for it.
+      const text = css.replaceAll('(hover: hover)', hover === 'hover' ? 'all' : 'not all');
+      await evaluate(cdp, `
+        document.head.innerHTML = '<style></style>';
+        document.querySelector('style').textContent = ${JSON.stringify(text)};
+        document.body.innerHTML = ${JSON.stringify(markup)};`);
+      const read = () => evaluate(cdp, `getComputedStyle(document.querySelector('label')).backgroundColor`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 700 });
+      const rest = await read();
+      const { x, y } = await evaluate(cdp, `(({ x, y }) => ({ x: x + 5, y: y + 5 }))(document.querySelector('label').getBoundingClientRect())`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      assert.equal(await evaluate(cdp, `document.querySelector('label').matches(':hover')`), true);
+      fills[hover] = [rest, await read()];
+    }
+    assert.notEqual(fills.hover[1], fills.hover[0]);
+    assert.equal(fills.none[1], fills.none[0]);
+    assert.equal(fills.none[0], fills.hover[0]);
+  });
+});

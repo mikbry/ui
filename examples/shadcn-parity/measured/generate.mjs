@@ -6,7 +6,8 @@
 //
 // Every property is decided by the smallest set of axes that gives it one value
 // in every measured cell. In the DOM rules each combination of those axes has
-// its own condition, so no rule depends on the order of the rules.
+// its own condition, so no rule depends on the order of the rules. Only the
+// ones for hover follow the others, for devices with a pointer that hovers.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -214,23 +215,27 @@ function declarations(where, data, part, cells, axes) {
     }
   }
   const pseudo = /::[\w-]+$/.exec(part.web)?.[0] ?? '';
-  const rules = new Map();
-  const add = (conditions, text) => rules.set(conditions, [...rules.get(conditions) ?? [], text]);
+  const rules = new Map(), hovered = new Map();
+  const add = (conditions, text, target = rules) => target.set(conditions, [...target.get(conditions) ?? [], text]);
   for (const [property, { axes: chosen, cases }] of [...found].sort(([a], [b]) => a < b ? -1 : 1)) {
     for (const { at, value } of cases) {
-      const conditions = chosen.map(axis => condition(where, data.on, axes, axis, at[axis])).join('');
+      // A touch leaves `:hover` on what it pressed: without hover, the rule
+      // for a resting pointer has to apply.
+      const into = at.hover === 'true' ? hovered : rules;
+      const conditions = chosen.filter(axis => axis !== 'hover' || at.hover === 'true')
+        .map(axis => condition(where, data.on, axes, axis, at[axis])).join('');
       // A pseudo element of the reference's part may be an element of its own,
       // which has no content to say: the DOM's needs some to exist.
       const css = property === 'content' && value === 'normal' && pseudo ? '""'
         : cssValue(where, property, value, light, data.radius);
-      add(conditions, `${property}: ${css};`);
+      add(conditions, `${property}: ${css};`, into);
       // An inline opacity of the node replaces this one: its `calc` multiplies
       // with the property, so both count.
-      if (property === 'opacity' && !pseudo) add(conditions, `--mikui-disabled-opacity: ${css};`);
+      if (property === 'opacity' && !pseudo) add(conditions, `--mikui-disabled-opacity: ${css};`, into);
     }
   }
   if (pseudo && !found.has('content')) add('', 'content: "";');
-  return { rules, pseudo };
+  return { rules, hovered, pseudo };
 }
 
 function track(where, animation) {
@@ -454,7 +459,7 @@ function css(data, source, parts) {
   const { light } = data.variables;
   const sheets = parts.map(part => {
     const { suffix, web, cells, axes, animation, where } = part;
-    const { rules, pseudo } = declarations(where, data, part, cells, axes);
+    const { rules, hovered, pseudo } = declarations(where, data, part, cells, axes);
     const element = web.slice(0, web.length - pseudo.length);
     const scope = conditions => `:where([data-mikui-root] ${element}${conditions})${pseudo}`;
     const name = `mikui-${data.component}${suffix}`;
@@ -462,8 +467,10 @@ function css(data, source, parts) {
     // frames multiply with it. Set here, the value is not inherited.
     const fades = animation?.property === 'opacity';
     if (fades) rules.set('', [...rules.get('') ?? [], '--mikui-node-opacity: 1;']);
-    const text = [...rules].map(([conditions, list]) =>
-      `  ${scope(conditions)} {\n${list.map(line => `    ${line}\n`).join('')}  }\n`).join('');
+    const written = (list, space) => [...list].map(([conditions, lines]) =>
+      `${space}${scope(conditions)} {\n${lines.map(line => `${space}  ${line}\n`).join('')}${space}}\n`).join('');
+    const text = written(rules, '  ')
+      + (hovered.size ? `  @media (hover: hover) {\n${written(hovered, '    ')}  }\n` : '');
     if (!animation) return text;
     // A keyframe left out has the element's own value, and the easing of the
     // shorthand below.
