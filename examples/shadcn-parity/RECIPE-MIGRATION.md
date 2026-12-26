@@ -103,7 +103,7 @@ Keep the [13 Dropdown Menu row IDs](viewer-dropdown-menu-rows.json) in reference
 
 Keep the page ID `drawer` and the [seven row IDs](viewer-drawer-rows.json) in order. The root, trigger, content, handle, header, title, description, footer and close parts use `drawer` and `drawer-*` slots. Map the reference popup to the Mik/ui content surface and the reference swipe handle to `drawer-handle`. Compare the delivery group by its radio roles, accessible labels and checked state.
 
-Update [the source extractor](build-viewer-sources.mjs) and [source tests](viewer.test.mjs) with each move. Run [the interaction checks](verify-documented.mjs) and the [viewer checks](verify-viewer.mjs). Preserve the pinned React sources and the standalone measurement fixture.
+Update [the source extractor](build-viewer-sources.mjs) and [source tests](viewer.test.mjs) with each move. Run [the interaction checks](run-checks.mjs) and the [viewer checks](verify-viewer.mjs). Preserve the pinned React sources and the standalone measurement fixture.
 
 ## Message Scroller
 

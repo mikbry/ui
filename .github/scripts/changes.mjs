@@ -38,12 +38,16 @@ export function isDocument(path) {
     || path.startsWith('.vscode/');
 }
 
+// For the log: a file name with a line break must not look like a command of
+// the runner, which starts with `::` on a line of its own.
+const quoted = path => JSON.stringify(path);
+
 export function decideCode(paths) {
   if (paths.length === 0) return { code: true, why: 'the list of changed files is empty' };
   const other = paths.filter(path => !isDocument(path));
   return other.length === 0
     ? { code: false, why: `documents only (${paths.length} files)` }
-    : { code: true, why: `not a document: ${other.slice(0, 10).join(', ')}${other.length > 10 ? ', ...' : ''}` };
+    : { code: true, why: `not a document: ${other.slice(0, 10).map(quoted).join(', ')}${other.length > 10 ? ', ...' : ''}` };
 }
 
 // Three dots: compare with the merge base, so that what `main` gained since the
@@ -84,7 +88,7 @@ export async function decide(env, { cwd, fetch, log = console.log } = {}) {
   let code = true;
   try {
     const paths = changedFiles(env.PR_BASE_SHA, env.PR_HEAD_SHA, { cwd });
-    log(`Changed files:\n${paths.map(path => `  ${path}`).join('\n')}`);
+    log(`Changed files:\n${paths.map(path => `  ${quoted(path)}`).join('\n')}`);
     const decision = decideCode(paths);
     code = decision.code;
     log(`code=${code}: ${decision.why}`);

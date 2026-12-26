@@ -1,0 +1,413 @@
+# Every check that CI runs. Do not edit: node .github/scripts/ci-checks.mjs --write
+run changes: node .github/scripts/changes.mjs
+run fmt: cargo fmt --all -- --check
+run clippy: set -euo pipefail
+run clippy: excludes="--exclude console-showcase --exclude web-showcase --exclude native-showcase"
+run clippy: if [ "${{ matrix.os }}" = "macos-latest" ]; then
+run clippy: excludes="$excludes --exclude mikui-py"
+run clippy: fi
+run clippy: cargo clippy --workspace $excludes --all-targets --locked -- -D warnings
+run clippy: set -euo pipefail
+run clippy: cargo clippy -p gamepad-scroll --features game --all-targets --locked -- -D warnings
+run clippy: cargo test -p gamepad-scroll --features game --locked
+run clippy: set -euo pipefail
+run clippy: cargo clippy -p host-embed-bevy --features bevy --all-targets --locked -- -D warnings
+run clippy: cargo build -p host-embed-bevy --features bevy --locked
+run clippy: cargo test -p host-embed-bevy --features bevy --locked
+run clippy: cargo doc -p host-embed-bevy --features bevy --no-deps --locked
+run clippy: cargo clippy -p mikui-graphics --no-default-features --features winit --all-targets --locked -- -D warnings
+run clippy: set -euo pipefail
+run clippy: for target in aarch64-apple-darwin x86_64-apple-darwin; do
+run clippy: graph=$(cargo tree --locked -p native-window --no-default-features --target "$target" -e normal,build --prefix none)
+run clippy: if grep -E '^(winit |objc2 v0\.5\.)' <<< "$graph"; then
+run clippy: echo "::error::Windowing dependency leaked into the AppKit build for $target"
+run clippy: exit 1
+run clippy: fi
+run clippy: done
+run clippy: cargo clippy --locked -p mikui-graphics --no-default-features --all-targets -- -D warnings
+run clippy: cargo test --locked -p mikui-graphics --no-default-features --lib
+run clippy: cargo test --locked -p native-window --no-default-features
+run clippy: set -euo pipefail
+run clippy: for features in "appkit-host" "appkit-host slug"; do
+run clippy: cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
+run clippy: cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
+run clippy: done
+run clippy: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
+run clippy: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
+run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
+run clippy: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
+run clippy: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+run test: sudo apt-get update
+run test: sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
+run test: set -euo pipefail
+run test: args="${{ matrix.leg.args }}"
+run test: if [ "${{ matrix.os }}" = "macos-latest" ] && [ "${{ matrix.leg.name }}" = "workspace-default" ]; then
+run test: args="$args --exclude mikui-py"
+run test: fi
+run test: cargo test $args --locked
+run test: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0
+run test: MIKUI_REQUIRE_DISPLAY=1 timeout 600 xvfb-run -a cargo test --locked -p mikui-graphics --all-features --test winit_platform
+run test: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+run test: MIKUI_REQUIRE_DISPLAY=1 timeout 900 xvfb-run -a cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state
+run test: cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Werror -fPIC -fvisibility=hidden -c crates/graphics/src/app/linux_accessibility/bridge.c $(pkg-config --cflags gio-2.0 atspi-2) -o "$RUNNER_TEMP/bridge.o"
+run test: cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter crates/graphics/src/app/linux_accessibility/bridge_tests.c $(pkg-config --cflags gio-2.0 atspi-2) $(pkg-config --libs gio-2.0) -o "$RUNNER_TEMP/bridge-tests"
+run test: timeout 30 dbus-run-session -- "$RUNNER_TEMP/bridge-tests"
+run test: cargo test --locked -p mikui-graphics --all-features --lib accessibility
+run test: cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+run windows-uia: set -euo pipefail
+run windows-uia: cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
+run windows-uia: cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- --exact --test-threads=1 --color never app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level app::windows_accessibility::subclass::tests::retained_fragments_reject_queries_during_and_after_native_destruction app::windows_accessibility::subclass::tests::rebinding_invalidates_the_parent_even_without_focus app::windows_accessibility::subclass::tests::replacing_an_unfocused_button_retires_only_the_old_provider app::windows_accessibility::subclass::tests::nullable_uia_results_overwrite_uninitialized_output_slots app::windows_accessibility::subclass::tests::resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox app::windows_accessibility::subclass::tests::retained_progress_exposes_only_the_current_read_only_range app::windows_accessibility::subclass::tests::expand_collapse_reads_and_runs_the_press_only_on_a_change app::windows_accessibility::subclass::tests::a_checkbox_row_toggles app::windows_accessibility::subclass::tests::an_option_is_selected_in_its_list app::windows_accessibility::subclass::tests::a_select_trigger_has_its_choice_as_a_read_only_value app::windows_accessibility::subclass::tests::an_open_dialog_says_it_is_one app::windows_accessibility::subclass::tests::controller_for_and_described_by_name_live_elements app::windows_accessibility::subclass::tests::the_element_from_a_point_is_the_topmost_painted_one app::windows_accessibility::subclass::tests::a_menu_tells_that_it_opens_and_closes app::windows_accessibility::mapping_tests::every_overlay_form_maps_to_its_own_roles app::windows_accessibility::mapping_tests::every_overlay_form_maps_its_states_relations_and_highlight app::windows_accessibility::mapping_tests::a_select_and_its_list_map_their_choice | tee windows-uia.log
+run windows-uia: if ! grep -Fq 'test result: ok. 18 passed; 0 failed; 0 ignored;' windows-uia.log; then
+run windows-uia: echo "::error::Expected all eighteen Windows UIA regressions to pass."
+run windows-uia: exit 1
+run windows-uia: fi
+run gpu-offscreen: sudo apt-get update
+run gpu-offscreen: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+run gpu-offscreen: if ! sudo apt-get install -y --no-install-recommends vulkan-validationlayers; then
+run gpu-offscreen: if ! sudo apt-get install -y --no-install-recommends vulkan-validation-layers; then
+run gpu-offscreen: echo "::error::Neither vulkan-validationlayers nor vulkan-validation-layers is available in this apt sources — cannot enable VVL (#153)"
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: fi
+run gpu-offscreen: echo "Installed Vulkan ICDs:"
+run gpu-offscreen: ls -la /usr/share/vulkan/icd.d/ || true
+run gpu-offscreen: icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+run gpu-offscreen: if [ -z "$icd" ]; then
+run gpu-offscreen: echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: echo "Pinning VK_ICD_FILENAMES=$icd"
+run gpu-offscreen: echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+run gpu-offscreen: VK_ICD_FILENAMES="$icd" vulkaninfo --summary || true
+run gpu-offscreen: set -euo pipefail
+run gpu-offscreen: layer_dir="/usr/share/vulkan/explicit_layer.d"
+run gpu-offscreen: echo "Explicit layer manifests in $layer_dir:"
+run gpu-offscreen: ls -la "$layer_dir" || true
+run gpu-offscreen: if [ ! -d "$layer_dir" ] || [ -z "$(ls -A "$layer_dir" 2>/dev/null)" ]; then
+run gpu-offscreen: echo "::error::$layer_dir is missing or empty after installing vulkan-validation-layers — VVL cannot activate (#153)"
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: {
+run gpu-offscreen: echo "VK_LAYER_PATH=$layer_dir"
+run gpu-offscreen: echo "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
+run gpu-offscreen: echo "VK_LOADER_LAYERS_ENABLE=*validation*"
+run gpu-offscreen: } >> "$GITHUB_ENV"
+run gpu-offscreen: set +e
+run gpu-offscreen: out="$(VK_LAYER_PATH="$layer_dir" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' VK_LOADER_DEBUG=layer vulkaninfo --summary 2>&1)"
+run gpu-offscreen: status=$?
+run gpu-offscreen: set -e
+run gpu-offscreen: echo "$out"
+run gpu-offscreen: if [ "$status" -ne 0 ]; then
+run gpu-offscreen: echo "::error::vulkaninfo exited $status with VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation set — the loader could not activate the layer (missing manifest?) (#153)"
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: if printf '%s' "$out" | grep -Eiq 'not (found|present)|unable to (find|activate)|cannot activate|layer_not_present'; then
+run gpu-offscreen: echo "::error::Vulkan loader trace reports the validation layer could not be found/activated (#153)"
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: if ! printf '%s' "$out" | grep -Eiq '(insert|load(ing)?)[^\n]*(instance )?layer[^\n]*khronos_validation|khronos_validation[^\n]*(insert|load)'; then
+run gpu-offscreen: echo "::error::No affirmative Vulkan loader trace showing VK_LAYER_KHRONOS_validation was inserted/loaded — validation layers are not confirmed active (#153). gpu-offscreen would silently lose VVL coverage."
+run gpu-offscreen: exit 1
+run gpu-offscreen: fi
+run gpu-offscreen: echo "Confirmed: VK_LAYER_KHRONOS_validation is active for gpu-offscreen (vulkaninfo instance)."
+run gpu-offscreen: cargo test -p mikui-graphics --no-default-features --features gpu-tests,winit --locked -- --nocapture
+run gpu-offscreen: cargo test -p mikui-graphics --features "gpu-tests,slug" --locked -- --nocapture
+run gpu-offscreen: cargo run -p host-embed-wgpu --example resolve-compat --locked
+run gpu-offscreen: cargo run -p host-embed-wgpu --example resolve-compat --no-default-features --locked
+run feature-slug: cargo clippy -p mikui-vector2d-wgpu --all-targets --locked -- -D warnings
+run feature-slug: cargo test -p mikui-vector2d-wgpu --locked
+run feature-slug: cargo clippy -p mikui-graphics --features slug --all-targets --locked -- -D warnings
+run feature-slug: cargo test -p mikui-graphics --features slug --locked
+run feature-slug: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
+run feature-slug: cargo build -p atoms-on-wgpu --features slug --locked
+run feature-slug: cargo test -p atoms-on-wgpu --features slug --locked
+run feature-slug: cargo clippy -p text --features slug --all-targets --locked -- -D warnings
+run feature-slug: cargo build -p text --features slug --locked
+run feature-slug: cargo clippy -p vector-showcase --features slug --all-targets --locked -- -D warnings
+run feature-slug: cargo test -p vector-showcase --features slug --locked
+run feature-slug: cargo build -p vector-showcase --features slug --locked
+run feature-slug: cargo clippy -p atoms-on-wgpu --no-default-features --all-targets --locked -- -D warnings
+run feature-slug: cargo build -p atoms-on-wgpu --no-default-features --locked
+run feature-slug: cargo clippy -p text --no-default-features --all-targets --locked -- -D warnings
+run feature-slug: cargo build -p text --no-default-features --locked
+run feature-slug: cargo clippy -p vector-showcase --no-default-features --all-targets --locked -- -D warnings
+run feature-slug: cargo test -p vector-showcase --no-default-features --locked
+run feature-slug: cargo clippy -p host-embed-wgpu --no-default-features --all-targets --locked -- -D warnings
+run feature-slug: cargo build -p host-embed-wgpu --no-default-features --locked
+run feature-slug: set -euo pipefail
+run feature-slug: if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph"
+run feature-slug: exit 1
+run feature-slug: fi
+run feature-slug: set -euo pipefail
+run feature-slug: if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-graphics's crate default (#323 regressed)"
+run feature-slug: exit 1
+run feature-slug: fi
+run feature-slug: set -euo pipefail
+run feature-slug: if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: echo "::error::slug leaked into atoms-on-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
+run feature-slug: exit 1
+run feature-slug: fi
+run feature-slug: set -euo pipefail
+run feature-slug: if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
+run feature-slug: exit 1
+run feature-slug: fi
+run feature-slug: set -euo pipefail
+run feature-slug: if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: echo "::error::slug leaked into host-embed-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
+run feature-slug: exit 1
+run feature-slug: fi
+run feature-slug: cargo build -p vector-showcase --no-default-features --locked
+run mikui-backend-matrix: set -euo pipefail
+run mikui-backend-matrix: for feat in "" "web" "console" "wgpu"; do
+run mikui-backend-matrix: if [ -z "$feat" ]; then
+run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features"
+run mikui-backend-matrix: cargo check -p mikui --no-default-features --locked
+run mikui-backend-matrix: else
+run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features --features $feat"
+run mikui-backend-matrix: cargo check -p mikui --no-default-features --features "$feat" --locked
+run mikui-backend-matrix: fi
+run mikui-backend-matrix: echo "::endgroup::"
+run mikui-backend-matrix: done
+run mikui-backend-matrix: set -uo pipefail
+run mikui-backend-matrix: expected="enable exactly one primary backend feature"
+run mikui-backend-matrix: status=0
+run mikui-backend-matrix: for combo in "web,console" "web,wgpu" "console,wgpu" "web,console,wgpu"; do
+run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features --features $combo (must FAIL)"
+run mikui-backend-matrix: out="$(cargo check -p mikui --no-default-features --features "$combo" --locked 2>&1 || true)"
+run mikui-backend-matrix: echo "$out"
+run mikui-backend-matrix: echo "::endgroup::"
+run mikui-backend-matrix: if cargo check -p mikui --no-default-features --features "$combo" --locked >/dev/null 2>&1; then
+run mikui-backend-matrix: echo "::error::feature combo '$combo' compiled but MUST be a compile error (silent backend precedence regressed)"
+run mikui-backend-matrix: status=1
+run mikui-backend-matrix: elif ! printf '%s' "$out" | grep -q "$expected"; then
+run mikui-backend-matrix: echo "::error::feature combo '$combo' failed but not with the one-backend compile_error message"
+run mikui-backend-matrix: status=1
+run mikui-backend-matrix: fi
+run mikui-backend-matrix: done
+run mikui-backend-matrix: exit "$status"
+run mikui-examples: cargo build -p console-showcase --locked
+run mikui-examples: cargo build -p native-showcase --locked
+run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked
+run mikui-examples: cargo test -p native-showcase --locked
+run mikui-examples: set -euo pipefail
+run mikui-examples: if ! cargo tree -p native-showcase --locked | grep -q 'mikui-vector2d-wgpu'; then
+run mikui-examples: echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
+run mikui-examples: exit 1
+run mikui-examples: fi
+run mikui-examples: set -euo pipefail
+run mikui-examples: if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+run mikui-examples: echo "::error::slug leaked into native-showcase's --no-default-features --features wgpu build (bitmap opt-out path broken)"
+run mikui-examples: exit 1
+run mikui-examples: fi
+run mikui-examples: cargo build -p web-showcase --locked
+run wasm32: cargo build -p mikui-core --target wasm32-unknown-unknown --locked
+run wasm32: cargo test -p mikui-core --target wasm32-unknown-unknown --no-run --locked
+run wasm32: cargo build -p mikui-web --target wasm32-unknown-unknown --locked
+run wasm32: cargo test -p mikui-web --target wasm32-unknown-unknown --no-run --locked
+run wasm32: cargo build -p mikui --no-default-features --features web --target wasm32-unknown-unknown --locked
+run wasm32: cargo test -p mikui --no-default-features --features web --target wasm32-unknown-unknown --no-run --locked
+run wasm32: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
+run wasm32: cargo build -p mikui-graphics --no-default-features --target wasm32-unknown-unknown --locked
+run wasm32: cargo build -p mikui-web --features webgpu --target wasm32-unknown-unknown --locked
+run wasm32: cargo build -p shadcn-parity --features webgpu-canvas --target wasm32-unknown-unknown --locked
+run wasm32-browser-tests: set -euo pipefail
+run wasm32-browser-tests: if command -v google-chrome >/dev/null; then
+run wasm32-browser-tests: bin="$(command -v google-chrome)"
+run wasm32-browser-tests: elif command -v google-chrome-stable >/dev/null; then
+run wasm32-browser-tests: bin="$(command -v google-chrome-stable)"
+run wasm32-browser-tests: else
+run wasm32-browser-tests: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#314)"
+run wasm32-browser-tests: exit 1
+run wasm32-browser-tests: fi
+run wasm32-browser-tests: "$bin" --version
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
+run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
+run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs
+run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
+run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
+run shadcn-parity-build: examples/shadcn-parity/build.sh
+run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_TEMP/build.tar.gz"
+run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8
+run shadcn-parity-measured: node --test examples/shadcn-parity/measured/generate.test.mjs
+run shadcn-parity-measured: node examples/shadcn-parity/measured/generate.mjs --check
+run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs
+run shadcn-parity-measured: set -euo pipefail
+run shadcn-parity-measured: cd examples/shadcn-parity/measured
+run shadcn-parity-measured: for spec in */*.spec.json; do
+run shadcn-parity-measured: system="${spec%/*}"
+run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
+run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
+run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
+run shadcn-parity-measured: done
+run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs
+run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/4 --budget-minutes 25 --pictures differing
+run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
+run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison
+run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-comparison/table.md
+run shadcn-parity-compare-table: if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
+run shadcn-parity-lock: report=examples/shadcn-parity/dist/viewer-lock/lock.md
+run shadcn-parity-lock: if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+run test-doc: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --doc --locked
+run cargo-doc: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase
+run cargo-doc: cargo doc -p mikui-graphics --no-deps --locked
+run build-release: set -euo pipefail
+run build-release: excludes="--exclude console-showcase --exclude web-showcase --exclude native-showcase"
+run build-release: if [ "${{ matrix.os }}" = "macos-latest" ]; then
+run build-release: excludes="$excludes --exclude mikui-py"
+run build-release: fi
+run build-release: cargo build --workspace $excludes --release --locked
+run msrv: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+run msrv: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
+run msrv: sudo apt-get update
+run msrv: sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+run msrv: cargo check -p gamepad-scroll --features game --locked
+run mikui-py-bindings: cargo test -p mikui-py --no-default-features --features "parity-test,console" --locked
+run cbindgen-header-clean: cargo build -p mikui-c --locked
+run cbindgen-header-clean: if ! git diff --exit-code crates/c/include/mikui.h; then
+run cbindgen-header-clean: echo "::error::crates/c/include/mikui.h is out of date — run \`cargo build -p mikui-c\` locally and commit the regenerated header"
+run cbindgen-header-clean: exit 1
+run cbindgen-header-clean: fi
+run browser-scripts: set -euo pipefail
+run browser-scripts: if command -v google-chrome >/dev/null; then
+run browser-scripts: bin="$(command -v google-chrome)"
+run browser-scripts: elif command -v google-chrome-stable >/dev/null; then
+run browser-scripts: bin="$(command -v google-chrome-stable)"
+run browser-scripts: else
+run browser-scripts: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#1211)"
+run browser-scripts: exit 1
+run browser-scripts: fi
+run browser-scripts: "$bin" --version
+run browser-scripts: echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+run browser-scripts: examples/web-showcase/run-browser-checks.sh
+run terminal-scripts: crates/console/tests/run_pty_scripts.sh
+run ci-scripts: node --test .github/scripts/*.test.mjs
+run ci-result: node .github/scripts/ci-result.mjs
+run parity-setup: examples/shadcn-parity/block-reference-hosts.sh
+run parity-setup: sudo apt-get update
+run parity-setup: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+run parity-setup: icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+run parity-setup: if [ -z "$icd" ]; then
+run parity-setup: echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+run parity-setup: exit 1
+run parity-setup: fi
+run parity-setup: echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+run parity-setup: set -euo pipefail
+run parity-setup: if command -v google-chrome >/dev/null; then
+run parity-setup: bin="$(command -v google-chrome)"
+run parity-setup: elif command -v google-chrome-stable >/dev/null; then
+run parity-setup: bin="$(command -v google-chrome-stable)"
+run parity-setup: else
+run parity-setup: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+run parity-setup: exit 1
+run parity-setup: fi
+run parity-setup: "$bin" --version
+run parity-setup: echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+run parity-setup: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+check viewer-tests: node --test viewer.test.mjs [viewer]
+check viewer-results-tests: node --test viewer-results.test.mjs [viewer]
+check viewer: node verify-viewer.mjs [viewer]
+check viewer-layout: node verify-viewer-layout.mjs [viewer]
+check viewer-texts: node verify-viewer-texts.mjs [viewer]
+check viewer-results: node verify-viewer-results.mjs [viewer]
+check browser-startup: node verify-browser-startup.mjs [none]
+check checkbox-readiness: node verify-checkbox-readiness.mjs [headless]
+check computed-styles: node compare-computed-styles.mjs --mode release [headless]
+check webgpu-smoke: node webgpu-smoke.mjs [webgpu]
+check accordion: node verify-accordion.mjs [webgpu]
+check text-line-height: node verify-text-line-height.mjs [webgpu]
+check script-fonts: node verify-script-fonts.mjs [webgpu]
+check authored-widths: node verify-authored-widths.mjs [webgpu]
+check hover-effects: node verify-hover-effects.mjs [webgpu]
+check alert-dialog: node verify-alert-dialog.mjs [webgpu]
+check alert-dialog-focus: node verify-alert-dialog-focus.mjs [webgpu]
+check alert-dialog-panel: node verify-alert-dialog-panel.mjs [webgpu]
+check alert-dialog-parity: node verify-alert-dialog-parity.mjs [webgpu]
+check attachment: node verify-attachment.mjs [webgpu]
+check avatar: node verify-avatar.mjs [webgpu]
+check breadcrumb: node verify-breadcrumb.mjs [webgpu]
+check bubble: node verify-bubble.mjs [webgpu]
+check button-canvas: node verify-button-canvas.mjs [webgpu]
+check calendar: node verify-calendar.mjs [webgpu]
+check card: node verify-card.mjs [webgpu]
+check carousel: node verify-carousel.mjs [webgpu]
+check chart: node verify-chart.mjs [webgpu]
+check checkbox: node verify-checkbox.mjs [webgpu]
+check code-block: node verify-code-block.mjs [webgpu]
+check code-block-reference: node verify-code-block-reference.mjs [webgpu]
+check collapsible: node verify-collapsible.mjs [webgpu]
+check combobox: node verify-combobox.mjs [webgpu]
+check command: node verify-command.mjs [webgpu]
+check context-menu: node verify-context-menu.mjs [webgpu]
+check data-table: node verify-data-table.mjs [webgpu]
+check date-picker: node verify-date-picker.mjs [webgpu]
+check dialog: node verify-dialog.mjs [webgpu]
+check dialog-parity: node verify-dialog-parity.mjs [webgpu]
+check viewer-overlays: node verify-viewer-overlays.mjs [webgpu]
+check modal-backdrop: node verify-modal-backdrop.mjs [webgpu]
+check direction: node verify-direction.mjs [webgpu]
+check drawer: node verify-drawer.mjs [webgpu]
+check drawer-parity: node verify-drawer-parity.mjs [webgpu]
+check dropdown-menu: node verify-dropdown-menu.mjs [webgpu]
+check empty: node verify-empty.mjs [webgpu]
+check field: node verify-field.mjs [webgpu]
+check field-slider: node verify-field-slider.mjs [webgpu]
+check hover-card: node verify-hover-card.mjs [webgpu]
+check input: node verify-input.mjs [webgpu]
+check input-form: node verify-input-form.mjs [webgpu]
+check input-group: node verify-input-group.mjs [webgpu]
+check input-otp: node verify-input-otp.mjs [webgpu]
+check item: node verify-item.mjs [webgpu]
+check kbd: node verify-kbd.mjs [webgpu]
+check label: node verify-label.mjs [webgpu]
+check marker: node verify-marker.mjs [webgpu]
+check menubar: node verify-menubar.mjs [webgpu]
+check message: node verify-message.mjs [webgpu]
+check message-scroller-dom: node verify-message-scroller.mjs dom [webgpu]
+check message-scroller-reference: node verify-message-scroller.mjs reference [webgpu]
+check message-scroller-gpu-ltr: node verify-message-scroller.mjs gpu --dir ltr [webgpu]
+check message-scroller-gpu-rtl: node verify-message-scroller.mjs gpu --dir rtl [webgpu]
+check message-scroller-motion-dom: node verify-message-scroller.mjs dom --motion [webgpu]
+check message-scroller-motion-reference: node verify-message-scroller.mjs reference --motion [webgpu]
+check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion [webgpu]
+check native-select: node verify-native-select.mjs [webgpu]
+check navigation-menu: node verify-navigation-menu.mjs [webgpu]
+check pagination: node verify-pagination.mjs [webgpu]
+check popover: node verify-popover.mjs [webgpu]
+check progress: node verify-progress.mjs [webgpu]
+check questionnaire: node verify-questionnaire.mjs [webgpu]
+check radio-group: node verify-radio-group.mjs [webgpu]
+check resizable: node verify-resizable.mjs [webgpu]
+check scroll-area: node verify-scroll-area.mjs [webgpu]
+check select: node verify-select.mjs [webgpu]
+check separator: node verify-separator.mjs [webgpu]
+check sheet: node verify-sheet.mjs [webgpu]
+check sidebar: node verify-sidebar.mjs [webgpu]
+check skeleton: node verify-skeleton.mjs [webgpu]
+check slider: node verify-slider.mjs [webgpu]
+check switch: node verify-switch.mjs [webgpu]
+check spinner: node verify-spinner.mjs [webgpu]
+check checkbox-measure: node measure-checkbox.mjs [checkbox]
+check checkbox-canvas-retained: node verify-checkbox-canvas.mjs --retained [none]
+check viewer-diff-tests: node --test viewer-diff.test.mjs [webgpu-pointer]
+check viewer-comparison: node verify-viewer-comparison.mjs [webgpu-pointer]
+check viewer-example: node verify-viewer-example.mjs [webgpu-pointer]
+check viewer-lock-tests: node --test viewer-lock.test.mjs [webgpu-pointer]
+check viewer-lock: node verify-viewer-lock.mjs [webgpu-pointer]
+check capture: node capture.mjs [headless]
+environment viewer: CHROME_EXTRA_ARGS=--no-sandbox --disable-gpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+environment headless: CHROME_EXTRA_ARGS=--no-sandbox
+environment webgpu: CHROME_EXTRA_ARGS=--no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+environment webgpu: WEBGPU_SMOKE_REAL_WAIT_MS=60000
+environment webgpu-pointer: CHROME_EXTRA_ARGS=--no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+environment webgpu-pointer: WEBGPU_SMOKE_REAL_WAIT_MS=60000
+environment checkbox: CHROME_EXTRA_ARGS=--no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+environment checkbox: WEBGPU_SMOKE_REAL_WAIT_MS=60000
+environment checkbox: CHECKBOX_GATE=1
+environment checkbox: CHECKBOX_OUT=examples/shadcn-parity/dist/checkbox-measurements
+not run in CI: verify-color-scheme.mjs
+not run in CI: verify-checkbox-focus.mjs
