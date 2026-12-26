@@ -833,6 +833,11 @@ test('Skeleton shows the shared component and both hosts', () => {
     assert.match(sources[rust['DOM host']].code, /fn render_skeleton/);
     assert.match(sources[rust['WebGPU host']].code, /fn skeleton/);
     assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SkeletonRenderer/);
+    assert.match(sources[rust['Generated values']].code, /ROOT_OPACITY: Animation/);
+    assert.match(sources[rust['DOM rules']].code, /@keyframes mikui-skeleton/);
+    assert.match(sources[rust['WebGPU pulse']].code, /ROOT_OPACITY/);
+    assert.match(sources[rust['WebGPU animation']].code, /setTime\(/);
+    assert.match(sources[rust['WebGPU clock']].code, /fn set_animation_time/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/skeleton-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/skeleton.tsx'));
   }
