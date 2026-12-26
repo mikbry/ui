@@ -9,6 +9,9 @@ use crate::headless::Toggle as HeadlessToggle;
 
 /// A switch by default. Use [`Self::pressed`] for a toggle button.
 ///
+/// For a switch, prefer [`super::Switch`], which also has a size, an id, an
+/// invalid state and an accessible name. This type is for the pressed button.
+///
 /// The switch is what a [`super::Switch`] of the default size lowers to, the
 /// `"toggle"` node. A pressed button uses the same `"toggle_button"` leaf and
 /// activation path as [`super::ToggleGroup`] items. Both modes support

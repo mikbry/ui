@@ -1823,6 +1823,7 @@ mod canvas_demo {
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
+                            "invalid":props["invalid"],"name":mikui_runtime::tree_access_semantics(tree,node).name,
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],"label":props["label"],
                             "value":props["value"],
                         })),

@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {PANES, compare, presses, snapshot} from './switch-page.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const rows = JSON.parse(readFileSync(new URL('./viewer-switch-rows.json', import.meta.url)));
 const height = rows.reduce((total, row) => total + row.height, 0) + 32;
 const initial = {demo: [false], description: [false], 'choice-card': [false, true], disabled: [false],
   invalid: [false], sizes: [false, false], rtl: [false]};
+// The reference's snapshot of each example, by width and theme.
+const expected = new Map();
 
-async function verify(cdp, path, width, theme) {
-  const context = `${path} ${width}px ${theme}`;
+async function verify(cdp, pane, width, theme) {
+  const context = `${pane} ${width}px ${theme}`;
   const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   async function key(name) {
     for (const type of ['keyDown', 'keyUp']) {
@@ -20,62 +23,41 @@ async function verify(cdp, path, width, theme) {
     }
     await delay(120);
   }
-  async function click(rect) {
-    const point = {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
+  async function click(point) {
     await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
     for (const type of ['mousePressed', 'mouseReleased']) {
       await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
     }
     await delay(150);
   }
-  const switches = {
-    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[role=switch]')]
-      .map(e => ({checked: e.checked, disabled: e.disabled, invalid: e.getAttribute('aria-invalid') === 'true',
-        name: e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? '', rect: e.getBoundingClientRect().toJSON()}))`,
-    'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=switch]')]
-      .map(e => ({checked: e.getAttribute('aria-checked') === 'true', disabled: e.hasAttribute('data-disabled'),
-        invalid: e.getAttribute('aria-invalid') === 'true', name: e.getAttribute('aria-labelledby') ?? '',
-        rect: e.getBoundingClientRect().toJSON()}))`,
-    // The canvas switch paints at the start of its node, before any label.
-    'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
-      const origin = document.querySelector('canvas').getBoundingClientRect();
-      return JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'toggle' && p.example === '${id}')
-        .map(p => ({checked: p.checked, disabled: !!p.disabled,
-          rect: {x: p.x + origin.x, y: p.y + origin.y, width: Math.min(p.width, 44), height: p.height}}));
-    })`,
-  }[path];
-  const state = async id => {
-    await read(`(document.querySelector('.sample-id-${id}, [data-example=${id}]'))?.scrollIntoView({block: 'center'})`);
-    return read(switches(id));
-  };
-  const checked = async id => (await state(id)).map(s => s.checked);
+  const state = id => snapshot(cdp, pane, id, pane === 'reference' ? undefined : expected.get(`${width} ${theme} ${id}`));
+  const checked = async id => (await state(id)).switches.map(s => s.checked);
+  const centre = r => ({x: r.x + r.width / 2, y: r.y + r.height / 2});
 
+  // The viewport holds every row, so that page and window coordinates agree.
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
   await delay(500);
-  if (path !== 'webgpu.html') {
+  if (pane !== 'gpu') {
     assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   }
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
-  for (const [id, expected] of Object.entries(initial)) {
+  for (const [id, states] of Object.entries(initial)) {
     const found = await state(id);
-    assert.deepEqual(found.map(s => s.checked), expected, `${context} ${id}`);
-    for (const s of found) {
+    assert.deepEqual(found.switches.map(s => s.checked), states, `${context} ${id}`);
+    for (const s of found.switches) {
       assert.equal(s.disabled, id === 'disabled', `${context} ${id} disabled`);
-      if (path !== 'webgpu.html') assert.equal(s.invalid, id === 'invalid', `${context} ${id} invalid`);
-      if (path === 'mikui.html') assert.ok(s.name, `${context} ${id} name`);
-      assert.ok(s.rect.x >= 0 && s.rect.x + s.rect.width <= width + 1, `${context} ${id} fits`);
+      assert.equal(s.invalid, id === 'invalid', `${context} ${id} invalid`);
+      assert.ok(s.x >= 0 && s.x + s.width <= width + 1, `${context} ${id} fits`);
     }
+    if (pane === 'reference') expected.set(`${width} ${theme} ${id}`, found);
+    else compare(found, expected.get(`${width} ${theme} ${id}`), `${context} ${id}`, {rtl: id === 'rtl'});
   }
   for (const id of Object.keys(initial)) {
-    const before = await checked(id);
-    await click((await state(id)).at(-1).rect);
-    const after = [...before];
-    if (id !== 'disabled') after[after.length - 1] = !after.at(-1);
-    assert.deepEqual(await checked(id), after, `${context} ${id} pointer`);
+    await presses(() => state(id), click, expected.get(`${width} ${theme} ${id}`), `${context} ${id}`);
   }
   // The reference thumb stays inside its track and travels to the other edge,
   // rightwards in left-to-right rows and leftwards in right-to-left rows.
-  if (path === 'viewer-reference/index.html') {
+  if (pane === 'reference') {
     for (const [id, direction] of [['demo', 1], ['rtl', -1]]) {
       const thumb = () => read(`(() => {const t = document.querySelector('[data-example=${id}] [data-slot=switch]');
         t.scrollIntoView({block: 'center'});
@@ -88,35 +70,60 @@ async function verify(cdp, path, width, theme) {
         assert.equal(now.direction, direction > 0 ? 'ltr' : 'rtl', `${context} ${id} direction`);
         assert.ok(now.left >= 0 && now.right >= 0, `${context} ${id} thumb inside ${JSON.stringify(now)}`);
         seen[now.checked] = now.x;
-        await click((await state(id))[0].rect);
+        await click(centre((await state(id)).switches[0]));
         await delay(300);
       }
       assert.ok((seen.true - seen.false) * direction > 10, `${context} ${id} travel ${JSON.stringify(seen)}`);
     }
   }
   // Space toggles the focused switch back.
-  await click((await state('demo'))[0].rect);
+  await click(centre((await state('demo')).switches[0]));
   const focused = await checked('demo');
   await key(' ');
   assert.deepEqual(await checked('demo'), [!focused[0]], `${context} Space`);
-  const [rtl] = await state('rtl');
-  // The switch follows its text in a right-to-left row.
-  assert.ok(rtl.rect.x + rtl.rect.width / 2 < width / 2, `${context} rtl side ${rtl.rect.x}`);
 }
 
 try {
-  for (const path of ['mikui.html', 'viewer-reference/index.html', 'webgpu.html']) {
-    for (const width of [320, 840]) {
-      for (const theme of ['light', 'dark']) {
-        await withPage(`${origin}/${path}?component=switch&theme=${theme}`, cdp => verify(cdp, path, width, theme));
-      }
+  // The reference first: the other two panes are compared with it. The four
+  // pairs of width and theme share nothing and run side by side.
+  const pairs = [320, 840].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+  const results = await Promise.allSettled(pairs.map(async ([width, theme]) => {
+    for (const [pane, path] of Object.entries(PANES)) {
+      await withPage(`${origin}/${path}?component=switch&theme=${theme}`, cdp => verify(cdp, pane, width, theme));
+    }
+  }));
+  for (const {reason} of results) if (reason) throw reason;
+  // The Switch of the Select page. The Select below it has a height of its
+  // own, which moves the centred example: only places within it are compared.
+  for (const width of [320, 840]) {
+    let theirs;
+    for (const [pane, path] of Object.entries(PANES)) {
+      await withPage(`${origin}/${path}?component=select`, async cdp => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 2000, deviceScaleFactor: 1, mobile: false});
+        await delay(500);
+        const read = () => snapshot(cdp, pane, 'align-item', theirs);
+        const found = await read();
+        const context = `${pane} ${width}px select align-item`;
+        if (pane === 'reference') theirs = found;
+        const dy = theirs.switches[0].y - found.switches[0].y;
+        const moved = list => list.map(item => ({...item, y: item.y + dy}));
+        compare({...found, switches: moved(found.switches), texts: moved(found.texts)}, theirs, context);
+        const here = {switches: theirs.switches.map(s => ({...s, y: s.y - dy})),
+          texts: theirs.texts.map(t => ({...t, y: t.y - dy})), cards: []};
+        await presses(read, async point => {
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
+          }
+          await delay(150);
+        }, here, context);
+      });
     }
   }
   // A label press toggles, and a language change keeps the RTL state.
   await withPage(`${origin}/mikui.html?component=switch`, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
     const input = id => `document.querySelector('.sample-id-${id} input[role=switch]')`;
-    await read(`${input('demo')}.labels[0].querySelector('span').click()`);
+    await read(`${input('demo')}.labels[0].click()`);
     assert.equal(await read(`${input('demo')}.checked`), true);
     await read(`${input('rtl')}.click()`);
     const previous = await read('performance.timeOrigin');

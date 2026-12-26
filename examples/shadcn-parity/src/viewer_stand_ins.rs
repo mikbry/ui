@@ -75,13 +75,28 @@ fn subtree(tree: &AppTree, id: NodeId, visit: &mut impl FnMut(&str, &Value)) {
     }
 }
 
+fn reference_of(page: &str, example: &str) -> Option<String> {
+    let path = format!("examples/shadcn-parity/viewer-reference/examples/{page}-{example}.tsx");
+    // A few references have another file name. They count as without one.
+    read(&path)
+}
+
+/// Fewer switches than the reference's example mounts. `Toggle` without
+/// `pressed` lowers to the same node as `Switch`, and is one.
+fn lacks_a_switch(reference: &str, toggles: usize) -> bool {
+    let wanted = reference
+        .split("<Switch")
+        .skip(1)
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .count();
+    toggles < wanted
+}
+
 /// The reference itself uses the browser's menu: Native Select, or the month
 /// and year of a Calendar. Ours is then the real component.
 fn reference_has_a_browser_select(page: &str, example: &str) -> bool {
-    let path = format!("examples/shadcn-parity/viewer-reference/examples/{page}-{example}.tsx");
-    // A few references have another file name. They count as without one, so
-    // a browser select of ours there has to be on the list.
-    read(&path).is_some_and(|source| {
+    // Without a file, a browser select of ours has to be on the list.
+    reference_of(page, example).is_some_and(|source| {
         source.contains("<NativeSelect") || source.contains("captionLayout=\"dropdown\"")
     })
 }
@@ -120,7 +135,7 @@ fn mounted() -> BTreeSet<Entry> {
                 .unwrap_or_else(|| panic!("{page}/{example} is not in the mounted page"));
             let key = format!("{page}/{example}");
             let native = reference_has_a_browser_select(&page, &example);
-            let mut sliders = 0;
+            let (mut sliders, mut toggles) = (0, 0);
             subtree(tree, row.id, &mut |type_name, props| match type_name {
                 "select" if props.get("option_meta").is_some() => {
                     match props["id"].as_str().unwrap_or_default() {
@@ -134,12 +149,14 @@ fn mounted() -> BTreeSet<Entry> {
                         }
                     }
                 }
-                "toggle" => {
-                    add(&mut found, &key, "Switch", renderers);
-                }
+                "toggle" => toggles += 1,
                 "slider" => sliders += 1,
                 _ => {}
             });
+            if reference_of(&page, &example).is_some_and(|source| lacks_a_switch(&source, toggles))
+            {
+                add(&mut found, &key, "Switch", renderers);
+            }
             if sliders > 1 {
                 add(&mut found, &key, "Slider", renderers);
             }
@@ -254,6 +271,22 @@ fn an_entry_cannot_go_while_its_substitute_stays() {
         let mut replaced = shown.clone();
         replaced.remove(entry);
         assert_eq!(disagreements(&listed, &replaced).len(), 1, "{entry:?}");
+    }
+}
+
+/// A Switch replaced by something else is still found, on the references that
+/// the examples are built from.
+#[test]
+fn a_new_substitute_for_a_switch_is_found() {
+    for (page, example, count) in [
+        ("switch", "demo", 1),
+        ("switch", "choice-card", 2),
+        ("field", "switch", 1),
+        ("select", "align-item", 1),
+    ] {
+        let source = reference_of(page, example).unwrap();
+        assert!(lacks_a_switch(&source, count - 1), "{page}/{example}");
+        assert!(!lacks_a_switch(&source, count), "{page}/{example}");
     }
 }
 

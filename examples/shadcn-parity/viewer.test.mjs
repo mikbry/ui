@@ -557,10 +557,15 @@ test('Hover Card repeats the pinned profile and exposes physical and logical sid
 test('Field exposes the composition, recipe and real bindings for every pinned example', () => {
   const {sources,examples} = collectSources();
   const sample = readFileSync(new URL('./src/viewer_field.rs', import.meta.url), 'utf8');
-  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!w-full flex flex-col items-center")/);
+  // The two classes the reference's own examples set.
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!(?:w-full flex flex-col items-center|w-fit)")/);
   for (const {id} of readJson('./viewer-field-rows.json')) {
     const {rust,ref} = examples['field/' + id];
     assert.match(sources[rust['Field parts']].code, /impl LowerToTree for Field/);
+    if (id === 'switch') {
+      assert.equal(sources[rust.switch].path, 'crates/core/src/components/switch.rs');
+      assert.equal(sources[rust['Generated values']].path, 'crates/style/src/measured/shadcn_nova/switch.rs');
+    }
     assert.ok(sources[ref.Example].path.endsWith('/field-' + id + '.tsx'));
     if (['demo','rtl'].includes(id)) {
       assert.match(sources[rust['Checkout form']].code, /checkout-exp-month/);
@@ -867,14 +872,20 @@ test('Slider shows the shared model and hosts', () => {
   }
 });
 
-test('Switch shows the shared Toggle, Field labelling and both hosts', () => {
+test('Switch shows the shared component, its generated values, Field labelling and both hosts', () => {
   const rows = readJson('./viewer-switch-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl']);
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples['switch/' + id];
-    assert.equal(sources[rust.Component].path, 'crates/core/src/components/toggle.rs');
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/switch.rs');
+    assert.match(sources[rust.Component].code, /pub struct Switch\b/);
+    assert.match(sources[rust.Activation].code, /^pub fn activate/);
+    assert.equal(sources[rust['Generated values']].path, 'crates/style/src/measured/shadcn_nova/switch.rs');
+    assert.match(sources[rust['DOM rules']].code, /input\.switch\[role=switch\]/);
     assert.match(sources[rust['DOM host']].code, /fn render_toggle/);
+    assert.match(sources[rust['WebGPU host']].code, /pub fn toggle_state/);
+    assert.equal('Card rules' in rust, id === 'choice-card');
     assert.match(sources[rust['Field labelling']].code, /pub fn invalid/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/switch-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/switch-rtl.tsx' : '/ui/switch.tsx'));

@@ -16,6 +16,14 @@ pub enum SwitchSize {
 
 /// Cross-platform `Switch` component.
 ///
+/// Use it for a setting that is on or off. For a button that stays pressed,
+/// such as Bold, use [`super::Toggle::pressed`]. [`super::Toggle`] without it
+/// is this switch in the default size, so new code has no reason to reach for
+/// that. To put help or a validation message with a switch, or to make a choice
+/// card of it, give it to a [`super::Field`], which puts the text before it.
+/// For text after it, place a [`super::Label::for_id`] beside it and set
+/// [`Self::aria_label`] too: Graphics takes no name from a sibling label.
+///
 /// Lowers to the `"toggle"` [`NodeKind::Custom`] node, which a
 /// [`super::Toggle`] without [`super::Toggle::pressed`] lowers to as well, so
 /// every backend drives both through [`super::toggle::activate`].

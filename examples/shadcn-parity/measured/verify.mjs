@@ -55,15 +55,15 @@ const differ = (at, renderer, property, expected, found) =>
 
 // Pages that drive their own browser run side by side.
 const BROWSERS = Math.min(8, availableParallelism());
-let running = 0;
+let active = 0;
 const waiting = [];
 async function pooled(task) {
-  while (running >= BROWSERS) await new Promise(resume => waiting.push(resume));
-  running++;
+  while (active >= BROWSERS) await new Promise(resume => waiting.push(resume));
+  active++;
   try {
     return await task();
   } finally {
-    running--;
+    active--;
     waiting.shift()?.();
   }
 }
@@ -798,8 +798,9 @@ async function verifySpecimens(system, folder, spec, data) {
 
 async function main(wantedComponents) {
   const found = new Set(), skipped = new Set();
-  // Specimen pages fill the pool together, while the other components go on.
-  const specimens = [];
+  // Specimen pages fill the pool first, then the other components' parts, so
+  // that the longest work does not start last.
+  const specimens = [], parts = [];
   for (const name of readdirSync(here).sort()) {
     const folder = join(here, name);
     if (!existsSync(join(folder, 'system.json'))) continue;
@@ -819,29 +820,35 @@ async function main(wantedComponents) {
       if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
-        specimens.push(verifySpecimens(system, folder, spec, data));
-        continue;
-      }
-      for (const [id, part] of Object.entries(spec.parts)) {
-        for (const theme of Object.keys(system.themes)) {
-          for (const dir of Object.keys(system.directions)) {
-            await verifyPart(system, data, id, part, theme, dir);
-          }
+        specimens.push(() => verifySpecimens(system, folder, spec, data));
+      } else parts.push({ system, data, component, spec });
+    }
+  }
+  const running = specimens.map(start => start());
+  for (const { system, data, spec } of parts) {
+    for (const [id, part] of Object.entries(spec.parts)) {
+      for (const theme of Object.keys(system.themes)) {
+        for (const dir of Object.keys(system.directions)) {
+          running.push(pooled(() => verifyPart(system, data, id, part, theme, dir)));
         }
-        // Measured data that no instance shows is not checked by anything.
-        for (const theme of Object.keys(system.themes)) {
-          for (const dir of Object.keys(system.directions)) {
-            for (const { name: cell } of candidates(data.parts[id], theme, dir)) {
-              if (!shown.has(`${component} ${id} ${cell}`)) {
-                differ({ component, part: id, cell }, 'data', 'instances on the page', 'some', 'none');
-              }
+      }
+    }
+  }
+  await Promise.all(running);
+  // Measured data that no instance shows is not checked by anything.
+  for (const { system, data, component, spec } of parts) {
+    for (const id of Object.keys(spec.parts)) {
+      for (const theme of Object.keys(system.themes)) {
+        for (const dir of Object.keys(system.directions)) {
+          for (const { name: cell } of candidates(data.parts[id], theme, dir)) {
+            if (!shown.has(`${component} ${id} ${cell}`)) {
+              differ({ component, part: id, cell }, 'data', 'instances on the page', 'some', 'none');
             }
           }
         }
       }
     }
   }
-  await Promise.all(specimens);
   const unknown = wantedComponents.filter(component => !found.has(component) && !skipped.has(component));
   if (unknown.length || (!found.size && !skipped.size)) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
   for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);

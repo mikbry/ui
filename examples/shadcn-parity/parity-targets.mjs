@@ -262,12 +262,9 @@ export const NOT_COMPARABLE = [
   {
     name: 'switch (#580/#598)',
     reason:
-      'mikui-web renders Toggle as a native `<input type="checkbox" role="switch">` — ' +
-      "no track/thumb DOM nodes to pair with shadcn's span-based " +
-      '`Primitive.button`/`Primitive.span` pair, and a native checkbox\'s box-model ' +
-      "computed values (height/width/border-radius) reflect the browser's own native " +
-      "widget chrome, not this fixture's CSS — the same native-vs-custom-primitive " +
-      'divergence `scroll-area-scrollbar/thumb` above documents, not a CSS gap ' +
+      'mikui-web renders a switch as a native `<input type="checkbox" role="switch">` ' +
+      "whose thumb is a pseudo-element: no thumb DOM node to pair with shadcn's " +
+      '`<span>`. measured/verify.mjs compares the switch with the reference instead ' +
       '(see README.md comparison table).',
   },
   {
