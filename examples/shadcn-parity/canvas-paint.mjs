@@ -52,7 +52,8 @@ export function trackMessagePaint() {
   const submit = GPUQueue.prototype.submit;
   GPUQueue.prototype.submit = function(commands) {
     submit.call(this, commands);
-    if (target || !frame || this !== shown.device.queue) return;
+    // Installed on a running page, this knows the canvas from its next resize on.
+    if (target || !frame || this !== shown?.device.queue) return;
     const {device, format} = shown, {width, height} = frame;
     if (shown.texture?.width !== width || shown.texture.height !== height) {
       shown.texture?.destroy();
