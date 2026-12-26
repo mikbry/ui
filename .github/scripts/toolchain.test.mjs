@@ -161,7 +161,6 @@ test('Dependabot proposes new Rust versions, and nothing else', () => {
     '    schedule:',
     '      interval: weekly',
     '    labels:',
-    '      - dependencies',
     '      - ci:full-matrix',
   ].join('\n'));
 });
