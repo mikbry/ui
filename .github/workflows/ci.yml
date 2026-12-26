@@ -1104,30 +1104,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    # The software adapter draws a whole page for every state.
+    # The software adapter draws a whole page for every state: 11 to 26 minutes,
+    # by the machine. Part 5 has little to compare, so it also has the tests.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       # No browser: fail fast.
       - name: Check the generated values against the stored data
-        if: matrix.part == 1
+        if: matrix.part == 5
         run: |
           node --test examples/shadcn-parity/measured/generate.test.mjs
           node examples/shadcn-parity/measured/generate.mjs --check
       # Headless Linux can report no pointing device, which disables the hover
       # styles that these steps measure: hence the pointer settings.
       - name: Test the measuring tool
-        if: matrix.part == 1
+        if: matrix.part == 5
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
       # Not against the stored file, which another Chrome version may have
       # written.
       - name: Measuring the reference twice gives the same file
-        if: matrix.part == 1
+        if: matrix.part == 5
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: |
@@ -1143,7 +1144,7 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/4
+        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
 
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
