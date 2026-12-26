@@ -8,21 +8,21 @@ import { partition } from './checks.mjs';
 export const COMPARE_PARTS = 4;
 
 /**
- * An estimate of the work per component: the rows and states that a CI run
- * measured on the two renderers. It is not a time. A new component gets
+ * The seconds of each component in a CI run, summed over the workers of a part
+ * (four at a time). A run prints them again. A new component gets
  * `DEFAULT_WEIGHT`.
  */
 export const WEIGHTS = {
-  accordion: 112, alert: 40, 'alert-dialog': 112, 'aspect-ratio': 24, attachment: 67, avatar: 56, badge: 44,
-  breadcrumb: 104, bubble: 80, button: 180, calendar: 128, card: 72, carousel: 88, chart: 42, checkbox: 56,
-  'code-block': 248, collapsible: 76, combobox: 158, command: 68, 'context-menu': 91, 'data-table': 28,
-  'date-picker': 128, dialog: 96, direction: 16, drawer: 112, 'dropdown-menu': 204, empty: 88, field: 121,
-  'hover-card': 63, input: 132, 'input-group': 140, 'input-otp': 54, item: 112, kbd: 56, label: 31, marker: 42,
-  menubar: 96, message: 40, 'message-scroller': 160, 'native-select': 44, 'navigation-menu': 36, pagination: 56,
-  popover: 80, progress: 32, questionnaire: 166, 'radio-group': 38, resizable: 11, 'scroll-area': 24, select: 74,
-  separator: 28, sheet: 31, sidebar: 8, skeleton: 36, slider: 50, spinner: 56, switch: 48,
+  accordion: 454, alert: 82, 'alert-dialog': 168, 'aspect-ratio': 20, attachment: 154, avatar: 63, badge: 32,
+  breadcrumb: 125, bubble: 74, button: 64, calendar: 680, card: 670, carousel: 395, chart: 97, checkbox: 55,
+  'code-block': 2164, collapsible: 277, combobox: 249, command: 59, 'context-menu': 773, 'data-table': 88,
+  'date-picker': 208, dialog: 163, direction: 45, drawer: 153, 'dropdown-menu': 268, empty: 203, field: 389,
+  'hover-card': 123, input: 275, 'input-group': 361, 'input-otp': 443, item: 373, kbd: 89, label: 87, marker: 135,
+  menubar: 108, message: 37, 'message-scroller': 1124, 'native-select': 36, 'navigation-menu': 60, pagination: 54,
+  popover: 85, progress: 28, questionnaire: 355, 'radio-group': 100, resizable: 23, 'scroll-area': 58, select: 89,
+  separator: 35, sheet: 41, sidebar: 15, skeleton: 26, slider: 32, spinner: 26, switch: 35,
 };
-export const DEFAULT_WEIGHT = 80;
+export const DEFAULT_WEIGHT = 200;
 
 /** The components of part `index` (from 1) of `count`, in their given order. */
 export function partComponents(components, index, count) {

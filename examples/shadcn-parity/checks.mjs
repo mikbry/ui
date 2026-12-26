@@ -39,17 +39,16 @@ export const ENVIRONMENTS = {
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
 const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
 
-// `seconds` is the slowest of three CI runs; a run prints the times again in
-// its job summary. The two directions of the WebGPU transcript were measured
-// together and are split by halves here.
+// `seconds` is the slowest of several CI runs; a run prints the times again
+// in its job summary.
 export const CHECKS = [
-  check('viewer-tests', 11, 'viewer', 'viewer.test.mjs'),
+  check('viewer-tests', 19, 'viewer', 'viewer.test.mjs'),
   check('viewer-results-tests', 11, 'viewer', 'viewer-results.test.mjs'),
-  check('viewer', 60, 'viewer'),
+  check('viewer', 76, 'viewer'),
   check('viewer-layout', 20, 'viewer'),
-  check('viewer-texts', 20, 'viewer'),
+  check('viewer-texts', 21, 'viewer'),
   check('viewer-results', 10, 'viewer'),
-  check('browser-startup', 47, 'none'),
+  check('browser-startup', 48, 'none'),
   check('checkbox-readiness', 15, 'headless'),
   // Gates on the `known-gaps.mjs` allowlist.
   check('computed-styles', 17, 'headless', 'compare-computed-styles.mjs', ['--mode', 'release']),
@@ -58,22 +57,22 @@ export const CHECKS = [
   // it proves nothing about a slow adapter). It logs the time it really waited.
   check('webgpu-smoke', 84, 'webgpu', 'webgpu-smoke.mjs'),
 
-  check('accordion', 26),
+  check('accordion', 29),
   check('text-line-height', 30),
-  check('script-fonts', 351),
+  check('script-fonts', 374),
   check('hover-effects', 698),
   check('alert-dialog', 37),
   check('alert-dialog-focus', 90),
   check('alert-dialog-panel', 16),
   check('alert-dialog-parity', 51),
   check('attachment', 22),
-  check('avatar', 10),
+  check('avatar', 12),
   check('breadcrumb', 11),
   check('bubble', 9),
   check('button-canvas', 16),
   check('calendar', 27),
   check('card', 11),
-  check('carousel', 22),
+  check('carousel', 27),
   check('chart', 7),
   check('checkbox', 9),
   check('code-block', 18),
@@ -92,24 +91,24 @@ export const CHECKS = [
   check('drawer', 41),
   check('drawer-parity', 168),
   check('dropdown-menu', 30),
-  check('empty', 21),
+  check('empty', 26),
   check('field', 28),
   check('field-slider', 15),
   check('hover-card', 14),
-  check('input', 12),
+  check('input', 13),
   check('input-form', 11),
   check('input-group', 44),
   check('input-otp', 27),
   check('item', 31),
   check('kbd', 17),
   check('label', 18),
-  check('marker', 17),
+  check('marker', 18),
   check('menubar', 36),
   check('message', 34),
-  scroller('dom', 83, 'dom'),
+  scroller('dom', 84, 'dom'),
   scroller('reference', 83, 'reference'),
-  scroller('gpu-ltr', 645, 'gpu', '--dir', 'ltr'),
-  scroller('gpu-rtl', 660, 'gpu', '--dir', 'rtl'),
+  scroller('gpu-ltr', 638, 'gpu', '--dir', 'ltr'),
+  scroller('gpu-rtl', 476, 'gpu', '--dir', 'rtl'),
   scroller('motion-dom', 11, 'dom', '--motion'),
   scroller('motion-reference', 10, 'reference', '--motion'),
   scroller('motion-gpu', 109, 'gpu', '--motion'),
@@ -143,10 +142,10 @@ export const CHECKS = [
 
   // The tools of the viewer comparison and of the viewer lock.
   check('viewer-diff-tests', 1, 'webgpu-pointer', 'viewer-diff.test.mjs'),
-  check('viewer-comparison', 300, 'webgpu-pointer'),
+  check('viewer-comparison', 431, 'webgpu-pointer'),
   check('viewer-example', 25, 'webgpu-pointer'),
   check('viewer-lock-tests', 10, 'webgpu-pointer', 'viewer-lock.test.mjs'),
-  check('viewer-lock', 285, 'webgpu-pointer'),
+  check('viewer-lock', 295, 'webgpu-pointer'),
 
   // Non-gating on pixels: each page's own self-check must pass. It writes over
   // the files in `screenshots/`, so it stays last in the list and in its part.
