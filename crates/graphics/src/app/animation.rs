@@ -1114,7 +1114,8 @@ mod tests {
             let now = app.animations.anchor.unwrap() + Duration::from_millis(500);
             assert!(app.animations.tick(&mut app.scene, now));
             assert_eq!(app.animations.deadline(), Some(now + FRAME));
-            assert!(painted(&app)[0].1 < 1.0);
+            // Without vector paths the arc is made of quads too.
+            assert!(painted(&app).last().unwrap().1 < 1.0);
             assert!(app
                 .scene
                 .primitives
