@@ -6,7 +6,8 @@ use mikui_runtime::{AppTree, ButtonVariant, Direction, NodeId, ResolvedStyle, Te
 use super::*;
 
 /// Custom leaves measure as a skeleton does: authored sizes, else 100 x 16.
-struct Boxes;
+/// A vertical separator is 1 px thick, as every backend draws it.
+pub(crate) struct Boxes;
 
 impl LeafMeasure for Boxes {
     fn measure_text(
@@ -50,16 +51,19 @@ impl LeafMeasure for Boxes {
             .as_f64()
             .map(|w| w as f32)
             .or_else(|| explicit_width_px(style));
-        let width = own.unwrap_or(100.0);
-        Measured::new(width, explicit_height_px(style).unwrap_or(16.0))
+        let upright = props["orientation"] == "vertical";
+        let width = own.unwrap_or(if upright { 1.0 } else { 100.0 });
+        let height =
+            explicit_height_px(style).or_else(|| props["height"].as_f64().map(|h| h as f32));
+        Measured::new(width, height.unwrap_or(16.0))
     }
 }
 
-fn view(tree: &mut AppTree, parent: NodeId, class: &str) -> NodeId {
+pub(crate) fn view(tree: &mut AppTree, parent: NodeId, class: &str) -> NodeId {
     tree.push_view(parent, class).unwrap()
 }
 
-fn custom(tree: &mut AppTree, parent: NodeId, kind: &str, class: &str) -> NodeId {
+pub(crate) fn custom(tree: &mut AppTree, parent: NodeId, kind: &str, class: &str) -> NodeId {
     tree.push_custom(parent, kind, serde_json::json!({}), class)
         .unwrap()
 }

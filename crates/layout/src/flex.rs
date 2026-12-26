@@ -72,7 +72,9 @@
 //! - **`align-items: stretch` is a no-op on `Text`/`Button`/`Custom`
 //!   leaves.** Only a `View`/`Root` child is re-measured at the line's/
 //!   column's cross size; a leaf's content box can't stretch without
-//!   clipping or distorting its own measured content.
+//!   clipping or distorting its own measured content. A `Separator` is the
+//!   exception: without a size of its own it takes its parent's width when
+//!   horizontal and its line's height when vertical, for every alignment.
 //! - **`margin-top`/`margin-bottom` (`mt-2`, `mb-*`) only apply within a
 //!   Column-direction container.** They're vertical margins; no T1 token
 //!   sets a horizontal margin, and no Row-direction container in the
@@ -1207,6 +1209,46 @@ fn is_skeleton(node: &Node) -> bool {
     matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "skeleton")
 }
 
+/// Whether a `Separator` stands upright, for a measurer whose painter fills the
+/// box it is given. `None` for every other node.
+fn upright_separator(node: &Node, measure: &dyn LeafMeasure) -> Option<bool> {
+    match &node.kind {
+        NodeKind::Custom { type_name, props }
+            if type_name == "separator" && measure.paints_allotted_width(type_name, props) =>
+        {
+            Some(props["orientation"] == "vertical")
+        }
+        _ => None,
+    }
+}
+
+/// A horizontal separator with no pixel width of its own is as wide as its
+/// parent makes it, and adds nothing to a parent sized by its content.
+fn flat_rule(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> bool {
+    upright_separator(node, measure) == Some(false)
+        && style.width.is_none()
+        && !matches!(&node.kind, NodeKind::Custom { props, .. } if props["width"].is_number())
+}
+
+/// As `height: 100%` does: a vertical separator with no height of its own has
+/// the height of its row or definite column, and adds none to it.
+fn fills_line(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> bool {
+    upright_separator(node, measure) == Some(true)
+        && style.height.is_none()
+        && !matches!(&node.kind, NodeKind::Custom { props, .. } if props["height"].is_number())
+}
+
+/// The share of `inner` a child asks for. A horizontal separator without a
+/// width of any kind is `w-full`.
+fn asked_width(
+    node: &Node,
+    style: &ResolvedStyle,
+    inner: f32,
+    measure: &dyn LeafMeasure,
+) -> Option<f32> {
+    share_width(style, inner).or_else(|| flat_rule(node, style, measure).then_some(inner))
+}
+
 /// Whether a leaf takes the width its parent allots, instead of its measured
 /// width: a custom leaf that grows or asks for a share, and a text, button or
 /// field that asks for part of its parent. `w-full` keeps its own rules there.
@@ -1216,6 +1258,7 @@ fn takes_allotted_width(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMe
             measure.custom_container_insets(node).is_none()
                 && measure.paints_allotted_width(type_name, props)
                 && (style.flex_grow
+                    || flat_rule(node, style, measure)
                     || (style.width_fraction.is_some() && !has_width_property(&node.kind)))
         }
         NodeKind::Text(_) | NodeKind::Button(_) | NodeKind::TextField(_) => partial_share(style),
@@ -1506,6 +1549,9 @@ fn natural_width(
         NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             let style = node.resolved.at_viewport(viewport_width);
+            if flat_rule(node, &style, measure) {
+                return 0.0;
+            }
             let width = measure
                 .measure_custom_leaf(tree, node.id, type_name, props, &style, None)
                 .size
@@ -1718,6 +1764,9 @@ fn min_content_width(
         NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             let style = node.resolved.at_viewport(viewport_width);
+            if flat_rule(node, &style, measure) {
+                return 0.0;
+            }
             let width = measure
                 .measure_custom_leaf(tree, node.id, type_name, props, &style, None)
                 .size
@@ -2051,6 +2100,11 @@ fn layout_subtree_inner(
                 text_content_height(tree, measure, viewport_width, node, size.width)
             {
                 size.height = height;
+            }
+            if fills_line(node, style, measure) {
+                // Only the parent knows the height: a column with a definite
+                // one passes it down, and a row sets it on its finished line.
+                size.height = avail_height.filter(|_| force_height).unwrap_or(0.0);
             }
             // Only a skeleton keeps the token; an authored height wins.
             if style.aspect_video
@@ -2687,7 +2741,7 @@ fn layout_container(
     }
 
     // Fit connected controls, including wrapped controls, on the cross
-    // axis. Ignore the standalone separator's placeholder length.
+    // axis. A separator spans what the controls take and does not set it.
     if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
         let vertical = dir == Direction::Column;
         let cross = children
@@ -3514,7 +3568,9 @@ fn plan_children(
                     || is_scroll_area(tree, id)
                     || tree.presentation::<geometry::ShrinkToFit>(id).is_some())
                     && !style.shrink_0,
+                // As `.separator` in the DOM stylesheet.
                 shrink_0: style.shrink_0
+                    || upright_separator(child, measure).is_some()
                     || attachment_item
                     || matches!(
                         child.class.conversation(),
@@ -3722,12 +3778,10 @@ fn layout_column_children(
                 || class_has_token(child, "w-full");
             let resolved = child.resolved.at_viewport(viewport_width);
             // `w-full` already fills the column for containers.
-            let shared = (p.allotted
-                && resolved.width_fraction.is_some()
-                && !has_width_property(&child.kind))
+            let shared = (p.allotted && !has_width_property(&child.kind))
                 || (p.is_view && partial_share(&resolved));
             let share = shared
-                .then(|| share_width(&resolved, inner_width))
+                .then(|| asked_width(child, &resolved, inner_width, measure))
                 .flatten();
             if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(p.id) {
                 let cap = inner_width * f32::from(fit.max_percent.min(100)) / 100.;
@@ -3786,7 +3840,16 @@ fn layout_column_children(
     let mut computed: Vec<ComputedNode> = plans
         .iter()
         .zip(&child_widths)
-        .map(|(p, &width)| layout_child(p.id, width, None))
+        .map(|(p, &width)| {
+            let child = tree.get(p.id).expect("visible child");
+            let resolved = child.resolved.at_viewport(viewport_width);
+            // The synthetic root is the DOM's mount element: its height is
+            // automatic, whatever the viewport offers.
+            let height = budget.filter(|_| {
+                !matches!(node.kind, NodeKind::Root) && fills_line(child, &resolved, measure)
+            });
+            layout_child(p.id, width, height)
+        })
         .collect();
 
     if let ([_, _], [body, decoration], Some(edge)) = (
@@ -4017,7 +4080,7 @@ fn layout_row_children(
             // `w-full` otherwise keeps its content basis here.
             let shared = p.grow == 0 && (p.allotted || (p.is_view && partial_share(&resolved)));
             if let Some(share) = shared
-                .then(|| share_width(&resolved, inner_width))
+                .then(|| asked_width(child, &resolved, inner_width, measure))
                 .flatten()
             {
                 let cap = container_cap(tree, p.id, &resolved);
@@ -4182,6 +4245,14 @@ fn layout_row_children(
                         Some(line_height),
                     );
                 }
+            }
+        }
+
+        // Vertical separators get the height the others gave the line.
+        for (p, computed) in line_plans.iter().zip(&mut line_computed) {
+            let child = tree.get(p.id).expect("visible child");
+            if fills_line(child, &child.resolved.at_viewport(viewport_width), measure) {
+                computed.size.height = line_height;
             }
         }
 
