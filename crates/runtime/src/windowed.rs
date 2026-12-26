@@ -401,6 +401,17 @@ impl AppTree {
         }
     }
 
+    /// Rows of `area` that are kept but not among its children.
+    pub(crate) fn parked_windowed_rows(&self, area: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let state = self.collections.get(&area).into_iter();
+        state.flat_map(|state| {
+            let retained = state.retained.iter();
+            retained
+                .filter(|row| !state.mounted.contains(row))
+                .map(|row| row.1)
+        })
+    }
+
     pub(crate) fn take_parked_windowed_rows(&mut self, area: NodeId) -> Vec<NodeId> {
         self.collections
             .remove(&area)

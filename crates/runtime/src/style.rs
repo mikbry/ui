@@ -486,11 +486,11 @@ impl ResolvedStyle {
 
     /// Fill in what the node's own class leaves open, as CSS inheritance does.
     /// A size brings its paired line, so it also stops an inherited leading.
-    pub(crate) fn inherit_text(&mut self, size: TextSize, leading: Option<Leading>) {
+    pub(crate) fn inherit_text(&mut self, size: Option<TextSize>, leading: Option<Leading>) {
         if self.text_size.is_some() {
             return;
         }
-        self.text_size = Some(size);
+        self.text_size = size;
         if let (None, Some(leading)) = (self.leading_variant(), leading) {
             set_leading(self, leading);
         }

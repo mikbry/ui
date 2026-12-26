@@ -20,7 +20,7 @@ use crate::actions::{ActionId, ActionRegistry, ActionValue, RuntimeCtx};
 use crate::props::{
     ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
 };
-use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass, TextSize};
+use crate::style::{ClassParseError, ColorRole, Leading, ResolvedStyle, StyleClass, TextSize};
 
 /// Opaque handle to a node in the [`AppTree`].
 ///
@@ -1135,6 +1135,33 @@ impl AppTree {
             current = slot.node.as_ref().and_then(|n| n.parent);
         }
         self.dirty = true;
+    }
+
+    /// [`Self::touch`] for many nodes under one revision, going up through each
+    /// node above them once.
+    fn touch_all(&mut self, ids: &[NodeId]) {
+        self.next_revision += 1;
+        let revision = self.next_revision;
+        for &id in ids {
+            if let Some(slot) = self.nodes.get_mut(id.index() as usize) {
+                slot.own_revision = revision;
+            }
+            let mut current = Some(id);
+            while let Some(at) = current {
+                let slot = &mut self.nodes[at.index() as usize];
+                if slot.subtree_revision == revision {
+                    break;
+                }
+                slot.subtree_revision = revision;
+                if self.temporary_rows.contains(&at) {
+                    break;
+                }
+                current = slot.node.as_ref().and_then(|node| node.parent);
+                if current.is_none() {
+                    self.dirty = true;
+                }
+            }
+        }
     }
 
     pub fn actions(&self) -> &ActionRegistry {
@@ -2265,9 +2292,8 @@ impl AppTree {
         changed
     }
 
-    /// The class of a node, with what plain text directly in a table cell
-    /// inherits: the size and leading of its cell, row or table, else the
-    /// table's 14px on its paired line. The DOM gets both through CSS.
+    /// The class of a node, with what plain text inherits from the nodes
+    /// around it (see [`Self::inherited_text`]). The DOM gets it through CSS.
     pub(crate) fn resolve_style(
         &self,
         parent: Option<NodeId>,
@@ -2276,56 +2302,92 @@ impl AppTree {
     ) -> Result<ResolvedStyle, ClassParseError> {
         let mut style = class.parse()?;
         drop_unused_aspect(kind, &mut style);
-        let cell = parent.and_then(|id| self.get(id));
-        if !matches!(kind, NodeKind::Text(text) if text.variant == TextVariant::Body)
-            || !matches!(cell, Some(node) if matches!(node.kind, NodeKind::TableCell(_)))
-        {
-            return Ok(style);
+        if inherits_text(kind) {
+            let (size, leading) = self.inherited_text(parent);
+            style.inherit_text(size, leading);
         }
-        let (mut size, mut leading, mut at) = (None, None, cell);
-        while let Some(node) = at {
-            // A nearer size brings its own line, hiding a leading further out.
-            leading = leading.or(node.resolved.leading_variant());
-            size = node.resolved.text_size;
-            if size.is_some() || matches!(node.kind, NodeKind::Table(_)) {
-                break;
-            }
-            at = node.parent.and_then(|id| self.get(id));
-        }
-        style.inherit_text(size.unwrap_or(TextSize::Sm), leading);
         Ok(style)
     }
 
-    /// Resolve again the text that inherits from `id`, or `id` itself.
-    fn refresh_inherited_text(&mut self, id: NodeId) {
+    /// The text size and leading that `parent` passes on. Containers and the
+    /// parts of a table pass on their own, up to the first size. A table gives
+    /// its text 14px on the paired line. Any other node sets its own type.
+    fn inherited_text(&self, parent: Option<NodeId>) -> InheritedText {
+        let mut chain = Vec::new();
+        let mut at = parent;
+        while let Some(node) = at.and_then(|id| self.get(id)) {
+            chain.push(node);
+            if !passes_text(&node.kind)
+                || node.resolved.text_size.is_some()
+                || matches!(node.kind, NodeKind::Table(_))
+            {
+                break;
+            }
+            at = node.parent;
+        }
+        let outer_first = chain.into_iter().rev();
+        outer_first.fold((None, None), |above, node| text_below(node, above))
+    }
+
+    /// Resolve again one node's own class, and stamp it if the style changed.
+    fn restyle(&mut self, id: NodeId) {
         let Some(node) = self.get(id) else { return };
-        match &node.kind {
-            // Only text in a cell inherits: leave any other style alone.
-            NodeKind::Text(_) => {
-                let cell = node.parent.and_then(|id| self.get(id));
-                if !matches!(cell, Some(cell) if matches!(cell.kind, NodeKind::TableCell(_))) {
-                    return;
-                }
-                let Ok(style) = self.resolve_style(node.parent, &node.kind, &node.class) else {
-                    return;
+        let Ok(style) = self.resolve_style(node.parent, &node.kind, &node.class) else {
+            return;
+        };
+        if node.resolved != style {
+            if let Some(node) = self.node_mut(id) {
+                node.resolved = style;
+            }
+            self.touch(id);
+        }
+    }
+
+    /// Resolve again the text that inherits through `from`. What is inherited
+    /// is carried down, so that a deep tree is gone through once.
+    fn refresh_inherited_text(&mut self, from: NodeId) {
+        let Some(node) = self.get(from) else { return };
+        let below = text_below(node, self.inherited_text(node.parent));
+        let mut pending = Vec::new();
+        self.push_text_children(from, below, &mut pending);
+        let mut changed = Vec::new();
+        while let Some((id, above)) = pending.pop() {
+            let Some(node) = self.get(id) else { continue };
+            if inherits_text(&node.kind) {
+                let Ok(mut style) = node.class.parse() else {
+                    continue;
                 };
+                drop_unused_aspect(&node.kind, &mut style);
+                style.inherit_text(above.0, above.1);
                 if node.resolved != style {
                     if let Some(node) = self.node_mut(id) {
                         node.resolved = style;
+                        changed.push(id);
                     }
-                    self.touch(id);
                 }
+            } else if passes_text(&node.kind)
+                // A nearer size hides everything further out, as a table does.
+                && node.resolved.text_size.is_none()
+                && !matches!(node.kind, NodeKind::Table(_))
+            {
+                let below = text_below(node, above);
+                self.push_text_children(id, below, &mut pending);
             }
-            NodeKind::Table(_)
-            | NodeKind::TableSection(_)
-            | NodeKind::TableRow(_)
-            | NodeKind::TableCell(_) => {
-                for child in node.children.clone() {
-                    self.refresh_inherited_text(child);
-                }
-            }
-            _ => {}
         }
+        self.touch_all(&changed);
+    }
+
+    /// The children of `id`, and the rows that a windowed area holds aside.
+    fn push_text_children(
+        &self,
+        id: NodeId,
+        inherited: InheritedText,
+        pending: &mut Vec<(NodeId, InheritedText)>,
+    ) {
+        let Some(node) = self.get(id) else { return };
+        let children = node.children.iter().copied();
+        let aside = self.parked_windowed_rows(id);
+        pending.extend(children.chain(aside).map(|child| (child, inherited)));
     }
 
     /// Replace a node's class string in place, re-resolving its style —
@@ -2335,24 +2397,26 @@ impl AppTree {
     /// stale/missing, or on a parse error (never today — see
     /// [`StyleClass::parse`]).
     pub fn set_class(&mut self, id: NodeId, class: &str) -> Result<bool, ClassParseError> {
-        let changed = {
-            let Some(node) = self.node_mut(id) else {
-                return Ok(false);
-            };
-            if node.class.raw() == class {
-                false
-            } else {
-                node.class.set_raw(class);
-                node.resolved = node.class.parse()?;
-                drop_unused_aspect(&node.kind, &mut node.resolved);
-                true
-            }
+        let Some(node) = self.get(id) else {
+            return Ok(false);
         };
-        if changed {
-            self.touch(id);
+        if node.class.raw() == class {
+            return Ok(false);
+        }
+        let mut next = node.class.clone();
+        next.set_raw(class);
+        let resolved = self.resolve_style(node.parent, &node.kind, &next)?;
+        let passed_on = |style: &ResolvedStyle| (style.text_size, style.leading_variant());
+        let passes_other = passed_on(&node.resolved) != passed_on(&resolved);
+        if let Some(node) = self.node_mut(id) {
+            node.class = next;
+            node.resolved = resolved;
+        }
+        self.touch(id);
+        if passes_other {
             self.refresh_inherited_text(id);
         }
-        Ok(changed)
+        Ok(true)
     }
 
     /// Wholesale replace a `Text` node's content *and* variant in one
@@ -2386,7 +2450,7 @@ impl AppTree {
         }
         self.touch(id);
         if variant_changed {
-            self.refresh_inherited_text(id);
+            self.restyle(id);
         }
         true
     }
@@ -3175,6 +3239,45 @@ impl AppTree {
             });
             id
         }
+    }
+}
+
+/// The text size and leading that a node's children inherit.
+type InheritedText = (Option<TextSize>, Option<Leading>);
+
+/// Only plain text takes what is around it; other text has its own type.
+fn inherits_text(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Text(text) if text.variant == TextVariant::Body)
+}
+
+fn passes_text(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::View(_)
+            | NodeKind::Card(_)
+            | NodeKind::ScrollArea(_)
+            | NodeKind::Table(_)
+            | NodeKind::TableSection(_)
+            | NodeKind::TableRow(_)
+            | NodeKind::TableCell(_)
+    )
+}
+
+/// What the children of `node` inherit, when `node` itself inherits `above`.
+/// A size brings its paired line, so it hides a leading further out.
+fn text_below(node: &Node, above: InheritedText) -> InheritedText {
+    if !passes_text(&node.kind) {
+        return (None, None);
+    }
+    let size = node.resolved.text_size;
+    let leading = node.resolved.leading_variant();
+    match node.kind {
+        NodeKind::Table(_) => (size.or(Some(TextSize::Sm)), leading),
+        _ if size.is_some() => (size, leading),
+        NodeKind::TableSection(_) | NodeKind::TableRow(_) | NodeKind::TableCell(_) => {
+            (above.0.or(Some(TextSize::Sm)), leading.or(above.1))
+        }
+        _ => (above.0, leading.or(above.1)),
     }
 }
 
