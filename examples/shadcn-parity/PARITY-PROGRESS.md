@@ -140,11 +140,9 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 
 ### Separator
 
-All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL.
+All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL. [The line height check](verify-text-line-height.mjs) compares the size and line height of the texts on the canvas and in the DOM pane, in Arabic and Hebrew for the RTL row.
 
 - WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
-- The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
-- WebGPU draws the RTL description at 16 px for the reference's 14 px, so it wraps at another place.
 
 ### Sheet
 
