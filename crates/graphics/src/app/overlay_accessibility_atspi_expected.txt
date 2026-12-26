@@ -296,3 +296,28 @@ Panel
         Panel
           Button "Follow" [action]
 Button "After" [action]
+== context entries
+Label "Text before"
+Panel
+  Panel "Target" expandable expanded has-popup controller-for=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" [action] focused
+      MenuItem "Unavailable" disabled
+      Label "View"
+      CheckMenuItem "Ticked" checkable checked [action]
+      MenuItem "More" expandable has-popup [action]
+Button "After" [action]
+== context entries, submenu
+Label "Text before"
+Panel
+  Panel "Target" expandable expanded has-popup controller-for=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" [action]
+      MenuItem "Unavailable" disabled
+      Label "View"
+      CheckMenuItem "Ticked" checkable checked [action]
+      MenuItem "More" expandable expanded has-popup [action] controller-for=Menu:More
+        Menu "More"
+          MenuItem "Nested" [action] focused
+          RadioMenuItem "Small" checkable checked [action]
+Button "After" [action]

@@ -29,9 +29,7 @@ struct Wakeup {
     callback: Closure<dyn FnMut()>,
     escape: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
     handle: Option<i32>,
-    last_target: Option<NodeId>,
-    last_pointer: Option<NodeId>,
-    last_focus: Option<NodeId>,
+    previews: overlay::Previews,
 }
 
 impl Wakeup {
@@ -121,9 +119,7 @@ pub(super) fn start_clock(app: &Rc<RefCell<CanvasApp>>) {
         callback,
         escape,
         handle: None,
-        last_target: None,
-        last_pointer: None,
-        last_focus: None,
+        previews: Default::default(),
     });
 }
 
@@ -507,94 +503,39 @@ impl Input {
                 overlay::hover_trigger_for(tree, panel)
             })
     }
-
-    fn timed_active(&self, tree: &AppTree, trigger: NodeId, target: Option<NodeId>) -> bool {
-        target.is_some_and(|id| {
-            trigger == id
-                || self.layers.iter().any(|layer| {
-                    layer.trigger == trigger && overlay::contains(tree, layer.panel, id)
-                })
-        })
-    }
 }
 
 impl CanvasApp {
     fn refresh_timed_anchors(&mut self) {
-        let Some(clock) = &self.overlay.clock else {
+        let Some(mut previews) = self.overlay.clock.as_ref().map(|clock| clock.previews) else {
             return;
         };
-        let previous = clock.last_target;
         let tree = self.core.tree();
         let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
         let hit = cursor
             .and_then(|pos| hit_test(&self.hit_tests, pos))
             .map(|hit| hit.node);
-        // A trigger focused by a pointer previews on hover only.
-        let ring = self.interaction.ring_focus(tree);
-        let focused = self
-            .interaction
-            .focused_node
-            .filter(|&id| ring == Some(id) || !overlay::hover_anchor(tree, id))
-            .and_then(|id| overlay::hover_trigger_for(tree, id));
         let pointer = self
             .overlay
             .timed_target(tree, self.links.hovered, cursor, hit);
-        let keyboard = focused.filter(|&id| overlay::immediate_focus(tree, id));
-        let target = mikui_core::headless::preview::preview_target(
-            keyboard,
-            pointer,
-            clock.last_focus,
-            clock.last_pointer,
-            previous,
-        )
-        // A pointer-only trigger must not open on Tab. A link inside an
-        // already open panel still retains that panel while keyboard-focused.
-        .or(focused.filter(|&trigger| {
-            self.interaction.focused_node != Some(trigger)
-                || overlay::preview_on_focus(tree, trigger)
-        }));
-        // Deliver leave before enter. A pending close still needs wakeups
-        // while its layer remains visible. No full tree scan on redraw.
-        let mut triggers = Vec::new();
-        for trigger in previous
-            .into_iter()
-            .chain(self.overlay.layers.iter().map(|l| l.trigger))
-            .chain(target)
-        {
-            if overlay::hover_anchor(tree, trigger) && !triggers.contains(&trigger) {
-                triggers.push(trigger);
-            }
-        }
-        let clock = self.overlay.clock.as_mut().unwrap();
-        clock.last_target = target;
-        clock.last_pointer = pointer;
-        clock.last_focus = keyboard;
-        if triggers.is_empty() {
-            clock.schedule(None);
-            return;
-        }
-        let now = Duration::from_secs_f64(super::now_ms() / 1000.);
         let viewport = self.visible_viewport();
-        let mut next = None;
-        for trigger in triggers {
-            let active = self.overlay.timed_active(self.core.tree(), trigger, target)
-                && !self.confirm_dialog.is_open()
-                && self.overlay_node_allowed(trigger)
+        let input = overlay::PreviewInput {
+            pointer,
+            focus: self.interaction.focused_node,
+            ring: self.interaction.ring_focus(tree),
+            now: Duration::from_secs_f64(super::now_ms() / 1000.),
+            viewport: bounds(viewport),
+        };
+        let (_, next) = previews.drive(self.core.tree_mut(), input, |tree, trigger| {
+            !self.confirm_dialog.is_open()
+                && self.overlay.permits_node(tree, trigger)
                 && self
                     .layouts
                     .iter()
-                    .any(|l| l.node == trigger && is_visible(l.rect.intersect(viewport)));
-            let (_, delay) = overlay::update_preview(
-                self.core.tree_mut(),
-                trigger,
-                active,
-                keyboard == Some(trigger),
-                now,
-                bounds(viewport),
-            );
-            next = next.into_iter().chain(delay).min();
-        }
+                    .any(|l| l.node == trigger && is_visible(l.rect.intersect(viewport)))
+        });
         if let Some(clock) = &mut self.overlay.clock {
+            clock.previews = previews;
             clock.schedule(next);
         }
     }
@@ -1286,12 +1227,12 @@ mod tests {
         let nested = input.timed_target(tree, None, cursor, Some(inner));
         assert_eq!(nested, Some(inner));
         for trigger in [outer, inner] {
-            let active = input.timed_active(tree, trigger, nested);
+            let active = overlay::preview_active(tree, trigger, nested);
             assert!(active);
             overlay::update_hover_anchor(tree, trigger, active, Duration::from_secs(1), viewport);
         }
         assert_eq!(overlay::layers(tree, viewport).len(), 2);
-        assert!(!input.timed_active(tree, outer, None));
+        assert!(!overlay::preview_active(tree, outer, None));
     }
 
     #[wasm_bindgen_test]

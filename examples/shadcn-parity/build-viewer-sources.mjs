@@ -248,7 +248,7 @@ export function collectSources() {
         rust['Context Menu API'] = excerpt('crates/core/src/components/context_menu.rs');
         rust['DOM surface'] = excerpt('crates/web/src/render/context_menu.rs');
         rust['WebGPU surface'] = excerpt('crates/graphics/src/walker/context_surface.rs');
-        rust['Canvas menu'] = excerpt('crates/web/src/canvas/dropdown.rs');
+        rust['Canvas menu'] = excerpt('crates/graphics/src/dropdowns.rs');
         rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
       }
       if (component === 'dropdown-menu' || component === 'menubar') {

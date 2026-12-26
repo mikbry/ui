@@ -194,7 +194,7 @@ fn a_closed_or_foreign_handle_reaches_nobody() {
 fn a_thousand_runs_of_rows_that_come_and_go_grow_nothing() {
     const RUNS: u32 = 1_000;
     let app = Application::new();
-    let at = app.state(0);
+    let at = app.state(0_u32);
     let app_scope = app.scope();
     let app = app.window(Window::new().view(move |cx| {
         let at = at.get();
@@ -213,7 +213,7 @@ fn a_thousand_runs_of_rows_that_come_and_go_grow_nothing() {
             },
         );
         // The table moves every other time, so the view is built twice.
-        if at % 2 == 0 {
+        if at.is_multiple_of(2) {
             View::new().child(View::new().child(table))
         } else {
             View::new().child(table)

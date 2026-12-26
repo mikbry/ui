@@ -17,7 +17,16 @@ fn part(app: &WgpuApp, walk: &WalkSnapshot, id: PartId) -> Option<usize> {
         PartKind::MenubarPopup(_) | PartKind::MenubarItem(..) => {
             recorded(app.menubars.popup.as_ref().map(|popup| popup.at))
         }
-        PartKind::ContextPopup | PartKind::ContextItem(_) => {
+        PartKind::ContextSubmenu(_)
+        | PartKind::ContextSubitem(..)
+        | PartKind::ContextHeading(Some(_), _) => {
+            let open = app.rich_menus.open_context_menu(id.owner);
+            recorded(open.and_then(|open| Some(open.child?.2.at)))
+        }
+        PartKind::ContextPopup | PartKind::ContextItem(_) | PartKind::ContextHeading(None, _) => {
+            if let Some(open) = app.rich_menus.open_context_menu(id.owner) {
+                return Some(open.root.at);
+            }
             let popup = app.context_popup.as_ref();
             recorded(popup.and_then(|popup| Some(popup.panel.as_ref()?.at)))
         }

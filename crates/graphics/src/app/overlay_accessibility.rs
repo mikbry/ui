@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use mikui_a11y::{AccessTarget, AccessTree, PartId};
+use mikui_core::components::context_menu::ContextEntry;
 use mikui_core::components::{
     combobox, context_menu, hover_card, menubar, overlay, select, tooltip,
 };
@@ -30,6 +31,7 @@ use mikui_runtime::{
 use serde_json::Value;
 
 use super::{WalkSnapshot, WgpuApp};
+use crate::dropdowns::{OpenContext, OpenPanel};
 use crate::toast::WgpuToastAction;
 use crate::types::{Point, Rect, Size};
 use crate::walker::frames::FrameError;
@@ -59,6 +61,11 @@ pub(super) enum PartKind {
     MenubarItem(usize, usize),
     ContextPopup,
     ContextItem(usize),
+    /// The submenu of a row of a Context Menu, and a row of it.
+    ContextSubmenu(usize),
+    ContextSubitem(usize, usize),
+    /// A heading of a Context Menu, or of the submenu of a row.
+    ContextHeading(Option<usize>, usize),
     ListBox,
     ListHeading(usize),
     ListOption(usize),
@@ -97,6 +104,12 @@ impl PartKind {
             Self::Toast(item) => (10, item),
             Self::HoverCard => (11, 0),
             Self::HoverText => (12, 0),
+            Self::ContextSubmenu(owner) => (13, owner),
+            Self::ContextSubitem(owner, item) => (14, (owner & 0xfff) << 16 | item & 0xffff),
+            Self::ContextHeading(owner, item) => {
+                let owner = owner.map_or(0, |owner| owner + 1);
+                (15, (owner & 0xfff) << 16 | item & 0xffff)
+            }
         };
         let low = (tag as u64) << 28 | (index as u64) & 0xfff_ffff;
         PartId {
@@ -121,6 +134,9 @@ impl PartKind {
             10 => Self::Toast(index),
             11 => Self::HoverCard,
             12 => Self::HoverText,
+            13 => Self::ContextSubmenu(index),
+            14 => Self::ContextSubitem(index >> 16, index & 0xffff),
+            15 => Self::ContextHeading((index >> 16).checked_sub(1), index & 0xffff),
             _ => return None,
         })
     }
@@ -132,6 +148,11 @@ pub(super) fn part_action(tree: &AppTree, part: PartId) -> Option<ActionId> {
     let action = match PartKind::of(part)? {
         PartKind::MenubarItem(menu, item) => {
             menubar::action(tree, part.owner, MenubarSelection { menu, item })?
+        }
+        PartKind::ContextItem(index) | PartKind::ContextSubitem(index, _)
+            if custom(tree, part.owner, context_menu::RICH_CONTEXT_TRIGGER).is_some() =>
+        {
+            context_menu::rich_action(tree, part.owner, index)?
         }
         PartKind::ContextItem(index) => {
             let item = *context_menu::item_ids(tree, part.owner).get(index)?;
@@ -401,6 +422,7 @@ fn painted_nodes(
         if [
             "select",
             "context_menu_trigger",
+            context_menu::RICH_CONTEXT_TRIGGER,
             "hover_card_trigger",
             "alert_dialog_trigger",
         ]
@@ -767,17 +789,28 @@ fn context_menus(
     let triggers: Vec<_> = access
         .targets()
         .map(|(target, _)| target.owner())
-        .filter_map(|id| Some((id, custom(tree, id, "context_menu_trigger")?)))
+        .filter_map(|id| {
+            let props = custom(tree, id, "context_menu_trigger")
+                .or_else(|| custom(tree, id, context_menu::RICH_CONTEXT_TRIGGER))?;
+            Some((id, props))
+        })
         .collect();
     for (source, props) in triggers {
         let trigger = AccessTarget::Node(source);
         let label = props["label"].as_str();
-        let disabled = !context_menu::enabled(tree, source);
+        let rich = super::context_menu::is_rich(tree, source);
+        let disabled = !if rich {
+            super::context_menu::rich_enabled(tree, source)
+        } else {
+            context_menu::enabled(tree, source)
+        };
         access.amend(trigger, |node| {
             node.role = AccessRole::Group;
             node.name = label.map(str::to_owned);
             node.disabled = disabled;
             node.focusable = !disabled;
+            // Its press does nothing: the menu opens by the other button.
+            node.actions.clear();
         });
         let shown = hits
             .of(source)
@@ -785,6 +818,14 @@ fn context_menus(
             .and_then(|hit| painted(app, walk, hit, hit.rect));
         access.set_bounds(trigger, shown.map_or_else(unpainted, layout_rect));
         placed.insert(source);
+        if rich {
+            let open = app.rich_menus.open_context_menu(source);
+            access.set_expanded(trigger, open.is_some());
+            if let Some(open) = open {
+                rich_context_menu(app, access, source, label, &open);
+            }
+            continue;
+        }
         let popup = app
             .context_popup
             .as_ref()
@@ -834,6 +875,123 @@ fn context_menus(
                 }
             }
         }
+    }
+}
+
+/// The rows that make a menu with `entries` the same menu. What is checked is
+/// not part of it, so a row keeps its identity when it is toggled.
+fn entry_rows(entries: &[ContextEntry]) -> Value {
+    entries
+        .iter()
+        .map(|entry| {
+            let kind = match &entry.kind {
+                _ if entry.is_heading() => 1,
+                context_menu::ContextEntryKind::Checkbox { .. } => 2,
+                context_menu::ContextEntryKind::Radio { .. } => 3,
+                _ => 0,
+            };
+            Value::from(vec![
+                Value::from(entry.label.as_str()),
+                entry.disabled.into(),
+                kind.into(),
+                entry_rows(&entry.children),
+            ])
+        })
+        .collect()
+}
+
+/// The open Context Menu with `entries`, and its open submenu.
+fn rich_context_menu(
+    app: &WgpuApp,
+    access: &mut AccessTree,
+    source: NodeId,
+    label: Option<&str>,
+    open: &OpenContext<'_>,
+) {
+    let trigger = AccessTarget::Node(source);
+    let revision = configuration(&[&entry_rows(open.entries)]);
+    let viewport = Rect::new(Point::new(0., 0.), app.scene().viewport);
+    let mut level = |owner: Option<usize>,
+                     parent: AccessTarget,
+                     name: Option<&str>,
+                     entries: &[ContextEntry],
+                     panel: &OpenPanel<'_>| {
+        let id = match owner {
+            Some(owner) => PartKind::ContextSubmenu(owner),
+            None => PartKind::ContextPopup,
+        }
+        .id(source, revision);
+        let shown = panel.rect.intersect(viewport);
+        access.add_part(
+            id,
+            Some(parent),
+            semantics(AccessRole::Menu, name, false, false),
+            layout_rect(shown),
+        );
+        let menu = AccessTarget::Part(id);
+        access.set_controls(parent, menu);
+        access.set_expanded(parent, true);
+        for (index, (entry, &row)) in entries.iter().zip(panel.rows).enumerate() {
+            let row = row.intersect(shown);
+            // As in the other menus, a row that is out of sight is absent.
+            if row.size.width <= 0. || row.size.height <= 0. {
+                continue;
+            }
+            let name = Some(entry.label.as_str());
+            let (kind, semantics) = if entry.is_heading() {
+                (
+                    PartKind::ContextHeading(owner, index),
+                    semantics(AccessRole::StaticText, name, false, false),
+                )
+            } else {
+                let role = match &entry.kind {
+                    context_menu::ContextEntryKind::Checkbox { checked, .. } => {
+                        AccessRole::MenuItemCheckbox(*checked)
+                    }
+                    context_menu::ContextEntryKind::Radio { checked, .. } => {
+                        AccessRole::MenuItemRadio(*checked)
+                    }
+                    _ => AccessRole::MenuItem,
+                };
+                let kind = owner.map_or(PartKind::ContextItem(index), |owner| {
+                    PartKind::ContextSubitem(owner, index)
+                });
+                let mut semantics = semantics(role, name, entry.disabled, true);
+                semantics.description.clone_from(&entry.shortcut);
+                (kind, semantics)
+            };
+            let id = kind.id(source, revision);
+            access.add_part(id, Some(menu), semantics, layout_rect(row));
+            if owner.is_none() && !entry.children.is_empty() {
+                access.set_expanded(id.into(), false);
+            }
+        }
+        menu
+    };
+    let root = level(None, trigger, label, open.entries, &open.root);
+    let row = |index| AccessTarget::Part(PartKind::ContextItem(index).id(source, revision));
+    let selected = open.selected.map(row);
+    let child = open.child.as_ref().and_then(|(owner, selected, panel)| {
+        let entry = open.entries.get(*owner)?;
+        let name = Some(entry.label.as_str());
+        let menu = level(Some(*owner), row(*owner), name, &entry.children, panel);
+        let active = selected.map(|index| {
+            PartKind::ContextSubitem(*owner, index)
+                .id(source, revision)
+                .into()
+        });
+        Some((menu, active))
+    });
+    let mut active = |owner: AccessTarget, item: Option<AccessTarget>| {
+        if let Some(item) = item.filter(|&item| access.node(item).is_some()) {
+            access.set_active(owner, item);
+        }
+    };
+    active(root, selected);
+    active(trigger, selected);
+    if let Some((menu, item)) = child {
+        active(menu, item);
+        active(trigger, item);
     }
 }
 
@@ -1345,6 +1503,10 @@ mod tests {
         for kind in [
             PartKind::ListOption(70_000),
             PartKind::ContextItem(70_000),
+            PartKind::ContextSubmenu(3),
+            PartKind::ContextSubitem(3, 40_000),
+            PartKind::ContextHeading(None, 40_000),
+            PartKind::ContextHeading(Some(0), 3),
             PartKind::ListHeading(70_000),
             PartKind::MenubarItem(3, 40_000),
             PartKind::MenubarTrigger(3),

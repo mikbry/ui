@@ -1,13 +1,39 @@
+//! Context menus in a native window. The one with `items` keeps its state in
+//! the tree. The one with `entries` is the canvas's own menu, run by the
+//! shared [`Dropdowns`]; `context_popup` says that either is open.
+
 use super::{LeftPress, WgpuApp};
 use crate::platform::{KeyCode, PhysicalKey};
 use crate::{
+    dropdowns::Dropdowns,
     pointer::hit_test,
     scroll::WheelDelta,
-    types::{Point, Rect, Scene},
-    walker::{menubar as panel, trigger_visible, HitTestEntry},
+    types::{CornerRadii, Point, Rect, Scene},
+    walker::{menubar as panel, trigger_visible, HitTestEntry, NodeLayout},
 };
 use mikui_core::components::context_menu as menu;
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+
+/// The mouse, for the menu's press owner. A window has one.
+const MOUSE: i32 = 0;
+
+/// Whether this is a trigger of a menu with `entries`.
+pub(super) fn is_rich(tree: &AppTree, id: NodeId) -> bool {
+    matches!(
+        tree.get(id).map(|node| &node.kind),
+        Some(NodeKind::Custom { type_name, .. }) if type_name == menu::RICH_CONTEXT_TRIGGER
+    )
+}
+
+/// Whether a menu with `entries` can open on this trigger.
+pub(super) fn rich_enabled(tree: &AppTree, id: NodeId) -> bool {
+    is_rich(tree, id)
+        && !tree.inherits_disabled(id)
+        && tree.get(id).is_some_and(|node| {
+            !node.resolved.hidden
+                && matches!(&node.kind, NodeKind::Custom { props, .. } if props["disabled"] != true)
+        })
+}
 
 /// Only the anchor and last painted geometry are host state. The tree
 /// remains the sole owner of the list, selection and actions.
@@ -28,11 +54,14 @@ impl Popup {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // One pass's shared state.
 pub(super) fn paint(
     popup: &mut Option<Popup>,
+    rich: &mut Dropdowns,
     tree: &mut AppTree,
     scene: &mut Scene,
     hits: &mut Vec<HitTestEntry>,
+    layouts: &[NodeLayout],
     metrics: &panel::Metrics<'_>,
     focus: Option<NodeId>,
     backdrop: crate::types::Color,
@@ -54,6 +83,39 @@ pub(super) fn paint(
                     .unwrap_or_else(|| Point::new(visible.origin.x, visible.height_end())),
             )
         });
+    if rich.is_open_on(id) {
+        let shown = anchor.is_some()
+            && focus == Some(id)
+            && rich_enabled(tree, id)
+            && mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty();
+        let from = scene.primitives.len();
+        if shown {
+            rich.sync_contexts(tree);
+            rich.paint(scene, metrics.theme, layouts, hits);
+        }
+        let Some(open) = rich.open_context_menu(id).filter(|_| shown) else {
+            rich.close();
+            *popup = None;
+            return;
+        };
+        crate::theme::resolve_border_tokens_native(scene, from, metrics.theme, backdrop);
+        // What the panels cover takes no hover and no press.
+        let child = open.child.map(|(_, _, panel)| panel);
+        for panel in [Some(open.root), child].into_iter().flatten() {
+            hits.push(HitTestEntry {
+                node: id,
+                rect: panel.rect,
+                action: None,
+                disabled: true,
+                corner_radii: CornerRadii::all(metrics.theme.tokens.spacing.radius_card),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+                transform: None,
+            });
+        }
+        return;
+    }
     let painted = anchor
         .filter(|_| {
             focus == Some(id)
@@ -82,6 +144,7 @@ pub(super) fn paint(
 
 impl WgpuApp {
     pub(super) fn cancel_context_press(&mut self) {
+        self.rich_menus.cancel_press(MOUSE);
         if let Some(state) = &mut self.context_popup {
             state.armed = None;
         }
@@ -91,6 +154,10 @@ impl WgpuApp {
         let Some(popup) = self.context_popup.take() else {
             return false;
         };
+        self.rich_menus.cancel_press(MOUSE);
+        if self.rich_menus.close() {
+            self.tree_repaint = true;
+        }
         if let Some(core) = &self.core {
             menu::close_context_menu(core.borrow_mut().tree_mut(), popup.trigger);
         }
@@ -109,6 +176,7 @@ impl WgpuApp {
         // The retained Combobox paints after the page hit list is built.
         if !self.context_available()
             || self.context_panel_at(cursor).is_some()
+            || self.rich_menus.contains(cursor)
             || self.comboboxes.overlay.top_rect().is_some_and(|rect| {
                 rect.contains(mikui_core::geometry::Point::new(cursor.x, cursor.y))
             })
@@ -122,7 +190,162 @@ impl WgpuApp {
         self.invoke_context_popup(hit.node, Some(cursor)) || closed
     }
 
+    /// Open the menu with `entries` of this trigger at `point`, or by `key`.
+    fn open_rich_menu(&mut self, id: NodeId, point: Option<Point>, key: &str) -> bool {
+        if self.context_popup.is_some() || !self.context_available() {
+            return false;
+        }
+        let Some(core) = self.core.clone() else {
+            return false;
+        };
+        {
+            let core = core.borrow();
+            let tree = core.tree();
+            if !self.sidebar_allows(tree, id)
+                || !self.overlay_allows(tree, id)
+                || tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+                || !rich_enabled(tree, id)
+            {
+                return false;
+            }
+        }
+        self.close_all_open_context_menus();
+        // The focus first: moving it closes an open menu.
+        self.handle_text_field_focus_click(None);
+        self.sync_focused_node_on_click(Some(id));
+        self.rich_menus.sync_contexts(core.borrow().tree());
+        match point {
+            Some(point) => self.rich_menus.open_context(id, point),
+            None => self.rich_menus.key(Some(id), key, false),
+        };
+        if !self.rich_menus.is_open_on(id) {
+            return false;
+        }
+        self.context_popup = Some(Popup {
+            trigger: id,
+            pointer: point,
+            panel: None,
+            armed: None,
+        });
+        self.tree_repaint = true;
+        true
+    }
+
+    /// The trigger of the open menu with `entries`.
+    pub(super) fn open_rich_trigger(&self) -> Option<NodeId> {
+        let id = self.context_popup.as_ref()?.trigger;
+        self.rich_menus.is_open_on(id).then_some(id)
+    }
+
+    /// After input to the menu with `entries`: repaint it or let it go, then
+    /// run the command it chose. A command may remove the menu itself.
+    fn settle_rich_menu(&mut self, id: NodeId) {
+        self.tree_repaint = true;
+        let command = self.rich_menus.take_context_command();
+        if !self.rich_menus.is_open_on(id) {
+            self.dismiss_context_popup();
+        }
+        let action = command.and_then(|(id, index)| {
+            menu::rich_action(self.core.as_ref()?.borrow().tree(), id, index)
+        });
+        if let Some(action) = action {
+            self.fire_action_id(action);
+        }
+    }
+
+    /// Before input to the open menu with `entries`: a view may have changed
+    /// them since the last frame. Returns whether it had.
+    fn sync_rich_menu(&mut self) -> bool {
+        let changed = self
+            .core
+            .as_ref()
+            .is_some_and(|core| self.rich_menus.sync_open(core.borrow().tree()));
+        self.tree_repaint |= changed;
+        changed
+    }
+
+    /// A key on a focused trigger of a menu with `entries`, open or not.
+    pub(super) fn rich_menu_key(&mut self, id: NodeId, code: PhysicalKey, repeat: bool) -> bool {
+        let PhysicalKey::Code(code) = code else {
+            return false;
+        };
+        let key = match code {
+            KeyCode::ContextMenu if !self.shift_held => "ContextMenu",
+            KeyCode::F10 if self.shift_held => "ContextMenu",
+            KeyCode::Enter | KeyCode::NumpadEnter => "Enter",
+            KeyCode::Space => " ",
+            KeyCode::ArrowUp => "ArrowUp",
+            KeyCode::ArrowDown => "ArrowDown",
+            KeyCode::ArrowLeft => "ArrowLeft",
+            KeyCode::ArrowRight => "ArrowRight",
+            KeyCode::Home => "Home",
+            KeyCode::End => "End",
+            _ => return false,
+        };
+        self.sync_rich_menu();
+        if self.open_rich_trigger() != Some(id) {
+            let opens = matches!(key, "ContextMenu" | "Enter" | " " | "ArrowUp" | "ArrowDown");
+            return opens && !repeat && self.open_rich_menu(id, None, key);
+        }
+        if self.left_press == LeftPress::Active || self.has_open_alert_dialog() {
+            return false;
+        }
+        let handled = self.rich_menus.key(Some(id), key, repeat);
+        if handled {
+            self.settle_rich_menu(id);
+        }
+        handled
+    }
+
+    /// Escape in an open submenu closes only that.
+    pub(super) fn escape_rich_submenu(&mut self) -> bool {
+        self.sync_rich_menu();
+        let Some(id) = self.open_rich_trigger() else {
+            return false;
+        };
+        if !self.rich_menus.submenu_open() {
+            return false;
+        }
+        self.rich_menus.cancel_press(MOUSE);
+        self.rich_menus.key(Some(id), "Escape", false);
+        self.settle_rich_menu(id);
+        true
+    }
+
+    /// Tab closes the menu with `entries` and moves on, as on the canvas.
+    pub(super) fn tab_from_rich_menu(&mut self) -> bool {
+        self.open_rich_trigger().is_some() && self.dismiss_context_popup()
+    }
+
+    /// Highlight a row of the open menu with `entries`, or of its submenu
+    /// `owner`; with `press`, choose it.
+    #[allow(dead_code)] // Called where an accessibility host is compiled.
+    pub(super) fn choose_rich_row(
+        &mut self,
+        id: NodeId,
+        owner: Option<usize>,
+        index: usize,
+        press: bool,
+    ) -> bool {
+        // A row that was named before the entries changed is not chosen.
+        if self.sync_rich_menu()
+            || self.open_rich_trigger() != Some(id)
+            || !self.rich_menus.choose(owner, index, press)
+        {
+            return false;
+        }
+        self.settle_rich_menu(id);
+        true
+    }
+
     pub(super) fn invoke_context_popup(&mut self, id: NodeId, point: Option<Point>) -> bool {
+        let rich = self
+            .core
+            .as_ref()
+            .is_some_and(|core| is_rich(core.borrow().tree(), id));
+        if rich {
+            return self.open_rich_menu(id, point, "ContextMenu");
+        }
         if self.context_popup.is_some() || !self.context_available() {
             return false;
         }
@@ -174,6 +397,11 @@ impl WgpuApp {
         if self.over_toast() {
             return false;
         }
+        if self.open_rich_trigger().is_some() {
+            let changed = self.rich_menus.pointer_move(point);
+            self.tree_repaint |= changed;
+            return changed;
+        }
         let Some(item) = self.context_row(point) else {
             return false;
         };
@@ -186,6 +414,12 @@ impl WgpuApp {
     }
 
     pub(super) fn press_context_row(&mut self, point: Point) -> Option<bool> {
+        self.sync_rich_menu();
+        if self.open_rich_trigger().is_some() && self.rich_menus.contains(point) {
+            self.rich_menus.pointer_down(point, MOUSE, None);
+            self.tree_repaint = true;
+            return Some(true);
+        }
         self.context_panel_at(point)?;
         let row = self.context_row(point);
         self.context_popup.as_mut()?.armed = row;
@@ -193,6 +427,14 @@ impl WgpuApp {
     }
 
     pub(super) fn release_context_row(&mut self, point: Point) -> Option<bool> {
+        self.sync_rich_menu();
+        if let Some(id) = self.open_rich_trigger() {
+            let pressed = self.rich_menus.pointer_up(point, MOUSE);
+            if pressed {
+                self.settle_rich_menu(id);
+            }
+            return Some(pressed);
+        }
         let state = self.context_popup.as_mut()?;
         let id = state.trigger;
         let Some(item) = state.armed.take() else {
@@ -264,6 +506,10 @@ impl WgpuApp {
     }
 
     pub(super) fn context_wheel(&mut self, point: Point, delta: WheelDelta) -> Option<bool> {
+        // The page under the menu does not scroll.
+        if self.open_rich_trigger().is_some() && self.rich_menus.contains(point) {
+            return Some(false);
+        }
         let state = self.context_popup.as_mut()?;
         let popup = state.panel.as_mut().filter(|panel| panel.contains(point))?;
         let visible = popup.wheel(delta);

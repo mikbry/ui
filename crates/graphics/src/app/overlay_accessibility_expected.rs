@@ -12,6 +12,22 @@ pub(super) fn listing(name: &str) -> Option<&'static str> {
   Button "After" focus=1 actions=[Press] <- Button(After)
 "#
         }
+        "Context Menu (rich entries)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Group "Target" focus=0 <- Custom(rich_context_menu_trigger) <trigger>
+      Menu "Target" <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItem "Copy" desc="Ctrl+C" actions=[Press] <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItem "Unavailable" disabled <- Custom(rich_context_menu_trigger) <trigger>
+      StaticText "View" <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItemCheckbox(true) "Ticked" actions=[Press] <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItem "More" actions=[Press] <- Custom(rich_context_menu_trigger) <trigger>
+      Menu "More" <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItem "Nested" actions=[Press] <- Custom(rich_context_menu_trigger) <trigger>
+      MenuItemRadio(true) "Small" actions=[Press] <- Custom(rich_context_menu_trigger) <trigger>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
         "Dropdown Menu" => {
             r#"  StaticText "Text before" <- Text(Text before)
   Generic - <- View

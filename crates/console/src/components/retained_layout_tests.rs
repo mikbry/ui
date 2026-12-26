@@ -10,7 +10,7 @@ fn a_row_that_is_no_longer_shown_is_not_kept_from_the_cache() {
         .push_button(root, "Close", ButtonVariant::Primary, "", None)
         .unwrap();
     let mut cache = RetainedLayout::default();
-    let shown = |wide| ShownAt {
+    let shown = |wide: bool| ShownAt {
         from: 768.,
         narrow: !wide,
         wide,

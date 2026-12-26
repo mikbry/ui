@@ -24,7 +24,9 @@ cargo test -p mikui-graphics --no-default-features --features appkit-host \
 
 Before the step a pass meant only that each case reached the state it records
 (open and painted, or not opened). The tests now also assert the shared tree of
-the overlays of the step, and there are more of them.
+the overlays of the step, and there are more of them. Since #1357 input opens the
+hover and focus forms of Tooltip and Hover Card, so their records are of the
+open panel, unlike those of the first measurement.
 The surface is 800x600 at scale 1 (400x600 for the mobile Sidebar).
 
 The records do not come from one frame. After the overlay is open, one more
@@ -409,8 +411,8 @@ What holds for them:
   draws it as plain text.
 - A trigger says whether it is open and, while open, controls its panel. A
   trigger behind an open modal is out of scope, as the page is.
-- A preview trigger whose button has no handler is pressable and, as before, is
-  not a keyboard focus stop.
+- A preview trigger whose button has no handler is pressable and, at this step,
+  was not a keyboard focus stop. It is one since #1357.
 - Behind a modal the page is left out. Behind a Popover, a preview, a Navigation
   Menu or a Drawer that is not modal it stays.
 - A panel whose trigger has left the screen stays published, and focus is still
@@ -632,10 +634,9 @@ Limits of this step:
 - A chosen option that its list has scrolled or filtered out of view has no
   element. NSelectedChildren and GetSelectedChild count the published rows only.
 - A component Navigation Menu, or a Hover Card with `open_on_press`, also opens
-  on hover where a host drives its timer, which this renderer does not. Whether
-  such a panel is pinned cannot be read outside the core, so a host that drives
-  the timer itself would see Collapse offered on a trigger whose press pins the
-  panel.
+  on hover where a host drives its timer, which at this step this renderer did
+  not. Since #1357 it does, and Collapse is refused on the trigger of a component
+  Navigation Menu panel that hover opened, whose press pins it.
 
 ## After the last step
 
@@ -646,13 +647,8 @@ the code of the key. It does not mean that everything about them is said: the
 limits of the steps above still hold. "no" means that the host publishes nothing
 of the form. "no tree" means that the renderer publishes no accessibility tree
 at all, for the page or for overlays, so nothing of an overlay is told there.
-"not opened" means that no input opens the form on this renderer. "n/a" means
-the form does not exist for that host. The keys are under "Functions named in
-the table".
-
-"host-opened" marks a form that no input opens on this renderer: it is in the
-tree when the host application opens it with
-`mikui_core::components::overlay::update_preview`.
+"n/a" means the form does not exist for that host. The keys are under "Functions
+named in the table".
 
 The native columns are asserted by tests that run on macOS. No UIA or AT-SPI bus
 and no screen reader was used for this table.
@@ -662,7 +658,7 @@ and no screen reader was used for this table.
 | Dropdown Menu | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Dropdown Menu, submenu | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Context Menu, `item` | yes (A) | yes (W) | yes (L) | no tree | no tree |
-| Context Menu, `entries` | not opened | not opened | not opened | no tree | no tree |
+| Context Menu, `entries` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Menubar, `menu(MenubarMenu)` | yes (A, AM) | yes (W, AM) | yes (L, AM) | no tree | no tree |
 | Menubar, `dropdown(MenubarPanel)` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Navigation Menu, `NavigationMenu` | yes (A) | yes (W) | yes (L) | no tree | no tree |
@@ -676,9 +672,9 @@ and no screen reader was used for this table.
 | Popover, `Popover::with_trigger` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Hover Card, `HoverCard::new` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Hover Card, `with_trigger` with `open_on_press` | yes (A) | yes (W) | yes (L) | no tree | no tree |
-| Hover Card, `with_trigger`, hover or focus | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
-| Tooltip, `description` | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
-| Tooltip, `shortcut` | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
+| Hover Card, `with_trigger`, hover or focus | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Tooltip, `description` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Tooltip, `shortcut` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Tooltip, `new().trigger` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Tooltip, host-controlled `visible` | yes (A) | yes (W) | yes (L) | no tree | no tree |
 | Dialog | yes (A) | yes (W) | yes (L) | no tree | no tree |
@@ -732,8 +728,6 @@ The D-Bus methods and signals are tested in
 
 - The canvas and Console renderers publish no accessibility tree.
 - `WgpuSheet` has no node in the app tree.
-- Context Menu `entries` open by no input on this renderer.
-- Previews open by no input on this renderer; only a host opens them.
 - The tree of a `shortcut` Tooltip holds the key's text at three nested depths,
   as the key's elements declare it. Its name has it once.
 
