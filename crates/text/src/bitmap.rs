@@ -18,6 +18,7 @@
 //! - Pure read-only data + helper functions only — no `unsafe`, no mutable
 //!   global state, trivially `Send + Sync`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, VariationSettings};
@@ -131,19 +132,26 @@ impl TextSystem for BitmapTextSystem {
             }
             _ => usize::MAX,
         };
-        // Reconstruct the (already-normalized) character stream from the
-        // prepared glyphs and break it into lines. Normalization and glyph
-        // mapping are not repeated.
-        let normalized: String = shaped.glyphs.iter().map(|g| g.ch).collect();
-        let wrapped_lines = wrap_text_lines(
+        // The (already-normalized) character stream of the prepared glyphs,
+        // one per source character, so an index into it is an index into the
+        // source. Normalization and glyph mapping are not repeated.
+        let normalized: Vec<char> = shaped.glyphs.iter().map(|g| g.ch).collect();
+        let wrapped_lines = wrap_source_lines(
             &normalized,
             max_glyphs,
             spec.max_lines.unwrap_or(usize::MAX),
         );
+        // Ellipsis dots stand for no source character.
+        let dot_cluster = normalized.len() as u32;
 
         let mut runs = Vec::with_capacity(wrapped_lines.len());
-        for (line_index, line) in wrapped_lines.iter().enumerate() {
-            let glyph_chars = line.chars().map(normalize_bitmap_char).collect::<Vec<_>>();
+        for (line_index, line) in wrapped_lines.into_iter().enumerate() {
+            let kept = line
+                .kept
+                .map(|index| (index as u32, normalized[index], None));
+            let dots = std::iter::repeat_n((dot_cluster, '.', Some('.')), line.dots);
+            let line_glyphs: Vec<(u32, char, Option<char>)> = kept.chain(dots).collect();
+            let glyph_chars: Vec<char> = line_glyphs.iter().map(|(_, ch, _)| *ch).collect();
             let line_width = measure_line_width(&glyph_chars, advance, glyph_width);
             let origin_x_px = match spec.align {
                 TextAlign::Start => 0.0,
@@ -159,8 +167,8 @@ impl TextSystem for BitmapTextSystem {
 
             let mut glyphs = Vec::with_capacity(glyph_chars.len());
             let mut pen_x: f32 = 0.0;
-            for (cluster, ch) in glyph_chars.iter().enumerate() {
-                let (glyph_id, x_advance_px) = bitmap_cell(*ch, advance);
+            for (cluster, ch, fallback_char) in line_glyphs {
+                let (glyph_id, x_advance_px) = bitmap_cell(ch, advance);
                 glyphs.push(LayoutGlyph {
                     glyph_id,
                     x_px: pen_x,
@@ -168,13 +176,12 @@ impl TextSystem for BitmapTextSystem {
                     x_advance_px,
                     x_offset_px: 0.0,
                     y_offset_px: 0.0,
-                    cluster: cluster as u32,
+                    cluster,
                     subpixel_variant: 0,
                     format: GlyphFormat::Alpha,
-                    // The bitmap lane is the bottom of the fallback chain —
-                    // nothing downstream ever needs to degrade one of its
-                    // glyphs further, so this has no reader here.
-                    fallback_char: None,
+                    // Set only on ellipsis dots, whose cluster names no
+                    // source character.
+                    fallback_char,
                 });
                 pen_x += x_advance_px;
             }
@@ -286,20 +293,45 @@ pub fn max_glyphs_for_width(width: f32, advance: f32, glyph_width: f32) -> usize
 /// `max_lines` total (ellipsizing the last line when content overflows).
 /// Ported from the predecessor prototype's `wrap_text_lines` helper.
 pub fn wrap_text_lines(content: &str, max_glyphs: usize, max_lines: usize) -> Vec<String> {
-    let mut wrapped = Vec::new();
+    let chars: Vec<char> = content.chars().collect();
+    wrap_source_lines(&chars, max_glyphs, max_lines)
+        .into_iter()
+        .map(|line| {
+            let dots = std::iter::repeat_n('.', line.dots);
+            chars[line.kept].iter().copied().chain(dots).collect()
+        })
+        .collect()
+}
+
+/// One wrapped line: the source characters it keeps, then the ellipsis dots
+/// to append to them.
+struct SourceLine {
+    kept: Range<usize>,
+    dots: usize,
+}
+
+/// [`wrap_text_lines`] as ranges of character indices into the source.
+fn wrap_source_lines(chars: &[char], max_glyphs: usize, max_lines: usize) -> Vec<SourceLine> {
+    let mut wrapped: Vec<Range<usize>> = Vec::new();
     let mut truncated = false;
 
     if max_glyphs == 0 || max_lines == 0 {
-        return wrapped;
+        return Vec::new();
     }
 
-    for paragraph in content.split('\n') {
+    let mut paragraph_start = 0;
+    for paragraph in chars.split(|ch| *ch == '\n') {
         let paragraph_lines = wrap_paragraph(paragraph, max_glyphs);
         if paragraph_lines.is_empty() {
-            wrapped.push(String::new());
+            wrapped.push(paragraph_start..paragraph_start);
         } else {
-            wrapped.extend(paragraph_lines);
+            wrapped.extend(
+                paragraph_lines
+                    .into_iter()
+                    .map(|line| paragraph_start + line.start..paragraph_start + line.end),
+            );
         }
+        paragraph_start += paragraph.len() + 1;
         if wrapped.len() > max_lines {
             truncated = true;
             wrapped.truncate(max_lines);
@@ -307,17 +339,17 @@ pub fn wrap_text_lines(content: &str, max_glyphs: usize, max_lines: usize) -> Ve
         }
     }
 
-    if wrapped.len() > max_lines {
-        wrapped.truncate(max_lines);
-        truncated = true;
+    let mut lines: Vec<SourceLine> = wrapped
+        .into_iter()
+        .map(|kept| SourceLine { kept, dots: 0 })
+        .collect();
+    if truncated {
+        if let Some(last) = lines.last_mut() {
+            ellipsize_line(chars, last, max_glyphs);
+        }
     }
 
-    if truncated && !wrapped.is_empty() {
-        let last = wrapped.pop().unwrap_or_default();
-        wrapped.push(ellipsize_line(&last, max_glyphs));
-    }
-
-    wrapped
+    lines
 }
 
 // Direction marks retain a scalar position for caret and hit testing, but
@@ -346,8 +378,7 @@ fn cell_boundary(chars: &[char], cells: usize) -> usize {
         .map_or(chars.len(), |(index, _)| index)
 }
 
-fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
-    let chars = paragraph.chars().collect::<Vec<_>>();
+fn wrap_paragraph(chars: &[char], max_glyphs: usize) -> Vec<Range<usize>> {
     if chars.is_empty() {
         return vec![];
     }
@@ -364,7 +395,7 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
 
         let end = start + cell_boundary(&chars[start..], max_glyphs);
         if end == chars.len() {
-            lines.push(chars[start..].iter().collect::<String>());
+            lines.push(start..chars.len());
             break;
         }
 
@@ -375,7 +406,7 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
         // backward, which would find an earlier (shorter) whitespace and
         // wrap a word that actually fit onto the next line.
         if chars[end].is_whitespace() {
-            lines.push(chars[start..end].iter().collect::<String>());
+            lines.push(start..end);
             start = end + 1;
             continue;
         }
@@ -390,11 +421,11 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
 
         match break_at {
             Some(index) if index > start => {
-                lines.push(chars[start..index].iter().collect::<String>());
+                lines.push(start..index);
                 start = index + 1;
             }
             _ => {
-                lines.push(chars[start..end].iter().collect::<String>());
+                lines.push(start..end);
                 start = end;
             }
         }
@@ -403,22 +434,28 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
     lines
 }
 
-fn ellipsize_line(line: &str, max_glyphs: usize) -> String {
-    let mut glyphs = line
-        .trim_end_matches(|ch: char| ch.is_whitespace() || direction_mark(ch))
-        .chars()
-        .collect::<Vec<_>>();
+fn ellipsize_line(chars: &[char], line: &mut SourceLine, max_glyphs: usize) {
     if max_glyphs <= 3 {
-        return ".".repeat(max_glyphs);
+        line.kept.end = line.kept.start;
+        line.dots = max_glyphs;
+        return;
     }
 
-    if glyphs.len() > max_glyphs - 3 {
-        glyphs.truncate(cell_boundary(&glyphs, max_glyphs - 3));
+    let mut glyphs = &chars[line.kept.clone()];
+    while let Some((last, rest)) = glyphs.split_last() {
+        if !(last.is_whitespace() || direction_mark(*last)) {
+            break;
+        }
+        glyphs = rest;
     }
 
-    let mut result = glyphs.into_iter().collect::<String>();
-    result.push_str("...");
-    result
+    let mut kept = glyphs.len();
+    if kept > max_glyphs - 3 {
+        kept = cell_boundary(glyphs, max_glyphs - 3);
+    }
+
+    line.kept.end = line.kept.start + kept;
+    line.dots = 3;
 }
 
 /// Width of a line of bitmap glyphs in source pixels. Ported verbatim from
@@ -1399,5 +1436,180 @@ mod tests {
         let run = &runs[0];
         let glyph = &run.glyphs[0];
         assert_eq!(run.cache_key(glyph), cache_key_for('A', spec.font_size_px));
+    }
+
+    const WRAP_CASES: &[(&str, Option<usize>, Option<usize>)] = &[
+        ("  lead", None, None),
+        ("aa bb  cc", Some(3), None),
+        ("one two\nthree", Some(4), None),
+        ("ab\n\n  cd\n", Some(8), None),
+        ("\n  x", Some(8), None),
+        ("abcdefgh ijkl", Some(6), Some(1)),
+        ("ab cd ef", Some(4), Some(2)),
+        ("  ab\n  cd ef", Some(5), Some(2)),
+        ("abcdef", Some(3), Some(1)),
+        ("abcdef", Some(2), Some(1)),
+        ("abcdef", Some(1), Some(1)),
+        ("a\u{200f}bc \u{200e} def", Some(3), None),
+        ("é\u{a0}à ×²— Ç", Some(4), None),
+        ("é€ 日本語 🙂x", Some(2), Some(3)),
+    ];
+
+    /// Width that holds exactly `cells` cells at the reference size.
+    fn cell_width(cells: usize) -> f32 {
+        GLYPH_CELL_WIDTH_PX + (cells - 1) as f32 * GLYPH_ADVANCE_PX + 0.1
+    }
+
+    fn wrap_spec(max_lines: Option<usize>, align: TextAlign) -> LayoutSpec {
+        LayoutSpec {
+            font_size_px: REFERENCE_FONT_SIZE_PX,
+            line_height_px: 12.0,
+            max_lines,
+            align,
+            ..LayoutSpec::default()
+        }
+    }
+
+    #[test]
+    fn clusters_name_the_source_character_each_glyph_draws() {
+        let system = BitmapTextSystem::new();
+        for &(source, cells, max_lines) in WRAP_CASES {
+            let chars: Vec<char> = source.chars().collect();
+            let spec = wrap_spec(max_lines, TextAlign::Start);
+            let runs = system.layout(source, &spec, cells.map(cell_width));
+            let mut previous = None;
+            for glyph in runs.iter().flat_map(|run| &run.glyphs) {
+                let cluster = glyph.cluster as usize;
+                if glyph.fallback_char.is_some() {
+                    assert_eq!(glyph.fallback_char, Some('.'), "{source:?}");
+                    assert_eq!(cluster, chars.len(), "{source:?}");
+                    continue;
+                }
+                let drawn = normalize_bitmap_char(chars[cluster]);
+                assert_eq!(glyph.glyph_id, bitmap_cell(drawn, 0.0).0, "{source:?}");
+                assert!(previous < Some(cluster), "{source:?}");
+                previous = Some(cluster);
+            }
+        }
+    }
+
+    #[test]
+    fn clusters_skip_dropped_characters() {
+        let system = BitmapTextSystem::new();
+        let clusters = |source: &str, cells: Option<usize>, max_lines| -> Vec<Vec<u32>> {
+            let spec = wrap_spec(max_lines, TextAlign::Start);
+            system
+                .layout(source, &spec, cells.map(cell_width))
+                .iter()
+                .map(|run| run.glyphs.iter().map(|g| g.cluster).collect())
+                .collect()
+        };
+        assert_eq!(clusters("  lead", None, None), [[2, 3, 4, 5]]);
+        assert_eq!(
+            clusters("one two\n\n  é", Some(4), None),
+            [vec![0, 1, 2], vec![4, 5, 6], vec![], vec![11]]
+        );
+        assert_eq!(
+            clusters("ab cd ef", Some(4), Some(2)),
+            [vec![0, 1], vec![3, 8, 8, 8]]
+        );
+        assert_eq!(clusters("abcdef", Some(2), Some(1)), [[6, 6]]);
+    }
+
+    /// Origins, baselines, pen positions and glyph ids of each line.
+    #[test]
+    fn wrapped_geometry_table() {
+        type Line = (f32, f32, f32, &'static str, &'static [f32]);
+        type Case = (
+            &'static str,
+            Option<usize>,
+            Option<usize>,
+            TextAlign,
+            &'static [Line],
+        );
+        use TextAlign::{Center, End, Start};
+        #[rustfmt::skip]
+        const CASES: &[Case] = &[
+            ("  lead", None, None, Start, &[
+                (0.0, 2.5, 9.5, "lead", &[0.0, 5.8, 11.6, 17.400002]),
+            ]),
+            ("aa bb  cc", Some(3), None, Start, &[
+                (0.0, 2.5, 9.5, "aa", &[0.0, 5.8]),
+                (0.0, 14.5, 21.5, "bb ", &[0.0, 5.8, 11.6]),
+                (0.0, 26.5, 33.5, "cc", &[0.0, 5.8]),
+            ]),
+            ("one two\nthree", Some(4), None, Center, &[
+                (2.9500008, 2.5, 9.5, "one", &[0.0, 5.8, 11.6]),
+                (2.9500008, 14.5, 21.5, "two", &[0.0, 5.8, 11.6]),
+                (0.05000019, 26.5, 33.5, "thre", &[0.0, 5.8, 11.6, 17.400002]),
+                (8.750001, 38.5, 45.5, "e", &[0.0]),
+            ]),
+            ("ab\n\n  cd", Some(8), None, End, &[
+                (34.9, 2.5, 9.5, "ab", &[0.0, 5.8]),
+                (45.7, 14.5, 21.5, "", &[]),
+                (34.9, 26.5, 33.5, "cd", &[0.0, 5.8]),
+            ]),
+            ("abcdefgh ijkl", Some(6), Some(1), Start, &[
+                (0.0, 2.5, 9.5, "abc...", &[0.0, 5.8, 11.6, 17.400002, 23.2, 29.0]),
+            ]),
+            ("ab cd ef", Some(4), Some(2), Center, &[
+                (5.850001, 2.5, 9.5, "ab", &[0.0, 5.8]),
+                (0.05000019, 14.5, 21.5, "c...", &[0.0, 5.8, 11.6, 17.400002]),
+            ]),
+            ("abcdef", Some(2), Some(1), Start, &[
+                (0.0, 2.5, 9.5, "..", &[0.0, 5.8]),
+            ]),
+            ("abcdef", Some(1), Some(1), Start, &[
+                (0.0, 2.5, 9.5, ".", &[0.0]),
+            ]),
+            ("a\u{200f}bc def", Some(3), None, Start, &[
+                (0.0, 2.5, 9.5, "a bc", &[0.0, 5.8, 5.8, 11.6]),
+                (0.0, 14.5, 21.5, "def", &[0.0, 5.8, 11.6]),
+            ]),
+            ("é\u{a0}à ×²— Ç", Some(4), None, End, &[
+                (5.9000015, 2.5, 9.5, "é à", &[0.0, 5.8, 11.6]),
+                (5.9000015, 14.5, 21.5, "X2-", &[0.0, 5.8, 11.6]),
+                (17.500002, 26.5, 33.5, "C", &[0.0]),
+            ]),
+        ];
+        let system = BitmapTextSystem::new();
+        for &(source, cells, max_lines, align, expected) in CASES {
+            let spec = wrap_spec(max_lines, align);
+            let runs = system.layout(source, &spec, cells.map(cell_width));
+            assert_eq!(runs.len(), expected.len(), "{source:?}");
+            for (run, &(x, y, baseline, ids, xs)) in runs.iter().zip(expected) {
+                let got: String = run
+                    .glyphs
+                    .iter()
+                    .map(|g| char::from_u32(g.glyph_id).unwrap())
+                    .collect();
+                assert_eq!(got, ids, "{source:?}");
+                assert_eq!(
+                    (run.origin_x_px, run.origin_y_px, run.line_y_baseline_px),
+                    (x, y, baseline),
+                    "{source:?}"
+                );
+                let positions: Vec<f32> = run.glyphs.iter().map(|g| g.x_px).collect();
+                assert_eq!(positions, xs, "{source:?}");
+                for glyph in &run.glyphs {
+                    // Only a direction mark takes no room.
+                    let advance = if glyph.x_advance_px == 0.0 {
+                        0.0
+                    } else {
+                        GLYPH_ADVANCE_PX
+                    };
+                    assert_eq!(glyph.x_advance_px, advance, "{source:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normalization_keeps_one_character_per_character_and_every_newline() {
+        for ch in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+            let normalized = normalize_bitmap_char(ch);
+            assert_eq!(normalize_bitmap_char(normalized), normalized);
+            assert_eq!(normalized == '\n', ch == '\n');
+        }
     }
 }

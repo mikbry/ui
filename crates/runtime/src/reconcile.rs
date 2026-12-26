@@ -1270,6 +1270,11 @@ fn write_values(
         slot.direction = new_slot.direction;
         changed = true;
     }
+    let reselected = slot.selectable != new_slot.selectable;
+    if reselected {
+        slot.selectable = new_slot.selectable;
+        changed = true;
+    }
     if slot.field != new_slot.field {
         slot.field = new_slot.field;
         changed = true;
@@ -1287,6 +1292,9 @@ fn write_values(
     slot.key = new_slot.key.clone();
     slot.facts = new_slot.facts;
     live.note_names(id);
+    if reselected {
+        live.touch_selectable_heirs(id);
+    }
     // Not a change: nothing that is shown differs.
     #[cfg(debug_assertions)]
     {

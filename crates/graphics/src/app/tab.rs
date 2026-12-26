@@ -1,9 +1,9 @@
 //! Native Tab traversal across mounted stops and lazy collection rows.
 
-use super::WgpuApp;
+use super::{retirement::retiring, WgpuApp};
 use crate::walker::{WindowedTabGap, WindowedTabTarget};
 use mikui_core::components::Mikui;
-use mikui_runtime::{tree::Retired, AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId};
 use std::{cell::RefCell, collections::HashMap, ops::ControlFlow, rc::Rc};
 
 struct TabCursor {
@@ -46,8 +46,8 @@ impl TabCursor {
     }
 }
 
-/// Temporary rows themselves touch the tree. Compare revisions only across
-/// the destruction of their payloads, outside the owner's mutable borrow.
+/// The temporary rows of a search, and whether dropping what they held
+/// changed the tree.
 struct TabRetirement<'a> {
     owner: &'a RefCell<Mikui>,
     edited: bool,
@@ -56,13 +56,8 @@ struct TabRetirement<'a> {
 
 impl TabRetirement<'_> {
     fn run<T>(&mut self, edit: impl FnOnce(&mut AppTree) -> T) -> T {
-        let revision = |tree: &AppTree| (tree.epoch(), tree.subtree_revision(tree.root()));
-        let (result, before_drop) = Retired::with_borrow(self.owner, |core, retired| {
-            let mut tree = retired.scope(core.tree_mut());
-            let result = edit(&mut tree);
-            (result, revision(&tree))
-        });
-        self.edited |= revision(self.owner.borrow().tree()) != before_drop;
+        let (result, edited) = retiring(self.owner, edit);
+        self.edited |= edited;
         result
     }
 

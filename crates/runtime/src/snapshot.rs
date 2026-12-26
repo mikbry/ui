@@ -413,6 +413,34 @@ mod tests {
     }
 
     #[test]
+    fn selectable_is_not_a_structural_snapshot_change() {
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let text = tree.get(view).unwrap().children[0];
+        let button = tree.get(view).unwrap().children[1];
+        let before = TreeSnapshot::of(&tree).to_json();
+        assert!(tree.set_selectable(view, Some(true)));
+        assert!(!tree.set_selectable(view, Some(true)));
+        assert_eq!(tree.selectable_scope(text), Some(true));
+        assert!(tree.set_selectable(text, Some(false)));
+        assert_eq!(tree.selectable_scope(text), Some(false));
+        assert!(!tree.set_selectable(button, Some(true)));
+        assert_eq!(TreeSnapshot::of(&tree).to_json(), before);
+    }
+
+    #[test]
+    fn recycled_slots_do_not_leak_selectable() {
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        assert!(tree.set_selectable(view, Some(true)));
+        tree.remove_node(view);
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(replacement.index(), view.index());
+        assert_eq!(tree.local_selectable(replacement), None);
+        assert_eq!(tree.local_selectable(view), None);
+    }
+
+    #[test]
     fn snapshot_roundtrip_is_stable_across_calls() {
         // Same tree → same JSON, every time. This is the byte-identity
         // property the cross-binding parity tests rely on.

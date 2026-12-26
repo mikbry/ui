@@ -85,8 +85,13 @@ pub(crate) mod animation;
 mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod retirement;
 #[cfg(winit_shell)]
 pub(crate) mod shell;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "app/text_selection.rs"]
+mod text_pointer;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod skipped_frames;
@@ -624,6 +629,15 @@ pub struct WgpuApp {
     /// Focus, hover, scroll offsets and text-gesture state of this window.
     #[cfg(not(target_arch = "wasm32"))]
     interaction: InteractionState,
+    /// Where the selectable texts are and what of them is selected.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_selection: crate::walker::selection::TextSelectionFrame,
+    /// What the held primary button is doing with the selectable text.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_gesture: Option<text_pointer::TextGesture>,
+    /// How often text was looked up under the pointer.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    text_lookups: std::cell::Cell<usize>,
     /// Set when the tree was replaced or the hovered node changed, so the
     /// next frame rebuilds even if the tree is not dirty.
     #[cfg(not(target_arch = "wasm32"))]
@@ -685,7 +699,7 @@ pub struct WgpuApp {
     /// `click_count` is `1`/`2`/`3`, capped at `3` — a single-line
     /// `TextField` has nothing further to extend to past "select
     /// everything". Compared against the *next* press by
-    /// [`WgpuApp::text_field_click_count`] to decide whether that press
+    /// [`WgpuApp::press_click_count`] to decide whether that press
     /// continues this same click chain: same node, within
     /// [`WgpuApp::DOUBLE_CLICK_INTERVAL`] and
     /// [`WgpuApp::DOUBLE_CLICK_RADIUS`] logical pixels of this one. `None`
@@ -693,7 +707,7 @@ pub struct WgpuApp {
     /// disabled one) — a miss must not let some unrelated later click on
     /// the same field be treated as a continuation of this chain.
     #[cfg(not(target_arch = "wasm32"))]
-    last_text_field_press: Option<(NodeId, crate::types::Point, std::time::Instant, u8)>,
+    last_press: Option<(NodeId, crate::types::Point, std::time::Instant, u8)>,
     /// The real pointer's currently-armed `NodeId` (#366), as last computed
     /// by [`WgpuApp::update_armed_node`] from [`crate::pointer::PointerState::armed`]
     /// — threaded into [`WalkOptions::armed_node`] every rebuild, same
@@ -1139,6 +1153,12 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             interaction: InteractionState::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            text_selection: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            text_gesture: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            text_lookups: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             tree_repaint: false,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_areas: Vec::new(),
@@ -1151,7 +1171,7 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             slider_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
-            last_text_field_press: None,
+            last_press: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1968,7 +1988,12 @@ impl WgpuApp {
         // Bind before anything reads the state, prune after every repair that
         // reads a dead id has run.
         self.bind_interaction();
+        // Keys, a drag, an input method and assistive technology can all have
+        // selected text in a field since the last walk.
+        self.yield_text_selection();
+        self.text_selection.lend(&mut self.interaction);
         let rebuilt = self.walk_scene_with_snapshot(snapshot);
+        self.text_selection.give_back(&mut self.interaction);
         if let Some(core) = &self.core {
             self.interaction.prune(core.borrow().tree());
         }
@@ -2243,17 +2268,27 @@ impl WgpuApp {
                             show_caret: preedit.show_caret,
                         });
                 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-                let shaped_walk = self.retained_view_labels.as_ref().and_then(|request| {
-                    let (width, height, os_scale) = self.last_surface_size?;
-                    if self.state.is_some()
-                        || self.sidebar_modal().is_some()
-                        || preedit.is_some()
-                        || self.effective_scale_factor_for(os_scale) != 1.0
-                        || options.viewport != Size::new(width as f32, height as f32)
-                    {
-                        return None;
-                    }
-                    let frame = request.try_walk(core_ref.tree(), registry, &options)?;
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let eligible = self.retained_view_labels.is_some()
+                    && self.state.is_none()
+                    && preedit.is_none()
+                    && self.sidebar_modal().is_none()
+                    && self
+                        .last_surface_size
+                        .is_some_and(|(width, height, os_scale)| {
+                            self.effective_scale_factor_for(os_scale) == 1.0
+                                && options.viewport == Size::new(width as f32, height as f32)
+                        });
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let request = self.retained_view_labels.as_ref().filter(|_| eligible);
+                #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+                let shaped_walk = request.and_then(|request| {
+                    let frame = request.try_walk(
+                        core_ref.tree(),
+                        registry,
+                        &options,
+                        &mut self.text_selection,
+                    )?;
                     pass_snapshot = Some(frame.snapshot);
                     shaped_view_labels = frame.shaped;
                     Some(frame.walk)
@@ -2289,6 +2324,7 @@ impl WgpuApp {
                             logical_focus: Some(self.interaction.focused_node),
                             scrim_in_alpha: false,
                             anchor_viewport: None,
+                            selection: Some(&mut self.text_selection),
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
@@ -2600,9 +2636,14 @@ impl WgpuApp {
             {
                 // The same select-all function as the winit shell.
                 let logical = logical.as_ref();
-                let _ = self.apply_focused_text_field_logical_key(key, logical, None)
-                    || self.apply_focused_textarea_logical_key(key, logical, None)
-                    || self.apply_focused_command_logical_key(key, logical, None, false);
+                if logical
+                    .and_then(|logical| self.try_select_all_text(logical))
+                    .is_none()
+                {
+                    let _ = self.apply_focused_text_field_logical_key(key, logical, None)
+                        || self.apply_focused_textarea_logical_key(key, logical, None)
+                        || self.apply_focused_command_logical_key(key, logical, None, false);
+                }
             }
             // Copy, cut, paste and the sidebar shortcut still match the
             // physical key.
@@ -2720,7 +2761,13 @@ impl WgpuApp {
             AppKitInput::PointerMoved { .. }
             | AppKitInput::PointerButton { .. }
             | AppKitInput::PointerLeft
-            | AppKitInput::Scroll { .. } => self.dispatch_appkit_pointer(input),
+            | AppKitInput::Scroll { .. } => {
+                // Shift extends a text selection.
+                let shift = snapshot.modifiers().shift();
+                let held = std::mem::replace(&mut self.shift_held, shift);
+                self.dispatch_appkit_pointer(input);
+                self.shift_held = held;
+            }
             _ => {}
         }
     }
@@ -2767,7 +2814,8 @@ impl WgpuApp {
                 let dragging = self.resizable_input.press.is_some()
                     || self.slider_drag.is_some()
                     || self.scroll_drag.is_some()
-                    || self.interaction.text_field_drag.is_some();
+                    || self.interaction.text_field_drag.is_some()
+                    || self.text_gesture.is_some();
                 if !dragging
                     && (cursor.x < 0.0
                         || cursor.y < 0.0
@@ -2787,6 +2835,7 @@ impl WgpuApp {
                 self.update_scroll_thumb_drag(cursor);
                 self.update_slider_drag(cursor);
                 self.extend_text_field_drag_selection(cursor.x);
+                self.drag_selectable_text(cursor);
                 self.update_navigation_hover();
                 let previous = self.interaction.hovered_node;
                 self.update_hovered_node();
@@ -3959,10 +4008,18 @@ impl WgpuApp {
         let scale = self.cursor_scale_factor();
         let desired = match self.core.as_ref() {
             _ if self.over_toast() => PointerCursor::Pointer,
+            _ if self.dragging_text() => PointerCursor::Text,
             Some(core) => {
                 let core_ref = core.borrow();
-                self.pointer
+                match self
+                    .pointer
                     .cursor_icon(core_ref.tree(), &self.hit_tests, scale)
+                {
+                    PointerCursor::Default if self.over_selectable_text(scale) => {
+                        PointerCursor::Text
+                    }
+                    cursor => cursor,
+                }
             }
             None => PointerCursor::Default,
         };
@@ -4167,6 +4224,7 @@ impl WgpuApp {
         self.pointer.cancel();
         self.interaction.text_field_drag = None;
         self.interaction.text_field_click_gesture = None;
+        self.text_gesture = None;
         self.key_pressed_button = None;
         let slider_ended = self.end_slider_drag();
         self.update_armed_node() || slider_ended
@@ -5493,6 +5551,7 @@ impl WgpuApp {
         if self.slider_drag.is_some()
             || self.scroll_drag.is_some()
             || self.interaction.text_field_drag.is_some()
+            || self.dragging_text()
             || self.over_toast()
         {
             return false;
@@ -6355,9 +6414,11 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     const DOUBLE_CLICK_RADIUS: f32 = 4.0;
 
+    /// Fields and selectable texts count their presses here.
+    ///
     /// #571: how many consecutive clicks the press landing on `armed` at
     /// `cursor` continues — `1` for a plain click, `2` when it lands on
-    /// the same node as [`WgpuApp::last_text_field_press`] within
+    /// the same node as [`WgpuApp::last_press`] within
     /// [`WgpuApp::DOUBLE_CLICK_INTERVAL`]/[`WgpuApp::DOUBLE_CLICK_RADIUS`]
     /// of it (a double-click), `3` when it does the same again right
     /// after that (a triple-click) — capped at `3`, since a single-line
@@ -6366,7 +6427,7 @@ impl WgpuApp {
     /// everything), the node differs from the last press, or no prior
     /// press resolved to a `TextField` at all.
     #[cfg(not(target_arch = "wasm32"))]
-    fn text_field_click_count(
+    fn press_click_count(
         &self,
         armed: Option<NodeId>,
         cursor: crate::types::Point,
@@ -6375,8 +6436,7 @@ impl WgpuApp {
         let Some(node) = armed else {
             return 1;
         };
-        let Some((last_node, last_cursor, last_time, last_count)) = self.last_text_field_press
-        else {
+        let Some((last_node, last_cursor, last_time, last_count)) = self.last_press else {
             return 1;
         };
         let continues = node == last_node
@@ -6493,11 +6553,11 @@ impl WgpuApp {
     /// `WindowEvent::MouseInput`'s `ElementState::Pressed` arm's full
     /// decision, factored out (#571, same rationale as
     /// [`WgpuApp::handle_mouse_release`]) so the click-count path —
-    /// [`WgpuApp::text_field_click_count`] choosing between
+    /// [`WgpuApp::press_click_count`] choosing between
     /// [`WgpuApp::begin_text_field_drag`],
     /// [`WgpuApp::select_word_at_text_field_click`], and
     /// [`WgpuApp::select_all_at_text_field_click`], and the
-    /// [`WgpuApp::last_text_field_press`] bookkeeping each leaves behind
+    /// [`WgpuApp::last_press`] bookkeeping each leaves behind
     /// — is driven by real presses through the one method the event
     /// handler itself calls, rather than a test re-implementing that
     /// wiring by hand and silently drifting from it. `now` is taken as a
@@ -6525,6 +6585,7 @@ impl WgpuApp {
         let key_cancelled = self.cancel_pending_activation_key();
         // A fresh press supersedes a release lost while unfocused.
         self.left_press = LeftPress::Active;
+        self.text_gesture = None;
         self.navigation_pointer_press = false;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
@@ -6598,6 +6659,7 @@ impl WgpuApp {
         // covered by that write-back, not by the plain "nothing changed
         // on press" `false` the scrollbar case returns.
         if self.begin_slider_drag(cursor) {
+            self.drop_text_selection();
             return true;
         }
         // Press-to-arm: record the topmost-hit node; never fire on press
@@ -6614,7 +6676,7 @@ impl WgpuApp {
             armed.is_some_and(|id| self.navigation_menu_index(id).is_some());
         let navigation_closed =
             !self.navigation_pointer_press && self.navigation_focus_changed(None);
-        let click_count = self.text_field_click_count(armed, cursor, now);
+        let click_count = self.press_click_count(armed, cursor, now);
         // #571: a 2nd/3rd press within the double-click interval/radius
         // of the last one that landed on this same `TextField` selects
         // the whole word/entire value under the pointer instead of just
@@ -6640,7 +6702,10 @@ impl WgpuApp {
                 self.select_all_at_text_field_click(armed)
             }
         };
-        self.last_text_field_press = text_field_hit.map(|node| (node, cursor, now, click_count));
+        let text = self.press_selectable_text(cursor, now);
+        self.last_press = text_field_hit
+            .map(|node| (node, cursor, now, click_count))
+            .or(text.counted);
         // #571 follow-up: record this press's field, independent of
         // whether it began a drag, so a release landing outside the
         // field still knows which one to keep focused — see
@@ -6662,6 +6727,7 @@ impl WgpuApp {
         self.update_armed_node()
             || text_field_hit.is_some()
             || textarea_hit.is_some()
+            || text.changed
             || needs_redraw
             || navigation_closed
     }
@@ -6734,6 +6800,9 @@ impl WgpuApp {
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
         if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
+        }
+        if let Some(changed) = self.release_selectable_text(cursor) {
+            return changed;
         }
         // A press accepted on Cancel/Action can still drag outside the
         // dialog. Clear its arm without firing or changing modal focus.
@@ -7920,6 +7989,10 @@ impl WgpuApp {
         let Key::Character(ch) = logical_key else {
             return None;
         };
+        // Ordinary text is selected only where no field has a range.
+        let selected = (ch.eq_ignore_ascii_case("c") && self.clipboard_host().is_some())
+            .then(|| self.text_to_copy())
+            .flatten();
         let core = self.core.as_ref()?;
         let platform_host = self.clipboard_host()?;
 
@@ -7984,6 +8057,11 @@ impl WgpuApp {
                 }));
                 return Some(dirty.get());
             }
+        }
+
+        if let Some(text) = selected {
+            let _ = platform_host.copy_to_clipboard(&text);
+            return Some(false);
         }
 
         let focused = core.borrow().tree().focused_text_field()?;
@@ -8831,6 +8909,10 @@ impl WgpuApp {
                         self.rebuild_scene_from_tree();
                         self.redraw_window();
                     }
+                    if self.drag_selectable_text(cursor) {
+                        self.rebuild_scene_from_tree();
+                        self.redraw_window();
+                    }
                 }
                 // M2 (#101): during the active-resize window, cursor motion
                 // directly schedules a redraw — INDEPENDENT of the resize
@@ -9003,6 +9085,13 @@ impl WgpuApp {
                     // own doc.
                     if let Some(mutated) = self.try_clipboard_shortcut(&event.logical_key) {
                         if mutated {
+                            self.rebuild_scene_from_tree();
+                            self.redraw_window();
+                        }
+                        return;
+                    }
+                    if let Some(changed) = self.try_select_all_text(&event.logical_key) {
+                        if changed {
                             self.rebuild_scene_from_tree();
                             self.redraw_window();
                         }
@@ -17767,7 +17856,7 @@ mod tests {
 
         // First press+release: a plain click through the real
         // event-handler path, same as any other single click — it
-        // seeds `last_text_field_press` for the next press to compare
+        // seeds `last_press` for the next press to compare
         // against.
         assert!(app.handle_mouse_press(press, first_time));
         assert!(
@@ -17854,10 +17943,10 @@ mod tests {
         let first_time = std::time::Instant::now();
 
         let mut app = app;
-        app.last_text_field_press = Some((field, press, first_time, 1));
+        app.last_press = Some((field, press, first_time, 1));
         let too_late =
             first_time + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
-        assert_eq!(app.text_field_click_count(Some(field), press, too_late), 1);
+        assert_eq!(app.press_click_count(Some(field), press, too_late), 1);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -17870,11 +17959,11 @@ mod tests {
         let field = text_field_node(&app);
         let first_press = crate::types::Point::new(0.0, 0.0);
         let now = std::time::Instant::now();
-        app.last_text_field_press = Some((field, first_press, now, 1));
+        app.last_press = Some((field, first_press, now, 1));
 
         let far_press =
             crate::types::Point::new(first_press.x + WgpuApp::DOUBLE_CLICK_RADIUS + 1.0, 0.0);
-        assert_eq!(app.text_field_click_count(Some(field), far_press, now), 1);
+        assert_eq!(app.press_click_count(Some(field), far_press, now), 1);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -17894,9 +17983,9 @@ mod tests {
         let field = text_field_node(&app);
         let press = crate::types::Point::new(0.0, 0.0);
         let now = std::time::Instant::now();
-        app.last_text_field_press = Some((field, press, now, 1));
+        app.last_press = Some((field, press, now, 1));
 
-        assert_eq!(app.text_field_click_count(Some(other_field), press, now), 1);
+        assert_eq!(app.press_click_count(Some(other_field), press, now), 1);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -17951,8 +18040,8 @@ mod tests {
         let now = std::time::Instant::now();
 
         let mut app = app;
-        app.last_text_field_press = Some((field, press, now, 3));
-        assert_eq!(app.text_field_click_count(Some(field), press, now), 3);
+        app.last_press = Some((field, press, now, 3));
+        assert_eq!(app.press_click_count(Some(field), press, now), 3);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

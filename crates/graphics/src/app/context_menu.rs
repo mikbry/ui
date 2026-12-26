@@ -377,7 +377,7 @@ impl WgpuApp {
         true
     }
 
-    fn context_panel_at(&self, point: Point) -> Option<&panel::Popup> {
+    pub(super) fn context_panel_at(&self, point: Point) -> Option<&panel::Popup> {
         self.context_popup
             .as_ref()?
             .panel
