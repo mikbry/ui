@@ -1282,15 +1282,17 @@ jobs:
         run: |
           node --test examples/shadcn-parity/measured/generate.test.mjs
           node examples/shadcn-parity/measured/generate.mjs --check
+      # Headless Linux can report no pointing device, which disables the hover
+      # styles that these steps measure: hence the pointer settings.
       - name: Test the measuring tool
         env:
-          CHROME_EXTRA_ARGS: --no-sandbox
+          CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
       # Not against the stored file, which another Chrome version may have
       # written.
       - name: Measuring the reference twice gives the same file
         env:
-          CHROME_EXTRA_ARGS: --no-sandbox
+          CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: |
           set -euo pipefail
           cd examples/shadcn-parity/measured
@@ -1302,7 +1304,7 @@ jobs:
           done
       - name: Compare both renderers with the measured data
         env:
-          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
         run: node examples/shadcn-parity/measured/verify.mjs
 

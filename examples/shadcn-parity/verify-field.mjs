@@ -108,10 +108,18 @@ async function verify(cdp, host) {
         await key('Enter',13);
         assert.equal((await controls()).filter(e=>e.kind==='select')[2].selected,1,host+' department');
       } else {
-        const option=await read(`(()=>{const e=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('Engineering'));
-          const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}})()`);
+        // The menu opens with an animation: press the option once it is still.
+        let option, last;
+        for(const end=Date.now()+5000; Date.now()<end; last=option) {
+          option=await read(`(()=>{const e=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('Engineering'));
+            if(!e) return null; const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}})()`);
+          if(option && JSON.stringify(option)===JSON.stringify(last)) break;
+          await delay(100);
+        }
         await click(option);
-        assert.equal(await read("document.querySelector('[data-example=select] [data-slot=select-value]').textContent.trim()"),'Engineering');
+        const chosen=()=>read("document.querySelector('[data-example=select] [data-slot=select-value]').textContent.trim()");
+        for(const end=Date.now()+2000; Date.now()<end && await chosen()!=='Engineering';) await delay(50);
+        assert.equal(await chosen(),'Engineering');
       }
     }
     const boxes=async()=> (await controls()).filter(e=>e.kind==='checkbox');
