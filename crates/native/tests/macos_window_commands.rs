@@ -604,7 +604,12 @@ mod appkit {
                         batch(&[]);
                     }
                     2 if released == 1 && waiting => {
-                        assert_eq!(log, ["before [Copy]", "after []"], "kept for the next turn");
+                        // The loop may have a turn before it takes the event.
+                        assert!(
+                            log == ["before [Copy]", "after []"]
+                                || log == ["waiting [Copy]", "before []", "after []"],
+                            "kept for the next turn, and given once: {log:?}"
+                        );
                         log.clear();
                         assert!(yes(unsafe { pass(raw, c"makeFirstResponder:", view) }));
                         step = 3;
