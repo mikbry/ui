@@ -10,7 +10,8 @@ pub type Easing = [f32; 4];
 pub struct Keyframe {
     /// Position in the cycle, from 0 to 1.
     pub offset: f32,
-    pub value: f32,
+    /// `None` is the element's own value of what is animated.
+    pub value: Option<f32>,
     /// Easing of the interval from this keyframe to the next one.
     pub easing: Easing,
 }
@@ -30,9 +31,15 @@ pub struct Animation {
 }
 
 impl Animation {
-    /// The value at `elapsed` since the start. After the last iteration the
-    /// value at its end stays.
-    pub fn value_at(&self, elapsed: Duration) -> f32 {
+    /// Whether the last iteration is over at `elapsed`.
+    pub fn finished_at(&self, elapsed: Duration) -> bool {
+        matches!(self.iterations, Iterations::Count(count)
+            if elapsed.as_secs_f64() >= self.duration.as_secs_f64() * f64::from(count))
+    }
+
+    /// The value at `elapsed` since the start, for an element whose own value
+    /// is `own`. After the last iteration the value at its end stays.
+    pub fn value_at(&self, elapsed: Duration, own: f32) -> f32 {
         let cycles = elapsed.as_secs_f64() / self.duration.as_secs_f64();
         let progress = match self.iterations {
             Iterations::Count(count) if cycles >= f64::from(count) => {
@@ -52,7 +59,8 @@ impl Animation {
             .unwrap_or(self.keyframes.len() - 1);
         let (from, to) = (self.keyframes[next - 1], self.keyframes[next]);
         let time = (progress - from.offset) / (to.offset - from.offset);
-        from.value + (to.value - from.value) * cubic_bezier(from.easing, time)
+        let (start, end) = (from.value.unwrap_or(own), to.value.unwrap_or(own));
+        start + (end - start) * cubic_bezier(from.easing, time)
     }
 }
 
@@ -92,17 +100,17 @@ mod tests {
         keyframes: &[
             Keyframe {
                 offset: 0.,
-                value: 10.,
+                value: None,
                 easing: DOWN,
             },
             Keyframe {
                 offset: 0.6,
-                value: 2.,
+                value: Some(2.),
                 easing: UP,
             },
             Keyframe {
                 offset: 1.,
-                value: 10.,
+                value: Some(10.),
                 easing: DOWN,
             },
         ],
@@ -149,7 +157,7 @@ mod tests {
             (800, 0.),
             (1000, 0.25),
         ] {
-            let value = ANIMATION.value_at(Duration::from_millis(millis));
+            let value = ANIMATION.value_at(Duration::from_millis(millis), 10.);
             let expected = expected(progress);
             assert!(
                 (f64::from(value) - expected).abs() < 1e-3,
@@ -159,13 +167,29 @@ mod tests {
     }
 
     #[test]
+    fn a_keyframe_without_a_value_takes_the_elements_own() {
+        for (own, millis) in [(4., 0), (6., 0)] {
+            assert_eq!(ANIMATION.value_at(Duration::from_millis(millis), own), own);
+        }
+        // Halfway from the own value to 2, and from 2 to the written 10.
+        let from_own = ANIMATION.value_at(Duration::from_millis(200), 4.);
+        let expected_own = 4. - 2. * sampled(DOWN, 0.25 / 0.6);
+        assert!((f64::from(from_own) - expected_own).abs() < 1e-3);
+        let written = ANIMATION.value_at(Duration::from_millis(600), 4.);
+        assert!((f64::from(written) - expected(0.75)).abs() < 1e-3);
+    }
+
+    #[test]
     fn a_counted_animation_holds_its_end() {
         for (count, progress) in [(2., 1.), (1.5, 0.5)] {
             let animation = Animation {
                 iterations: Iterations::Count(count),
                 ..ANIMATION
             };
-            let value = animation.value_at(Duration::from_secs(10));
+            assert!(animation.finished_at(Duration::from_secs(10)));
+            assert!(!animation.finished_at(Duration::from_millis(500)));
+            assert!(!ANIMATION.finished_at(Duration::from_secs(10)));
+            let value = animation.value_at(Duration::from_secs(10), 10.);
             assert!(
                 (f64::from(value) - expected(progress)).abs() < 1e-3,
                 "{count}"

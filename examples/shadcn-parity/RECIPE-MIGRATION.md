@@ -208,7 +208,7 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 ## Skeleton
 
 - The [seven scenes](src/viewer_skeleton.rs) use `Skeleton::width`, `height` and `class`. They add no recipe and no branded method.
-- A web renderer recipe, shaped and fluid WebGPU placeholders, and Card header content are open library work.
+- Fluid WebGPU placeholders (percentage, `w-full` and aspect classes) and Card header content are open library work.
 
 ## Slider
 

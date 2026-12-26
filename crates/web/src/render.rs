@@ -3116,9 +3116,8 @@ fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Elemen
 }
 
 /// Render a `"skeleton"` `NodeKind::Custom` node (#582) as a `<div>`
-/// carrying the `skeleton` class — the actual shimmer/pulse animation is
-/// an application-level CSS concern, same posture `render_badge`'s own
-/// doc documents for per-variant color.
+/// carrying the `skeleton` class. Fill, corners and pulse are the generated
+/// rules of `styles.css`.
 fn render_skeleton(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,

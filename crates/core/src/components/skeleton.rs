@@ -9,9 +9,9 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// Like [`super::Badge`], lowers through
 /// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) (`type_name =
 /// "skeleton"`). No headless module: non-interactive, construction-time
-/// data only. No shimmer/pulse animation — a static muted rect is the
-/// baseline this issue ships; an animated variant is a presentation nicety
-/// each backend is free to add later without changing this schema.
+/// data only. The DOM and Graphics renderers give it the reference design
+/// system's fill, corners and opacity pulse, still under reduced motion; the
+/// console renderer draws a still line.
 pub struct Skeleton {
     width: Option<f32>,
     height: Option<f32>,

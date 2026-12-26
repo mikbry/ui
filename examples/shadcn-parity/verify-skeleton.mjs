@@ -1,22 +1,31 @@
 // Compare every placeholder's box with the pinned reference, wide and narrow.
 // Skeletons take no input, so size, order, direction and theme are the checks.
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const ids = ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl'];
-// Least pixels of the plain fill per row on WebGPU, without the antialiased corners.
-// Avatars count as circles: they are painted square today (a known gap), and a
-// round one must pass too.
-const fills = [8866, 5113, 4656, 4656, 12048, 21360, 8866];
+// The pixels a reference box covers: its area less what its corners cut off.
+const covered = ({width, height, radius}) => {
+  const r = Math.min(parseFloat(radius), width / 2, height / 2);
+  return width * height - (4 - Math.PI) * r * r;
+};
+// Every difference of the run, reported together.
+const differences = [];
+const same = (ours, theirs, context) => {
+  if (!isDeepStrictEqual(ours, theirs)) differences.push(`${context}: ${JSON.stringify(ours)}, reference ${JSON.stringify(theirs)}`);
+};
 
 async function measure(path, width, theme, language) {
   let result;
   const query = `component=skeleton&theme=${theme}${language ? '&lang=' + language : ''}`;
   await withPage(`${origin}/${path}?${query}`, async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+    // The pulse would change the fill under the check.
+    await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     await delay(500);
     result = await evaluate(cdp, `(() => {
       const dom = !!document.querySelector('.sample-id-demo');
@@ -49,12 +58,9 @@ try {
       ids.forEach((id, index) => {
         const ours = mik.rows[index], theirs = reference.rows[index];
         assert.equal(ours.length, theirs.length, `${context} ${id}`);
-        assert.deepEqual(ours.map(b => b.fill), theirs.map(b => b.fill), `${context} ${id}`);
-        // Known gap: this pane has no `rounded-full` utility, so a circle
-        // keeps the default radius.
-        const plain = theirs.find(b => parseFloat(b.radius) < 1e6).radius;
-        assert.deepEqual(ours.map(b => b.radius), ours.map(() => plain), `${context} ${id}`);
-        assert.deepEqual(ours.map(b => [b.width, b.height]), theirs.map(b => [b.width, b.height]), `${context} ${id}`);
+        same(ours.map(b => b.fill), theirs.map(b => b.fill), `${context} ${id} fill`);
+        same(ours.map(b => b.radius), theirs.map(b => b.radius), `${context} ${id} radius`);
+        same(ours.map(b => [b.width, b.height]), theirs.map(b => [b.width, b.height]), `${context} ${id} size`);
       });
     }
   }
@@ -66,11 +72,13 @@ try {
     }
   }
   for (const theme of ['light', 'dark']) {
+    const reference = await measure('viewer-reference/index.html', 840, theme);
     await withPage(`${origin}/webgpu.html?component=skeleton&theme=${theme}`, async cdp => {
       assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', theme);
-      // A started page proves no paint. Count the pixels of the muted fill in
-      // each row. The smallest placeholder is worth more than what a square
-      // avatar adds plus the 3% of tolerance, so a single missing one fails.
+      // A started page proves no paint. Count the pixels of the plain muted fill
+      // in each row against what the reference's boxes cover. A square avatar
+      // and a bar of another width are both more than 3% away.
+      await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
       await evaluate(cdp, CANVAS_BACKDROP);
       await evaluate(cdp, `(${trackMessagePaint})()`);
       // The attachment is tracked from the next resize on.
@@ -90,10 +98,14 @@ try {
         return found;
       })()`, {awaitPromise: true});
       ids.forEach((id, index) => {
-        assert.ok(painted[id] >= 0.97 * fills[index], `webgpu ${theme} ${id}: ${painted[id]} of ${fills[index]} pixels painted`);
+        const expected = Math.round(reference.rows[index].reduce((sum, box) => sum + covered(box), 0));
+        if (!(Math.abs(painted[id] - expected) <= 0.03 * expected)) {
+          differences.push(`webgpu ${theme} ${id}: ${painted[id]} pixels painted, the reference covers ${expected}`);
+        }
       });
     });
   }
+  assert.equal(differences.length, 0, differences.join('\n'));
   console.log('Verified Skeleton');
 } finally {
   closeServer();

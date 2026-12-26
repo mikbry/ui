@@ -1,5 +1,5 @@
 //! Generated from the measured skeleton of shadcn-nova; do not edit.
-//! Source: shadcn-nova/skeleton.json, sha256 5983a4aa58a291906a76eb1a49546f287479cb0e30db2a14b2da12a3352a9613
+//! Source: shadcn-nova/skeleton.json, sha256 f4a223914aa6690448fecc7d5fd3d2b045cc2f4fb8510d52cf1f88ad57017819
 
 use crate::element::{Paint, Surface};
 use crate::motion::{Animation, Iterations, Keyframe};
@@ -21,17 +21,17 @@ pub const ROOT_OPACITY: Animation = Animation {
     keyframes: &[
         Keyframe {
             offset: 0.0,
-            value: 1.0,
+            value: None,
             easing: [0.4, 0.0, 0.6, 1.0],
         },
         Keyframe {
             offset: 0.5,
-            value: 0.5,
+            value: Some(0.5),
             easing: [0.4, 0.0, 0.6, 1.0],
         },
         Keyframe {
             offset: 1.0,
-            value: 1.0,
+            value: None,
             easing: [0.4, 0.0, 0.6, 1.0],
         },
     ],

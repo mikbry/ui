@@ -3204,7 +3204,7 @@
 }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 5983a4aa58a291906a76eb1a49546f287479cb0e30db2a14b2da12a3352a9613. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 f4a223914aa6690448fecc7d5fd3d2b045cc2f4fb8510d52cf1f88ad57017819. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3212,14 +3212,12 @@
   }
 
   @keyframes mikui-skeleton {
-    0% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
     50% { opacity: 0.5; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
-    100% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .skeleton) {
-      animation: mikui-skeleton 2000ms infinite;
+      animation: mikui-skeleton 2000ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
     }
   }
 }

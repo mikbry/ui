@@ -215,7 +215,9 @@
                   ],
                   "offset": 0,
                   "properties": {
-                    "opacity": "1"
+                    "opacity": {
+                      "own": "1"
+                    }
                   }
                 },
                 {
@@ -239,11 +241,34 @@
                   ],
                   "offset": 1,
                   "properties": {
-                    "opacity": "1"
+                    "opacity": {
+                      "own": "1"
+                    }
                   }
                 }
               ]
             }
+          ],
+          "differs": [
+            "animation-duration",
+            "animation-iteration-count",
+            "animation-name",
+            "animation-timing-function",
+            "background-color",
+            "block-size",
+            "border-bottom-left-radius",
+            "border-bottom-right-radius",
+            "border-end-end-radius",
+            "border-end-start-radius",
+            "border-start-end-radius",
+            "border-start-start-radius",
+            "border-top-left-radius",
+            "border-top-right-radius",
+            "height",
+            "inline-size",
+            "perspective-origin",
+            "transform-origin",
+            "width"
           ],
           "style": {
             "-webkit-border-horizontal-spacing": "0px",

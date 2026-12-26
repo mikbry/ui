@@ -16,6 +16,8 @@ const root = resolve(here, '..');
 // Values no page uses: a variable set to one of these shows where it ends up.
 const sentinel = i => `oklab(0.5 ${(i + 1) / 100} 0)`;
 const radiusProbes = [100, 200];
+// A value no page sets: a keyframe that follows it has the element's own value.
+const ownProbe = '0.123';
 // A larger length only says that the corner is fully round.
 const FULL = 1e6;
 // The control points the CSS specification gives its easing keywords.
@@ -51,7 +53,7 @@ function easing(text) {
   return curve;
 }
 
-function animation({ keyframes, timing }) {
+function animation({ keyframes, probed, timing }) {
   if (timing.easing !== 'linear') throw new Error(`effect easing ${timing.easing} is not supported`);
   return {
     delay: timing.delay,
@@ -59,10 +61,13 @@ function animation({ keyframes, timing }) {
     duration: timing.duration,
     fill: timing.fill,
     iterations: timing.iterations,
-    keyframes: keyframes.map(({ computedOffset, offset, easing: curve, composite, ...properties }) => ({
+    keyframes: keyframes.map(({ computedOffset, offset, easing: curve, composite, ...properties }, i) => ({
       easing: easing(curve),
       offset: computedOffset,
-      properties: Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, round(String(value))])),
+      properties: Object.fromEntries(Object.entries(properties).map(([name, value]) => {
+        const read = round(String(value));
+        return [name, probed[i][name] === value ? read : { own: read }];
+      })),
     })),
   };
 }
@@ -74,7 +79,9 @@ function find(selector) {
   return found[0];
 }
 
-function readAnimations(selectors) {
+// Each keyframe is read twice, the second time with `probe` as the element's
+// own value of what it animates.
+function readAnimations(selectors, probe) {
   return selectors.map(selector => {
     const element = find(selector);
     return document.getAnimations()
@@ -83,15 +90,25 @@ function readAnimations(selectors) {
         if (a.effect.pseudoElement) throw new Error(`${selector}: animation on a pseudo element`);
         const timing = a.effect.getTiming();
         if (timing.iterations === Infinity) timing.iterations = 'infinite';
-        return { timing, keyframes: a.effect.getKeyframes() };
+        const keyframes = a.effect.getKeyframes();
+        const before = element.getAttribute('style');
+        for (const name of keyframes.flatMap(Object.keys)) {
+          if (!['offset', 'computedOffset', 'easing', 'composite'].includes(name)) element.style[name] = probe;
+        }
+        const probed = a.effect.getKeyframes();
+        before === null ? element.removeAttribute('style') : element.setAttribute('style', before);
+        return { timing, keyframes, probed };
       });
   });
 }
 
 // Every longhand, with `overrides` set on the element and all its ancestors.
-function readStyles(selectors, overrides) {
+// `bare` reads an element of the same tag, with no attribute, in its place.
+function readStyles(selectors, overrides, bare) {
   return selectors.map(selector => {
-    const element = find(selector);
+    const found = find(selector);
+    const element = bare ? document.createElement(found.localName) : found;
+    if (bare) found.replaceWith(element);
     const chain = [];
     for (let node = element; node; node = node.parentElement) chain.unshift(node);
     const before = chain.map(node => node.getAttribute('style'));
@@ -107,6 +124,7 @@ function readStyles(selectors, overrides) {
       style[property] = [computed.getPropertyValue(property), declared];
     }
     chain.forEach((node, i) => before[i] === null ? node.removeAttribute('style') : node.setAttribute('style', before[i]));
+    if (bare) element.replaceWith(found);
     for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
     return style;
   });
@@ -141,12 +159,13 @@ function colorFrom(value, colors) {
 const pixels = value => /^-?[\d.]+(e[+-]?\d+)?px$/.test(value) ? parseFloat(value) : NaN;
 
 // Says where one computed value comes from, or throws.
-function explain(property, [value, declared], recolored, resized, { colors, radius, base, instance }) {
+function explain(property, [value, declared], recolored, resized, { colors, radius, base, instance, inherited }) {
   const unexplained = reason => new Error(`unexplained property ${property}: ${value} (${reason}). List it in "excluded" with a reason`);
   const colorMoves = recolored !== value;
   const radiusMoves = resized.some(other => other !== value);
   if (value.includes('://')) throw unexplained('holds an address');
   if (instance.includes(property)) return { instance: round(value) };
+  if (inherited.includes(property)) return { inherited: round(value) };
   if (colorMoves && radiusMoves) throw unexplained('follows a colour and the radius');
   if (colorMoves) {
     const source = colorFrom(recolored, colors);
@@ -217,9 +236,10 @@ async function measure(systemName, component, directory = here) {
         variables[page.theme] = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, round(value)]));
 
         const selectors = page.cells.flatMap(cell => targets.map(target => fill(target.selector, cell.axis)));
-        const animations = await evaluate(cdp, inPage(readAnimations, selectors));
-        const styles = overrides => evaluate(cdp, inPage(readStyles, selectors, overrides));
+        const animations = await evaluate(cdp, inPage(readAnimations, selectors, ownProbe));
+        const styles = (overrides, bare) => evaluate(cdp, inPage(readStyles, selectors, overrides, bare));
         const plain = await styles({});
+        const bare = await styles({}, true);
         const recolored = await styles(Object.fromEntries(colors.map((name, i) => [name, sentinel(i)])));
         const resized = [];
         for (const probe of radiusProbes) resized.push(await styles({ [system.radius]: `${probe}px` }));
@@ -228,16 +248,18 @@ async function measure(systemName, component, directory = here) {
           const target = targets[i % targets.length];
           const cell = page.cells[Math.floor(i / targets.length)];
           if (style.direction[0] !== page.dir) throw new Error(`${selectors[i]} is not ${page.dir}`);
-          const explained = {};
+          const explained = {}, differs = [];
+          const { instance = [], inherited = [] } = spec.parts[target.part];
           for (const [property, read] of Object.entries(style)) {
             seen.add(property);
             if (property in spec.excluded) continue;
             explained[property] = explain(property, read, recolored[i][property][0], resized.map(r => r[i][property][0]),
-              { colors, radius: system.radius, base, instance: spec.parts[target.part].instance ?? [] });
+              { colors, radius: system.radius, base, instance, inherited });
+            if (read[0] !== bare[i][property]?.[0]) differs.push(property);
           }
           const id = `${target.part}\n${target.name ?? ''}`;
           if (!measured.has(id)) measured.set(id, new Map());
-          measured.get(id).set(cell.key, { style: explained, animations: animations[i].map(animation) });
+          measured.get(id).set(cell.key, { style: explained, differs: differs.sort(), animations: animations[i].map(animation) });
         });
       });
     }
@@ -252,10 +274,11 @@ async function measure(systemName, component, directory = here) {
     const cells = measured.get(`${part}\n`);
     const [base, first] = cells.entries().next().value;
     // Every other cell, overrides included, holds its differences from the first one.
-    const difference = ({ style, animations }) => {
+    const difference = ({ style, differs, animations }) => {
       const changed = Object.fromEntries(Object.entries(style).filter(([p, v]) => !isDeepStrictEqual(v, first.style[p])));
       return {
         ...(Object.keys(changed).length && { style: changed }),
+        ...(!isDeepStrictEqual(differs, first.differs) && { differs }),
         ...(!isDeepStrictEqual(animations, first.animations) && { animations }),
       };
     };

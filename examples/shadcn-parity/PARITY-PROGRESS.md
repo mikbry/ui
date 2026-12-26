@@ -171,10 +171,10 @@ The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the au
 
 All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of every WebGPU row in both themes. Skeletons take no input.
 
-- **The DOM pane shows nothing.** The web renderer emits a sized `div` with no fill, corners or pulse. The boxes match the reference; they are just invisible. The examples do not paint them.
-- WebGPU paints a muted rounded box but has no circles or pulse, and ignores the authored percentage, `flex-1`, `w-full` and aspect classes. Those placeholders are 100 by 16 by default.
+- The DOM pane draws the measured fill, radius and pulse. Avatars are round.
+- WebGPU draws the measured fill, radius and pulse, and follows `flex-1`, fixed sizes and `rounded-full`. It ignores the authored percentage, `w-full`, `max-w-*` and aspect classes (#1368), so `verify-skeleton.mjs` fails on the Card, Text, Form and Table rows.
 - `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
-- **The viewer comparison calls these rows matching, and they are not.** The muted fill is closer to the page than its colour threshold, so the empty DOM boxes, the square avatars and the short bars on WebGPU all pass. Do not add them to the lock.
+- The muted fill is closer to the page than the colour threshold of the viewer comparison, so that comparison cannot vouch for these rows. Do not add them to the lock on its result.
 
 The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there. It loads after the component styles, so a utility in it can override a component: `flex-row` did that to the narrow Dialog footer and is not in it.
 

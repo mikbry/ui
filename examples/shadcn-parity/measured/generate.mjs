@@ -13,6 +13,12 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const stylesheet = 'crates/web/styles.css';
 const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
 const borders = ['top', 'right', 'bottom', 'left'].map(side => `border-${side}-width`);
+const logicalCorners = ['start-start', 'start-end', 'end-start', 'end-end'].map(c => `border-${c}-radius`);
+// What the generated animation says.
+const animated = ['delay', 'direction', 'duration', 'fill-mode', 'iteration-count', 'name', 'timing-function']
+  .map(name => `animation-${name}`);
+// Marks of the data for a value that is not the part's own style.
+const marks = ['inherited', 'instance', 'result'];
 
 const pascal = name => name.replace(/^--/, '').split('-').map(w => w[0].toUpperCase() + w.slice(1)).join('');
 const float = number => Number.isInteger(number) ? number.toFixed(1) : String(number);
@@ -20,6 +26,18 @@ const percent = number => `${Number((number * 100).toFixed(4))}%`;
 
 function fail(where, what) {
   throw new Error(`${where}: ${what} cannot be generated`);
+}
+
+// Whatever sets the part apart from a bare element must be generated, or
+// marked as something else's, or it would be silently lost.
+function covered(where, style, differs, animations) {
+  for (const property of differs) {
+    const value = style[property];
+    const generated = property === 'background-color' || corners.includes(property)
+      || (logicalCorners.includes(property) && isDeepStrictEqual(value, style[corners[0]]))
+      || (animated.includes(property) && animations.length > 0);
+    if (!generated && !marks.some(mark => value?.[mark] !== undefined)) fail(where, `the property ${property}`);
+  }
 }
 
 // The values of one part in each theme. Everything generated must be the same
@@ -30,6 +48,7 @@ function themed(where, part) {
   for (const [key, cell] of Object.entries(part.cells)) {
     const style = { ...base.style, ...cell.style };
     const theme = /theme=([^,]+)/.exec(key)[1];
+    covered(where, style, cell.differs ?? base.differs, cell.animations ?? base.animations);
     const value = {
       fill: style['background-color'],
       radius: corners.map(corner => style[corner]),
@@ -58,7 +77,9 @@ function track(where, animation) {
   if (!Number.isInteger(duration)) fail(where, `a duration of ${duration} ms`);
   const names = new Set(keyframes.flatMap(frame => Object.keys(frame.properties)));
   const [property] = names;
-  if (names.size !== 1 || keyframes.some(f => !Number.isFinite(Number(f.properties[property])))) fail(where, 'an animation that is not of one number');
+  const values = keyframes.map(frame => frame.properties[property]);
+  if (names.size !== 1 || values.some(v => !Number.isFinite(Number(v?.own ?? v)))) fail(where, 'an animation that is not of one number');
+  if (keyframes.some(({ offset }, i) => values[i].own !== undefined && offset > 0 && offset < 1)) fail(where, 'an own value between the ends');
   return { property, duration, iterations, keyframes };
 }
 
@@ -91,9 +112,10 @@ function rust(data, source, parts) {
 };
 `;
     if (!animation) return text;
+    const value = read => read.own === undefined ? `Some(${float(Number(read))})` : 'None';
     const frames = animation.keyframes.map(({ offset, easing, properties }) => `        Keyframe {
             offset: ${float(offset)},
-            value: ${float(Number(properties[animation.property]))},
+            value: ${value(properties[animation.property])},
             easing: [${easing.map(float).join(', ')}],
         },
 `).join('');
@@ -142,15 +164,19 @@ function css(data, source, parts) {
 `;
     }
     if (!animation) return text;
-    const frames = animation.keyframes.map(({ offset, easing, properties }) =>
-      `    ${percent(offset)} { ${animation.property}: ${properties[animation.property]}; animation-timing-function: cubic-bezier(${easing.join(', ')}); }\n`).join('');
+    // A keyframe left out has the element's own value, and the easing of the
+    // shorthand below.
+    const bezier = easing => `cubic-bezier(${easing.join(', ')})`;
+    const frames = animation.keyframes.filter(frame => frame.properties[animation.property].own === undefined)
+      .map(({ offset, easing, properties }) =>
+        `    ${percent(offset)} { ${animation.property}: ${properties[animation.property]}; animation-timing-function: ${bezier(easing)}; }\n`).join('');
     return `${text}
   @keyframes ${name} {
 ${frames}  }
 
   @media (prefers-reduced-motion: no-preference) {
     :where(:root:not([data-mikui-reduced-motion]) ${scope}) {
-      animation: ${name} ${animation.duration}ms ${animation.iterations};
+      animation: ${name} ${animation.duration}ms ${bezier(animation.keyframes[0].easing)} ${animation.iterations};
     }
   }
 `;

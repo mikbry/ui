@@ -1,5 +1,6 @@
-//! One clock per scene, driven by the existing winit deadline or host frame.
-//! Updating the retained transforms avoids relayout or a tree mutation per turn.
+//! One clock per scene for the retained animations, driven by the existing winit
+//! deadline or host frame. Updating the retained transforms avoids relayout or a
+//! tree mutation per frame.
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
@@ -7,17 +8,33 @@ use mikui_core::components::Spinner;
 use mikui_runtime::animation::{advance, reduced_motion};
 
 use crate::components::spinner::swept_radii;
+use crate::fade::Fade;
 use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
+/// What a retained transform does over time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Motion {
+    /// The Spinner's arc turns. Holds its size in units of the icon.
+    Ring(f32),
+    /// The opacity of a filled rectangle changes.
+    Fade {
+        rect: Rect,
+        fade: Fade,
+        animation: &'static mikui_style::motion::Animation,
+    },
+}
+
 #[derive(Default)]
-pub(super) struct Spinners {
-    slots: Vec<usize>,
+pub(super) struct Animations {
+    slots: Vec<(usize, Motion)>,
     anchor: Option<Instant>,
     next: Option<Instant>,
+    /// Whether the last sample was taken under reduced motion.
+    still: bool,
 }
 
 // A vertical strip can reach furthest into a rounded corner at the x
@@ -107,16 +124,9 @@ fn visible(
 ) -> bool {
     let center = active.affine.apply(pivot);
     let (inner, outer) = swept_radii(unit * active.affine.a.hypot(active.affine.b));
-    if active.opacity <= 0.0 || outer <= 0.0 {
+    if outer <= 0.0 {
         return false;
     }
-    let scissor = clips
-        .iter()
-        .fold(viewport, |area, (rect, _)| area.intersect(*rect));
-    if scissor.size.width <= 0.0 || scissor.size.height <= 0.0 {
-        return false;
-    }
-
     // clip_mask_coverage fades over one physical pixel. A rotated stroke
     // can reach half a pixel diagonal beyond its mathematical boundary.
     let fringe = pixel * std::f32::consts::FRAC_1_SQRT_2;
@@ -126,9 +136,49 @@ fn visible(
         outer: outer + fringe,
         feather: pixel * 0.5,
     };
+    let bounds = Rect::new(center, Size::new(0.0, 0.0)).expand(sweep.outer);
+    reaches_screen(sweep, bounds, active, viewport, clips)
+}
+
+// A rectangle is the same question with no hole and no outer edge.
+fn rect_visible(
+    rect: Rect,
+    active: ActiveTransform,
+    viewport: Rect,
+    clips: &[(Rect, Option<CornerRadii>)],
+    pixel: f32,
+) -> bool {
+    let bounds = transform_clip_rect(rect, Some(&active));
+    let sweep = Sweep {
+        center: bounds.center(),
+        inner: 0.0,
+        outer: f32::INFINITY,
+        feather: pixel * 0.5,
+    };
+    reaches_screen(sweep, bounds, active, viewport, clips)
+}
+
+// Whether any of `sweep`, within `bounds`, survives the opacity, the scissor
+// and the masks.
+fn reaches_screen(
+    sweep: Sweep,
+    bounds: Rect,
+    active: ActiveTransform,
+    viewport: Rect,
+    clips: &[(Rect, Option<CornerRadii>)],
+) -> bool {
+    if active.opacity <= 0.0 {
+        return false;
+    }
+    let scissor = clips
+        .iter()
+        .fold(viewport, |area, (rect, _)| area.intersect(*rect));
+    if scissor.size.width <= 0.0 || scissor.size.height <= 0.0 {
+        return false;
+    }
+
     // GPU scissors round outwards, admitting pixel centers up to half
     // a pixel beyond the logical clip. The viewport itself is hard.
-    let bounds = Rect::new(center, Size::new(0.0, 0.0)).expand(sweep.outer);
     let overlap = scissor
         .expand(sweep.feather)
         .intersect(viewport)
@@ -141,10 +191,10 @@ fn visible(
         && sweep.reaches(overlap, clips, &mut splits, MAX_DEPTH)
 }
 
-impl Spinners {
+impl Animations {
     pub(super) fn mount(
         &mut self,
-        slots: Vec<(usize, f32)>,
+        slots: Vec<(usize, Motion)>,
         scene: &mut Scene,
         pixel: f32,
         now: Instant,
@@ -156,7 +206,7 @@ impl Spinners {
         let mut transforms = Vec::new();
         let mut clips = Vec::new();
         let mut cursor = 0;
-        for (slot, unit) in slots {
+        for (slot, motion) in slots {
             for primitive in &scene.primitives[cursor..slot] {
                 match primitive {
                     Primitive::PushTransform(_) | Primitive::PopTransform => {
@@ -184,8 +234,14 @@ impl Spinners {
                 .copied()
                 .unwrap_or(ActiveTransform::IDENTITY);
             if let Primitive::PushTransform(t) = scene.primitives[slot] {
-                if visible(t.pivot, unit, active, viewport, &clips, pixel) {
-                    self.slots.push(slot);
+                let seen = match motion {
+                    Motion::Ring(unit) => visible(t.pivot, unit, active, viewport, &clips, pixel),
+                    Motion::Fade { rect, .. } => {
+                        rect_visible(rect, active, viewport, &clips, pixel)
+                    }
+                };
+                if seen {
+                    self.slots.push((slot, motion));
                 }
             }
         }
@@ -207,7 +263,7 @@ impl Spinners {
         // A live preference change must paint the neutral frame once,
         // even if the previous frame's deadline hasn't arrived.
         let due = self.next.is_some_and(|at| now >= at);
-        if !due && self.next.is_none() == reduced_motion() {
+        if !due && self.still == reduced_motion() {
             return false;
         }
         self.sample(scene, now);
@@ -216,13 +272,34 @@ impl Spinners {
 
     fn sample(&mut self, scene: &mut Scene, now: Instant) {
         let start = *self.anchor.get_or_insert(now);
-        let (turn, done) = advance(now.saturating_duration_since(start), &Spinner::animation());
-        self.next = (!done).then_some(now + FRAME);
-        for &slot in &self.slots {
-            if let Some(Primitive::PushTransform(transform)) = scene.primitives.get_mut(slot) {
-                transform.rotation = turn * TAU;
+        let elapsed = now.saturating_duration_since(start);
+        self.still = reduced_motion();
+        let (turn, still) = advance(elapsed, &Spinner::animation());
+        let mut running = false;
+        for &(slot, motion) in &self.slots {
+            let Some(Primitive::PushTransform(transform)) = scene.primitives.get_mut(slot) else {
+                continue;
+            };
+            match motion {
+                Motion::Ring(_) => {
+                    transform.rotation = turn * TAU;
+                    running |= !still;
+                }
+                Motion::Fade {
+                    fade, animation, ..
+                } => {
+                    // The element's own opacity, which a still frame keeps.
+                    let opacity = if self.still {
+                        1.0
+                    } else {
+                        animation.value_at(elapsed, 1.0)
+                    };
+                    transform.opacity = fade.painted(opacity);
+                    running |= !self.still && !animation.finished_at(elapsed);
+                }
             }
         }
+        self.next = running.then_some(now + FRAME);
     }
 }
 
@@ -231,6 +308,10 @@ mod tests {
     use super::*;
     use crate::{WgpuApp, WgpuRendererRegistry, WgpuTheme};
     use mikui_core::components::{Mikui, View};
+
+    fn indices(animations: &Animations) -> Vec<usize> {
+        animations.slots.iter().map(|&(slot, _)| slot).collect()
+    }
 
     #[test]
     fn spinner_frame_demand_follows_scaled_paint_bounds() {
@@ -250,10 +331,14 @@ mod tests {
             let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
             app.set_surface_size(64, 64, 1.0);
             assert!(app.update_frame());
-            assert_eq!(app.spinners.deadline().is_some(), visible, "scale {scale}");
+            assert_eq!(
+                app.animations.deadline().is_some(),
+                visible,
+                "scale {scale}"
+            );
             let later = Instant::now() + FRAME;
             assert_eq!(
-                app.spinners.tick(&mut app.scene, later),
+                app.animations.tick(&mut app.scene, later),
                 visible,
                 "scale {scale}"
             );
@@ -317,7 +402,7 @@ mod tests {
             assert!(app.scroll_area_by(area, scroll));
             assert_eq!(app.on_about_to_wait_tick().is_some(), visible);
             assert_eq!(
-                app.spinners.tick(&mut app.scene, Instant::now() + FRAME),
+                app.animations.tick(&mut app.scene, Instant::now() + FRAME),
                 visible
             );
         }
@@ -358,7 +443,7 @@ mod tests {
             assert!(app.scroll_area_by(area, scroll));
             assert_eq!(app.on_about_to_wait_tick().is_some(), visible);
             assert_eq!(
-                app.spinners.tick(&mut app.scene, Instant::now() + FRAME),
+                app.animations.tick(&mut app.scene, Instant::now() + FRAME),
                 visible
             );
         }
@@ -394,7 +479,7 @@ mod tests {
         for (width, visible) in [(32, false), (40, true), (32, false)] {
             app.set_surface_size(width, 64, 1.0);
             assert!(app.update_frame());
-            assert_eq!(app.spinners.deadline().is_some(), visible);
+            assert_eq!(app.animations.deadline().is_some(), visible);
         }
     }
 
@@ -467,9 +552,14 @@ mod tests {
 
         // The transformed mask has radius 15. Only the combined fringes
         // of mask and stroke can bridge the gap at one physical px per unit.
-        let mut spinners = Spinners::default();
+        let mut spinners = Animations::default();
         for (pixel, expected) in [(1.0, true), (0.125, false)] {
-            spinners.mount(vec![(slot, 1.0)], &mut scene, pixel, Instant::now());
+            spinners.mount(
+                vec![(slot, Motion::Ring(1.0))],
+                &mut scene,
+                pixel,
+                Instant::now(),
+            );
             assert_eq!(spinners.deadline().is_some(), expected);
         }
     }
@@ -504,7 +594,7 @@ mod tests {
         let mut slots = Vec::new();
         let mut mark = |scene: &mut Scene, x, y| {
             let slot = scene.primitives.len();
-            slots.push((slot, 0.1));
+            slots.push((slot, Motion::Ring(0.1)));
             scene.push_transform(transform(x, y));
             scene.pop_transform();
             slot
@@ -567,10 +657,10 @@ mod tests {
         scene.pop_transform();
         let outside = mark(&mut scene, 48.0, 48.0);
 
-        let mut spinners = Spinners::default();
+        let mut spinners = Animations::default();
         spinners.mount(slots, &mut scene, 0.0, Instant::now());
         assert_eq!(
-            spinners.slots,
+            indices(&spinners),
             [rotated, partial, exposed, sibling, outside]
         );
     }
@@ -592,8 +682,8 @@ mod tests {
             crate::capture_scene_rgba(&gpu, app.scene(), app.text_system.as_ref(), None).unwrap()
         };
         let first = capture(&app);
-        let start = app.spinners.anchor.unwrap();
-        app.spinners
+        let start = app.animations.anchor.unwrap();
+        app.animations
             .tick(&mut app.scene, start + Duration::from_millis(250));
         let quarter = capture(&app);
         let id = app
@@ -631,13 +721,13 @@ mod tests {
 
     #[test]
     fn spinner_scroll_clipping_suspends_and_resumes_frame_demand() {
-        use mikui_core::components::{ScrollArea, Skeleton};
+        use mikui_core::components::ScrollArea;
         let core = Mikui::new().child(
             ScrollArea::new().class("h-9").child(
                 View::new()
                     .class("flex flex-col")
                     .child(Spinner::new())
-                    .child(Skeleton::new().height(100.0)),
+                    .child(View::new().class("h-25")),
             ),
         );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
@@ -670,7 +760,7 @@ mod tests {
             app.set_theme(theme);
             app.rebuild_scene_from_tree();
             assert!(app.hit_test_entries().is_empty());
-            assert_eq!(app.spinners.slots.len(), 2);
+            assert_eq!(app.animations.slots.len(), 2);
             for (i, &color) in [
                 theme.tokens.muted_foreground,
                 theme.tokens.surface_foreground,
@@ -682,7 +772,7 @@ mod tests {
                 let rect = app.layouts.iter().find(|l| l.node == id).unwrap().rect;
                 assert_eq!(rect.size.width, [16., 24.][i]);
                 assert_eq!(rect.size.height, rect.size.width);
-                let slot = app.spinners.slots[i];
+                let slot = app.animations.slots[i].0;
                 let Primitive::PushTransform(t) = app.scene.primitives[slot] else {
                     panic!()
                 };
@@ -697,13 +787,13 @@ mod tests {
             }
         }
         assert!(!app.focus_node(children[0]));
-        let anchor = app.spinners.anchor.unwrap();
-        assert!(!app.spinners.tick(&mut app.scene, anchor));
+        let anchor = app.animations.anchor.unwrap();
+        assert!(!app.animations.tick(&mut app.scene, anchor));
         for (ms, turn) in [(250, 0.25), (500, 0.5), (1000, 0.0), (2250, 0.25)] {
             assert!(app
-                .spinners
+                .animations
                 .tick(&mut app.scene, anchor + Duration::from_millis(ms)));
-            for &slot in &app.spinners.slots {
+            for &(slot, _) in &app.animations.slots {
                 let Primitive::PushTransform(t) = app.scene.primitives[slot] else {
                     panic!()
                 };
@@ -716,7 +806,7 @@ mod tests {
             .set_class(children[0], "hidden")
             .unwrap();
         assert!(app.update_frame());
-        assert_eq!(app.spinners.slots.len(), 1);
+        assert_eq!(app.animations.slots.len(), 1);
         assert!(app.on_about_to_wait_tick().is_some());
         app.surface_occluded = true;
         assert!(app.on_about_to_wait_tick().is_none());
@@ -741,5 +831,288 @@ mod tests {
         assert!(app.update_frame());
         assert!(app.on_about_to_wait_tick().is_none());
         assert!(!app.update_frame());
+    }
+
+    mod fade {
+        use super::*;
+        use crate::types::{linear_to_srgb, srgb_to_linear, Color, Quad};
+        use mikui_core::components::{ScrollArea, Skeleton};
+
+        fn app(view: View, theme: WgpuTheme) -> WgpuApp {
+            let core = Mikui::new().child(view);
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            app.set_theme(theme);
+            app.set_surface_size(640, 480, 1.0);
+            assert!(app.update_frame());
+            app
+        }
+
+        /// Each placeholder's quad with the transform that fades it.
+        fn painted(app: &WgpuApp) -> Vec<(Quad, f32)> {
+            app.scene
+                .primitives
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [Primitive::PushTransform(t), Primitive::Quad(q)] => Some((*q, t.opacity)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn sizes(app: &WgpuApp) -> Vec<(f32, f32)> {
+            painted(app)
+                .iter()
+                .map(|(q, _)| {
+                    assert!(
+                        app.layouts.iter().any(|l| l.rect == q.rect),
+                        "painted {:?} is no node's box",
+                        q.rect
+                    );
+                    (q.rect.size.width.round(), q.rect.size.height)
+                })
+                .collect()
+        }
+
+        fn bar(class: &str) -> Skeleton {
+            Skeleton::new().height(16.0).class(class)
+        }
+
+        #[test]
+        fn the_bar_is_painted_at_the_size_layout_gave_it() {
+            let view = View::new()
+                .class("flex flex-col w-80 gap-2")
+                .child(
+                    View::new()
+                        .class("flex gap-4")
+                        .child(bar("flex-1"))
+                        .child(Skeleton::new().width(96.0).height(16.0)),
+                )
+                .child(Skeleton::new().class("w-10 h-10"));
+            // What 96 px and a 16 px gap leave of 320 px.
+            assert_eq!(
+                sizes(&app(view, WgpuTheme::default())),
+                [(208.0, 16.0), (96.0, 16.0), (40.0, 40.0)]
+            );
+        }
+
+        #[test]
+        #[ignore = "the engine drops w-full, w-2/3 and aspect-video (#1368)"]
+        fn bars_follow_width_and_aspect_classes() {
+            let view = View::new()
+                .class("flex flex-col w-80 gap-2")
+                .child(bar("w-full"))
+                .child(bar("w-2/3"))
+                .child(Skeleton::new().class("aspect-video w-full"));
+            assert_eq!(
+                sizes(&app(view, WgpuTheme::default())),
+                [(320.0, 16.0), (213.0, 16.0), (320.0, 180.0)]
+            );
+        }
+
+        #[test]
+        fn fill_and_radius_come_from_the_reference_and_the_class() {
+            for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+                let view = View::new()
+                    .class("flex flex-col")
+                    .child(Skeleton::new())
+                    .child(
+                        Skeleton::new()
+                            .width(48.0)
+                            .height(40.0)
+                            .class("rounded-full"),
+                    );
+                let quads = painted(&app(view, theme));
+                let radii: Vec<f32> = quads.iter().map(|(q, _)| q.corner_radii.top_left).collect();
+                // The measured 8 px, and half the shorter side.
+                assert_eq!(radii, [8.0, 20.0]);
+                for (quad, opacity) in quads {
+                    assert_eq!(quad.fill, theme.tokens.muted);
+                    assert_eq!(opacity, 1.0);
+                }
+            }
+        }
+
+        /// The reference's curve as a fine polyline: no solver.
+        fn eased(x: f64) -> f64 {
+            let at = |p1: f64, p2: f64, t: f64| {
+                let u = 1. - t;
+                3. * u * u * t * p1 + 3. * u * t * t * p2 + t * t * t
+            };
+            let mut before = (0., 0.);
+            for step in 1..=100_000 {
+                let t = f64::from(step) / 100_000.;
+                let point = (at(0.4, 0.6, t), at(0., 1., t));
+                if point.0 >= x {
+                    let along = (x - before.0) / (point.0 - before.0);
+                    return before.1 + (point.1 - before.1) * along;
+                }
+                before = point;
+            }
+            1.
+        }
+
+        /// CSS opacity at times of the clock: 1 and 0.5 at the ends of each
+        /// half of the 2 s cycle.
+        const TIMES: [(u64, f64); 6] = [
+            (0, 0.),
+            (500, 0.5),
+            (1000, 1.),
+            (1500, 0.5),
+            (2000, 0.),
+            (300, 0.3),
+        ];
+
+        fn css_opacity(halves: f64) -> f64 {
+            1. - 0.5 * eased(halves)
+        }
+
+        /// What a browser shows: a blend of the encoded values.
+        fn browser(fill: Color, backdrop: Color, opacity: f64) -> [f64; 3] {
+            [
+                (fill.r, backdrop.r),
+                (fill.g, backdrop.g),
+                (fill.b, backdrop.b),
+            ]
+            .map(|(f, b)| 255. * (f64::from(b) + f64::from(f - b) * opacity))
+        }
+
+        #[test]
+        fn the_pulse_shows_the_browsers_colour_at_each_time() {
+            for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+                let mut app = app(View::new().child(Skeleton::new()), theme);
+                let anchor = app.animations.anchor.unwrap();
+                let (fill, backdrop) = (theme.tokens.muted, theme.tokens.surface);
+                for (millis, halves) in TIMES {
+                    app.animations
+                        .sample(&mut app.scene, anchor + Duration::from_millis(millis));
+                    let alpha = painted(&app)[0].1;
+                    let shown = [
+                        (fill.r, backdrop.r),
+                        (fill.g, backdrop.g),
+                        (fill.b, backdrop.b),
+                    ]
+                    .map(|(f, b)| {
+                        let linear = srgb_to_linear(f) * alpha + srgb_to_linear(b) * (1.0 - alpha);
+                        f64::from(linear_to_srgb(linear)) * 255.
+                    });
+                    let expected = browser(fill, backdrop, css_opacity(halves));
+                    for (shown, expected) in shown.iter().zip(expected) {
+                        assert!(
+                            (shown - expected).abs() < 0.6,
+                            "{millis} ms: {shown}, a browser shows {expected}"
+                        );
+                    }
+                }
+                assert!(!app.core().unwrap().borrow().tree().is_dirty());
+            }
+        }
+
+        #[cfg(feature = "gpu-tests")]
+        #[test]
+        fn the_pulse_gpu_pixel_is_the_browsers() {
+            let backends = if cfg!(target_os = "macos") {
+                wgpu::Backends::METAL
+            } else {
+                wgpu::Backends::VULKAN
+            };
+            let gpu = crate::OffscreenRenderer::with_backends(backends, 32, 32).unwrap();
+            let theme = WgpuTheme::dark();
+            let core = Mikui::new().child(Skeleton::new().width(32.0).height(32.0));
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            app.set_theme(theme);
+            app.set_surface_size(32, 32, 1.0);
+            assert!(app.update_frame());
+            let anchor = app.animations.anchor.unwrap();
+            app.animations
+                .tick(&mut app.scene, anchor + Duration::from_millis(1000));
+            // What the walk assumes is behind the tree.
+            let surface = theme.tokens.surface.with_alpha(1.0);
+            // The window's own colour, below the placeholder.
+            let mut scene = app.scene().clone();
+            scene.primitives.insert(
+                0,
+                Primitive::Quad(Quad {
+                    rect: Rect::new(Point::new(0.0, 0.0), scene.viewport),
+                    fill: surface,
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                }),
+            );
+            let image =
+                crate::capture_scene_rgba(&gpu, &scene, app.text_system.as_ref(), None).unwrap();
+            let pixel = &image[(16 * 32 + 16) * 4..][..3];
+            let expected = browser(theme.tokens.muted, surface, 0.5);
+            eprintln!("painted {pixel:?}, a browser shows {expected:?}");
+            // The capture stores linear 8-bit colour, as a transparent window
+            // does, which costs a dark colour two levels. Without the
+            // correction of the alpha it would be four levels too light.
+            for (&shown, expected) in pixel.iter().zip(expected) {
+                assert!((f64::from(shown) - expected).abs() <= 2.5, "{pixel:?}");
+            }
+        }
+
+        #[test]
+        fn only_a_placeholder_in_view_asks_for_frames() {
+            let mut hidden = app(
+                View::new().child(Skeleton::new().class("hidden")),
+                WgpuTheme::default(),
+            );
+            assert!(hidden.on_about_to_wait_tick().is_none());
+
+            let view = View::new().child(
+                ScrollArea::new().class("h-9").child(
+                    View::new()
+                        .class("flex flex-col")
+                        .child(Skeleton::new())
+                        .child(View::new().class("h-25")),
+                ),
+            );
+            let mut scrolled = app(view, WgpuTheme::default());
+            let area = scrolled.scroll_area_ids()[0];
+            assert!(scrolled.on_about_to_wait_tick().is_some());
+            assert!(scrolled.scroll_area_by(area, 60.0));
+            assert!(scrolled.on_about_to_wait_tick().is_none());
+            let later = Instant::now() + FRAME;
+            assert!(!scrolled.animations.tick(&mut scrolled.scene, later));
+            assert!(scrolled.scroll_area_by(area, -60.0));
+            assert!(scrolled.on_about_to_wait_tick().is_some());
+        }
+
+        #[test]
+        fn a_corner_cut_away_by_a_rounded_clip_asks_for_no_frame() {
+            let viewport = Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0));
+            let clip = (viewport, Some(CornerRadii::all(32.0)));
+            let seen = |x, side| {
+                rect_visible(
+                    Rect::new(Point::new(x, x), Size::new(side, side)),
+                    ActiveTransform::IDENTITY,
+                    viewport,
+                    &[clip],
+                    0.0,
+                )
+            };
+            assert!(!seen(0.0, 8.0));
+            assert!(seen(0.0, 16.0));
+            assert!(!seen(64.0, 8.0));
+        }
+
+        #[test]
+        fn a_spinner_and_a_placeholder_share_one_deadline() {
+            let view = View::new()
+                .class("flex")
+                .child(Spinner::new())
+                .child(Skeleton::new());
+            let mut app = app(view, WgpuTheme::default());
+            assert_eq!(app.animations.slots.len(), 2);
+            let now = app.animations.anchor.unwrap() + Duration::from_millis(500);
+            assert!(app.animations.tick(&mut app.scene, now));
+            assert_eq!(app.animations.deadline(), Some(now + FRAME));
+            assert!(painted(&app)[0].1 < 1.0);
+            assert!(app
+                .scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PushTransform(t) if t.rotation == 0.5 * TAU)));
+        }
     }
 }

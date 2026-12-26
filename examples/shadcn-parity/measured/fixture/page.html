@@ -11,6 +11,8 @@
         animation: breathe 3s ease-in-out infinite; height: 30px; transition: background-color 1s; }
       .block.pill { border-radius: 9999999px; }
       [data-size=large] .block { height: 60px; }
+      .lamp { opacity: 0.8; animation: dim 2s linear infinite; }
+      @keyframes dim { from { opacity: 1; } 50% { opacity: 0.2; } }
       .glow { box-shadow: 0 0 4px var(--ink); }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
@@ -25,5 +27,6 @@
     <div data-size="small" style="width: 200px"><div class="block"></div><div class="block pill"></div></div>
     <div data-size="large" style="width: 300px"><div class="block"></div><div class="block pill"></div></div>
     <div class="glow"></div>
+    <div class="lamp"></div>
   </body>
 </html>
