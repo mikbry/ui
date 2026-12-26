@@ -809,10 +809,17 @@ export function collectSources() {
         if (id === 'controlled') ref.Label = tsx('ui/label');
       }
       if (component === 'switch') {
-        rust.Component = excerpt('crates/core/src/components/toggle.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['Headless behavior'] = excerpt('crates/core/src/headless/toggle.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
+        rust.Component = excerpt('crates/core/src/components/switch.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust.Activation = fn('crates/core/src/components/toggle.rs', 'activate');
+        rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/switch.rs');
         rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_toggle\(/, /^}/);
+        rust['DOM rules'] = excerpt('crates/web/styles.css', /^\/\* generated: switch, start/, /^\/\* generated: switch, end/);
+        rust['WebGPU host'] = excerpt('crates/graphics/src/components/toggle.rs', /^pub struct ToggleRegions/, /^#\[cfg\(test\)\]/, -2);
         rust['Field labelling'] = excerpt('crates/core/src/components/field.rs', /^impl Field \{/, /^}/);
+        if (id === 'choice-card') {
+          rust['Card values'] = excerpt('crates/style/src/measured/shadcn_nova/choice_card.rs');
+          rust['Card rules'] = excerpt('crates/web/styles.css', /^\/\* generated: choice-card, start/, /^\/\* generated: choice-card, end/);
+        }
         ref['Reference frame'] = tsx('switch-examples');
         if (id === 'demo') ref.Label = tsx('ui/label');
         if (['description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl'].includes(id)) ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
@@ -1113,7 +1120,7 @@ export function collectSources() {
         for (const [part, ids] of Object.entries(controls)) {
           if (!ids.includes(id) && !(checkout && ['input','select','checkbox','button','textarea'].includes(part))) continue;
           ref[part] = tsx('ui/' + part + (id === 'rtl' && part === 'button' ? '-rtl' : ''));
-          const api = ({input: 'text_field', switch: 'toggle', 'radio-group': id === 'choice-card' ? 'radio_cards' : 'radio_group'})[part] ?? part;
+          const api = ({input: 'text_field', 'radio-group': id === 'choice-card' ? 'radio_cards' : 'radio_group'})[part] ?? part;
           if (part !== 'slider') rust[part] = excerpt('crates/core/src/components/' + api + '.rs');
         }
         if (checkout) {
@@ -1135,6 +1142,7 @@ export function collectSources() {
           rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
         }
         if (id === 'choice-card') rust['Choice recipe'] = excerpt('crates/style/src/choice.rs');
+        if (id === 'switch') rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/switch.rs');
         rust['Field parts'] = excerpt('crates/core/src/components/field.rs', /^/, /^#\[cfg\(test\)\]/, -1);
         rust['Field recipe'] = excerpt('crates/style/src/field.rs');
         rust['DOM associations'] = fn('crates/web/src/render.rs', 'apply_field_part');

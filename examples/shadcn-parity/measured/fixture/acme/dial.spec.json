@@ -1,0 +1,37 @@
+{
+  "axes": { "size": ["small", "big"], "checked": ["false", "true"] },
+  "states": ["rest", "hover", "focus"],
+  "drive": { "pointer": "#dial-{size}-{checked}", "focus": "#dial-{size}-{checked}" },
+  "parts": {
+    "dial/root": {
+      "selector": "#dial-{size}-{checked}",
+      "web": ".dial-control",
+      "target": { "tag": "input", "type": "checkbox" }
+    },
+    "dial/knob": {
+      "selector": "#dial-{size}-{checked}",
+      "pseudo": "::before",
+      "web": ".dial-control::before",
+      "target": { "tag": "input", "type": "checkbox" }
+    }
+  },
+  "on": {
+    "size": { "big": "[data-size=big]" },
+    "checked": { "true": ":checked" },
+    "focus": { "true": ":focus-visible" },
+    "hover": { "true": ":hover" }
+  },
+  "webOnly": {
+    "appearance": "removes the look the browser gives a form control, which the other renderers never have",
+    "content": "makes a pseudo element exist; the other renderers draw the part itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "margin-bottom": "no space around the control; the other renderers add none",
+    "margin-left": "no space around the control; the other renderers add none",
+    "margin-right": "no space around the control; the other renderers add none",
+    "margin-top": "no space around the control; the other renderers add none",
+    "outline-offset": "the outline is off: the ring is a shadow"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
+  }
+}

@@ -42,6 +42,7 @@ pub struct Label {
     class: String,
     for_id: Option<String>,
     standalone: bool,
+    disabled: bool,
     origin: crate::origin::Origin,
 }
 
@@ -54,6 +55,7 @@ impl Label {
             class: String::new(),
             for_id: None,
             standalone: false,
+            disabled: false,
         }
     }
 
@@ -72,6 +74,12 @@ impl Label {
     /// Use the standalone label recipe beside a separate control.
     pub fn standalone(mut self) -> Self {
         self.standalone = true;
+        self
+    }
+
+    /// Dim the text, for a label beside a disabled control.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -107,6 +115,9 @@ impl LowerToTree for Label {
         if self.standalone {
             tree.set_presentation(id, Passive);
             tree.set_presentation(id, ElementAttributes(vec![("data-slot", "label".into())]));
+        }
+        if self.disabled {
+            tree.set_opacity(id, mikui_style::field::field().disabled_opacity);
         }
         Ok(id)
     }
@@ -205,6 +216,16 @@ mod tests {
             panic!("expected a Text node")
         };
         assert_eq!(text.for_id, Some("email-alerts".to_string()));
+    }
+
+    #[test]
+    fn a_disabled_label_is_dimmed() {
+        for (disabled, opacity) in [(false, 1.0), (true, 0.5)] {
+            let app = Mikui::new().child(Label::new("Terms").disabled(disabled));
+            let root = app.tree().get(app.tree().root()).unwrap();
+            let node = app.tree().get(root.children[0]).unwrap();
+            assert_eq!(node.transform.opacity, opacity);
+        }
     }
 
     #[test]

@@ -1,39 +1,19 @@
 use std::rc::Rc;
 
-use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
+use super::switch::{SwitchNode, SwitchSize};
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Toggle as HeadlessToggle;
 
-/// `checked` is a start value, which the component then owns.
-const FACTS: Facts = Facts {
-    own_props: &["checked"],
-    action_props: &["on_check_action", "on_uncheck_action"],
-    ..Facts::NONE
-};
-
-/// What the toggle is called and whether it is pressed, from its properties.
-fn describe(tree: &mut AppTree, id: NodeId) {
-    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
-        return;
-    };
-    let label = props["label"].as_str().filter(|label| !label.is_empty());
-    let semantics = mikui_runtime::AccessSemantics {
-        role: mikui_runtime::AccessRole::ToggleButton(props["checked"] == true),
-        name: label.map(str::to_owned),
-        focusable: true,
-        actions: vec![mikui_runtime::AccessAction::Press],
-        ..Default::default()
-    };
-    tree.set_presentation(id, semantics);
-}
-
-/// A checked switch by default. Use [`Self::pressed`] for a toggle button.
+/// A switch by default. Use [`Self::pressed`] for a toggle button.
 ///
-/// The switch retains the original `"toggle"` wire schema and browser
-/// checkbox. A pressed button uses the same `"toggle_button"` leaf and
+/// For a switch, prefer [`super::Switch`], which also has a size, an id, an
+/// invalid state and an accessible name. This type is for the pressed button.
+///
+/// The switch is what a [`super::Switch`] of the default size lowers to, the
+/// `"toggle"` node. A pressed button uses the same `"toggle_button"` leaf and
 /// activation path as [`super::ToggleGroup`] items. Both modes support
 /// [`Self::disabled`] and [`Self::on_change`].
 ///
@@ -44,7 +24,7 @@ fn describe(tree: &mut AppTree, id: NodeId) {
 ///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
 /// ```
 pub struct Toggle {
-    label: String,
+    pub(super) label: String,
     aria_label: String,
     button: bool,
     checked: bool,
@@ -73,6 +53,11 @@ impl Toggle {
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
+    }
+
+    /// Whether this is a switch and no pressed button.
+    pub(super) fn is_switch(&self) -> bool {
+        !self.button
     }
 
     /// Render a pressed button instead of the default checked switch.
@@ -148,38 +133,18 @@ impl LowerToTree for Toggle {
                 .lower(tree, parent, class, false, !disabled, on_change);
         }
 
-        // Two fixed-value actions (one per possible new value), the same
-        // "bake the outcome into the registered closure" trick
-        // `MenuList::on_select` uses per item. Activation returns only an
-        // action id here, with no value for a single action to receive.
-        let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
-            let handler = Rc::clone(handler);
-            tree.actions_mut().register_local(move |ctx| {
-                handler(true);
-                ctx.mark_dirty();
-            })
-        });
-        let on_uncheck_action: Option<ActionId> = on_change.map(|handler| {
-            tree.actions_mut().register_local(move |ctx| {
-                handler(false);
-                ctx.mark_dirty();
-            })
-        });
-
-        let props = json!({
-            "label": label,
-            "checked": checked,
-            "disabled": disabled,
-            "on_check_action": on_check_action,
-            "on_uncheck_action": on_uncheck_action,
-        });
-        let id = tree.push_custom(parent, "toggle", props, class)?;
-        describe(tree, id);
-        tree.own_actions(id, on_check_action.into_iter().chain(on_uncheck_action));
-        tree.set_facts(id, &FACTS);
-        tree.declare_own::<mikui_runtime::AccessSemantics>(id);
-        tree.set_after_run(id, |tree, id, _| describe(tree, id));
-        Ok(id)
+        SwitchNode {
+            size: SwitchSize::Default,
+            checked,
+            disabled,
+            invalid: false,
+            label,
+            aria_label: String::new(),
+            class,
+            html_id: None,
+            on_change,
+        }
+        .lower(tree, parent)
     }
 }
 

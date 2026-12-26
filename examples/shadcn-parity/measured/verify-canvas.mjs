@@ -1,0 +1,594 @@
+// Every stored cell of a spec with "webgpu" in "verify.renderers", on the
+// WebGPU page of its specimens, reached with real pointer and keyboard input.
+// "node" is a specimen's id there, and "shapes" says what paints each part: the
+// n-th shape of its node, or "hit" for its hit rect. The first part is the
+// node's box; a shadow of it is one more shape.
+//
+// The node is a control. With "views", a class, it may sit in a view with that
+// class, all of which is one more hit rect of it: "surface" then says that the
+// view is what is checked, with the shapes that cover its box. "pointers" says
+// which of the two the pointer rests on, "points" where pixels are compared
+// (fractions of the box, then pixels from there) and "under" which other part's
+// fill lies behind the node where the axes say so.
+//
+// Compared: what the painter was given, with the measured values; a few pixels,
+// with the reference's page in the same state; and, for "content", the painted
+// colour, opacity and place of each text and control, with the same page.
+import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
+import { evaluate, withPage } from '../measure-input-text.mjs';
+import { PLACE, contentOf, targets } from './content.mjs';
+import { cellValues, drive, expand, fill, layers } from './measure.mjs';
+
+// How far a box may be from the measured one, and a node's from its shape:
+// layout may round a node to whole pixels.
+const BOX = 0.05;
+const NODE = 0.5;
+// The same as CSS opacities, for what is read back from f32.
+const PAINTED_OPACITY = 0.005;
+// How far, in 8 bits, a colour may be from what CSS shows.
+const PAINTED = 1;
+const PIXEL = 1;
+const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
+
+// The canvas is either blended in linear light, where its attachment is read,
+// or drawn directly, where the screen is read. Only the direct one has layers.
+const MODES = [
+  { name: 'linear', query: '', linear: true },
+  { name: 'direct', query: '&canvasRenderMode=direct', linear: false, only: cell => cell.disabled === 'true' },
+];
+
+const decode = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const encode = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+// `[r, g, b, a]`, each from 0 to 1, over an opaque colour.
+const over = ([r, g, b, a], under, linear = false) => [r, g, b].map((v, i) => linear
+  ? encode(a * decode(v) + (1 - a) * decode(under[i]))
+  : a * v + (1 - a) * under[i]);
+const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v * 255) - Math.round(b[i] * 255))));
+const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
+
+// Runs in the page: colours as the browser converts them. The alpha is read
+// from the text, which 8 bits of premultiplied colour would lose.
+function parse(colors) {
+  const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  return colors.map(color => {
+    const match = /^(.*?)(?: \/ |, )([\d.]+)\)$/.exec(color);
+    const alpha = match && /\/|^rgba/.test(color) ? Number(match[2]) : 1;
+    const opaque = alpha === 1 || !match ? color : `${match[1].replace(/^rgba/, 'rgb')})`;
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = opaque;
+    context.fillRect(0, 0, 1, 1);
+    const data = context.getImageData(0, 0, 1, 1).data;
+    return [data[0] / 255, data[1] / 255, data[2] / 255, data[3] === 0 ? 0 : alpha];
+  });
+}
+
+const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
+  .filter(l => [l.x, l.y, l.blur, l.spread].some(length => parseFloat(length) !== 0));
+
+// Where pixels are compared, relative to the control's box: none near an edge.
+function points(box, child) {
+  const left = child.x, right = box.width - child.x - child.width;
+  const middle = box.height / 2;
+  return {
+    'beside the child': [right > left ? box.width - right / 2 : left / 2, middle],
+    'the child\'s middle': [child.x + child.width / 2, child.y + child.height / 2],
+    'the ring': [-1.5, middle],
+    'the background': [-8, middle],
+  };
+}
+
+const placed = (box, [fx, fy, dx, dy]) => [fx * box.width + dx, fy * box.height + dy];
+
+// The crop around a box that holds every point.
+const around = ({ x, y, width, height }) => ({
+  x: Math.floor(x) - 10, y: Math.floor(y) - 10,
+  width: Math.ceil(width) + 20, height: Math.ceil(height) + 20,
+});
+
+const picked = (box, clip, spots) => `Object.fromEntries(Object.entries(${JSON.stringify(spots)}).map(([name, [x, y]]) => {
+  const i = 4 * (Math.floor(${box.y} + y - ${clip.y}) * image.width + Math.floor(${box.x} + x - ${clip.x}));
+  return [name, [image.data[i] / 255, image.data[i + 1] / 255, image.data[i + 2] / 255]];
+}))`;
+
+async function screenshot(cdp, box, spots) {
+  const clip = around(box);
+  const { data } = await cdp.send('Page.captureScreenshot', { captureBeyondViewport: true, clip: { ...clip, scale: 1 } });
+  return evaluate(cdp, `(async () => {
+    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    const image = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    return ${picked(box, clip, spots)};
+  })()`, { awaitPromise: true });
+}
+
+// The canvas is as high as the window: it has to hold every specimen.
+async function size(cdp, height = 2000) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-reduced-motion', value: 'no-preference' },
+    { name: 'prefers-color-scheme', value: 'light' },
+  ] });
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+}
+
+// Adds the reference's pixels and content of one state, by pointer and specimen.
+async function readReference(url, spec, instances, page, pointers, passes, state, read) {
+  const root = Object.values(spec.parts)[0];
+  await withPage(url, async cdp => {
+    await size(cdp);
+    await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
+    [read.backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
+    read.height = await evaluate(cdp, 'document.documentElement.scrollHeight');
+    for (let pass = 0; pass < passes(state); pass++) {
+      const list = instances.filter(i => !i.unreachable(state)).map(instance => ({
+        ...instance,
+        pointer: fill(pointers[pass].reference ?? spec.drive.pointer, { specimen: instance.specimen }),
+        focus: fill(spec.drive.focus, { specimen: instance.specimen }),
+      }));
+      const missed = await drive(cdp, evaluate, state, list, async instance => {
+        const key = `${state} ${pass} ${instance.id}`;
+        const measured = spec.verify.surface ? fill(root.selector, { specimen: instance.specimen }) : instance.focus;
+        const box = await evaluate(cdp, `(() => {
+          for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+          const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
+          return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
+        })()`);
+        read.pixels.set(key, await screenshot(cdp, box, instance.spots));
+        if (spec.verify.content) {
+          read.content.set(key, await contentOf(cdp, evaluate, fill(root.selector, { specimen: instance.specimen }),
+            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));
+        }
+      });
+      if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].id}`);
+    }
+  });
+}
+
+const mouse = (cdp, type, { x, y }, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+const away = { x: 1, y: 1 };
+async function tab(cdp) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  }
+}
+
+// Drives the canvas through `states` and calls `read` with each instance and
+// its node's report while the state holds.
+async function driveCanvas(cdp, states, instances, report, missing, pointers) {
+  const nodes = async () => {
+    await evaluate(cdp, settle, { awaitPromise: true });
+    return new Map((await report()).map(node => [node.props.id, node]));
+  };
+  const origin = await evaluate(cdp, `(() => {
+    const box = document.querySelector('canvas').getBoundingClientRect();
+    return { x: box.x + scrollX, y: box.y + scrollY };
+  })()`);
+  const rest = await nodes();
+  // The middle of what the pointer of this pass rests on.
+  const centre = (node, pass) => {
+    const [x, y, width, height] = pointers[pass].canvas === 'view' ? node.view.box : node.control.shapes[0].rect;
+    return { x: origin.x + x + width / 2, y: origin.y + y + height / 2 };
+  };
+  const found = instances.filter(instance => {
+    const node = rest.get(instance.id);
+    if (!node?.shapes.length) missing(instance, node ? 'no shape' : 'no node');
+    return node?.shapes.length;
+  });
+  // A click on the canvas's empty corner takes focus from every node.
+  const blur = async () => {
+    const corner = { x: origin.x + 2, y: origin.y + 2 };
+    await mouse(cdp, 'mouseMoved', corner);
+    await mouse(cdp, 'mousePressed', corner, { button: 'left', buttons: 1, clickCount: 1 });
+    await mouse(cdp, 'mouseReleased', corner, { button: 'left', clickCount: 1 });
+  };
+  return async read => {
+    for (const { state, hover, focus, pressed, pass } of states) {
+      const reachable = found.filter(instance => !instance.unreachable(state));
+      if (!focus) {
+        await blur();
+        if ([...(await nodes()).values()].some(node => node.focused)) {
+          missing({ id: state, key: () => state }, 'a node kept focus');
+        }
+      }
+      await mouse(cdp, 'mouseMoved', away);
+      if (focus) {
+        const left = new Map(reachable.map(instance => [instance.id, instance]));
+        await evaluate(cdp, `document.querySelector('canvas').focus()`);
+        for (let step = 0; step < 3 * found.length && left.size; step++) {
+          await tab(cdp);
+          let now = await nodes();
+          const focused = [...now.values()].find(node => node.focused);
+          if (!focused) {
+            await evaluate(cdp, `document.querySelector('canvas').focus()`);
+            continue;
+          }
+          const instance = left.get(focused.props.id);
+          if (!instance) continue;
+          if (hover) {
+            await mouse(cdp, 'mouseMoved', centre(focused, pass));
+            now = await nodes();
+          }
+          await read(state, pass, instance, now.get(instance.id), origin);
+          await mouse(cdp, 'mouseMoved', away);
+          left.delete(instance.id);
+        }
+        for (const instance of left.values()) missing(instance, `never focused in ${state}`);
+        // A disabled control takes no focus.
+        for (let step = 0; step <= found.length; step++) {
+          await tab(cdp);
+          const focused = [...(await nodes()).values()].find(node => node.focused);
+          if (focused?.props.disabled) missing({ id: focused.props.id, key: () => focused.props.id }, 'focused while disabled');
+        }
+        continue;
+      }
+      if (!hover) {
+        const now = await nodes();
+        for (const instance of reachable) await read(state, pass, instance, now.get(instance.id), origin);
+        continue;
+      }
+      for (const instance of reachable) {
+        const point = centre(rest.get(instance.id), pass);
+        await mouse(cdp, 'mouseMoved', point);
+        const before = pressed && (await nodes()).get(instance.id).props.checked;
+        if (pressed) await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
+        await read(state, pass, instance, (await nodes()).get(instance.id), origin);
+        if (pressed) {
+          // Released elsewhere, so that nothing is clicked.
+          await mouse(cdp, 'mouseMoved', away, { button: 'left', buttons: 1 });
+          await mouse(cdp, 'mouseReleased', away, { button: 'left', clickCount: 1 });
+          if (before !== (await nodes()).get(instance.id).props.checked) missing(instance, 'toggled by a press');
+        }
+      }
+    }
+  };
+}
+
+// What the painter was given for one node, against the cell of each part.
+function compareReport(differ, spec, cells, node, { backdrop, mode, colors }) {
+  const ids = Object.keys(spec.parts);
+  const style = cells[ids[0]].style;
+  const length = value => parseFloat(wanted(value));
+  const color = value => colors.get(wanted(value));
+  const opacity = Number(style.opacity);
+  const layered = !mode.linear && opacity < 1;
+  // A view's own shapes are those that cover its box: the rest are inside it.
+  if (spec.verify.surface) {
+    const [bx, by, bw, bh] = node.box;
+    const covers = ({ rect: [x, y, w, h] }) =>
+      x <= bx + NODE && y <= by + NODE && x + w >= bx + bw - NODE && y + h >= by + bh - NODE;
+    node = { ...node, shapes: node.shapes.filter(covers) };
+    if (!node.shapes.length) return differ(ids[0], 'painted shapes', 'some', 'none');
+  }
+  const [ring, ...more] = shadows(style['box-shadow']);
+  if (more.length) differ(ids[0], 'shadows', 1, 1 + more.length);
+  const painted = ids.filter(id => spec.verify.shapes[id] !== 'hit');
+  const count = painted.length + (ring ? 1 : 0);
+  if (node.shapes.length !== count) return differ(ids[0], 'painted shapes', count, node.shapes.length);
+  const first = node.shapes[spec.verify.shapes[ids[0]]];
+  const [left, top, width, height] = first.rect;
+
+  const box = (part, what, found, expected, tolerance = BOX) => found.forEach((value, i) => {
+    if (!(Math.abs(value - expected[i]) <= tolerance)) {
+      differ(part, `${what} ${['x', 'y', 'width', 'height'][i]}`, expected[i], Number(value.toFixed(2)));
+    }
+  });
+  // Under a layer the shapes are the enabled look, which the layer then fades.
+  const group = seen => layered || opacity === 1 ? seen : over([...seen, opacity], backdrop);
+  // What the target shows of a painted colour over an opaque one.
+  const shown = (ink, under) => over(ink, under, mode.linear);
+  const paint = (part, what, ink, expected, under, painted) => {
+    const seen = shown(ink, painted);
+    const want = group(over(expected, under));
+    if (apart(seen, want) > PAINTED) differ(part, what, `${bytes(want)} on screen`, `${bytes(seen)} from ${ink.map(v => v.toFixed(3))}`);
+  };
+  const radii = (part, shape, value, [, , width, height], extra = 0) => {
+    const half = Math.min(width, height) / 2;
+    const want = Math.min(wanted(value) === 'full' ? Infinity : length(value) + extra, half);
+    const found = shape.radii?.map(radius => Math.min(radius, half));
+    if (!found?.every(radius => Math.abs(radius - want) <= 0.01)) differ(part, 'radius', want, found);
+  };
+  const faded = (part, shape) => {
+    if (shape.opacity !== 1) differ(part, 'transform opacity', 1, shape.opacity);
+    if (shape.layers.length !== (layered ? 1 : 0)) differ(part, 'layers', layered ? 1 : 0, shape.layers.length);
+    else if (layered) {
+      const [{ opacity: found, rect: [x, y, w, h] }] = shape.layers;
+      if (Math.abs(found - opacity) > 1e-3) differ(part, 'group opacity', opacity, found);
+      const [sx, sy, sw, sh] = shape.rect;
+      if (!(x <= sx && y <= sy && x + w >= sx + sw && y + h >= sy + sh)) differ(part, 'layer', 'around the shape', [x, y, w, h]);
+    }
+  };
+
+  // The colour under each part's own, as CSS has it and as painted.
+  let under = backdrop, painting = backdrop;
+  for (const [i, id] of ids.entries()) {
+    const { style, box: measured } = cells[id];
+    if (spec.verify.shapes[id] === 'hit') {
+      if (node.hits.length !== 1) differ(id, 'hit rects of the control alone', 1, node.hits.length);
+      else {
+        const [x, y, w, h] = node.hits[0];
+        box(id, 'box', [x - left, y - top, w, h], [measured.x, measured.y, measured.width, measured.height]);
+      }
+      continue;
+    }
+    const shape = node.shapes[spec.verify.shapes[id]];
+    const [x, y, w, h] = shape.rect;
+    box(id, 'box', [x - left, y - top, w, h], [i ? measured.x : 0, i ? measured.y : 0, measured.width, measured.height]);
+    faded(id, shape);
+    radii(id, shape, style['border-top-left-radius'], shape.rect);
+    const background = color(style['background-color']);
+    // Nothing is painted for a fill that shows nothing.
+    const ink = shape.fill ?? (background[3] === 0 ? [0, 0, 0, 0] : null);
+    if (!ink) {
+      differ(id, 'fill', wanted(style['background-color']), 'none');
+      continue;
+    }
+    // A child that lets its parent show through is not the reference's.
+    if (i && opacity < 1 && !layered && ink[3] !== 1) differ(id, 'fill alpha', 1, ink[3]);
+    paint(id, 'fill', ink, background, under, painting);
+    const inside = over(background, under), painted = shown(ink, painting);
+    const sides = ['top', 'right', 'bottom', 'left'];
+    const borderWidth = length(style['border-top-width']);
+    const border = borderWidth ? color(style['border-top-color']) : [0, 0, 0, 0];
+    if (sides.some(side => length(style[`border-${side}-width`]) !== borderWidth)) differ(id, 'border widths', 'the same', 'not');
+    if (border[3] > 0) {
+      if (!shape.border) differ(id, 'border', wanted(style['border-top-color']), 'none');
+      else {
+        paint(id, 'border', shape.border.color, border, inside, painted);
+        if (Math.abs(shape.border.width - borderWidth) > 1e-3) differ(id, 'border width', borderWidth, shape.border.width);
+      }
+    } else if (shape.border && shape.border.color[3] > 0) {
+      differ(id, 'border', 'none', shape.border.color);
+    }
+    if (!i) [under, painting] = [inside, painted];
+  }
+  const nodeBox = node.box;
+  box(ids[0], 'node box', nodeBox, first.rect, NODE);
+
+  if (ring) {
+    const shape = node.shapes.at(-1);
+    const spread = parseFloat(ring.spread);
+    faded(ids[0], shape);
+    box(ids[0], 'ring', shape.rect, [left - spread, top - spread, width + 2 * spread, height + 2 * spread]);
+    radii(ids[0], shape, style['border-top-left-radius'], shape.rect, spread);
+    if (shape.fill && shape.fill[3] !== 0) differ(ids[0], 'ring fill', 'none', shape.fill);
+    if (!shape.border) differ(ids[0], 'ring', wanted(ring.color), 'none');
+    else {
+      if (Math.abs(shape.border.width - spread) > 1e-3) differ(ids[0], 'ring width', spread, shape.border.width);
+      paint(ids[0], 'ring colour', shape.border.color, color(ring.color), backdrop, backdrop);
+    }
+  }
+}
+
+// The painted texts and control of one view against the reference's.
+function compareContent(differ, spec, want, node, texts, mirrored) {
+  const [left, top, width, height] = node.view?.box ?? node.box;
+  const inside = ({ x, y }) => x >= left && x < left + width && y >= top && y < top + height;
+  let compared = 0;
+  for (const [part, item] of Object.entries(spec.verify.content)) {
+    const theirs = want?.[part];
+    const found = item.text
+      ? texts.filter(text => text.text === item.text && inside(text))
+      : node.control.shapes.slice(0, 1).map(({ rect: [x, y, width, height] }) => ({ x, y, width, height }));
+    if (theirs?.count !== 1 || found.length !== 1) {
+      differ(part, 'painted', 1, `${found.length} for ${theirs?.count ?? 0} on the reference`);
+      continue;
+    }
+    compared++;
+    const [ours] = found;
+    const place = {
+      start: mirrored ? left + width - ours.x - ours.width : ours.x - left,
+      y: ours.y - top, width: ours.width, height: ours.height,
+    };
+    // A text's box may be as wide as its column: only its start is compared.
+    for (const side of item.text ? ['start', 'y', 'height'] : ['start', 'y', 'width', 'height']) {
+      if (!(Math.abs(theirs[side] - place[side]) <= PLACE)) {
+        differ(part, `place ${side}`, Number(theirs[side].toFixed(2)), Number(place[side].toFixed(2)));
+      }
+    }
+    if (!item.text) continue;
+    for (const name of ['size', 'weight']) {
+      if (ours[name] !== theirs[name]) differ(part, name, theirs[name], ours[name]);
+    }
+    const ink = ours.color.slice(0, 3).map(v => Math.round(v * 255));
+    if (ink.some((v, i) => Math.abs(theirs.color[i] - v) > PAINTED)) differ(part, 'colour', theirs.color, ink);
+    // A faded text may carry its opacity in its colour's alpha.
+    const [wanted, seen] = [theirs.opacity * theirs.color[3] / 255, ours.opacity * ours.color[3]];
+    if (!(Math.abs(wanted - seen) <= PAINTED_OPACITY)) differ(part, 'opacity', wanted, seen);
+  }
+  return compared;
+}
+
+async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes) {
+  await withPage(url, async cdp => {
+    await size(cdp, Math.max(2000, Math.ceil(reference.height) + 200));
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
+    });
+    const previous = await evaluate(cdp, 'performance.timeOrigin');
+    await cdp.send('Page.reload');
+    for (const end = Date.now() + 60000; ; await delay(100)) {
+      try {
+        if (await evaluate(cdp, `performance.timeOrigin !== ${previous} && document.documentElement.dataset.smoke === 'pass'`)) break;
+      } catch {} // The page is being replaced.
+      if (Date.now() > end) throw new Error(`${url}: the canvas is not ready`);
+    }
+    await delay(500);
+    const run = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
+    // Each control, with the view around it that has the class.
+    const report = async () => {
+      const controls = await run('return JSON.parse(api.debug_painted_shapes());');
+      const views = spec.verify.views
+        ? await run(`return JSON.parse(api.debug_painted_views(${JSON.stringify(spec.verify.views)}));`) : [];
+      const around = new Map(views.map(view => [view.props.id, view]));
+      return controls.map(control => {
+        const view = around.get(control.props.id);
+        const checked = spec.verify.surface ? view ?? { props: control.props, shapes: [] } : control;
+        return { ...checked, control, view };
+      });
+    };
+    if (await run('return api.debug_uses_readable_srgb();') !== mode.linear) throw new Error(`${url}: not drawn in ${mode.name} mode`);
+    const states = Array.from({ length: passes(state) }, (_, pass) => ({
+      state,
+      pass,
+      hover: state.includes('hover') || state === 'pressed',
+      focus: state.startsWith('focus'),
+      pressed: state === 'pressed',
+    }));
+    const through = await driveCanvas(cdp, states, instances, report, (instance, what) =>
+      differ(Object.keys(spec.parts)[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
+    await through(async (state, pass, instance, node, origin) => {
+      const key = instance.key(state);
+      const at = (part, property, expected, found) =>
+        differ(part, `${key} ${mode.name}`, property, expected, found);
+      const root = Object.keys(spec.parts)[0];
+      const cells = Object.fromEntries(Object.keys(spec.parts).map(id => [id, instance.cell(id, state)]));
+      if (Object.values(cells).some(cell => !cell)) return at(root, 'cell', 'one', 'none');
+      let backdrop = reference.backdrop;
+      if (instance.under) {
+        if (!node.view) return at(root, 'view around the control', 'one', 'none');
+        const fill = instance.under(state);
+        if (fill === undefined) return at(root, 'cell of what lies under it', 'one', 'none');
+        backdrop = over(colors.get(wanted(fill)), backdrop);
+      }
+      let painted = node;
+      if (node.view) {
+        // The view's own hit rect is its box: the rest are the control's.
+        const whole = hit => hit.every((v, i) => Math.abs(v - node.view.box[i]) <= NODE);
+        const found = node.control.hits.filter(whole).length;
+        if (found !== 1) at(root, 'hit rects of all the view', 1, found);
+        if (!spec.verify.surface) painted = { ...node, hits: node.hits.filter(hit => !whole(hit)) };
+      }
+      compareReport(at, spec, cells, painted, { backdrop, mode, colors });
+      tally.cells[mode.name].add(`${key} ${pass}`);
+      if (spec.verify.content) {
+        const texts = await run('return JSON.parse(api.debug_texts());');
+        tally.content += compareContent(at, spec, reference.content.get(`${state} ${pass} ${instance.id}`), node,
+          texts, page.dir !== 'ltr');
+      }
+      const first = spec.verify.surface ? node.box : node.shapes[0]?.rect;
+      if (!first) return at(root, 'shape', 'one', 'none');
+      const [x, y, width, height] = first;
+      const box = { x: origin.x + x, y: origin.y + y, width, height };
+      const clip = around(box);
+      // A software adapter may be late to show a presented canvas.
+      const shot = async () => {
+        for (let attempt = 1; ; attempt++) {
+          const taken = await screenshot(cdp, box, instance.spots);
+          const blank = Object.values(taken).every(color => color.every(v => v === 0));
+          if (!blank) return taken;
+          if (attempt === 10) return;
+          await delay(100);
+        }
+      };
+      const found = mode.linear
+        ? await evaluate(cdp, `(async () => {
+            await window.messagePaintDone();
+            const image = await window.readMessagePaint(${clip.x} - scrollX, ${clip.y} - scrollY, ${clip.width}, ${clip.height});
+            return ${picked(box, clip, instance.spots)};
+          })()`, { awaitPromise: true })
+        : await shot();
+      if (!found) return at(Object.keys(spec.parts)[0], 'screenshot', 'drawn', 'blank');
+      tally.reads++;
+      for (const [name, color] of Object.entries(reference.pixels.get(`${state} ${pass} ${instance.id}`))) {
+        const difference = apart(color, found[name]);
+        tally.pixels++;
+        tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
+        if (difference > PIXEL) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
+      }
+    });
+  });
+}
+
+// The tasks that check one theme and direction, and what to add up after them.
+// "beneath" holds the cells of the part that lies under a node, by their key.
+export function canvasPage({ origin, system, spec, data, page, beneath, report }) {
+  const pointers = spec.verify.pointers ?? [{}];
+  const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
+  const skipped = values => Object.entries(spec.verify.skip ?? {}).some(([axis, value]) => values[axis] === value);
+  const parts = Object.fromEntries(Object.keys(spec.parts).map(id => [id, new Map(expand(data.parts[id]))]));
+  const ids = Object.keys(spec.parts);
+  const tally = {
+    cells: Object.fromEntries(MODES.map(mode => [mode.name, new Set()])),
+    reads: 0, pixels: 0, content: 0, largest: {},
+  };
+  const differ = (part, cell, property, expected, found) => report({ component: data.component, part, cell }, 'webgpu', property, expected, found);
+  const instances = page.axes.filter(axis => !skipped(axis)).map(axis => {
+    const cellOf = state => page.cells.find(c => c.state === state && c.axis === axis);
+    const key = state => cellOf(state).key;
+    const stored = state => state === 'pressed' && data.pressed ? key(state).replace('state=pressed', 'state=hover') : key(state);
+    const rest = ids.map(id => parts[id].get(key(page.states[0])));
+    // The other part's cell with this instance's axes: it has none for "when".
+    const under = beneath && Object.entries(spec.verify.under.when).every(([name, value]) => axis[name] === value)
+      ? state => {
+        const values = cellValues(stored(state));
+        for (const name of Object.keys(spec.verify.under.when)) delete values[name];
+        return beneath.get(Object.entries(values).map(pair => pair.join('=')).join(','))?.style['background-color'];
+      }
+      : undefined;
+    return {
+      under,
+      axis,
+      id: fill(spec.verify.node, axis),
+      specimen: fill(spec.specimen, axis),
+      unreachable: state => cellOf(state).unreachable,
+      key,
+      cell: (id, state) => parts[id].get(stored(state)),
+      spots: spec.verify.points
+        ? Object.fromEntries(Object.entries(spec.verify.points).map(([name, at]) => [name, placed(rest[0].box, at)]))
+        // The second part is the child of the first.
+        : points(rest[0].box, rest[1].box),
+    };
+  });
+  const query = `?component=${spec.page}&${new URLSearchParams(page.query)}`;
+  const address = fill(system.url, { component: spec.page ?? data.component, ...page.query });
+  const reference = { pixels: new Map(), content: new Map() };
+  const colors = new Map();
+  // Every state drives a browser of its own.
+  const readers = page.states.map(state => () =>
+    readReference(`${origin}/${address}`, spec, instances, page, pointers, passes, state, reference));
+  const parseColors = async () => {
+    const painted = ids.filter(id => spec.verify.shapes[id] !== 'hit');
+    const used = [...new Set([
+      ...painted.flatMap(id => [...parts[id].values()].flatMap(({ style }) => [
+        wanted(style['background-color']), wanted(style['border-top-color']),
+        ...shadows(style['box-shadow'] ?? 'none').map(layer => wanted(layer.color)),
+      ])),
+      ...[...beneath?.values() ?? []].map(({ style }) => wanted(style['background-color'])),
+    ])];
+    await withPage(`${origin}/${address}`, async cdp => {
+      const found = await evaluate(cdp, `(${parse})(${JSON.stringify(used)})`);
+      used.forEach((color, i) => colors.set(color, found[i]));
+    });
+  };
+  const tasks = MODES.flatMap(mode => page.states.map(state => () => readCanvas(
+    `${origin}/webgpu.html${query}${mode.query}`, mode, spec,
+    instances.filter(instance => mode.only?.(instance.axis) ?? true), page, state, reference, tally, differ,
+    colors, pointers, passes)));
+  // Measured data that nothing was compared with is not checked by anything.
+  const after = () => {
+    for (const mode of MODES) {
+      for (const key of parts[ids[0]].keys()) {
+        const values = cellValues(key);
+        if (values.theme !== page.theme || values.dir !== page.dir || skipped(values) || !(mode.only?.(values) ?? true)) continue;
+        const asDriven = data.pressed && values.state === 'hover' ? [key, key.replace('state=hover', 'state=pressed')] : [key];
+        for (const cell of asDriven) {
+          for (let pass = 0; pass < passes(cellValues(cell).state); pass++) {
+            if (!tally.cells[mode.name].has(`${cell} ${pass}`)) {
+              differ(ids[0], `${cell} ${mode.name}`, `comparisons with pointer ${pass}`, 'some', 'none');
+            }
+          }
+        }
+      }
+    }
+    const expected = tally.reads * Object.keys(instances[0].spots).length;
+    if (tally.pixels !== expected) differ(ids[0], `${page.theme} ${page.dir}`, 'pixels', expected, tally.pixels);
+    const elements = tally.reads * Object.keys(spec.verify.content ?? {}).length;
+    if (tally.content !== elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', elements, tally.content);
+    return tally;
+  };
+  return { before: [parseColors, ...readers], tasks, after };
+}

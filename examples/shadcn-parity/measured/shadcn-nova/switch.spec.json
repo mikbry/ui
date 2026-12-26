@@ -1,0 +1,99 @@
+{
+  "page": "switch-specimens",
+  "specimen": "[data-specimen-size={size}][data-specimen-checked={checked}][data-specimen-disabled={disabled}][data-specimen-invalid={invalid}][data-specimen-card={card}]",
+  "axes": {
+    "size": ["default", "sm"],
+    "checked": ["false", "true"],
+    "disabled": ["false", "true"],
+    "invalid": ["false", "true"],
+    "card": ["false", "true"]
+  },
+  "states": ["rest", "hover", "focus", "pressed"],
+  "unreachable": [
+    { "state": "focus", "disabled": "true" },
+    { "state": "focus-hover", "disabled": "true" }
+  ],
+  "drive": {
+    "pointer": "{specimen} [data-slot=switch]",
+    "focus": "{specimen} [data-slot=switch]"
+  },
+  "parts": {
+    "switch/root": {
+      "selector": "{specimen} [data-slot=switch]",
+      "web": "input.switch[role=switch]",
+      "every": "[data-slot=switch]",
+      "node": "switch",
+      "target": { "tag": "input", "type": "checkbox", "role": "switch" }
+    },
+    "switch/thumb": {
+      "selector": "{specimen} [data-slot=switch-thumb]",
+      "web": "input.switch[role=switch]::before",
+      "every": "[data-slot=switch-thumb]",
+      "node": "switch",
+      "target": { "tag": "input", "type": "checkbox", "role": "switch" }
+    },
+    "switch/hit-area": {
+      "selector": "{specimen} [data-slot=switch]",
+      "pseudo": "::after",
+      "inherited": [
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
+        "border-block-start-color",
+        "border-block-end-color",
+        "border-inline-start-color",
+        "border-inline-end-color",
+        "outline-color"
+      ],
+      "web": "input.switch[role=switch]::after",
+      "every": "[data-slot=switch]",
+      "node": "switch",
+      "target": { "tag": "input", "type": "checkbox", "role": "switch" }
+    }
+  },
+  "on": {
+    "size": { "sm": "[data-size=sm]" },
+    "checked": { "true": ":checked" },
+    "disabled": { "true": ":disabled" },
+    "invalid": { "true": "[aria-invalid=true]" },
+    "card": { "true": ":is(label.field-option *)" },
+    "focus": { "true": ":focus-visible" },
+    "hover": { "true": ":hover" },
+    "pressed": { "true": ":active" }
+  },
+  "webOnly": {
+    "align-items": "layout inside the control, which each renderer builds itself",
+    "content": "makes a pseudo element exist; the other renderers draw the part itself",
+    "cursor": "the pointer shape belongs to the host element",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "outline-width": "the outline is off: the ring is a shadow",
+    "pointer-events": "hit testing of the DOM; the other renderers hit test what they draw",
+    "position": "places a pseudo element against the control; the other renderers use the insets"
+  },
+  "excluded": {
+    "font-family": "the control draws no text, and an input resets this",
+    "font-size": "the control draws no text, and an input resets this",
+    "font-weight": "the control draws no text, and an input resets this",
+    "line-height": "the control draws no text, and an input resets this",
+    "color": "the control draws no text, and an input resets this",
+    "caret-color": "the control draws no text, and an input resets this",
+    "-webkit-text-fill-color": "the control draws no text, and an input resets this",
+    "-webkit-text-stroke-color": "the control draws no text, and an input resets this",
+    "column-rule-color": "the control draws no text, and an input resets this",
+    "row-rule-color": "the control draws no text, and an input resets this",
+    "text-decoration-color": "the control draws no text, and an input resets this",
+    "text-emphasis-color": "the control draws no text, and an input resets this",
+    "user-select": "the control draws no text, and an input resets this",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
+  },
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} input.switch[role=switch]",
+    "node": "s-{size}-{checked}-{disabled}-{invalid}-{card}",
+    "shapes": { "switch/root": 0, "switch/thumb": 1, "switch/hit-area": "hit" },
+    "views": "field-option",
+    "under": { "when": { "card": "true" }, "component": "choice-card", "part": "choice-card/root" }
+  }
+}

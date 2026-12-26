@@ -20,6 +20,7 @@ use crate::types::FontFaceId;
 use crate::types::{
     linear_alpha_for_srgb_blend, Color, FontWeight, Insets, Stroke, TextAlign, TextStyle,
 };
+use mikui_core::components::SwitchSize;
 use mikui_style::{ColorTokens, Oklch};
 
 /// Resolve a recipe color against the active Graphics token overrides.
@@ -1049,25 +1050,38 @@ pub struct SliderStyle {
     pub value_label_gap: f32,
 }
 
-/// Concrete, resolved toggle-switch (on/off) look-and-feel.
+/// Concrete, resolved Switch look-and-feel for one size, from the measured
+/// values. The colours are as CSS states them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToggleStyle {
     pub off_fill: Color,
     pub on_fill: Color,
+    /// The border of a valid switch without keyboard focus.
     pub track_stroke: Color,
+    pub focus_stroke: Color,
+    pub invalid_stroke: Color,
+    /// The border's width, which the thumb sits inside.
     pub track_stroke_width: f32,
-    pub thumb_fill: Color,
-    pub thumb_stroke: Color,
-    /// Gap kept between the track edge and the thumb on every side.
-    pub thumb_inset: f32,
-    /// Extra padding added to the hit rect, mirroring
-    /// [`SliderStyle::hit_padding`].
-    pub hit_padding: f32,
-    /// Text style for the optional label
-    /// [`toggle_with_label`](crate::components::toggle_with_label) paints
-    /// to the right of the track (#580).
+    /// The thumb of a switch that is off.
+    pub off_thumb_fill: Color,
+    /// The thumb of a switch that is on.
+    pub on_thumb_fill: Color,
+    /// The ring outside a focused switch.
+    pub focus_ring: Color,
+    /// The ring outside an invalid switch, focused or not.
+    pub invalid_ring: Color,
+    pub ring_width: f32,
+    /// The track's size, unless a node sets `width` or `height`.
+    pub width: f32,
+    pub height: f32,
+    pub thumb_size: f32,
+    /// How far the hit rect reaches past each side of the track.
+    pub hit_outset: Insets,
+    /// The opacity of a disabled switch as a whole.
+    pub disabled_opacity: f32,
+    /// Text style for the optional label (#580).
     pub label_style: TextStyle,
-    /// Horizontal gap between the track's right edge and the label.
+    /// Horizontal gap between the track and the label.
     pub label_gap: f32,
 }
 
@@ -1088,8 +1102,7 @@ pub struct CheckboxStyle {
     /// Fill of the inner checked/indeterminate indicator — shadcn's own
     /// `text-primary-foreground`, painted on top of `checked_fill`.
     pub indicator_fill: Color,
-    /// Extra padding added to the hit rect, mirroring
-    /// [`ToggleStyle::hit_padding`].
+    /// Extra padding added to the hit rect.
     pub hit_padding: f32,
 }
 
@@ -2094,19 +2107,53 @@ impl WgpuTheme {
             )
     }
 
-    /// Default toggle-switch look. Off = recessed sunken track, matching an
-    /// idle text input; on = primary-tinted fill, matching the slider's
-    /// filled portion.
+    /// The Switch at its default size.
     pub fn toggle(&self) -> ToggleStyle {
+        self.toggle_sized(SwitchSize::Default)
+    }
+
+    /// The Switch at `size`, with the measured metrics and this theme's
+    /// tokens.
+    pub fn toggle_sized(&self, size: SwitchSize) -> ToggleStyle {
+        use mikui_style::measured::shadcn_nova::switch as measured;
+
+        let size = match size {
+            SwitchSize::Default => measured::Size::Default,
+            SwitchSize::Sm => measured::Size::Sm,
+        };
+        let paint = |paint| crate::walker::preformatted::color(paint, self);
+        let ring = |invalid, focus| {
+            let shadows = measured::root_shadows(invalid, focus);
+            shadows.first().map_or((Color::TRANSPARENT, 0.0), |ring| {
+                (paint(ring.color), ring.spread)
+            })
+        };
+        let (focus_ring, ring_width) = ring(false, true);
+        let border = measured::ROOT_BORDER_WIDTH;
+        // The measured insets are from inside the border.
+        let hit = measured::HIT_AREA_INSET;
         ToggleStyle {
-            off_fill: self.tokens.surface_sunken,
-            on_fill: self.tokens.primary.with_alpha(0.9),
-            track_stroke: self.tokens.border.with_alpha(0.22),
-            track_stroke_width: self.tokens.spacing.stroke_width_hairline,
-            thumb_fill: self.tokens.primary_ring,
-            thumb_stroke: self.tokens.surface,
-            thumb_inset: 2.0,
-            hit_padding: 6.0,
+            off_fill: paint(measured::root_fill(false)),
+            on_fill: paint(measured::root_fill(true)),
+            track_stroke: paint(measured::root_border_color(false, false)),
+            focus_stroke: paint(measured::root_border_color(false, true)),
+            invalid_stroke: paint(measured::root_border_color(true, false)),
+            track_stroke_width: border,
+            off_thumb_fill: paint(measured::thumb_fill(false)),
+            on_thumb_fill: paint(measured::thumb_fill(true)),
+            focus_ring,
+            invalid_ring: ring(true, false).0,
+            ring_width,
+            width: measured::root_width(size),
+            height: measured::root_height(size),
+            thumb_size: measured::thumb_width(size),
+            hit_outset: Insets {
+                left: -hit.left - border,
+                top: -hit.top - border,
+                right: -hit.right - border,
+                bottom: -hit.bottom - border,
+            },
+            disabled_opacity: measured::root_opacity(true),
             label_style: self.body_style(),
             label_gap: crate::components::TOGGLE_LABEL_GAP_PX,
         }

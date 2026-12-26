@@ -1,18 +1,29 @@
 // Compares both renderers with the measured data, instance by instance.
 //
-//   node verify.mjs [<component>...]
+//   node verify.mjs [--part <i>/<N>] [<component>...]
+//
+// With --part, every Nth page only: a page is one theme and direction of a
+// component with "verify", or all of another component.
 //
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
-// "node" in the WebGPU pane. Every difference is printed, then the exit code
-// is 1.
+// "node" in the WebGPU pane. A spec with "verify" instead has every stored
+// cell driven on the pages of its specimens: "renderers" says which are
+// checked, "control" what takes the pointer and the keyboard in the DOM, and
+// "skip" the axis values that are not on the page. verify-canvas.mjs says what
+// "webgpu" also needs. Every difference is printed, then the exit code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { easing, fill, round } from './measure.mjs';
+import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } from './measure.mjs';
+
+import { PLACE, contentOf, targets } from './content.mjs';
+import { canvasPage } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -22,6 +33,10 @@ const TIMES = [0, 0.125, 0.25, 0.375, 0.5, 0.75, 0.83, 1.125];
 const DOM_OPACITY = 0.001;
 // The same, computed back from what the painter was given in f32.
 const PAINTED_OPACITY = 0.005;
+// How far layout may move a length that is declared.
+const SNAP = 0.02;
+// How far a box may be from the measured one, in CSS pixels.
+const BOX = 0.05;
 // How long a page may take to load or settle.
 const WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
@@ -33,10 +48,31 @@ const differences = new Set();
 const notes = new Map();
 const note = (heading, property) => notes.set(heading, (notes.get(heading) ?? new Set()).add(property));
 const compared = { dom: 0, webgpu: 0 };
+// Part states and elements of content compared in DOM, by component.
+const states = new Map(), contents = new Map();
+const count = (tally, component) => tally.set(component, (tally.get(component) ?? 0) + 1);
 // The cells, with and without override, that some instance was compared with.
 const shown = new Set();
 const differ = (at, renderer, property, expected, found) =>
   differences.add(`${at.component} ${at.part} ${at.cell} ${renderer} ${property}: expected ${expected}, found ${found}`);
+
+// Pages that drive their own browser run side by side.
+const BROWSERS = Math.min(8, availableParallelism());
+// A software adapter draws on the same processors. On a small machine a page
+// that draws all the time then runs with no other beside it.
+const DRAWS_ALONE = availableParallelism() < 8;
+let active = 0;
+const waiting = [];
+async function pooled(task) {
+  while (active >= BROWSERS) await new Promise(resume => waiting.push(resume));
+  active++;
+  try {
+    return await task();
+  } finally {
+    active--;
+    waiting.shift()?.();
+  }
+}
 
 // The functions below run in the page.
 const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -221,6 +257,9 @@ async function readCanvas(url, kind, animation, lowest) {
     // The colour on the canvas at the centre of each example's first instance.
     const canvasPixels = async nodes => {
       const pixels = {};
+      // Earlier frames can still be waiting for a slow adapter.
+      await run(`await Promise.race([window.messagePaintDone(), new Promise((_, reject) =>
+        setTimeout(() => reject(Error('The canvas is still drawing after ${WAIT_MS} ms')), ${WAIT_MS}))]);`);
       for (const { example, quads: [quad] } of nodes) {
         if (!quad || example in pixels) continue;
         const [x, y, width, height] = quad.rect;
@@ -260,23 +299,28 @@ async function readCanvas(url, kind, animation, lowest) {
 
 // Every cell of one theme and direction, with and without each override.
 function candidates(part, theme, dir) {
-  const base = part.cells[part.base];
-  return Object.entries(part.cells).filter(([key]) => {
-    const cell = Object.fromEntries(key.split(',').map(pair => pair.split('=')));
+  const overrides = Object.entries(part.overrides).map(([name, cells]) => [name, new Map(expand(part, cells))]);
+  return expand(part).filter(([key]) => {
+    const cell = cellValues(key);
     return cell.theme === theme && cell.dir === dir && cell.state === 'rest';
   }).flatMap(([key, cell]) => [
-    ['', cell], ...Object.entries(part.overrides).map(([name, cells]) => [name, cells[key]]),
-  ].map(([override, changed]) => ({
-    name: override ? `${key},${override}` : key,
-    style: { ...base.style, ...changed.style },
-    differs: changed.differs ?? base.differs,
-    animations: changed.animations ?? base.animations,
-  })));
+    { name: key, ...cell },
+    ...overrides.map(([name, cells]) => ({ name: `${key},${name}`, ...cells.get(key) })),
+  ]);
 }
 
 const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
 const own = value => !MARKS.some(mark => value?.[mark] !== undefined);
-const matches = (want, found, property) => found !== undefined && (want === 'full' ? parseFloat(found) > 1e6
+// A shadow is stored as its layers, or "none". A layer with no length stays
+// under the box and draws nothing.
+const drawn = list => list.filter(l => [l.x, l.y, l.blur, l.spread].some(length => parseFloat(length) !== 0))
+  .map(layer => ({ ...layer, color: wanted(layer.color) }));
+const PIXELS = /^-?[\d.]+px$/;
+const matches = (want, found, property) => found !== undefined && (property === 'box-shadow'
+  ? isDeepStrictEqual(drawn(layers(round(found))), want === 'none' ? [] : drawn(Array.isArray(want) ? want : layers(want)))
+  : want === 'full' ? parseFloat(found) > 1e6
+  // Layout snaps a declared length to its own grid.
+  : PIXELS.test(want) && PIXELS.test(found) ? Math.abs(parseFloat(want) - parseFloat(found)) < SNAP
   // The generated keyframes have a name of their own: only that there are some.
   : property === 'animation-name' ? (want === 'none') === (found === 'none')
     : round(found) === want);
@@ -300,7 +344,8 @@ function choose(at, part, theme, instance) {
 
 // Every stored property. One the part does not set may also have what the
 // example gives the reference's instance, or what the pane gives a bare element.
-function compareStyle(at, data, cell, reference, ours) {
+// `said` names what the part sets: none of that may have another value.
+function compareStyle(at, data, cell, reference, ours, said = new Set([...cell.differs, ...cell.target])) {
   for (const [property, value] of Object.entries(cell.style)) {
     if (!own(value)) continue;
     const found = ours.style[property];
@@ -310,7 +355,12 @@ function compareStyle(at, data, cell, reference, ours) {
     }
     const want = wanted(value);
     if (matches(want, found, property)) continue;
-    const unset = !cell.differs.includes(property);
+    // No minimum is declared: `auto` resolves to 0px outside a flex box.
+    if (want === 'auto' && property.startsWith('min-') && found === '0px') {
+      note('0px where no minimum is declared', property);
+      continue;
+    }
+    const unset = !said.has(property);
     if (unset && found === reference.style[property]) {
       note('not the part\'s own, as the example sets it on the reference', property);
       continue;
@@ -319,7 +369,7 @@ function compareStyle(at, data, cell, reference, ours) {
       note('not the part\'s own, as the pane sets it on a bare element', property);
       continue;
     }
-    differ(at, 'dom', property, want, found);
+    differ(at, 'dom', property, typeof want === 'object' ? JSON.stringify(want) : want, found);
   }
   for (const property of Object.keys(ours.style)) {
     if (!(property in cell.style) && !(property in data.excluded)) note('not in the data', property);
@@ -512,8 +562,268 @@ async function verifyPart(system, data, id, spec, theme, dir) {
   }
 }
 
-async function main(wantedComponents) {
-  const found = new Set();
+// Each part of an instance: its style and its animations, with what the
+// state it is driven into must match.
+function readParts(parts, holds) {
+  for (const [selector, state, expected] of holds) {
+    if (document.querySelector(selector).matches(state) !== expected) {
+      throw new Error(`${selector} is${expected ? ' not' : ''} ${state}`);
+    }
+  }
+  for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+  return parts.map(({ selector, pseudo }) => {
+    const element = document.querySelector(selector);
+    const computed = getComputedStyle(element, pseudo);
+    const style = Object.fromEntries([...computed].filter(p => !p.startsWith('--'))
+      .map(p => [p, computed.getPropertyValue(p)]));
+    const animations = element.getAnimations({ subtree: !!pseudo })
+      .filter(a => (a.effect.pseudoElement ?? null) === pseudo).length;
+    return { style, animations };
+  });
+}
+
+// The style of a bare element of the same tag and type in place of each part.
+// Replacing an element loses its focus: read before any state is driven.
+function readBare(parts) {
+  return parts.map(({ selector, pseudo }) => {
+    const element = document.querySelector(selector);
+    const empty = document.createElement(element.localName);
+    if (element.hasAttribute('type')) empty.setAttribute('type', element.getAttribute('type'));
+    element.replaceWith(empty);
+    const computed = getComputedStyle(empty, pseudo);
+    const style = Object.fromEntries([...computed].map(p => [p, computed.getPropertyValue(p)]));
+    empty.replaceWith(element);
+    return style;
+  });
+}
+
+// The reference's content of every instance, by state, pointer and specimen.
+async function readReferenceContent(url, spec, page, pointers, passes) {
+  const read = new Map();
+  const root = Object.values(spec.parts)[0];
+  await open(url, spec.verify.pointers[0].reference.replace('{specimen}', '').trim(), async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const instances = page.axes.map(axis => ({ axis, specimen: fill(spec.specimen, axis) }));
+    for (const state of page.states) {
+      const reachable = instances.filter(({ axis }) => !page.cells.find(c => c.state === state && c.axis === axis).unreachable);
+      for (let pass = 0; pass < passes(state); pass++) {
+        const missed = await drive(cdp, evaluate, state, reachable.map(instance => ({
+          ...instance,
+          pointer: fill(pointers[pass].reference, { specimen: instance.specimen }),
+          focus: fill(spec.drive.focus, { specimen: instance.specimen }),
+        })), async instance => {
+          read.set(`${state} ${pass} ${instance.specimen}`, await contentOf(cdp, evaluate,
+            fill(root.selector, { specimen: instance.specimen }),
+            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));
+        });
+        if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].specimen}`);
+      }
+    }
+  });
+  return read;
+}
+
+function compareContent(at, spec, theirs, ours) {
+  for (const [name, item] of Object.entries(spec.verify.content)) {
+    const here = { ...at, part: name };
+    const want = theirs?.[name], found = ours[name];
+    if (want?.count !== 1 || found.count !== 1) {
+      differ(here, 'dom', 'elements on the reference and on ours', '1 and 1', `${want?.count ?? 0} and ${found.count}`);
+      continue;
+    }
+    count(contents, at.component);
+    if (item.text) {
+      for (const name of ['text', 'size', 'weight']) {
+        const expected = name === 'text' ? item.text : want[name];
+        if (found[name] !== expected) differ(here, 'dom', name, expected, found[name]);
+      }
+    }
+    if (item.text && want.color.some((v, i) => Math.abs(v - found.color[i]) > 1)) differ(here, 'dom', 'colour', want.color, found.color);
+    if (!(Math.abs(want.opacity - found.opacity) <= DOM_OPACITY)) differ(here, 'dom', 'opacity', want.opacity, found.opacity);
+    // A text's box may be as wide as its column: only its start is compared.
+    for (const side of item.text ? ['start', 'y', 'height'] : ['start', 'y', 'width', 'height']) {
+      if (!(Math.abs(want[side] - found[side]) <= PLACE)) {
+        differ(here, 'dom', `place ${side}`, Number(want[side].toFixed(2)), Number(found[side].toFixed(2)));
+      }
+    }
+  }
+}
+
+// Every cell of every part on one theme and direction, each found by its axes
+// and state and reached with real input. Returns the cells it compared.
+async function verifyCells(system, spec, data, page) {
+  const { control, skip = {} } = spec.verify;
+  const at = { component: data.component, cell: `theme=${page.theme},dir=${page.dir}` };
+  const address = fill(system.url, { component: spec.page ?? data.component, ...page.query });
+  const url = `${origin}/mikui.html${new URL(address, origin).search}`;
+  const skipped = values => Object.entries(skip).some(([axis, value]) => values[axis] === value);
+  const parts = Object.entries(spec.parts).map(([id, part]) => {
+    const [selector, pseudo] = part.web.split('::');
+    // A part that is an element of its own in the reference and a pseudo
+    // element here has a `content` only to exist.
+    const made = !!pseudo && !part.pseudo;
+    const cells = new Map(expand(data.parts[id]));
+    const said = new Set([...cells.values()].flatMap(cell => [...cell.differs, ...cell.target]));
+    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said };
+  });
+  const visited = new Set();
+  // The pointers a state is reached with: once over each thing it can be on.
+  const pointers = spec.verify.pointers ?? [{ web: control }];
+  const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
+  const root = Object.values(spec.parts)[0];
+  const theirs = spec.verify.content ? await readReferenceContent(`${origin}/${address}`, spec, page, pointers, passes) : null;
+  await open(url, control.replace('{specimen}', '').trim(), async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await cdp.send('DOM.enable');
+    await until(cdp, `document.documentElement.dataset.smoke === 'pass'`, `${url}: the page is not ready`);
+    const instances = [];
+    for (const axis of page.axes.filter(axis => !skipped(axis))) {
+      const specimen = fill(spec.specimen, axis);
+      const found = fill(control, { specimen });
+      const count = await evaluate(cdp, `document.querySelectorAll(${JSON.stringify(found)}).length`);
+      if (count !== 1) {
+        differ({ ...at, cell: `${at.cell},${Object.values(axis).join(' ')}` }, 'dom', 'specimens', 1, count);
+        continue;
+      }
+      instances.push({
+        axis, specimen, focus: found,
+        pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
+        parts: parts.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
+      });
+    }
+    for (const instance of instances) {
+      instance.bare = await evaluate(cdp, inPage(readBare, instance.parts));
+    }
+    for (const state of page.states) {
+      const cellOf = axis => page.cells.find(c => c.state === state && c.axis === axis);
+      const wanted = instances.filter(({ axis }) => !cellOf(axis).unreachable);
+      const read = async (instance, holds) => {
+        const { key } = cellOf(instance.axis);
+        const stored = state === 'pressed' && data.pressed ? key.replace('state=pressed', 'state=hover') : key;
+        const styles = await evaluate(cdp, inPage(readParts, instance.parts, holds));
+        if (theirs) {
+          const ours = await contentOf(cdp, evaluate, `${instance.specimen} ${root.web}`,
+            targets(spec, instance.specimen, 'web'), page.dir !== 'ltr');
+          compareContent({ component: data.component, cell: key }, spec,
+            theirs.get(`${state} ${instance.pass} ${instance.specimen}`), ours);
+        }
+        const present = parts.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
+        const rects = [];
+        for (const [i, target] of instance.parts.entries()) {
+          rects.push(present[i] ? (await boxes(cdp, [{ selector: target.selector, pseudo: target.pseudo }]))[0] : null);
+        }
+        parts.forEach((part, i) => {
+          const here = { component: data.component, part: part.id, cell: key };
+          const cell = part.cells.get(stored);
+          if (!cell) return differ(here, 'data', 'cell', 'one', 'none');
+          if (!present[i]) return differ(here, 'dom', 'part', 'drawn', 'missing');
+          visited.add(`${part.id} ${key}`);
+          count(states, data.component);
+          const { content, ...rest } = cell.style;
+          compareStyle(here, data, part.made ? { ...cell, style: rest } : cell, { style: { direction: page.dir } }, { ...styles[i], bare: instance.bare[i] }, part.said);
+          if (styles[i].animations !== cell.animations.length) {
+            differ(here, 'dom', 'animations', cell.animations.length, styles[i].animations);
+          }
+          for (const [side, value] of Object.entries(cell.box)) {
+            const found = side === 'x' || side === 'y' ? rects[i][side] - rects[0][side] : rects[i][side];
+            if (!(Math.abs(found - value) <= BOX)) differ(here, 'dom', `box ${side}`, value, Number(found.toFixed(2)));
+          }
+        });
+      };
+      for (let pass = 0; pass < passes(state); pass++) {
+        const missed = await drive(cdp, evaluate, state,
+          wanted.map(instance => ({ ...instance, pass, pointer: instance.pointers[pass] })), read);
+        for (const { axis } of missed) differ({ ...at, cell: cellOf(axis).key }, 'dom', 'state', 'reached', 'never reached');
+      }
+    }
+  });
+  if (theirs) {
+    const expected = page.states.reduce((sum, state) => sum + passes(state)
+      * page.cells.filter(c => c.state === state && !c.unreachable).length, 0);
+    if (theirs.size !== expected) differ(at, 'dom', 'instances read on the reference', expected, theirs.size);
+  }
+  return visited;
+}
+
+// One theme and direction, a browser for each state. Measured data that nothing
+// was compared with is not checked by anything.
+async function verifyPage(system, spec, data, page, skipped) {
+  const read = await Promise.all(page.states.map(state =>
+    pooled(() => verifyCells(system, spec, data, { ...page, states: [state] }))));
+  const visited = new Set(read.flatMap(set => [...set]));
+  for (const id of Object.keys(spec.parts)) {
+    for (const key of new Map(expand(data.parts[id])).keys()) {
+      const values = cellValues(key);
+      if (values.theme === page.theme && values.dir === page.dir && !skipped(values)
+        && !visited.has(`${id} ${key}`)) {
+        differ({ component: data.component, part: id, cell: key }, 'data', 'comparisons', 'some', 'none');
+      }
+    }
+  }
+}
+
+const began = Date.now();
+const progress = (data, page, renderer) => console.log(`[${Math.round((Date.now() - began) / 1000)} s] `
+  + `${data.component} ${page.theme} ${page.dir}: ${renderer} done`);
+
+async function verifySpecimens(system, spec, data, list, beneath) {
+  const renderers = new Set(spec.verify.renderers);
+  const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells)).filter(key => {
+    const { theme, dir } = cellValues(key);
+    return list.some(page => page.theme === theme && page.dir === dir);
+  });
+  const skip = Object.entries(spec.verify.skip ?? {});
+  const here = stored.filter(key => !skip.some(([axis, value]) => cellValues(key)[axis] === value)).length;
+  const skipped = values => skip.some(([axis, value]) => values[axis] === value);
+  const dom = renderers.has('dom')
+    ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped)
+      .then(() => progress(data, page, 'DOM')))) : Promise.resolve();
+  const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
+    const check = canvasPage({ origin, system, spec, data, page, beneath, report: differ });
+    await Promise.all(check.before.map(pooled));
+    await Promise.all(check.tasks.map(pooled));
+    progress(data, page, 'WebGPU');
+    return check.after();
+  }));
+  const [, tallies] = await Promise.all([dom, canvas]);
+  const offPage = `${stored.length - here} cells are not on the page${spec.verify.skip ? ` (${JSON.stringify(spec.verify.skip)})` : ''}`;
+  if (renderers.has('dom')) {
+    const read = states.get(data.component) ?? 0;
+    console.log(`${data.component}: compared ${read} part states in DOM: ${here} stored cells`
+      + `${data.pressed ? ` and ${read - here} pressed ones against hover` : ''}; ${offPage}`);
+    if (spec.verify.content) {
+      console.log(`${data.component}: compared ${contents.get(data.component) ?? 0} elements of the content in DOM `
+        + `(${Object.keys(spec.verify.content).join(', ')}) with the reference`);
+    }
+  } else console.log(`not verified: ${data.component} in DOM`);
+  if (!renderers.has('webgpu')) return console.log(`not verified: ${data.component} in WebGPU`);
+  const sum = read => tallies.reduce((total, tally) => total + read(tally), 0);
+  const largest = {};
+  for (const tally of tallies) {
+    for (const [name, value] of Object.entries(tally.largest)) largest[name] = Math.max(largest[name] ?? 0, value);
+  }
+  const cells = name => sum(tally => new Set([...tally.cells[name]].map(key => key.replace(/ \d+$/, ''))).size);
+  console.log(`${data.component}: compared ${cells('linear')} cells of each part in WebGPU, `
+    + `${cells('direct')} of them also drawn directly, in ${sum(t => t.reads)} reads with ${sum(t => t.pixels)} pixels`
+    + `${spec.verify.content ? ` and ${sum(t => t.content)} elements of the content` : ''}; ${offPage}`);
+  console.log(`${data.component}: largest pixel difference from the reference, of 255: `
+    + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
+}
+
+async function main(args) {
+  let part = [1, 1];
+  const wantedComponents = [...args];
+  if (args[0] === '--part') {
+    part = /^([1-9]\d*)\/([1-9]\d*)$/.exec(args[1] ?? '')?.slice(1).map(Number) ?? [];
+    if (!(part[0] <= part[1])) throw new Error('--part needs i/N with 1 <= i <= N');
+    wantedComponents.splice(0, 2);
+  }
+  let page = 0;
+  const mine = () => page++ % part[1] === part[0] - 1;
+  const found = new Set(), skipped = new Set();
+  // Specimen pages fill the pool first, then the other components' parts, so
+  // that the longest work does not start last.
+  const specimens = [], parts = [];
   for (const name of readdirSync(here).sort()) {
     const folder = join(here, name);
     if (!existsSync(join(folder, 'system.json'))) continue;
@@ -522,38 +832,64 @@ async function main(wantedComponents) {
       if (!file.endsWith('.spec.json')) continue;
       const component = file.slice(0, -'.spec.json'.length);
       if (wantedComponents.length && !wantedComponents.includes(component)) continue;
-      found.add(component);
       const spec = json(join(folder, file));
+      if (spec.rendered === false) {
+        console.log(`not verified: ${component}, which no renderer draws from its measured values yet`);
+        skipped.add(component);
+        continue;
+      }
+      found.add(component);
       const data = json(join(folder, `${component}.json`));
-      for (const [id, part] of Object.entries(spec.parts)) {
-        for (const theme of Object.keys(system.themes)) {
-          for (const dir of Object.keys(system.directions)) {
-            await verifyPart(system, data, id, part, theme, dir);
-          }
+      if (spec.verify) {
+        const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
+        if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
+        const list = pages(system, spec).filter(mine);
+        const { under } = spec.verify;
+        const beneath = under
+          && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
+        if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath));
+      } else if (mine()) parts.push({ system, data, component, spec });
+    }
+  }
+  if (!specimens.length && !parts.length && !skipped.size) throw new Error(`nothing to verify in part ${part.join('/')}`);
+  const running = specimens.map(start => start());
+  if (DRAWS_ALONE) await Promise.all(running);
+  for (const { system, data, spec } of parts) {
+    for (const [id, part] of Object.entries(spec.parts)) {
+      for (const theme of Object.keys(system.themes)) {
+        for (const dir of Object.keys(system.directions)) {
+          const checked = pooled(() => verifyPart(system, data, id, part, theme, dir));
+          if (DRAWS_ALONE) await checked;
+          else running.push(checked);
         }
-        // Measured data that no instance shows is not checked by anything.
-        for (const theme of Object.keys(system.themes)) {
-          for (const dir of Object.keys(system.directions)) {
-            for (const { name: cell } of candidates(data.parts[id], theme, dir)) {
-              if (!shown.has(`${component} ${id} ${cell}`)) {
-                differ({ component, part: id, cell }, 'data', 'instances on the page', 'some', 'none');
-              }
+      }
+    }
+  }
+  await Promise.all(running);
+  // Measured data that no instance shows is not checked by anything.
+  for (const { system, data, component, spec } of parts) {
+    for (const id of Object.keys(spec.parts)) {
+      for (const theme of Object.keys(system.themes)) {
+        for (const dir of Object.keys(system.directions)) {
+          for (const { name: cell } of candidates(data.parts[id], theme, dir)) {
+            if (!shown.has(`${component} ${id} ${cell}`)) {
+              differ({ component, part: id, cell }, 'data', 'instances on the page', 'some', 'none');
             }
           }
         }
       }
     }
   }
-  const unknown = wantedComponents.filter(component => !found.has(component));
-  if (unknown.length || !found.size) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
+  const unknown = wantedComponents.filter(component => !found.has(component) && !skipped.has(component));
+  if (unknown.length || (!found.size && !skipped.size)) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
   for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);
-  console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
+  if (compared.dom || compared.webgpu) console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
   for (const line of differences) console.error(line);
   if (differences.size) {
     console.error(`${differences.size} differences`);
     process.exitCode = 1;
   } else {
-    console.log(`Verified ${[...found].join(', ')}`);
+    console.log(`Verified ${part[1] > 1 ? `part ${part.join('/')} of ` : ''}${[...found].join(', ') || 'nothing'}`);
   }
 }
 

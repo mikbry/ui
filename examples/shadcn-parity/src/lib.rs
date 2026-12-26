@@ -148,6 +148,8 @@ mod viewer_stand_ins;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_switch_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
@@ -572,11 +574,11 @@ pub fn badges(harness: bool) -> View {
 /// one — this row exercises that fix end to end instead of dodging it
 /// with a longer label.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
-pub fn toggles(harness: bool) -> View {
+pub fn toggles(harness: bool, size: &str) -> View {
     // `mt-6` = `mikui.css`'s `.parity-toggle-row { margin-top: 1.5rem }`.
     View::new()
         .class(harness_class(
-            "parity-toggle-row flex flex-wrap items-center gap-4 mt-6",
+            &format!("parity-toggle-row flex flex-wrap items-center gap-4 mt-6 {size}"),
             harness,
         ))
         .child(
@@ -1337,7 +1339,9 @@ fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) ->
         // were — only the stack's total height (and everything measured
         // relative to it) shifts, by exactly these four rows' own height.
         .child(badges(harness))
-        .child(toggles(harness))
+        // A whole-pixel height: a Switch alone is 18.4 px high, and Graphics
+        // would draw the rows below between pixels.
+        .child(toggles(harness, "h-6"))
         .child(sliders(harness))
         .child(toggle_groups(harness))
         // Append #271's menu triggers and #274's Table in that order.
@@ -1440,6 +1444,8 @@ mod web {
                 super::viewer_sheet::mount_sheets()?;
             } else if id == "sidebar" {
                 super::viewer_sidebar::mount_sidebar()?;
+            } else if id == "switch-specimens" {
+                super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
                 super::viewer_breadcrumb::mount_menus()?;
             }
@@ -1462,7 +1468,7 @@ mod web {
             .child(inputs(true))
             .child(scroll_area(true))
             .child(badges(true))
-            .child(toggles(true))
+            .child(toggles(true, ""))
             .child(sliders(true))
             .child(toggle_groups(true))
             .child(menu_triggers(true))
@@ -1565,6 +1571,12 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
         )
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
+    }
+    // The specimens compare drawing under the reference's tokens, whose
+    // destructive colour is opaque.
+    #[cfg(target_arch = "wasm32")]
+    if viewer::selected().as_deref() == Some("switch-specimens") {
+        theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
     // and its children, and normalize only the page clear color.
@@ -1811,6 +1823,7 @@ mod canvas_demo {
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
+                            "invalid":props["invalid"],"name":mikui_runtime::tree_access_semantics(tree,node).name,
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],"label":props["label"],
                             "value":props["value"],
                         })),
@@ -1986,6 +1999,43 @@ mod canvas_demo {
                 });
                 serde_json::Value::Array(examples.collect()).to_string()
             })
+        })
+    }
+
+    /// Each custom node's properties, box, hit rects and painted shapes.
+    #[wasm_bindgen]
+    pub fn debug_painted_shapes() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let painted = canvas.debug_painted_shapes();
+            canvas.inspect(|tree, _| {
+                let nodes = painted.into_iter().filter_map(|(id, mut node)| {
+                    let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+                        return None;
+                    };
+                    node["kind"] = serde_json::json!(type_name);
+                    node["props"] = props.clone();
+                    Some(node)
+                });
+                serde_json::Value::Array(nodes.collect()).to_string()
+            })
+        })
+    }
+
+    /// Each view with the class `class`, as `debug_painted_shapes` reports a
+    /// node, with the control inside it.
+    #[wasm_bindgen]
+    pub fn debug_painted_views(class: &str) -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let painted = canvas.debug_painted_views(class);
+            let nodes: Vec<_> = painted.into_iter().map(|(_, node)| node).collect();
+            serde_json::Value::Array(nodes).to_string()
         })
     }
 
@@ -4293,7 +4343,7 @@ mod tests {
     /// | input-row         | 180               | 180                    | 180                 |
     /// | scroll-area       | 192               | 192                    | 192 (explicit h-48) |
     /// | badge-row         | 22                | 22                     | 22                  |
-    /// | toggle-row        | 21                | 24                     | 24 (native, kept)   |
+    /// | toggle-row        | 21                | 24                     | 24 (`h-6`, kept)    |
     /// | slider-row        | 56                | 64                     | 64 (native, kept)   |
     /// | toggle-group-row  | 36                | 32                     | 36 (**this fix**)   |
     ///
@@ -4335,26 +4385,14 @@ mod tests {
     /// internally-consistent value (195) as a regression guard only.
     ///
     /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
-    /// deliberately **not** asserted against the DOM column above: both
-    /// render DOM-side as a bare native `<input type="checkbox">`/`<input
-    /// type="range">` (`crates/web/src/render.rs`'s `render_toggle`/
-    /// `render_slider`) with no explicit CSS `height` of its own
-    /// (`crates/web/styles.css`'s `.toggle-input`/`.slider` rules set
-    /// `accent-color`/`cursor`/`width` only) — their real rendered height
-    /// is whatever the host browser's own native widget chrome happens to
-    /// be, which varies by platform/engine/version and has no principled
-    /// "correct" pixel value the canvas walker could converge on (unlike
-    /// `card`'s border above, there is no CSS recipe to even point at).
-    /// This is the exact same structural divergence `examples/shadcn-
-    /// parity/parity-targets.mjs`'s own `NOT_COMPARABLE` list already
-    /// documents for `switch`/`slider` in the (separate) DOM-vs-shadcn
-    /// comparison — the canvas-vs-DOM axis this issue adds hits the
-    /// identical wall for the identical reason. The assertions below
-    /// instead pin the walker's own deliberately-chosen track heights
-    /// (`crate::components::toggle`'s `24.0` default height,
-    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`), guarding
-    /// against an accidental *regression* in those without claiming DOM
-    /// parity they structurally cannot have.
+    /// deliberately **not** asserted against the DOM column above. The canvas
+    /// toggle row is given a whole-pixel height (see `canvas_root`), and
+    /// `<input type="range">` (`render_slider`) has no explicit CSS
+    /// `height`: its rendered height is the browser's own widget chrome,
+    /// which has no principled value to converge on. The assertions below
+    /// pin the walker's own row heights (the toggle row's `h-6`,
+    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`)
+    /// against an accidental regression, without claiming DOM parity.
     ///
     /// `toggle-group-row` was the one real, CSS-governed divergence this
     /// bisection found: `mikui-web`'s `SegmentedSelect` renders as a

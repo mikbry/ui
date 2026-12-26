@@ -221,6 +221,7 @@ run wasm32-browser-tests: exit 1
 run wasm32-browser-tests: fi
 run wasm32-browser-tests: "$bin" --version
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs
 run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
@@ -230,7 +231,7 @@ run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_
 run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
 run shadcn-parity-measured: node --test examples/shadcn-parity/measured/generate.test.mjs
 run shadcn-parity-measured: node examples/shadcn-parity/measured/generate.mjs --check
-run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs
+run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
 run shadcn-parity-measured: set -euo pipefail
 run shadcn-parity-measured: cd examples/shadcn-parity/measured
 run shadcn-parity-measured: for spec in */*.spec.json; do
@@ -239,7 +240,7 @@ run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
 run shadcn-parity-measured: done
-run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs
+run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/4
 run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/4 --budget-minutes 25 --pictures differing
 run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison

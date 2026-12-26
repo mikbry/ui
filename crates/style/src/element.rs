@@ -48,6 +48,52 @@ pub struct Surface {
     pub stroke: Option<(Paint, f32)>,
 }
 
+/// The radius of all four corners of a box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Radius {
+    /// In logical pixels.
+    Px(f32),
+    /// Fully round, whatever the size of the box.
+    Full,
+}
+
+/// A length on each side of a box, in logical pixels. As insets, a negative
+/// length reaches outside the box it is measured from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edges {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+/// A share of a box's own size along one axis, and logical pixels added to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Offset {
+    pub fraction: f32,
+    pub px: f32,
+}
+
+/// How far a box is painted from where it was laid out, as CSS `translate`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Translation {
+    pub x: Offset,
+    pub y: Offset,
+}
+
+/// One layer of CSS `box-shadow`. A ring is a layer with a spread and no
+/// offset or blur.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    /// The CSS blur radius, not a standard deviation.
+    pub blur: f32,
+    pub spread: f32,
+    pub inset: bool,
+    pub color: Paint,
+}
+
 /// Inherited text color on an ordinary element.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Foreground(pub Paint);

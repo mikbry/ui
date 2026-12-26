@@ -78,6 +78,7 @@ mod card;
 mod carousel;
 mod checkbox;
 mod chip_group;
+pub(crate) mod choice_card;
 mod collection;
 mod counter_chip;
 mod dialog;
@@ -177,9 +178,6 @@ pub use card::card;
 #[cfg(feature = "slug")]
 pub use checkbox::checkbox_check_mark;
 pub use checkbox::{checkbox, CheckboxRegions};
-pub(crate) use checkbox::{
-    field_checkbox, field_hit as checkbox_field_hit, field_option as checkbox_field_option,
-};
 pub use chip_group::chip_group;
 pub use collection::{
     collection_card, collection_grid, CollectionCard, CollectionCardState, CollectionGridLayout,
@@ -234,6 +232,8 @@ pub use textarea::{
 #[cfg(native_shell)]
 pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};
-pub(crate) use toggle::measure_label_width;
-pub use toggle::{toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_GAP_PX};
+pub(crate) use toggle::{measure_label_width, toggle_label, ToggleMetrics};
+pub use toggle::{
+    toggle, toggle_state, toggle_with_label, ToggleRegions, ToggleState, TOGGLE_LABEL_GAP_PX,
+};
 pub use tooltip::{tooltip, tooltip_rect, TooltipPlacement, TOOLTIP_GAP_PX};
