@@ -262,21 +262,26 @@ fn a_menu_left_with_no_enabled_entry_does_not_panic() {
     }
 }
 
-/// Enter and Space, twice each, choose nothing and leave the menu open; the
-/// highlight that the next paint shows is then chosen.
-fn assert_waits_for_a_paint(mut menu: Menu, shown: usize) {
-    for key in ["Enter", "Enter", " ", " "] {
-        menu.key(key);
-        assert_eq!(menu.command(), None, "nobody saw this highlight");
-        assert!(menu.menus.is_open_on(menu.id));
+/// Enter and Space choose nothing and leave the menu open, also once it is
+/// painted; the highlight that a presented frame shows is then chosen.
+fn assert_waits_for_a_frame(mut menu: Menu, shown: usize) {
+    // A frame of the scene from before the change shows nothing new.
+    menu.menus.presented();
+    for _ in 0..2 {
+        for key in ["Enter", "Enter", " ", " "] {
+            menu.key(key);
+            assert_eq!(menu.command(), None, "nobody saw this highlight");
+            assert!(menu.menus.is_open_on(menu.id));
+        }
+        menu.paint();
     }
-    menu.paint();
+    menu.menus.presented();
     menu.key("Enter");
     assert_eq!(menu.command(), Some(shown));
 }
 
 #[test]
-fn a_replaced_highlight_is_not_confirmed_before_it_is_painted() {
+fn a_replaced_highlight_is_not_confirmed_before_it_is_presented() {
     for next in [
         vec![entry("Delete"), entry("C")],
         vec![entry("Delete"), entry("B").disabled(true)],
@@ -286,16 +291,16 @@ fn a_replaced_highlight_is_not_confirmed_before_it_is_painted() {
         let mut menu = Menu::open(vec![entry("A"), entry("B")]);
         menu.key("ArrowDown");
         menu.change(next);
-        assert_waits_for_a_paint(menu, 0);
+        assert_waits_for_a_frame(menu, 0);
     }
     // It runs a command now, where it opened a submenu.
     let mut menu = Menu::open(vec![group("More", &["One"]), entry("A")]);
     menu.change(vec![entry("More"), entry("A")]);
-    assert_waits_for_a_paint(menu, 0);
+    assert_waits_for_a_frame(menu, 0);
 }
 
 #[test]
-fn a_replaced_submenu_highlight_is_not_confirmed_before_it_is_painted() {
+fn a_replaced_submenu_highlight_is_not_confirmed_before_it_is_presented() {
     for (next, shown) in [
         (vec![entry("A"), group("More", &["One", "Three"])], 1),
         (vec![entry("A"), entry("More")], 1),
@@ -304,22 +309,22 @@ fn a_replaced_submenu_highlight_is_not_confirmed_before_it_is_painted() {
         let mut menu = submenu_on_two();
         menu.paint();
         menu.change(next);
-        assert_waits_for_a_paint(menu, shown);
+        assert_waits_for_a_frame(menu, shown);
     }
 }
 
 #[test]
-fn keys_and_further_changes_before_a_paint_confirm_no_unseen_entry() {
+fn keys_and_further_changes_before_a_frame_confirm_no_unseen_entry() {
     let mut menu = Menu::open(vec![entry("A"), entry("B")]);
     menu.key("ArrowDown");
     menu.change(vec![entry("C"), entry("D")]);
     menu.change(vec![entry("C"), entry("D"), entry("E")]);
-    assert_waits_for_a_paint(menu, 0);
+    assert_waits_for_a_frame(menu, 0);
 
     let mut menu = Menu::open(vec![entry("A"), entry("B")]);
     menu.change(vec![entry("A"), entry("New")]);
     menu.key("ArrowDown");
-    assert_waits_for_a_paint(menu, 1);
+    assert_waits_for_a_frame(menu, 1);
 }
 
 #[test]

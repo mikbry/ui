@@ -3157,6 +3157,7 @@ impl WgpuApp {
                 self.skipped_frames.reset();
                 self.presented_frame_count += 1;
                 self.present_toasts();
+                self.rich_menus.presented();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false

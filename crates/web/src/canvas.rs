@@ -1687,6 +1687,7 @@ impl CanvasApp {
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+        self.dropdowns.presented();
         self.active_render_mode = mode;
     }
 

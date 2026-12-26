@@ -47,9 +47,17 @@ pub struct CanvasDropdown {
     align_left: bool,
     context: Option<CanvasContextMenu>,
     geometry: Option<Panels>,
-    /// Set while the entries differ from the painted ones: the highlight that
-    /// was painted and is still on its entry. Only that one takes Enter.
-    unpainted: Option<Option<MenuTarget>>,
+    /// Set from a change of the entries until a frame with them is on screen.
+    unshown: Option<Unshown>,
+}
+
+/// Entries that changed and that the user has not seen yet.
+struct Unshown {
+    /// The highlight that was on screen and is still on its entry. Only that
+    /// one takes Enter.
+    seen: Option<MenuTarget>,
+    /// Whether the scene has the new entries. It may not be presented yet.
+    painted: bool,
 }
 
 impl CanvasDropdown {
@@ -65,7 +73,7 @@ impl CanvasDropdown {
             align_left: false,
             context: None,
             geometry: None,
-            unpainted: None,
+            unshown: None,
         }
     }
 
@@ -143,8 +151,9 @@ impl CanvasDropdown {
     /// Take the entries that a view changed. An open menu stays open. Its
     /// highlight and its submenu follow the entries they were on, else the
     /// first enabled one is highlighted, as at opening. The painted rows are
-    /// those of the old entries, so none takes a press until the next paint,
-    /// and Enter runs only a highlighted entry that is still there.
+    /// those of the old entries, so none takes a press until the next paint.
+    /// Until a frame is presented, Enter runs only a highlighted entry that is
+    /// still there.
     fn refresh(&mut self, props: &serde_json::Value, rtl: bool) {
         let Some(old) = self.context.take() else {
             return;
@@ -179,7 +188,10 @@ impl CanvasDropdown {
                 };
             }
             let seen = kept && self.confirmable();
-            new.unpainted = Some(new.target().filter(|_| seen));
+            new.unshown = Some(Unshown {
+                seen: new.target().filter(|_| seen),
+                painted: false,
+            });
         }
         let submenu = new.model.active_submenu();
         new.geometry = self.geometry.take().map(|mut panels| {
@@ -205,12 +217,11 @@ impl CanvasDropdown {
     }
 
     /// Whether a key may confirm the highlight. After a change of the entries
-    /// and before the next paint, only one that the user saw highlighted.
+    /// and before a frame shows them, only one that the user saw highlighted.
     fn confirmable(&self) -> bool {
-        match self.unpainted {
-            None => true,
-            Some(seen) => seen.is_some() && seen == self.target(),
-        }
+        self.unshown
+            .as_ref()
+            .is_none_or(|unshown| unshown.seen.is_some() && unshown.seen == self.target())
     }
 
     /// Reopen the submenu of `old` if its owner is now the row `index`.
@@ -250,7 +261,7 @@ impl CanvasDropdown {
     }
 
     fn open(&mut self, last: bool) {
-        self.unpainted = None;
+        self.unshown = None;
         self.model.open();
         self.model.focus();
         self.select_edge(last);
@@ -282,7 +293,7 @@ impl CanvasDropdown {
         self.model.close();
         self.model.blur();
         self.geometry = None;
-        self.unpainted = None;
+        self.unshown = None;
         if let Some(context) = &mut self.context {
             context.point = None;
             context_menu::reset_context_checks(&mut context.entries);
@@ -359,7 +370,9 @@ impl CanvasDropdown {
     }
 
     fn paint(&mut self, scene: &mut Scene, theme: &WgpuTheme, anchor: Rect) {
-        self.unpainted = None;
+        if let Some(unshown) = &mut self.unshown {
+            unshown.painted = true;
+        }
         let roots: Vec<_> = self
             .model
             .items()
@@ -1012,6 +1025,16 @@ impl Dropdowns {
             return;
         }
         self.menus.get_mut(&id).unwrap().paint(scene, theme, anchor);
+    }
+
+    /// The host calls this once the last painted scene is on screen, not when
+    /// it skipped the frame. Until then a key confirms no entry that took the
+    /// highlight in a change of the entries.
+    pub fn presented(&mut self) {
+        let menu = self.active.and_then(|id| self.menus.get_mut(&id));
+        if let Some(menu) = menu {
+            menu.unshown.take_if(|unshown| unshown.painted);
+        }
     }
 
     pub fn debug(&self, layouts: &[NodeLayout]) -> String {

@@ -97,14 +97,21 @@ fn enter_does_not_run_an_entry_that_replaced_the_highlighted_one_unseen() {
                     press_key(app, KeyCode::ArrowDown);
                     app.rebuild_scene_from_tree();
                     replace_entries(app, next.clone());
-                    // Twice, with no frame in between.
+                    // Twice, with no rebuild in between.
                     for _ in 0..2 {
                         app.apply_focused_context_menu_key(PhysicalKey::Code(code), false);
                         assert!(seen.borrow().is_empty(), "{code:?}");
                         assert!(rich_open(app));
                     }
-                    app.rebuild_scene_from_tree();
-                    assert_eq!(labels(app), (text("Delete"), None));
+                    // A key rebuilds the scene at once, but no frame shows it
+                    // until the window presents one.
+                    for _ in 0..2 {
+                        press_key(app, code);
+                        assert!(seen.borrow().is_empty(), "{code:?}: not presented");
+                        assert_eq!(labels(app), (text("Delete"), None));
+                        app.handle_render_outcome_for_redraw(RenderOutcome::Skipped);
+                    }
+                    app.handle_render_outcome_for_redraw(RenderOutcome::Drawn);
                     press_key(app, code);
                     assert_eq!(*seen.borrow(), [0]);
                 })],
