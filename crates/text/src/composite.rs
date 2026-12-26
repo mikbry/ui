@@ -1185,59 +1185,15 @@ impl CompositeTextSystem {
     }
 }
 
-impl TextSystem for CompositeTextSystem {
-    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
-        Some(self.registry_revision)
-    }
-
-    fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
-        self.font_registry_revision()
-    }
-
-    fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
-        // Family index first: registered faces resolve directly by family,
-        // picking among that family's weight/italic variants (#181) when it
-        // holds more than one.
-        if let Some(family) = &query.family {
-            if let Some(ids) = self.registry.by_family.get(family) {
-                if let Some(id) = self.best_face_for(ids, query) {
-                    return Some(id);
-                }
-            }
-        }
-        // Otherwise ask each provider in registration order; the first to claim
-        // the query wins, mapped back to its public id via the forward map.
-        // This exercises the per-provider `(ProviderId, LocalFontId)` isolation
-        // directly — the public id comes from the stored mapping, never from
-        // reconstructing one out of the local id.
-        for (index, provider) in self.providers.iter().enumerate() {
-            if let Some(local) = provider.resolve_local(query) {
-                if let Some(&id) = self.registry.forward.get(&(ProviderId(index), local)) {
-                    return Some(id);
-                }
-            }
-        }
-        // Default: the built-in bitmap face.
-        Some(FontId::BITMAP)
-    }
-
-    fn register_font_bytes(&self, _bytes: Arc<[u8]>, _index: u32) -> Result<FontId, TextError> {
-        // No byte-parsing provider ships in #62 (generic-only boundary): the
-        // SFNT byte path lands with the outline provider in #67. Faces register
-        // through the registry API at build time, not through this
-        // infallible-bytes entry point.
-        Err(TextError::InvalidFontBytes)
-    }
-
-    fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
-        #[cfg(feature = "opentype-shaping")]
-        if let Some(runs) = self
-            .bidi_labels
-            .as_ref()
-            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
-        {
-            return runs;
-        }
+impl CompositeTextSystem {
+    /// [`TextSystem::layout`] by the provider of the face, for text the bidi
+    /// labels do not take.
+    fn routed_layout(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> Vec<LayoutRun> {
         // Reverse-map the public FontId to its owning provider + local face.
         // layout is infallible: an unknown id — which the FontId opacity (#61)
         // makes callers unable to forge — degrades to the bitmap face rather
@@ -1298,6 +1254,78 @@ impl TextSystem for CompositeTextSystem {
                 run
             })
             .collect()
+    }
+}
+
+impl TextSystem for CompositeTextSystem {
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        Some(self.registry_revision)
+    }
+
+    fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+        self.font_registry_revision()
+    }
+
+    fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+        // Family index first: registered faces resolve directly by family,
+        // picking among that family's weight/italic variants when it holds
+        // more than one.
+        if let Some(family) = &query.family {
+            if let Some(ids) = self.registry.by_family.get(family) {
+                if let Some(id) = self.best_face_for(ids, query) {
+                    return Some(id);
+                }
+            }
+        }
+        // Otherwise ask each provider in registration order; the first to claim
+        // the query wins, mapped back to its public id via the forward map.
+        // This exercises the per-provider `(ProviderId, LocalFontId)` isolation
+        // directly — the public id comes from the stored mapping, never from
+        // reconstructing one out of the local id.
+        for (index, provider) in self.providers.iter().enumerate() {
+            if let Some(local) = provider.resolve_local(query) {
+                if let Some(&id) = self.registry.forward.get(&(ProviderId(index), local)) {
+                    return Some(id);
+                }
+            }
+        }
+        // Default: the built-in bitmap face.
+        Some(FontId::BITMAP)
+    }
+
+    fn register_font_bytes(&self, _bytes: Arc<[u8]>, _index: u32) -> Result<FontId, TextError> {
+        // Font bytes are not parsed here. Faces register through the registry
+        // API at build time, not through this infallible-bytes entry point.
+        Err(TextError::InvalidFontBytes)
+    }
+
+    fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
+        #[cfg(feature = "opentype-shaping")]
+        if let Some((runs, _)) = self
+            .bidi_labels
+            .as_ref()
+            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
+        {
+            return runs;
+        }
+        self.routed_layout(text, spec, max_width_px)
+    }
+
+    #[cfg(feature = "opentype-shaping")]
+    fn layout_with_clusters(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<Arc<[crate::TextCluster]>>) {
+        match self
+            .bidi_labels
+            .as_ref()
+            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
+        {
+            Some((runs, clusters)) => (runs, Some(clusters)),
+            None => (self.routed_layout(text, spec, max_width_px), None),
+        }
     }
 
     fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {

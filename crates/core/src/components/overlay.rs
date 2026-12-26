@@ -150,6 +150,11 @@ pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
     })
 }
 
+/// Whether `id` opens or closes an overlay.
+pub(crate) fn is_control(tree: &AppTree, id: NodeId) -> bool {
+    tree.binding::<Control>(id).is_some()
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct TriggerGroup(NodeId);
 

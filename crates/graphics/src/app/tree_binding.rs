@@ -32,7 +32,8 @@ impl WgpuApp {
         self.key_pressed_button = None;
         self.scroll_drag = None;
         self.slider_drag = None;
-        self.last_text_field_press = None;
+        self.last_press = None;
+        self.text_gesture = None;
         if self.ime_target.is_some() || self.pending_ime_target.is_some() || self.preedit.is_some()
         {
             self.reset_native_text_field_ime(None);

@@ -159,6 +159,7 @@ mod rich_text;
 mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
+mod text_selection;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]

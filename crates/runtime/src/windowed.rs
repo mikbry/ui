@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     num::NonZeroU32,
     ops::{ControlFlow, Range},
+    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     rc::Rc,
 };
 
@@ -66,6 +67,15 @@ impl WindowedRows {
             total_pages,
         )
     }
+}
+
+/// Why [`AppTree::read_windowed_row`] gave nothing.
+#[derive(Debug)]
+pub enum ReadRowError {
+    /// The area has no collection, or no row at that index.
+    Missing,
+    /// The row factory failed.
+    Build(ClassParseError),
 }
 
 type BuildRow = Rc<dyn Fn(&mut AppTree, NodeId, usize) -> Result<(), ClassParseError>>;
@@ -332,6 +342,47 @@ impl AppTree {
         }
     }
 
+    /// Let `read` see one row, mounted or not. A mounted row is given as it
+    /// is, without the factory. Any other row is built, read and removed
+    /// again, with the actions it owns.
+    ///
+    /// Building and removing that row is not a change of the tree: the
+    /// revisions of the area and above and the dirty flag stay as they were,
+    /// and a text field of the row cannot take the focus. Only an edit that
+    /// the factory makes outside its row moves them. A collection inside the row has
+    /// no mounted rows; read them through this method from `read`.
+    ///
+    /// For a retained tree, call it inside [`crate::tree::Retired::with_borrow`]
+    /// so that destructors can borrow the tree again.
+    #[doc(hidden)]
+    pub fn read_windowed_row<T>(
+        &mut self,
+        area: NodeId,
+        index: usize,
+        read: impl FnOnce(&mut Self, NodeId) -> T,
+    ) -> Result<T, ReadRowError> {
+        let Some(state) = self.collections.get(&area) else {
+            return Err(ReadRowError::Missing);
+        };
+        if index >= state.spec.count {
+            return Err(ReadRowError::Missing);
+        }
+        if let Some(&(_, row)) = state.mounted.iter().find(|(at, _)| *at == index) {
+            return Ok(read(self, row));
+        }
+        let build = Rc::clone(&state.build);
+        let depth = self.temporary_rows.len();
+        let row = self.push_temporary_row(area);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.with_owned_actions(row, |tree| build(tree, row, index))
+                .map(|()| read(self, row))
+                .map_err(ReadRowError::Build)
+        }));
+        self.remove_node(row);
+        self.temporary_rows.truncate(depth);
+        result.unwrap_or_else(|panic| resume_unwind(panic))
+    }
+
     fn build_windowed_row(
         &mut self,
         area: NodeId,
@@ -464,6 +515,84 @@ mod tests {
         assert_eq!(*built.borrow(), [0, 1, 2, 999_999]);
         assert_eq!(tree.mounted_windowed_rows(area), mounted);
         assert_eq!(tree.nodes().count(), 5);
+    }
+
+    #[test]
+    fn reading_a_row_leaves_no_trace_and_shows_an_edit_outside_it() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let other = tree.push_view(tree.root(), "").unwrap();
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let builds = Rc::clone(&built);
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 100,
+                row_height: NonZeroU32::new(24).unwrap(),
+            },
+            move |tree, row, index| {
+                builds.borrow_mut().push(index);
+                tree.actions_mut().register_local(|_| {});
+                let field = tree.push_text_field(row, "value", "", "", false, false, None)?;
+                tree.focus_text_field(field);
+                match index {
+                    7 => return Err(ClassParseError::UnknownToken("row".into())),
+                    8 => panic!("row"),
+                    9 => {
+                        tree.push_view(other, "")?;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        );
+        tree.sync_windowed_rows(area, 0..2).unwrap();
+        tree.clear_dirty();
+        let revisions = |tree: &AppTree| {
+            [tree.root(), area, other].map(|id| tree.subtree_revision(id).unwrap())
+        };
+        let (before, nodes) = (revisions(&tree), tree.nodes().count());
+        let (mounted, actions) = (
+            tree.mounted_windowed_rows(area).to_vec(),
+            tree.actions().live_ids().count(),
+        );
+        let focused = tree.focused_text_field();
+        let unchanged = |tree: &AppTree| {
+            assert_eq!(revisions(tree), before);
+            assert!(!tree.is_dirty());
+            assert_eq!(tree.nodes().count(), nodes);
+            assert_eq!(tree.mounted_windowed_rows(area), mounted);
+            assert_eq!(tree.actions().live_ids().count(), actions);
+            assert_eq!(tree.focused_text_field(), focused);
+        };
+
+        let row = tree.read_windowed_row(area, 1, |_, row| row).unwrap();
+        assert_eq!(row, mounted[1].1);
+        let read = tree.read_windowed_row(area, 50, |tree, row| tree.get(row).is_some());
+        assert!(read.unwrap());
+        assert_eq!(*built.borrow(), [0, 1, 50]);
+        unchanged(&tree);
+        assert!(matches!(
+            tree.read_windowed_row(area, 7, |_, _| ()),
+            Err(ReadRowError::Build(_))
+        ));
+        unchanged(&tree);
+        assert!(catch_unwind(AssertUnwindSafe(|| tree
+            .read_windowed_row(area, 8, |_, _| ())
+            .is_ok()))
+        .is_err());
+        unchanged(&tree);
+        for missing in [(area, 100), (other, 0)] {
+            assert!(matches!(
+                tree.read_windowed_row(missing.0, missing.1, |_, _| ()),
+                Err(ReadRowError::Missing)
+            ));
+        }
+
+        tree.read_windowed_row(area, 9, |_, _| ()).unwrap();
+        assert!(tree.is_dirty());
+        assert_ne!(tree.subtree_revision(tree.root()), Some(before[0]));
+        assert_eq!(tree.subtree_revision(area), Some(before[1]));
     }
 
     #[test]

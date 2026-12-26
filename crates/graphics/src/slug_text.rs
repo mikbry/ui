@@ -553,32 +553,7 @@ fn expand_text_primitive(
     };
     let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
 
-    if !runs
-        .iter()
-        .any(|run| run.render_class == TextRenderClass::Slug)
-    {
-        return vec![Primitive::Text(text.clone())];
-    }
-
-    // The provider now honors `max_width_px` (#182): given `max_lines: Some(1)`
-    // above, it ellipsizes an overflowing line to fit rather than overflowing
-    // — so most single-line overflow now renders through Slug with a `…`/`...`
-    // tail instead of bailing here. This check remains a safety net for the
-    // case the provider itself can't shrink into: a box narrower than even
-    // the ellipsis glyph(s) alone.
-    let total_width = runs
-        .iter()
-        .filter_map(|run| {
-            run.glyphs
-                .last()
-                .map(|g| run.origin_x_px + g.x_px + g.x_advance_px)
-        })
-        .fold(0.0_f32, f32::max);
-    // Alignment can round the final pen fractionally past the stored width.
-    // In particular, RTL lines aligned at the right edge must not switch to
-    // bitmap because the renderer sums the last advance in a different order.
-    let width_tolerance = 2.0 * f32::EPSILON * text.rect.size.width.max(1.0);
-    if total_width > text.rect.size.width + width_tolerance {
+    if !draws_outlines(&runs, text.rect.size.width) {
         return vec![Primitive::Text(text.clone())];
     }
 
@@ -589,8 +564,7 @@ fn expand_text_primitive(
     // zero. Using the *original* `text.style.line_height_px` here instead
     // would double-apply a vertical offset on top of the baseline placement
     // below.
-    let bmp_height =
-        mikui_text::GLYPH_CELL_HEIGHT_PX * mikui_text::bitmap_scale(text.style.font_size_px);
+    let bmp_height = bitmap_cell_height(text.style.font_size_px);
 
     let chars: Vec<char> = text.content.chars().collect();
     let mut out = Vec::new();
@@ -665,6 +639,66 @@ fn expand_text_primitive(
         }
     }
     out
+}
+
+/// Whether a plain text whose layout is `runs`, in a box `width` wide, is drawn
+/// from those runs. Without an outline run, or when a line does not fit, the
+/// render pass draws it with the bitmap face instead.
+pub(crate) fn draws_outlines(runs: &[LayoutRun], width: f32) -> bool {
+    if !runs
+        .iter()
+        .any(|run| run.render_class == TextRenderClass::Slug)
+    {
+        return false;
+    }
+    // Given `max_lines: Some(1)`, the provider ellipsizes an overflowing line
+    // to fit, so most single-line overflow renders through Slug with a
+    // `…`/`...` tail. This check covers a box the provider cannot shrink
+    // into: one narrower than the ellipsis glyph(s) alone.
+    let total_width = runs
+        .iter()
+        .filter_map(|run| {
+            run.glyphs
+                .last()
+                .map(|g| run.origin_x_px + g.x_px + g.x_advance_px)
+        })
+        .fold(0.0_f32, f32::max);
+    // Alignment can round the final pen fractionally past the stored width.
+    // In particular, RTL lines aligned at the right edge must not switch to
+    // bitmap because the renderer sums the last advance in a different order.
+    let width_tolerance = 2.0 * f32::EPSILON * width.max(1.0);
+    total_width <= width + width_tolerance
+}
+
+fn bitmap_cell_height(font_size_px: f32) -> f32 {
+    mikui_text::GLYPH_CELL_HEIGHT_PX * mikui_text::bitmap_scale(font_size_px)
+}
+
+/// The positioned form of a bitmap run among outline runs: the glyphs the
+/// render pass draws for it in a plain text, keeping the source clusters.
+pub(crate) fn bitmap_runs(run: &LayoutRun, width: f32, system: &dyn TextSystem) -> Vec<LayoutRun> {
+    let height = bitmap_cell_height(run.font_size_px).max(1.0);
+    let span = bitmap_fallback_span(&run.glyphs);
+    let spec = LayoutSpec {
+        font_id: FontId::BITMAP,
+        font_size_px: run.font_size_px,
+        line_height_px: height,
+        max_lines: Some(1),
+        ..LayoutSpec::default()
+    };
+    let room = (width - run.origin_x_px).max(1.0);
+    let mut placed = system.layout(&span, &spec, Some(room));
+    for part in &mut placed {
+        part.origin_x_px += run.origin_x_px;
+        part.origin_y_px += run.line_y_baseline_px - height;
+        part.line_y_baseline_px = run.line_y_baseline_px;
+        for glyph in &mut part.glyphs {
+            if let Some(source) = run.glyphs.get(glyph.cluster as usize) {
+                glyph.cluster = source.cluster;
+            }
+        }
+    }
+    placed
 }
 
 /// Reconstruct the literal text a Bitmap-class run's glyphs represent from

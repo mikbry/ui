@@ -10,7 +10,7 @@ use super::layout::{metrics_template, validate_spec};
 use super::{LatinLayoutError, ShapeError, MAX_CANDIDATES, MAX_SOURCE_BYTES};
 use crate::{
     CompositeTextSystem, FontId, GlyphFormat, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign,
-    TextLayout,
+    TextCluster, TextLayout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -75,13 +75,20 @@ pub fn layout_bidi_line(
 const LABEL_CACHE_CAPACITY: usize = 32;
 const MAX_CACHED_LABEL_BYTES: usize = 512;
 
+/// The glyphs of a label and the source clusters they stand for.
+#[derive(Clone)]
+pub(crate) struct ShapedLabel {
+    layout: Arc<TextLayout>,
+    clusters: Arc<[TextCluster]>,
+}
+
 struct CachedLabel {
     source: Box<str>,
     font: FontId,
     size: u32,
     line_height: u32,
     width: Option<u32>,
-    layout: Option<Arc<TextLayout>>,
+    layout: Option<ShapedLabel>,
 }
 
 impl CachedLabel {
@@ -116,7 +123,7 @@ impl BidiLabelCache {
         source: &str,
         spec: &LayoutSpec,
         width: Option<f32>,
-    ) -> Option<Vec<LayoutRun>> {
+    ) -> Option<(Vec<LayoutRun>, Arc<[TextCluster]>)> {
         if source.len() > MAX_SOURCE_BYTES
             || !source
                 .chars()
@@ -131,22 +138,23 @@ impl BidiLabelCache {
             ..spec.clone()
         };
         validate_spec(&intrinsic, None).ok()?;
-        let mut measured = self.intrinsic(system, source, &intrinsic)?;
+        let mut shaped = self.intrinsic(system, source, &intrinsic)?;
         let width = width.filter(|width| width.is_finite() && *width > 0.0);
-        if let Some(width) = width.filter(|width| *width < measured.logical_width_px) {
+        if let Some(width) = width.filter(|width| *width < shaped.layout.logical_width_px) {
             if spec.max_lines == Some(1) {
                 return None;
             }
             // Intrinsic shaping already found a face that covers the paragraph.
-            let font_id = measured.runs.first()?.font_id;
-            measured = self.cached(source, &intrinsic, Some(width.to_bits()), || {
+            let font_id = shaped.layout.runs.first()?.font_id;
+            shaped = self.cached(source, &intrinsic, Some(width.to_bits()), || {
                 let shaped_spec = LayoutSpec {
                     font_id,
                     ..intrinsic.clone()
                 };
-                layout_wrapped(system, source, &shaped_spec, width).map(Arc::new)
+                layout_wrapped(system, source, &shaped_spec, width)
             })?;
         }
+        let measured = &shaped.layout;
         if spec
             .max_lines
             .is_some_and(|limit| measured.lines.len() > limit)
@@ -164,7 +172,7 @@ impl BidiLabelCache {
                 };
             }
         }
-        Some(runs)
+        Some((runs, shaped.clusters))
     }
 
     fn intrinsic(
@@ -172,7 +180,7 @@ impl BidiLabelCache {
         system: &CompositeTextSystem,
         source: &str,
         spec: &LayoutSpec,
-    ) -> Option<Arc<TextLayout>> {
+    ) -> Option<ShapedLabel> {
         self.cached(source, spec, None, || {
             let candidates: Vec<_> = std::iter::once(spec.font_id)
                 .chain(system.fallback.chain(spec.font_id).iter().copied())
@@ -180,7 +188,11 @@ impl BidiLabelCache {
                 .collect();
             let plan = plan_bidi_label(system, source, spec.font_size_px, &candidates).ok()?;
             let layout = layout_plan(system, source, spec, plan).ok()?;
-            Some(Arc::new(layout.measured))
+            let clusters = line_clusters(&layout);
+            Some(ShapedLabel {
+                layout: Arc::new(layout.measured),
+                clusters,
+            })
         })
     }
 
@@ -189,8 +201,8 @@ impl BidiLabelCache {
         source: &str,
         spec: &LayoutSpec,
         width: Option<u32>,
-        shape: impl FnOnce() -> Option<Arc<TextLayout>>,
-    ) -> Option<Arc<TextLayout>> {
+        shape: impl FnOnce() -> Option<ShapedLabel>,
+    ) -> Option<ShapedLabel> {
         if source.len() > MAX_CACHED_LABEL_BYTES {
             return shape();
         }
@@ -224,10 +236,11 @@ fn layout_wrapped(
     source: &str,
     spec: &LayoutSpec,
     width: f32,
-) -> Option<TextLayout> {
+) -> Option<ShapedLabel> {
     let plan = wrap_bidi_label(system, source, spec.font_size_px, spec.font_id, width).ok()?;
     let template = metrics_template(system, spec).ok()?;
     let mut runs = Vec::new();
+    let mut clusters = Vec::new();
     // LayoutRun::cluster uses scalar indices, whereas the planner records UTF-8 bytes.
     let mut scalars = vec![0; source.len()];
     for (index, (byte, _)) in source.char_indices().enumerate() {
@@ -240,6 +253,15 @@ fn layout_wrapped(
         run.glyphs.clear();
         run.line_y_baseline_px += index as f32 * spec.line_height_px;
         let mut line_start = None;
+        clusters.extend(
+            line.cluster_levels()
+                .iter()
+                .enumerate()
+                .map(|(cluster, &level)| TextCluster {
+                    bytes: line.cluster_bytes(cluster),
+                    level,
+                }),
+        );
         for placed in line.place() {
             let source = line.cluster_bytes(placed.logical_index);
             let cluster = &line.clusters()[placed.logical_index];
@@ -256,7 +278,28 @@ fn layout_wrapped(
         }
         runs.push(run);
     }
-    Some(TextLayout::from_runs(runs, spec))
+    Some(ShapedLabel {
+        layout: Arc::new(TextLayout::from_runs(runs, spec)),
+        clusters: clusters.into(),
+    })
+}
+
+/// The clusters of a one-line layout, in source order.
+fn line_clusters(layout: &BidiLayout) -> Arc<[TextCluster]> {
+    let mut clusters: Vec<_> = layout
+        .ranges
+        .iter()
+        .map(|(bytes, _)| TextCluster {
+            bytes: bytes.clone(),
+            level: 0,
+        })
+        .collect();
+    for run in layout.plan.paragraphs().iter().flat_map(|p| &p.runs) {
+        for cluster in &mut clusters[run.clusters.clone()] {
+            cluster.level = run.level;
+        }
+    }
+    clusters.into()
 }
 
 fn layout_glyph(glyph: &crate::shaping::ClusterGlyph, pen: f32, cluster: u32) -> LayoutGlyph {
@@ -362,12 +405,16 @@ mod tests {
         let label = "العربية";
         let before = cache.intrinsic(&system, label, &spec).unwrap();
         // The second planned range records scalar indices, not UTF-8 bytes.
-        let clusters: Vec<_> = before.runs[0].glyphs.iter().map(|g| g.cluster).collect();
+        let clusters: Vec<_> = before.layout.runs[0]
+            .glyphs
+            .iter()
+            .map(|g| g.cluster)
+            .collect();
         assert!(clusters
             .iter()
             .all(|&index| (index as usize) < label.chars().count()));
         assert!(clusters.iter().any(|&index| index % 2 == 1));
-        let width = before.logical_width_px + 20.0;
+        let width = before.layout.logical_width_px + 20.0;
         let centered = cache
             .layout(
                 &system,
@@ -379,8 +426,9 @@ mod tests {
                 },
                 Some(width),
             )
-            .unwrap();
-        assert_eq!(centered[0].glyphs, before.runs[0].glyphs);
+            .unwrap()
+            .0;
+        assert_eq!(centered[0].glyphs, before.layout.runs[0].glyphs);
         assert_eq!(centered[0].origin_x_px, 10.0);
         assert!(cache
             .layout(
@@ -394,7 +442,7 @@ mod tests {
             )
             .is_none());
         let after = cache.intrinsic(&system, label, &spec).unwrap();
-        assert!(Arc::ptr_eq(&before, &after));
+        assert!(Arc::ptr_eq(&before.layout, &after.layout));
         assert_eq!(cache.entries.lock().unwrap().len(), 1);
     }
 
@@ -424,5 +472,44 @@ mod tests {
         assert_eq!(system.layout(label, &spec, None)[0].font_id, arabic);
         system.set_fallback_chain(spec.font_id, &[]).unwrap();
         assert_ne!(system.layout(label, &spec, None)[0].font_id, arabic);
+    }
+
+    #[test]
+    fn clusters_come_with_the_runs_of_right_to_left_labels_only() {
+        let (mut system, spec, arabic) = fonts();
+        system.set_fallback_chain(spec.font_id, &[arabic]).unwrap();
+        system.enable_bidi_labels();
+        // A base and its mark are one cluster.
+        let label = "سَلَام عالم";
+        // On one line, wrapped, and too long to be cached.
+        let long = "سَلَام عالم ".repeat(40);
+        assert!(long.len() > MAX_CACHED_LABEL_BYTES);
+        for (source, width) in [(label, None), (label, Some(30.0)), (&long, Some(90.0))] {
+            let (runs, clusters) = system.layout_with_clusters(source, &spec, width);
+            assert_eq!(runs, system.layout(source, &spec, width));
+            let clusters = clusters.expect("shaped right to left");
+            let mut at = 0;
+            for cluster in clusters.iter() {
+                assert_eq!(cluster.bytes.start, at);
+                at = cluster.bytes.end;
+            }
+            assert_eq!(at, source.len());
+            let starts: Vec<usize> = source.char_indices().map(|(at, _)| at).collect();
+            for glyph in runs.iter().flat_map(|run| &run.glyphs) {
+                let start = starts[glyph.cluster as usize];
+                assert!(clusters.iter().any(|c| c.bytes.start == start));
+            }
+        }
+        assert!(system
+            .layout_with_clusters("latin", &spec, None)
+            .1
+            .is_none());
+        // A refused label takes the ordinary path, without clusters.
+        let one_line = LayoutSpec {
+            max_lines: Some(1),
+            ..spec
+        };
+        let (_, clusters) = system.layout_with_clusters(label, &one_line, Some(5.0));
+        assert!(clusters.is_none());
     }
 }

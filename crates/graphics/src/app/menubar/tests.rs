@@ -979,7 +979,7 @@ fn claimed_press_separates_text_field_clicks_even_if_the_trigger_is_disabled() {
     let now = Instant::now();
     app.handle_mouse_press(point, now);
     release(&mut app, point);
-    assert_eq!(app.last_text_field_press.unwrap().3, 1);
+    assert_eq!(app.last_press.unwrap().3, 1);
     click(&mut app, disabled);
     app.handle_mouse_press(point, now + Duration::from_millis(50));
     assert!(
@@ -988,7 +988,7 @@ fn claimed_press_separates_text_field_clicks_even_if_the_trigger_is_disabled() {
     );
     release(&mut app, point);
     app.handle_mouse_press(point, now + Duration::from_millis(100));
-    assert_eq!(app.last_text_field_press.unwrap().3, 2);
+    assert_eq!(app.last_press.unwrap().3, 2);
     assert!(app.text_field_drag.is_none());
     release(&mut app, point);
 }

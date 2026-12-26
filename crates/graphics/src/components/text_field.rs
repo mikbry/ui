@@ -27,6 +27,7 @@ use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use mikui_core::headless::word_range;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
@@ -68,29 +69,11 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: Co
 /// glyph with no real `cluster` never triggers.
 ///
 /// Strips a **leading** whitespace run before handing anything to
-/// `text_system` (#351 review follow-up), recording every position up to
-/// and including it as `0.0`. Both shipped providers' word-wrap helpers
-/// (`mikui-text`'s `bitmap::wrap_paragraph` / `composite`'s
-/// `wrap_paragraph_by_width`) silently drop a line's own leading whitespace
-/// — correct for a continuation line after a wrapped break, but (a latent
-/// bug of its own in those shared, paragraph-reflow-oriented helpers, out
-/// of this function's scope to fix generally) it also fires on a
-/// paragraph's very first line. Left alone, that renumbers `cluster`
-/// relative to the *trimmed* line instead of the original `text` — for
-/// `BitmapTextSystem` specifically, reusing this function's raw `cluster`
-/// as a char index then silently aliased every post-trim position onto the
-/// wrong offset (confirmed repro: `" hi"` put the end-of-text caret at the
-/// box's left edge instead of after the `'i'`). `CompositeTextSystem`'s own
-/// *unbounded* layout (what this function calls) happens not to trim at
-/// all, so its `cluster` was never wrong in isolation — but the real
-/// (bounded) paint path it measures against does trim, so leaving it alone
-/// would have measured the leading run as taking real width while nothing
-/// visible renders for it. Pre-stripping here sidesteps both: this
-/// function decides, once, uniformly for every provider, that a leading
-/// whitespace run renders with zero width (matching what the real paint
-/// path already does for both shipped providers), instead of depending on
-/// whichever provider's own internal trim behavior this call happens to
-/// hit.
+/// `text_system`, recording every position up to and including it as `0.0`.
+/// The paint path lays the text out with a width, and both shipped providers
+/// then drop a line's leading whitespace; this unbounded layout may keep it
+/// (the composite provider does), which would put the caret away from the
+/// text it belongs to.
 ///
 /// Exception: when the **entire** string is whitespace, `rest` below is
 /// empty and this falls back to a sentinel-prefixed measurement rather
@@ -340,33 +323,8 @@ pub fn word_click_byte_at_x(
 /// classification. Returns `(at, at)` only when `value` is empty
 /// (`at == 0`, no char to classify).
 pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
-    fn is_word_char(c: char) -> bool {
-        c.is_alphanumeric() || c == '_'
-    }
-    let Some(probe_char) = value[at..].chars().next() else {
-        return (at, at);
-    };
-    let probe_class = is_word_char(probe_char);
-
-    let mut start = at;
-    while start > 0 {
-        let prev = value[..start].chars().next_back().expect("start > 0");
-        if is_word_char(prev) != probe_class {
-            break;
-        }
-        start -= prev.len_utf8();
-    }
-
-    let mut end = at + probe_char.len_utf8();
-    while end < value.len() {
-        let next = value[end..].chars().next().expect("end < value.len()");
-        if is_word_char(next) != probe_class {
-            break;
-        }
-        end += next.len_utf8();
-    }
-
-    (start, end)
+    let range = word_range(value, at);
+    (range.start, range.end)
 }
 
 /// Text input chrome. Draws the input box and right-aligned value text;

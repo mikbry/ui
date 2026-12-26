@@ -1,6 +1,6 @@
 //! Keep the filter, column controls and keyed payment rows mounted while
 //! changing the visible subset. Only Pagination's fixed targets change.
-use mikui_core::components::{LowerToTree, Mikui, Text};
+use mikui_core::components::{LowerToTree, Mikui, Text, View};
 use mikui_core::headless::{DataTableRow, PageSelection};
 use mikui_graphics::WgpuApp;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
@@ -26,10 +26,16 @@ impl Preview {
         let registry = core.registry().clone();
         let tree = core.tree_mut();
         let field = payments.filter().lower_to_tree(tree, parent, &registry)?;
-        let table = payments
+        // The addresses and amounts can be selected and copied.
+        let rows = payments
             .table(PAYMENTS.iter(), Projection::Native)
-            .row(Payments::empty_row())
+            .row(Payments::empty_row());
+        let wrapper = View::new()
+            .class("flex flex-col")
+            .selectable(true)
+            .child(rows)
             .lower_to_tree(tree, parent, &registry)?;
+        let table = tree.get(wrapper).unwrap().children[0];
         let child = |id, index: usize| tree.get(id).unwrap().children[index];
         let header = child(child(table, 0), 0);
         let page_box = child(child(header, 0), 0);
