@@ -11,8 +11,8 @@ pub(super) struct Rows {
 }
 
 /// The space above an example. Every row but the first starts with a line,
-/// drawn here so that an open overlay covers it. The canvas gives a separator
-/// only a numeric width, so it is wider than any pane and clipped.
+/// drawn here so that an open overlay covers it. The line is wider than any pane
+/// and clipped.
 pub(super) fn row_top(first: bool) -> View {
     let top = View::new().class("overflow-hidden w-full shrink-0 h-6");
     if first {

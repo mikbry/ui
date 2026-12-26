@@ -29,5 +29,8 @@
   {"component": "input-otp", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/500"]},
   {"component": "picker", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["13px/400 for 14px/400"]},
   {"component": "separator", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["16px/400 for 14px/400", "16px/500 for 14px/500"]},
-  {"component": "input-otp", "panes": ["gpu"], "cause": "the digits are one text here; the reference draws each in its slot and its input is transparent", "texts": ["123456"]}
+  {"component": "input-otp", "panes": ["gpu"], "cause": "the digits are one text here; the reference draws each in its slot and its input is transparent", "texts": ["123456"]},
+  {"component": "switch", "panes": ["dom"], "cause": "the switch is 20 px wide here and 32 px in the reference, so the text beside it has a box 12 px wider", "boxes": ["يتم مشاركة التركيز عبر الأجهزة، ويتم إيقاف تشغيله عند مغادرة التطبيق.", "המיקוד משותף בין מכשירים, וכבה כשאתה עוזב את האפליקציה."]},
+  {"component": "switch", "panes": ["gpu"], "cause": "the switch is 44 px wide here and 32 px in the reference, so the text beside it has a box 12 px narrower", "boxes": ["يتم مشاركة التركيز عبر الأجهزة، ويتم إيقاف تشغيله عند مغادرة التطبيق."]},
+  {"component": "input-group", "panes": ["gpu"], "cause": "the right-to-left column sits in an unsized View and is as wide as its content, 261 px here and 295 px in the reference, so this field is too narrow for its placeholder", "boxes": ["جاري حفظ التغييرات..."]}
 ]

@@ -1916,6 +1916,79 @@ mod canvas_demo {
         })
     }
 
+    /// Each example's own box and the boxes inside it, from the layout result,
+    /// in canvas CSS pixels. Containers paint no control, so no other function
+    /// reports them.
+    #[wasm_bindgen]
+    pub fn debug_example_boxes() -> String {
+        use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind};
+        use std::collections::HashMap;
+        fn describe(
+            tree: &AppTree,
+            boxes: &HashMap<NodeId, [f32; 4]>,
+            id: NodeId,
+        ) -> serde_json::Value {
+            let Some(node) = tree.get(id) else {
+                return serde_json::Value::Null;
+            };
+            let kind = match &node.kind {
+                NodeKind::Custom { type_name, .. } => type_name.as_str(),
+                NodeKind::Text(_) => "text",
+                NodeKind::TextField(_) => "input",
+                NodeKind::Button(_) => "button",
+                _ => "view",
+            };
+            let slot = tree
+                .presentation::<ElementAttributes>(id)
+                .and_then(|attributes| attributes.0.iter().find(|(key, _)| *key == "data-slot"))
+                .map(|(_, value)| value.as_str());
+            let children: Vec<_> = node
+                .children
+                .iter()
+                .map(|&child| describe(tree, boxes, child))
+                .collect();
+            serde_json::json!({"kind": kind, "slot": slot, "class": node.class.raw(),
+                "box": boxes.get(&id), "children": children})
+        }
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let boxes: HashMap<_, _> = layouts
+                    .iter()
+                    .map(|layout| {
+                        let r = layout.rect;
+                        let rect = [r.origin.x, r.origin.y, r.size.width, r.size.height];
+                        (layout.node, rect)
+                    })
+                    .collect();
+                let has = |id: NodeId, class: &str| {
+                    tree.get(id)
+                        .is_some_and(|node| node.class.raw().split_whitespace().any(|c| c == class))
+                };
+                let examples = layouts.iter().filter_map(|layout| {
+                    let row = tree.get(layout.node)?;
+                    let id = row
+                        .class
+                        .raw()
+                        .split_whitespace()
+                        .find_map(|class| class.strip_prefix("sample-id-"))?;
+                    // The row holds its top line and a column; the column holds
+                    // the example's frame, which a centred row wraps once more.
+                    let column = tree.get(*row.children.last()?)?;
+                    let mut body = *column.children.first()?;
+                    if has(body, "justify-center") {
+                        body = *tree.get(body)?.children.first()?;
+                    }
+                    let example = *tree.get(body)?.children.first()?;
+                    Some(serde_json::json!({"id": id, "example": describe(tree, &boxes, example)}))
+                });
+                serde_json::Value::Array(examples.collect()).to_string()
+            })
+        })
+    }
+
     /// What the painter was given for each custom node, with its kind and the
     /// example it is in.
     #[wasm_bindgen]

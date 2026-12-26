@@ -190,9 +190,18 @@ fn leaves_without_these_classes_keep_their_measured_width() {
     let row = view(&mut tree, root, "flex w-80");
     let beside = custom(&mut tree, row, "badge", "");
     let asked = custom(&mut tree, column, "widget", "w-full");
+    // Only the Nova badge's painter fills the box it is given.
+    let badge = custom(&mut tree, column, "badge", "w-full");
+    let nova = tree
+        .push_custom(column, "badge", serde_json::json!({"nova": true}), "w-full")
+        .unwrap();
     assert_eq!(
-        widths(&tree, 800.0, &[plain, tall, toggle, beside, asked]),
-        [100.0, 100.0, 100.0, 100.0, 320.0]
+        widths(
+            &tree,
+            800.0,
+            &[plain, tall, toggle, beside, asked, badge, nova]
+        ),
+        [100.0, 100.0, 100.0, 100.0, 320.0, 100.0, 320.0]
     );
 }
 

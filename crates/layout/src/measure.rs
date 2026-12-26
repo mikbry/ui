@@ -217,6 +217,17 @@ pub trait LeafMeasure {
         None
     }
 
+    /// Whether a `Custom` leaf's painter draws at the box layout gives it.
+    /// The others draw at their own width, so their box keeps it too.
+    fn paints_allotted_width(&self, type_name: &str, props: &serde_json::Value) -> bool {
+        match type_name {
+            "alert" | "breadcrumb" | "input_otp" | "kbd" | "kbd_group" | "segmented_select"
+            | "toggle" => false,
+            "badge" => props["nova"] == true,
+            _ => true,
+        }
+    }
+
     /// Whether a `Custom` node floats over the flow entirely — the
     /// `mikui-graphics` walker's `tooltip` / overlay-`badge` concept
     /// (`walker.rs::is_flow_excluded`), generalised: this crate has no

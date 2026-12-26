@@ -1196,17 +1196,6 @@ fn partial_share(style: &ResolvedStyle) -> bool {
     style.width_fraction.is_some_and(|share| share < FULL_SHARE)
 }
 
-/// Whether a custom leaf's painter draws at the box layout gives it. The
-/// others draw at their own width, so their box keeps it too.
-fn paints_allotted_width(type_name: &str, props: &serde_json::Value) -> bool {
-    match type_name {
-        "alert" | "breadcrumb" | "input_otp" | "kbd" | "kbd_group" | "segmented_select"
-        | "toggle" => false,
-        "badge" => props["nova"] == true,
-        _ => true,
-    }
-}
-
 /// A skeleton's width property is an inline style in the DOM, which beats its
 /// classes; only growing along a row overrides it.
 fn has_width_property(kind: &NodeKind) -> bool {
@@ -1225,7 +1214,7 @@ fn takes_allotted_width(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMe
     match &node.kind {
         NodeKind::Custom { type_name, props } => {
             measure.custom_container_insets(node).is_none()
-                && paints_allotted_width(type_name, props)
+                && measure.paints_allotted_width(type_name, props)
                 && (style.flex_grow
                     || (style.width_fraction.is_some() && !has_width_property(&node.kind)))
         }

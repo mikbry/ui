@@ -31,7 +31,8 @@ fn choices(label: &str, placeholder: &str, items: &[(&str, &str)]) -> Select {
     )
 }
 
-/// Upstream has `w-full max-w-48`. `Select` ignores those two and takes a width.
+/// Upstream has `w-full max-w-48`. The DOM `Select` does not follow those two, so
+/// the example gives it a width.
 fn demo() -> Select {
     Select::native("Fruit")
         .item(SelectOption::new("", "Select a fruit"))

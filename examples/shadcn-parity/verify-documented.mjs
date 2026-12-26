@@ -6,9 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {documented} from './viewer.mjs';
 
 const additional = new Map([
-  // Checks across several components: text, its Arabic and Hebrew fonts, and
-  // what the pointer changes.
-  ['accordion', ['accordion', 'text-line-height', 'script-fonts', 'hover-effects']],
+  // Checks across several components: text, its Arabic and Hebrew fonts, the
+  // authored widths, and what the pointer changes.
+  ['accordion', ['accordion', 'text-line-height', 'script-fonts', 'authored-widths', 'hover-effects']],
   ['drawer', ['drawer', 'drawer-parity']],
   ['dialog', ['dialog', 'dialog-parity', 'viewer-overlays', 'modal-backdrop']],
   ['button', ['button-canvas']],

@@ -128,6 +128,11 @@ letters stay in the interface font. The [script font check](verify-script-fonts.
 compares the lines of every RTL example, and
 [lists](script-fonts-differences.json) what differs for another reason.
 
+The [authored width check](verify-authored-widths.mjs) compares, at 640 and
+320 px, the x and width of examples that limit their width with `max-w-*`, and
+of the parts that fill them, between the reference and both Mik/ui panes. It
+lists the boxes that differ for another reason.
+
 Buttons request a size, including Default. In Mik/ui explicit sizes, icons
 and loading spinners select the sized Button appearance. Plain unsized
 controls keep the older appearance. The trailing Downloading spinner uses
