@@ -1,5 +1,6 @@
 // Writes `.github/ci-checks.txt`: every line that a `run:` step of CI executes,
-// with its job, and every entry of the parity checks. A check that is removed
+// with its job, every test leg with its command on each system, and every entry
+// of the parity checks. A check that is removed
 // then shows in the diff. `ci-checks.test.mjs` fails when the file is out of
 // date. Update it with:
 //
@@ -7,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKS, ENVIRONMENTS, NOT_IN_CI } from '../../examples/shadcn-parity/checks.mjs';
+import { argumentsOf, LEGS, SYSTEMS } from './test-legs.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const LIST = '.github/ci-checks.txt';
@@ -46,6 +48,8 @@ export function list() {
   return [
     '# Every check that CI runs. Do not edit: node .github/scripts/ci-checks.mjs --write',
     ...steps.map(([job, line]) => `run ${job}: ${line}`),
+    ...LEGS.flatMap(leg => SYSTEMS.map(system =>
+      `leg ${leg.name} [${system === 'darwin' ? 'macOS' : 'Linux'}]: cargo ${argumentsOf(leg, system).join(' ')}`)),
     ...CHECKS.map(({ name, script, args, env }) =>
       `check ${name}: node ${script.endsWith('.test.mjs') ? '--test ' : ''}${[script, ...args].join(' ')} [${env}]`),
     ...Object.entries(ENVIRONMENTS).flatMap(([name, { browser, always }]) =>

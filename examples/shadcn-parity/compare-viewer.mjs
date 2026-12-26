@@ -992,10 +992,11 @@ export function joinFolders(folders, outDir, { components = documented } = {}) {
 }
 
 /** Writes `result.json`, `table.md` and the local index, and prints the table. */
-function writeRun(run, outDir, renderers) {
+function writeRun(run, outDir) {
   const key = runKey(run);
-  // No change against the record for a renderer that did not run.
-  const table = renderTable(run, key && !renderers ? readRecords().runs[key] ?? null : null);
+  // No change against the record for a renderer that did not run. The run says
+  // so itself, so that joined parts of one renderer are covered too.
+  const table = renderTable(run, key && !run.partial.includes('selection') ? readRecords().runs[key] ?? null : null);
   writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(run)}\n`);
   writeFileSync(join(outDir, 'table.md'), table);
   console.log(`\n${table}`);
@@ -1088,7 +1089,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const run = await runComparison({ ...options, keepImages: readIndex(options.outDir).runs.full?.id });
       (await import('./measure-input-text.mjs')).closeServer();
       if (part) run.part = part;
-      const finish = writeRun(run, options.outDir, options.renderers);
+      const finish = writeRun(run, options.outDir);
       console.log(`took ${Math.round((Date.now() - started) / 1000)} s; written to ${relative(process.cwd(), options.outDir) || '.'}`);
       finish();
       if (keep) recordRun(run);

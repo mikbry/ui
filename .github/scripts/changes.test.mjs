@@ -60,6 +60,11 @@ test('one other file makes the list code', () => {
   assert.equal(decideCode(['docs/a.md', 'crates/core/src/lib.rs']).code, true);
 });
 
+test('the Rust version file is code', () => {
+  assert.equal(isDocument('rust-toolchain.toml'), false);
+  assert.equal(decideCode(['docs/a.md', 'rust-toolchain.toml']).code, true);
+});
+
 test('what is code', () => {
   for (const path of [
     'scripts/record-real-window.sh', '.cargo/audit.toml', '.github/workflows/ci.yml', '.github/scripts/changes.mjs',

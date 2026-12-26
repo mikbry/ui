@@ -75,7 +75,10 @@ test('the workflow has as many parts as the list', () => {
   const job = jobText('shadcn-parity-browser');
   assert.match(job, new RegExp(`^        part: \\[${Array.from({ length: PARTS }, (_, i) => i + 1).join(', ')}\\]$`, 'm'));
   assert.match(job, /^      fail-fast: false$/m);
-  assert.ok(job.includes(`run: node examples/shadcn-parity/run-checks.mjs --part \${{ matrix.part }}/${PARTS}\n`));
+  const command = new RegExp(`run: node examples/shadcn-parity/run-checks\\.mjs --part \\$\\{\\{ matrix\\.part \\}\\}/${PARTS} --budget-minutes (\\d+)\\n`).exec(job);
+  assert.ok(command);
+  // Room for the setup before the checks and the summary after them.
+  assert.ok(Number(command[1]) + 5 <= Number(/timeout-minutes: (\d+)/.exec(job)[1]));
 });
 
 test('the message scroller entries cover every pane, direction and mode once', () => {
@@ -162,4 +165,16 @@ test('a run that passes exits 0, leaves nothing running, and takes names', () =>
   assert.doesNotMatch(done.stdout, /other ran/);
   assert.equal(alive(Number(/left (\d+)/.exec(done.stdout)[1])), false);
   assert.equal(run([fake('other')], ['nothing']).status, 2);
+});
+
+test('a time budget ends the run with its summary, whatever hangs', () => {
+  script('stuck.mjs', 'setInterval(() => {}, 1000);');
+  script('late.mjs', "console.log('late ran');");
+  const done = run([fake('stuck'), fake('late')], ['--budget-minutes', '0.03']);
+  assert.equal(done.status, 1, done.stdout + done.stderr);
+  assert.match(done.stdout, /FAILED stuck after \d+ s: stopped after 2 s/);
+  assert.match(done.stdout, /FAILED late after 0 s: not run: time budget used up/);
+  assert.doesNotMatch(done.stdout, /late ran/);
+  assert.match(done.stdout, /0 of 2 checks passed\./);
+  assert.equal(run([fake('late')], ['--budget-minutes', 'x']).status, 2);
 });

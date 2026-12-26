@@ -1,0 +1,68 @@
+name: cargo-cache
+description: >-
+  The Cargo cache of a job. Every run restores it; only a push to `main` saves
+  it, after the job succeeded and when the key was not restored exactly. A pull
+  request never writes: its entries would evict those of `main`, which every
+  pull request can read.
+
+inputs:
+  name:
+    description: The entry. Jobs that give the same name and `target` share it.
+    required: true
+  target:
+    description: "'false' keeps only the downloaded crates, not the build."
+    default: 'true'
+  save:
+    description: "'false' never saves. For all but one job of a shared entry."
+    default: 'true'
+
+runs:
+  using: composite
+  # `actions/cache` saves in a step of its own at the end of the job, only after
+  # success. A step of this action could not do that itself. The paths are
+  # written out in each step: they are read again at that time, and an entry is
+  # found only with the same paths.
+  steps:
+    - if: inputs.target == 'true' && inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        # Never past the Rust version: another compiler cannot use the build.
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - if: inputs.target == 'true' && !(inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main')
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - if: inputs.target == 'false' && inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - if: inputs.target == 'false' && !(inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main')
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ inputs.name }}-${{ hashFiles('rust-toolchain.toml') }}-
