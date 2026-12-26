@@ -152,6 +152,7 @@ use mikui_core::interaction::InteractionState;
 use mikui_graphics::components::{word_range_at, ScrollAreaViewport};
 use mikui_graphics::confirm_dialog::ConfirmDialogController;
 use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
+use mikui_graphics::types::ActiveTransform;
 use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
@@ -227,6 +228,44 @@ fn shows_focus_ring(key: &str) -> bool {
         key,
         "Escape" | "Shift" | "Control" | "Alt" | "Meta" | "CapsLock"
     )
+}
+
+/// The quads that lie inside `within` before their transforms, as
+/// [`CanvasHandle::debug_painted_nodes`] returns them.
+fn painted_quads(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Value> {
+    let mut transforms = vec![ActiveTransform::IDENTITY];
+    let mut quads = Vec::new();
+    for primitive in primitives {
+        let active = transforms[transforms.len() - 1];
+        match primitive {
+            Primitive::PushTransform(local) => transforms.push(active.compose_local(*local)),
+            Primitive::PopTransform => {
+                transforms.pop();
+            }
+            Primitive::Quad(quad) if within.expand(0.5).intersect(quad.rect) == quad.rect => {
+                let rect = active.affine.transform_rect_bounds(quad.rect);
+                let scale = active.affine.a.hypot(active.affine.b);
+                let fill = quad.fill;
+                let corners = quad.corner_radii;
+                let radii = [
+                    corners.top_left,
+                    corners.top_right,
+                    corners.bottom_right,
+                    corners.bottom_left,
+                ]
+                .map(|radius| radius * scale);
+                quads.push(serde_json::json!({
+                    "rect": [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height],
+                    "fill": [fill.r, fill.g, fill.b, fill.a],
+                    "radii": radii,
+                    "stroke": quad.stroke.is_some(),
+                    "opacity": active.opacity,
+                }));
+            }
+            _ => {}
+        }
+    }
+    quads
 }
 
 /// What the frame's target is cleared with. The canvas ignores alpha except
@@ -7242,6 +7281,29 @@ impl CanvasHandle {
             "radius": painted_radius(&app, id),
         })
         .to_string()
+    }
+
+    /// Test/debug: what the painter was given for each custom node, in layout
+    /// order, as the quads inside its box after the transforms around them.
+    /// The flag says whether they are blended in linear light.
+    pub fn debug_painted_nodes(&self) -> (bool, Vec<(NodeId, Vec<serde_json::Value>)>) {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, mode)) = app.rebuild_scene() else {
+                return (false, Vec::new());
+            };
+            let linear = mode == CanvasRenderMode::ReadableSrgb
+                || matches!(app.renderer.color_space(), EmbeddedColorSpace::Linear);
+            let nodes = app
+                .layouts
+                .iter()
+                .filter(|layout| {
+                    let node = app.core.tree().get(layout.node);
+                    node.is_some_and(|node| matches!(node.kind, NodeKind::Custom { .. }))
+                })
+                .map(|layout| (layout.node, painted_quads(&scene.primitives, layout.rect)))
+                .collect();
+            (linear, nodes)
+        })
     }
 
     /// Test/debug coordinates for live Alert Dialog triggers, panels and controls.

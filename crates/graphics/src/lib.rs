@@ -151,6 +151,7 @@ pub mod retained_label;
 pub mod winit_platform;
 
 mod balance;
+mod fade;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
 #[cfg(all(test, feature = "slug"))]

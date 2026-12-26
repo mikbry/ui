@@ -222,15 +222,15 @@ fn spinner_frame_preserves_a_pressed_combobox_result() {
     let row = f.row(2);
     f.app.handle_mouse_press(row, Instant::now());
     f.app.rebuild_scene_from_tree();
-    let next = f.app.spinners.deadline().unwrap();
-    assert!(f.app.spinners.tick(&mut f.app.scene, next));
+    let next = f.app.animations.deadline().unwrap();
+    assert!(f.app.animations.tick(&mut f.app.scene, next));
     f.app.handle_mouse_release(row);
     f.app.rebuild_scene_from_tree();
     assert_eq!(*f.hits.borrow(), [2]);
     assert_eq!(f.field().value, "Avocado");
     assert_eq!(f.app.focused_node, Some(f.editor));
     assert!(!f.state().model.is_open());
-    assert!(f.app.spinners.deadline().is_some());
+    assert!(f.app.animations.deadline().is_some());
 }
 
 #[test]

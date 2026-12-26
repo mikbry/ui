@@ -418,9 +418,9 @@
         if (component) await (await import('./viewer-pane.mjs')).installRowAnchors(component, canvas);
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
-        if (['button', 'spinner', 'attachment', 'badge', 'input-group', 'marker', 'message'].includes(component)) {
-          const { animateSpinners } = await import('./viewer-pane.mjs');
-          await animateSpinners(canvas, component, set_animation_time);
+        if (['button', 'spinner', 'skeleton', 'attachment', 'badge', 'input-group', 'marker', 'message'].includes(component)) {
+          const { animatePaint } = await import('./viewer-pane.mjs');
+          await animatePaint(canvas, component, set_animation_time);
         }
         // #484 review round 3: always set (not behind a `?` param) — cheap,
         // synchronous, and the thing a smoke test can actually assert

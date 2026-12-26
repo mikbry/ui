@@ -37,8 +37,11 @@ pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
         // Record only the built-in renderer's transforms. A replacement
         // registered under the same name owns its own motion.
         #[cfg(native_shell)]
-        if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
-            slots.push((ctx.scene.primitives.len(), unit));
+        if let Some(slots) = ctx.registry.animation_slots.borrow_mut().as_mut() {
+            slots.push((
+                ctx.scene.primitives.len(),
+                crate::app::animation::Motion::Ring(unit),
+            ));
         }
         ctx.scene.push_transform(NodeTransform {
             pivot: center,
