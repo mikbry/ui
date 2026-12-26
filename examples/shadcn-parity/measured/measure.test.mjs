@@ -245,7 +245,8 @@ async function drawnAsMeasured(data, styles, element, { boxed = true } = {}) {
     await withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
       await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
       await cdp.send('DOM.enable');
-      // Every rule list of the generated layers, turned around.
+      // Every rule list of the generated layers, turned around, and the one for
+      // hover, which stays after the others.
       const moved = await evaluate(cdp, `(() => {
         document.head.innerHTML = '<style></style>';
         document.body.innerHTML = ${JSON.stringify(markup)};
@@ -255,13 +256,16 @@ async function drawnAsMeasured(data, styles, element, { boxed = true } = {}) {
         let moved = 0;
         for (const layer of style.sheet.cssRules) {
           if (!(layer instanceof CSSLayerBlockRule)) continue;
-          const texts = [...layer.cssRules].filter(rule => rule.cssText.includes('[data-mikui-root]')
-            && rule instanceof CSSStyleRule).map(rule => rule.cssText);
-          for (let i = layer.cssRules.length - 1; i >= 0; i--) {
-            if (texts.includes(layer.cssRules[i].cssText)) layer.deleteRule(i);
+          const hovered = [...layer.cssRules].filter(rule => rule instanceof CSSMediaRule && rule.conditionText === '(hover: hover)');
+          for (const list of [...hovered, layer]) {
+            const texts = [...list.cssRules].filter(rule => rule.cssText.includes('[data-mikui-root]')
+              && rule instanceof CSSStyleRule).map(rule => rule.cssText);
+            for (let i = list.cssRules.length - 1; i >= 0; i--) {
+              if (texts.includes(list.cssRules[i].cssText)) list.deleteRule(i);
+            }
+            for (const text of texts) list.insertRule(text, 0);
+            moved += texts.length;
           }
-          for (const text of texts) layer.insertRule(text, 0);
-          moved += texts.length;
         }
         return moved;
       })()`);
