@@ -317,6 +317,16 @@ async function drawnAsMeasured(data, styles, element, { boxed = true } = {}) {
   return counts.reduce((sum, count) => sum + count, 0);
 }
 
+together('a press that changes the live state of a control is refused', async () => {
+  const page = script => `data:text/html,${encodeURIComponent(`<html data-smoke="pass"><input type="checkbox"><script>${script}</script>`)}`;
+  const press = script => browsers(() => withPage(page(script), cdp =>
+    drive(cdp, evaluate, 'pressed', [{ pointer: 'input', focus: 'input' }], async () => {}), { coldStart: true }));
+  assert.deepEqual(await press(''), []);
+  // No attribute says that it is checked now.
+  await assert.rejects(press(`document.querySelector('input').onpointerdown = event => { event.target.checked = true; };`),
+    /input changed when it was pressed/);
+});
+
 // A measured value as a computed style reads it.
 function text(value) {
   if (Array.isArray(value)) {

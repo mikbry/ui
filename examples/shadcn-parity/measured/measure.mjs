@@ -409,6 +409,13 @@ async function pointAt(cdp, evaluate, selector) {
   return point;
 }
 
+// What a click would change on the control: a native checkbox changes its
+// `checked` property and no attribute.
+const settings = selector => inPage(s => {
+  const element = document.querySelector(s);
+  return JSON.stringify([element.checked ?? null, element.outerHTML]);
+}, selector);
+
 // Puts each instance into `state` with the pointer or the keyboard and calls
 // `read` with what it must match. `instances` have a `pointer` and a `focus`
 // selector. Returns the instances the state could not be reached on.
@@ -445,7 +452,7 @@ export async function drive(cdp, evaluate, state, instances, read) {
   }
   for (const instance of instances) {
     const point = await pointAt(cdp, evaluate, instance.pointer);
-    const before = pressed && await evaluate(cdp, inPage(s => document.querySelector(s).outerHTML, instance.focus));
+    const before = pressed && await evaluate(cdp, settings(instance.focus));
     if (pressed) await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
     await read(instance, holds(instance));
     if (pressed) {
@@ -453,7 +460,7 @@ export async function drive(cdp, evaluate, state, instances, read) {
       await mouse(cdp, 'mouseMoved', { x: 1, y: 1 }, { button: 'left', buttons: 1 });
       await mouse(cdp, 'mouseReleased', { x: 1, y: 1 }, { button: 'left', clickCount: 1 });
       await evaluate(cdp, 'document.activeElement?.blur()');
-      if (before !== await evaluate(cdp, inPage(s => document.querySelector(s).outerHTML, instance.focus))) {
+      if (before !== await evaluate(cdp, settings(instance.focus))) {
         throw new Error(`${instance.focus} changed when it was pressed`);
       }
     }
