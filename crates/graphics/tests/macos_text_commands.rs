@@ -579,6 +579,30 @@ mod appkit {
         window.close();
     }
 
+    /// Print each Objective-C exception and where it was raised. One that
+    /// reaches Rust ends the process without a word about itself.
+    unsafe fn report_exceptions() {
+        extern "C" {
+            fn objc_setExceptionPreprocessor(
+                report: unsafe extern "C" fn(Id) -> Id,
+            ) -> *const c_void;
+            fn backtrace(frames: *mut Id, count: i32) -> i32;
+            fn backtrace_symbols_fd(frames: *const Id, count: i32, file: i32);
+        }
+        unsafe extern "C" fn report(exception: Id) -> Id {
+            let text: Id = query(exception, c"description");
+            let bytes: *const c_char = query(text, c"UTF8String");
+            if !bytes.is_null() {
+                eprintln!("exception: {}", CStr::from_ptr(bytes).to_string_lossy());
+            }
+            let mut frames = [std::ptr::null_mut(); 48];
+            let count = backtrace(frames.as_mut_ptr(), 48);
+            backtrace_symbols_fd(frames.as_ptr(), count, 2);
+            exception
+        }
+        objc_setExceptionPreprocessor(report);
+    }
+
     const SCENARIO: &str = "MIKUI_COMMAND_SCENARIO";
 
     /// Run one scenario of [driven] in its own process: an application is run
@@ -603,7 +627,10 @@ mod appkit {
 
     pub fn run() {
         if let Ok(scenario) = std::env::var(SCENARIO) {
-            unsafe { driven(&scenario) };
+            unsafe {
+                report_exceptions();
+                driven(&scenario);
+            }
             return;
         }
         unsafe { owner() };
