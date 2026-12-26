@@ -45,18 +45,21 @@ impl Key {
     }
 }
 
-/// The value of each option of a Select that has one of its own.
+/// The value of each option of a Select that has one of its own. One that only
+/// says the place of its option names no option.
 fn own_values(props: &serde_json::Value) -> Vec<Option<String>> {
     let meta = props["option_meta"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
+    let given = |option: &serde_json::Value| option["positional"] != true;
     let mut count = HashMap::<&str, usize>::new();
-    for value in meta.iter().filter_map(|option| option["value"].as_str()) {
+    let values = meta.iter().filter(|&option| given(option));
+    for value in values.filter_map(|option| option["value"].as_str()) {
         *count.entry(value).or_default() += 1;
     }
     meta.iter()
         .map(|option| {
-            let value = option["value"].as_str()?;
+            let value = option["value"].as_str().filter(|_| given(option))?;
             (count[value] == 1).then(|| value.to_owned())
         })
         .collect()

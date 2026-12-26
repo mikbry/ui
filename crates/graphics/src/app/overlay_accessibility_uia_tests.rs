@@ -1000,6 +1000,32 @@ fn a_choice_without_a_value_is_told_by_its_index_and_label() {
     assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
 }
 
+/// `Select::option` has no value but the place of the option, which says
+/// nothing of what the option is.
+#[test]
+fn another_option_in_the_place_of_the_chosen_one_is_told() {
+    let select = Select::native("Fruit").option("Apple").option("Banana");
+    let (mut owner, surface) = owner_of(rest(select.selected(0)));
+    let mut heard = Heard::default();
+    tells(&mut owner, surface, &mut heard);
+    change_select(&mut owner, surface, |props| {
+        props["options"][0] = "Cherry".into();
+    });
+    assert_eq!(tells(&mut owner, surface, &mut heard).1.len(), 1);
+    assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+}
+
+/// A value that looks like a place is still the value the application gave.
+#[test]
+fn a_given_value_that_is_a_number_is_a_value() {
+    let numbers = [("0", "Apple"), ("1", "Banana"), ("2", "Cherry")];
+    let (mut owner, surface, mut heard) = chosen_second(numbers, false);
+    change_select(&mut owner, surface, |props| {
+        props["options"][1] = "Banane".into();
+    });
+    assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+}
+
 /// The choices of several are in the order of the options, each once, however
 /// the component holds them, so that another order of them is no change.
 #[test]

@@ -228,7 +228,7 @@ request-resolution seam, and the platform adapter was open under #605; see the
   the C bridge serves the objects, relations, the Selection interface of a list
   and the events. Committed choices, not the published rows, say whether another
   option is chosen and whether a new choice was made; for a Select the latter is
-  told by the value of its option.
+  told by the value of its option, where the application gave it one.
   Toasts stay outside the modal scope where the pointer reaches them over a
   modal. The DOM, canvas and Console renderers do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
