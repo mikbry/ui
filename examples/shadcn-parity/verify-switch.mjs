@@ -1,6 +1,7 @@
 // Toggle every Switch with real pointer and keyboard input in all three panes.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {availableParallelism} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 import {PANES, compare, presses, snapshot} from './switch-page.mjs';
@@ -85,11 +86,16 @@ async function verify(cdp, pane, width, theme) {
 
 try {
   // The reference first: the other two panes are compared with it. The four
-  // pairs of width and theme share nothing and run side by side.
+  // pairs of width and theme share nothing: side by side where the machine
+  // has two processors for each.
   const pairs = [320, 840].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
-  const results = await Promise.allSettled(pairs.map(async ([width, theme]) => {
-    for (const [pane, path] of Object.entries(PANES)) {
-      await withPage(`${origin}/${path}?component=switch&theme=${theme}`, cdp => verify(cdp, pane, width, theme));
+  const lanes = Math.max(1, Math.min(pairs.length, Math.floor(availableParallelism() / 2)));
+  const results = await Promise.allSettled(Array.from({length: lanes}, async () => {
+    for (let pair; (pair = pairs.shift());) {
+      const [width, theme] = pair;
+      for (const [pane, path] of Object.entries(PANES)) {
+        await withPage(`${origin}/${path}?component=switch&theme=${theme}`, cdp => verify(cdp, pane, width, theme));
+      }
     }
   }));
   for (const {reason} of results) if (reason) throw reason;
