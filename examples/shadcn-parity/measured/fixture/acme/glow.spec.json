@@ -1,0 +1,7 @@
+{
+  "axes": {},
+  "states": ["rest"],
+  "parts": { "glow/root": { "selector": ".glow", "web": ".glow" } },
+  "overrides": {},
+  "excluded": {}
+}

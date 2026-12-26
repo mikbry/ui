@@ -79,14 +79,14 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod animation;
 #[cfg(winit_shell)]
 mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(winit_shell)]
 pub(crate) mod shell;
-#[cfg(not(target_arch = "wasm32"))]
-mod spinner;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod skipped_frames;
@@ -295,7 +295,7 @@ pub struct WgpuApp {
     navigation_pointer_press: bool,
     scene: Scene,
     #[cfg(not(target_arch = "wasm32"))]
-    spinners: spinner::Spinners,
+    animations: animation::Animations,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     retained_view_labels: Option<ViewLabelRequest>,
@@ -730,7 +730,7 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
-    /// An owned host drives timers (caret, Toast, spinner) from its own loop.
+    /// An owned host drives timers (caret, Toast, animation) from its own loop.
     #[cfg(not(target_arch = "wasm32"))]
     owner_loop: bool,
     /// The control that had focus when each held key went down, so a repeat
@@ -998,7 +998,7 @@ impl WgpuApp {
         Self {
             scene,
             #[cfg(not(target_arch = "wasm32"))]
-            spinners: Default::default(),
+            animations: Default::default(),
             text_system: default_text_system(),
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
@@ -1212,7 +1212,7 @@ impl WgpuApp {
         self.scene = scene;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.spinners = Default::default();
+            self.animations = Default::default();
         }
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
         {
@@ -2192,7 +2192,7 @@ impl WgpuApp {
             // Row builders and evicted handlers may read the owner on drop.
             let mut retired = mikui_runtime::tree::Retired::default();
             // The retained transforms belong to this particular scene only.
-            registry.spinner_slots.replace(Some(Vec::new()));
+            registry.animation_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
                 self.menubars.reconcile(
@@ -2264,8 +2264,8 @@ impl WgpuApp {
                     match walk {
                         Ok((out, _stats)) => out,
                         Err(err) => {
-                            registry.spinner_slots.take();
-                            self.spinners = Default::default();
+                            registry.animation_slots.take();
+                            self.animations = Default::default();
                             // Layout may have retired rows before a later failure.
                             drop(core_ref);
                             self.clear_retired_focus();
@@ -2290,7 +2290,7 @@ impl WgpuApp {
                         .nodes()
                         .any(|node| node.children.is_empty() && combobox::snapshot(node).is_some())
                 {
-                    registry.spinner_slots.take();
+                    registry.animation_slots.take();
                     drop(core_ref);
                     self.prepare_comboboxes();
                     continue;
@@ -2359,8 +2359,8 @@ impl WgpuApp {
             let pixel = surface.map_or(1.0, |(w, h)| {
                 (self.scene.viewport.width / w as f32).max(self.scene.viewport.height / h as f32)
             });
-            self.spinners.mount(
-                registry.spinner_slots.take().unwrap_or_default(),
+            self.animations.mount(
+                registry.animation_slots.take().unwrap_or_default(),
                 &mut self.scene,
                 pixel,
                 std::time::Instant::now(),
@@ -2476,7 +2476,7 @@ impl WgpuApp {
         };
         if !core.borrow().tree().is_dirty() && !self.tree_repaint {
             return self
-                .spinners
+                .animations
                 .tick(&mut self.scene, std::time::Instant::now());
         }
         self.try_rebuild_scene_from_tree()
@@ -9183,7 +9183,7 @@ impl WgpuApp {
             .chain(self.toasts.deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
-                self.spinners
+                self.animations
                     .deadline()
                     .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
             )
@@ -9242,14 +9242,14 @@ impl WgpuApp {
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = std::time::Instant::now();
-        let spinner_changed = !self.surface_occluded
+        let animation_changed = !self.surface_occluded
             && self.retry_deadline().is_none()
-            && self.spinners.tick(&mut self.scene, now);
-        if spinner_changed {
+            && self.animations.tick(&mut self.scene, now);
+        if animation_changed {
             self.skipped_frames.changed();
         }
         if self.take_scheduled_redraw(now)
-            || spinner_changed
+            || animation_changed
             || (self.focus_ring_fade_in_progress() && !self.skipped_frames.waiting())
             || blink_restarted_from_clipboard
         {
@@ -9274,7 +9274,7 @@ impl WgpuApp {
             .chain(self.toasts.deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
-                self.spinners
+                self.animations
                     .deadline()
                     .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
             )
@@ -15272,7 +15272,7 @@ mod tests {
         registry.register(FailingWidget);
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
-        assert!(app.spinners.deadline().is_some());
+        assert!(app.animations.deadline().is_some());
         let field = {
             let core = app.core().unwrap().borrow();
             let tree = core.tree();
@@ -15305,12 +15305,12 @@ mod tests {
         assert!(app.preedit.is_none());
         assert_eq!(app.pending_ime_target, Some(None));
         assert!(!app.apply_text_field_ime(Ime::Commit("late".into())));
-        assert!(app.spinners.deadline().is_none());
+        assert!(app.animations.deadline().is_none());
         assert!(app
             .registry
             .as_ref()
             .unwrap()
-            .spinner_slots
+            .animation_slots
             .borrow()
             .is_none());
         assert!(

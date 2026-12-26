@@ -22,6 +22,9 @@ export function compositeCanvasBackdrop(data, format, canvas) {
   return data;
 }
 
+// The canvas pane's module, as a page expression.
+export const CANVAS_API = "await import('./pkg-canvas/shadcn_parity.js')";
+
 export const CANVAS_BACKDROP = `window.compositeCanvasBackdrop = ${compositeCanvasBackdrop}`;
 
 // Runs in the isolated browser test page. The canvas can be blank after

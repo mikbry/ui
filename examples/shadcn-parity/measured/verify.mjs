@@ -1,0 +1,564 @@
+// Compares both renderers with the measured data, instance by instance.
+//
+//   node verify.mjs [<component>...]
+//
+// Needs Chrome and a build (../build.sh). Each part's spec says how to find
+// its instances: "every" on the reference pane, "web" in the DOM pane and
+// "node" in the WebGPU pane. Every difference is printed, then the exit code
+// is 1.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
+import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
+import { easing, fill, round } from './measure.mjs';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const origin = `http://127.0.0.1:${port}`;
+// Fractions of one cycle, one of them uneven, and one in the second cycle.
+const TIMES = [0, 0.125, 0.25, 0.375, 0.5, 0.75, 0.83, 1.125];
+// How far a CSS opacity may be from the reference's at the same time.
+const DOM_OPACITY = 0.001;
+// The same, computed back from what the painter was given in f32.
+const PAINTED_OPACITY = 0.005;
+// How long a page may take to load or settle.
+const WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
+const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
+// Marks of the data for a value that is not the part's own style.
+const MARKS = ['inherited', 'instance', 'result'];
+
+const differences = new Set();
+// Notes are printed, and fail nothing. Each is a heading with its properties.
+const notes = new Map();
+const note = (heading, property) => notes.set(heading, (notes.get(heading) ?? new Set()).add(property));
+const compared = { dom: 0, webgpu: 0 };
+// The cells, with and without override, that some instance was compared with.
+const shown = new Set();
+const differ = (at, renderer, property, expected, found) =>
+  differences.add(`${at.component} ${at.part} ${at.cell} ${renderer} ${property}: expected ${expected}, found ${found}`);
+
+// The functions below run in the page.
+const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+// Colours as the browser converts them, in 8 bits.
+function rgba(color) {
+  const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
+}
+
+const instances = selector => [...document.querySelectorAll(selector)];
+const exampleOf = element => element.closest('[data-example]')?.dataset.example ?? '';
+
+// Each instance's animations at each time, with the clock stopped there.
+function readAnimations(selector, fractions, properties, duration) {
+  return instances(selector).map(element => {
+    const animations = element.getAnimations().filter(a => !(a instanceof CSSTransition));
+    const timing = animations.map(a => {
+      const { duration, iterations, delay } = a.effect.getTiming();
+      return {
+        duration, delay, iterations: iterations === Infinity ? 'infinite' : iterations,
+        frames: a.effect.getKeyframes().map(k => [k.computedOffset, k.easing]),
+      };
+    });
+    const samples = fractions.map(fraction => {
+      for (const a of animations) { a.pause(); a.currentTime = fraction * duration; }
+      const style = getComputedStyle(element);
+      return Object.fromEntries(properties.map(p => [p, style.getPropertyValue(p)]));
+    });
+    return { timing, samples };
+  });
+}
+
+// Each instance's style at rest, that of a bare element in its place, and the
+// first colour behind it.
+function readStyles(selector) {
+  for (const a of document.getAnimations()) a instanceof CSSTransition ? a.finish() : a.cancel();
+  const all = element => {
+    const style = getComputedStyle(element);
+    return Object.fromEntries([...style].filter(p => !p.startsWith('--')).map(p => [p, style.getPropertyValue(p)]));
+  };
+  return instances(selector).map(element => {
+    const style = all(element);
+    const empty = document.createElement(element.localName);
+    element.replaceWith(empty);
+    const bare = all(empty);
+    empty.replaceWith(element);
+    let node = element.parentElement, backdrop;
+    for (; node && !backdrop; node = node.parentElement) {
+      const color = rgba(getComputedStyle(node).backgroundColor);
+      if (color[3] === 255) backdrop = color;
+    }
+    return { example: exampleOf(element), style, bare, backdrop: backdrop ?? rgba('Canvas') };
+  });
+}
+
+const inPage = (fn, ...args) =>
+  `(() => { ${rgba}; const instances = ${instances}; const exampleOf = ${exampleOf}; return (${fn})(...${JSON.stringify(args)}); })()`;
+
+// Waits for a page expression to hold.
+async function until(cdp, expression, what) {
+  for (const end = Date.now() + WAIT_MS; Date.now() < end;) {
+    try {
+      if (await evaluate(cdp, expression)) return;
+    } catch {} // The page is being replaced.
+    await delay(100);
+  }
+  throw new Error(`${what} after ${WAIT_MS} ms`);
+}
+
+async function open(url, selector, run) {
+  await withPage(url, async cdp => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2000, deviceScaleFactor: 1, mobile: false });
+    await motion(cdp, 'no-preference');
+    await until(cdp, `!!document.querySelector(${JSON.stringify(selector)})`, `${url}: nothing matches ${selector}`);
+    await evaluate(cdp, `document.fonts.ready.then(${settle})`, { awaitPromise: true });
+    await run(cdp);
+  });
+}
+
+const motion = (cdp, value) => cdp.send('Emulation.setEmulatedMedia', { features: [
+  { name: 'prefers-reduced-motion', value },
+  { name: 'prefers-color-scheme', value: 'light' },
+] });
+
+// The colour on screen at the centre of each example's first instance.
+async function screenPixels(cdp, selector) {
+  const points = await evaluate(cdp, inPage(selector => {
+    const first = new Map();
+    for (const e of instances(selector)) if (!first.has(exampleOf(e))) first.set(exampleOf(e), e);
+    return [...first].map(([example, e]) => {
+      const box = e.getBoundingClientRect();
+      return { example, x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) };
+    });
+  }, selector));
+  for (const point of points) {
+    const { data } = await cdp.send('Page.captureScreenshot', {
+      captureBeyondViewport: true, clip: { x: point.x, y: point.y, width: 1, height: 1, scale: 1 },
+    });
+    point.pixel = await evaluate(cdp, `(async () => {
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+      const context = new OffscreenCanvas(1, 1).getContext('2d');
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    })()`, { awaitPromise: true });
+  }
+  return Object.fromEntries(points.map(p => [p.example, p.pixel]));
+}
+
+async function readPane(url, selector, animation, lowest, reference) {
+  const read = {};
+  await open(url, selector, async cdp => {
+    read.animations = await evaluate(cdp, inPage(readAnimations, selector, TIMES, animation.properties, animation.duration));
+    if (lowest !== undefined) {
+      await evaluate(cdp, inPage(readAnimations, selector, [lowest], [], animation.duration));
+      read.pixels = await screenPixels(cdp, selector);
+    }
+    read.styles = await evaluate(cdp, inPage(readStyles, selector));
+    if (reference) return;
+    // The animations above were cancelled: load them again.
+    await motion(cdp, 'reduce');
+    const previous = await evaluate(cdp, 'performance.timeOrigin');
+    await evaluate(cdp, 'location.reload()');
+    await until(cdp, `performance.timeOrigin !== ${previous} && document.readyState === 'complete'
+      && document.querySelectorAll(${JSON.stringify(selector)}).length === ${read.styles.length}`, `${url}: not loaded again`);
+    await evaluate(cdp, `(${settle})()`, { awaitPromise: true });
+    read.still = await evaluate(cdp, inPage(selector => instances(selector)
+      .map(e => ({ animations: e.getAnimations().length, opacity: getComputedStyle(e).opacity })), selector));
+  });
+  return read;
+}
+
+// The page's clock: counted, and held while pixels are read.
+const CLOCK = `window.frameRequests = 0;
+  const real = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+  const cancelled = new Set();
+  window.requestAnimationFrame = callback => {
+    window.frameRequests++;
+    const id = real(function run(time) {
+      if (!cancelled.has(id)) window.holdFrames ? real(run) : callback(time);
+    });
+    return id;
+  };
+  window.cancelAnimationFrame = id => { cancelled.add(id); cancel(id); };`;
+
+async function readCanvas(url, kind, animation, lowest) {
+  const read = {};
+  await withPage(url, async cdp => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2000, deviceScaleFactor: 1, mobile: false });
+    await motion(cdp, 'no-preference');
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `${CLOCK} if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
+    });
+    const previous = await evaluate(cdp, 'performance.timeOrigin');
+    await cdp.send('Page.reload');
+    await until(cdp, `performance.timeOrigin !== ${previous} && document.documentElement.dataset.smoke === 'pass'`,
+      `${url}: the canvas is not ready`);
+    await delay(500);
+    const run = expression => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${expression} })()`, { awaitPromise: true });
+    const report = `const report = JSON.parse(api.debug_painted_nodes());
+      report.nodes = report.nodes.filter(node => node.kind === ${JSON.stringify(kind)});
+      return report;`;
+    const painted = time => `api.set_animation_time(${time}); ${report}`;
+    const frames = () => evaluate(cdp, 'window.frameRequests');
+    const asked = async () => {
+      const before = await frames();
+      await delay(500);
+      return await frames() - before;
+    };
+    // Waits for the clock to start or stop: a slow adapter is late with both.
+    const askedUntil = async moving => {
+      let count;
+      for (const end = Date.now() + WAIT_MS; Date.now() < end;) {
+        count = await asked();
+        if (count > 0 === moving) break;
+      }
+      return count;
+    };
+    // The colour on the canvas at the centre of each example's first instance.
+    const canvasPixels = async nodes => {
+      const pixels = {};
+      for (const { example, quads: [quad] } of nodes) {
+        if (!quad || example in pixels) continue;
+        const [x, y, width, height] = quad.rect;
+        pixels[example] = await run(`const box = document.querySelector('canvas').getBoundingClientRect();
+          const { data } = await window.readMessagePaint(box.x + ${Math.floor(x + width / 2)}, box.y + ${Math.floor(y + height / 2)}, 1, 1);
+          return [...data].slice(0, 3);`);
+      }
+      return pixels;
+    };
+    read.running = await askedUntil(true);
+
+    // Off screen: a filler below the canvas is scrolled to.
+    await evaluate(cdp, `document.body.insertAdjacentHTML('beforeend', '<div id="filler" style="height:6000px"></div>');
+      window.scrollTo(0, document.documentElement.scrollHeight)`);
+    read.hidden = await askedUntil(false);
+    await evaluate(cdp, `document.querySelector('#filler').remove(); window.scrollTo(0, 0)`);
+    read.shown = await askedUntil(true);
+
+    await evaluate(cdp, 'window.holdFrames = true');
+    read.samples = [];
+    for (const fraction of TIMES) read.samples.push(await run(painted(fraction * animation.duration / 1000)));
+    read.rest = await run(painted('undefined'));
+    // Leave the palest frame on the canvas: reduced motion has to replace it.
+    const palest = await run(painted((lowest ?? 0) * animation.duration / 1000));
+    read.pixels = await canvasPixels(palest.nodes);
+
+    await motion(cdp, 'reduce');
+    await delay(100);
+    await evaluate(cdp, 'window.holdFrames = false');
+    read.reduced = await askedUntil(false);
+    // Read before asking the painter, which would draw the canvas again.
+    read.stillPixels = await canvasPixels(read.rest.nodes);
+    read.still = await run(report);
+  });
+  return read;
+}
+
+// Every cell of one theme and direction, with and without each override.
+function candidates(part, theme, dir) {
+  const base = part.cells[part.base];
+  return Object.entries(part.cells).filter(([key]) => {
+    const cell = Object.fromEntries(key.split(',').map(pair => pair.split('=')));
+    return cell.theme === theme && cell.dir === dir && cell.state === 'rest';
+  }).flatMap(([key, cell]) => [
+    ['', cell], ...Object.entries(part.overrides).map(([name, cells]) => [name, cells[key]]),
+  ].map(([override, changed]) => ({
+    name: override ? `${key},${override}` : key,
+    style: { ...base.style, ...changed.style },
+    differs: changed.differs ?? base.differs,
+    animations: changed.animations ?? base.animations,
+  })));
+}
+
+const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+const own = value => !MARKS.some(mark => value?.[mark] !== undefined);
+const matches = (want, found, property) => found !== undefined && (want === 'full' ? parseFloat(found) > 1e6
+  // The generated keyframes have a name of their own: only that there are some.
+  : property === 'animation-name' ? (want === 'none') === (found === 'none')
+    : round(found) === want);
+
+// The cell closest to what the reference's instance shows.
+function choose(at, part, theme, instance) {
+  const properties = style => Object.entries(style).filter(([property, value]) => own(value) && property in instance.style);
+  const apart = cell => properties(cell.style)
+    .filter(([property, value]) => !matches(wanted(value), instance.style[property], property)).length;
+  const found = candidates(part, theme, instance.style.direction)
+    .map(cell => [apart(cell), cell]).sort((a, b) => a[0] - b[0])[0]?.[1];
+  if (!found) throw new Error(`no cell for theme=${theme},dir=${instance.style.direction}`);
+  for (const property of found.differs) {
+    const value = found.style[property];
+    if (value !== undefined && own(value) && !matches(wanted(value), instance.style[property], property)) {
+      differ({ ...at, cell: `${found.name},${at.cell}` }, 'reference', property, wanted(value), instance.style[property]);
+    }
+  }
+  return found;
+}
+
+// Every stored property. One the part does not set may also have what the
+// example gives the reference's instance, or what the pane gives a bare element.
+function compareStyle(at, data, cell, reference, ours) {
+  for (const [property, value] of Object.entries(cell.style)) {
+    if (!own(value)) continue;
+    const found = ours.style[property];
+    if (found === undefined) {
+      note('not known to this browser', property);
+      continue;
+    }
+    const want = wanted(value);
+    if (matches(want, found, property)) continue;
+    const unset = !cell.differs.includes(property);
+    if (unset && found === reference.style[property]) {
+      note('not the part\'s own, as the example sets it on the reference', property);
+      continue;
+    }
+    if (unset && found === ours.bare[property]) {
+      note('not the part\'s own, as the pane sets it on a bare element', property);
+      continue;
+    }
+    differ(at, 'dom', property, want, found);
+  }
+  for (const property of Object.keys(ours.style)) {
+    if (!(property in cell.style) && !(property in data.excluded)) note('not in the data', property);
+  }
+  if (ours.style.direction !== reference.style.direction) {
+    differ(at, 'dom', 'direction', reference.style.direction, ours.style.direction);
+  }
+}
+
+function compareTiming(at, cell, ours) {
+  if (ours.timing.length !== cell.animations.length) {
+    return differ(at, 'dom', 'animations', cell.animations.length, ours.timing.length);
+  }
+  cell.animations.forEach((animation, i) => {
+    const timing = ours.timing[i];
+    for (const name of ['delay', 'duration', 'iterations']) {
+      if (timing[name] !== animation[name]) differ(at, 'dom', `animation ${name}`, animation[name], timing[name]);
+    }
+    // A keyframe the reference does not write out may be left out of ours.
+    for (const { offset, easing: curve, properties } of animation.keyframes) {
+      const found = timing.frames.find(frame => Math.abs(frame[0] - offset) < 1e-4);
+      const written = Object.values(properties).some(value => value?.own === undefined);
+      if (!found) {
+        if (written) differ(at, 'dom', `keyframe at ${offset}`, 'one', 'none');
+      } else if (offset < 1 && String(easing(found[1])) !== String(curve)) {
+        differ(at, 'dom', `easing at ${offset}`, curve, easing(found[1]));
+      }
+    }
+  });
+}
+
+function compareSamples(at, renderer, expected, found, tolerance) {
+  TIMES.forEach((time, i) => {
+    for (const [property, value] of Object.entries(expected.samples[i])) {
+      const ours = found(i)[property];
+      if (!(Math.abs(Number(ours) - Number(value)) <= tolerance)) {
+        differ(at, renderer, `${property} at ${time} of the cycle`, Number(value).toFixed(4), Number(ours).toFixed(4));
+      }
+    }
+  });
+}
+
+const decode = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const encode = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+
+// The CSS opacity that gives the pixel the painter's opacity gives over the
+// reference's backdrop.
+function cssOpacity(quad, backdrop, linear) {
+  if (!linear) return quad.opacity;
+  const behind = backdrop.slice(0, 3).map(v => v / 255);
+  const channel = [0, 1, 2].sort((a, b) =>
+    Math.abs(quad.fill[b] - behind[b]) - Math.abs(quad.fill[a] - behind[a]))[0];
+  const [ours, under, alpha] = [quad.fill[channel], behind[channel], quad.fill[3]];
+  if (Math.abs(ours - under) < 1 / 255) return quad.opacity;
+  const share = alpha * quad.opacity;
+  return (encode(share * decode(ours) + (1 - share) * decode(under)) - under) / (alpha * (ours - under));
+}
+
+function compareQuad(at, cell, quad, backdrop, linear, color) {
+  const want = color(wanted(cell.style['background-color']));
+  const [, , width, height] = quad.rect;
+  if (!(width > 0 && height > 0)) differ(at, 'webgpu', 'painted size', 'more than 0', [width, height]);
+  const found = quad.fill.map(v => Math.round(v * 255));
+  if (want.some((v, i) => Math.abs(v - found[i]) > 1)) differ(at, 'webgpu', 'fill', want, found);
+  const half = Math.min(quad.rect[2], quad.rect[3]) / 2;
+  const clamp = radius => Math.min(radius, half);
+  const radii = CORNERS.map(corner => wanted(cell.style[corner]))
+    .map(radius => clamp(radius === 'full' ? Infinity : parseFloat(radius)));
+  if (radii.some((radius, i) => Math.abs(radius - clamp(quad.radii[i])) > 0.01)) {
+    differ(at, 'webgpu', 'radii', radii, quad.radii.map(clamp));
+  }
+  const bordered = ['top', 'right', 'bottom', 'left'].some(side => cell.style[`border-${side}-width`] !== '0px');
+  if (quad.stroke !== bordered) differ(at, 'webgpu', 'stroke', bordered, quad.stroke);
+  const opacity = cssOpacity(quad, backdrop, linear);
+  if (!(Math.abs(opacity - Number(cell.style.opacity)) <= PAINTED_OPACITY)) {
+    differ(at, 'webgpu', 'opacity', cell.style.opacity, opacity.toFixed(4));
+  }
+}
+
+const grouped = list => list.reduce((groups, item) => groups.set(item.example, [...groups.get(item.example) ?? [], item]), new Map());
+
+// The reference's instances with ours, by example and order.
+function paired(at, renderer, reference, ours) {
+  const found = grouped(ours);
+  return [...grouped(reference)].flatMap(([example, list]) => {
+    const other = found.get(example) ?? [];
+    found.delete(example);
+    if (other.length !== list.length) differ({ ...at, cell: `${at.cell},${example}` }, renderer, 'instances', list.length, other.length);
+    return list.slice(0, other.length).map((item, i) => [item, other[i], `${example}#${i}`]);
+  }).concat([...found].flatMap(([example, list]) => {
+    differ({ ...at, cell: `${at.cell},${example}` }, renderer, 'instances', 0, list.length);
+    return [];
+  }));
+}
+
+const json = path => JSON.parse(readFileSync(path, 'utf8'));
+const colors = new Map();
+
+async function verifyPart(system, data, id, spec, theme, dir) {
+  const part = data.parts[id];
+  const at = { component: data.component, part: id, cell: `theme=${theme},dir=${dir}` };
+  const address = fill(system.url, { component: data.component, ...system.themes[theme], ...system.directions[dir] });
+  const query = new URL(address, origin).search;
+
+  const all = candidates(part, theme, dir).flatMap(cell => cell.animations);
+  const properties = [...new Set(all.flatMap(a => a.keyframes.flatMap(k => Object.keys(k.properties))))];
+  const duration = all[0]?.duration ?? 0;
+  // Where the pulse is palest.
+  const lowest = all[0]?.keyframes.filter(k => k.properties.opacity?.own === undefined && k.properties.opacity !== undefined)
+    .sort((a, b) => a.properties.opacity - b.properties.opacity)[0]?.offset;
+  const animation = { properties, duration };
+
+  const reference = await readPane(`${origin}/${address}`, spec.every, animation, lowest, true);
+  const dom = await readPane(`${origin}/mikui.html${query}`, spec.web, animation, lowest, false);
+  const canvas = await readCanvas(`${origin}/webgpu.html${query}`, spec.node, animation, lowest);
+  const referenceList = reference.styles.map((item, i) => ({ ...item, animation: reference.animations[i] }));
+  if (!referenceList.length) throw new Error(`${address}: no instance`);
+
+  const cells = new Map();
+  referenceList.forEach((item, i) => {
+    cells.set(item, choose({ ...at, cell: `${item.example}#${i}` }, part, theme, item));
+  });
+  for (const cell of cells.values()) shown.add(`${at.component} ${id} ${cell.name}`);
+  const wantedColors = [...new Set([...cells.values()].map(cell => wanted(cell.style['background-color'])))]
+    .filter(color => !colors.has(color));
+  if (wantedColors.length) {
+    await withPage(`${origin}/${address}`, async cdp => {
+      const found = await evaluate(cdp, inPage(list => list.map(rgba), wantedColors));
+      wantedColors.forEach((color, i) => colors.set(color, found[i]));
+    });
+  }
+
+  const domList = dom.styles.map((item, i) => ({ ...item, animation: dom.animations[i], still: dom.still[i] }));
+  for (const [theirs, ours, name] of paired(at, 'dom', referenceList, domList)) {
+    const cell = cells.get(theirs);
+    const here = { ...at, cell: `${cell.name},${name}` };
+    compared.dom++;
+    compareStyle(here, data, cell, theirs, ours);
+    compareTiming(here, cell, ours.animation);
+    compareSamples(here, 'dom', theirs.animation, i => ours.animation.samples[i], DOM_OPACITY);
+    if (cell.animations.length) {
+      if (ours.still?.animations !== 0) differ(here, 'dom', 'animations under reduced motion', 0, ours.still?.animations);
+      if (ours.still?.opacity !== '1') differ(here, 'dom', 'opacity under reduced motion', 1, ours.still?.opacity);
+    }
+  }
+
+  const nodes = read => read.nodes.map((node, i) => ({ ...node, index: i }));
+  for (const [theirs, ours, name] of paired(at, 'webgpu', referenceList, nodes(canvas.rest))) {
+    const cell = cells.get(theirs);
+    const here = { ...at, cell: `${cell.name},${name}` };
+    if (ours.quads.length !== 1) {
+      differ(here, 'webgpu', 'painted rectangles', 1, ours.quads.length);
+      continue;
+    }
+    compared.webgpu++;
+    compareQuad(here, cell, ours.quads[0], theirs.backdrop, canvas.rest.linear, c => colors.get(c));
+    compareSamples(here, 'webgpu', theirs.animation, i => {
+      const quad = canvas.samples[i].nodes[ours.index]?.quads[0];
+      return quad ? { opacity: cssOpacity(quad, theirs.backdrop, canvas.samples[i].linear) } : {};
+    }, PAINTED_OPACITY);
+    const still = canvas.still.nodes[ours.index]?.quads[0];
+    const full = colors.get(wanted(cell.style['background-color'])).slice(0, 3);
+    const seen = canvas.stillPixels[theirs.example];
+    if (cell.animations.length && !seen?.every((v, i) => Math.abs(v - full[i]) <= 1)) {
+      differ(here, 'webgpu', 'pixel under reduced motion', full, seen);
+    }
+    if (cell.animations.length && still?.opacity !== 1) {
+      differ(here, 'webgpu', 'opacity under reduced motion', 1, still?.opacity);
+    }
+  }
+
+  const animated = [...cells.values()].some(cell => cell.animations.length);
+  const frames = (what, ok, expected, found) => ok || differ(at, 'webgpu', `frames asked in 500 ms ${what}`, expected, found);
+  if (animated) {
+    frames('while visible', canvas.running > 0, 'some', canvas.running);
+    frames('scrolled out of view', canvas.hidden === 0, 0, canvas.hidden);
+    frames('scrolled back', canvas.shown > 0, 'some', canvas.shown);
+    frames('under reduced motion', canvas.reduced === 0, 0, canvas.reduced);
+  }
+
+  for (const [example, pixel] of Object.entries(reference.pixels ?? {})) {
+    const found = { dom: dom.pixels?.[example], webgpu: canvas.pixels?.[example] };
+    console.log(`pixel at ${lowest} of the cycle, ${at.component} theme=${theme},dir=${dir} ${example}: `
+      + `reference ${pixel}, dom ${found.dom}, webgpu ${found.webgpu}`);
+    for (const [renderer, ours] of Object.entries(found)) {
+      if (!ours || pixel.some((v, i) => Math.abs(v - ours[i]) > 1)) {
+        differ({ ...at, cell: `${at.cell},${example}` }, renderer, 'palest pixel', pixel, ours);
+      }
+    }
+  }
+}
+
+async function main(wantedComponents) {
+  const found = new Set();
+  for (const name of readdirSync(here).sort()) {
+    const folder = join(here, name);
+    if (!existsSync(join(folder, 'system.json'))) continue;
+    const system = json(join(folder, 'system.json'));
+    for (const file of readdirSync(folder).sort()) {
+      if (!file.endsWith('.spec.json')) continue;
+      const component = file.slice(0, -'.spec.json'.length);
+      if (wantedComponents.length && !wantedComponents.includes(component)) continue;
+      found.add(component);
+      const spec = json(join(folder, file));
+      const data = json(join(folder, `${component}.json`));
+      for (const [id, part] of Object.entries(spec.parts)) {
+        for (const theme of Object.keys(system.themes)) {
+          for (const dir of Object.keys(system.directions)) {
+            await verifyPart(system, data, id, part, theme, dir);
+          }
+        }
+        // Measured data that no instance shows is not checked by anything.
+        for (const theme of Object.keys(system.themes)) {
+          for (const dir of Object.keys(system.directions)) {
+            for (const { name: cell } of candidates(data.parts[id], theme, dir)) {
+              if (!shown.has(`${component} ${id} ${cell}`)) {
+                differ({ component, part: id, cell }, 'data', 'instances on the page', 'some', 'none');
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  const unknown = wantedComponents.filter(component => !found.has(component));
+  if (unknown.length || !found.size) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
+  for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);
+  console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
+  for (const line of differences) console.error(line);
+  if (differences.size) {
+    console.error(`${differences.size} differences`);
+    process.exitCode = 1;
+  } else {
+    console.log(`Verified ${[...found].join(', ')}`);
+  }
+}
+
+try {
+  await main(process.argv.slice(2));
+} finally {
+  closeServer();
+}

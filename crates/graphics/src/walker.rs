@@ -2052,10 +2052,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(crate::components::SEGMENTED_SELECT_HEIGHT_PX);
             return Measured::new(width, height);
         }
+        if type_name == "skeleton" {
+            // A placeholder has no content, only authored sizes.
+            let prop = |name: &str| props.get(name).and_then(|v| v.as_f64()).map(|v| v as f32);
+            let width = prop("width")
+                .or_else(|| mikui_layout::explicit_width_px(style))
+                .unwrap_or(100.0);
+            let height = prop("height")
+                .or_else(|| mikui_layout::explicit_height_px(style))
+                .unwrap_or(16.0);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
             "alert" => (320.0, 60.0),
-            "skeleton" => (100.0, 16.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -20901,7 +20911,7 @@ mod tests {
 
     #[cfg(native_shell)]
     #[test]
-    fn cached_walk_rechecks_loading_button_spinner_slots() {
+    fn cached_walk_rechecks_loading_button_animation_slots() {
         use mikui_core::components::{
             ButtonIconPosition, Collapsible, CollapsibleContent, CollapsibleTrigger,
         };
@@ -20930,10 +20940,10 @@ mod tests {
 
         for expected_text in ["Before", "Beyond"] {
             core.tree_mut().set_text(unrelated, expected_text);
-            registry.spinner_slots.replace(Some(Vec::new()));
+            registry.animation_slots.replace(Some(Vec::new()));
             let (output, _) =
                 walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).unwrap();
-            let slots = registry.spinner_slots.take().unwrap();
+            let slots = registry.animation_slots.take().unwrap();
             assert_eq!(
                 slots.len(),
                 2,

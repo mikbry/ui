@@ -1,0 +1,20 @@
+{
+  "axes": {},
+  "states": ["rest"],
+  "parts": {
+    "skeleton/root": {
+      "selector": "[data-example=rtl] [dir] > div > [data-slot=skeleton]:last-child",
+      "web": ".skeleton",
+      "every": "[data-slot=skeleton]",
+      "node": "skeleton",
+      "instance": ["block-size", "height", "inline-size", "width"]
+    }
+  },
+  "overrides": {
+    "rounded-full": {
+      "part": "skeleton/root",
+      "selector": "[data-example=rtl] [dir] > [data-slot=skeleton].rounded-full"
+    }
+  },
+  "excluded": {}
+}

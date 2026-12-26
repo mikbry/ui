@@ -2689,6 +2689,9 @@ fn ensure_transform_fallback_stylesheet(document: &Document) -> Result<(), JsVal
 /// make it read back *more* opaque than its disabled dim alone, not
 /// slightly less. `var(..., 1)`'s fallback keeps this a no-op multiply on
 /// every element that carries no such custom property.
+///
+/// `--mikui-node-opacity` repeats the value for a CSS animation of the
+/// opacity, which wins over an inline `opacity`: its keyframes multiply with it.
 fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
     if transform.is_identity() {
         return None;
@@ -2709,7 +2712,7 @@ fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
             css.push(' ');
         }
         css.push_str(&format!(
-            "opacity:calc(var(--mikui-disabled-opacity, 1) * {});",
+            "opacity:calc(var(--mikui-disabled-opacity, 1) * {0}); --mikui-node-opacity:{0};",
             transform.opacity
         ));
     }
@@ -2758,7 +2761,10 @@ mod transform_css_tests {
         };
         assert_eq!(
             transform_css(&t),
-            Some("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5);".to_string())
+            Some(
+                "opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5); --mikui-node-opacity:0.5;"
+                    .to_string()
+            )
         );
     }
 
@@ -2785,7 +2791,7 @@ mod transform_css_tests {
         assert_eq!(
             transform_css(&t),
             Some(
-                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25);"
+                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25); --mikui-node-opacity:0.25;"
                     .to_string()
             )
         );
@@ -3116,9 +3122,8 @@ fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Elemen
 }
 
 /// Render a `"skeleton"` `NodeKind::Custom` node (#582) as a `<div>`
-/// carrying the `skeleton` class — the actual shimmer/pulse animation is
-/// an application-level CSS concern, same posture `render_badge`'s own
-/// doc documents for per-variant color.
+/// carrying the `skeleton` class. Fill, corners and pulse are the generated
+/// rules of `styles.css`.
 fn render_skeleton(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,
