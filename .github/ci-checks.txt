@@ -261,6 +261,16 @@ run build-release: if [ "${{ matrix.os }}" = "macos-latest" ]; then
 run build-release: excludes="$excludes --exclude mikui-py"
 run build-release: fi
 run build-release: cargo build --workspace $excludes --release --locked
+run msrv: set -euo pipefail
+run msrv: version="$(sed -n 's/^rust-version = "\([0-9.]*\)"$/\1/p' Cargo.toml)"
+run msrv: if [ -z "$version" ]; then
+run msrv: echo "::error::Cargo.toml has no rust-version"
+run msrv: exit 1
+run msrv: fi
+run msrv: echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+run msrv: set -euo pipefail
+run msrv: rustc -V
+run msrv: [[ "$(rustc -V)" == "rustc $RUSTUP_TOOLCHAIN"[.\ ]* ]]
 run msrv: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
 run msrv: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
 run msrv: sudo apt-get update
@@ -272,6 +282,7 @@ run cbindgen-header-clean: if ! git diff --exit-code crates/c/include/mikui.h; t
 run cbindgen-header-clean: echo "::error::crates/c/include/mikui.h is out of date — run \`cargo build -p mikui-c\` locally and commit the regenerated header"
 run cbindgen-header-clean: exit 1
 run cbindgen-header-clean: fi
+run cargo-deny: rm rust-toolchain.toml
 run browser-scripts: set -euo pipefail
 run browser-scripts: if command -v google-chrome >/dev/null; then
 run browser-scripts: bin="$(command -v google-chrome)"
@@ -308,6 +319,29 @@ run parity-setup: fi
 run parity-setup: "$bin" --version
 run parity-setup: echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
 run parity-setup: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+run rust: set -euo pipefail
+run rust: wanted="${RUSTUP_TOOLCHAIN:-$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')}"
+run rust: if [ -z "$wanted" ]; then
+run rust: echo "::error::rust-toolchain.toml names no channel"
+run rust: exit 1
+run rust: fi
+run rust: for attempt in 1 2 3 4; do
+run rust: if rustup toolchain install ${RUSTUP_TOOLCHAIN:+"$RUSTUP_TOOLCHAIN"} --profile minimal --no-self-update; then
+run rust: break
+run rust: fi
+run rust: if [ "$attempt" = 4 ]; then
+run rust: echo "::error::Rust $wanted could not be installed in $attempt attempts"
+run rust: exit 1
+run rust: fi
+run rust: echo "::warning::Attempt $attempt to install Rust $wanted failed. Trying again."
+run rust: sleep $((attempt * 15))
+run rust: done
+run rust: actual="$(rustc -V)"
+run rust: echo "$actual"
+run rust: if [[ "$actual" != "rustc $wanted"[.\ ]* ]]; then
+run rust: echo "::error::Expected Rust $wanted"
+run rust: exit 1
+run rust: fi
 check viewer-tests: node --test viewer.test.mjs [viewer]
 check viewer-results-tests: node --test viewer-results.test.mjs [viewer]
 check viewer: node verify-viewer.mjs [viewer]

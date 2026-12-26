@@ -19,6 +19,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keeps the cached `target` folders small.
+  CARGO_INCREMENTAL: 0
 
 jobs:
   plan:
@@ -51,9 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |

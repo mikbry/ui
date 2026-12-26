@@ -80,6 +80,9 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Before you push
 
+rustup picks the Rust version from [`rust-toolchain.toml`](rust-toolchain.toml),
+so your lints equal CI's. A new version is a pull request of its own.
+
 Run what CI runs, with the same flags (`--locked`, warnings denied):
 
 - `cargo fmt --all -- --check`

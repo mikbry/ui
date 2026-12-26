@@ -23,6 +23,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keeps the cached `target` folders small.
+  CARGO_INCREMENTAL: 0
 
 # All jobs (fmt, clippy, test, test-doc, cargo-doc, build-release, msrv, cargo-deny, cargo-audit) are active.
 #
@@ -30,6 +32,10 @@ env:
 # if Cargo.lock is stale relative to manifests, instead of silently regenerating
 # mid-CI (Sprint 2 close — only the version-bump's lockfile-update saved main
 # from being shipped stale).
+#
+# The Rust version is in `rust-toolchain.toml` and nowhere else: every job that
+# uses Rust installs it with `.github/actions/rust` (`msrv` asks that action for
+# the minimum of `Cargo.toml`). `toolchain.test.mjs` checks this.
 #
 # `-D warnings` is scoped to the clippy command only; do NOT re-introduce
 # `RUSTFLAGS: -D warnings` at workflow scope (Sprint 2 retro Lesson 2).
@@ -149,9 +155,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
+      - uses: ./.github/actions/rust
       - run: cargo fmt --all -- --check
 
   clippy:
@@ -185,15 +189,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-          # wasm32 (#277): `mikui-graphics` (both with and without its own
-          # `slug` default) and `mikui-web --features webgpu` (which, as of
-          # #374, always carries `slug` — see that crate's Cargo.toml doc)
-          # both build for this target below — the opt-in WebGPU `<canvas>`
-          # path's actual compile target.
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -444,7 +440,7 @@ jobs:
             args: -p mikui --no-default-features
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -514,7 +510,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -599,7 +595,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - name: Install Mesa/Lavapipe Vulkan ICD + Vulkan Validation Layers (#153)
         run: |
           sudo apt-get update
@@ -746,9 +742,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -884,7 +878,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -947,7 +941,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1033,9 +1027,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1114,9 +1106,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1196,9 +1186,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1423,7 +1411,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -1463,7 +1451,7 @@ jobs:
       RUSTDOCFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -1499,7 +1487,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -1525,12 +1513,12 @@ jobs:
 
   msrv:
     # MSRV gate: `Cargo.toml` declares the workspace's minimum supported Rust
-    # version, but every other job uses `dtolnay/rust-toolchain@stable`, which
-    # floats to whatever stable is current and never exercises the promised
-    # floor. This job pins the toolchain to the declared MSRV so a dep that
-    # silently requires a newer compiler fails here instead of on a user's
-    # fresh-MSRV install. Keep this pin in lockstep with
-    # `[workspace.package].rust-version` in Cargo.toml.
+    # version, but every other job uses the newer one of `rust-toolchain.toml`
+    # and never exercises the promised floor. This job reads `rust-version` from
+    # Cargo.toml, so that a dep that silently requires a newer compiler fails
+    # here instead of on a user's fresh-MSRV install. `rust-toolchain.toml`
+    # overrides rustup's default, so the minimum is set through
+    # RUSTUP_TOOLCHAIN, for the whole job.
     #
     # `cargo check` (not `test`) is enough to catch the compile-floor break
     # without paying the full test-suite CI time. `mikui-py` is included now
@@ -1543,7 +1531,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.87.0
+      - name: Read the minimum Rust version from Cargo.toml
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^rust-version = "\([0-9.]*\)"$/\1/p' Cargo.toml)"
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml has no rust-version"
+            exit 1
+          fi
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/rust
+      - name: Check that the minimum version is the one in use
+        run: |
+          set -euo pipefail
+          rustc -V
+          [[ "$(rustc -V)" == "rustc $RUSTUP_TOOLCHAIN"[.\ ]* ]]
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -1606,7 +1608,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -1647,7 +1649,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1672,6 +1674,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The action runs in a container with a Rust of its own and reads only
+      # metadata with it. With `rust-toolchain.toml` present, rustup in the
+      # container would download that version first.
+      - run: rm rust-toolchain.toml
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
@@ -1687,6 +1693,8 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v4
+      # The audit action compiles `cargo-audit` when the runner has none.
+      - uses: ./.github/actions/rust
       # `rustsec/audit-check` is the maintained successor to the archived
       # `actions-rs/audit-check`. It reads `.cargo/audit.toml` for the
       # ignore list (kept in sync with `deny.toml`'s `[advisories].ignore`).
@@ -1707,9 +1715,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
@@ -1764,7 +1770,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: actions/cache@v4
         with:
           path: |
