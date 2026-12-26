@@ -125,7 +125,7 @@ mod viewer_resizable;
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
-#[cfg(all(test, feature = "webgpu-canvas"))]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "webgpu-canvas"))]
 mod viewer_script_labels_tests;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_scroll_area;

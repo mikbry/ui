@@ -54,6 +54,23 @@ const hasScript = text => SCRIPTS.some(script => script.letters.test(text));
 // Bidi controls direct a line and draw nothing.
 const normal = text => text.replace(/[\u061c\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim();
 
+// The calendars show the current month, and script-fonts-differences.json names
+// texts of December 2026: every pane opens on this day, whatever day it is.
+const TODAY = [2026, 12, 15];
+
+// In the page, before its own scripts: the clock starts at noon of that day and
+// runs on. WebAssembly reads the same `Date`.
+function startClockOn(year, month, day) {
+  const RealDate = Date;
+  const realNow = Date.now.bind(Date);
+  const shift = new RealDate(year, month - 1, day, 12).getTime() - realNow();
+  RealDate.now = () => realNow() + shift;
+  globalThis.Date = new Proxy(RealDate, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [target.now()], newTarget),
+    apply: target => new target(target.now()).toString(),
+  });
+}
+
 // In the page: the texts under `root` with their lines, and a mark on each
 // element so that its fonts can be asked for.
 function domTexts(rootSelector, styles = {}) {
@@ -315,6 +332,8 @@ async function load(cdp, pane, component, language, width) {
   const previous = await evaluate(cdp, 'performance.timeOrigin');
   await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${pages[pane]}?component=${component}&lang=${language}${rows}&canvasRenderMode=readable` });
   await waitForPaneReload(cdp, previous, language);
+  assert.deepEqual(await evaluate(cdp, '(day => [day.getFullYear(), day.getMonth() + 1, day.getDate()])(new Date())'), TODAY,
+    'the page does not open on the day of the listed differences');
   await settle(cdp);
 }
 
@@ -384,6 +403,7 @@ async function collect(pane, others = []) {
   await withPage(first, async cdp => {
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${startClockOn})(${TODAY})` });
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
     const read = async (key, work) => {

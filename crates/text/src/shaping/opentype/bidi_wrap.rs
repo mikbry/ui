@@ -384,8 +384,10 @@ fn dash_break(source: &str, at: usize, next: char) -> bool {
     }
     if hyphen(previous) {
         let earlier = before.next();
-        // LB25: a sign or a range of numbers.
-        let number = previous == '-' && next.is_numeric();
+        // LB25: a sign or a range of numbers; the Arabic decimal and thousands
+        // separators are of the numbers' class too.
+        let number =
+            previous == '-' && (next.is_numeric() || matches!(next, '\u{66b}' | '\u{66c}'));
         // LB20a: a hyphen that starts a word.
         let initial = matches!(previous, '-' | '\u{2010}')
             && next.is_alphabetic()
