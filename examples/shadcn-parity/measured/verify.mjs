@@ -55,6 +55,9 @@ const differ = (at, renderer, property, expected, found) =>
 
 // Pages that drive their own browser run side by side.
 const BROWSERS = Math.min(8, availableParallelism());
+// A software adapter draws on the same processors. On a small machine a page
+// that draws all the time then runs with no other beside it.
+const DRAWS_ALONE = availableParallelism() < 8;
 let active = 0;
 const waiting = [];
 async function pooled(task) {
@@ -251,6 +254,9 @@ async function readCanvas(url, kind, animation, lowest) {
     // The colour on the canvas at the centre of each example's first instance.
     const canvasPixels = async nodes => {
       const pixels = {};
+      // Earlier frames can still be waiting for a slow adapter.
+      await run(`await Promise.race([window.messagePaintDone(), new Promise((_, reject) =>
+        setTimeout(() => reject(Error('The canvas is still drawing after ${WAIT_MS} ms')), ${WAIT_MS}))]);`);
       for (const { example, quads: [quad] } of nodes) {
         if (!quad || example in pixels) continue;
         const [x, y, width, height] = quad.rect;
@@ -825,11 +831,14 @@ async function main(wantedComponents) {
     }
   }
   const running = specimens.map(start => start());
+  if (DRAWS_ALONE) await Promise.all(running);
   for (const { system, data, spec } of parts) {
     for (const [id, part] of Object.entries(spec.parts)) {
       for (const theme of Object.keys(system.themes)) {
         for (const dir of Object.keys(system.directions)) {
-          running.push(pooled(() => verifyPart(system, data, id, part, theme, dir)));
+          const checked = pooled(() => verifyPart(system, data, id, part, theme, dir));
+          if (DRAWS_ALONE) await checked;
+          else running.push(checked);
         }
       }
     }
