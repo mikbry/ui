@@ -22,6 +22,7 @@
 //! logic, no host dependency, byte-offset positions always on a UTF-8 char
 //! boundary, grapheme-cluster-aware movement out of scope.
 
+use super::text_edit::line_range;
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::ComponentState;
@@ -189,16 +190,13 @@ impl TextareaEditState {
     /// Byte offset of the start of the line `pos` sits on (the char right
     /// after the nearest `\n` at or before `pos`, or `0`).
     fn line_start(&self, pos: usize) -> usize {
-        self.text[..pos].rfind('\n').map(|i| i + 1).unwrap_or(0)
+        line_range(&self.text, pos).start
     }
 
     /// Byte offset of the end of the line `pos` sits on (the nearest `\n`
     /// at or after `pos`, or `self.text.len()`).
     fn line_end(&self, pos: usize) -> usize {
-        self.text[pos..]
-            .find('\n')
-            .map(|i| pos + i)
-            .unwrap_or(self.text.len())
+        line_range(&self.text, pos).end
     }
 
     /// Char count from the start of `pos`'s line up to `pos` — the

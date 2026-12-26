@@ -150,6 +150,7 @@ pub mod retained_label;
 pub mod winit_platform;
 
 mod balance;
+mod fade;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
 #[cfg(all(test, feature = "slug"))]
@@ -158,6 +159,7 @@ mod rich_text;
 mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
+mod text_selection;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]

@@ -310,6 +310,44 @@ for example `"removed": { "dom/alert/demo/light/rest": "why" }`.
 `viewer-lock.mjs growth --base <ref>` fails in CI if an entry disappears without
 one, and every report shows the removals.
 
+## Measured components (#1367)
+
+A measured component takes its style values from the pinned reference instead
+of from hand. [`measured/`](measured) holds one folder per design system:
+`system.json` (reference page, themes, directions, colour and radius variables,
+pinned files), and for each component a hand-written `<component>.spec.json` and
+the measured `<component>.json`.
+
+To add a component, after `./build.sh`:
+
+1. Write the spec. Each part has a `selector` for one instance to measure, and
+   `every`, `web` and `node`: how to find all its instances on the reference
+   pane, in the DOM pane and in the WebGPU pane (the custom node kind). List
+   overrides, and `excluded` properties with their reason.
+2. `node measured/measure.mjs <system> <component>` writes the data.
+3. Mark an empty region in `crates/web/styles.css`, between
+   `/* generated: <component>, start */` and the matching `end`, then
+   `node measured/generate.mjs` writes it and the Rust values.
+4. Use the generated values in both renderers. Structure and behaviour are
+   still written by hand.
+5. `node measured/verify.mjs <component>` compares both panes with the data.
+
+`verify.mjs` compares every instance of a part, per theme and direction:
+
+- DOM: every stored property of the computed style. A property the part does
+  not set may also keep what the example or the page gives it; those are listed
+  in the output.
+- WebGPU: the painted fill, corners, stroke and opacity.
+- Animation: values at fixed times of a test clock against the reference's,
+  timing and easing against the data (DOM), and the pixel where it is palest.
+- Reduced motion, and that the canvas asks for no frame while out of view.
+
+Not covered: states other than rest, boxes and layout (each component's
+`verify-*.mjs` does that), anything the WebGPU painter draws other than quads,
+and animations of anything but opacity on WebGPU. The data belongs to one
+Chrome major version; the `shadcn-parity-measured` CI job measures the
+reference twice and compares the two results with each other.
+
 ## Capture fixture
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM

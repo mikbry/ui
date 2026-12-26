@@ -1,0 +1,15 @@
+{
+  "module": "shadcn_nova",
+  "url": "viewer-reference/index.html?component={component}&theme={theme}&lang={lang}",
+  "themes": { "light": { "theme": "light" }, "dark": { "theme": "dark" } },
+  "directions": { "ltr": { "lang": "en" }, "rtl": { "lang": "ar" } },
+  "colors": [
+    "--background", "--foreground", "--card", "--card-foreground", "--popover", "--popover-foreground",
+    "--primary", "--primary-foreground", "--secondary", "--secondary-foreground", "--muted",
+    "--muted-foreground", "--accent", "--accent-foreground", "--destructive", "--border", "--input",
+    "--ring", "--sidebar", "--sidebar-foreground", "--sidebar-primary", "--sidebar-primary-foreground",
+    "--sidebar-accent", "--sidebar-accent-foreground", "--sidebar-border", "--sidebar-ring"
+  ],
+  "radius": "--radius",
+  "pin": ["reference-digests.json", "viewer-reference/index.html", "viewer-reference/package-lock.json"]
+}

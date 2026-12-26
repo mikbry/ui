@@ -286,7 +286,12 @@ fn retained_labels_use_the_resolved_line() {
         let offsets = HashMap::new();
         let options = options(400.0, &*system, None, &offsets);
         let frame = request
-            .try_walk(&tree, &WgpuRendererRegistry::with_defaults(), &options)
+            .try_walk(
+                &tree,
+                &WgpuRendererRegistry::with_defaults(),
+                &options,
+                &mut Default::default(),
+            )
             .expect("a retained frame");
         assert_eq!(frame.shaped.len(), 1);
         assert_eq!(frame.shaped[0].1.layout().measured().block_height_px, line);

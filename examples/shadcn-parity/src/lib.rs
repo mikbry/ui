@@ -1916,6 +1916,38 @@ mod canvas_demo {
         })
     }
 
+    /// What the painter was given for each custom node, with its kind and the
+    /// example it is in.
+    #[wasm_bindgen]
+    pub fn debug_painted_nodes() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let (linear, painted) = canvas.debug_painted_nodes();
+            canvas.inspect(|tree, _| {
+                let nodes = painted.iter().filter_map(|(id, quads)| {
+                    let node = tree.get(*id)?;
+                    let NodeKind::Custom { type_name, .. } = &node.kind else {
+                        return None;
+                    };
+                    let example = std::iter::successors(node.parent, |id| tree.get(*id)?.parent)
+                        .filter_map(|id| tree.get(id))
+                        .find_map(|node| {
+                            let mut classes = node.class.raw().split_whitespace();
+                            classes.find_map(|class| class.strip_prefix("sample-id-"))
+                        });
+                    Some(serde_json::json!(
+                        {"kind": type_name, "example": example, "quads": quads}
+                    ))
+                });
+                let nodes: Vec<_> = nodes.collect();
+                serde_json::json!({"linear": linear, "nodes": nodes}).to_string()
+            })
+        })
+    }
+
     #[wasm_bindgen]
     pub fn debug_dropdown_menus() -> String {
         debug_anchored_overlays()

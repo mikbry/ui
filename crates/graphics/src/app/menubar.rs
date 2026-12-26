@@ -247,6 +247,10 @@ impl WgpuApp {
             .is_some_and(|registry| !registry.has_renderer_for(menubar::TYPE_NAME))
     }
 
+    pub(super) fn over_menubar(&self, point: Point) -> bool {
+        self.menubar_hit(point).is_some()
+    }
+
     fn menubar_hit(&self, point: Point) -> Option<Hit> {
         if !self.owns_menubars() {
             return None;
@@ -296,7 +300,7 @@ impl WgpuApp {
         self.menubars.model(core.tree(), hit.node)?;
         drop(core);
         self.pointer.cancel();
-        self.last_text_field_press = None;
+        self.last_press = None;
         self.menubars.press = Some(Press::Armed(hit));
         Some(self.update_armed_node())
     }

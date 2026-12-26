@@ -17,3 +17,15 @@ fn whole_input_wrapping_still_breaks_after_spaces_alone() {
     assert_eq!(word_breaks(text, 0, text.len(), false), [11, text.len()]);
     assert_eq!(breaks(text), [5, 11, 14, 17, text.len()]);
 }
+
+#[test]
+fn a_sign_stays_with_a_number_that_starts_with_an_arabic_separator() {
+    // LB25: U+066B and U+066C are of the numbers' class, as the digits are.
+    for text in [
+        "xx -\u{661}\u{662}",
+        "xx -\u{66b}\u{661}\u{662}",
+        "xx -\u{66c}\u{661}",
+    ] {
+        assert_eq!(breaks(text), [3, text.len()], "{text}");
+    }
+}

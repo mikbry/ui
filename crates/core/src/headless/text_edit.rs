@@ -65,6 +65,7 @@
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::ComponentState;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Cursor/selection/composition state for a single-line editable text field.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -609,9 +610,93 @@ fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+/// The byte range of the run of characters around `at`, which must be a
+/// character boundary of `text`: the word the character at `at` belongs to
+/// (alphanumerics and `_`), or the whole run of other characters, such as
+/// spaces or punctuation. A character is never parted from the marks and
+/// joiners that belong to it: `at` may be on one of them. Empty, at `at`, when
+/// no character starts there.
+pub fn word_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    // A whole grapheme cluster is of one kind.
+    fn is_word(cluster: &str) -> bool {
+        cluster.chars().any(|c| c.is_alphanumeric() || c == '_')
+    }
+    if at >= text.len() {
+        return at..at;
+    }
+    let mut run = 0..0;
+    let mut class = None;
+    for (start, cluster) in text.grapheme_indices(true) {
+        let word = is_word(cluster);
+        if class != Some(word) {
+            if run.contains(&at) {
+                break;
+            }
+            class = Some(word);
+            run.start = start;
+        }
+        run.end = start + cluster.len();
+    }
+    run
+}
+
+/// The byte range of the line holding `at`, a character boundary of `text`:
+/// the text between two `\n`, neither included.
+pub fn line_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    let start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |index| at + index);
+    start..end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The word of each character of `text`, without repeats.
+    fn words(text: &str) -> Vec<&str> {
+        let mut words: Vec<&str> = text
+            .char_indices()
+            .map(|(at, _)| &text[word_range(text, at)])
+            .collect();
+        words.dedup();
+        words
+    }
+
+    #[test]
+    fn a_word_keeps_its_marks_and_joiners() {
+        // A combining accent, Arabic vowel marks, Devanagari vowel signs and
+        // a virama, and a zero width joiner.
+        for word in [
+            "cafe\u{301}",
+            "cafe\u{301}s",
+            "\u{643}\u{64e}\u{62a}\u{64e}\u{628}\u{64e}",
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+            "ab\u{200d}cd",
+        ] {
+            assert_eq!(words(word), [word]);
+            let text = format!("{word} next");
+            assert_eq!(words(&text), [word, " ", "next"]);
+        }
+        // A mark stays with the space or the sign that it is on.
+        assert_eq!(words("a \u{301}b"), ["a", " \u{301}", "b"]);
+    }
+
+    #[test]
+    fn plain_text_has_the_words_of_its_characters() {
+        let text = "one  two_3, f(x) = -4.5\r\n\t\u{e9}t\u{e9}!";
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        for (at, c) in text.char_indices() {
+            let same = |other: char| is_word(other) == is_word(c);
+            let start = text[..at]
+                .rfind(|other| !same(other))
+                .map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
+            let end = text[at..]
+                .find(|other| !same(other))
+                .map_or(text.len(), |i| at + i);
+            assert_eq!(word_range(text, at), start..end, "at {at}");
+        }
+        assert_eq!(word_range(text, text.len()), text.len()..text.len());
+    }
 
     #[test]
     fn new_places_caret_at_end() {

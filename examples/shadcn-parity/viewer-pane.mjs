@@ -110,16 +110,18 @@ export async function installRowAnchors(component, canvas) {
   }
 }
 
-// A canvas repaint walks the whole tree. Run only while a loading row is
-// actually visible, even inside the comparison's scrolling iframe.
-export async function animateSpinners(canvas, component, setTime) {
+// A canvas repaint walks the whole tree. Run only while animated paint (a
+// loading row, a shimmer, a pulse) is visible, even inside the comparison's
+// scrolling iframe.
+export async function animatePaint(canvas, component, setTime) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let last = 0;
   let frame;
   let visible = false;
   function tick(now) {
     if (now - last >= 1000 / 30) {
-      setTime((now % 2000) / 1000);
+      // Each animation takes its own cycle from the running time.
+      setTime(now / 1000);
       last = now;
     }
     frame = requestAnimationFrame(tick);
