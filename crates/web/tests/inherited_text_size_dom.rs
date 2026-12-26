@@ -104,6 +104,24 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
     assert_typed(root, "div.text-sm > input", "14px", "normal");
     body.set_attribute("style", "font-size: 16px").unwrap();
 
+    // Inside a component with a text size of its own, that one counts.
+    let item = document.create_element("div").unwrap();
+    item.set_class_name("text-lg");
+    for inner in [
+        r#"class="mikui-item""#,
+        r#"data-slot="accordion-content" style="--accordion-font: 14px""#,
+    ] {
+        item.set_inner_html(&format!(
+            r#"<div {inner}><h4>a</h4><input class="text-field"></div>"#
+        ));
+        root.append_child(&item).unwrap();
+        for part in ["h4", "input"] {
+            let found = item.query_selector(part).unwrap().unwrap();
+            assert_eq!(typed(&found)[0], "14px", "{part} in {inner}");
+        }
+    }
+    item.remove();
+
     // What any patch of a container's class does: CSS alone carries it down.
     let text = root.query_selector("p.a").unwrap().unwrap();
     let container = text.parent_element().unwrap();

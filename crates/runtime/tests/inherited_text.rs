@@ -187,6 +187,17 @@ fn a_later_class_change_reaches_the_text_below() {
 }
 
 #[test]
+fn a_change_around_a_text_keeps_what_the_host_set_on_it() {
+    let mut tree = AppTree::new();
+    let outer = top(&mut tree, "");
+    let inner = text(&mut tree, outer, "");
+    tree.get_mut(inner).unwrap().resolved.font_bold = true;
+    tree.set_class(outer, "text-lg").unwrap();
+    assert_eq!(style(&tree, inner).text_size, Some(TextSize::Lg));
+    assert!(style(&tree, inner).font_bold);
+}
+
+#[test]
 fn a_new_variant_takes_or_drops_what_is_around_it() {
     let mut tree = AppTree::new();
     let outer = top(&mut tree, "text-sm");

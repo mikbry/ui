@@ -2357,11 +2357,15 @@ impl AppTree {
                 let Ok(mut style) = node.class.parse() else {
                     continue;
                 };
-                drop_unused_aspect(&node.kind, &mut style);
                 style.inherit_text(above.0, above.1);
-                if node.resolved != style {
+                // Only the type: a host may have set the rest itself.
+                let mut next = node.resolved.clone();
+                next.text_size = style.text_size;
+                next.leading = style.leading;
+                next.leading_none = style.leading_none;
+                if node.resolved != next {
                     if let Some(node) = self.node_mut(id) {
-                        node.resolved = style;
+                        node.resolved = next;
                         changed.push(id);
                     }
                 }
