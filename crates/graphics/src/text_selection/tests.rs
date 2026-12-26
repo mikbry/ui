@@ -389,25 +389,6 @@ fn a_range_that_takes_part_of_a_cluster_takes_all_of_it() {
     assert_eq!(text.highlight(0..1), text.highlight(0..3));
 }
 
-#[test]
-fn a_word_and_a_line_around_an_offset() {
-    let source = "été, ok\n\nsnake_case  ";
-    assert_eq!(word_at(source, 0), 0..5);
-    // Inside a character.
-    assert_eq!(word_at(source, 1), 0..5);
-    assert_eq!(word_at(source, 5), 5..7);
-    assert_eq!(word_at(source, 14), 11..21);
-    assert_eq!(word_at(source, 21), 21..23);
-    assert_eq!(word_at(source, 99), 23..23);
-    assert_eq!(word_at("", 0), 0..0);
-
-    assert_eq!(line_at(source, 0), 0..9);
-    assert_eq!(line_at(source, 9), 0..9);
-    assert_eq!(line_at(source, 10), 10..10);
-    assert_eq!(line_at(source, 99), 11..23);
-    assert_eq!(line_at("", 4), 0..0);
-}
-
 #[cfg(feature = "opentype-shaping")]
 mod bidi {
     use mikui_text::bidi::{BaseDirection, BidiInfo, CaretLine};

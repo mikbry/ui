@@ -262,6 +262,16 @@ pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
     view.or_else(|| text.filter(|&id| takes_part(tree, id)))
 }
 
+/// The container of a selection that starts on an empty part of `node`, one
+/// that has no selectable text under the pointer. `None` for a control or a
+/// part of one, and outside every container.
+pub fn container_at(tree: &AppTree, node: NodeId) -> Option<NodeId> {
+    if inside_control(tree, node) {
+        return None;
+    }
+    selection_container(tree, node).filter(|&id| is_container(tree, id))
+}
+
 /// Whether the text of `node` can be selected.
 pub fn takes_part(tree: &AppTree, node: NodeId) -> bool {
     source(tree, node).is_some()

@@ -452,6 +452,12 @@ impl TextSelectionFrame {
         self.order.borrow_mut().push(node);
     }
 
+    /// Whether the last walk painted any selectable text.
+    #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
+    pub(crate) fn has_texts(&self) -> bool {
+        !self.order.borrow().is_empty()
+    }
+
     /// How many texts the walk has recorded so far.
     pub(super) fn mark(&self) -> usize {
         self.order.borrow().len()
@@ -501,11 +507,12 @@ impl TextSelectionFrame {
         self.painted.borrow()
     }
 
-    /// The topmost selectable text under `point` and the offset in its source.
+    /// The topmost selectable text under `point` and, in its source, the start
+    /// of the character there.
     /// `hits` are the other hit entries of the same walk, and what the window
     /// painted over it since. A text under one of them is not found, unless the
     /// entry is of a node around the text.
-    #[allow(dead_code, reason = "no pointer input uses it yet")]
+    #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
     pub(crate) fn text_at(
         &self,
         tree: &AppTree,
@@ -530,7 +537,7 @@ impl TextSelectionFrame {
         let offset = shape
             .shape(tree, entry.node, system)
             .lines(tree, entry.node)
-            .offset_at(Point::new(
+            .offset_under(Point::new(
                 local.x - shape.rect.origin.x,
                 local.y - shape.rect.origin.y,
             ));
@@ -542,7 +549,7 @@ impl TextSelectionFrame {
     /// of its last. Otherwise it is in the nearest visible text, by the vertical
     /// distance and then the horizontal one. Only that text is laid out.
     /// `bounds` is the rectangle of the container.
-    #[allow(dead_code, reason = "no pointer input uses it yet")]
+    #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
     pub(crate) fn position_in(
         &self,
         tree: &AppTree,
@@ -599,6 +606,7 @@ impl TextSelectionFrame {
 }
 
 /// Whether `outer` is `node` or an ancestor of it.
+#[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
 fn is_around(tree: &AppTree, outer: NodeId, node: NodeId) -> bool {
     let mut next = Some(node);
     while let Some(id) = next {
@@ -611,6 +619,7 @@ fn is_around(tree: &AppTree, outer: NodeId, node: NodeId) -> bool {
 }
 
 /// The screen rectangle that holds what shows of `rect`.
+#[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
 fn visible(rect: Rect, transform: Option<crate::types::Affine2>, clip: Option<Rect>) -> Rect {
     let rect = transform.map_or(rect, |transform| {
         let corners = [

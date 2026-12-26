@@ -269,6 +269,23 @@ impl TextLines {
         line.slots[slot]
     }
 
+    /// The start of the character under `point`, which is what a double click
+    /// picks. Beside the characters it is [`Self::offset_at`].
+    pub(crate) fn offset_under(&self, point: Point) -> usize {
+        self.lines
+            .iter()
+            .find(|line| point.y >= line.top && point.y < line.bottom)
+            .and_then(|line| {
+                line.pieces
+                    .iter()
+                    .find(|piece| point.x >= piece.left && point.x < piece.right)
+            })
+            .map_or_else(
+                || self.offset_at(point),
+                |piece| self.clusters[piece.cluster].bytes.start,
+            )
+    }
+
     /// Highlight rectangles of a source byte range, relative to the text's
     /// origin: merged pieces per line, in visual order.
     pub(crate) fn highlight(&self, range: Range<usize>) -> Vec<Rect> {
@@ -417,27 +434,6 @@ pub(crate) fn bidi_clusters(
         }
     }
     clusters
-}
-
-/// What a double click takes: see [`mikui_core::headless::word_range`]. An
-/// offset inside a character counts as that character's start.
-#[allow(dead_code, reason = "selection in a window is not wired up yet")]
-pub(crate) fn word_at(source: &str, offset: usize) -> Range<usize> {
-    mikui_core::headless::word_range(source, floor_boundary(source, offset))
-}
-
-/// What a triple click takes: the text between two `"\n"`.
-#[allow(dead_code, reason = "selection in a window is not wired up yet")]
-pub(crate) fn line_at(source: &str, offset: usize) -> Range<usize> {
-    mikui_core::headless::line_range(source, floor_boundary(source, offset))
-}
-
-fn floor_boundary(source: &str, offset: usize) -> usize {
-    let mut offset = offset.min(source.len());
-    while !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 #[cfg(test)]

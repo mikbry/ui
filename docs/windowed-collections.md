@@ -50,6 +50,23 @@ owner outside every enclosing renderer and tree borrow so discarded
 callbacks can safely access the host. End each focus probe's borrow before
 building the next candidate.
 
+## Selecting text
+
+Text in a native window is not selectable unless it is set. Put the setting on a
+View around a table or a list, not on each text:
+
+```rust
+View::new().selectable(true).child(table)
+```
+
+A drag, a double or triple click and Shift with a click select, and the copy
+shortcut copies, with a tab between the cells of a row. Buttons, links and
+fields are left out. A row with an action still acts on a click.
+
+A selection can reach rows that are not mounted, but a copy holds only the text
+of the mounted rows. Dragging above or below a collection reaches its first or
+last mounted text; there is no automatic scrolling.
+
 ## Fixed-height gap
 
 Variable and measured row heights are outside #275's initial scope.

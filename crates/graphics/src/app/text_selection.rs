@@ -1,20 +1,368 @@
-//! Finding the selectable text under the pointer of a window.
+//! Selecting ordinary text in a window: pointer, keyboard, clipboard and
+//! cursor, for the winit and the AppKit paths.
+//!
+//! A press only remembers where a selection would start. It becomes a drag once
+//! the pointer moved away from the press, and from then on it no longer
+//! activates anything.
 
-use mikui_core::text_selection::TextPosition;
-use mikui_runtime::NodeId;
+use std::time::Instant;
+
+use mikui_core::components::view_input::EditorProjection;
+use mikui_core::interaction::InteractionState;
+use mikui_core::text_selection::{container_at, selection_container, TextPosition};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use super::WgpuApp;
-use crate::types::Point;
+use crate::platform::Key;
+use crate::types::{rect_contains, Point};
 
-#[allow(dead_code, reason = "no pointer input uses it yet")]
+/// What the held primary button is doing with the selectable text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TextGesture {
+    /// A press that may still be a click or become a drag.
+    Pending { container: NodeId, origin: Point },
+    /// The pointer extends the selection.
+    Dragging { container: NodeId },
+    /// A word or line was selected: moves change nothing and the release
+    /// only ends the press.
+    Held,
+}
+
+/// What a press did with the selectable text.
+#[derive(Default)]
+pub(super) struct TextPress {
+    /// Whether what is selected on screen changed.
+    pub changed: bool,
+    /// The press to remember for a double or triple click.
+    pub counted: Option<(NodeId, Point, Instant, u8)>,
+}
+
+impl WgpuApp {
+    /// The text side of a primary press that reached the page.
+    pub(super) fn press_selectable_text(&mut self, cursor: Point, now: Instant) -> TextPress {
+        let mut press = TextPress::default();
+        // Without selectable text there is nothing to look up.
+        if !self.text_selection.has_texts() && self.interaction.text_selection.is_none() {
+            return press;
+        }
+        let found = self.text_at(cursor);
+        let Some(container) = self.container_under(cursor, found.map(|(node, _)| node)) else {
+            press.changed = self.drop_text_selection();
+            return press;
+        };
+        self.refresh_selection();
+        let extends = self.shift_held
+            && self.core.as_ref().is_some_and(|core| {
+                self.interaction
+                    .text_selection(core.borrow().tree())
+                    .is_some_and(|selection| selection.container == container)
+            });
+        if extends {
+            self.pointer.cancel();
+            self.text_gesture = Some(TextGesture::Dragging { container });
+            press.changed = self.extend_text_selection(container, cursor);
+            return press;
+        }
+        if let Some((node, offset)) = found {
+            let count = self.press_click_count(Some(node), cursor, now);
+            press.counted = Some((node, cursor, now, count));
+            if count > 1 {
+                // A first click has acted; this press must not act again.
+                self.pointer.cancel();
+                self.text_gesture = Some(TextGesture::Held);
+                press.changed = self.change_text_selection(|selection, tree| {
+                    if count == 2 {
+                        selection.select_word(tree, node, offset);
+                    } else {
+                        selection.select_line(tree, node, offset);
+                    }
+                });
+                return press;
+            }
+        }
+        let Some(position) = self.text_position_in(container, cursor) else {
+            press.changed = self.drop_text_selection();
+            return press;
+        };
+        press.changed = self.change_text_selection(|selection, tree| {
+            selection.set_text_selection(tree, container, position, position);
+        });
+        self.text_gesture = Some(TextGesture::Pending {
+            container,
+            origin: cursor,
+        });
+        press
+    }
+
+    /// The pointer moved with the primary button held. Returns whether the
+    /// scene has to be rebuilt.
+    pub(super) fn drag_selectable_text(&mut self, cursor: Point) -> bool {
+        match self.text_gesture {
+            Some(TextGesture::Pending { container, origin }) => {
+                if (cursor.x - origin.x).abs() <= Self::DOUBLE_CLICK_RADIUS
+                    && (cursor.y - origin.y).abs() <= Self::DOUBLE_CLICK_RADIUS
+                {
+                    return false;
+                }
+                // A drag is not a click, and no first click of a double one.
+                self.pointer.cancel();
+                self.last_press = None;
+                self.text_gesture = Some(TextGesture::Dragging { container });
+                let disarmed = self.update_armed_node();
+                self.extend_text_selection(container, cursor) || disarmed
+            }
+            Some(TextGesture::Dragging { container }) => {
+                self.extend_text_selection(container, cursor)
+            }
+            Some(TextGesture::Held) | None => false,
+        }
+    }
+
+    /// A release that ends a drag, or a word or line press. `None` for any
+    /// other release, which is then an ordinary click.
+    pub(super) fn release_selectable_text(&mut self, cursor: Point) -> Option<bool> {
+        self.drag_selectable_text(cursor);
+        match self.text_gesture.take()? {
+            TextGesture::Pending { .. } => None,
+            TextGesture::Dragging { .. } | TextGesture::Held => {
+                self.pointer.cancel();
+                self.update_armed_node();
+                // Hover and cursor were held still during the drag.
+                self.update_hovered_node();
+                self.update_cursor_icon();
+                // The focus leaves a field, as on a click on empty space, so
+                // that the copy shortcut means the text.
+                self.sync_focused_node_on_click(None);
+                self.handle_text_field_focus_click(None);
+                Some(true)
+            }
+        }
+    }
+
+    pub(super) fn dragging_text(&self) -> bool {
+        matches!(self.text_gesture, Some(TextGesture::Dragging { .. }))
+    }
+
+    /// Whether the release of the held button belongs to the selection.
+    pub(super) fn owns_text_release(&self) -> bool {
+        matches!(
+            self.text_gesture,
+            Some(TextGesture::Dragging { .. } | TextGesture::Held)
+        )
+    }
+
+    /// Whether the pointer is over text that a press there would select.
+    pub(super) fn over_selectable_text(&self, scale: f64) -> bool {
+        if !self.text_selection.has_texts() {
+            return false;
+        }
+        let Some(cursor) = self.pointer.present_cursor(scale) else {
+            return false;
+        };
+        // These popups take the press first.
+        if self.over_combobox_popup(cursor)
+            || self.context_panel_at(cursor).is_some()
+            || self.over_menubar(cursor)
+        {
+            return false;
+        }
+        self.text_at(cursor).is_some()
+    }
+
+    pub(super) fn drop_text_selection(&mut self) -> bool {
+        self.change_text_selection(|selection, _| selection.clear_text_selection())
+    }
+
+    /// Give way to a range selected in the focused field.
+    pub(super) fn yield_text_selection(&mut self) {
+        if let Some(core) = &self.core {
+            self.interaction
+                .yield_to_field_selection(core.borrow().tree());
+        }
+    }
+
+    /// The selected text for the copy shortcut. A selected range of a focused
+    /// field comes first.
+    pub(super) fn text_to_copy(&mut self) -> Option<String> {
+        if self.copy_focused_editable_selection().is_some() {
+            return None;
+        }
+        self.refresh_selection();
+        let core = self.core.as_ref()?.borrow();
+        self.interaction.copied_text(core.tree())
+    }
+
+    /// Select all for ordinary text. `None` when the key is another one, an
+    /// editor keeps it, or there is no container to select.
+    pub(super) fn try_select_all_text(&mut self, logical_key: &Key) -> Option<bool> {
+        if !self.is_select_all_shortcut(logical_key) || self.editor_focused() {
+            return None;
+        }
+        let container = {
+            let core = self.core.as_ref()?.borrow();
+            let tree = core.tree();
+            let current = self
+                .interaction
+                .text_selection(tree)
+                .map(|selection| selection.container)
+                .filter(|&container| self.overlay_allows(tree, container));
+            current.or_else(|| {
+                self.interaction
+                    .focused_node
+                    .and_then(|node| selection_container(tree, node))
+                    .filter(|&container| self.overlay_allows(tree, container))
+            })?
+        };
+        let mut selected = false;
+        let changed = self.change_text_selection(|selection, tree| {
+            selected = selection.select_all(tree, container);
+        });
+        selected.then_some(changed)
+    }
+
+    fn editor_focused(&self) -> bool {
+        let Some(core) = &self.core else { return false };
+        let core = core.borrow();
+        let tree = core.tree();
+        if tree.focused_text_field().is_some() {
+            return true;
+        }
+        self.interaction.focused_node.is_some_and(|id| {
+            tree.binding::<EditorProjection>(id).is_some()
+                || matches!(
+                    tree.get(id).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if matches!(
+                        type_name.as_str(),
+                        "textarea" | "command_query" | "input_otp"
+                    )
+                )
+        })
+    }
+
+    /// End a selection whose text changed since the last walk, before its new
+    /// text is taken for the selected one.
+    fn refresh_selection(&mut self) {
+        if let Some(core) = &self.core {
+            self.interaction
+                .refresh_text_selection(core.borrow().tree());
+        }
+    }
+
+    fn extend_text_selection(&mut self, container: NodeId, cursor: Point) -> bool {
+        self.refresh_selection();
+        let lasts = self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            self.overlay_allows(tree, container)
+                && self
+                    .interaction
+                    .text_selection(tree)
+                    .is_some_and(|selection| selection.container == container)
+        });
+        if !lasts {
+            // Its text changed, or something now covers it. The rest of the
+            // press does nothing.
+            self.text_gesture = Some(TextGesture::Held);
+            return false;
+        }
+        let Some(position) = self.text_position_in(container, cursor) else {
+            return false;
+        };
+        self.change_text_selection(|selection, tree| {
+            selection.extend(tree, position);
+        })
+    }
+
+    /// Run `change` on the selection, and ask for a repaint when what is
+    /// selected on screen is not what it was.
+    fn change_text_selection(
+        &mut self,
+        change: impl FnOnce(&mut InteractionState, &mut AppTree),
+    ) -> bool {
+        let Some(core) = self.core.clone() else {
+            return false;
+        };
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let shown = |selection: &InteractionState, tree: &AppTree| {
+            selection
+                .text_selection(tree)
+                .filter(|selection| selection.anchor != selection.focus)
+                .map(|selection| (selection.container, selection.anchor, selection.focus))
+        };
+        let before = shown(&self.interaction, tree);
+        let dirty = tree.is_dirty();
+        change(&mut self.interaction, tree);
+        // A change can also have cleared the range of a field.
+        let changed = before != shown(&self.interaction, tree) || (!dirty && tree.is_dirty());
+        self.tree_repaint |= changed;
+        changed
+    }
+
+    /// The container that a press at `cursor` starts a selection in: that of
+    /// the text there, else that of the node under an empty part of it.
+    fn container_under(&self, cursor: Point, text: Option<NodeId>) -> Option<NodeId> {
+        if !self.overlay_allows_point(cursor) {
+            return None;
+        }
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        if let Some(text) = text {
+            return selection_container(tree, text);
+        }
+        let node = match crate::pointer::hit_entry(&self.hit_tests, cursor) {
+            Some(hit) => hit.node,
+            None => self.node_under(tree, cursor)?,
+        };
+        if !self.overlay_allows(tree, node) || self.input_group_addon_target(node).is_some() {
+            return None;
+        }
+        container_at(tree, node)
+    }
+
+    /// The node painted on top at `cursor`, for a point that no hit entry
+    /// covers.
+    fn node_under(&self, tree: &AppTree, cursor: Point) -> Option<NodeId> {
+        let ancestors = |id| std::iter::successors(tree.get(id), |node| tree.get(node.parent?));
+        // A scroll area shows its content inside its own box only.
+        let in_view = |id| {
+            ancestors(id)
+                .skip(1)
+                .filter(|node| self.scroll_viewports.contains_key(&node.id))
+                .all(|area| {
+                    self.layouts
+                        .iter()
+                        .any(|layout| layout.node == area.id && rect_contains(layout.rect, cursor))
+                })
+        };
+        let mut top: Option<NodeId> = None;
+        // Children are listed before their parents, and later siblings later.
+        for layout in &self.layouts {
+            if rect_contains(layout.rect, cursor)
+                && !top.is_some_and(|top| ancestors(top).any(|node| node.id == layout.node))
+                && in_view(layout.node)
+            {
+                top = Some(layout.node);
+            }
+        }
+        top
+    }
+
+    fn count_text_lookup(&self) {
+        #[cfg(test)]
+        self.text_lookups.set(self.text_lookups.get() + 1);
+    }
+}
+
 impl WgpuApp {
     /// The topmost selectable text under `point`, in scene coordinates, and
-    /// the offset in its source. `None` where something is over the text, or
+    /// the start of the character there. `None` where something is over the text, or
     /// where an open overlay keeps the pointer from it.
     pub(crate) fn text_at(&self, point: Point) -> Option<(NodeId, usize)> {
         if !self.overlay_allows_point(point) {
             return None;
         }
+        self.count_text_lookup();
         let core = self.core.as_ref()?.borrow();
         let tree = core.tree();
         self.text_selection
@@ -24,6 +372,7 @@ impl WgpuApp {
 
     /// The position in `container` nearest to `point`, for a drag.
     pub(crate) fn text_position_in(&self, container: NodeId, point: Point) -> Option<TextPosition> {
+        self.count_text_lookup();
         let core = self.core.as_ref()?.borrow();
         let bounds = self
             .layouts
@@ -41,161 +390,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
-mod tests {
-    use mikui_core::components::{Dialog, Mikui, Popover, Text, View};
-    use mikui_core::text_selection::TextPosition;
-    use mikui_runtime::NodeKind;
-
-    use super::*;
-    use crate::{Primitive, WgpuRendererRegistry};
-
-    fn highlights(app: &WgpuApp) -> usize {
-        let fill = app.theme.tokens.input_selection_fill;
-        app.scene
-            .primitives
-            .iter()
-            .filter(|p| matches!(p, Primitive::Quad(quad) if quad.fill == fill))
-            .count()
-    }
-
-    #[test]
-    fn a_rebuild_paints_the_selection_and_finds_the_text_under_a_point() {
-        let core = Mikui::new().child(
-            View::new()
-                .class("flex flex-col")
-                .selectable(true)
-                .child(Text::new("first"))
-                .child(Text::new("second")),
-        );
-        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
-        app.rebuild_scene_from_tree();
-        let (container, texts) = {
-            let core = app.core.as_ref().unwrap().borrow();
-            let tree = core.tree();
-            let container = tree.get(tree.root()).unwrap().children[0];
-            (container, tree.get(container).unwrap().children.clone())
-        };
-        let rect = |app: &WgpuApp, node| app.layouts.iter().find(|l| l.node == node).unwrap().rect;
-        let second = rect(&app, texts[1]);
-        let point = Point::new(second.origin.x + 1.0, second.origin.y + 2.0);
-        assert_eq!(app.text_at(point), Some((texts[1], 0)));
-        assert_eq!(
-            app.text_position_in(container, Point::new(0.0, second.height_end() + 500.0)),
-            Some(TextPosition::Node {
-                node: texts[1],
-                offset: 6
-            })
-        );
-
-        assert_eq!(highlights(&app), 0);
-        {
-            let owner = app.core.as_ref().unwrap().clone();
-            let mut core = owner.borrow_mut();
-            assert!(app.interaction.select_all(core.tree_mut(), container));
-        }
-        app.rebuild_scene_from_tree();
-        assert_eq!(highlights(&app), 2);
-        assert!(app.interaction.viewport_width.is_some());
-
-        // A changed source ends the selection in the frame that shows it.
-        {
-            let owner = app.core.as_ref().unwrap().clone();
-            let mut core = owner.borrow_mut();
-            assert!(matches!(
-                core.tree().get(texts[0]).unwrap().kind,
-                NodeKind::Text(_)
-            ));
-            assert!(core.tree_mut().set_text(texts[0], "changed"));
-        }
-        app.rebuild_scene_from_tree();
-        assert_eq!(highlights(&app), 0);
-        assert!(app.interaction.text_selection.is_none());
-    }
-
-    fn node(app: &WgpuApp, content: &str) -> NodeId {
-        let core = app.core.as_ref().unwrap().borrow();
-        let id = core
-            .tree()
-            .nodes()
-            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.content == content))
-            .unwrap_or_else(|| panic!("no text {content:?}"))
-            .id;
-        id
-    }
-
-    fn start_of(app: &WgpuApp, node: NodeId) -> Point {
-        let rect = app.layouts.iter().find(|l| l.node == node).unwrap().rect;
-        Point::new(rect.origin.x + 1.0, rect.origin.y + rect.size.height / 2.0)
-    }
-
-    fn click(app: &mut WgpuApp, label: &str) {
-        let at = start_of(app, node_or_button(app, label));
-        app.handle_mouse_press(at, std::time::Instant::now());
-        app.handle_mouse_release(at);
-        app.rebuild_scene_from_tree();
-    }
-
-    fn node_or_button(app: &WgpuApp, label: &str) -> NodeId {
-        let core = app.core.as_ref().unwrap().borrow();
-        let id = core
-            .tree()
-            .nodes()
-            .find(|node| match &node.kind {
-                NodeKind::Button(button) => button.label == label,
-                // The trigger of a dialog.
-                NodeKind::Custom { props, .. } => props["label"] == label,
-                _ => false,
-            })
-            .unwrap_or_else(|| panic!("no button {label:?}"))
-            .id;
-        id
-    }
-
-    /// A text under an open panel, or behind the backdrop of a dialog, is not
-    /// found; a text in the panel is.
-    #[test]
-    fn an_open_overlay_keeps_the_pointer_from_the_text_under_it() {
-        let inside = || View::new().selectable(true).child(Text::new("inside"));
-        for (name, core) in [
-            (
-                "popover",
-                Mikui::new().child(
-                    View::new()
-                        .class("flex flex-col")
-                        .selectable(true)
-                        .child(Popover::new("Open", "Title").child(inside()))
-                        .child(Text::new("under"))
-                        .child(View::new().class("flex flex-col h-96")),
-                ),
-            ),
-            (
-                "dialog",
-                Mikui::new().child(
-                    View::new()
-                        .class("flex flex-col")
-                        .selectable(true)
-                        .child(Text::new("under"))
-                        .child(Dialog::new("Open", "Title").child(inside())),
-                ),
-            ),
-        ] {
-            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
-            app.rebuild_scene_from_tree();
-            let under = node(&app, "under");
-            // Well inside the line: a panel's rounded corner leaves the very
-            // start of a line under it uncovered.
-            let mut point = start_of(&app, under);
-            point.x += 20.0;
-            let found = |app: &WgpuApp, point| app.text_at(point).map(|(node, _)| node);
-            assert_eq!(found(&app, point), Some(under), "{name}");
-            click(&mut app, "Open");
-            let inside = node(&app, "inside");
-            assert_eq!(
-                app.text_at(start_of(&app, inside)),
-                Some((inside, 0)),
-                "{name}"
-            );
-            assert_eq!(found(&app, point), None, "{name}");
-        }
-    }
-}
+#[path = "text_selection/tests.rs"]
+mod tests;

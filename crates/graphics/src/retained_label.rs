@@ -797,8 +797,8 @@ mod tests {
             |tree: &mikui_runtime::AppTree, selection: &TextSelectionFrame, walk: &WalkOutput| {
                 selection.text_at(tree, &*system, &walk.hit_tests, point)
             };
-        // Right to left: the end of the text is at the left.
-        assert_eq!(under(tree, &selection, &prepared.walk), Some((rtl, 10)));
+        // Right to left: the last character of the text is at the left.
+        assert_eq!(under(tree, &selection, &prepared.walk), Some((rtl, 8)));
         let (cached, stats) = ordinary(tree, &mut selection);
         assert!(stats.reused > 0);
         assert_eq!(cached.scene, first.scene);
