@@ -169,10 +169,10 @@ The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the au
 
 ### Skeleton
 
-All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of every WebGPU row in both themes. Skeletons take no input.
+All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of the WebGPU rows in both themes. The [measured check](README.md#measured-components-1367) compares style and pulse on both panes. Skeletons take no input.
 
 - The DOM pane draws the measured fill, radius and pulse. Avatars are round.
-- WebGPU draws the measured fill, radius and pulse, and follows `flex-1`, fixed sizes and `rounded-full`. It ignores the authored percentage, `w-full`, `max-w-*` and aspect classes (#1368), so `verify-skeleton.mjs` fails on the Card, Text, Form and Table rows.
+- WebGPU draws the measured fill, radius and pulse, and follows fixed sizes and `rounded-full`. It ignores the authored percentage, `w-full`, `flex-1`, `max-w-*` and aspect classes (#1368). Until then `verify-skeleton.mjs` only counts the placeholders of the Card, Text, Form and Table rows, and prints their painted area without comparing it.
 - `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
 - The muted fill is closer to the page than the colour threshold of the viewer comparison, so that comparison cannot vouch for these rows. Do not add them to the lock on its result.
 

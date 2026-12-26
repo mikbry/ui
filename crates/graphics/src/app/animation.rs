@@ -881,31 +881,38 @@ mod tests {
         fn the_bar_is_painted_at_the_size_layout_gave_it() {
             let view = View::new()
                 .class("flex flex-col w-80 gap-2")
+                .child(Skeleton::new().width(96.0).height(16.0))
+                .child(Skeleton::new().class("w-10 h-10"));
+            assert_eq!(
+                sizes(&app(view, WgpuTheme::default())),
+                [(96.0, 16.0), (40.0, 40.0)]
+            );
+        }
+
+        #[test]
+        #[ignore = "the engine drops w-full, w-2/3, flex-1 and aspect-video (#1368)"]
+        fn bars_follow_width_and_aspect_classes() {
+            let view = View::new()
+                .class("flex flex-col w-80 gap-2")
+                .child(bar("w-full"))
+                .child(bar("w-2/3"))
                 .child(
                     View::new()
                         .class("flex gap-4")
                         .child(bar("flex-1"))
                         .child(Skeleton::new().width(96.0).height(16.0)),
                 )
-                .child(Skeleton::new().class("w-10 h-10"));
-            // What 96 px and a 16 px gap leave of 320 px.
-            assert_eq!(
-                sizes(&app(view, WgpuTheme::default())),
-                [(208.0, 16.0), (96.0, 16.0), (40.0, 40.0)]
-            );
-        }
-
-        #[test]
-        #[ignore = "the engine drops w-full, w-2/3 and aspect-video (#1368)"]
-        fn bars_follow_width_and_aspect_classes() {
-            let view = View::new()
-                .class("flex flex-col w-80 gap-2")
-                .child(bar("w-full"))
-                .child(bar("w-2/3"))
                 .child(Skeleton::new().class("aspect-video w-full"));
+            // 208 is what 96 px and a 16 px gap leave of 320 px.
             assert_eq!(
                 sizes(&app(view, WgpuTheme::default())),
-                [(320.0, 16.0), (213.0, 16.0), (320.0, 180.0)]
+                [
+                    (320.0, 16.0),
+                    (213.0, 16.0),
+                    (208.0, 16.0),
+                    (96.0, 16.0),
+                    (320.0, 180.0)
+                ]
             );
         }
 

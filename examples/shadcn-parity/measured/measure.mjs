@@ -1,9 +1,10 @@
 // Measures the parts of one component of a design system in Chrome.
 //
-//   node measure.mjs <system> <component> [--check] [--dir <folder>]
+//   node measure.mjs <system> <component> [--check] [--dir <folder>] [--out <file>]
 //
 // Reads <folder>/<system>/system.json and <component>.spec.json, writes
-// <component>.json next to them. --check fails if the file would change.
+// <component>.json next to them, or to --out. --check fails if that file would
+// change.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -26,7 +27,7 @@ const EASINGS = {
   'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1],
 };
 
-const round = text => text.replace(/-?\d+(\.\d+)?(e[+-]?\d+)?(px)?/g, (number, fraction, exponent, px) => {
+export const round = text => text.replace(/-?\d+(\.\d+)?(e[+-]?\d+)?(px)?/g, (number, fraction, exponent, px) => {
   if (!fraction && !exponent) return number;
   const value = Number(Number(parseFloat(number).toFixed(px ? 2 : 4)));
   return `${value}${px ?? ''}`;
@@ -47,7 +48,7 @@ function pinDigests(paths) {
   return Object.fromEntries(files.sort().map(file => [file, sha256(readFileSync(join(root, file)))]));
 }
 
-function easing(text) {
+export function easing(text) {
   const curve = EASINGS[text] ?? /^cubic-bezier\((.+)\)$/.exec(text)?.[1].split(',').map(Number);
   if (!curve) throw new Error(`easing ${text} is not a cubic-bezier`);
   return curve;
@@ -185,7 +186,7 @@ function explain(property, [value, declared], recolored, resized, { colors, radi
 }
 
 // The pages to load, and the cells of one part on each of them.
-function pages(system, spec) {
+export function pages(system, spec) {
   let axes = [{}];
   for (const [axis, values] of Object.entries(spec.axes)) {
     axes = axes.flatMap(cell => values.map(value => ({ ...cell, [axis]: value })));
@@ -202,7 +203,7 @@ function pages(system, spec) {
     })));
 }
 
-const fill = (template, values) => template.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
+export const fill = (template, values) => template.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
 
 async function measure(systemName, component, directory = here) {
   const read = name => JSON.parse(readFileSync(join(directory, systemName, name), 'utf8'));
@@ -306,10 +307,10 @@ async function measure(systemName, component, directory = here) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values, positionals: [system, component] } = parseArgs({
     allowPositionals: true,
-    options: { check: { type: 'boolean' }, dir: { type: 'string', default: here } },
+    options: { check: { type: 'boolean' }, dir: { type: 'string', default: here }, out: { type: 'string' } },
   });
-  if (!component) throw new Error('usage: node measure.mjs <system> <component> [--check]');
-  const file = join(values.dir, system, `${component}.json`);
+  if (!component) throw new Error('usage: node measure.mjs <system> <component> [--check] [--out <file>]');
+  const file = values.out ?? join(values.dir, system, `${component}.json`);
   const data = await measure(system, component, values.dir);
   if (!values.check) writeFileSync(file, data);
   else if (readFileSync(file, 'utf8') !== data) {

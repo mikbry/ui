@@ -177,7 +177,7 @@ test('CI checks the reference offline, and only its own workflow reads the pinne
   assert.doesNotMatch(steps, /--upstream|generate-viewer-examples\.mjs/);
   // Each job that builds the reference does so with its hosts blocked.
   const building = steps.split(/^(?=  [\w-]+:$)/m).filter(job => job.includes('examples/shadcn-parity/build.sh'));
-  assert.equal(building.length, 3);
+  assert.equal(building.length, 4);
   for (const job of building) {
     const blocked = job.indexOf('examples/shadcn-parity/block-reference-hosts.sh');
     assert.ok(blocked > 0 && blocked < job.indexOf('examples/shadcn-parity/build.sh'), job.split('\n')[0]);

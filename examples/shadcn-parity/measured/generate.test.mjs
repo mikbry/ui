@@ -72,7 +72,7 @@ test('text outside the region is left alone', () => {
   assert.deepEqual(edited(stylesheet, text => `/* by hand */\n${text}`), { status: 0, errors: '' });
 });
 
-test('the tool and the generator name nothing of a measured reference', () => {
+test('the tool, the generator and the check name nothing of a measured reference', () => {
   const names = new Set();
   for (const system of systems) {
     const json = name => JSON.parse(read(join(here, system, name)));
@@ -83,7 +83,7 @@ test('the tool and the generator name nothing of a measured reference', () => {
       for (const [, id] of read(join(here, system, file)).matchAll(/data-example=([\w-]+)/g)) names.add(id);
     }
   }
-  for (const source of ['measure.mjs', 'generate.mjs']) {
+  for (const source of ['measure.mjs', 'generate.mjs', 'verify.mjs']) {
     const text = read(join(here, source)).toLowerCase();
     assert.deepEqual([...names].filter(name => text.includes(name.toLowerCase())), [], source);
   }
