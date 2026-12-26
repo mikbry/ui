@@ -2738,6 +2738,14 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
     )
 }
 
+#[cfg_attr(not(native_shell), allow(dead_code))]
+pub(crate) fn is_tab_stop(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    // A preview trigger is one with or without a handler: focus opens it.
+    is_keyboard_focusable(node)
+        || matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
+            && mikui_core::components::overlay::hover_anchor(tree, node.id)
+}
+
 pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
     match &node.kind {
         NodeKind::Button(button) => {
@@ -2843,7 +2851,7 @@ fn row_has_stop(
     {
         return false;
     }
-    is_keyboard_focusable(node)
+    is_tab_stop(tree, node)
         || pending_stop(node)
         || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
         || node

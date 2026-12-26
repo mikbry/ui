@@ -568,3 +568,38 @@ fn unmapped_keys_keep_distinct_identities_across_overlapping_presses() {
         "F still repeats at home"
     );
 }
+
+#[test]
+fn the_owned_hosts_idle_turn_times_a_preview() {
+    use mikui_core::components::{overlay, Button, Tooltip};
+    use std::{cell::Cell, time::Duration};
+
+    let core = Mikui::new().child(Tooltip::description(Button::new("Save"), "Saves it"));
+    let trigger = overlay::hover_triggers(core.tree())[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let start = std::time::Instant::now();
+    let elapsed = Rc::new(Cell::new(Duration::ZERO));
+    let read = Rc::clone(&elapsed);
+    app.clock = Clock(Some(Rc::new(move || start + read.get())));
+    app.set_surface_size(600, 400, 1.0);
+    app.update_frame();
+    let open =
+        |app: &WgpuApp| overlay::expanded(app.core.as_ref().unwrap().borrow().tree(), trigger);
+    let center = app
+        .hit_test_entries()
+        .iter()
+        .find(|hit| hit.node == trigger)
+        .unwrap()
+        .rect
+        .center();
+    app.pointer
+        .update_cursor_raw(f64::from(center.x), f64::from(center.y));
+
+    let (_, deadline) = app.owner_tick();
+    assert_eq!(deadline, Some(start + Duration::from_millis(600)));
+    assert!(!open(&app));
+    elapsed.set(Duration::from_millis(600));
+    let (due, deadline) = app.owner_tick();
+    assert!(due && open(&app));
+    assert_eq!(deadline, None);
+}

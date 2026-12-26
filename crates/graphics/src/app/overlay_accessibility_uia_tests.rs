@@ -107,6 +107,42 @@ fn each_listed_overlay_says_what_it_is() {
     }
 }
 
+/// The panel of the component Navigation Menu that hover opened: a press pins
+/// it, so Collapse is refused.
+#[test]
+fn a_navigation_panel_that_hover_opened_refuses_collapse() {
+    let menu = NavigationMenu::new("Site").group(
+        NavigationMenuGroup::new("Learn").links([NavigationMenuLink::new("Intro", "#intro")]),
+    );
+    let app = shared_app(page(menu), WIDE);
+    read(&app);
+    {
+        let mut app = app.borrow_mut();
+        let trigger =
+            mikui_core::components::overlay::hover_triggers(app.core().unwrap().borrow().tree())[0];
+        let point = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| hit.node == trigger)
+            .expect("a painted trigger")
+            .rect
+            .center();
+        app.pointer
+            .update_cursor_raw(f64::from(point.x), f64::from(point.y));
+        idle_turns(&mut app, [0, 2]);
+    }
+    read(&app);
+    let (mut owner, surface) = owner_of(app);
+    let snapshot = turn(&mut owner, surface);
+    let (_, element) = row(&owner, &snapshot, "Learn");
+    assert_eq!(element.expanded, Some(true));
+    assert!(element.stays_open);
+    assert_eq!(
+        elements::expand(false, element.press, true, element.stays_open, false),
+        Request::Refuse(Refusal::Invalid)
+    );
+}
+
 /// A Hover Card that only a hover or focus opens, on a button with a handler
 /// of its own: the press stays, and neither Expand nor Collapse runs it.
 #[test]

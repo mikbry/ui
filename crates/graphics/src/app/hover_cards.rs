@@ -172,6 +172,11 @@ impl WgpuApp {
         changed |= cards.owner.take().is_some() || !cards.overlays.is_empty();
         cards.sources = [None; 2];
         cards.overlays = OverlayStack::default();
+        drop(core);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            changed |= self.cancel_previews();
+        }
         changed
     }
 

@@ -1,11 +1,11 @@
 //! Translate native window input and focus into shared overlay transitions.
 
-use super::{KeyCode, PhysicalKey, WgpuApp};
+use super::{previews, KeyCode, PhysicalKey, WgpuApp};
 use crate::types::{rect_contains_rounded, CornerRadii, Point, Rect, Size};
 use mikui_core::components::overlay::{self, Bounds, Input, Layer};
 use mikui_runtime::{AppTree, NodeId};
 
-fn contains_point(layer: &Layer, point: Point) -> bool {
+pub(super) fn contains_point(layer: &Layer, point: Point) -> bool {
     let bounds = layer.rect;
     rect_contains_rounded(
         Rect::new(
@@ -44,7 +44,7 @@ impl WgpuApp {
         }
     }
 
-    fn overlay_layers(&self, tree: &AppTree) -> Vec<Layer> {
+    pub(super) fn overlay_layers(&self, tree: &AppTree) -> Vec<Layer> {
         let mut layers = overlay::layers(tree, self.overlay_bounds());
         let width = self.overlay_bounds().width;
         layers.retain_mut(|layer| {
@@ -134,13 +134,18 @@ impl WgpuApp {
     }
 
     pub(super) fn dismiss_anchored_on_tab(&mut self) -> bool {
+        // A passive preview closes on its own once the focus has left it.
         let anchored = self.core.as_ref().is_some_and(|core| {
             let core = core.borrow();
             let tree = core.tree();
             overlay::layers(tree, self.overlay_bounds())
-                .last()
+                .iter()
+                .rfind(|layer| !overlay::passive_preview(tree, layer.trigger))
                 .is_some_and(|layer| overlay::anchored(tree, layer.panel))
         });
+        if anchored {
+            self.close_passive_previews();
+        }
         anchored && self.dismiss_overlay(true)
     }
 
@@ -219,12 +224,30 @@ impl WgpuApp {
         self.invalidate_focus_paint();
     }
 
-    pub(super) fn reconcile_overlays(&mut self) {
+    pub(super) fn reconcile_overlays(&mut self) -> bool {
         let bounds = self.overlay_bounds();
-        let Some(core) = &self.core else { return };
+        let Some(core) = &self.core else {
+            return false;
+        };
+        // The layers that are passive previews, and those that are not.
+        let split = |tree: &AppTree| -> (Vec<NodeId>, Vec<NodeId>) {
+            overlay::layers(tree, bounds)
+                .iter()
+                .map(|layer| (layer.root, overlay::passive_preview(tree, layer.trigger)))
+                .fold(Default::default(), |mut split, (root, passive)| {
+                    if passive { &mut split.0 } else { &mut split.1 }.push(root);
+                    split
+                })
+        };
+        let before = split(core.borrow().tree());
         let changed = overlay::reconcile(core.borrow_mut().tree_mut(), bounds);
         if !changed {
-            return;
+            return false;
+        }
+        let after = split(core.borrow().tree());
+        // Only a preview went: no gesture or focus of the page was its own.
+        if before.1 == after.1 && before.0 != after.0 {
+            return true;
         }
         let focus = {
             let core = core.borrow();
@@ -238,12 +261,14 @@ impl WgpuApp {
                 })
                 .or_else(|| {
                     overlay::layers(tree, bounds)
-                        .last()
+                        .iter()
+                        .rfind(|layer| !overlay::passive_preview(tree, layer.trigger))
                         .map(|layer| layer.focus.unwrap_or(layer.panel))
                 })
         };
         self.cancel_pending_gestures();
         self.set_overlay_focus(focus);
+        true
     }
 
     /// Keep the height each content-sized panel was painted with. The walk
@@ -279,11 +304,15 @@ impl WgpuApp {
             let mut core = core.borrow_mut();
             let tree = core.tree_mut();
             let layers = overlay::layers(tree, bounds);
-            let clipped = layers
-                .iter()
-                .rev()
-                .find(|layer| overlay::anchored(tree, layer.panel) && !laid_out(layer.panel));
-            let Some(clipped) = clipped else { return false };
+            let clipped = layers.iter().rev().find(|layer| {
+                overlay::anchored(tree, layer.panel)
+                    && !laid_out(layer.panel)
+                    && !overlay::passive_preview(tree, layer.trigger)
+            });
+            // Only previews are clipped: close them and leave the focus.
+            let Some(clipped) = clipped else {
+                return overlay::reconcile_anchors(tree, laid_out);
+            };
             if !overlay::reconcile_anchors(tree, laid_out) {
                 return false;
             }
@@ -360,6 +389,17 @@ impl WgpuApp {
         if self.has_open_alert_dialog() {
             return Continue(false);
         }
+        if self.press_outside_previews(cursor) {
+            // As on the canvas, a modal behind the preview keeps the press.
+            if !self.overlay_allows_point(cursor) {
+                self.cancel_pending_gestures();
+                return Break(true);
+            }
+            return match self.overlay_outside_press(cursor) {
+                Continue(_) => Continue(true),
+                pressed => pressed,
+            };
+        }
         let decision = {
             let Some(core) = &self.core else {
                 return Continue(false);
@@ -374,6 +414,13 @@ impl WgpuApp {
             else {
                 return Continue(false);
             };
+            // A press on the trigger of a passive preview is the button's.
+            if previews::is_passive(tree, &top)
+                && crate::pointer::hit_test(&self.hit_tests, cursor)
+                    .is_some_and(|hit| overlay::contains(tree, top.trigger, hit.node))
+            {
+                return Continue(false);
+            }
             let mut press = OutsidePress {
                 dismiss: top.dismiss_outside,
                 block: !permits_point(&layers, cursor),

@@ -347,7 +347,8 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
         Some(Dispatch::Toast(part)) => {
             let mut app = app.borrow_mut();
             // A toast past its deadline is gone, painted or not.
-            app.refresh_toasts(std::time::Instant::now());
+            let now = app.clock.now();
+            app.refresh_toasts(now);
             let Some(action) = overlay_accessibility::toast_action(&app, part) else {
                 return false;
             };

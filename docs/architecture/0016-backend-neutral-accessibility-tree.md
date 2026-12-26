@@ -212,8 +212,8 @@ request-resolution seam, and the platform adapter was open under #605; see the
   declares or holds, and the relations of their triggers. Roles declared as
   element attributes are read by the walk's own reader, never by
   `tree_access_semantics`, so DOM and terminal output do not change. A Tooltip
-  or Hover Card that only hover or focus opens is described once a host opens
-  it; no input of the graphics renderer does.
+  or Hover Card that hover or focus opens is described while it is open; a
+  native window opens it by the same timed driver as the canvas (#1357).
   The Windows and Linux owner publishes these elements too, parts included,
   and runs their focus and press through the routes the AppKit owner uses. It
   keys them by `AccessTarget`, offers an action only if the request it becomes

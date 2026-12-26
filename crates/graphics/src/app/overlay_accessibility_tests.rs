@@ -157,11 +157,19 @@ fn focus_and_rest(app: &mut WgpuApp, id: NodeId) {
     let previous = app.interaction.hovered_node;
     app.update_hovered_node();
     app.route_anchored_hover(previous);
+    idle_turns(app, [0, 2, 4]);
+}
+
+/// The window loop's idle turn, at these seconds from now.
+fn idle_turns<const N: usize>(app: &mut WgpuApp, seconds: [u64; N]) {
     let now = Instant::now();
-    for seconds in [0, 2, 4] {
-        app.update_hover_cards(now + Duration::from_secs(seconds));
+    for seconds in seconds {
+        let at = now + Duration::from_secs(seconds);
+        app.clock = crate::app::Clock(Some(Rc::new(move || at)));
+        app.on_about_to_wait_tick();
         app.rebuild_scene_from_tree();
     }
+    app.clock = Default::default();
 }
 
 // ---------------------------------------------------------------- painting
@@ -1034,14 +1042,16 @@ fn hover_card_preview_on_press() {
 #[test]
 fn hover_card_preview_hover() {
     let mut app = app_with(preview());
+    let closed = texts(&app);
     let trigger = button(&app, "Profile");
     let panel = panel_of(&app, trigger);
     focus_and_rest(&mut app, trigger);
-    record_closed(
+    record_panel(
         "Hover Card (with_trigger, hover and focus)",
-        &app,
-        Some(panel),
-        "keyboard focus, pointer rest and update_hover_cards left the panel without a frame",
+        app,
+        closed,
+        trigger,
+        panel,
     );
 }
 
@@ -1062,15 +1072,11 @@ fn tooltip_described() {
         ),
     ] {
         let mut app = app_with(overlay);
+        let closed = texts(&app);
         let trigger = button(&app, "Save");
         let panel = panel_of(&app, trigger);
         focus_and_rest(&mut app, trigger);
-        record_closed(
-            name,
-            &app,
-            Some(panel),
-            "keyboard focus, pointer rest and update_hover_cards left the panel without a frame",
-        );
+        record_panel(name, app, closed, trigger, panel);
     }
 }
 

@@ -303,7 +303,11 @@ impl Details {
                         .iter()
                         .any(|(key, value)| *key == "data-slot" && value == "drawer-trigger")
                 });
-            if drawer || previews.contains(&source) {
+            // A press pins the component menu's panel that hover opened.
+            let hovered = overlay::passive_preview(tree, source)
+                && overlay::expanded(tree, source)
+                && overlay::routed(tree, source);
+            if drawer || hovered || previews.contains(&source) {
                 details.stays_open.insert(node.id);
             }
             if opens_no_popup(tree, source) {

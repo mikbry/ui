@@ -1350,8 +1350,7 @@ fn a_nested_popover_is_its_card() {
 
 // ---------------------------------------------------------------- previews
 
-/// Panels that only a hover or focus opens. No input opens them on this
-/// renderer: a host that drives the timer itself does.
+/// Panels that only a hover or focus opens.
 fn described(shortcut: bool) -> mikui_core::components::tooltip::ShortcutTooltip {
     let save = Button::new("Save").on_press(|| {});
     if shortcut {
@@ -1361,25 +1360,23 @@ fn described(shortcut: bool) -> mikui_core::components::tooltip::ShortcutTooltip
     }
 }
 
-/// Open the preview of the button `label`, as a host that times it does.
+/// Open the preview of the button `label` as a user does: rest the pointer
+/// on it through its delay.
 fn open_preview(app: &App, label: &str) {
     let trigger = button(&app.borrow(), label);
-    let viewport = app.borrow().scene().viewport;
-    let bounds = mikui_core::components::overlay::Bounds {
-        x: 0.,
-        y: 0.,
-        width: viewport.width,
-        height: viewport.height,
-    };
-    let core = app.borrow().core().unwrap().clone();
-    mikui_core::components::overlay::update_preview(
-        core.borrow_mut().tree_mut(),
-        trigger,
-        true,
-        true,
-        Duration::from_secs(1),
-        bounds,
-    );
+    {
+        let mut app = app.borrow_mut();
+        let point = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| hit.node == trigger)
+            .expect("a painted trigger")
+            .rect
+            .center();
+        app.pointer
+            .update_cursor_raw(f64::from(point.x), f64::from(point.y));
+        idle_turns(&mut app, [0, 2]);
+    }
     read(app);
 }
 
@@ -1393,7 +1390,7 @@ fn close_preview(app: &App, label: &str) {
 }
 
 #[test]
-fn a_described_tooltip_that_a_host_opens_is_a_tooltip() {
+fn a_described_tooltip_that_input_opens_is_a_tooltip() {
     for shortcut in [false, true] {
         let app = shared_app(page(described(shortcut)), WIDE);
         open_preview(&app, "Save");
@@ -1426,7 +1423,7 @@ fn a_described_tooltip_that_a_host_opens_is_a_tooltip() {
 }
 
 #[test]
-fn a_hover_card_that_a_host_opens_is_a_group_its_trigger_controls() {
+fn a_hover_card_that_input_opens_is_a_group_its_trigger_controls() {
     let app = shared_app(page(preview()), WIDE);
     let follow = |access: &AccessTree| all(access, |node| node.name.as_deref() == Some("Follow"));
     let access = read(&app);
