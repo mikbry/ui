@@ -4037,7 +4037,7 @@ impl WgpuApp {
                 return;
             };
             // A retirement callback can hide a subtree after layout.
-            if node.resolved.at_viewport(width).hidden {
+            if tree.is_node_hidden_at(node, width) {
                 return;
             }
             // A count change takes effect immediately, even though layout
@@ -4570,9 +4570,11 @@ impl WgpuApp {
             Some(target) => self.interaction.pointer_input(target),
             None => self.interaction.keyboard_input(),
         }
-        // Retained paint does not track the focus.
+        // Retained paint does not track the focus. A key that only reveals the
+        // ring moves nothing else, so the frame is asked for here.
         if self.interaction.ring_focus(core.tree()) != before {
             core.tree_mut().mark_dirty();
+            self.request_redraw();
         }
     }
 

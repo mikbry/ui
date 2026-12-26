@@ -1465,3 +1465,42 @@ fn a_hover_card_that_a_host_opens_is_a_group_its_trigger_controls() {
 
 #[path = "overlay_accessibility_host_tests.rs"]
 pub(in crate::app) mod hosts;
+
+#[test]
+fn a_close_button_follows_the_drawers_breakpoint_for_focus_and_assistive_technology() {
+    use mikui_core::components::drawer::Edge;
+    for (side, wide, breakpoint, shown) in [
+        (Edge::Bottom, Edge::Bottom, 600.0, false),
+        (Edge::Bottom, Edge::Center, 1000.0, false),
+        (Edge::Bottom, Edge::Center, 600.0, true),
+        (Edge::Center, Edge::Bottom, 1000.0, true),
+        (Edge::Center, Edge::Bottom, 600.0, false),
+    ] {
+        let mut recipe = mikui_style::drawer::drawer();
+        recipe.geometry.breakpoint = breakpoint;
+        let drawer = Drawer::new(Button::new("Open"), "Settings")
+            .side(side)
+            .wide_side(wide)
+            .recipe(recipe);
+        let app = shared_app(page(drawer), (800, 600));
+        let trigger = button(&app.borrow(), "Open");
+        press(&app, trigger);
+        let case = format!("{side:?} to {wide:?} from {breakpoint}");
+        let access = read(&app);
+        let close = all(&access, |node| node.name.as_deref() == Some("Close"));
+        assert_eq!(close.len(), usize::from(shown), "{case}: announced");
+        let mut reached = false;
+        for _ in 0..4 {
+            key(&app, KeyCode::Tab);
+            let app = app.borrow();
+            let core = app.core().unwrap().borrow();
+            reached |= app.interaction.focused_node.is_some_and(|id| {
+                mikui_runtime::tree_access_semantics(core.tree(), core.tree().get(id).unwrap())
+                    .name
+                    .as_deref()
+                    == Some("Close")
+            });
+        }
+        assert_eq!(reached, shown, "{case}: focused");
+    }
+}

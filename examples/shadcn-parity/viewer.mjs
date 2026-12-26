@@ -1,5 +1,5 @@
 import { documentationLink, installTooltips, syncScroll } from './viewer-controls.mjs';
-import { loadResults, resultsView } from './viewer-results.mjs';
+import { loadResults, resultsView, standInsData } from './viewer-results.mjs';
 import { codeInspector } from './viewer-source.mjs';
 import { describe, installRowTexts, rowHeading, rowTexts } from './viewer-texts.mjs';
 
@@ -37,9 +37,9 @@ async function fetchJson(file) {
   return response.json();
 }
 
-function mountViewer(entries, sections, sources, texts, data) {
+function mountViewer(entries, sections, sources, texts, data, standIns) {
   const codeButton = codeInspector(sources, sections);
-  const results = resultsView(data);
+  const results = resultsView(data, standIns);
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const ids = [...byId.keys()];
   const stateFromLocation = () => viewerState(new URLSearchParams(location.search), ids);
@@ -235,14 +235,15 @@ function mountViewer(entries, sections, sources, texts, data) {
 
 if (typeof document !== 'undefined') {
   try {
-    const [entries, sections, sources, texts, data] = await Promise.all([
+    const [entries, sections, sources, texts, data, standIns] = await Promise.all([
       fetchJson('./viewer-catalogue.json'),
       Promise.all(documented.map(async id => [id, await fetchJson(`./viewer-${id}-rows.json`)])).then(Object.fromEntries),
       fetchJson('./dist/viewer-sources.json'),
       fetchJson('./viewer-texts.json'),
       loadResults(),
+      fetchJson('./viewer-stand-ins.json').then(standInsData),
     ]);
-    mountViewer(entries, sections, sources, texts, data);
+    mountViewer(entries, sections, sources, texts, data, standIns);
     document.documentElement.dataset.smoke = 'pass';
   } catch (error) {
     document.documentElement.dataset.smoke = 'fail';

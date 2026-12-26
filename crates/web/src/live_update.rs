@@ -2092,7 +2092,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     use mikui_runtime::view_geometry::{
         AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
         FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
-        ReverseRow, Square, TextContentHeight,
+        ReverseRow, ShownAt, Square, TextContentHeight,
     };
     use mikui_style::element::{
         BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
@@ -2101,6 +2101,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     };
     copy::<FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
+    copy::<ShownAt>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);
     copy::<FitContent>(source, id, target, new_id);
     copy::<InlinePadding>(source, id, target, new_id);
@@ -2407,7 +2408,7 @@ impl SelectionEndpoints {
 mod insertion_presentation_tests {
     use super::*;
     use mikui_runtime::{
-        view_geometry::{FitContent, InlineEndContent, InlinePadding, ReverseRow},
+        view_geometry::{FitContent, InlineEndContent, InlinePadding, ReverseRow, ShownAt},
         TextVariant,
     };
     use mikui_style::element::{
@@ -2442,6 +2443,12 @@ mod insertion_presentation_tests {
             .push_text(view, "a  b", TextVariant::Body, "")
             .unwrap();
         source.set_presentation(view, ViewGeometry::default());
+        let shown = ShownAt {
+            from: 768.,
+            narrow: true,
+            wide: true,
+        };
+        source.set_presentation(view, shown);
         source.set_presentation(
             view,
             FitContent {
@@ -2524,6 +2531,7 @@ mod insertion_presentation_tests {
             target.presentation::<HoverUnderline>(inserted),
             Some(&HoverUnderline(Underline::offset(4.)))
         );
+        assert_eq!(target.presentation::<ShownAt>(inserted), Some(&shown));
         assert_eq!(
             target.presentation::<HoverFill>(inserted),
             Some(&HoverFill(Paint::Muted))

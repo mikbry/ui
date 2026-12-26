@@ -2838,7 +2838,7 @@ fn row_has_stop(
     let Some(node) = tree.get(id) else {
         return false;
     };
-    if node.resolved.at_viewport(width).hidden
+    if tree.is_node_hidden_at(node, width)
         || matches!(&node.kind, NodeKind::Custom { type_name, props } if custom_is_overlay(type_name, props))
     {
         return false;
@@ -4378,7 +4378,7 @@ fn walk_children(
         if tree
             .presentation::<mikui_runtime::view_geometry::OutOfFlow>(*child_id)
             .is_some()
-            || node.resolved.at_viewport(ctx.viewport_width).hidden
+            || tree.is_node_hidden_at(node, ctx.viewport_width)
             || node.class.raw().split_whitespace().any(|token| {
                 matches!(
                     token,

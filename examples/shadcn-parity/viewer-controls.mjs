@@ -8,6 +8,7 @@ const icons = {
   dash: ['M5 12h14'],
   'external-link': ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
   'not-equal': ['M5 9h14', 'M5 15h14', 'M19 5 5 19'],
+  swap: ['m16 3 4 4-4 4', 'M20 7H4', 'm8 21-4-4 4-4', 'M4 17h16'],
 };
 
 export function icon(name) {
