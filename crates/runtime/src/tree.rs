@@ -694,6 +694,9 @@ pub struct AppTree {
     /// trading precision for safety on the untracked-mutation path.
     epoch: u64,
     pub(crate) actions: ActionRegistry,
+    /// Rows that are built to be read and removed again. A change inside one
+    /// stays inside it: no ancestor is stamped and the tree is not dirtied.
+    pub(crate) temporary_rows: Vec<NodeId>,
     /// At most one `TextField` node is focused at a time (#312) — a
     /// singleton, same as a browser's own "one focused element" invariant,
     /// rather than a per-node `focused` flag every backend would have to
@@ -988,6 +991,7 @@ impl AppTree {
             next_revision: self.next_revision,
             epoch: self.epoch,
             actions: self.actions.stage_allocations(),
+            temporary_rows: self.temporary_rows.clone(),
             focused_text_field: self.focused_text_field,
             building: self.building,
             collections: self.collections.clone(),
@@ -1024,6 +1028,7 @@ impl AppTree {
             next_revision: 0,
             epoch: 0,
             actions: ActionRegistry::new(),
+            temporary_rows: Vec::new(),
             focused_text_field: None,
             building: false,
             reports: Default::default(),
@@ -1112,6 +1117,9 @@ impl AppTree {
                 slot.subtree_revision = revision;
             }
         }
+        if self.temporary_rows.contains(&id) {
+            return;
+        }
         let mut current = self.get(id).and_then(|n| n.parent);
         while let Some(ancestor) = current {
             let Some(slot) = self.nodes.get_mut(ancestor.index() as usize) else {
@@ -1121,6 +1129,9 @@ impl AppTree {
                 break;
             }
             slot.subtree_revision = revision;
+            if self.temporary_rows.contains(&ancestor) {
+                return;
+            }
             current = slot.node.as_ref().and_then(|n| n.parent);
         }
         self.dirty = true;
@@ -1217,6 +1228,7 @@ impl AppTree {
         if self.get(id).is_none()
             || self.inherits_disabled(id)
             || self.focused_text_field == Some(id)
+            || self.in_temporary_row(id)
         {
             return false;
         }
@@ -1226,6 +1238,13 @@ impl AppTree {
         }
         self.touch(id);
         true
+    }
+
+    /// A temporary row cannot take the focus: it is gone before any use.
+    fn in_temporary_row(&self, id: NodeId) -> bool {
+        !self.temporary_rows.is_empty()
+            && std::iter::successors(self.get(id), |node| self.get(node.parent?))
+                .any(|node| self.temporary_rows.contains(&node.id))
     }
 
     /// Clear the focused `TextField` slot, if one is set (#312). Returns
@@ -2854,6 +2873,13 @@ impl AppTree {
             self.get(parent).is_some(),
             "AppTree::push_*: parent NodeId {parent:?} is stale or never existed"
         );
+        let id = self.attach_new(parent, kind, class);
+        self.touch(id);
+        id
+    }
+
+    /// A new node under `parent`, not yet stamped as a change.
+    fn attach_new(&mut self, parent: NodeId, kind: NodeKind, class: StyleClass) -> NodeId {
         let id = self.alloc_node(Some(parent), kind, class);
         #[cfg(debug_assertions)]
         {
@@ -2871,8 +2897,16 @@ impl AppTree {
             parent_node.children.push(id);
         }
         self.note_names(id);
-        self.touch(id);
         id
+    }
+
+    /// An empty View under `area` that is a temporary row from the start.
+    pub(crate) fn push_temporary_row(&mut self, area: NodeId) -> NodeId {
+        let kind = NodeKind::View(ViewProps::default());
+        let row = self.attach_new(area, kind, StyleClass::default());
+        self.temporary_rows.push(row);
+        self.touch(row);
+        row
     }
 
     /// Remove `id` and every descendant, releasing each freed slot's
@@ -2901,7 +2935,9 @@ impl AppTree {
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.retain(|child| *child != id);
         }
-        self.touch(parent);
+        if !self.temporary_rows.contains(&id) {
+            self.touch(parent);
+        }
         self.settle_actions(actions);
         removed
     }

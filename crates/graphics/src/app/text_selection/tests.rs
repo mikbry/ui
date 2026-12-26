@@ -1,3 +1,6 @@
+#[path = "complete_tests.rs"]
+mod complete;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

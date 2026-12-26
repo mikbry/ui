@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use mikui_core::components::{Mikui, ScrollArea, Text, View};
+use mikui_core::components::{Mikui, ScrollArea, Table, TableCell, TableRow, Text, View};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{
     BitmapTextSystem, FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec,
@@ -888,9 +888,27 @@ fn table(selectable: bool) -> Mikui {
     )
 }
 
+/// The same with rows of table cells.
+fn cells(selectable: bool) -> Mikui {
+    Mikui::new().child(
+        View::new().selectable(selectable).child(
+            ScrollArea::windowed(10_000, NonZeroU32::new(24).unwrap(), |row| {
+                Table::new().row(
+                    TableRow::new()
+                        .cell(TableCell::text(format!("row {row}")))
+                        .cell(TableCell::text("name"))
+                        .cell(TableCell::text(""))
+                        .cell(TableCell::text("state")),
+                )
+            })
+            .class("h-96"),
+        ),
+    )
+}
+
 /// Layouts and walked nodes of each frame of a scroll, the render pass's
 /// expansion and tessellation included.
-fn scroll(fonts: &Fonts, selectable: bool) -> Vec<(usize, u32, u32)> {
+fn scroll(fonts: &Fonts, mut app: Mikui) -> Vec<(usize, u32, u32)> {
     let counting = Arc::new(Counting {
         system: fonts.system.clone(),
         layouts: AtomicUsize::new(0),
@@ -899,7 +917,6 @@ fn scroll(fonts: &Fonts, selectable: bool) -> Vec<(usize, u32, u32)> {
         system: counting.clone(),
         ..fonts.clone()
     });
-    let mut app = table(selectable);
     let tree = app.tree_mut();
     let area = tree.get(container(tree)).unwrap().children[0];
     [0.0, 0.0, 10.0, 240.0, 5_000.0]
@@ -918,11 +935,14 @@ fn scroll(fonts: &Fonts, selectable: bool) -> Vec<(usize, u32, u32)> {
 #[test]
 fn a_selectable_table_costs_no_more_layouts_or_walked_nodes() {
     for fonts in every_fonts() {
-        let (plain, selectable) = (scroll(&fonts, false), scroll(&fonts, true));
-        println!("{} plain {plain:?} selectable {selectable:?}", fonts.name);
-        for (plain, selectable) in plain.iter().zip(&selectable) {
-            assert!(selectable.0 <= plain.0, "{}", fonts.name);
-            assert_eq!((selectable.1, selectable.2), (plain.1, plain.2));
+        for page in [table, cells] {
+            let plain = scroll(&fonts, page(false));
+            let selectable = scroll(&fonts, page(true));
+            println!("{} plain {plain:?} selectable {selectable:?}", fonts.name);
+            for (plain, selectable) in plain.iter().zip(&selectable) {
+                assert!(selectable.0 <= plain.0, "{}", fonts.name);
+                assert_eq!((selectable.1, selectable.2), (plain.1, plain.2));
+            }
         }
     }
 }

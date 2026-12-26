@@ -31,6 +31,9 @@ use crate::components::view_input::{EditorProjection, ViewInput};
 use crate::headless::text_edit::{line_range, word_range};
 use crate::interaction::InteractionState;
 
+mod complete;
+pub use complete::{CompleteCopy, CopyError};
+
 /// The end of a row, as `nth_text` and as `offset`.
 const END: usize = usize::MAX;
 
@@ -613,9 +616,11 @@ impl InteractionState {
     }
 
     /// The selected text of the mounted texts, or `None` when nothing is
-    /// selected. Rows that are not mounted and hidden texts are left out. A
-    /// text that is hidden stays part of the selection, so that it is back
-    /// when it shows again, as after a resize.
+    /// selected. **Rows that are not mounted are left out**, so in a
+    /// collection that mounts only the rows in view this may be a part of the
+    /// selection; [`InteractionState::complete_copy`] gives all of it. Hidden
+    /// texts are left out too. A text that is hidden stays part of the
+    /// selection, so that it is back when it shows again, as after a resize.
     pub fn copied_text(&self, tree: &AppTree) -> Option<String> {
         let selection = self.text_selection(tree)?;
         if selection.is_empty() {

@@ -5,14 +5,17 @@
 //! the pointer moved away from the press, and from then on it no longer
 //! activates anything.
 
-use std::time::Instant;
+use std::{rc::Rc, time::Instant};
 
 use mikui_core::components::view_input::EditorProjection;
 use mikui_core::interaction::InteractionState;
 use mikui_core::text_selection::{container_at, selection_container, TextPosition};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
-use super::WgpuApp;
+use super::{
+    retirement::{retiring, revision},
+    WgpuApp,
+};
 use crate::platform::Key;
 use crate::types::{rect_contains, Point};
 
@@ -188,8 +191,42 @@ impl WgpuApp {
             return None;
         }
         self.refresh_selection();
-        let core = self.core.as_ref()?.borrow();
-        self.interaction.copied_text(core.tree())
+        self.whole_selected_text()
+    }
+
+    /// All of the selected text. A selected row that is not mounted is built
+    /// to be read and removed again. `None`, so that nothing is copied, when
+    /// nothing is selected, a row cannot be read, or the tree changes on the
+    /// way.
+    fn whole_selected_text(&mut self) -> Option<String> {
+        let owner = Rc::clone(self.core.as_ref()?);
+        let mut copy = self.interaction.complete_copy(owner.borrow().tree())?;
+        // Reading a row leaves this as it is. A factory or a destructor that
+        // edits the tree, the count included, moves it.
+        let state = || {
+            let core = owner.borrow();
+            (core.tree().identity(), revision(core.tree()))
+        };
+        let (identity, before) = state();
+        loop {
+            // The tree is free between two rows, for the factory's payloads.
+            let (step, _) = retiring(&owner, |tree| copy.step(tree));
+            let (now_identity, now) = state();
+            if !identity.ptr_eq(&now_identity) || now != before {
+                eprintln!("mikui-graphics: nothing was copied: the tree changed during the copy");
+                self.clear_retired_focus();
+                self.redraw_window();
+                return None;
+            }
+            match step {
+                Ok(true) => {}
+                Ok(false) => return copy.finish(),
+                Err(error) => {
+                    eprintln!("mikui-graphics: nothing was copied: {error}");
+                    return None;
+                }
+            }
+        }
     }
 
     /// Select all for ordinary text. `None` when the key is another one, an

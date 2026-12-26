@@ -83,6 +83,8 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod retirement;
 #[cfg(winit_shell)]
 pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -7923,8 +7925,7 @@ impl WgpuApp {
             return None;
         };
         // Ordinary text is selected only where no field has a range.
-        let selected = ch
-            .eq_ignore_ascii_case("c")
+        let selected = (ch.eq_ignore_ascii_case("c") && self.clipboard_host().is_some())
             .then(|| self.text_to_copy())
             .flatten();
         let core = self.core.as_ref()?;
