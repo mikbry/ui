@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.ttf': 'font/ttf' };
-const SUBSTITUTED = /^(viewer-comparison\.json|viewer-lock\.json|pkg\/build-stamp\.json|dist\/viewer-comparison\/.*)$/;
+const SUBSTITUTED = /^(viewer-comparison\.json|viewer-lock\.json|viewer-stand-ins\.json|pkg\/build-stamp\.json|dist\/viewer-comparison\/.*)$/;
 const PANES = ['mikui.html', 'webgpu.html', 'viewer-reference/index.html'];
 const STUB = '<!doctype html><html data-smoke="pass"><body></body></html>';
 
@@ -29,7 +29,7 @@ export async function serve(file, { stamp = false, build = null } = {}) {
       // Unstamped files, whatever was built here.
       if (name === 'dist/build.json') return build ? send(JSON.stringify({ stamp: build }), 'application/json') : response.writeHead(404).end();
       let body;
-      if (SUBSTITUTED.test(name) && !(stamp && name === 'pkg/build-stamp.json')) body = await file(name);
+      if (SUBSTITUTED.test(name) && !(stamp && name === 'pkg/build-stamp.json')) body = await file(name) ?? (name === 'viewer-stand-ins.json' ? { examples: {} } : undefined);
       else {
         assert.ok(!name.includes('..'));
         body = await readFile(join(root, name));

@@ -1,0 +1,439 @@
+{
+  "examples": {
+    "accordion/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "alert/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "alert-dialog/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "aspect-ratio/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "attachment/trigger": [
+      {"part": "Dialog", "shown": "a dialog of the DOM renderer over the canvas", "missing": "a Dialog drawn on the canvas that an Attachment opens", "renderers": ["webgpu"]}
+    ],
+    "avatar/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "badge/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "breadcrumb/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "bubble/link-button": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "bubble/reactions": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "button/button-group": [
+      {"part": "Button Group around three groups", "shown": "a plain View", "missing": "a Button Group that takes other groups", "renderers": ["dom", "webgpu"]}
+    ],
+    "button/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "calendar/presets": [
+      {"part": "Card footer", "shown": "a row of buttons that Calendar draws itself", "missing": "the presets as Buttons of the example in a Card footer", "renderers": ["dom", "webgpu"]}
+    ],
+    "calendar/time": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "nothing in the library: the example does not use Field", "renderers": ["dom", "webgpu"]}
+    ],
+    "calendar/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "card/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/demo": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/size": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/spacing": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/orientation": [
+      {"part": "Card content", "shown": "a Text placed in the Card itself", "missing": "the Card content around the text", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/api": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/plugin": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
+    ],
+    "carousel/rtl": [
+      {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "chart/demo": [
+      {"part": "Card", "shown": "a frame and a header drawn by Chart", "missing": "a Chart that can be placed in a Card with its series buttons", "renderers": ["dom", "webgpu"]}
+    ],
+    "chart/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "checkbox/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "code-block/trace": [
+      {"part": "Trace", "shown": "two Collapsibles", "missing": "a Trace: a line with icon, title and status around its content", "renderers": ["dom", "webgpu"]}
+    ],
+    "code-block/chat": [
+      {"part": "Message", "shown": "a Bubble, Texts and a Code Block", "missing": "nothing in the library: the example does not use Message", "renderers": ["dom", "webgpu"]}
+    ],
+    "code-block/typeset": [
+      {"part": "Typeset prose", "shown": "Texts without the heading and the inline code", "missing": "a prose style with headings and inline code", "renderers": ["dom", "webgpu"]}
+    ],
+    "code-block/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "code-block/markdown": [
+      {"part": "Message with Markdown", "shown": "a Bubble, Texts and a Code Block", "missing": "a Markdown renderer with inline code", "renderers": ["dom", "webgpu"]}
+    ],
+    "collapsible/settings": [
+      {"part": "Field", "shown": "a View with a hidden Label", "missing": "nothing in the library: the example does not use Field", "renderers": ["dom", "webgpu"]}
+    ],
+    "collapsible/file-tree": [
+      {"part": "Card header", "shown": "Tabs inside a Card content", "missing": "a Card header that takes any child. CardHeader takes a title and a description only", "renderers": ["dom", "webgpu"]}
+    ],
+    "collapsible/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "combobox/rtl": [
+      {"part": "Field", "shown": "a View with a Text as label", "missing": "a Field that takes a Combobox", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "command/basic": [
+      {"part": "Command in a Dialog", "shown": "a dialog of the DOM renderer over the canvas", "missing": "a Command dialog drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "command/shortcuts": [
+      {"part": "Command in a Dialog", "shown": "a dialog of the DOM renderer over the canvas", "missing": "a Command dialog drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "command/groups": [
+      {"part": "Command in a Dialog", "shown": "a dialog of the DOM renderer over the canvas", "missing": "a Command dialog drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "command/scrollable": [
+      {"part": "Command in a Dialog", "shown": "a dialog of the DOM renderer over the canvas", "missing": "a Command dialog drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "command/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "context-menu/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "data-table/demo": [
+      {"part": "Dropdown Menu with checkboxes, for the columns", "shown": "a Popover with Checkboxes", "missing": "nothing in the library: the example does not use the checkbox entries of Dropdown Menu", "renderers": ["dom", "webgpu"]}
+    ],
+    "data-table/rtl": [
+      {"part": "Dropdown Menu with checkboxes, for the columns", "shown": "a Popover with Checkboxes", "missing": "nothing in the library: the example does not use the checkbox entries of Dropdown Menu", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "date-picker/demo": [
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/basic": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "a Field that takes a Button", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/range": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "a Field that takes a Button", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/dob": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "a Field that takes a Button", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/input": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "nothing in the library: the example does not use Field", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/time": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "a Field that takes a Button", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/natural-language": [
+      {"part": "Field", "shown": "a View with a Label", "missing": "nothing in the library: the example does not use Field", "renderers": ["dom", "webgpu"]},
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "date-picker/rtl": [
+      {"part": "Popover with Calendar", "shown": "a popup of the DOM renderer over the canvas", "missing": "a date picker popup drawn on the canvas", "renderers": ["webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "dialog/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "direction/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "drawer/demo": [
+      {"part": "Radio Group with choice cards", "shown": "Radio Cards", "missing": "a badge on a card of Radio Group", "renderers": ["dom", "webgpu"]},
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "drawer/dialog": [
+      {"part": "Dialog on a wide screen", "shown": "a Drawer placed in the center", "missing": "a Dialog that becomes a Drawer on a narrow screen", "renderers": ["dom", "webgpu"]}
+    ],
+    "dropdown-menu/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "empty/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "field/demo": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "field/select": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "field/switch": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "field/choice-card": [
+      {"part": "Radio Group with choice cards", "shown": "Radio Cards", "missing": "nothing in the library: the example does not use Radio Group", "renderers": ["dom", "webgpu"]}
+    ],
+    "field/rtl": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "hover-card/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "input/inline": [
+      {"part": "Field", "shown": "a horizontal Field Group", "missing": "a Field without a label that takes an Input and a Button", "renderers": ["dom", "webgpu"]}
+    ],
+    "input/form": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "input/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "input-group/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "input-otp/pattern": [
+      {"part": "Field", "shown": "a Field Group with a Label", "missing": "a Field that takes an Input OTP", "renderers": ["dom", "webgpu"]}
+    ],
+    "input-otp/form": [
+      {"part": "Field", "shown": "a Field Group with a Label", "missing": "a Field that takes an Input OTP", "renderers": ["dom", "webgpu"]}
+    ],
+    "input-otp/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]},
+      {"part": "Field", "shown": "a Field Group with a Label", "missing": "a Field that takes an Input OTP", "renderers": ["dom", "webgpu"]}
+    ],
+    "item/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "kbd/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "label/field": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "label/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "marker/link-button": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "menubar/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/demo": [
+      {"part": "Input Group", "shown": "Views drawn by Message Scroller", "missing": "an Input Group around content that is not an editor", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/anchoring": [
+      {"part": "Toggle Group", "shown": "Views drawn by Message Scroller", "missing": "a Toggle Group inside Message Scroller", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/group-chat": [
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/previous-context": [
+      {"part": "Input Group", "shown": "Views drawn by Message Scroller", "missing": "an Input Group around content that is not an editor", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/streaming": [
+      {"part": "Input Group", "shown": "Views drawn by Message Scroller", "missing": "an Input Group around content that is not an editor", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/opening-position": [
+      {"part": "Tabs", "shown": "Views drawn by Message Scroller", "missing": "a tab list without panels", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/load-history": [
+      {"part": "Toast", "shown": "a notice drawn by Message Scroller", "missing": "a Toast with a description, raised by Message Scroller", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/animation": [
+      {"part": "Select", "shown": "Dropdown Menu", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]},
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/commands": [
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/visibility": [
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "message-scroller/scrollable": [
+      {"part": "Card", "shown": "a frame drawn by Message Scroller", "missing": "a Message Scroller that can be placed in a Card", "renderers": ["dom", "webgpu"]}
+    ],
+    "native-select/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "navigation-menu/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "pagination/icons-only": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "pagination/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "popover/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "progress/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "questionnaire/demo": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/multiple": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/freeform": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/skip": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/shortcuts": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/validation": [
+      {"part": "Card", "shown": "a card frame drawn by Questionnaire itself", "missing": "a Questionnaire that can be placed in a Card", "renderers": ["dom", "webgpu"]},
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/controlled": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/resume": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/conditional": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/navigation-state": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/progress": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/animated": [
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/card": [
+      {"part": "Card", "shown": "a card frame drawn by Questionnaire itself", "missing": "a Questionnaire that can be placed in a Card", "renderers": ["dom", "webgpu"]},
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "questionnaire/dialog": [
+      {"part": "Dialog", "shown": "a modal layout inside Questionnaire", "missing": "a Questionnaire that can be placed in a Dialog", "renderers": ["dom", "webgpu"]},
+      {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
+    ],
+    "radio-group/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "resizable/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom"]}
+    ],
+    "scroll-area/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/demo": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/align-item": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today, and the option that aligns the list with the trigger", "renderers": ["dom", "webgpu"]},
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/groups": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/scrollable": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/disabled": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/invalid": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "select/rtl": [
+      {"part": "Select", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "separator/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "sheet/demo": [
+      {"part": "Sheet header and footer", "shown": "plain Views and Texts inside the Sheet", "missing": "the header, title, description and footer parts of Sheet", "renderers": ["dom"]}
+    ],
+    "sheet/side": [
+      {"part": "Sheet header and footer", "shown": "plain Views and Texts inside the Sheet", "missing": "the header, title, description and footer parts of Sheet", "renderers": ["dom"]}
+    ],
+    "sheet/no-close-button": [
+      {"part": "Sheet header", "shown": "plain View and Texts inside the Sheet", "missing": "the header, title and description parts of Sheet", "renderers": ["dom"]}
+    ],
+    "sheet/rtl": [
+      {"part": "Sheet header and footer", "shown": "plain Views and Texts inside the Sheet", "missing": "the header, title, description and footer parts of Sheet", "renderers": ["dom"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom"]}
+    ],
+    "sidebar/demo": [
+      {"part": "Sidebar parts", "shown": "ghost Buttons, Texts and Collapsibles inside the Sidebar", "missing": "the header, footer, group, menu, sub menu, action, rail, inset and trigger parts of Sidebar", "renderers": ["dom"]}
+    ],
+    "skeleton/card": [
+      {"part": "Card header", "shown": "a plain View inside the Card content", "missing": "a Card header that takes any child. CardHeader takes a title and a description only", "renderers": ["dom", "webgpu"]}
+    ],
+    "skeleton/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "slider/multiple": [
+      {"part": "Slider", "shown": "three separate Sliders", "missing": "a Slider with more than two thumbs", "renderers": ["dom", "webgpu"]}
+    ],
+    "slider/vertical": [
+      {"part": "Slider", "shown": "horizontal Sliders", "missing": "a vertical Slider", "renderers": ["dom", "webgpu"]}
+    ],
+    "slider/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "spinner/rtl": [
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/demo": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/description": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/choice-card": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer. There is no choice card for it either", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/disabled": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/invalid": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/sizes": [
+      {"part": "Switch", "shown": "Toggle, twice the same size", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]}
+    ],
+    "switch/rtl": [
+      {"part": "Switch", "shown": "Toggle", "missing": "a Switch. Toggle has one size, and draws the browser's checkbox in the DOM renderer", "renderers": ["dom", "webgpu"]},
+      {"part": "Select, as language picker", "shown": "Native Select: the browser's menu on DOM, a list drawn after Native Select on WebGPU", "missing": "the option list of Select, on both renderers. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+    ]
+  }
+}
