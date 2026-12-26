@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {HOSTS as hosts, messageScrollerPlan} from './message-scroller-plan.mjs';
 
-const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = new Map();
 let height = 0;
 for (const {id, height: rowHeight} of JSON.parse(readFileSync(new URL('./viewer-message-scroller-rows.json', import.meta.url)))) {
@@ -1314,11 +1314,11 @@ async function verifyTallCanvas(cdp) {
 }
 
 try {
-  const requested = process.argv.slice(2).filter(arg => arg !== '--motion');
+  const planned = messageScrollerPlan(process.argv.slice(2), process.env);
   for (const [host, path] of Object.entries(hosts)) {
-    if (requested.length && !requested.includes(host)) continue;
-    if (process.env.VIEWER_HOST && host !== process.env.VIEWER_HOST) continue;
-    for (const dir of process.argv.includes('--motion') ? ['ltr'] : ['ltr', 'rtl']) {
+    const directions = planned.filter(run => run.host === host);
+    if (!directions.length) continue;
+    for (const {dir} of directions) {
       const params = new URLSearchParams({component: 'message-scroller', dir, theme: dir === 'rtl' ? 'dark' : 'light'});
       await withPage(`http://127.0.0.1:${port}/${path}?${params}`, async cdp => {
         await verify(cdp, host, dir);

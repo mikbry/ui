@@ -175,13 +175,21 @@ test('CI checks the reference offline, and only its own workflow reads the pinne
   const steps = ci.split('\n').filter(line => !line.trim().startsWith('#')).join('\n');
   assert.match(steps, /run: node examples\/shadcn-parity\/check-reference\.mjs$/m);
   assert.doesNotMatch(steps, /--upstream|generate-viewer-examples\.mjs/);
-  // Each job that builds the reference does so with its hosts blocked.
-  const building = steps.split(/^(?=  [\w-]+:$)/m).filter(job => job.includes('examples/shadcn-parity/build.sh'));
-  assert.equal(building.length, 4);
-  for (const job of building) {
-    const blocked = job.indexOf('examples/shadcn-parity/block-reference-hosts.sh');
-    assert.ok(blocked > 0 && blocked < job.indexOf('examples/shadcn-parity/build.sh'), job.split('\n')[0]);
+  // Each job that runs something of the fixture does so with its hosts blocked:
+  // by a step of its own, or by the shared setup action.
+  const running = steps.split(/^(?=  [\w-]+:$)/m).filter(job => /examples\/shadcn-parity\/|actions\/parity-setup/.test(job));
+  assert.equal(running.length, 7, running.map(job => job.split('\n')[0]).join(' '));
+  const block = 'examples/shadcn-parity/block-reference-hosts.sh';
+  for (const job of running) {
+    // The first line that runs something of the fixture, or the shared setup.
+    const first = job.split('\n').find(line => /actions\/parity-setup|examples\/shadcn-parity\//.test(line)
+      && !/package-lock\.json|^ +path:/.test(line));
+    assert.ok(first.includes(block) || first.includes('uses: ./.github/actions/parity-setup'), `${job.split('\n')[0]} ${first}`);
   }
+  // The shared action blocks them before anything else that it runs.
+  const action = readFileSync(join(workflows, '../actions/parity-setup/action.yml'), 'utf8');
+  assert.equal(action.indexOf('examples/shadcn-parity/'), action.indexOf(block));
+  assert.ok(action.indexOf(block) < action.indexOf('actions/download-artifact'));
   // The other workflow starts on a schedule, by hand, or on a pull request
   // that changes the pin or what was generated from it. Nothing else.
   const upstreamWorkflow = readFileSync(join(workflows, 'parity-reference.yml'), 'utf8');
