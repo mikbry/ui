@@ -6811,55 +6811,36 @@ fn render_input_otp(
     // Same "no handler installed on a disabled control" choice
     // `render_toggle` makes.
     if !disabled {
-        let owner = Rc::clone(owner);
-        let node_index = id.index();
-        let node_generation = id.generation();
-        let show = move |input: &HtmlInputElement, value: &str| {
-            input.set_value(value);
-            let chars: Vec<char> = value.chars().collect();
-            for (i, slot) in slots.iter().enumerate() {
-                slot.set_text_content(chars.get(i).map(|ch| ch.to_string()).as_deref());
-            }
-            set_active_input_otp_slot(&slots, chars.len());
-        };
-        // The text at the start of a composition. Until it ends, nothing is
-        // filtered or written back.
-        let composing: Rc<RefCell<Option<String>>> = Rc::default();
+        let code = Rc::new(NativeCode {
+            owner: Rc::clone(owner),
+            id,
+            input: input.clone(),
+            native: Rc::new(NativeTextField::new(document)?),
+            slots,
+            composing: RefCell::default(),
+            ending: Cell::new(false),
+        });
+        let composer: Rc<dyn Composer> = code.clone();
+        crate::live_update::record_composer(owner, id, &composer);
         for name in ["input", "compositionstart", "compositionend", "blur"] {
-            let owner = Rc::clone(&owner);
-            let composing = Rc::clone(&composing);
-            let show = show.clone();
-            let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
-                let Some(input) = event
-                    .target()
-                    .and_then(|target| target.dyn_into::<HtmlInputElement>().ok())
-                else {
+            let code = Rc::clone(&code);
+            let listener = Closure::wrap(Box::new(move |_: web_sys::Event| {
+                if code.ending.get() {
                     return;
-                };
+                }
                 let start = match name {
                     "compositionstart" => {
-                        composing.borrow_mut().get_or_insert_with(|| input.value());
+                        code.start_composition();
                         return;
                     }
-                    "input" if composing.borrow().is_some() => return,
+                    "input" if code.composing.borrow().is_some() => return,
                     "input" => None,
-                    _ => match composing.borrow_mut().take() {
-                        Some(start) => Some(start),
+                    _ => match code.composing.borrow_mut().take() {
+                        Some((start, _)) => Some(start),
                         None => return,
                     },
                 };
-                let raw_value = input.value();
-                let id = NodeId::from_raw(node_index, node_generation);
-                // A cancelled composition shows the model, which the program
-                // may have changed meanwhile.
-                let value = if start.is_some_and(|start| start == raw_value) {
-                    input_otp_value(&owner, id)
-                } else {
-                    sync_input_otp(&owner, node_index, node_generation, &raw_value)
-                };
-                if let Some(value) = value {
-                    show(&input, &value);
-                }
+                code.take_value(start);
             }) as Box<dyn FnMut(_)>);
             input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&input, name, listener);
@@ -6868,6 +6849,81 @@ fn render_input_otp(
 
     wrapper.append_child(&input)?;
     Ok(wrapper)
+}
+
+/// The single input of a one-time code without projected slots.
+struct NativeCode {
+    owner: Rc<RefCell<AppTree>>,
+    id: NodeId,
+    input: HtmlInputElement,
+    native: Rc<NativeTextField>,
+    slots: Vec<Element>,
+    /// The text and selection at the start of a composition. Until it ends,
+    /// nothing is filtered or written back.
+    composing: RefCell<Option<(String, InputSelection)>>,
+    ending: Cell<bool>,
+}
+
+impl NativeCode {
+    fn start_composition(&self) {
+        if self.composing.borrow().is_some() {
+            return;
+        }
+        match self.native.read_selection(&self.input) {
+            Ok(selection) => {
+                *self.composing.borrow_mut() = Some((self.input.value(), selection));
+            }
+            Err(error) => web_sys::console::error_1(&error),
+        }
+    }
+
+    /// Give the tree what the input holds, and show what the tree then holds.
+    /// `start` is the text that a composition began with.
+    fn take_value(&self, start: Option<String>) {
+        let raw_value = self.input.value();
+        // A cancelled composition shows the model, which the program may have
+        // changed meanwhile.
+        let value = if start.as_ref() == Some(&raw_value) {
+            input_otp_value(&self.owner, self.id)
+        } else {
+            sync_input_otp(&self.owner, self.id, &raw_value, start.as_deref())
+        };
+        let Some(value) = value else {
+            return;
+        };
+        self.input.set_value(&value);
+        let chars: Vec<char> = value.chars().collect();
+        for (i, slot) in self.slots.iter().enumerate() {
+            slot.set_text_content(chars.get(i).map(|ch| ch.to_string()).as_deref());
+        }
+        set_active_input_otp_slot(&self.slots, chars.len());
+    }
+}
+
+impl Composer for NativeCode {
+    fn is_composing(&self) -> bool {
+        self.composing.borrow().is_some()
+    }
+
+    fn close(&self, confirm: bool) -> Result<bool, JsValue> {
+        if !self.is_composing() {
+            return Ok(false);
+        }
+        // Read before the browser may commit something on its way out.
+        let shown = (self.input.value(), self.native.read_selection(&self.input)?);
+        end_projected_composition(&self.input, &self.native, &self.ending)?;
+        let Some(start) = self.composing.borrow_mut().take() else {
+            return Ok(false);
+        };
+        let from = start.0.clone();
+        let (text, selection) = if confirm { shown } else { start };
+        self.input.set_value(&text);
+        self.take_value(Some(from));
+        if self.input.value() == text {
+            self.native.write_selection(&self.input, &selection)?;
+        }
+        Ok(true)
+    }
 }
 
 /// Drive `mikui_core::components::input_otp::replace_value` for the
@@ -6884,17 +6940,19 @@ fn render_input_otp(
 /// shows until the caller writes this back into it.
 fn sync_input_otp(
     owner: &Rc<RefCell<AppTree>>,
-    index: u32,
-    generation: u32,
+    id: NodeId,
     raw_value: &str,
+    start: Option<&str>,
 ) -> Option<String> {
-    let id = NodeId::from_raw(index, generation);
+    use mikui_core::components::input_otp::{replace_composed_value, replace_value};
     // Removing a focused input can blur it while the tree is being changed.
-    let action = mikui_core::components::input_otp::replace_value(
-        &mut *owner.try_borrow_mut().ok()?,
-        id,
-        raw_value,
-    );
+    let action = {
+        let mut tree = owner.try_borrow_mut().ok()?;
+        match start {
+            Some(start) => replace_composed_value(&mut tree, id, raw_value, start),
+            None => replace_value(&mut tree, id, raw_value),
+        }
+    };
     action?;
     if let Some(action_id) = action.flatten() {
         let mut ctx = owner.borrow().actions().fire(action_id);
@@ -7293,6 +7351,41 @@ pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize 
     utf16_count
 }
 
+/// A control that a component projects, so that the mount cannot close its
+/// composition through the tree alone.
+pub(crate) trait Composer {
+    fn is_composing(&self) -> bool;
+    /// Keep the composing text, or go back to the start. `false` when nothing
+    /// composes. Called with the tree not borrowed.
+    fn close(&self, confirm: bool) -> Result<bool, JsValue>;
+}
+
+/// End the browser's composition in a projected input, while `ending` tells
+/// the control's own listeners to stand by. Returns whether focus left the
+/// input for good, which those listeners did not see.
+fn end_projected_composition(
+    input: &HtmlInputElement,
+    native: &Rc<NativeTextField>,
+    ending: &Cell<bool>,
+) -> Result<bool, JsValue> {
+    let focused =
+        || crate::live_update::focused_element(input).as_ref() == Some(input.unchecked_ref());
+    if !focused() {
+        return Ok(false);
+    }
+    ending.set(true);
+    let ended = NativeEditor::Input(input.clone(), Rc::clone(native)).end_native_composition();
+    ending.set(false);
+    ended.map(|()| !focused())
+}
+
+/// Focus without moving what the user looks at.
+fn in_place() -> web_sys::FocusOptions {
+    let options = web_sys::FocusOptions::new();
+    options.set_prevent_scroll(true);
+    options
+}
+
 /// A native editor that must show what the tree holds after a composition.
 pub(crate) enum NativeEditor {
     Input(HtmlInputElement, Rc<NativeTextField>),
@@ -7309,16 +7402,18 @@ impl NativeEditor {
 
     /// Make the browser end its own composition in the focused element, which
     /// only a loss of focus does reliably. It may commit text on the way.
+    /// Focus comes back unless a blur handler gave it to something else.
     pub(crate) fn end_native_composition(&self) -> Result<(), JsValue> {
         match self {
-            Self::Input(input, native) => {
-                native.blur(input)?;
-                native.focus(input)
-            }
-            Self::Area(area) => {
-                area.blur()?;
-                area.focus()
-            }
+            Self::Input(input, native) => native.blur(input)?,
+            Self::Area(area) => area.blur()?,
+        }
+        if !crate::live_update::focus_is_free(self.element()) {
+            return Ok(());
+        }
+        match self {
+            Self::Input(input, native) => native.focus_in_place(input),
+            Self::Area(area) => area.focus_with_options(&in_place()),
         }
     }
 
@@ -7758,6 +7853,10 @@ impl NativeTextField {
         self.focus.call0(target).map(|_| ())
     }
 
+    fn focus_in_place(&self, target: &Element) -> Result<(), JsValue> {
+        self.focus.call1(target, in_place().as_ref()).map(|_| ())
+    }
+
     pub(crate) fn blur(&self, target: &Element) -> Result<(), JsValue> {
         self.blur.call0(target).map(|_| ())
     }
@@ -7844,6 +7943,7 @@ impl NativeTextField {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct InputSelection {
     start: u32,
     end: u32,
@@ -8314,14 +8414,14 @@ mod tests {
         // through `replace_value`'s filter pass, not a naive truncate
         // (which `maxlength` alone, if it were still set, would only
         // ever hand this function `"12-3"`).
-        let result = sync_input_otp(&owner, id.index(), id.generation(), "12-34");
+        let result = sync_input_otp(&owner, id, "12-34", None);
         assert_eq!(result, Some("1234".to_string()));
         assert_eq!(fired.get(), 1, "on_complete must fire once the value fills");
 
         // Re-reporting the same already-complete value is a no-op, not
         // a refire — the native `<input>`'s `oninput` can fire again
         // with an unchanged value.
-        let unchanged = sync_input_otp(&owner, id.index(), id.generation(), "1234");
+        let unchanged = sync_input_otp(&owner, id, "1234", None);
         assert_eq!(unchanged, Some("1234".to_string()));
         assert_eq!(fired.get(), 1);
     }

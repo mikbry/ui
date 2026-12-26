@@ -7,7 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
-use crate::render::{NativeCheckbox, NativeEditor, NativeTextField};
+use crate::render::{Composer, NativeCheckbox, NativeEditor, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_core::components::{
     view_input::{BlockText, EditorProjection, Passive, ViewInput},
@@ -30,6 +30,9 @@ pub(crate) struct DomTargets {
     nodes: HashMap<NodeId, Element>,
     buttons: HashSet<NodeId>,
     text_fields: HashMap<NodeId, Rc<NativeTextField>>,
+    /// Projected controls, by each id that a caller can have. Their listeners
+    /// own them.
+    composers: HashMap<NodeId, Weak<dyn Composer>>,
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
     toasts: HashMap<NodeId, Weak<OnceCell<WebToastStack>>>,
@@ -190,6 +193,22 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
             if Rc::ptr_eq(&capture.owner, owner) {
                 capture.targets.nodes.insert(id, element.clone());
             }
+        }
+    });
+}
+
+pub(crate) fn record_composer(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    composer: &Rc<dyn Composer>,
+) {
+    DOM_TARGETS.with_borrow_mut(|targets| {
+        if let Some(capture) = targets
+            .as_mut()
+            .filter(|capture| capture.retain_controls && Rc::ptr_eq(&capture.owner, owner))
+        {
+            let composer = Rc::downgrade(composer);
+            capture.targets.composers.insert(id, composer);
         }
     });
 }
@@ -853,12 +872,7 @@ impl DomMount {
             restore_properties();
             let document = &self.dom.document;
             if let Some(target) = focus_target.filter(|target| target.is_connected()) {
-                let focus_is_unclaimed =
-                    active_element(document, &shadow_roots).is_none_or(|current| {
-                        document.body().is_some_and(|body| current == *body)
-                            && !current.matches(":focus").unwrap_or(false)
-                    });
-                if focus_is_unclaimed {
+                if focus_is_unclaimed(document, &shadow_roots) {
                     let _ = native.focus(target);
                     restore_properties();
                 }
@@ -894,35 +908,57 @@ impl DomMount {
         Ok(changed)
     }
 
-    /// End the composition of a mounted TextField or Textarea now and keep
-    /// the composing text, as
+    /// End the composition of a mounted TextField, Textarea, one-time code or
+    /// Combobox now and keep the composing text, as
     /// [`AppTree::confirm_text_composition`] does, and show the result in the
-    /// native element. Returns `false` when the node is not composing. Fields
-    /// that a component projects are not supported.
+    /// native element. Returns `false` when the node is not composing. Pass the
+    /// control's node; a one-time code with projected slots also takes the node
+    /// of its editor.
     ///
     /// The browser's own composition ends too, so that its later updates cannot
     /// replace what a program writes next: a focused element loses focus and
-    /// gets it back. Release any `tree()` read guard before calling.
+    /// gets it back, unless a `blur` handler moved it elsewhere. Release any
+    /// `tree()` read guard before calling.
     pub fn confirm_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
-        self.close_composition(id, AppTree::confirm_text_composition)
+        self.close_composition(id, true)
     }
 
     /// As [`confirm_text_composition`](Self::confirm_text_composition), but
     /// drop the composing text, as [`AppTree::cancel_text_composition`] does.
     pub fn cancel_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
-        self.close_composition(id, AppTree::cancel_text_composition)
+        self.close_composition(id, false)
     }
 
-    fn close_composition(
-        &self,
-        id: NodeId,
-        close: fn(&mut AppTree, NodeId) -> bool,
-    ) -> Result<bool, DomUpdateError> {
-        let mut tree = self
+    /// Whether a mounted control composes. It takes the ids of
+    /// [`confirm_text_composition`](Self::confirm_text_composition), and also
+    /// answers for controls whose composition [`AppTree::is_composing`] cannot
+    /// see: those that the mount rendered itself, not rows built later by a
+    /// windowed collection. `false` while the tree is borrowed for a write.
+    pub fn is_composing(&self, id: NodeId) -> bool {
+        match self.composer(id) {
+            Some(composer) => composer.is_composing(),
+            None => self
+                .owner
+                .try_borrow()
+                .is_ok_and(|tree| tree.is_composing(id)),
+        }
+    }
+
+    fn composer(&self, id: NodeId) -> Option<Rc<dyn Composer>> {
+        let targets = self.dom.targets.borrow();
+        targets.composers.get(&id).and_then(Weak::upgrade)
+    }
+
+    fn close_composition(&self, id: NodeId, confirm: bool) -> Result<bool, DomUpdateError> {
+        let tree = self
             .owner
             .try_borrow_mut()
             .map_err(|_| DomUpdateError::Busy)?;
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        if let Some(composer) = self.composer(id) {
+            drop(tree);
+            return composer.close(confirm).map_err(DomUpdateError::Dom);
+        }
         let editor = {
             let targets = self.dom.targets.borrow();
             let element = targets.nodes.get(&id);
@@ -942,29 +978,18 @@ impl DomMount {
                         .ok_or(DomUpdateError::StaleBinding(id))?;
                     NativeEditor::Area(area.clone())
                 }
+                // A disabled one has no listeners, so nothing composes.
+                NodeKind::Custom { type_name, props }
+                    if (type_name == "input_otp"
+                        || type_name == mikui_core::components::combobox::TYPE_NAME)
+                        && props["disabled"] == true =>
+                {
+                    return Ok(false);
+                }
                 _ => return Err(DomUpdateError::UnsupportedScope(id)),
             }
         };
-        if !close(&mut tree, id) {
-            return Ok(false);
-        }
-        // Before the handlers, which may write at once. What the browser puts
-        // in the element on the way is not the user's edit.
-        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
-        let element = editor.element();
-        let focused =
-            active_element(&self.dom.document, &shadow_ancestry(element)).as_ref() == Some(element);
-        let ended = if focused {
-            editor.end_native_composition()
-        } else {
-            Ok(())
-        };
-        let shown = ended.and(editor.show(&tree, id));
-        field_events.discard_value(id);
-        field_events.commit(&mut tree);
-        drop(tree);
-        crate::render::fire_action_reports(&self.owner);
-        shown.map(|()| true).map_err(DomUpdateError::Dom)
+        close_tree_composition(&self.owner, tree, id, &editor, confirm).map_err(DomUpdateError::Dom)
     }
 
     /// Reconcile one mounted leaf Checkbox's checked, mixed and disabled state.
@@ -1282,6 +1307,7 @@ impl DomMount {
             targets.text.remove(&id);
             targets.buttons.remove(&id);
             targets.text_fields.remove(&id);
+            targets.composers.remove(&id);
         }
         drop(targets);
         drop(tree);
@@ -2326,6 +2352,56 @@ fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
             None => element.remove_attribute_ns(None, name),
         };
     }
+}
+
+/// Close the composition that the tree holds for `id`, end the browser's own,
+/// and show the result in `editor`.
+pub(crate) fn close_tree_composition(
+    owner: &Rc<RefCell<AppTree>>,
+    mut tree: std::cell::RefMut<'_, AppTree>,
+    id: NodeId,
+    editor: &NativeEditor,
+    confirm: bool,
+) -> Result<bool, JsValue> {
+    let closed = if confirm {
+        tree.confirm_text_composition(id)
+    } else {
+        tree.cancel_text_composition(id)
+    };
+    if !closed {
+        return Ok(false);
+    }
+    // Before the handlers, which may write at once. What the browser puts in
+    // the element on the way is not the user's edit.
+    let field_events = crate::render::TextFieldEventGuard::new(owner);
+    let element = editor.element();
+    let focused = focused_element(element).as_ref() == Some(element);
+    let ended = if focused {
+        editor.end_native_composition()
+    } else {
+        Ok(())
+    };
+    let shown = ended.and(editor.show(&tree, id));
+    field_events.discard_value(id);
+    field_events.commit(&mut tree);
+    drop(tree);
+    crate::render::fire_action_reports(owner);
+    shown.map(|()| true)
+}
+
+/// Whether focus is on nothing, so that taking it back steals it from no one.
+pub(crate) fn focus_is_free(element: &Element) -> bool {
+    element.is_connected()
+        && element
+            .owner_document()
+            .is_some_and(|document| focus_is_unclaimed(&document, &shadow_ancestry(element)))
+}
+
+fn focus_is_unclaimed(document: &web_sys::Document, shadow_roots: &[ShadowRoot]) -> bool {
+    active_element(document, shadow_roots).is_none_or(|current| {
+        document.body().is_some_and(|body| current == *body)
+            && !current.matches(":focus").unwrap_or(false)
+    })
 }
 
 /// Resolve focus through open roots and any closed roots enclosing this mount.

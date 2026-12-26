@@ -941,3 +941,136 @@ fn a_choice_made_during_a_composition_stays() {
         dispose(root);
     }
 }
+
+/// A mounted Combobox that shows "Banana", its input and its node.
+fn mount_fruit(
+    rtl: bool,
+) -> (
+    Element,
+    mikui_web::DomMount,
+    HtmlInputElement,
+    mikui_runtime::NodeId,
+) {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let mount = app
+        .child(
+            View::new()
+                .direction(direction)
+                .child(Combobox::new("Fruit").item("Apple").item("Banana").value(1)),
+        )
+        .mount()
+        .unwrap();
+    let id = {
+        let tree = mount.tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        tree.get(view).unwrap().children[0]
+    };
+    let input = input(mount.root(), "Fruit");
+    (host, mount, input, id)
+}
+
+fn query(mount: &mikui_web::DomMount, id: mikui_runtime::NodeId) -> String {
+    match &mount.tree().get(id).unwrap().kind {
+        NodeKind::Custom { props, .. } => props["query"].as_str().unwrap_or("").to_owned(),
+        _ => panic!("a Combobox"),
+    }
+}
+
+fn compose_query(input: &HtmlInputElement, text: &str) {
+    input.focus().unwrap();
+    input
+        .dispatch_event(&Event::new("compositionstart").unwrap())
+        .unwrap();
+    set_query(input, text);
+}
+
+#[wasm_bindgen_test]
+fn the_mount_confirms_and_cancels_a_combobox() {
+    for rtl in [false, true] {
+        for confirm in [true, false] {
+            let case = format!("rtl: {rtl}, confirm: {confirm}");
+            let (host, mount, input, id) = mount_fruit(rtl);
+            let close = || {
+                if confirm {
+                    mount.confirm_text_composition(id).unwrap()
+                } else {
+                    mount.cancel_text_composition(id).unwrap()
+                }
+            };
+            assert!(!close(), "{case}");
+            assert!(!mount.is_composing(id), "{case}");
+            compose_query(&input, "Ap");
+            assert!(mount.is_composing(id), "{case}");
+            input.set_selection_range(1, 1).unwrap();
+            // The input method commits when the element loses focus.
+            let live = Rc::new(Cell::new(true));
+            let (session, target) = (live.clone(), input.clone());
+            let on_blur = Closure::<dyn FnMut()>::new(move || {
+                if session.replace(false) {
+                    set_query(&target, "late");
+                    target
+                        .dispatch_event(&Event::new("compositionend").unwrap())
+                        .unwrap();
+                }
+            });
+            input
+                .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+                .unwrap();
+            assert!(close(), "{case}");
+            assert!(!close(), "{case}");
+            assert!(!mount.is_composing(id), "{case}");
+            assert!(!live.get(), "the browser's composition ends: {case}");
+            assert_focused(&input);
+            if confirm {
+                assert_eq!(input.value(), "Ap", "{case}");
+                assert_eq!(query(&mount, id), "Ap", "{case}");
+                assert_eq!(input.selection_start().unwrap(), Some(1), "{case}");
+                assert_eq!(input.selection_end().unwrap(), Some(1), "{case}");
+                assert_eq!(
+                    input.get_attribute("aria-expanded").as_deref(),
+                    Some("true"),
+                    "{case}"
+                );
+            } else {
+                assert_eq!(input.value(), "Banana", "{case}");
+                assert_eq!(query(&mount, id), "", "{case}");
+                assert_closed(&input);
+            }
+            drop(mount);
+            host.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_combobox_that_loses_focus_on_the_way_closes() {
+    for confirm in [true, false] {
+        let (host, mount, input, id) = mount_fruit(false);
+        let other: HtmlInputElement = document()
+            .create_element("input")
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        host.append_child(&other).unwrap();
+        compose_query(&input, "Ap");
+        let target = other.clone();
+        let on_blur = Closure::<dyn FnMut()>::new(move || target.focus().unwrap());
+        input
+            .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        assert!(if confirm {
+            mount.confirm_text_composition(id).unwrap()
+        } else {
+            mount.cancel_text_composition(id).unwrap()
+        });
+        assert_focused(&other);
+        assert_closed(&input);
+        drop(mount);
+        host.remove();
+    }
+}

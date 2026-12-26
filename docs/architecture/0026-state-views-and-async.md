@@ -219,8 +219,15 @@ same way while it composes, on single-line and multi-line fields:
   meanwhile takes them until the end, and a changed text is still reported. A
   field that is removed takes its composition, held text and report with it. A
   field that is already disabled or read-only opens no composition.
-- **A host that keeps composing text outside the field** gives it to the
-  composition, so that confirming can commit it.
+- **A host that keeps composing text outside the field** gives the composition
+  the whole text and caret that the user sees, so that confirming commits
+  exactly that, over whatever range the input method marked.
+- **On the Web, the mount answers for every control.** A one-time code without
+  projected slots and a Combobox compose in their element, not in the tree:
+  `DomMount::is_composing`, `confirm_text_composition` and
+  `cancel_text_composition` cover them too. A one-time code is completed by a
+  composition that changes the text it started with into a full code, when the
+  start was not one.
 
 ### Async work and threads
 

@@ -252,7 +252,8 @@ fn wire_editor(
     outputs: Rc<Vec<Output>>,
 ) -> Result<(), JsValue> {
     use super::{
-        byte_offset_to_utf16_offset, windowed::listen_for_element, InputSelection, NativeTextField,
+        byte_offset_to_utf16_offset, windowed::listen_for_element, Composer, InputSelection,
+        NativeTextField,
     };
     let find = |target| {
         descendant(tree, id, root, target)
@@ -276,10 +277,11 @@ fn wire_editor(
         style.set_property(property, value)?;
     }
 
-    let native = NativeTextField::new(&crate::utils::document())?;
+    let native = Rc::new(NativeTextField::new(&crate::utils::document())?);
     let sync = {
         let input = input.clone();
         let owner = owner.clone();
+        let native = native.clone();
         Rc::new(move || -> Result<(), JsValue> {
             let Ok(mut tree) = owner.try_borrow_mut() else {
                 return Ok(());
@@ -320,6 +322,17 @@ fn wire_editor(
             Ok(())
         })
     };
+    let control = Rc::new(ProjectedEditor {
+        owner: owner.clone(),
+        editor,
+        input: input.clone(),
+        native,
+        sync: sync.clone(),
+    });
+    let composer: Rc<dyn Composer> = control.clone();
+    for target in [id, editor] {
+        crate::live_update::record_composer(owner, target, &composer);
+    }
     // While the editor composes, the view's sync does nothing. The field's
     // own listeners run first, so the run after an end sees it closed.
     for name in [
@@ -332,9 +345,10 @@ fn wire_editor(
         "compositionstart",
         "compositionend",
     ] {
-        let sync = sync.clone();
+        // These also keep the mount's handle alive.
+        let control = control.clone();
         let handler = Closure::<dyn FnMut(Event)>::new(move |_| {
-            if let Err(e) = sync() {
+            if let Err(e) = (control.sync)() {
                 web_sys::console::error_1(&e);
             }
         });
@@ -405,4 +419,42 @@ fn wire_editor(
         listen_for_element(root, &target, "click", false, click)?;
     }
     Ok(())
+}
+
+/// The tree holds the composition of a projected editor; the view catches up
+/// after it has ended.
+struct ProjectedEditor {
+    owner: Rc<RefCell<AppTree>>,
+    editor: NodeId,
+    input: web_sys::HtmlInputElement,
+    native: Rc<super::NativeTextField>,
+    sync: Rc<dyn Fn() -> Result<(), JsValue>>,
+}
+
+impl super::Composer for ProjectedEditor {
+    fn is_composing(&self) -> bool {
+        self.owner
+            .try_borrow()
+            .is_ok_and(|tree| tree.is_composing(self.editor))
+    }
+
+    fn close(&self, confirm: bool) -> Result<bool, JsValue> {
+        let Ok(tree) = self.owner.try_borrow_mut() else {
+            return Ok(false);
+        };
+        let native = super::NativeEditor::Input(self.input.clone(), self.native.clone());
+        let closed = crate::live_update::close_tree_composition(
+            &self.owner,
+            tree,
+            self.editor,
+            &native,
+            confirm,
+        );
+        // Also after a failed native step: the composition is closed, and the
+        // view's report must not be lost.
+        if !matches!(closed, Ok(false)) {
+            (self.sync)()?;
+        }
+        closed
+    }
 }

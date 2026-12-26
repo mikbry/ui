@@ -288,7 +288,10 @@ fn a_remembered_preedit_is_committed_by_confirm_only() {
             // The two middle characters of the Hebrew word are selected.
             kind.select(&mut tree, id, "a שלום z", 8, Some(4));
             tree.begin_text_composition(id);
-            assert!(tree.set_text_composition_preedit(id, preedit));
+            // What the host shows: the selection replaced, the caret after it.
+            let shown_edit = format!("a ש{preedit}ם z");
+            let caret = 4 + preedit.len();
+            assert!(tree.set_text_composition_preedit(id, Some((&shown_edit, caret, None))));
             assert_eq!(shown(&tree, id), at("a שלום z", 8, Some(4)));
             (tree, id, seen)
         };
@@ -316,7 +319,7 @@ fn a_remembered_preedit_is_committed_by_confirm_only() {
         tree.cancel_text_composition(id);
         fire(&mut tree);
         assert!(seen.borrow().is_empty() && shown(&tree, id).0 == "a שלום z");
-        assert!(!tree.set_text_composition_preedit(id, "x"));
+        assert!(!tree.set_text_composition_preedit(id, None));
     }
 }
 
@@ -386,7 +389,7 @@ fn a_field_that_takes_no_input_opens_no_composition() {
         }
         tree.begin_text_composition(id);
         assert!(!tree.is_composing(id), "{kind:?}");
-        assert!(!tree.set_text_composition_preedit(id, "東京"));
+        assert!(!tree.set_text_composition_preedit(id, Some(("東京", 6, None))));
         assert!(!tree.confirm_text_composition(id));
         fire(&mut tree);
         assert_eq!(shown(&tree, id), end_of("Rocket"));
@@ -532,7 +535,7 @@ fn debug_output_shows_no_text_of_a_composition() {
         let (id, _seen) = kind.add(&mut tree, "secret-start");
         tree.begin_text_composition(id);
         kind.user(&mut tree, id, "secret-composing");
-        tree.set_text_composition_preedit(id, "secret-preedit");
+        tree.set_text_composition_preedit(id, Some(("secret-preedit", 6, None)));
         kind.program(&mut tree, id, "secret-held");
         let held = tree.held_text(id);
         let debug = format!("{tree:#?} {held:?}");

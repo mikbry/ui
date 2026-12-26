@@ -21,6 +21,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Document",
     "Element",
+    "FocusOptions",
     "HtmlElement",
     # `Element::children()` for Table column planning and Tabs panel traversal.
     "HtmlCollection",

@@ -208,6 +208,11 @@ impl Comboboxes {
                     .expect("combobox editor"),
                 _ => continue,
             };
+            let composing = tree.is_composing(editor);
+            // A program's text that a composition's end showed is not typing.
+            let held = (!composing)
+                .then(|| tree.take_shown_held_text(editor))
+                .flatten();
             let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
                 continue;
             };
@@ -215,9 +220,11 @@ impl Comboboxes {
             let current = focused == Some(editor) && !state.disabled;
             // The composing text filters after the end, against the text that
             // was projected before it.
-            let composing = tree.is_composing(editor);
             if composing {
-            } else if current && previous.is_some_and(|(_, projected)| projected != &field.value) {
+            } else if current
+                && previous.is_some_and(|(_, projected)| projected != &field.value)
+                && held.as_ref() != Some(&field.value)
+            {
                 let value = field.value.clone();
                 if let Some((filtered, _)) =
                     combobox::interact(tree, id, Interaction::Filter(&value))
@@ -1098,5 +1105,31 @@ mod tests {
             assert_eq!(state.model.is_open(), confirmed);
             assert_eq!(value(tree, other), "Rust");
         }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_held_text_shown_by_a_cancel_is_not_taken_for_typing() {
+        let mut core =
+            Mikui::new().child(Combobox::new("Language").item("Rust").item("Go").value(0));
+        let tree = core.tree_mut();
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(tree, None);
+        let parent = tree.get(tree.root()).unwrap().children[0];
+        let editor = tree.get(parent).unwrap().children[0];
+        boxes.prepare(tree, Some(editor));
+        tree.begin_text_composition(editor);
+        tree.set_text_field_value(editor, "Zed", 3, None);
+        tree.end_text_composition(editor);
+        for _ in 0..2 {
+            boxes.prepare(tree, Some(editor));
+            let (_, state) = owner(tree, editor).unwrap();
+            assert!(!state.model.is_open());
+            assert_eq!(state.model.query(), "");
+        }
+        tree.edit_text_field(editor, "G", 1, None);
+        boxes.prepare(tree, Some(editor));
+        let (_, state) = owner(tree, editor).unwrap();
+        assert!(state.model.is_open());
+        assert_eq!(state.model.query(), "G");
     }
 }

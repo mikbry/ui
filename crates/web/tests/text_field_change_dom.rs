@@ -1,7 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 //! `TextField::on_change` through a real `<input>`.
 
-use mikui_core::components::View;
+use mikui_core::components::{Textarea, View};
 use mikui_runtime::{Direction, NodeId, NodeKind};
 use mikui_web::prelude::*;
 use mikui_web::render::{render_tree, WebRendererRegistry};
@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_test::*;
-use web_sys::{Element, Event, HtmlInputElement};
+use web_sys::{Element, Event, HtmlElement, HtmlInputElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -591,5 +591,130 @@ fn a_field_made_read_only_while_composing_still_reports() {
         assert_eq!(*seen.borrow(), [composing]);
         assert_eq!(editor.value(), composing);
         root.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_detached_editor_reports_on_confirm() {
+    for (rtl, start, composing) in TEXTS {
+        let pair = Pair::new(rtl);
+        // Moved before it composes: taking a focused editor out blurs it.
+        let fragment = document().create_document_fragment();
+        fragment.append_child(&pair.inputs[0]).unwrap();
+        type_text(&pair.inputs[0], start);
+        pair.seen[0].borrow_mut().clear();
+        dispatch(&pair.inputs[0], "compositionstart");
+        type_text(&pair.inputs[0], composing);
+        assert!(pair.mount.confirm_text_composition(pair.ids[0]).unwrap());
+        pair.assert_shows(composing);
+        assert_eq!(*pair.seen[0].borrow(), [composing]);
+        pair.host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_blur_handler_that_takes_focus_keeps_it() {
+    for (rtl, start, composing) in TEXTS {
+        for confirm in [true, false] {
+            let pair = Pair::new(rtl);
+            pair.compose(start, composing);
+            let other = pair.inputs[1].clone();
+            let blurs = Rc::new(Cell::new(0));
+            let count = blurs.clone();
+            let on_other = Closure::<dyn FnMut()>::new(move || count.set(count.get() + 1));
+            other
+                .add_event_listener_with_callback("blur", on_other.as_ref().unchecked_ref())
+                .unwrap();
+            let target = other.clone();
+            let on_blur = Closure::<dyn FnMut()>::new(move || target.focus().unwrap());
+            pair.inputs[0]
+                .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+                .unwrap();
+            let id = pair.ids[0];
+            assert!(if confirm {
+                pair.mount.confirm_text_composition(id).unwrap()
+            } else {
+                pair.mount.cancel_text_composition(id).unwrap()
+            });
+            assert_eq!(document().active_element().as_ref(), Some(other.as_ref()));
+            assert_eq!(blurs.get(), 0);
+            assert_eq!(pair.mount.tree().focused_text_field(), Some(pair.ids[1]));
+            pair.assert_shows(if confirm { composing } else { start });
+            pair.host.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_close_does_not_scroll_to_the_editor() {
+    for (rtl, start, composing) in TEXTS {
+        let (host, app) = host_app();
+        let seen = Seen::default();
+        // A textarea beside it would keep the field from retained updates.
+        let mount = app
+            .child(View::new().child(field(&seen)))
+            .child(View::new().child(Textarea::new("")))
+            .mount()
+            .unwrap();
+        let style = "height: 40px; overflow: auto";
+        let style = format!("{style}; direction: {}", if rtl { "rtl" } else { "ltr" });
+        host.set_attribute("style", &style).unwrap();
+        let spacer = document().create_element("div").unwrap();
+        spacer.set_attribute("style", "height: 2000px").unwrap();
+        host.append_child(&spacer).unwrap();
+        let ids: Vec<_> = {
+            let tree = mount.tree();
+            let views = &tree.get(tree.root()).unwrap().children;
+            views
+                .iter()
+                .map(|&view| tree.get(view).unwrap().children[0])
+                .collect()
+        };
+        for (id, tag) in ids.into_iter().zip(["input", "textarea"]) {
+            let editor = mount.root().query_selector(tag).unwrap().unwrap();
+            let editor: HtmlElement = editor.dyn_into().unwrap();
+            editor.focus().unwrap();
+            editor
+                .dispatch_event(&Event::new("compositionstart").unwrap())
+                .unwrap();
+            if let Some(input) = editor.dyn_ref::<HtmlInputElement>() {
+                type_text(input, start);
+                type_text(input, composing);
+            }
+            host.set_scroll_top(1000);
+            let scrolled = host.scroll_top();
+            assert!(scrolled > 500);
+            assert!(mount.confirm_text_composition(id).unwrap(), "{tag}");
+            assert_eq!(host.scroll_top(), scrolled, "{tag}");
+            assert_eq!(
+                document().active_element().as_ref(),
+                Some(editor.as_ref()),
+                "{tag}"
+            );
+        }
+        drop(mount);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_close_gives_focus_back_inside_a_shadow_root() {
+    for (rtl, start, composing) in TEXTS {
+        let pair = Pair::new(rtl);
+        let outer = document().create_element("div").unwrap();
+        document().body().unwrap().append_child(&outer).unwrap();
+        let init = web_sys::ShadowRootInit::new(web_sys::ShadowRootMode::Closed);
+        let shadow = outer.attach_shadow(&init).unwrap();
+        shadow.append_child(&pair.host).unwrap();
+        pair.compose(start, composing);
+        let id = pair.ids[0];
+        assert!(pair.mount.is_composing(id));
+        assert!(pair.mount.confirm_text_composition(id).unwrap());
+        assert!(!pair.mount.is_composing(id));
+        assert_eq!(
+            shadow.active_element().as_ref(),
+            Some(pair.inputs[0].as_ref())
+        );
+        outer.remove();
     }
 }

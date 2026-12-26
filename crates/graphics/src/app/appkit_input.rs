@@ -739,10 +739,14 @@ mod tests {
 
     /// A focused field with a change handler, and its native editor.
     fn marked_fixture() -> (WgpuApp, Editor, Rc<RefCell<Vec<String>>>) {
+        marked_fixture_with("Rocket")
+    }
+
+    fn marked_fixture_with(start: &str) -> (WgpuApp, Editor, Rc<RefCell<Vec<String>>>) {
         let seen: Rc<RefCell<Vec<String>>> = Default::default();
         let log = seen.clone();
         let core = Mikui::new()
-            .child(TextField::new("Rocket").on_change(move |text| log.borrow_mut().push(text)));
+            .child(TextField::new(start).on_change(move |text| log.borrow_mut().push(text)));
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
         app.set_surface_size(480, 320, 1.);
         app.rebuild_scene_from_tree();
@@ -794,6 +798,45 @@ mod tests {
             assert_eq!(value(&app, node), last);
             assert_eq!(*seen.borrow(), reports);
             assert!(!tree(&app, |tree| tree.is_composing(node)));
+        }
+    }
+
+    #[test]
+    fn a_confirm_commits_what_is_shown_over_a_marked_range() {
+        // Start, what the native document shows, its marked range and caret.
+        for (start, shown, range, caret) in [
+            ("Rocket", "R東ket", 1..4, 4),
+            ("Rocket", "R東京et", 1..7, 4),
+            ("שלום", "שに", 2..5, 5),
+        ] {
+            for confirm in [true, false] {
+                let (mut app, mut editor, seen) = marked_fixture_with(start);
+                let node = editor.node;
+                let state = AppKitTextState {
+                    text: shown.into(),
+                    marked: Some(range.clone()),
+                    selection: caret..caret,
+                };
+                assert!(editor.apply(&mut app, &state));
+                assert_eq!(value(&app, node), start);
+                assert!(tree(&app, |tree| if confirm {
+                    tree.confirm_text_composition(node)
+                } else {
+                    tree.cancel_text_composition(node)
+                }));
+                app.rebuild_scene_from_tree();
+                let (text, at) = tree(&app, |tree| match &tree.get(node).unwrap().kind {
+                    mikui_runtime::NodeKind::TextField(field) => (field.value.clone(), field.caret),
+                    _ => panic!("an editor"),
+                });
+                if confirm {
+                    assert_eq!((text.as_str(), at), (shown, caret));
+                    assert_eq!(*seen.borrow(), [shown]);
+                } else {
+                    assert_eq!((text.as_str(), at), (start, start.len()));
+                    assert!(seen.borrow().is_empty());
+                }
+            }
         }
     }
 

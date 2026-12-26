@@ -24,6 +24,15 @@ pub(super) struct TextFieldPreedit {
     pub(super) visible: bool,
 }
 
+/// What the tree commits on an explicit confirm: the text and caret on screen,
+/// while something is marked.
+fn shown_edit(state: &TextEditState) -> Option<(&str, usize, Option<usize>)> {
+    state
+        .composing()
+        .filter(|(start, end)| start != end)
+        .map(|_| (state.text(), state.caret(), state.anchor()))
+}
+
 fn field_state(tree: &AppTree, node: NodeId) -> Option<FieldState> {
     match &tree.get(node)?.kind {
         NodeKind::TextField(field) => Some((field.value.clone(), field.caret, field.anchor)),
@@ -70,10 +79,7 @@ impl WgpuApp {
                 )
             }
         };
-        let marked = state
-            .composing()
-            .map_or("", |(start, end)| &state.text()[start..end]);
-        tree.set_text_composition_preedit(node, marked);
+        tree.set_text_composition_preedit(node, shown_edit(&state));
         self.preedit = Some(TextFieldPreedit {
             node,
             tree: owner,
@@ -92,7 +98,7 @@ impl WgpuApp {
         };
         core.borrow_mut()
             .tree_mut()
-            .set_text_composition_preedit(preedit.node, "");
+            .set_text_composition_preedit(preedit.node, None);
         std::mem::replace(&mut preedit.visible, false)
     }
 

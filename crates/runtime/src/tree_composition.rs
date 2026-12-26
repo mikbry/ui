@@ -37,8 +37,8 @@ pub(super) struct Composition {
     /// The field as it was at the start. Never changes.
     before: HeldText,
     held: Option<HeldText>,
-    /// Composing text of a host that does not write it into the field.
-    preedit: String,
+    /// The edit on screen of a host that does not write it into the field.
+    preedit: Option<HeldText>,
 }
 
 /// The props that are the text of a multi-line editor.
@@ -161,7 +161,7 @@ impl AppTree {
         self.compositions.entry(id).or_insert(Composition {
             before,
             held: None,
-            preedit: String::new(),
+            preedit: None,
         });
     }
 
@@ -185,21 +185,32 @@ impl AppTree {
         self.compositions.contains_key(&id)
     }
 
-    /// For a host that keeps composing text outside the field: remember it,
-    /// so that [`confirm_text_composition`](Self::confirm_text_composition)
-    /// can commit it. Nothing on screen changes. A user's edit of the text
-    /// forgets it. Returns `false` when the node is not composing.
-    pub fn set_text_composition_preedit(&mut self, id: NodeId, preedit: &str) -> bool {
+    /// For a host that keeps composing text outside the field: remember the
+    /// whole `(text, caret, anchor)` that the user sees, so that
+    /// [`confirm_text_composition`](Self::confirm_text_composition) can commit
+    /// it. It is the whole text, as marked text may replace any range. `None`
+    /// when nothing is marked. Nothing on screen changes. A user's edit of the
+    /// text forgets it. Returns `false` when the node is not composing.
+    pub fn set_text_composition_preedit(
+        &mut self,
+        id: NodeId,
+        shown: Option<(&str, usize, Option<usize>)>,
+    ) -> bool {
         let Some(composition) = self.compositions.get_mut(&id) else {
             return false;
         };
-        preedit.clone_into(&mut composition.preedit);
+        composition.preedit = shown.map(|(text, caret, anchor)| HeldText {
+            text: text.to_owned(),
+            selection: Some((caret, anchor)),
+            column: Value::Null,
+            by_view: false,
+        });
         true
     }
 
     pub(super) fn forget_preedit(&mut self, id: NodeId) {
         if let Some(composition) = self.compositions.get_mut(&id) {
-            composition.preedit.clear();
+            composition.preedit = None;
         }
     }
 
@@ -340,40 +351,23 @@ impl AppTree {
     }
 
     /// End a composition now and keep what is composing, so that a program can
-    /// write at once afterwards. A remembered preedit takes the place of the
-    /// selection. Then it is as
+    /// write at once afterwards. A remembered preedit is written as the user
+    /// saw it. Then it is as
     /// [`end_text_composition`](Self::end_text_composition). Returns `false`
     /// when no composition is open.
     pub fn confirm_text_composition(&mut self, id: NodeId) -> bool {
         let Some(composition) = self.compositions.get_mut(&id) else {
             return false;
         };
-        let preedit = std::mem::take(&mut composition.preedit);
-        if !preedit.is_empty() {
-            self.commit_preedit(id, &preedit);
+        if let Some(mut shown) = composition.preedit.take() {
+            if !self.is_textarea(id) {
+                // A single-line field takes no line break, and drops it itself.
+                shown.text = strip_line_breaks(&shown.text).into_owned();
+            }
+            self.write_editor(id, &shown);
         }
         self.end_text_composition(id);
         true
-    }
-
-    fn commit_preedit(&mut self, id: NodeId, preedit: &str) {
-        let multiline = self.is_textarea(id);
-        let Some(mut shown) = self.editor_text(id) else {
-            return;
-        };
-        let preedit = if multiline {
-            preedit.into()
-        } else {
-            strip_line_breaks(preedit)
-        };
-        let (caret, anchor) = shown.selection.unwrap_or_default();
-        let caret = clamp_to_char_boundary(&shown.text, caret);
-        let anchor = clamp_to_char_boundary(&shown.text, anchor.unwrap_or(caret));
-        let (start, end) = (caret.min(anchor), caret.max(anchor));
-        shown.text.replace_range(start..end, &preedit);
-        shown.selection = Some((start + preedit.len(), None));
-        shown.column = Value::Null;
-        self.write_editor(id, &shown);
     }
 
     /// End a composition now and drop what is composing, so that a program can

@@ -562,10 +562,11 @@ fn show_preview(
     edit: TextEditState,
 ) {
     tree.begin_text_composition(node);
-    let marked = edit
+    let shown = edit
         .composing()
-        .map_or("", |(start, end)| &edit.text()[start..end]);
-    tree.set_text_composition_preedit(node, marked);
+        .filter(|(start, end)| start != end)
+        .map(|_| (edit.text(), edit.caret(), edit.anchor()));
+    tree.set_text_composition_preedit(node, shown);
     *preview = Some((node, edit));
     tree.mark_dirty();
 }
@@ -757,6 +758,24 @@ mod tests {
         assert_eq!(selection(&committed), document.selection);
         document.selection = 11..11;
         assert_eq!(selection(&visible_edit(&document)), 11..11);
+    }
+
+    #[test]
+    fn a_confirm_commits_the_marked_range_where_it_is_shown() {
+        let mut tree = AppTree::new();
+        let node = tree
+            .push_text_field(tree.root(), "Rocket", "", "", false, false, None)
+            .unwrap();
+        let mut preview = None;
+        let state = AppKitTextState {
+            text: "R東ket".into(),
+            marked: Some(1..4),
+            selection: 4..4,
+        };
+        show_preview(&mut tree, &mut preview, node, visible_edit(&state));
+        assert!(tree.confirm_text_composition(node));
+        assert_eq!(field(&tree, node).unwrap().text(), "R東ket");
+        assert_eq!(field(&tree, node).unwrap().caret(), 4);
     }
 
     #[test]

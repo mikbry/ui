@@ -692,6 +692,33 @@ fn a_composing_combobox_filters_once_at_the_end() {
 }
 
 #[test]
+fn a_held_text_shown_by_a_cancel_is_not_taken_for_typing() {
+    for drawn_before_typing in [true, false] {
+        let mut f = Fixture::new();
+        f.tab();
+        f.compose();
+        f.app
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(f.editor, "Zed", 3, None);
+        assert!(f.app.apply_text_field_ime(Ime::Commit(String::new())));
+        if drawn_before_typing {
+            for _ in 0..2 {
+                f.app.rebuild_scene_from_tree();
+                assert!(!f.state().model.is_open());
+                assert_eq!(f.state().model.query(), "");
+                assert_eq!(f.field().value, "Banana");
+            }
+        }
+        f.input("A");
+        assert!(f.state().model.is_open());
+        assert!(f.state().model.query().ends_with('A'));
+    }
+}
+
+#[test]
 fn focus_leaving_a_composing_combobox_shows_its_value_in_the_same_frame() {
     let mut f = Fixture::new();
     f.tab();

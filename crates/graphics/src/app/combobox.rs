@@ -153,6 +153,11 @@ impl WgpuApp {
                 [field] => *field,
                 _ => continue,
             };
+            let composing = tree.is_composing(editor);
+            // A program's text that a composition's end showed is not typing.
+            let held = (!composing)
+                .then(|| tree.take_shown_held_text(editor))
+                .flatten();
             let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
                 continue;
             };
@@ -166,9 +171,11 @@ impl WgpuApp {
             let previous = last.as_ref().filter(|(node, _)| *node == editor);
             // The composing text filters after the end, against the text that
             // was projected before it.
-            let composing = tree.is_composing(editor);
             if composing {
-            } else if editing && previous.is_some_and(|(_, text)| text != &field.value) {
+            } else if editing
+                && previous.is_some_and(|(_, text)| text != &field.value)
+                && held.as_ref() != Some(&field.value)
+            {
                 let text = field.value.clone();
                 if let Some((filtered, _)) =
                     combobox::interact(tree, id, Interaction::Filter(&text))
