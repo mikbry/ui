@@ -627,6 +627,17 @@ pub(crate) fn open_control(
     control: NodeId,
     viewport: Bounds,
 ) -> Option<NodeId> {
+    transition(tree, control, viewport, false)
+}
+
+/// [`open_control`]; a `passive` one, a preview that hover or focus shows,
+/// leaves the surfaces that a press holds open.
+fn transition(
+    tree: &mut AppTree,
+    control: NodeId,
+    viewport: Bounds,
+    passive: bool,
+) -> Option<NodeId> {
     let role = *tree.binding::<Control>(control)?;
     reconcile(tree, viewport);
     if !(matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
@@ -641,7 +652,7 @@ pub(crate) fn open_control(
     }
     let root = match role {
         Control::Close(root) => {
-            hover::dismiss_unrelated(tree, control);
+            hover::dismiss_unrelated(tree, control, false);
             stack = self::stack(tree);
             return if stack.top_node() == Some(root) {
                 dismiss(tree, false)
@@ -660,7 +671,7 @@ pub(crate) fn open_control(
     let entry = layer(tree, root, viewport)?;
     // Press, keyboard entry and pointer dwell must all replace unrelated
     // previews, including ones from a different group of controls.
-    hover::dismiss_unrelated(tree, control);
+    hover::dismiss_unrelated(tree, control, passive);
     stack = self::stack(tree);
     let r = entry.rect;
     stack.push(OverlayEntry {

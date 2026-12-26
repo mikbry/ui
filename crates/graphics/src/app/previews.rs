@@ -16,6 +16,8 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct PreviewState {
     pub(super) previews: Previews,
+    /// The overlay entries last seen as passive previews.
+    pub(super) roots: Vec<NodeId>,
     /// Where the driver's monotonic time starts.
     epoch: Option<Instant>,
 }
@@ -142,6 +144,28 @@ impl WgpuApp {
                 overlay::dismiss_hover_anchor(tree, trigger);
             }
         }
+    }
+
+    /// Escape with the focused Select open while a preview is in front: close
+    /// the list and keep the focus on it.
+    pub(super) fn close_select_beside_preview(&mut self) -> bool {
+        let in_front = self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            self.overlay_layers(tree)
+                .last()
+                .is_some_and(|top| is_passive(tree, top))
+        });
+        if !in_front || !self.close_focused_open_select() {
+            return false;
+        }
+        self.cancel_pending_gestures();
+        // The trigger may be out of view once the list is gone.
+        self.rebuild_scene_from_tree();
+        if let Some(focused) = self.interaction.focused_node {
+            self.scroll_into_view(focused);
+        }
+        true
     }
 
     /// Escape on the passive preview in front, as on the canvas: its own keys

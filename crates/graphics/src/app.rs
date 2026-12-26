@@ -4199,7 +4199,12 @@ impl WgpuApp {
             return true;
         }
         if !self.has_open_alert_dialog() {
-            if self.escape_preview() {
+            // As on the canvas, an open list or `Popover::new` takes Escape
+            // before a preview does, also one that it stands inside. Context
+            // menus and a Combobox came first above.
+            if self.popovers.top().is_none()
+                && (self.close_select_beside_preview() || self.escape_preview())
+            {
                 return true;
             }
             self.cancel_pending_previews(None);

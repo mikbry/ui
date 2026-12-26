@@ -3,6 +3,7 @@
 use super::{previews, KeyCode, PhysicalKey, WgpuApp};
 use crate::types::{rect_contains_rounded, CornerRadii, Point, Rect, Size};
 use mikui_core::components::overlay::{self, Bounds, Input, Layer};
+use mikui_core::overlay::OverlayStack;
 use mikui_runtime::{AppTree, NodeId};
 
 pub(super) fn contains_point(layer: &Layer, point: Point) -> bool {
@@ -224,29 +225,71 @@ impl WgpuApp {
         self.invalidate_focus_paint();
     }
 
+    /// The stack entries that are passive previews. A preview is remembered
+    /// while it can be seen: once its trigger is gone, nothing says what it
+    /// was.
+    fn remember_previews(&mut self) -> Vec<NodeId> {
+        let bounds = self.overlay_bounds();
+        let Some(core) = &self.core else {
+            return Vec::new();
+        };
+        let core = core.borrow();
+        let tree = core.tree();
+        let roots = &mut self.previews.roots;
+        for layer in overlay::layers(tree, bounds) {
+            roots.retain(|&root| root != layer.root);
+            if overlay::passive_preview(tree, layer.trigger) {
+                roots.push(layer.root);
+            }
+        }
+        let stack = tree.binding::<OverlayStack>(tree.root());
+        roots.retain(|&root| stack.is_some_and(|stack| stack.get(root).is_some()));
+        roots.clone()
+    }
+
+    /// Whether every node that has the focus or a held gesture can still be
+    /// seen.
+    fn gestures_stay(&self, width: f32) -> bool {
+        let Some(core) = &self.core else { return true };
+        let core = core.borrow();
+        let tree = core.tree();
+        [
+            self.interaction.focused_node,
+            self.pointer.armed(),
+            self.key_pressed_button.as_ref().map(|press| press.0),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|id| tree.get(id).is_some() && !tree.is_hidden_at_viewport(id, width))
+    }
+
     pub(super) fn reconcile_overlays(&mut self) -> bool {
         let bounds = self.overlay_bounds();
+        let previews = self.remember_previews();
         let Some(core) = &self.core else {
             return false;
         };
-        // The layers that are passive previews, and those that are not.
-        let split = |tree: &AppTree| -> (Vec<NodeId>, Vec<NodeId>) {
-            overlay::layers(tree, bounds)
-                .iter()
-                .map(|layer| (layer.root, overlay::passive_preview(tree, layer.trigger)))
-                .fold(Default::default(), |mut split, (root, passive)| {
-                    if passive { &mut split.0 } else { &mut split.1 }.push(root);
-                    split
-                })
+        let entries = |tree: &AppTree| {
+            let stack = tree.binding::<OverlayStack>(tree.root());
+            stack.map_or(0, OverlayStack::len)
         };
-        let before = split(core.borrow().tree());
+        let before = entries(core.borrow().tree());
         let changed = overlay::reconcile(core.borrow_mut().tree_mut(), bounds);
         if !changed {
             return false;
         }
-        let after = split(core.borrow().tree());
-        // Only a preview went: no gesture or focus of the page was its own.
-        if before.1 == after.1 && before.0 != after.0 {
+        // Only previews went: no gesture or focus of the page was theirs.
+        let only_previews = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let stack = tree.binding::<OverlayStack>(tree.root());
+            let gone = previews
+                .iter()
+                .filter(|&&root| stack.is_none_or(|stack| stack.get(root).is_none()))
+                .count();
+            gone == before - entries(tree)
+        };
+        if only_previews && self.gestures_stay(bounds.width) {
             return true;
         }
         let focus = {

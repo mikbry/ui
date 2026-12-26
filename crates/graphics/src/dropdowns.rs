@@ -136,41 +136,81 @@ impl CanvasDropdown {
         self
     }
 
-    /// Take the entries that a view changed. An open menu stays open, with its
-    /// highlight where the row is still the same one.
+    /// Take the entries that a view changed. An open menu stays open. Its
+    /// highlight and its submenu follow the entries they were on, else the
+    /// first enabled one is highlighted, as at opening. The painted rows are
+    /// those of the old entries, so none takes a press until the next paint.
     fn refresh(&mut self, props: &serde_json::Value, rtl: bool) {
         let Some(old) = self.context.take() else {
             return;
         };
         let mut new = Self::context(self.trigger, props, rtl);
+        let mut entries = Vec::new();
         if let Some(context) = &mut new.context {
             let before = context_menu::read_entries(&old.source["entries"]);
             keep_checks(&before, &old.entries, &mut context.entries);
             context.point = old.point;
             context.command = old.command;
+            entries.clone_from(&context.entries);
         }
         if self.model.is_open() {
             new.open(false);
-            let label = |model: &Dropdown, index: usize| {
-                model.items().get(index).map(|row| row.label().to_owned())
-            };
-            let same = self
-                .model
-                .selected_index()
-                .filter(|&index| label(&self.model, index) == label(&new.model, index));
-            if let Some(index) = same {
+            let root = self.model.selected_index().and_then(|at| {
+                same_entry(old.entries.get(at)?, at, &entries, |index| {
+                    !new.model.is_item_disabled(index)
+                })
+            });
+            if let Some(index) = root {
                 new.model.select_index(index);
-                if self.model.active_submenu() == Some(index) {
-                    new.model.handle_key_down("ArrowRight");
-                    let row = self.model.submenu(index).and_then(|m| m.selected_index());
-                    if let Some(row) = row {
-                        new.model.select_submenu_index(index, row);
-                    }
+                if self.model.active_submenu().is_some() {
+                    new.follow_submenu(self, &old.entries, &entries, index);
                 }
             }
         }
-        new.geometry = self.geometry.take();
+        let submenu = new.model.active_submenu();
+        new.geometry = self.geometry.take().map(|mut panels| {
+            panels.rows.clear();
+            panels.child = panels.child.filter(|child| Some(child.owner) == submenu);
+            if let Some(child) = &mut panels.child {
+                child.rows.clear();
+            }
+            panels
+        });
         *self = new;
+    }
+
+    /// Reopen the submenu of `old` if its owner is now the row `index`.
+    fn follow_submenu(
+        &mut self,
+        old: &Self,
+        before: &[ContextEntry],
+        entries: &[ContextEntry],
+        index: usize,
+    ) {
+        let Some(owner) = old.model.active_submenu() else {
+            return;
+        };
+        let moved = before
+            .get(owner)
+            .and_then(|was| same_entry(was, owner, entries, |_| true));
+        if moved != Some(index) || self.model.submenu(index).is_none() {
+            return;
+        }
+        self.model.handle_key_down("ArrowRight");
+        self.select_edge(false);
+        let row = old.model.submenu(owner).and_then(|menu| {
+            let at = menu.selected_index()?;
+            let menu = self.model.submenu(index)?;
+            same_entry(
+                before[owner].children.get(at)?,
+                at,
+                &entries[index].children,
+                |row| !menu.is_item_disabled(row),
+            )
+        });
+        if let Some(row) = row {
+            self.model.select_submenu_index(index, row);
+        }
     }
 
     fn open(&mut self, last: bool) {
@@ -407,6 +447,31 @@ impl CanvasDropdown {
     }
 }
 
+/// Where the entry `was`, at `at` before, is now among the `usable` ones: the
+/// same label and kind, and of equal ones the one at the same index. What a
+/// view may change of it, as a check or its children, leaves it the same.
+fn same_entry(
+    was: &ContextEntry,
+    at: usize,
+    entries: &[ContextEntry],
+    usable: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    use context_menu::ContextEntryKind::Radio;
+    let same = |index: usize| {
+        entries.get(index).is_some_and(|entry| {
+            entry.label == was.label
+                && std::mem::discriminant(&entry.kind) == std::mem::discriminant(&was.kind)
+                && match (&entry.kind, &was.kind) {
+                    (Radio { group: a, .. }, Radio { group: b, .. }) => a == b,
+                    _ => true,
+                }
+        }) && usable(index)
+    };
+    Some(at)
+        .filter(|&index| same(index))
+        .or_else(|| (0..entries.len()).find(|&index| same(index)))
+}
+
 /// Whether two lists offer the same choices in the same first state.
 fn same_choices(a: &[ContextEntry], b: &[ContextEntry]) -> bool {
     use context_menu::ContextEntryKind::{Checkbox, Radio};
@@ -589,6 +654,24 @@ impl Dropdowns {
                 }
             }
         }
+    }
+
+    /// Take entries of the open menu that a view changed and no frame has
+    /// shown yet, before input reaches it. Returns whether they had changed.
+    #[cfg(native_shell)]
+    pub(crate) fn sync_open(&mut self, tree: &mikui_runtime::AppTree) -> bool {
+        let stale = self.active.is_some_and(|id| {
+            let source = self.menus.get(&id).and_then(|menu| menu.context.as_ref());
+            source.is_some_and(|context| {
+                let props = tree.get(id).map(|node| &node.kind);
+                !matches!(props, Some(mikui_runtime::NodeKind::Custom { props, .. })
+                    if *props == context.source)
+            })
+        });
+        if stale {
+            self.sync_contexts(tree);
+        }
+        stale
     }
 
     pub fn is_trigger(&self, id: NodeId) -> bool {
@@ -1049,3 +1132,7 @@ mod tests {
         assert_eq!(menu.model.selected_index(), Some(0));
     }
 }
+
+#[cfg(test)]
+#[path = "dropdowns/refresh_tests.rs"]
+mod refresh_tests;

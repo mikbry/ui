@@ -253,6 +253,17 @@ impl WgpuApp {
         }
     }
 
+    /// Before input to the open menu with `entries`: a view may have changed
+    /// them since the last frame. Returns whether it had.
+    fn sync_rich_menu(&mut self) -> bool {
+        let changed = self
+            .core
+            .as_ref()
+            .is_some_and(|core| self.rich_menus.sync_open(core.borrow().tree()));
+        self.tree_repaint |= changed;
+        changed
+    }
+
     /// A key on a focused trigger of a menu with `entries`, open or not.
     pub(super) fn rich_menu_key(&mut self, id: NodeId, code: PhysicalKey, repeat: bool) -> bool {
         let PhysicalKey::Code(code) = code else {
@@ -271,6 +282,7 @@ impl WgpuApp {
             KeyCode::End => "End",
             _ => return false,
         };
+        self.sync_rich_menu();
         if self.open_rich_trigger() != Some(id) {
             let opens = matches!(key, "ContextMenu" | "Enter" | " " | "ArrowUp" | "ArrowDown");
             return opens && !repeat && self.open_rich_menu(id, None, key);
@@ -287,6 +299,7 @@ impl WgpuApp {
 
     /// Escape in an open submenu closes only that.
     pub(super) fn escape_rich_submenu(&mut self) -> bool {
+        self.sync_rich_menu();
         let Some(id) = self.open_rich_trigger() else {
             return false;
         };
@@ -314,7 +327,11 @@ impl WgpuApp {
         index: usize,
         press: bool,
     ) -> bool {
-        if self.open_rich_trigger() != Some(id) || !self.rich_menus.choose(owner, index, press) {
+        // A row that was named before the entries changed is not chosen.
+        if self.sync_rich_menu()
+            || self.open_rich_trigger() != Some(id)
+            || !self.rich_menus.choose(owner, index, press)
+        {
             return false;
         }
         self.settle_rich_menu(id);
@@ -397,6 +414,7 @@ impl WgpuApp {
     }
 
     pub(super) fn press_context_row(&mut self, point: Point) -> Option<bool> {
+        self.sync_rich_menu();
         if self.open_rich_trigger().is_some() && self.rich_menus.contains(point) {
             self.rich_menus.pointer_down(point, MOUSE, None);
             self.tree_repaint = true;
@@ -409,6 +427,7 @@ impl WgpuApp {
     }
 
     pub(super) fn release_context_row(&mut self, point: Point) -> Option<bool> {
+        self.sync_rich_menu();
         if let Some(id) = self.open_rich_trigger() {
             let pressed = self.rich_menus.pointer_up(point, MOUSE);
             if pressed {

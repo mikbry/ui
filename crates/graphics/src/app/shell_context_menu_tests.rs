@@ -508,3 +508,6 @@ fn its_action_is_the_one_of_the_top_level_row() {
     assert!(context_menu::rich_action(core.tree(), id, MORE).is_some());
     assert!(context_menu::rich_action(core.tree(), id, 8).is_none());
 }
+
+#[path = "shell_context_menu_change_tests.rs"]
+mod changes;

@@ -52,7 +52,7 @@ impl WgpuApp {
         self.hover_cards = Default::default();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.previews.previews = Default::default();
+            self.previews = Default::default();
         }
         self.navigation_menus.clear();
         self.navigation_pointer_press = false;

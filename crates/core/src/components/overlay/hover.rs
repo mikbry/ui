@@ -162,19 +162,40 @@ pub fn dismiss_hover_anchor(tree: &mut AppTree, trigger: NodeId) -> bool {
     close(tree, root, panel)
 }
 
-pub(super) fn dismiss_unrelated(tree: &mut AppTree, target: NodeId) {
+pub(super) fn dismiss_unrelated(tree: &mut AppTree, target: NodeId, passive: bool) {
     let stack = super::stack(tree);
+    let held = stack
+        .entries()
+        .filter_map(|entry| super::parts(tree, entry.node))
+        .filter(|&(trigger, _)| passive && hover_anchor_pinned(tree, trigger))
+        .map(|(trigger, _)| trigger)
+        .collect::<Vec<_>>();
     let triggers = stack
         .entries()
         .filter_map(|entry| {
             let (trigger, panel) = super::parts(tree, entry.node)?;
-            (hover_anchor(tree, trigger) && !super::contains(tree, panel, target))
+            // Closing a panel closes what is in it, so a panel around a held
+            // surface stays too. A group still shows one of its triggers.
+            let spared = held.iter().any(|&held| {
+                (held == trigger || super::contains(tree, panel, held))
+                    && !super::peer_triggers(tree, held, target)
+            });
+            (hover_anchor(tree, trigger) && !spared && !super::contains(tree, panel, target))
                 .then_some(trigger)
         })
         .collect::<Vec<_>>();
     for trigger in triggers.into_iter().rev() {
         dismiss_hover_anchor(tree, trigger);
     }
+}
+
+/// Whether a surface that a press holds open was opened from inside this panel.
+/// Closing the panel would close that surface too, so a timeout leaves it.
+fn holds_pinned(tree: &AppTree, panel: NodeId) -> bool {
+    super::stack(tree)
+        .entries()
+        .filter_map(|entry| super::parts(tree, entry.node))
+        .any(|(held, _)| hover_anchor_pinned(tree, held) && super::contains(tree, panel, held))
 }
 
 /// Advance the dwell state for an anchor. `active` combines pointer and keyboard focus
@@ -223,7 +244,7 @@ pub fn update_preview(
             });
     let (next, wake) = timing.update(open, active && available, focused, now);
     tree.set_binding(trigger, timing);
-    if !available || (open && !next) {
+    if !available || (open && !next && !holds_pinned(tree, panel)) {
         return (
             close(tree, root, panel) || changed,
             available.then_some(wake).flatten(),
@@ -233,7 +254,7 @@ pub fn update_preview(
         return (changed, wake);
     }
 
-    changed |= super::open_control(tree, trigger, viewport).is_some();
+    changed |= super::transition(tree, trigger, viewport, true).is_some();
     (changed, wake)
 }
 
@@ -473,5 +494,108 @@ mod tests {
         let result = previews.drive(app.tree_mut(), input(Some(a), None, 0), |_, _| false);
 
         assert_eq!(result, (false, None));
+    }
+
+    #[test]
+    fn a_preview_leaves_a_card_that_a_press_holds_open() {
+        let card = |label: &str| {
+            HoverCard::with_trigger(Button::new(label))
+                .open_on_press(true)
+                .content("Body")
+        };
+        let mut app = Mikui::new()
+            .child(card("Held"))
+            .child(Tooltip::description(Button::new("Tip"), "Tip"))
+            .child(card("Other"));
+        let triggers = hover_triggers(app.tree());
+        let [held, tip, other] = [triggers[0], triggers[1], triggers[2]];
+        let tree = app.tree_mut();
+        let mut previews = Previews::default();
+        super::super::activate(tree, held, VIEWPORT);
+        assert!(hover_anchor_pinned(tree, held));
+
+        run(&mut previews, tree, input(Some(tip), None, 0));
+        run(&mut previews, tree, input(Some(tip), None, 600));
+        assert_eq!(open(tree, [held, tip]), [true, true]);
+        // An unpinned preview is still replaced by the next one.
+        run(&mut previews, tree, input(Some(other), None, 610));
+        run(&mut previews, tree, input(Some(other), None, 1_310));
+        assert_eq!(open(tree, [tip, other]), [false, true]);
+        assert_eq!(open(tree, [held, other]), [true, true]);
+        // A press that opens another surface still closes what was held.
+        dismiss_hover_anchor(tree, other);
+        super::super::activate(tree, other, VIEWPORT);
+        assert_eq!(open(tree, [held, other]), [false, true]);
+    }
+
+    #[test]
+    fn a_preview_leaves_the_unpinned_card_around_a_held_one() {
+        let inner = HoverCard::with_trigger(Button::new("Inner"))
+            .open_on_press(true)
+            .content("Body");
+        let mut app = Mikui::new()
+            .child(HoverCard::with_trigger(Button::new("Outer")).child(inner))
+            .child(Tooltip::description(Button::new("Tip"), "Tip"));
+        let label = |tree: &AppTree, id: NodeId| match &tree.get(id).unwrap().kind {
+            NodeKind::Button(props) => props.label.clone(),
+            _ => String::new(),
+        };
+        let find = |name: &str| {
+            let tree = app.tree();
+            let found = hover_triggers(tree)
+                .into_iter()
+                .find(|&id| label(tree, id) == name);
+            found.expect(name)
+        };
+        let [outer, inner, tip] = [find("Outer"), find("Inner"), find("Tip")];
+        let tree = app.tree_mut();
+        let mut previews = Previews::default();
+        run(&mut previews, tree, input(Some(outer), None, 0));
+        run(&mut previews, tree, input(Some(outer), None, 700));
+        super::super::activate(tree, inner, VIEWPORT);
+        assert_eq!(open(tree, [outer, inner]), [true, true]);
+
+        // Keyboard focus opens a description at once, before the outer card's
+        // own delay to close ends.
+        run(&mut previews, tree, input(Some(outer), Some(tip), 800));
+        assert_eq!(open(tree, [inner, tip]), [true, true]);
+        assert_eq!(open(tree, [outer, tip]), [true, true]);
+
+        // A pointer that rests there: the outer card's delay to close ends
+        // first. It holds a pressed card, so it stays.
+        for at in [900, 1_200, 1_500, 2_100] {
+            run(&mut previews, tree, input(Some(tip), None, at));
+        }
+        assert_eq!(open(tree, [inner, tip]), [true, true]);
+        assert_eq!(open(tree, [outer, tip]), [true, true]);
+
+        // Once nothing in it is held, it closes as before.
+        dismiss_hover_anchor(tree, inner);
+        run(&mut previews, tree, input(None, None, 2_200));
+        run(&mut previews, tree, input(None, None, 2_600));
+        assert_eq!(open(tree, [outer, inner]), [false, false]);
+    }
+
+    #[test]
+    fn a_hovered_group_still_replaces_the_one_a_press_holds() {
+        use crate::components::{NavigationMenu, NavigationMenuGroup, NavigationMenuLink};
+        let group = |name: &str| {
+            NavigationMenuGroup::new(name).links([NavigationMenuLink::new("Link", "#x")])
+        };
+        let mut app = Mikui::new().child(
+            NavigationMenu::new("Site")
+                .group(group("A"))
+                .group(group("B")),
+        );
+        let ids @ [a, b] = two_triggers(&app);
+        let tree = app.tree_mut();
+        let mut previews = Previews::default();
+        super::super::activate(tree, a, VIEWPORT);
+        assert_eq!(open(tree, ids), [true, false]);
+
+        run(&mut previews, tree, input(Some(b), None, 0));
+        run(&mut previews, tree, input(Some(b), None, 1_000));
+
+        assert_eq!(open(tree, ids), [false, true]);
     }
 }
