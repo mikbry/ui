@@ -225,9 +225,18 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
     url,
   ];
   const started = Date.now();
+  // Ends the browser and removes the folder if this script goes first. Its own
+  // process group and no shared output: it must outlive us and hold nothing open.
+  const watcher = spawn(process.execPath, [join(here, 'browser-watcher.mjs'), userDataDir],
+    { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  watcher.on('error', error => { console.error(`browser watcher: ${error.message}`); });
+  watcher.stdin.on('error', () => {});
+  watcher.unref();
+  watcher.stdin.unref();
   // Drain stderr, retaining only a bounded tail. Ignore unused stdout so a
   // noisy browser cannot block on a full pipe before opening DevTools.
   const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  if (child.pid) watcher.stdin.write(String(child.pid));
   const stderrLimit = 16 * 1024;
   let stderr = Buffer.alloc(0), stderrBytes = 0, launchError;
   child.stderr.on('data', chunk => {
@@ -320,6 +329,9 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
             await new Promise((r) => setTimeout(r, 200));
           }
         }
+        // Not reached if the clean-up above failed: the watcher then finishes
+        // it when this script ends.
+        watcher.stdin.end();
       }
     }
   }
