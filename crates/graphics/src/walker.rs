@@ -3941,7 +3941,7 @@ fn walk_app_tree_inner_with_snapshot(
     logical_focus = logical_focus.filter(|&id| tree.get(id).is_some());
     // Rows are mounted by now.
     if let Some(selection) = selection.as_deref_mut() {
-        selection.prepare(tree, options.viewport.width);
+        selection.prepare(tree, options.viewport.width, popovers);
     }
     let selected = selection.as_deref();
     // A command highlight can move without revising either item button.

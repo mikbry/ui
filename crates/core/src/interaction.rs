@@ -43,6 +43,9 @@ pub struct InteractionState {
     /// selected or copied. With `None`, what a node's classes hide without a
     /// width breakpoint is left out.
     pub viewport_width: Option<f32>,
+    /// The panels of the popovers that are open. The text of the panel of any
+    /// other popover is not selected or copied.
+    pub open_popovers: Vec<NodeId>,
     /// Whether the last input that can move the focus was a pointer. The
     /// default, no input yet, shows the focus ring.
     focus_from_pointer: bool,

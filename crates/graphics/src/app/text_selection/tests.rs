@@ -1,5 +1,7 @@
 #[path = "complete_tests.rs"]
 mod complete;
+#[path = "on_screen_tests.rs"]
+mod on_screen;
 
 use std::cell::RefCell;
 use std::rc::Rc;

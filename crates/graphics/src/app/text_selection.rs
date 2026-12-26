@@ -235,18 +235,20 @@ impl WgpuApp {
         if !self.is_select_all_shortcut(logical_key) || self.editor_focused() {
             return None;
         }
+        // The focus before the selection: a press on text moves or clears the
+        // focus, so a focus that is there is the later of the two.
         let container = {
             let core = self.core.as_ref()?.borrow();
             let tree = core.tree();
-            let current = self
+            let focused = self
                 .interaction
-                .text_selection(tree)
-                .map(|selection| selection.container)
+                .focused_node
+                .and_then(|node| selection_container(tree, node))
                 .filter(|&container| self.overlay_allows(tree, container));
-            current.or_else(|| {
+            focused.or_else(|| {
                 self.interaction
-                    .focused_node
-                    .and_then(|node| selection_container(tree, node))
+                    .text_selection(tree)
+                    .map(|selection| selection.container)
                     .filter(|&container| self.overlay_allows(tree, container))
             })?
         };
@@ -279,10 +281,16 @@ impl WgpuApp {
     /// End a selection whose text changed since the last walk, before its new
     /// text is taken for the selected one.
     fn refresh_selection(&mut self) {
+        self.see_open_popovers();
         if let Some(core) = &self.core {
             self.interaction
                 .refresh_text_selection(core.borrow().tree());
         }
+    }
+
+    /// A popover can open or close before the next frame.
+    fn see_open_popovers(&mut self) {
+        self.interaction.open_popovers = self.popovers.panels().map(|parts| parts.panel).collect();
     }
 
     fn extend_text_selection(&mut self, container: NodeId, cursor: Point) -> bool {
@@ -319,6 +327,7 @@ impl WgpuApp {
         let Some(core) = self.core.clone() else {
             return false;
         };
+        self.see_open_popovers();
         let mut core = core.borrow_mut();
         let tree = core.tree_mut();
         let shown = |selection: &InteractionState, tree: &AppTree| {

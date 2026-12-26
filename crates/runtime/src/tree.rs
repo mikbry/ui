@@ -1768,7 +1768,21 @@ impl AppTree {
         }
         slot.selectable = selectable;
         self.touch(id);
+        self.touch_selectable_heirs(id);
         true
+    }
+
+    /// Revise every node that inherits the selectable setting of `id`: what
+    /// is painted for it, and kept by its revision, follows that setting.
+    pub(crate) fn touch_selectable_heirs(&mut self, id: NodeId) {
+        let children = |tree: &Self, id| tree.get(id).map(|node| node.children.clone());
+        let mut pending = children(self, id).unwrap_or_default();
+        while let Some(id) = pending.pop() {
+            if self.local_selectable(id).is_none() {
+                pending.extend(children(self, id).unwrap_or_default());
+                self.touch(id);
+            }
+        }
     }
 
     /// Append a `Text` under `parent`.

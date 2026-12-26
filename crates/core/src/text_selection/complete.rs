@@ -17,11 +17,12 @@ use super::{
 };
 use crate::interaction::InteractionState;
 
-/// Where a row is cut, as `(nth_text, offset)`.
-type Cut = (usize, usize);
+/// Where a row is cut, as `(nth_text, offset)`, as in
+/// [`TextPosition::Row`].
+type Cut = (Option<usize>, usize);
 
-const ROW_START: Cut = (0, 0);
-const ROW_END: Cut = (END, END);
+const ROW_START: Cut = (None, 0);
+const ROW_END: Cut = (Some(END), END);
 
 /// A copy of the whole selection, in progress.
 ///
@@ -37,6 +38,8 @@ pub struct CompleteCopy {
 enum Step {
     /// A text outside every collection.
     Text { node: NodeId, range: Range<usize> },
+    /// A table row outside every collection, in `container`.
+    TableRow { row: NodeId, container: NodeId },
     /// The selected rows of a collection that are still to be read.
     Rows {
         area: NodeId,
@@ -90,10 +93,10 @@ impl InteractionState {
         if selection.is_empty() {
             return None;
         }
-        let width = self.viewport_width;
+        let sight = self.sight();
         let container = selection.container;
         // The same checks as for the mounted part.
-        collect(tree, selection, width)?;
+        collect(tree, selection, sight)?;
         let (first, last) = selection.ordered(tree)?;
         let low = path(tree, container, first.anchor_node())?;
         let high = path(tree, container, last.anchor_node())?;
@@ -103,8 +106,8 @@ impl InteractionState {
         };
         let mut steps = VecDeque::new();
         let _ = walk(tree, container, bounds, false, &mut |item| {
-            let (Found::Text(node) | Found::Area(node)) = item;
-            if !shown(tree, node, container, width) {
+            let (Found::Text(node) | Found::Area(node) | Found::TableRow(node)) = item;
+            if !shown(tree, node, container, sight) {
                 return ControlFlow::Continue(());
             }
             match item {
@@ -118,6 +121,7 @@ impl InteractionState {
                         range: offset(first).unwrap_or(0)..offset(last).unwrap_or(END),
                     });
                 }
+                Found::TableRow(row) => steps.push_back(Step::TableRow { row, container }),
                 Found::Area(area) => {
                     let cut = |end: TextPosition| match end {
                         TextPosition::Row {
@@ -144,7 +148,7 @@ impl InteractionState {
         });
         Some(CompleteCopy {
             steps,
-            copied: CopiedText::new(width),
+            copied: self.new_copy(),
         })
     }
 }
@@ -158,6 +162,10 @@ impl CompleteCopy {
             None => {}
             Some(Step::Text { node, range }) => {
                 self.copied.add(tree, *node, range.clone());
+                self.steps.pop_front();
+            }
+            Some(Step::TableRow { row, container }) => {
+                self.copied.table_row(tree, *row, *container);
                 self.steps.pop_front();
             }
             Some(Step::Rows {
@@ -202,15 +210,18 @@ impl CompleteCopy {
             .any(|&(at, _)| at == row);
         tree.read_windowed_row(area, row, |tree, id| {
             let items = items(tree, id);
+            if !items.iter().any(|item| matches!(item, Found::Area(_))) {
+                let plain = |(nth, offset): Cut| (nth.unwrap_or(0), offset);
+                self.copied
+                    .push(tree, id, plain(cuts.start)..plain(cuts.end));
+                return Ok(());
+            }
             // The texts before the first collection of the row.
             let fixed = items
                 .iter()
-                .take_while(|item| matches!(item, Found::Text(_)))
+                .take_while(|item| !matches!(item, Found::Area(_)))
+                .filter(|item| matches!(item, Found::Text(_)))
                 .count();
-            if fixed == items.len() {
-                self.copied.push(tree, id, cuts);
-                return Ok(());
-            }
             if cuts.start == ROW_END || cuts.end == ROW_START {
                 return Ok(());
             }
@@ -218,6 +229,7 @@ impl CompleteCopy {
             // are mounted, so from there on only a mounted row can place a
             // cut.
             let place = |(nth, offset): Cut| {
+                let nth = nth.unwrap_or(0);
                 if !mounted && nth >= fixed {
                     return Err(CopyError::Unplaced);
                 }
@@ -254,7 +266,6 @@ impl CompleteCopy {
         id: NodeId,
         span: &mut Span,
     ) -> Result<(), CopyError> {
-        let width = self.copied.viewport_width;
         // Reading a row inside this one leaves it as it is. A factory that
         // edits a row that is itself temporary shows here and nowhere else.
         let revision = tree.subtree_revision(id);
@@ -275,12 +286,17 @@ impl CompleteCopy {
                         }
                         _ => END,
                     };
-                    if shown(tree, node, id, width) {
+                    if shown(tree, node, id, self.copied.sight()) {
                         self.copied.add(tree, node, start..end);
                     }
                 }
+                Found::TableRow(row) => {
+                    if span.from.is_none() {
+                        self.copied.table_row(tree, row, id);
+                    }
+                }
                 Found::Area(area) => {
-                    if !shown(tree, area, id, width) {
+                    if !shown(tree, area, id, self.copied.sight()) {
                         let holds = |end: Option<(NodeId, usize)>| {
                             end.is_some_and(|(node, _)| row_holding(tree, area, node).is_some())
                         };

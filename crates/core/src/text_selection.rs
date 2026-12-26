@@ -14,7 +14,7 @@
 //!
 //! A host calls [`InteractionState::refresh_text_selection`] after each view
 //! run, after it changes the mounted rows of a collection, and when the
-//! viewport width changes. It calls
+//! viewport width changes or a popover opens or closes. It calls
 //! [`InteractionState::yield_to_field_selection`] after input that can select
 //! text in a field. The other direction needs no call: the methods that set a
 //! text selection take the tree and clear the range of the focused field.
@@ -27,6 +27,7 @@ use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind};
 use mikui_style::element::PreformattedText;
 
+use crate::components::popover;
 use crate::components::view_input::{EditorProjection, ViewInput};
 use crate::headless::text_edit::{line_range, word_range};
 use crate::interaction::InteractionState;
@@ -43,6 +44,9 @@ const END: usize = usize::MAX;
 /// a row is the `Row` form. With collections inside one another, the outermost
 /// one inside the container is named. A container that is itself inside a row
 /// uses the `Node` form, and its selection ends when the row leaves the tree.
+///
+/// In the `Row` form, `nth_text` is `None` for the start of the whole row,
+/// which comes before `Some(0)`, the first text that is mounted in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextPosition {
     /// In a text that is in the tree.
@@ -53,7 +57,7 @@ pub enum TextPosition {
     Row {
         area: NodeId,
         row: usize,
-        nth_text: usize,
+        nth_text: Option<usize>,
         offset: usize,
     },
 }
@@ -64,7 +68,7 @@ impl TextPosition {
         Self::Row {
             area,
             row,
-            nth_text: 0,
+            nth_text: None,
             offset: 0,
         }
     }
@@ -74,7 +78,7 @@ impl TextPosition {
         Self::Row {
             area,
             row,
-            nth_text: END,
+            nth_text: Some(END),
             offset: END,
         }
     }
@@ -116,7 +120,7 @@ impl TextPosition {
         Some(Self::Row {
             area,
             row: index,
-            nth_text,
+            nth_text: Some(nth_text),
             offset,
         })
     }
@@ -136,9 +140,12 @@ impl TextPosition {
                     .iter()
                     .find(|&&(index, _)| index == row)?;
                 let texts = texts_under(tree, id);
-                let (node, offset) = match texts.get(nth_text) {
-                    Some(&node) => (node, offset),
-                    None => (*texts.last()?, END),
+                let (node, offset) = match nth_text {
+                    None => (*texts.first()?, 0),
+                    Some(nth) => match texts.get(nth) {
+                        Some(&node) => (node, offset),
+                        None => (*texts.last()?, END),
+                    },
                 };
                 Some((node, boundary(source(tree, node)?, offset)))
             }
@@ -282,15 +289,11 @@ pub fn takes_part(tree: &AppTree, node: NodeId) -> bool {
         && !inside_control(tree, node)
 }
 
-/// The mounted selectable texts of a container, in tree order.
-pub fn selectable_texts(tree: &AppTree, container: NodeId) -> Vec<NodeId> {
-    if is_container(tree, container) {
-        let mut texts = texts_under(tree, container);
-        texts.retain(|&id| shown(tree, id, container, None));
-        texts
-    } else {
-        Vec::new()
-    }
+/// What, besides the tree, decides whether a node is on screen.
+#[derive(Clone, Copy)]
+struct Sight<'a> {
+    width: Option<f32>,
+    open_popovers: &'a [NodeId],
 }
 
 /// Assembles the copied text, one subtree at a time.
@@ -303,12 +306,15 @@ pub fn selectable_texts(tree: &AppTree, container: NodeId) -> Vec<NodeId> {
 #[derive(Clone, Debug, Default)]
 pub struct CopiedText {
     viewport_width: Option<f32>,
+    open_popovers: Vec<NodeId>,
     text: String,
     last: Option<Option<Cell>>,
     /// Tabs for the empty cells before the first text.
     leading: usize,
     /// Whether the texts are from more than one row.
     rows: bool,
+    /// The tabs of each empty table row since the last text.
+    empty_rows: Vec<usize>,
 }
 
 /// A visible cell and its place among the visible cells of its row.
@@ -325,7 +331,8 @@ struct Cell {
 
 impl CopiedText {
     /// Text hidden at `viewport_width` is left out. With `None`, what a node's
-    /// classes hide without a width breakpoint is.
+    /// classes hide without a width breakpoint is. The text of a popover panel
+    /// is left out too: every popover counts as closed.
     pub fn new(viewport_width: Option<f32>) -> Self {
         Self {
             viewport_width,
@@ -336,13 +343,26 @@ impl CopiedText {
     /// Add the selectable texts below `subtree_root`, such as a row of a
     /// collection. The root must be where text can be selected. `range` runs
     /// from `(nth_text, offset)` to `(nth_text, offset)`, counting the
-    /// selectable texts of the subtree; `usize::MAX` stands for the end.
+    /// selectable texts of the subtree; `usize::MAX` stands for the end. A
+    /// table row in the range that has no text keeps its place, as a line of
+    /// its tabs, when a text was added before it and one is added after it.
     pub fn push(&mut self, tree: &AppTree, subtree_root: NodeId, range: Range<(usize, usize)>) {
-        let texts = texts_under(tree, subtree_root);
-        for (nth, node) in texts.into_iter().enumerate() {
+        let mut next = 0;
+        for item in texts_and_rows(tree, subtree_root) {
+            let node = match item {
+                Under::Text(node) => node,
+                Under::TableRow(row) => {
+                    if (range.start.0..=range.end.0).contains(&next) {
+                        self.table_row(tree, row, subtree_root);
+                    }
+                    continue;
+                }
+            };
+            let nth = next;
+            next += 1;
             if nth < range.start.0
                 || nth > range.end.0
-                || !shown(tree, node, subtree_root, self.viewport_width)
+                || !shown(tree, node, subtree_root, self.sight())
             {
                 continue;
             }
@@ -369,15 +389,57 @@ impl CopiedText {
         Some(text)
     }
 
+    fn sight(&self) -> Sight<'_> {
+        Sight {
+            width: self.viewport_width,
+            open_popovers: &self.open_popovers,
+        }
+    }
+
+    /// Note a table row on the way, `root` being what it must show under. One
+    /// with no text to copy gets its line when a later text is added.
+    fn table_row(&mut self, tree: &AppTree, row: NodeId, root: NodeId) {
+        let sight = self.sight();
+        if self.last.is_none() || !shown(tree, row, root, sight) {
+            return;
+        }
+        let filled = texts_and_rows(tree, row)
+            .into_iter()
+            .any(|item| match item {
+                Under::Text(text) => {
+                    shown(tree, text, row, sight)
+                        && source(tree, text).is_some_and(|source| !source.is_empty())
+                }
+                Under::TableRow(_) => false,
+            });
+        // The texts of a collection in the row may all be out of view.
+        if filled || holds_collection(tree, row) {
+            return;
+        }
+        let cells = visible_cells(tree, row, sight).len();
+        if cells > 0 {
+            self.empty_rows.push(cells - 1);
+        }
+    }
+
     fn add(&mut self, tree: &AppTree, node: NodeId, range: Range<usize>) {
         let Some(source) = source(tree, node).filter(|source| !source.is_empty()) else {
             return;
         };
-        let cell = cell_of(tree, node, self.viewport_width);
+        let cell = cell_of(tree, node, self.sight());
         if self.last.is_none() {
             self.leading = cell.map_or(0, |cell| cell.empty_before);
         }
-        if let Some(last) = self.last {
+        if let Some(last) = self.last.filter(|_| !self.empty_rows.is_empty()) {
+            self.rows = true;
+            self.tabs(last.map_or(0, |last| last.count - 1 - last.at));
+            for tabs in std::mem::take(&mut self.empty_rows) {
+                self.text.push('\n');
+                self.tabs(tabs);
+            }
+            self.text.push('\n');
+            self.tabs(cell.map_or(0, |cell| cell.at));
+        } else if let Some(last) = self.last {
             match (last, cell) {
                 (Some(last), Some(cell)) if last.row == cell.row && last.at < cell.at => {
                     self.tabs(cell.at - last.at);
@@ -403,6 +465,25 @@ impl CopiedText {
 }
 
 impl InteractionState {
+    fn sight(&self) -> Sight<'_> {
+        Sight {
+            width: self.viewport_width,
+            open_popovers: &self.open_popovers,
+        }
+    }
+
+    /// The mounted selectable texts of a container that are on screen at
+    /// [`viewport_width`](Self::viewport_width), with the popovers of
+    /// [`open_popovers`](Self::open_popovers) open, in tree order.
+    pub fn selectable_texts(&self, tree: &AppTree, container: NodeId) -> Vec<NodeId> {
+        if !is_container(tree, container) {
+            return Vec::new();
+        }
+        let mut texts = texts_under(tree, container);
+        texts.retain(|&id| shown(tree, id, container, self.sight()));
+        texts
+    }
+
     /// The text selection of the window.
     pub fn text_selection(&self, tree: &AppTree) -> Option<&TextSelection> {
         self.text_selection
@@ -449,7 +530,7 @@ impl InteractionState {
                 .and_then(|(node, _)| source(tree, node));
             selection.kept.ends = [text.map(str::to_owned), text.map(str::to_owned)];
         } else {
-            let Some(kept) = keep(tree, &selection, self.viewport_width) else {
+            let Some(kept) = keep(tree, &selection, self.sight()) else {
                 return false;
             };
             selection.kept = kept;
@@ -485,10 +566,10 @@ impl InteractionState {
                 return None;
             }
             let mut found = None;
-            let width = self.viewport_width;
+            let sight = self.sight();
             let _ = walk(tree, container, Bounds::ALL, reverse, &mut |item| {
-                let (Found::Text(node) | Found::Area(node)) = item;
-                if !shown(tree, node, container, width) {
+                let (Found::Text(node) | Found::Area(node) | Found::TableRow(node)) = item;
+                if !shown(tree, node, container, sight) {
                     return ControlFlow::Continue(());
                 }
                 found = match item {
@@ -506,6 +587,7 @@ impl InteractionState {
                                 TextPosition::row_start(area, 0)
                             }
                         }),
+                    Found::TableRow(_) => None,
                 };
                 match found {
                     Some(_) => ControlFlow::Break(()),
@@ -566,14 +648,17 @@ impl InteractionState {
     /// visited; with nothing selected there is no work.
     pub fn refresh_text_selection(&mut self, tree: &AppTree) {
         let reads = self.reads(tree);
-        let width = self.viewport_width;
+        let sight = Sight {
+            width: self.viewport_width,
+            open_popovers: &self.open_popovers,
+        };
         let Some(selection) = &mut self.text_selection else {
             return;
         };
         if !reads || selection.is_empty() {
             return;
         }
-        match keep(tree, selection, width).and_then(|new| carry(tree, &selection.kept, new)) {
+        match keep(tree, selection, sight).and_then(|new| carry(tree, &selection.kept, new)) {
             Some(kept) => selection.kept = kept,
             None => self.text_selection = None,
         }
@@ -626,12 +711,28 @@ impl InteractionState {
         if selection.is_empty() {
             return None;
         }
-        let mut copied = CopiedText::new(self.viewport_width);
-        let pieces = collect(tree, selection, self.viewport_width)?.pieces;
-        for piece in pieces.into_iter().filter(|piece| piece.visible) {
-            copied.add(tree, piece.node, piece.range);
+        let mut copied = self.new_copy();
+        let selected = collect(tree, selection, self.sight())?;
+        let mut rows: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for (after, row) in selected.table_rows {
+            rows.entry(after).or_default().push(row);
+        }
+        for piece in selected.pieces {
+            if piece.visible {
+                copied.add(tree, piece.node, piece.range);
+            }
+            for &row in rows.get(&piece.node).into_iter().flatten() {
+                copied.table_row(tree, row, selection.container);
+            }
         }
         copied.finish()
+    }
+
+    fn new_copy(&self) -> CopiedText {
+        CopiedText {
+            open_popovers: self.open_popovers.clone(),
+            ..CopiedText::new(self.viewport_width)
+        }
     }
 
     /// Drop a selection whose container, end or row is gone.
@@ -650,6 +751,8 @@ struct Selected {
     /// Every mounted row in the selection, with or without text.
     rows: Vec<(NodeId, usize)>,
     ends: [Option<NodeId>; 2],
+    /// Each table row on the way, after the text that comes before it.
+    table_rows: Vec<(NodeId, NodeId)>,
 }
 
 struct Piece {
@@ -663,9 +766,9 @@ struct Piece {
 
 /// Walk from the first end of the selection to the last. `None` when an end
 /// is no longer in a selectable text of the container.
-fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Option<Selected> {
+fn collect(tree: &AppTree, selection: &TextSelection, sight: Sight<'_>) -> Option<Selected> {
     let container = selection.container;
-    if !is_container(tree, container) || hidden_around(tree, container, width) {
+    if !is_container(tree, container) || hidden_around(tree, container, sight) {
         return None;
     }
     if !selection.anchor.exists(tree) || !selection.focus.exists(tree) {
@@ -679,6 +782,7 @@ fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Opt
     // Each mounted row in the selection and how many texts it has.
     let mut rows = HashMap::new();
     let mut areas = HashSet::new();
+    let mut table_rows = Vec::new();
     let bounds = Bounds {
         low: Some(&low),
         high: Some(&high),
@@ -689,9 +793,14 @@ fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Opt
                 node,
                 row: None,
                 nth_text: 0,
-                visible: shown(tree, node, container, width),
+                visible: shown(tree, node, container, sight),
                 range: 0..END,
             }),
+            Found::TableRow(row) => {
+                if let Some(piece) = pieces.last() {
+                    table_rows.push((piece.node, row));
+                }
+            }
             Found::Area(area) => {
                 areas.insert(area);
                 let row_of = |end: TextPosition| match end {
@@ -704,15 +813,27 @@ fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Opt
                     if row < from || row > to {
                         continue;
                     }
-                    let texts = texts_under(tree, id);
-                    rows.insert((area, row), texts.len());
-                    pieces.extend(texts.into_iter().enumerate().map(|(nth_text, node)| Piece {
-                        node,
-                        row: Some((area, row)),
-                        nth_text,
-                        visible: shown(tree, node, container, width),
-                        range: 0..END,
-                    }));
+                    let mut nth_text = 0;
+                    for item in texts_and_rows(tree, id) {
+                        match item {
+                            Under::Text(node) => {
+                                pieces.push(Piece {
+                                    node,
+                                    row: Some((area, row)),
+                                    nth_text,
+                                    visible: shown(tree, node, container, sight),
+                                    range: 0..END,
+                                });
+                                nth_text += 1;
+                            }
+                            Under::TableRow(table_row) => {
+                                if let Some(piece) = pieces.last() {
+                                    table_rows.push((piece.node, table_row));
+                                }
+                            }
+                        }
+                    }
+                    rows.insert((area, row), nth_text);
                 }
             }
         }
@@ -739,9 +860,10 @@ fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Opt
                 if let Some(&count) = rows.get(&(area, row)) {
                     let in_row = |piece: &Piece| piece.row == Some((area, row));
                     // The start and the end of a row need no text there.
-                    if nth_text >= count && nth_text != END && (nth_text, offset) != (0, 0) {
+                    if nth_text.is_some_and(|nth| nth >= count && nth != END) {
                         return None;
                     }
+                    let nth_text = nth_text.unwrap_or(0);
                     pieces.retain(|piece| {
                         !in_row(piece)
                             || if is_first {
@@ -776,12 +898,17 @@ fn collect(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Opt
         piece.range = start..boundary(text, piece.range.end).max(start);
     }
     let rows = rows.into_keys().collect();
-    Some(Selected { pieces, rows, ends })
+    Some(Selected {
+        pieces,
+        rows,
+        ends,
+        table_rows,
+    })
 }
 
 /// What to keep of the selection as it is now.
-fn keep(tree: &AppTree, selection: &TextSelection, width: Option<f32>) -> Option<Kept> {
-    let selected = collect(tree, selection, width)?;
+fn keep(tree: &AppTree, selection: &TextSelection, sight: Sight<'_>) -> Option<Kept> {
+    let selected = collect(tree, selection, sight)?;
     let mut kept = Kept::default();
     for row in selected.rows {
         kept.rows.insert(row, Vec::new());
@@ -993,17 +1120,24 @@ fn is_control(tree: &AppTree, node: &Node) -> bool {
         || crate::components::overlay::is_control(tree, id)
 }
 
-fn hidden(tree: &AppTree, node: &Node, width: Option<f32>) -> bool {
-    width.map_or(node.resolved.hidden, |width| {
-        tree.is_node_hidden_at(node, width)
-    })
+/// Whether `node` itself is off screen: by its classes, or as the panel of a
+/// closed popover, which stays in the tree.
+fn hidden(tree: &AppTree, node: &Node, sight: Sight<'_>) -> bool {
+    let closed = matches!(
+        &node.kind,
+        NodeKind::Custom { type_name, .. } if type_name == popover::TYPE_NAME
+    ) && !sight.open_popovers.contains(&node.id);
+    closed
+        || sight.width.map_or(node.resolved.hidden, |width| {
+            tree.is_node_hidden_at(node, width)
+        })
 }
 
 /// Whether neither `node` nor a node between it and `root` is hidden.
-fn shown(tree: &AppTree, node: NodeId, root: NodeId, width: Option<f32>) -> bool {
+fn shown(tree: &AppTree, node: NodeId, root: NodeId, sight: Sight<'_>) -> bool {
     let mut current = tree.get(node);
     while let Some(node) = current {
-        if hidden(tree, node, width) {
+        if hidden(tree, node, sight) {
             return false;
         }
         if node.id == root {
@@ -1014,10 +1148,10 @@ fn shown(tree: &AppTree, node: NodeId, root: NodeId, width: Option<f32>) -> bool
     true
 }
 
-fn hidden_around(tree: &AppTree, node: NodeId, width: Option<f32>) -> bool {
+fn hidden_around(tree: &AppTree, node: NodeId, sight: Sight<'_>) -> bool {
     let mut current = tree.get(node);
     while let Some(node) = current {
-        if hidden(tree, node, width) {
+        if hidden(tree, node, sight) {
             return true;
         }
         current = node.parent.and_then(|parent| tree.get(parent));
@@ -1044,6 +1178,8 @@ enum Found {
     /// A collection that mounts only the rows in view. The walk does not
     /// enter it.
     Area(NodeId),
+    /// A table row, before what is in it.
+    TableRow(NodeId),
 }
 
 /// The paths of the first and last node to visit; `None` leaves a side open.
@@ -1081,6 +1217,9 @@ fn walk(
         }
         return visit(Found::Text(id));
     }
+    if matches!(node.kind, NodeKind::TableRow(_)) {
+        visit(Found::TableRow(id))?;
+    }
     let low = bounds.low.and_then(<[usize]>::split_first);
     let high = bounds.high.and_then(<[usize]>::split_first);
     let from = low.map_or(0, |(&at, _)| at);
@@ -1106,10 +1245,15 @@ fn walk(
     ControlFlow::Continue(())
 }
 
-/// The selectable texts below `root`, those of mounted rows and hidden ones
-/// included.
-fn texts_under(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
-    let mut texts = Vec::new();
+enum Under {
+    Text(NodeId),
+    TableRow(NodeId),
+}
+
+/// The selectable texts and the table rows below `root`, in order, those of
+/// mounted rows and hidden ones included.
+fn texts_and_rows(tree: &AppTree, root: NodeId) -> Vec<Under> {
+    let mut items = Vec::new();
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         let Some(node) = tree.get(id) else { continue };
@@ -1117,32 +1261,59 @@ fn texts_under(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
             continue;
         }
         if source(tree, id).is_some() {
-            texts.push(id);
+            items.push(Under::Text(id));
+        }
+        if matches!(node.kind, NodeKind::TableRow(_)) {
+            items.push(Under::TableRow(id));
         }
         pending.extend(node.children.iter().rev());
     }
-    texts
+    items
+}
+
+/// The selectable texts below `root`, those of mounted rows and hidden ones
+/// included.
+fn texts_under(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
+    texts_and_rows(tree, root)
+        .into_iter()
+        .filter_map(|item| match item {
+            Under::Text(id) => Some(id),
+            Under::TableRow(_) => None,
+        })
+        .collect()
+}
+
+/// Whether there is a collection of its own below `root`.
+fn holds_collection(tree: &AppTree, root: NodeId) -> bool {
+    tree.get(root).is_some_and(|node| {
+        node.children
+            .iter()
+            .any(|&child| tree.windowed_rows(child).is_some() || holds_collection(tree, child))
+    })
+}
+
+fn visible_cells(tree: &AppTree, row: NodeId, sight: Sight<'_>) -> Vec<NodeId> {
+    let cells = tree.get(row).into_iter().flat_map(|row| &row.children);
+    cells
+        .copied()
+        .filter(|&id| tree.get(id).is_some_and(|cell| !hidden(tree, cell, sight)))
+        .collect()
 }
 
 /// The nearest table cell around `node` and its place in its row.
-fn cell_of(tree: &AppTree, node: NodeId, width: Option<f32>) -> Option<Cell> {
+fn cell_of(tree: &AppTree, node: NodeId, sight: Sight<'_>) -> Option<Cell> {
     let mut current = tree.get(node)?;
     loop {
         let parent = tree.get(current.parent?)?;
         if matches!(current.kind, NodeKind::TableCell(_))
             && matches!(parent.kind, NodeKind::TableRow(_))
         {
-            let cells: Vec<NodeId> = parent
-                .children
-                .iter()
-                .copied()
-                .filter(|&id| tree.get(id).is_some_and(|cell| !hidden(tree, cell, width)))
-                .collect();
+            let cells = visible_cells(tree, parent.id, sight);
             let at = cells.iter().position(|&id| id == current.id)?;
             let empty = |cells: &[NodeId]| {
                 cells.iter().all(|&cell| {
                     texts_under(tree, cell).into_iter().all(|text| {
-                        !shown(tree, text, cell, width)
+                        !shown(tree, text, cell, sight)
                             || source(tree, text).is_none_or(str::is_empty)
                     })
                 })

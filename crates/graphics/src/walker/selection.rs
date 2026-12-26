@@ -11,8 +11,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
+use mikui_core::components::popover::Popovers;
 use mikui_core::interaction::InteractionState;
-use mikui_core::text_selection::{selectable_texts, TextPosition};
+use mikui_core::text_selection::TextPosition;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, LayoutRun, LayoutSpec, TextSystem};
 
@@ -422,12 +423,18 @@ impl TextSelectionFrame {
     pub(crate) fn give_back(&mut self, window: &mut InteractionState) {
         window.text_selection = self.state.text_selection.take();
         window.viewport_width = self.state.viewport_width;
+        window.open_popovers.clone_from(&self.state.open_popovers);
     }
 
     /// Bring the selection up to date with the tree as it is laid out, and
     /// find what this walk highlights.
-    pub(super) fn prepare(&mut self, tree: &AppTree, width: f32) {
+    pub(super) fn prepare(&mut self, tree: &AppTree, width: f32, popovers: Option<&Popovers>) {
         self.state.viewport_width = Some(width);
+        self.state.open_popovers = popovers
+            .into_iter()
+            .flat_map(Popovers::panels)
+            .map(|parts| parts.panel)
+            .collect();
         self.state.refresh_text_selection(tree);
         self.ranges = self.state.selected_ranges(tree).collect();
         self.keys.clear();
@@ -558,7 +565,7 @@ impl TextSelectionFrame {
         bounds: Option<Rect>,
         point: Point,
     ) -> Option<TextPosition> {
-        let texts = selectable_texts(tree, container);
+        let texts = self.state.selectable_texts(tree, container);
         let entries = || {
             texts
                 .iter()

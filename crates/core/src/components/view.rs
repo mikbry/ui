@@ -57,6 +57,9 @@ impl View {
     ///
     /// Preformatted text, as in a code block, cannot be selected yet, whatever
     /// this setting says.
+    ///
+    /// The first click of a double click is a click: a row with an action acts
+    /// on it, and the second click, which takes the word, does not act again.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = Some(selectable);
         self

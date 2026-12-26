@@ -61,7 +61,11 @@ View::new().selectable(true).child(table)
 
 A drag, a double or triple click and Shift with a click select, and the copy
 shortcut copies, with a tab between the cells of a row. Buttons, links and
-fields are left out. A row with an action still acts on a click.
+fields are left out. A row with an action still acts on a click. The first click
+of a double click is a click too: the row acts on it, and the second click, which
+takes the word, does not act again. The panel of a popover is selected and copied
+only while it is open. An empty table row between two others keeps its place in
+the copy, as a line of tabs.
 
 A selection can reach rows that are not mounted, and a copy has all of it. Only
 the copy does work for them: it calls the row factory once for each selected row

@@ -80,7 +80,13 @@ fn the_nearest_setting_wins_in_both_directions() {
         tree.get(back).unwrap().parent
     );
     assert_eq!(selection_container(tree, outer), Some(outer));
-    assert_eq!(contents(tree, &selectable_texts(tree, outer)), ["in"]);
+    assert_eq!(
+        contents(
+            tree,
+            &InteractionState::default().selectable_texts(tree, outer)
+        ),
+        ["in"]
+    );
 }
 
 #[test]
@@ -124,7 +130,10 @@ fn controls_and_fields_inside_a_selectable_view_take_no_part() {
     let tree = app.tree_mut();
     let container = first_child(tree);
     assert_eq!(
-        contents(tree, &selectable_texts(tree, container)),
+        contents(
+            tree,
+            &InteractionState::default().selectable_texts(tree, container)
+        ),
         ["heading", "linked row", "row with a button"]
     );
     // The code is shown by ordinary texts beside its field.
@@ -160,7 +169,10 @@ fn text_inside_a_pressable_view_takes_no_part() {
     let custom = tree.push_custom(view, "mute", custom, "").unwrap();
     tree.push_text(custom, "muted", TextVariant::Body, "")
         .unwrap();
-    assert_eq!(selectable_texts(&tree, view), []);
+    assert_eq!(
+        InteractionState::default().selectable_texts(&tree, view),
+        []
+    );
     assert!(!takes_part(&tree, text(&tree, "pressed")));
 }
 
@@ -596,7 +608,7 @@ fn row_position(area: NodeId, row: usize, nth_text: usize, offset: usize) -> Tex
     TextPosition::Row {
         area,
         row,
-        nth_text,
+        nth_text: Some(nth_text),
         offset,
     }
 }
