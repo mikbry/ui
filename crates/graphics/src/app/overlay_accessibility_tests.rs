@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 pub(in crate::app) mod contract;
 
 #[path = "overlay_accessibility_host_checks.rs"]
-mod host_checks;
+pub(in crate::app) mod host_checks;
 
 const WIDE: (u32, u32) = (800, 600);
 const NARROW: (u32, u32) = (400, 600);

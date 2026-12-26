@@ -11,7 +11,11 @@ fn find(snapshot: &NativeSnapshot, target: AccessTarget) -> Option<&NativeNode> 
     })
 }
 
-fn is_of_an_overlay(access: &AccessTree, target: AccessTarget, node: &AccessNode) -> bool {
+pub(in crate::app) fn is_of_an_overlay(
+    access: &AccessTree,
+    target: AccessTarget,
+    node: &AccessNode,
+) -> bool {
     let above: Vec<_> = std::iter::successors(access.parent_of(target), |&t| access.parent_of(t))
         .filter_map(|t| access.node(t))
         .map(|node| node.role)
@@ -55,7 +59,11 @@ fn is_of_an_overlay(access: &AccessTree, target: AccessTarget, node: &AccessNode
 /// What these hosts have no element for: page controls without a mapping, the
 /// text of a control that is named by it, the boxes that lay a menu out and
 /// wrappers that say nothing.
-fn may_be_absent(access: &AccessTree, target: AccessTarget, node: &AccessNode) -> bool {
+pub(in crate::app) fn may_be_absent(
+    access: &AccessTree,
+    target: AccessTarget,
+    node: &AccessNode,
+) -> bool {
     let above = |want: &[AccessRole]| {
         std::iter::successors(access.parent_of(target), |&t| access.parent_of(t))
             .filter_map(|t| access.node(t))

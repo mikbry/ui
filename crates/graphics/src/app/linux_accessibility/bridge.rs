@@ -105,7 +105,7 @@ impl Bus {
                     level: node.level,
                     rank: node.rank,
                     announce: node.announce,
-                    choose: node.choose as u32,
+                    choose: node.choices(),
                     states: bit(node.disabled, DISABLED)
                         | bit(node.focusable, FOCUSABLE)
                         | bit(node.press, PRESS)

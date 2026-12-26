@@ -69,7 +69,7 @@ pub(super) mod flag {
     pub(in crate::app) const SELECTION_CHANGED: u32 = 1 << 10;
 }
 
-/// What SelectChild does with a child.
+/// What SelectChild, or a deselecting method, does with a child.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub(super) enum Choose {
@@ -79,6 +79,11 @@ pub(super) enum Choose {
     Nothing,
     Press,
 }
+
+/// The bridge takes both decisions in one number: SelectChild's in the low
+/// bits, and the deselecting methods' [`DESELECT_SHIFT`] higher.
+pub(super) const CHOOSE_MASK: u32 = 3;
+pub(super) const DESELECT_SHIFT: u32 = 2;
 
 pub(super) struct Node {
     /// The element of the snapshot this object is.
@@ -112,6 +117,14 @@ pub(super) struct Node {
     /// `politeness` when this frame is to announce it, or 0.
     pub(super) announce: u32,
     pub(super) choose: Choose,
+    pub(super) deselect: Choose,
+}
+
+impl Node {
+    /// `choose` and `deselect` as the bridge reads them.
+    pub(super) fn choices(&self) -> u32 {
+        (self.choose as u32 & CHOOSE_MASK) | (self.deselect as u32 & CHOOSE_MASK) << DESELECT_SHIFT
+    }
 }
 
 fn role(control: Control) -> Role {
@@ -183,28 +196,33 @@ pub(super) fn nodes(
                 element.selection.is_some_and(|list| list.multiple),
                 flag::MULTISELECTABLE,
             );
-            let choose = details
-                .choices
-                .others(node.id)
-                .map_or(Choose::Refuse, |others| {
-                    let multiple = node
-                        .parent
-                        .and_then(|list| snapshot.get(list)?.parent)
-                        .and_then(|control| details.choices.control(control))
-                        .is_some_and(|(multiple, _)| multiple);
-                    let request = elements::select_child(Choice {
-                        disabled,
-                        press: element.press,
-                        selected: element.selected == Some(true),
-                        multiple,
-                        others,
+            let (choose, deselect) =
+                details
+                    .choices
+                    .others(node.id)
+                    .map_or_else(Default::default, |others| {
+                        let multiple = node
+                            .parent
+                            .and_then(|list| snapshot.get(list)?.parent)
+                            .and_then(|control| details.choices.control(control))
+                            .is_some_and(|(multiple, _)| multiple);
+                        let choice = Choice {
+                            disabled,
+                            press: element.press,
+                            selected: element.selected == Some(true),
+                            multiple,
+                            others,
+                        };
+                        let decided = |request| match request {
+                            Request::Nothing => Choose::Nothing,
+                            Request::Press => Choose::Press,
+                            Request::Refuse(_) => Choose::Refuse,
+                        };
+                        (
+                            decided(elements::select_child(choice)),
+                            decided(elements::remove_from_selection(choice)),
+                        )
                     });
-                    match request {
-                        Request::Nothing => Choose::Nothing,
-                        Request::Press => Choose::Press,
-                        Request::Refuse(_) => Choose::Refuse,
-                    }
-                });
             let [left, top, right, bottom] = surface.node_bounds(walk, node);
             let x = left.floor() as i32;
             let y = top.floor() as i32;
@@ -251,6 +269,7 @@ pub(super) fn nodes(
                 },
                 announce: 0,
                 choose,
+                deselect,
             }
         })
         .collect()

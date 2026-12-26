@@ -63,7 +63,9 @@ data synchronously and resolves queries against the current frame. No Rust
 pointer or handler crosses into a GIO worker.
 
 Only elements with a route accept `Component.GrabFocus` or `Action.DoAction(0)`,
-and `Selection.SelectChild` uses the same press route.
+and `Selection.SelectChild` uses the same press route, as do
+`Selection.DeselectChild` and `Selection.DeselectSelectedChild` on a list that
+holds several choices.
 Success means the request was accepted into the single pending slot.
 The owner checks the publication generation, geometry, tree identity,
 revision and live route before executing it. Focus state also requires

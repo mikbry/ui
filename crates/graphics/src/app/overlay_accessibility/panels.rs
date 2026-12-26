@@ -1,5 +1,5 @@
 //! Panels made of nodes (Dialog, both Alert Dialog forms, Drawer, mobile
-//! Sidebar, Popover, a pressed Hover Card and Navigation Menu) and the
+//! Sidebar, Popover, Hover Card with a trigger and Navigation Menu) and the
 //! triggers that open them.
 
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ use crate::types::Rect;
 enum Kind {
     Dialog,
     AlertDialog,
-    /// A Hover Card that a press opens: a group, never a dialog.
+    /// A Hover Card with a trigger of its own: a group, never a dialog.
     Preview,
     Navigation,
 }
@@ -38,16 +38,16 @@ fn attribute<'a>(tree: &'a AppTree, id: NodeId, name: &str) -> Option<&'a str> {
         .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
 }
 
-/// What a panel that a trigger is bound to is. `None` for a menu or a tooltip,
-/// and for a preview that a press does not open.
-fn bound_kind(tree: &AppTree, trigger: NodeId, panel: NodeId) -> Option<Kind> {
+/// What a panel that a trigger is bound to is. `None` for a menu or a tooltip.
+/// A preview is described whether a press, or only a hover or focus, opens it.
+fn bound_kind(tree: &AppTree, panel: NodeId) -> Option<Kind> {
     match attribute(tree, panel, "role") {
         Some("dialog") => return Some(Kind::Dialog),
         Some("alertdialog") => return Some(Kind::AlertDialog),
         _ => {}
     }
     match attribute(tree, panel, "data-slot") {
-        Some("hover-card-content") if overlay::opens_on_press(tree, trigger) => Some(Kind::Preview),
+        Some("hover-card-content") => Some(Kind::Preview),
         Some("navigation-menu-content") => Some(Kind::Navigation),
         _ => None,
     }
@@ -66,7 +66,7 @@ fn open_panels(app: &WgpuApp, tree: &AppTree) -> Vec<Panel> {
         .into_iter()
         .filter_map(|layer| {
             Some(Panel {
-                kind: bound_kind(tree, layer.trigger, layer.panel)?,
+                kind: bound_kind(tree, layer.panel)?,
                 trigger: Some(layer.trigger),
                 panel: layer.panel,
             })
@@ -237,7 +237,7 @@ fn opens_a_panel(app: &WgpuApp, tree: &AppTree, trigger: NodeId) -> bool {
     };
     if overlay::is_trigger(tree, trigger) {
         return overlay::parts(tree, parent)
-            .is_some_and(|(it, panel)| it == trigger && bound_kind(tree, it, panel).is_some());
+            .is_some_and(|(it, panel)| it == trigger && bound_kind(tree, panel).is_some());
     }
     // `Popover::new`, whose disabled trigger is one too.
     let popover = tree.get(parent).is_some_and(|node| {

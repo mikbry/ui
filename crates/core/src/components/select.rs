@@ -421,10 +421,14 @@ impl LowerToTree for Select {
                 metadata
                     .iter()
                     .map(|meta| {
-                        json!({
+                        let mut option = json!({
                             "value": meta.value, "disabled": meta.disabled,
                             "group": meta.group, "group_start": meta.group_start,
-                        })
+                        });
+                        if meta.positional {
+                            option["positional"] = json!(true);
+                        }
+                        option
                     })
                     .collect(),
             );

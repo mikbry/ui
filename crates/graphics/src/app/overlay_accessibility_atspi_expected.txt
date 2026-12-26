@@ -267,3 +267,32 @@ Panel
   Button "Save" [action] focused described-by=ToolTip:Saves it
   ToolTip "Saves it"
 Button "After" [action]
+== tooltip described, hover
+Label "Text before"
+Panel
+  Button "Save" [action] described-by=ToolTip:Saves it
+  ToolTip "Saves it"
+    Label "Saves it"
+Button "After" [action]
+== tooltip shortcut, hover
+Label "Text before"
+Panel
+  Button "Save" [action] described-by=ToolTip:Saves it S
+  ToolTip "Saves it S"
+    Label "Saves it"
+    Label "S"
+      Label "S"
+        Label "S"
+Button "After" [action]
+== hover card, hover
+Label "Text before"
+Panel
+  Button "Profile" expandable expanded [action] controller-for=Panel:Person
+  Panel "Person"
+    Panel
+      Panel
+        Heading "Person" level=4
+        Label "Card body"
+        Panel
+          Button "Follow" [action]
+Button "After" [action]

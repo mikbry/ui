@@ -580,13 +580,18 @@ fn declared_popups(
     }
 }
 
+/// The words below `target`. A text that has a name says what is below it, as
+/// a shortcut key does, so that is not said again.
 fn text_of(access: &AccessTree, target: AccessTarget) -> String {
     let mut out = Vec::new();
     let mut pending = vec![target];
     while let Some(target) = pending.pop() {
         if let Some(node) = access.node(target) {
             if node.role == AccessRole::StaticText {
-                out.extend(node.name.clone());
+                if let Some(name) = &node.name {
+                    out.push(name.clone());
+                    continue;
+                }
             }
         }
         pending.extend(access.children_of(target).into_iter().rev());

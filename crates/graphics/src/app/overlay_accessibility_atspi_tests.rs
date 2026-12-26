@@ -3,7 +3,9 @@
 //! Linux, by `linux_accessibility/bridge_tests.c`.
 
 use super::*;
-use crate::app::atspi_mapping::{flag, nodes, Choose, Node, Role, Told};
+use crate::app::atspi_mapping::{
+    flag, nodes, Choose, Node, Role, Told, CHOOSE_MASK, DESELECT_SHIFT,
+};
 use crate::app::retained_accessibility::elements::{self, Shown};
 use mikui_core::headless::toast::ToastVariant;
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -212,6 +214,17 @@ fn the_bridge_reads_the_roles_and_flags_the_translation_writes() {
             "{name}"
         );
     }
+    // Both decisions of a child travel in one number.
+    for declared in [
+        format!("enum {{ CHOOSE_MASK = {CHOOSE_MASK}, DESELECT_SHIFT = {DESELECT_SHIFT} }};"),
+        "enum { CHOOSE_REFUSE, CHOOSE_NOTHING, CHOOSE_PRESS };".to_owned(),
+    ] {
+        assert!(bridge.contains(&declared), "{declared}");
+    }
+    let order = [Choose::Refuse, Choose::Nothing, Choose::Press].map(|choose| choose as u32);
+    assert_eq!(order, [0, 1, 2]);
+    assert!(order.iter().all(|&choose| choose <= CHOOSE_MASK));
+    const { assert!(CHOOSE_MASK < 1 << DESELECT_SHIFT) };
 }
 
 #[test]
@@ -403,4 +416,43 @@ fn a_list_of_several_choices_is_multiselectable() {
     let banana = named(&nodes, "Banana");
     assert_eq!(banana.flags & flag::SELECTED, 0);
     assert_eq!(banana.choose, Choose::Press);
+}
+
+/// A deselecting method presses only a chosen row of a list of several, is
+/// refused where one choice must stay and holds already for a row that is not
+/// chosen.
+#[test]
+fn a_row_is_deselected_only_where_its_list_holds_several() {
+    let (mut owner, surface) = owner_of(native_select());
+    let (nodes, _) = frame(&mut owner, surface, true).unwrap();
+    for (name, deselect) in [
+        ("Apple", Choose::Refuse),
+        ("Plum", Choose::Nothing),
+        // Disabled.
+        ("Mango", Choose::Refuse),
+        ("After", Choose::Refuse),
+    ] {
+        assert_eq!(named(&nodes, name).deselect, deselect, "{name}");
+    }
+
+    let app = rest(
+        fruit().appearance(mikui_core::components::combobox::ComboboxAppearance {
+            multiple: true,
+            ..Default::default()
+        }),
+    );
+    open_combo(&app);
+    read(&app);
+    let (mut owner, surface) = owner_of(app);
+    let (nodes, _) = frame(&mut owner, surface, true).expect("published");
+    press(&owner, named(&nodes, "Apple"));
+    frame(&mut owner, surface, true).expect("published");
+    let (nodes, _) = frame(&mut owner, surface, true).expect("published");
+    let apple = named(&nodes, "Apple");
+    assert_eq!(apple.deselect, Choose::Press);
+    assert_eq!(named(&nodes, "Banana").deselect, Choose::Nothing);
+    assert_eq!(
+        apple.choices(),
+        Choose::Nothing as u32 | (Choose::Press as u32) << DESELECT_SHIFT
+    );
 }

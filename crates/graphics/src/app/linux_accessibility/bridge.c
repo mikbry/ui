@@ -132,8 +132,11 @@ static const struct { uint32_t flag; guint state; const char *detail; } states[]
     { MULTISELECTABLE, ATSPI_STATE_MULTISELECTABLE, "multiselectable" },
 };
 
-// What SelectChild does with a child, decided by the caller.
+// What SelectChild and the deselecting methods do with a child, decided by the
+// caller. MikuiAtspiNode.choose holds both: SelectChild's under CHOOSE_MASK and
+// the deselecting methods' DESELECT_SHIFT higher.
 enum { CHOOSE_REFUSE, CHOOSE_NOTHING, CHOOSE_PRESS };
+enum { CHOOSE_MASK = 3, DESELECT_SHIFT = 2 };
 
 // One object of a frame as the caller hands it over. Everything it points to is
 // copied before mikui_atspi_add returns. An ID of 0, the frame's, is no
@@ -308,6 +311,11 @@ static Node *frame_of(GPtrArray *order) {
 
 static GVariant *state(Node *node);
 
+// What has the focus can take it, with or without a route to focus it again.
+static gboolean focusable(const Node *node) {
+    return node->focusable || node->focused;
+}
+
 static GVariant *interface_names(Node *node) {
     const char *names[5];
     int count = 0;
@@ -356,6 +364,18 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
             gboolean set = (node->flags & states[s].flag) != 0;
             if (set != ((other->flags & states[s].flag) != 0))
                 event(bus, node, "StateChanged", states[s].detail, set, g_variant_new_int32(0));
+        }
+        if (focusable(node) != focusable(other))
+            event(bus, node, "StateChanged", "focusable", focusable(node), g_variant_new_int32(0));
+        // The attributes that change on an object that stays. The event cannot
+        // say that one is gone, so a gone one is told as an empty string.
+        if (g_strcmp0(node->value, other->value))
+            event(bus, node, "AttributesChanged", "valuetext", 0,
+                  g_variant_new_string(node->value ? node->value : ""));
+        if (node->level != other->level) {
+            char level[12] = "";
+            if (node->level) g_snprintf(level, sizeof level, "%u", node->level);
+            event(bus, node, "AttributesChanged", "level", 0, g_variant_new_string(level));
         }
         if (node->role != other->role)
             event(bus, node, "PropertyChange", "accessible-role", 0,
@@ -489,10 +509,9 @@ static GVariant *state(Node *node) {
                    (G_GUINT64_CONSTANT(1) << ATSPI_STATE_SHOWING);
     if (!node->disabled)
         bits |= (1u << ATSPI_STATE_ENABLED) | (1u << ATSPI_STATE_SENSITIVE);
-    if (node->focusable) bits |= 1u << ATSPI_STATE_FOCUSABLE;
+    if (focusable(node)) bits |= 1u << ATSPI_STATE_FOCUSABLE;
     // A highlighted row is focused while its component keeps the keyboard.
-    if (node->focused)
-        bits |= (1u << ATSPI_STATE_FOCUSABLE) | (1u << ATSPI_STATE_FOCUSED);
+    if (node->focused) bits |= 1u << ATSPI_STATE_FOCUSED;
     for (guint i = 0; i < G_N_ELEMENTS(states); i++)
         if (node->flags & states[i].flag) bits |= G_GUINT64_CONSTANT(1) << states[i].state;
     if (node->active) bits |= 1u << ATSPI_STATE_ACTIVE;
@@ -610,9 +629,15 @@ static Node *child_at(Node *node, int index) {
     return (guint)index < node->children->len ? g_ptr_array_index(node->children, index) : NULL;
 }
 
+// Answer with what the caller decided for this child.
+static GVariant *decided(Bus *bus, Node *child, uint32_t choose) {
+    if (choose == CHOOSE_PRESS) return request(bus, child, 2, child->press);
+    return g_variant_new("(b)", choose == CHOOSE_NOTHING);
+}
+
 // SelectChild and the other methods of the Selection interface.
 static GVariant *selection(Bus *bus, Node *node, const char *method, GVariant *params) {
-    // Nothing here can take a choice back, or make all of them at once.
+    // Nothing here makes or takes back all choices at once.
     if (EQ(method, "SelectAll") || EQ(method, "ClearSelection"))
         return g_variant_new("(b)", FALSE);
     int index;
@@ -622,10 +647,12 @@ static GVariant *selection(Bus *bus, Node *node, const char *method, GVariant *p
     Node *child = child_at(node, index);
     if (EQ(method, "IsChildSelected"))
         return g_variant_new("(b)", child && (child->flags & SELECTED));
-    if (EQ(method, "SelectChild") && child) {
-        if (child->choose == CHOOSE_PRESS) return request(bus, child, 2, child->press);
-        return g_variant_new("(b)", child->choose == CHOOSE_NOTHING);
-    }
+    if (EQ(method, "SelectChild") && child)
+        return decided(bus, child, child->choose & CHOOSE_MASK);
+    // DeselectSelectedChild counts among the selected children only.
+    if (EQ(method, "DeselectSelectedChild")) child = selected_child(node, index);
+    else if (!EQ(method, "DeselectChild")) child = NULL;
+    if (child) return decided(bus, child, (child->choose >> DESELECT_SHIFT) & CHOOSE_MASK);
     return g_variant_new("(b)", FALSE);
 }
 
