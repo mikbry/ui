@@ -1,4 +1,5 @@
-//! Interaction state of one window: focus, hover, scroll and text gestures.
+//! Interaction state of one window: focus, hover, scroll, text gestures and
+//! the text selection.
 //!
 //! The window owns one [`InteractionState`] beside its tree. The state is tied
 //! to one tree and to the nodes of that tree, so a host needs no hand-written
@@ -13,6 +14,8 @@ use std::collections::HashMap;
 use std::sync::Weak;
 
 use mikui_runtime::{AppTree, NodeId, NodeKind};
+
+use crate::text_selection::TextSelection;
 
 /// Focus, hover, scroll and text-gesture state of one window.
 ///
@@ -34,6 +37,12 @@ pub struct InteractionState {
     pub scroll_pages: Vec<(NodeId, usize)>,
     /// Scroll area that paging keys act on.
     pub focused_scroll_area: Option<NodeId>,
+    /// The selected text of the window; see [`crate::text_selection`].
+    pub text_selection: Option<TextSelection>,
+    /// The width the window is laid out at. Text hidden at this width is not
+    /// selected or copied. With `None`, what a node's classes hide without a
+    /// width breakpoint is left out.
+    pub viewport_width: Option<f32>,
     /// Whether the last input that can move the focus was a pointer. The
     /// default, no input yet, shows the focus ring.
     focus_from_pointer: bool,
@@ -80,17 +89,18 @@ impl InteractionState {
         self.text_field_click_gesture = self.text_field_click_gesture.filter(|&id| live(id));
         self.scroll_pages.retain(|&(id, _)| live(id));
         self.focused_scroll_area = self.focused_scroll_area.filter(|&id| live(id));
+        self.prune_text_selection(tree);
     }
 
     /// Whether `tree` is the bound tree, or none is bound yet.
-    fn reads(&self, tree: &AppTree) -> bool {
+    pub(crate) fn reads(&self, tree: &AppTree) -> bool {
         self.tree
             .as_ref()
             .is_none_or(|bound| bound.ptr_eq(&tree.identity()))
     }
 
     /// Whether `id` can be answered for: a live node of the bound tree.
-    fn answers(&self, tree: &AppTree, id: NodeId) -> bool {
+    pub(crate) fn answers(&self, tree: &AppTree, id: NodeId) -> bool {
         self.reads(tree) && tree.get(id).is_some()
     }
 

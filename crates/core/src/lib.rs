@@ -76,6 +76,7 @@ pub mod overlay;
 pub mod platform;
 pub mod state;
 pub mod style;
+pub mod text_selection;
 pub mod theme;
 mod views;
 pub mod world_anchor;

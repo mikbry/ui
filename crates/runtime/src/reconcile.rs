@@ -1270,6 +1270,10 @@ fn write_values(
         slot.direction = new_slot.direction;
         changed = true;
     }
+    if slot.selectable != new_slot.selectable {
+        slot.selectable = new_slot.selectable;
+        changed = true;
+    }
     if slot.field != new_slot.field {
         slot.field = new_slot.field;
         changed = true;

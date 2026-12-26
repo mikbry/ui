@@ -15,6 +15,7 @@ pub enum Structure {
 /// Cross-platform `View` container.
 pub struct View {
     direction: Option<Direction>,
+    selectable: Option<bool>,
     structure: Option<(Structure, mikui_runtime::view_geometry::ElementAttributes)>,
     class: String,
     retired: mikui_runtime::tree::Retired,
@@ -28,6 +29,7 @@ impl View {
         Self {
             origin: crate::origin::Origin::caller(),
             direction: None,
+            selectable: None,
             structure: None,
             class: String::new(),
             retired: Default::default(),
@@ -39,6 +41,21 @@ impl View {
     /// Source, keyboard and action order are unchanged.
     pub fn direction(mut self, direction: Direction) -> Self {
         self.direction = Some(direction);
+        self
+    }
+
+    /// Set whether the text inside this View can be selected and copied. A
+    /// nested View or Text can override it.
+    ///
+    /// In a native window text is not selectable unless this is set, because a
+    /// drag over text belongs to rows, sliders and scrolling. Set it on a
+    /// `View` for everything inside. In a page made by the DOM renderer the
+    /// browser selects text and this setting changes nothing there. In the
+    /// terminal the selection is the terminal's own; while an application
+    /// captures the mouse, as with an open menu, most terminals need a modifier
+    /// key held to drag one.
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = Some(selectable);
         self
     }
 
@@ -109,6 +126,9 @@ impl LowerToTree for View {
         }
         if let Some(direction) = self.direction {
             tree.set_direction(id, Some(direction));
+        }
+        if let Some(selectable) = self.selectable {
+            tree.set_selectable(id, Some(selectable));
         }
         registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)

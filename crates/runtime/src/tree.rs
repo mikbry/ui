@@ -808,6 +808,7 @@ pub(crate) struct Slot {
     pub(crate) attachments: Vec<Attachment>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     pub(crate) direction: Option<Direction>,
+    pub(crate) selectable: Option<bool>,
     pub(crate) rich_text: Option<Box<crate::rich_text::RichText>>,
     pub(crate) key: Option<crate::reconcile::NodeKey>,
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
@@ -1709,6 +1710,44 @@ impl AppTree {
             return false;
         }
         slot.direction = direction;
+        self.touch(id);
+        true
+    }
+
+    /// The text selection setting declared on this Text or View, before
+    /// inheritance. Like [`local_direction`](Self::local_direction), it is
+    /// omitted from structural node snapshots.
+    pub fn local_selectable(&self, id: NodeId) -> Option<bool> {
+        self.get(id)?;
+        self.nodes[id.index() as usize].selectable
+    }
+
+    /// The nearest explicit setting, including the node's own.
+    pub fn selectable_scope(&self, id: NodeId) -> Option<bool> {
+        let mut node = self.get(id)?;
+        loop {
+            if let Some(selectable) = self.local_selectable(node.id) {
+                return Some(selectable);
+            }
+            node = self.get(node.parent?)?;
+        }
+    }
+
+    /// Set whether the text of a Text or View can be selected, or clear the
+    /// setting to restore inheritance. Returns `false` for another kind of
+    /// node and when nothing changes.
+    pub fn set_selectable(&mut self, id: NodeId, selectable: Option<bool>) -> bool {
+        if !matches!(
+            self.get(id).map(|node| &node.kind),
+            Some(NodeKind::View(_) | NodeKind::Text(_))
+        ) {
+            return false;
+        }
+        let slot = &mut self.nodes[id.index() as usize];
+        if slot.selectable == selectable {
+            return false;
+        }
+        slot.selectable = selectable;
         self.touch(id);
         true
     }
@@ -3019,6 +3058,7 @@ impl AppTree {
         let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
+        slot.selectable = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -3068,6 +3108,7 @@ impl AppTree {
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,
+                selectable: None,
                 node: Some(Node {
                     id,
                     parent,
