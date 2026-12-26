@@ -1,6 +1,9 @@
 // Compares both renderers with the measured data, instance by instance.
 //
-//   node verify.mjs [<component>...]
+//   node verify.mjs [--part <i>/<N>] [<component>...]
+//
+// With --part, every Nth page only: a page is one theme and direction of a
+// component with "verify", or all of another component.
 //
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
@@ -759,22 +762,27 @@ async function verifyPage(system, spec, data, page, skipped) {
   }
 }
 
-async function verifySpecimens(system, folder, spec, data) {
-  const list = pages(system, spec);
+const began = Date.now();
+const progress = (data, page, renderer) => console.log(`[${Math.round((Date.now() - began) / 1000)} s] `
+  + `${data.component} ${page.theme} ${page.dir}: ${renderer} done`);
+
+async function verifySpecimens(system, spec, data, list, beneath) {
   const renderers = new Set(spec.verify.renderers);
-  const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells));
+  const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells)).filter(key => {
+    const { theme, dir } = cellValues(key);
+    return list.some(page => page.theme === theme && page.dir === dir);
+  });
   const skip = Object.entries(spec.verify.skip ?? {});
   const here = stored.filter(key => !skip.some(([axis, value]) => cellValues(key)[axis] === value)).length;
   const skipped = values => skip.some(([axis, value]) => values[axis] === value);
   const dom = renderers.has('dom')
-    ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped))) : Promise.resolve();
-  const { under } = spec.verify;
-  const beneath = under
-    && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
+    ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped)
+      .then(() => progress(data, page, 'DOM')))) : Promise.resolve();
   const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
     const check = canvasPage({ origin, system, spec, data, page, beneath, report: differ });
     await Promise.all(check.before.map(pooled));
     await Promise.all(check.tasks.map(pooled));
+    progress(data, page, 'WebGPU');
     return check.after();
   }));
   const [, tallies] = await Promise.all([dom, canvas]);
@@ -802,7 +810,16 @@ async function verifySpecimens(system, folder, spec, data) {
     + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
 }
 
-async function main(wantedComponents) {
+async function main(args) {
+  let part = [1, 1];
+  const wantedComponents = [...args];
+  if (args[0] === '--part') {
+    part = /^([1-9]\d*)\/([1-9]\d*)$/.exec(args[1] ?? '')?.slice(1).map(Number) ?? [];
+    if (!(part[0] <= part[1])) throw new Error('--part needs i/N with 1 <= i <= N');
+    wantedComponents.splice(0, 2);
+  }
+  let page = 0;
+  const mine = () => page++ % part[1] === part[0] - 1;
   const found = new Set(), skipped = new Set();
   // Specimen pages fill the pool first, then the other components' parts, so
   // that the longest work does not start last.
@@ -826,10 +843,15 @@ async function main(wantedComponents) {
       if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
-        specimens.push(() => verifySpecimens(system, folder, spec, data));
-      } else parts.push({ system, data, component, spec });
+        const list = pages(system, spec).filter(mine);
+        const { under } = spec.verify;
+        const beneath = under
+          && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
+        if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath));
+      } else if (mine()) parts.push({ system, data, component, spec });
     }
   }
+  if (!specimens.length && !parts.length && !skipped.size) throw new Error(`nothing to verify in part ${part.join('/')}`);
   const running = specimens.map(start => start());
   if (DRAWS_ALONE) await Promise.all(running);
   for (const { system, data, spec } of parts) {
@@ -867,7 +889,7 @@ async function main(wantedComponents) {
     console.error(`${differences.size} differences`);
     process.exitCode = 1;
   } else {
-    console.log(`Verified ${[...found].join(', ') || 'nothing'}`);
+    console.log(`Verified ${part[1] > 1 ? `part ${part.join('/')} of ` : ''}${[...found].join(', ') || 'nothing'}`);
   }
 }
 
