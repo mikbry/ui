@@ -1687,6 +1687,10 @@ impl CanvasApp {
                         | Primitive::PushClip(_)
                         | Primitive::PushClipRounded(..)
                         | Primitive::PopClip
+                        | Primitive::PushTransform(_)
+                        | Primitive::PopTransform
+                        | Primitive::PushLayer(_)
+                        | Primitive::PopLayer
                 )
             };
             scene.primitives.iter().filter(painted).cloned().collect()
@@ -7471,6 +7475,8 @@ impl CanvasHandle {
         };
         // The boxes that clip the current primitive, innermost last.
         let mut clips: Vec<Rect> = Vec::new();
+        let mut transforms = vec![ActiveTransform::IDENTITY];
+        let mut layers: Vec<f32> = Vec::new();
         let texts: Vec<_> = app
             .modal_paint
             .iter()
@@ -7481,6 +7487,23 @@ impl CanvasHandle {
                 }
                 Primitive::PopClip => {
                     clips.pop();
+                    None
+                }
+                Primitive::PushTransform(local) => {
+                    let active = transforms[transforms.len() - 1];
+                    transforms.push(active.compose_local(*local));
+                    None
+                }
+                Primitive::PopTransform => {
+                    transforms.pop();
+                    None
+                }
+                Primitive::PushLayer(layer) => {
+                    layers.push(layer.opacity);
+                    None
+                }
+                Primitive::PopLayer => {
+                    layers.pop();
                     None
                 }
                 Primitive::Text(text) => {
@@ -7495,7 +7518,11 @@ impl CanvasHandle {
                     let mut unlimited = text.clone();
                     unlimited.rect.size.width = 1.0e5;
                     visible.then(|| {
+                        let color = text.style.color;
+                        let group: f32 = layers.iter().product();
                         serde_json::json!({"text":text.content,
+                        "color":[color.r, color.g, color.b, color.a],
+                        "opacity":transforms[transforms.len() - 1].opacity * group,
                         "size":text.style.font_size_px,
                         "weight":match text.style.weight {
                             mikui_graphics::FontWeight::Regular => 400,
@@ -7584,6 +7611,58 @@ impl CanvasHandle {
                         "shapes": painted_shapes(&scene.primitives, layout.rect),
                     });
                     (layout.node, value)
+                })
+                .collect()
+        })
+    }
+
+    /// Test/debug: for each node with the class token `class`, in layout order,
+    /// its box, the shapes painted on or around it, and the first custom node
+    /// inside it with that node's hit rects and focus.
+    pub fn debug_painted_views(&self, class: &str) -> Vec<(NodeId, serde_json::Value)> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let tree = app.core.tree();
+            let json = |rect: Rect| {
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            };
+            app.layouts
+                .iter()
+                .filter_map(|layout| {
+                    let node = tree.get(layout.node)?;
+                    let mut tokens = node.class.raw().split_whitespace();
+                    tokens.any(|token| token == class).then_some(())?;
+                    let mut pending = vec![layout.node];
+                    let control = std::iter::from_fn(|| {
+                        let id = pending.pop()?;
+                        pending.extend(tree.get(id)?.children.iter().rev().copied());
+                        Some(id)
+                    })
+                    .find_map(|id| match &tree.get(id)?.kind {
+                        NodeKind::Custom { props, .. } => Some((id, props.clone())),
+                        _ => None,
+                    })?;
+                    let hits: Vec<_> = app
+                        .hit_tests
+                        .iter()
+                        .filter(|hit| hit.node == control.0)
+                        .map(|hit| json(hit.rect))
+                        .collect();
+                    let value = serde_json::json!({
+                        "box": json(layout.rect),
+                        "props": control.1,
+                        "hits": hits,
+                        "focused": app.interaction.focused_node == Some(control.0),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                    });
+                    Some((layout.node, value))
                 })
                 .collect()
         })

@@ -1,6 +1,6 @@
 use super::live_view::Output;
 use super::{render_tree, view_geometry::project, WebRendererRegistry};
-use mikui_core::components::{Mikui, Skeleton, Switch, SwitchSize};
+use mikui_core::components::{Checkbox, Field, Mikui, Skeleton, Switch, SwitchSize};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::PaintMotion;
 use mikui_style::measured::shadcn_nova::switch::{root_height, root_width, Size};
@@ -313,28 +313,137 @@ fn a_class_of_the_application_wins_over_the_generated_rules() {
     assert_eq!(computed(&page.element(1), "", "opacity"), "0.25");
 }
 
-/// The hand-written card rules are the Checkbox's: the generated ones alone
-/// dress a card that holds a Switch.
+/// A card looks the same around a Checkbox and around a Switch.
 #[wasm_bindgen_test]
-fn hand_written_card_rules_reach_only_a_checkbox_card() {
+fn one_set_of_card_rules_dresses_both_controls() {
     if web_sys::window().is_none() {
         return;
     }
     let page = Page::new(Mikui::new(), "");
     let card = |control: &str| {
         page.wrapper.set_inner_html(&format!(
-            "<label class=\"field-option\">{control}<span>Text</span></label>"
+            "<div data-mikui-root><label class=\"field-option\">{control}<span>Text</span></label></div>"
         ));
-        let label = page.element(0);
-        (
-            computed(&label, "", "padding-top"),
-            computed(&label, "", "cursor"),
-        )
+        let label = find(&page.wrapper, "label");
+        [
+            "padding-top",
+            "border-top-width",
+            "border-top-color",
+            "border-top-left-radius",
+            "background-color",
+            "cursor",
+        ]
+        .map(|property| computed(&label, "", property))
     };
-    assert_eq!(
-        card("<input type=\"checkbox\" class=\"checkbox\">"),
-        ("10px".into(), "pointer".into())
+    for state in ["", "checked", "disabled", "checked disabled"] {
+        let checkbox = card(&format!(
+            "<input type=\"checkbox\" class=\"checkbox\" {state}>"
+        ));
+        let switch = card(&format!(
+            "<input type=\"checkbox\" role=\"switch\" class=\"switch\" {state}>"
+        ));
+        assert_eq!(checkbox, switch, "{state}");
+        assert_eq!(checkbox[0], "10px", "{state}");
+    }
+}
+
+fn find(element: &Element, selector: &str) -> HtmlElement {
+    element
+        .query_selector(selector)
+        .unwrap()
+        .unwrap_or_else(|| panic!("no {selector}"))
+        .unchecked_into()
+}
+
+fn card(control: impl Into<mikui_core::components::field::FieldControl>) -> Field {
+    Field::new("Title", control)
+        .description("Description")
+        .choice_card()
+}
+
+#[wasm_bindgen_test]
+fn a_choice_card_is_one_label_named_by_its_title() {
+    if web_sys::window().is_none() {
+        return;
+    }
+    let page = Page::new(
+        Mikui::new()
+            .child(card(Switch::new().label("Own")))
+            .child(card(Checkbox::new())),
+        "",
     );
-    let switch = card("<input type=\"checkbox\" role=\"switch\" class=\"switch\">");
-    assert_ne!(switch.1, "pointer");
+    for index in 0..2 {
+        let label = page.element(index);
+        assert_eq!(label.tag_name(), "LABEL");
+        assert!(label.query_selector("label").unwrap().is_none());
+        let input = find(&label, "input");
+        for (attribute, part, text) in [
+            ("aria-labelledby", "field-label", "Title"),
+            ("aria-describedby", "field-description", "Description"),
+        ] {
+            let found = find(&label, &format!("[data-slot={part}]"));
+            assert_eq!(found.text_content().as_deref(), Some(text));
+            assert_eq!(input.get_attribute(attribute), Some(found.id()));
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_press_anywhere_on_a_choice_card_toggles_once() {
+    if web_sys::window().is_none() {
+        return;
+    }
+    for disabled in [false, true] {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let page = Page::new(
+            Mikui::new().child(
+                card(Switch::new().on_change(move |value| seen_in.borrow_mut().push(value)))
+                    .disabled(disabled),
+            ),
+            "",
+        );
+        let label = page.element(0);
+        let input: HtmlInputElement = find(&label, "input").unchecked_into();
+        for target in [
+            find(&label, "[data-slot=field-label]"),
+            find(&label, "[data-slot=field-description]"),
+            label.clone().unchecked_into(),
+            input.clone().unchecked_into(),
+        ] {
+            target.click();
+        }
+        let expected: &[bool] = if disabled {
+            &[]
+        } else {
+            &[true, false, true, false]
+        };
+        assert_eq!(*seen.borrow(), expected);
+        assert!(!input.checked());
+    }
+}
+
+#[wasm_bindgen_test]
+fn keyboard_focus_rings_the_card_and_the_switch() {
+    if web_sys::window().is_none() {
+        return;
+    }
+    let page = Page::new(
+        Mikui::new()
+            .child(card(Switch::new()))
+            .child(card(Switch::new()).disabled(true)),
+        "",
+    );
+    page.wrapper.set_attribute("data-mikui-root", "").unwrap();
+    let label = page.element(0);
+    let input = find(&label, "input");
+    assert_eq!(computed(&label, "", "box-shadow"), "none");
+    input.focus().unwrap();
+    assert!(input.matches(":focus-visible").unwrap());
+    assert_ne!(computed(&label, "", "box-shadow"), "none");
+    assert_ne!(computed(&input, "", "box-shadow"), "none");
+
+    let disabled = find(&page.element(1), "input");
+    disabled.focus().unwrap();
+    assert!(!disabled.matches(":focus").unwrap());
 }

@@ -19,6 +19,7 @@ import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } from './measure.mjs';
 
+import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -43,14 +44,17 @@ const differences = new Set();
 // Notes are printed, and fail nothing. Each is a heading with its properties.
 const notes = new Map();
 const note = (heading, property) => notes.set(heading, (notes.get(heading) ?? new Set()).add(property));
-const compared = { dom: 0, webgpu: 0, parts: 0 };
+const compared = { dom: 0, webgpu: 0 };
+// Part states and elements of content compared in DOM, by component.
+const states = new Map(), contents = new Map();
+const count = (tally, component) => tally.set(component, (tally.get(component) ?? 0) + 1);
 // The cells, with and without override, that some instance was compared with.
 const shown = new Set();
 const differ = (at, renderer, property, expected, found) =>
   differences.add(`${at.component} ${at.part} ${at.cell} ${renderer} ${property}: expected ${expected}, found ${found}`);
 
 // Pages that drive their own browser run side by side.
-const BROWSERS = Math.min(6, availableParallelism());
+const BROWSERS = Math.min(8, availableParallelism());
 let running = 0;
 const waiting = [];
 async function pooled(task) {
@@ -584,6 +588,58 @@ function readBare(parts) {
   });
 }
 
+// The reference's content of every instance, by state, pointer and specimen.
+async function readReferenceContent(url, spec, page, pointers, passes) {
+  const read = new Map();
+  const root = Object.values(spec.parts)[0];
+  await open(url, spec.verify.pointers[0].reference.replace('{specimen}', '').trim(), async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const instances = page.axes.map(axis => ({ axis, specimen: fill(spec.specimen, axis) }));
+    for (const state of page.states) {
+      const reachable = instances.filter(({ axis }) => !page.cells.find(c => c.state === state && c.axis === axis).unreachable);
+      for (let pass = 0; pass < passes(state); pass++) {
+        const missed = await drive(cdp, evaluate, state, reachable.map(instance => ({
+          ...instance,
+          pointer: fill(pointers[pass].reference, { specimen: instance.specimen }),
+          focus: fill(spec.drive.focus, { specimen: instance.specimen }),
+        })), async instance => {
+          read.set(`${state} ${pass} ${instance.specimen}`, await contentOf(cdp, evaluate,
+            fill(root.selector, { specimen: instance.specimen }),
+            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));
+        });
+        if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].specimen}`);
+      }
+    }
+  });
+  return read;
+}
+
+function compareContent(at, spec, theirs, ours) {
+  for (const [name, item] of Object.entries(spec.verify.content)) {
+    const here = { ...at, part: name };
+    const want = theirs?.[name], found = ours[name];
+    if (want?.count !== 1 || found.count !== 1) {
+      differ(here, 'dom', 'elements on the reference and on ours', '1 and 1', `${want?.count ?? 0} and ${found.count}`);
+      continue;
+    }
+    count(contents, at.component);
+    if (item.text) {
+      for (const name of ['text', 'size', 'weight']) {
+        const expected = name === 'text' ? item.text : want[name];
+        if (found[name] !== expected) differ(here, 'dom', name, expected, found[name]);
+      }
+    }
+    if (item.text && want.color.some((v, i) => Math.abs(v - found.color[i]) > 1)) differ(here, 'dom', 'colour', want.color, found.color);
+    if (!(Math.abs(want.opacity - found.opacity) <= DOM_OPACITY)) differ(here, 'dom', 'opacity', want.opacity, found.opacity);
+    // A text's box may be as wide as its column: only its start is compared.
+    for (const side of item.text ? ['start', 'y', 'height'] : ['start', 'y', 'width', 'height']) {
+      if (!(Math.abs(want[side] - found[side]) <= PLACE)) {
+        differ(here, 'dom', `place ${side}`, Number(want[side].toFixed(2)), Number(found[side].toFixed(2)));
+      }
+    }
+  }
+}
+
 // Every cell of every part on one theme and direction, each found by its axes
 // and state and reached with real input. Returns the cells it compared.
 async function verifyCells(system, spec, data, page) {
@@ -602,6 +658,11 @@ async function verifyCells(system, spec, data, page) {
     return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said };
   });
   const visited = new Set();
+  // The pointers a state is reached with: once over each thing it can be on.
+  const pointers = spec.verify.pointers ?? [{ web: control }];
+  const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
+  const root = Object.values(spec.parts)[0];
+  const theirs = spec.verify.content ? await readReferenceContent(`${origin}/${address}`, spec, page, pointers, passes) : null;
   await open(url, control.replace('{specimen}', '').trim(), async cdp => {
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp.send('DOM.enable');
@@ -616,7 +677,8 @@ async function verifyCells(system, spec, data, page) {
         continue;
       }
       instances.push({
-        axis, pointer: found, focus: found,
+        axis, specimen, focus: found,
+        pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
         parts: parts.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
       });
     }
@@ -630,6 +692,12 @@ async function verifyCells(system, spec, data, page) {
         const { key } = cellOf(instance.axis);
         const stored = state === 'pressed' && data.pressed ? key.replace('state=pressed', 'state=hover') : key;
         const styles = await evaluate(cdp, inPage(readParts, instance.parts, holds));
+        if (theirs) {
+          const ours = await contentOf(cdp, evaluate, `${instance.specimen} ${root.web}`,
+            targets(spec, instance.specimen, 'web'), page.dir !== 'ltr');
+          compareContent({ component: data.component, cell: key }, spec,
+            theirs.get(`${state} ${instance.pass} ${instance.specimen}`), ours);
+        }
         const present = parts.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
         const rects = [];
         for (const [i, target] of instance.parts.entries()) {
@@ -641,7 +709,7 @@ async function verifyCells(system, spec, data, page) {
           if (!cell) return differ(here, 'data', 'cell', 'one', 'none');
           if (!present[i]) return differ(here, 'dom', 'part', 'drawn', 'missing');
           visited.add(`${part.id} ${key}`);
-          compared.parts++;
+          count(states, data.component);
           const { content, ...rest } = cell.style;
           compareStyle(here, data, part.made ? { ...cell, style: rest } : cell, { style: { direction: page.dir } }, { ...styles[i], bare: instance.bare[i] }, part.said);
           if (styles[i].animations !== cell.animations.length) {
@@ -653,44 +721,66 @@ async function verifyCells(system, spec, data, page) {
           }
         });
       };
-      const missed = await drive(cdp, evaluate, state, wanted, read);
-      for (const { axis } of missed) differ({ ...at, cell: cellOf(axis).key }, 'dom', 'state', 'reached', 'never reached');
+      for (let pass = 0; pass < passes(state); pass++) {
+        const missed = await drive(cdp, evaluate, state,
+          wanted.map(instance => ({ ...instance, pass, pointer: instance.pointers[pass] })), read);
+        for (const { axis } of missed) differ({ ...at, cell: cellOf(axis).key }, 'dom', 'state', 'reached', 'never reached');
+      }
     }
   });
-  // Measured data that nothing was compared with is not checked by anything.
-  for (const part of parts) {
-    for (const key of part.cells.keys()) {
+  if (theirs) {
+    const expected = page.states.reduce((sum, state) => sum + passes(state)
+      * page.cells.filter(c => c.state === state && !c.unreachable).length, 0);
+    if (theirs.size !== expected) differ(at, 'dom', 'instances read on the reference', expected, theirs.size);
+  }
+  return visited;
+}
+
+// One theme and direction, a browser for each state. Measured data that nothing
+// was compared with is not checked by anything.
+async function verifyPage(system, spec, data, page, skipped) {
+  const read = await Promise.all(page.states.map(state =>
+    pooled(() => verifyCells(system, spec, data, { ...page, states: [state] }))));
+  const visited = new Set(read.flatMap(set => [...set]));
+  for (const id of Object.keys(spec.parts)) {
+    for (const key of new Map(expand(data.parts[id])).keys()) {
       const values = cellValues(key);
       if (values.theme === page.theme && values.dir === page.dir && !skipped(values)
-        && !visited.has(`${part.id} ${key}`)) {
-        differ({ component: data.component, part: part.id, cell: key }, 'data', 'comparisons', 'some', 'none');
+        && !visited.has(`${id} ${key}`)) {
+        differ({ component: data.component, part: id, cell: key }, 'data', 'comparisons', 'some', 'none');
       }
     }
   }
-  return visited.size;
 }
 
-async function verifySpecimens(system, spec, data) {
+async function verifySpecimens(system, folder, spec, data) {
   const list = pages(system, spec);
   const renderers = new Set(spec.verify.renderers);
   const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells));
   const skip = Object.entries(spec.verify.skip ?? {});
   const here = stored.filter(key => !skip.some(([axis, value]) => cellValues(key)[axis] === value)).length;
-  const before = compared.parts;
+  const skipped = values => skip.some(([axis, value]) => values[axis] === value);
   const dom = renderers.has('dom')
-    ? Promise.all(list.map(page => pooled(() => verifyCells(system, spec, data, page)))) : Promise.resolve();
+    ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped))) : Promise.resolve();
+  const { under } = spec.verify;
+  const beneath = under
+    && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
   const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
-    const check = canvasPage({ origin, system, spec, data, page, report: differ });
-    await pooled(check.before);
+    const check = canvasPage({ origin, system, spec, data, page, beneath, report: differ });
+    await Promise.all(check.before.map(pooled));
     await Promise.all(check.tasks.map(pooled));
     return check.after();
   }));
   const [, tallies] = await Promise.all([dom, canvas]);
-  const offPage = `${stored.length - here} cells are not on the page (${JSON.stringify(spec.verify.skip)})`;
+  const offPage = `${stored.length - here} cells are not on the page${spec.verify.skip ? ` (${JSON.stringify(spec.verify.skip)})` : ''}`;
   if (renderers.has('dom')) {
-    const states = compared.parts - before;
-    console.log(`${data.component}: compared ${states} part states in DOM: ${here} stored cells`
-      + `${data.pressed ? ` and ${states - here} pressed ones against hover` : ''}; ${offPage}`);
+    const read = states.get(data.component) ?? 0;
+    console.log(`${data.component}: compared ${read} part states in DOM: ${here} stored cells`
+      + `${data.pressed ? ` and ${read - here} pressed ones against hover` : ''}; ${offPage}`);
+    if (spec.verify.content) {
+      console.log(`${data.component}: compared ${contents.get(data.component) ?? 0} elements of the content in DOM `
+        + `(${Object.keys(spec.verify.content).join(', ')}) with the reference`);
+    }
   } else console.log(`not verified: ${data.component} in DOM`);
   if (!renderers.has('webgpu')) return console.log(`not verified: ${data.component} in WebGPU`);
   const sum = read => tallies.reduce((total, tally) => total + read(tally), 0);
@@ -698,14 +788,18 @@ async function verifySpecimens(system, spec, data) {
   for (const tally of tallies) {
     for (const [name, value] of Object.entries(tally.largest)) largest[name] = Math.max(largest[name] ?? 0, value);
   }
-  console.log(`${data.component}: compared ${sum(t => t.cells.linear.size)} cells of each part in WebGPU, `
-    + `${sum(t => t.cells.direct.size)} of them also drawn directly, and ${sum(t => t.pixels)} pixels; ${offPage}`);
+  const cells = name => sum(tally => new Set([...tally.cells[name]].map(key => key.replace(/ \d+$/, ''))).size);
+  console.log(`${data.component}: compared ${cells('linear')} cells of each part in WebGPU, `
+    + `${cells('direct')} of them also drawn directly, in ${sum(t => t.reads)} reads with ${sum(t => t.pixels)} pixels`
+    + `${spec.verify.content ? ` and ${sum(t => t.content)} elements of the content` : ''}; ${offPage}`);
   console.log(`${data.component}: largest pixel difference from the reference, of 255: `
     + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
 }
 
 async function main(wantedComponents) {
   const found = new Set(), skipped = new Set();
+  // Specimen pages fill the pool together, while the other components go on.
+  const specimens = [];
   for (const name of readdirSync(here).sort()) {
     const folder = join(here, name);
     if (!existsSync(join(folder, 'system.json'))) continue;
@@ -725,7 +819,7 @@ async function main(wantedComponents) {
       if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
-        await verifySpecimens(system, spec, data);
+        specimens.push(verifySpecimens(system, folder, spec, data));
         continue;
       }
       for (const [id, part] of Object.entries(spec.parts)) {
@@ -747,6 +841,7 @@ async function main(wantedComponents) {
       }
     }
   }
+  await Promise.all(specimens);
   const unknown = wantedComponents.filter(component => !found.has(component) && !skipped.has(component));
   if (unknown.length || (!found.size && !skipped.size)) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
   for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);

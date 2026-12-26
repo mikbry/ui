@@ -2024,6 +2024,20 @@ mod canvas_demo {
         })
     }
 
+    /// Each view with the class `class`, as `debug_painted_shapes` reports a
+    /// node, with the control inside it.
+    #[wasm_bindgen]
+    pub fn debug_painted_views(class: &str) -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let painted = canvas.debug_painted_views(class);
+            let nodes: Vec<_> = painted.into_iter().map(|(_, node)| node).collect();
+            serde_json::Value::Array(nodes).to_string()
+        })
+    }
+
     /// What the painter was given for each custom node, with its kind and the
     /// example it is in.
     #[wasm_bindgen]

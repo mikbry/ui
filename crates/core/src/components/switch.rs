@@ -31,7 +31,7 @@ pub struct Switch {
     checked: bool,
     disabled: bool,
     invalid: bool,
-    label: String,
+    pub(super) label: String,
     aria_label: String,
     class: String,
     html_id: Option<String>,
@@ -221,11 +221,15 @@ impl SwitchNode {
 /// What the switch is called and whether it is on, from its properties.
 /// [`mikui_runtime::tree_access_semantics`] adds the disabled state from the
 /// live properties; semantics cannot say invalid.
-fn describe(tree: &mut AppTree, id: NodeId) {
-    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+/// A Field writes `name`, its own label, which comes first.
+pub(super) fn describe(tree: &mut AppTree, id: NodeId) {
+    let Some(NodeKind::Custom { type_name, props }) = tree.get(id).map(|node| &node.kind) else {
         return;
     };
-    let name = ["aria_label", "label"]
+    if type_name != "toggle" {
+        return;
+    }
+    let name = ["name", "aria_label", "label"]
         .iter()
         .find_map(|key| props[*key].as_str().filter(|name| !name.is_empty()));
     let semantics = mikui_runtime::AccessSemantics {

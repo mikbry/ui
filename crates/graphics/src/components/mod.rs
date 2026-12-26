@@ -78,6 +78,7 @@ mod card;
 mod carousel;
 mod checkbox;
 mod chip_group;
+pub(crate) mod choice_card;
 mod collection;
 mod counter_chip;
 mod dialog;
@@ -177,9 +178,6 @@ pub use card::card;
 #[cfg(feature = "slug")]
 pub use checkbox::checkbox_check_mark;
 pub use checkbox::{checkbox, CheckboxRegions};
-pub(crate) use checkbox::{
-    field_checkbox, field_hit as checkbox_field_hit, field_option as checkbox_field_option,
-};
 pub use chip_group::chip_group;
 pub use collection::{
     collection_card, collection_grid, CollectionCard, CollectionCardState, CollectionGridLayout,
