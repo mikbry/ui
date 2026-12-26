@@ -582,6 +582,16 @@ impl std::fmt::Debug for WgpuRendererRegistry {
     }
 }
 
+/// The size a `"toggle"` node asks for.
+pub(crate) fn switch_size(props: &serde_json::Value) -> mikui_core::components::SwitchSize {
+    use mikui_core::components::SwitchSize;
+    if props["size"] == "sm" {
+        SwitchSize::Sm
+    } else {
+        SwitchSize::Default
+    }
+}
+
 /// Built-in custom renderers shipped with [`WgpuRendererRegistry::with_defaults`].
 ///
 /// `BadgeRenderer` and `TooltipRenderer` give the wgpu
@@ -602,7 +612,7 @@ pub mod builtins {
     };
     use crate::theme::{
         BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, InputStyle, RadioGroupStyle,
-        SegmentedStyle, SliderStyle, ToggleStyle,
+        SegmentedStyle, SliderStyle,
     };
     use crate::types::{CornerRadii, Insets, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
@@ -2011,16 +2021,16 @@ pub mod builtins {
     /// handler both call. Props:
     ///
     /// - `label` (string, optional) — painted to the right of the track via
-    ///   [`crate::components::toggle_with_label`]; omitted/empty paints
-    ///   only the track/thumb, identical to calling
-    ///   [`crate::components::toggle`] directly.
+    ///   [`crate::components::toggle_with_label`]'s placement, or before the
+    ///   track from right to left; omitted or empty paints only the switch.
     /// - `checked` (bool, default `false`)
-    /// - `disabled` (bool, default `false`) — dims the track/thumb by a
-    ///   fixed alpha factor and omits the hit entry's action (mirrors
-    ///   `render_button`'s own disabled handling).
+    /// - `size` (string) — `"sm"`, else the default size
+    /// - `invalid` (bool, default `false`)
+    /// - `disabled` (bool, default `false`) — the switch is drawn at its group
+    ///   opacity and the hit entry is disabled
     /// - `x`, `y` (number, optional) — absolute origin; defaults to the
     ///   walker's current `(content_x, cursor_y)`
-    /// - `width`, `height` (number, optional) — defaults to `(44, 24)`
+    /// - `width`, `height` (number, optional) — the track's, else the size's
     pub struct ToggleRenderer;
 
     impl WgpuRenderable for ToggleRenderer {
@@ -2034,67 +2044,61 @@ pub mod builtins {
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let checked = props
-                .get("checked")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let disabled = props
-                .get("disabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let label = props.get("label").and_then(|v| v.as_str());
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(44.0);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(24.0);
-            let x = props
-                .get("x")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.content_x);
-            let y = props
-                .get("y")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.cursor_y);
-            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            let flag = |name: &str| props.get(name).and_then(|v| v.as_bool()).unwrap_or(false);
+            let checked = flag("checked");
+            let disabled = flag("disabled");
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
 
-            let mut style = ctx.theme.toggle();
-            if !disabled && ctx.armed_node == Some(node.id) {
-                style.track_stroke = ctx.theme.tokens.primary_ring;
-                style.track_stroke_width = style.track_stroke_width.max(2.0);
-            }
-            let style = if disabled {
-                dim_toggle_style(style, DISABLED_ALPHA_FACTOR)
-            } else {
-                style
-            };
-            let regions = crate::components::toggle_with_label(
-                ctx.scene,
-                rect,
-                checked,
-                label,
+            let style = ctx.theme.toggle_sized(super::switch_size(props));
+            let metrics = crate::components::ToggleMetrics::new(
+                props,
                 &style,
                 ctx.text_system,
                 ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             );
+            let size = metrics.size();
+            let right_to_left = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
+            let given = |name: &str| props.get(name).and_then(|v| v.as_f64()).map(|v| v as f32);
+            // From right to left a box wider than the switch is filled from its
+            // right.
+            let spare = ctx
+                .resolved_size
+                .filter(|_| right_to_left)
+                .map_or(0.0, |resolved| (resolved.width - size.width).max(0.0));
+            let x = given("x").unwrap_or(ctx.content_x + spare);
+            let y = given("y").unwrap_or(ctx.cursor_y);
+            let (rect, label_rect) = metrics.place(Point::new(x, y), right_to_left);
 
-            if !disabled && ctx.focused_node == Some(node.id) {
-                emit_focus_ring(
-                    ctx.scene,
-                    rect,
-                    rect.size.height * 0.5,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            let state = crate::components::ToggleState {
+                checked,
+                invalid: flag("invalid"),
+                focused: !disabled && ctx.focused_node == Some(node.id),
+                right_to_left,
+            };
+            // A layer gives the exact group opacity. Without one, the colours are
+            // composited on the known backdrop.
+            let use_layer = disabled
+                && (ctx.supports_disabled_layers
+                    || ctx.blend_space == crate::components::BlendSpace::SrgbDirect);
+            let painted = if disabled && !use_layer {
+                style.dimmed(checked, ctx.current_background)
+            } else {
+                style.painted(checked, ctx.current_background, ctx.blend_space)
+            };
+            if use_layer {
+                // The ring is part of the group, and the layer is clipped to this.
+                ctx.scene.push_layer_with_opacity(
+                    rect.expand(style.ring_width + 1.0),
+                    style.disabled_opacity,
                 );
+            }
+            let mut regions = crate::components::toggle_state(ctx.scene, rect, state, &painted);
+            if use_layer {
+                ctx.scene.pop_layer();
+            }
+            if let Some(label_rect) = label_rect {
+                regions =
+                    crate::components::toggle_label(ctx.scene, regions, label_rect, label, &style);
             }
 
             ctx.hits.push(HitTestEntry {
@@ -2102,28 +2106,14 @@ pub mod builtins {
                 node: node.id,
                 action: None,
                 disabled,
-                corner_radii: CornerRadii::all(regions.hit_rect.size.height * 0.5),
+                corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
                 transform: None,
             });
-            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            ctx.cursor_y = (y + size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
-        }
-    }
-
-    /// Dim every color in a [`ToggleStyle`] by `factor`, mirroring
-    /// `render_button`'s own disabled treatment (#506) — geometry fields
-    /// (`track_stroke_width`, `thumb_inset`, `hit_padding`) are untouched.
-    fn dim_toggle_style(style: ToggleStyle, factor: f32) -> ToggleStyle {
-        ToggleStyle {
-            off_fill: style.off_fill.multiply_alpha(factor),
-            on_fill: style.on_fill.multiply_alpha(factor),
-            track_stroke: style.track_stroke.multiply_alpha(factor),
-            thumb_fill: style.thumb_fill.multiply_alpha(factor),
-            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
-            ..style
         }
     }
 
@@ -3910,19 +3900,26 @@ mod tests {
         assert_eq!(hits[0].action, None);
         assert!(!hits[0].disabled);
         assert_eq!(scene.primitives.len(), 2, "toggle paints track and thumb");
+        // The track, 32 by 18.4, keeps its quad; the round thumb is a path
+        // under `slug`.
+        assert!(matches!(
+            scene.primitives[0],
+            crate::types::Primitive::Quad(_)
+        ));
         #[cfg(not(feature = "slug"))]
-        assert!(scene
-            .primitives
-            .iter()
-            .all(|p| matches!(p, crate::types::Primitive::Quad(_))));
+        assert!(matches!(
+            scene.primitives[1],
+            crate::types::Primitive::Quad(_)
+        ));
         #[cfg(feature = "slug")]
-        assert!(scene
-            .primitives
-            .iter()
-            .all(|p| matches!(p, crate::types::Primitive::VectorPathWithBorder { .. })));
+        assert!(matches!(
+            scene.primitives[1],
+            crate::types::Primitive::VectorPath(_)
+        ));
         assert_eq!(
-            cursor_y, 34.0,
-            "toggle must advance the cursor past itself (y + default height 24)"
+            cursor_y,
+            10.0 + theme.toggle().height,
+            "toggle must advance the cursor past itself"
         );
     }
 

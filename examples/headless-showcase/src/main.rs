@@ -46,11 +46,15 @@ fn main() {
     let theme = WgpuTheme::default();
     let mut scene = Scene::new(Size::new(640.0, 320.0));
 
+    let switch = theme.toggle();
     toggle(
         &mut scene,
-        Rect::new(Point::new(20.0, 150.0), Size::new(40.0, 20.0)),
+        Rect::new(
+            Point::new(20.0, 150.0),
+            Size::new(switch.width, switch.height),
+        ),
         headless_toggle.is_checked(),
-        &theme.toggle(),
+        &switch,
     );
     slider_with_label(
         &mut scene,

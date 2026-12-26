@@ -22,7 +22,6 @@ const PANEL_SIZE: Size = Size::new(280.0, 232.0);
 const PANEL_MARGIN: f32 = 24.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_GAP: f32 = 8.0;
-const TOGGLE_SIZE: Size = Size::new(44.0, 24.0);
 
 /// Smallest logical viewport in which the whole HUD (top bar, badge and the
 /// full panel including its toggle) is visible and non-overlapping. Hosts
@@ -129,9 +128,10 @@ impl HudLayout {
             )
         });
         let toggle_y = rows[MENU_ITEMS.len() - 1].origin.y + ROW_HEIGHT + 20.0;
+        let switch = WgpuTheme::default().toggle();
         let toggle = Rect::new(
-            Point::new(content_x + content_w - TOGGLE_SIZE.width, toggle_y),
-            TOGGLE_SIZE,
+            Point::new(content_x + content_w - switch.width, toggle_y),
+            Size::new(switch.width, switch.height),
         );
         Self {
             panel,

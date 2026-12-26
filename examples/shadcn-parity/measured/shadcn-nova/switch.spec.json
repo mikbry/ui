@@ -89,8 +89,10 @@
     "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
   },
   "verify": {
-    "renderers": ["dom"],
+    "renderers": ["dom", "webgpu"],
     "control": "{specimen} input.switch[role=switch]",
-    "skip": { "card": "true" }
+    "skip": { "card": "true" },
+    "node": "s-{size}-{checked}-{disabled}-{invalid}-{card}",
+    "shapes": { "switch/root": 0, "switch/thumb": 1, "switch/hit-area": "hit" }
   }
 }

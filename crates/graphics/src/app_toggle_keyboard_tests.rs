@@ -323,7 +323,7 @@ fn toggle_unobserved_roundtrip_preserves_the_release_gesture() {
 }
 
 #[test]
-fn toggle_focus_and_pressed_paint_are_independent_of_checked_value() {
+fn toggle_focus_paints_a_ring_and_a_held_key_changes_nothing() {
     let (mut app, _, id) = fixture();
     app.set_focused_node(None);
     app.rebuild_scene_from_tree();
@@ -335,9 +335,9 @@ fn toggle_focus_and_pressed_paint_are_independent_of_checked_value() {
     let space = PhysicalKey::Code(KeyCode::Space);
     assert!(app.handle_activation_key(space, " ", true, false));
     app.rebuild_scene_from_tree();
-    assert_ne!(
+    assert_eq!(
         focused, app.scene.primitives,
-        "held key must paint pressed chrome"
+        "the reference shows nothing on a held switch"
     );
     assert!(!checked(&app, id));
     app.cancel_pending_activation_key();

@@ -234,6 +234,8 @@ pub use textarea::{
 #[cfg(native_shell)]
 pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};
-pub(crate) use toggle::measure_label_width;
-pub use toggle::{toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_GAP_PX};
+pub(crate) use toggle::{measure_label_width, toggle_label, ToggleMetrics};
+pub use toggle::{
+    toggle, toggle_state, toggle_with_label, ToggleRegions, ToggleState, TOGGLE_LABEL_GAP_PX,
+};
 pub use tooltip::{tooltip, tooltip_rect, TooltipPlacement, TOOLTIP_GAP_PX};

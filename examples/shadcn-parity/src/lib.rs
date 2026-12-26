@@ -574,11 +574,11 @@ pub fn badges(harness: bool) -> View {
 /// one — this row exercises that fix end to end instead of dodging it
 /// with a longer label.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
-pub fn toggles(harness: bool) -> View {
+pub fn toggles(harness: bool, size: &str) -> View {
     // `mt-6` = `mikui.css`'s `.parity-toggle-row { margin-top: 1.5rem }`.
     View::new()
         .class(harness_class(
-            "parity-toggle-row flex flex-wrap items-center gap-4 mt-6",
+            &format!("parity-toggle-row flex flex-wrap items-center gap-4 mt-6 {size}"),
             harness,
         ))
         .child(
@@ -1339,7 +1339,9 @@ fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) ->
         // were — only the stack's total height (and everything measured
         // relative to it) shifts, by exactly these four rows' own height.
         .child(badges(harness))
-        .child(toggles(harness))
+        // A whole-pixel height: a Switch alone is 18.4 px high, and Graphics
+        // would draw the rows below between pixels.
+        .child(toggles(harness, "h-6"))
         .child(sliders(harness))
         .child(toggle_groups(harness))
         // Append #271's menu triggers and #274's Table in that order.
@@ -1466,7 +1468,7 @@ mod web {
             .child(inputs(true))
             .child(scroll_area(true))
             .child(badges(true))
-            .child(toggles(true))
+            .child(toggles(true, ""))
             .child(sliders(true))
             .child(toggle_groups(true))
             .child(menu_triggers(true))
@@ -1569,6 +1571,12 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
         )
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
+    }
+    // The specimens compare drawing under the reference's tokens, whose
+    // destructive colour is opaque.
+    #[cfg(target_arch = "wasm32")]
+    if viewer::selected().as_deref() == Some("switch-specimens") {
+        theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
     // and its children, and normalize only the page clear color.
@@ -1989,6 +1997,29 @@ mod canvas_demo {
                     Some(serde_json::json!({"id": id, "example": describe(tree, &boxes, example)}))
                 });
                 serde_json::Value::Array(examples.collect()).to_string()
+            })
+        })
+    }
+
+    /// Each custom node's properties, box, hit rects and painted shapes.
+    #[wasm_bindgen]
+    pub fn debug_painted_shapes() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let painted = canvas.debug_painted_shapes();
+            canvas.inspect(|tree, _| {
+                let nodes = painted.into_iter().filter_map(|(id, mut node)| {
+                    let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+                        return None;
+                    };
+                    node["kind"] = serde_json::json!(type_name);
+                    node["props"] = props.clone();
+                    Some(node)
+                });
+                serde_json::Value::Array(nodes.collect()).to_string()
             })
         })
     }
@@ -4297,7 +4328,7 @@ mod tests {
     /// | input-row         | 180               | 180                    | 180                 |
     /// | scroll-area       | 192               | 192                    | 192 (explicit h-48) |
     /// | badge-row         | 22                | 22                     | 22                  |
-    /// | toggle-row        | 21                | 24                     | 24 (native, kept)   |
+    /// | toggle-row        | 21                | 24                     | 24 (`h-6`, kept)    |
     /// | slider-row        | 56                | 64                     | 64 (native, kept)   |
     /// | toggle-group-row  | 36                | 32                     | 36 (**this fix**)   |
     ///
@@ -4339,13 +4370,13 @@ mod tests {
     /// internally-consistent value (195) as a regression guard only.
     ///
     /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
-    /// deliberately **not** asserted against the DOM column above. The DOM
-    /// Switch has a measured size that the walker does not use yet, and
+    /// deliberately **not** asserted against the DOM column above. The canvas
+    /// toggle row is given a whole-pixel height (see `canvas_root`), and
     /// `<input type="range">` (`render_slider`) has no explicit CSS
     /// `height`: its rendered height is the browser's own widget chrome,
     /// which has no principled value to converge on. The assertions below
-    /// pin the walker's own track heights (`crate::components::toggle`'s
-    /// `24.0`, `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`)
+    /// pin the walker's own row heights (the toggle row's `h-6`,
+    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`)
     /// against an accidental regression, without claiming DOM parity.
     ///
     /// `toggle-group-row` was the one real, CSS-governed divergence this
