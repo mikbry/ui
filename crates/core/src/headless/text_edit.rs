@@ -65,7 +65,7 @@
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::ComponentState;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::GraphemeCursor;
 
 /// Cursor/selection/composition state for a single-line editable text field.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -619,23 +619,42 @@ fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
 pub fn word_range(text: &str, at: usize) -> std::ops::Range<usize> {
     // A whole grapheme cluster is of one kind.
     fn is_word(cluster: &str) -> bool {
+        #[cfg(test)]
+        tests::LOOKED_AT.set(tests::LOOKED_AT.get() + 1);
         cluster.chars().any(|c| c.is_alphanumeric() || c == '_')
     }
     if at >= text.len() {
         return at..at;
     }
-    let mut run = 0..0;
-    let mut class = None;
-    for (start, cluster) in text.grapheme_indices(true) {
-        let word = is_word(cluster);
-        if class != Some(word) {
-            if run.contains(&at) {
-                break;
-            }
-            class = Some(word);
-            run.start = start;
+    let mut inside = at;
+    while !text.is_char_boundary(inside) {
+        inside -= 1;
+    }
+    // Only the clusters of the word and the two around it are segmented. With
+    // all of the text as its one chunk, a cursor never asks for more, so its
+    // calls cannot fail.
+    let cursor = |from| GraphemeCursor::new(from, text.len(), true);
+    let mut back = cursor(inside);
+    let start = if matches!(back.is_boundary(text, 0), Ok(true)) {
+        inside
+    } else {
+        back.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    };
+    let mut ahead = cursor(start);
+    let mut next = || ahead.next_boundary(text, 0).ok().flatten();
+    let mut run = start..next().unwrap_or(text.len());
+    let word = is_word(&text[run.clone()]);
+    while let Ok(Some(previous)) = back.prev_boundary(text, 0) {
+        if is_word(&text[previous..run.start]) != word {
+            break;
         }
-        run.end = start + cluster.len();
+        run.start = previous;
+    }
+    while let Some(end) = next() {
+        if is_word(&text[run.end..end]) != word {
+            break;
+        }
+        run.end = end;
     }
     run
 }
@@ -651,6 +670,128 @@ pub fn line_range(text: &str, at: usize) -> std::ops::Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    std::thread_local! {
+        /// The clusters that [`word_range`] has looked at.
+        pub(super) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The word of `at`, found by segmenting from the beginning of the text.
+    fn word_from_the_start(text: &str, at: usize) -> std::ops::Range<usize> {
+        if at >= text.len() {
+            return at..at;
+        }
+        let mut run = 0..0;
+        let mut class = None;
+        for (start, cluster) in text.grapheme_indices(true) {
+            let word = cluster.chars().any(|c| c.is_alphanumeric() || c == '_');
+            if class != Some(word) {
+                if run.contains(&at) {
+                    break;
+                }
+                class = Some(word);
+                run.start = start;
+            }
+            run.end = start + cluster.len();
+        }
+        run
+    }
+
+    #[test]
+    fn a_word_found_from_the_middle_is_the_one_found_from_the_start() {
+        let flag = "\u{1f1eb}";
+        let pieces = [
+            "a",
+            "b",
+            "_",
+            "7",
+            " ",
+            "!",
+            "\u{301}",
+            "\u{308}",
+            "\u{200d}",
+            "\u{200c}",
+            "\r",
+            "\n",
+            flag,
+            "\u{1f1f7}",
+            "\u{1100}",
+            "\u{1161}",
+            "\u{11a8}",
+            "\u{ac00}",
+            "\u{ac01}",
+            "\u{1f469}",
+            "\u{1f4bb}",
+            "\u{1f3fd}",
+            "\u{fe0f}",
+            "\u{20e3}",
+            "\u{600}",
+            "\u{903}",
+            "\u{915}",
+            "\u{94d}",
+            "\u{93c}",
+            "\u{93f}",
+            "\u{e01}",
+            "\u{e33}",
+            "\u{e0020}",
+            "\u{2764}",
+        ];
+        let mut texts: Vec<String> = [
+            "",
+            "cafe\u{301}s au lait",
+            "one\r\ntwo\r\n\r\nthree\n\rfour",
+            "\u{1f469}\u{200d}\u{1f4bb} a\u{200d}b \u{1f469}\u{1f3fd}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{1100}\u{1100}\u{1161}\u{11a8}\u{11a8} \u{ac00}\u{11a8}\u{ac01}\u{1161}",
+            "\u{915}\u{94d}\u{915}\u{93c}\u{94d}\u{200d}\u{94d}\u{915}\u{94d}\u{915}x \u{915}\u{94d}\u{94d}\u{915}",
+        ]
+        .map(str::to_owned)
+        .into();
+        // Runs of flags, odd and even, alone and between other things.
+        for count in 1..10 {
+            let run = flag.repeat(count);
+            texts.push(run.clone());
+            texts.push(format!("a{run}b"));
+            texts.push(format!(" {run}\u{301}{run} "));
+            texts.push(format!("{run}\u{200d}{run}"));
+        }
+        // Every pair and then longer mixtures, the same on each run.
+        for first in pieces {
+            for second in pieces {
+                texts.push(format!("{first}{second}"));
+                texts.push(format!("x{first}{second}{first} {second}"));
+            }
+        }
+        let mut seed = 1_u64;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                text.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            texts.push(text);
+        }
+        for text in texts {
+            // Offsets inside a character and past the end too.
+            for at in 0..=text.len() + 1 {
+                assert_eq!(
+                    word_range(&text, at),
+                    word_from_the_start(&text, at),
+                    "{text:?} at {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_work_for_a_word_does_not_grow_with_the_text_before_it() {
+        let text = "word ".repeat(200_000);
+        let at = text.len() - 3;
+        LOOKED_AT.set(0);
+        assert_eq!(word_range(&text, at), at - 2..at + 2);
+        // The word, and the cluster on each side that ends it.
+        assert!(LOOKED_AT.get() <= 6, "{}", LOOKED_AT.get());
+    }
 
     /// The word of each character of `text`, without repeats.
     fn words(text: &str) -> Vec<&str> {

@@ -410,9 +410,18 @@ pub(crate) struct TextSelectionFrame {
     /// In paint order, each with the number of hit entries painted before it.
     texts: Vec<(HitTestEntry, usize)>,
     by_node: HashMap<NodeId, usize>,
+    /// Whether the last press on selectable text came after the last move of
+    /// the focus. A press can leave the focus where it is.
+    pub(crate) press_after_focus: bool,
 }
 
 impl TextSelectionFrame {
+    /// The focus moved, or was asked to move to the node that has it.
+    #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window to focus"))]
+    pub(crate) fn focus_moved(&mut self) {
+        self.press_after_focus = false;
+    }
+
     /// Take the selection from the window's state for a walk.
     #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window to lend it"))]
     pub(crate) fn lend(&mut self, window: &mut InteractionState) {

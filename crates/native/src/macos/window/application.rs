@@ -75,6 +75,9 @@ impl AppKitEventRef<'_> {
 /// event once, including events consumed by a UI router.
 pub enum AppKitEvent<'event> {
     BeforeDispatch(AppKitEventRef<'event>),
+    /// An event was dispatched, or a
+    /// [command](super::AppKitCommandAttachment) arrived that no event of the
+    /// window carries.
     AfterDispatch,
     /// Render pending work here, including during native resize tracking.
     BeforeWaiting,

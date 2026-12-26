@@ -114,6 +114,8 @@ mod appkit_input;
 pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
+#[cfg(not(target_arch = "wasm32"))]
+mod commands;
 #[cfg(any(
     all(target_os = "macos", feature = "appkit-host"),
     all(target_os = "windows", feature = "windows-accessibility"),
@@ -4632,6 +4634,7 @@ impl WgpuApp {
         let closed_a_menu =
             self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
         self.interaction.focused_node = new_focus;
+        self.text_selection.focus_moved();
         if self.navigation_pointer_press && self.pointer.armed().is_some() {
             self.pointer.cancel();
             self.update_armed_node();
@@ -4695,6 +4698,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn restore_modal_focus(&mut self, new_focus: Option<NodeId>) {
         self.interaction.focused_node = new_focus;
+        self.text_selection.focus_moved();
         self.invalidate_focus_paint();
     }
 
@@ -4903,6 +4907,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
         self.dismiss_popovers_for_focus(new_focus);
+        self.text_selection.focus_moved();
         if Some(new_focus) == self.interaction.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
@@ -7231,7 +7236,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Backspace) => state.backspace(),
             PhysicalKey::Code(KeyCode::Delete) => state.delete(),
             _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
-                state.select_all()
+                return self.select_all_text_field()
             }
             // #329: a Ctrl/Cmd-held key with no assigned shortcut above
             // must be a no-op, not fall through to insertion. Without
@@ -7547,7 +7552,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Backspace) => CommandKey::Backspace,
             PhysicalKey::Code(KeyCode::Delete) => CommandKey::Delete,
             _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
-                CommandKey::SelectAll
+                return self.select_all_command_query()
             }
             // #329, same guard as `apply_focused_text_field_key`'s own.
             _ if self.ctrl_held || self.cmd_held => return false,
@@ -7821,7 +7826,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Delete) => state.delete(),
             PhysicalKey::Code(KeyCode::Enter) => state.insert_newline(),
             _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
-                state.select_all()
+                return self.select_all_textarea()
             }
             _ if self.ctrl_held || self.cmd_held => return false,
             _ => match text {
@@ -7990,9 +7995,9 @@ impl WgpuApp {
         let Key::Character(ch) = logical_key else {
             return None;
         };
-        // Ordinary text is selected only where no field has a range.
+        // A field's range, else the selected ordinary text.
         let selected = (ch.eq_ignore_ascii_case("c") && self.clipboard_host().is_some())
-            .then(|| self.text_to_copy())
+            .then(|| self.text_for_copy())
             .flatten();
         let core = self.core.as_ref()?;
         let platform_host = self.clipboard_host()?;
@@ -8073,9 +8078,7 @@ impl WgpuApp {
             return Some(false);
         }
         if ch.eq_ignore_ascii_case("c") {
-            if let Some(text) = self.copy_focused_editable_selection() {
-                let _ = platform_host.copy_to_clipboard(&text);
-            }
+            // Nothing is selected: `selected` has a field's range too.
             Some(false)
         } else if ch.eq_ignore_ascii_case("x") {
             let Some(text) = self.copy_focused_editable_selection() else {

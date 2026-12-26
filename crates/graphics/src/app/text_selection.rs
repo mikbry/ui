@@ -53,6 +53,7 @@ impl WgpuApp {
             press.changed = self.drop_text_selection();
             return press;
         };
+        self.text_selection.press_after_focus = true;
         self.refresh_selection();
         let extends = self.shift_held
             && self.core.as_ref().is_some_and(|core| {
@@ -197,7 +198,7 @@ impl WgpuApp {
 
     /// All of the selected text. A selected row that is not mounted is built
     /// to be read and removed again. `None`, so that nothing is copied, when
-    /// nothing is selected, a row cannot be read, or the tree changes on the
+    /// there is nothing to write, a row cannot be read, or the tree changes on the
     /// way.
     fn whole_selected_text(&mut self) -> Option<String> {
         let owner = Rc::clone(self.core.as_ref()?);
@@ -221,7 +222,8 @@ impl WgpuApp {
             }
             match step {
                 Ok(true) => {}
-                Ok(false) => return copy.finish(),
+                // An empty text would replace what the clipboard holds.
+                Ok(false) => return copy.finish().filter(|text| !text.is_empty()),
                 Err(error) => {
                     eprintln!("mikui-graphics: nothing was copied: {error}");
                     return None;
@@ -236,23 +238,13 @@ impl WgpuApp {
         if !self.is_select_all_shortcut(logical_key) || self.editor_focused() {
             return None;
         }
-        // The focus before the selection: a press on text moves or clears the
-        // focus, so a focus that is there is the later of the two.
-        let container = {
-            let core = self.core.as_ref()?.borrow();
-            let tree = core.tree();
-            let focused = self
-                .interaction
-                .focused_node
-                .and_then(|node| selection_container(tree, node))
-                .filter(|&container| self.overlay_allows(tree, container));
-            focused.or_else(|| {
-                self.interaction
-                    .text_selection(tree)
-                    .map(|selection| selection.container)
-                    .filter(|&container| self.overlay_allows(tree, container))
-            })?
-        };
+        self.select_all_text()
+    }
+
+    /// Select all of the container of the focused node, or of the selection.
+    /// `None` when there is no container to select.
+    pub(super) fn select_all_text(&mut self) -> Option<bool> {
+        let container = self.select_all_container()?;
         let mut selected = false;
         let changed = self.change_text_selection(|selection, tree| {
             selected = selection.select_all(tree, container);
@@ -260,7 +252,29 @@ impl WgpuApp {
         selected.then_some(changed)
     }
 
-    fn editor_focused(&self) -> bool {
+    /// The container of the focused node, or of the selection: of the one that
+    /// came last, a focus move or a press on text, else of the other.
+    pub(super) fn select_all_container(&self) -> Option<NodeId> {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        let focused = self
+            .interaction
+            .focused_node
+            .and_then(|node| selection_container(tree, node))
+            .filter(|&container| self.overlay_allows(tree, container));
+        let selected = self
+            .interaction
+            .text_selection(tree)
+            .map(|selection| selection.container)
+            .filter(|&container| self.overlay_allows(tree, container));
+        if self.text_selection.press_after_focus {
+            selected.or(focused)
+        } else {
+            focused.or(selected)
+        }
+    }
+
+    pub(super) fn editor_focused(&self) -> bool {
         let Some(core) = &self.core else { return false };
         let core = core.borrow();
         let tree = core.tree();
@@ -290,7 +304,7 @@ impl WgpuApp {
     }
 
     /// A popover can open or close before the next frame.
-    fn see_open_popovers(&mut self) {
+    pub(super) fn see_open_popovers(&mut self) {
         self.interaction.open_popovers = self.popovers.panels().map(|parts| parts.panel).collect();
     }
 

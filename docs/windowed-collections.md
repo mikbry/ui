@@ -66,6 +66,8 @@ of a double click is a click too: the row acts on it, and the second click, whic
 takes the word, does not act again. The panel of a popover is selected and copied
 only while it is open. An empty table row between two others keeps its place in
 the copy, as a line of tabs.
+In an owned AppKit window, menu items made with `MenuItem::copy` and
+`MenuItem::select_all` do the same as the two shortcuts.
 
 A selection can reach rows that are not mounted, and a copy has all of it. Only
 the copy does work for them: it calls the row factory once for each selected row

@@ -13,7 +13,8 @@ use mikui_runtime::windowed::ReadRowError;
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
 use super::{
-    collect, path, shown, texts_under, walk, Bounds, CopiedText, Found, TextPosition, END,
+    collect, hidden_around, is_container, path, shown, texts_under, walk, Bounds, CopiedText,
+    Found, TextPosition, END,
 };
 use crate::interaction::InteractionState;
 
@@ -47,6 +48,48 @@ enum Step {
         first: Option<(usize, Cut)>,
         last: Option<(usize, Cut)>,
     },
+}
+
+/// Where the rows of collections are read from.
+enum Rows<'a> {
+    /// A row that is not mounted is built.
+    Built(&'a mut AppTree),
+    /// Only mounted rows are read; `unbuilt` notes that another was wanted.
+    Mounted {
+        tree: &'a AppTree,
+        unbuilt: &'a mut bool,
+    },
+}
+
+impl Rows<'_> {
+    fn tree(&self) -> &AppTree {
+        match self {
+            Self::Built(tree) => tree,
+            Self::Mounted { tree, .. } => tree,
+        }
+    }
+
+    /// Read the row `index` of `area`.
+    fn read(
+        &mut self,
+        area: NodeId,
+        index: usize,
+        read: impl FnOnce(&mut Rows<'_>, NodeId) -> Result<(), CopyError>,
+    ) -> Result<(), CopyError> {
+        match self {
+            Self::Built(tree) => tree
+                .read_windowed_row(area, index, |tree, id| read(&mut Rows::Built(tree), id))
+                .map_err(read_error)?,
+            Self::Mounted { tree, unbuilt } => {
+                let rows = tree.mounted_windowed_rows(area);
+                let Some(&(_, id)) = rows.iter().find(|(at, _)| *at == index) else {
+                    **unbuilt = true;
+                    return Err(CopyError::Changed);
+                };
+                read(&mut Rows::Mounted { tree, unbuilt }, id)
+            }
+        }
+    }
 }
 
 /// Why a copy cannot be complete.
@@ -89,14 +132,68 @@ impl InteractionState {
     /// where [`InteractionState::copied_text`] finds no selection to read.
     /// Nothing is built here.
     pub fn complete_copy(&self, tree: &AppTree) -> Option<CompleteCopy> {
+        // The same checks as for the mounted part.
+        collect(tree, self.text_selection(tree)?, self.sight())?;
+        let mut steps = VecDeque::new();
+        self.copy_steps(tree, &mut |step| {
+            steps.push_back(step);
+            ControlFlow::Continue(())
+        })?;
+        Some(CompleteCopy {
+            steps,
+            copied: self.new_copy(),
+        })
+    }
+
+    /// Whether [`InteractionState::complete_copy`] would give a text that is
+    /// not empty, if only a tab or a line break. No row is built to answer: a
+    /// selected row that is not mounted counts as text. The work ends at the
+    /// first thing that would be written.
+    pub fn copy_would_write(&self, tree: &AppTree) -> bool {
+        let mut copy = CompleteCopy {
+            steps: VecDeque::new(),
+            copied: self.new_copy(),
+        };
+        copy.copied.measure = true;
+        let mut writes = false;
+        self.copy_steps(tree, &mut |step| {
+            copy.steps.push_back(step);
+            while !copy.steps.is_empty() {
+                let mut unbuilt = false;
+                let read = copy.advance(&mut Rows::Mounted {
+                    tree,
+                    unbuilt: &mut unbuilt,
+                });
+                writes = unbuilt || !copy.copied.text.is_empty();
+                if writes || read.is_err() {
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        });
+        writes
+    }
+
+    /// Give `visit` what a copy of the selection has to read, in order, until
+    /// it breaks. `None` when there is no selection to read.
+    fn copy_steps(
+        &self,
+        tree: &AppTree,
+        visit: &mut dyn FnMut(Step) -> ControlFlow<()>,
+    ) -> Option<()> {
         let selection = self.text_selection(tree)?;
         if selection.is_empty() {
             return None;
         }
         let sight = self.sight();
         let container = selection.container;
-        // The same checks as for the mounted part.
-        collect(tree, selection, sight)?;
+        // The checks that cost the same for any selection.
+        if !is_container(tree, container) || hidden_around(tree, container, sight) {
+            return None;
+        }
+        if !selection.anchor.exists(tree) || !selection.focus.exists(tree) {
+            return None;
+        }
         let (first, last) = selection.ordered(tree)?;
         let low = path(tree, container, first.anchor_node())?;
         let high = path(tree, container, last.anchor_node())?;
@@ -104,7 +201,6 @@ impl InteractionState {
             low: Some(&low),
             high: Some(&high),
         };
-        let mut steps = VecDeque::new();
         let _ = walk(tree, container, bounds, false, &mut |item| {
             let (Found::Text(node) | Found::Area(node) | Found::TableRow(node)) = item;
             if !shown(tree, node, container, sight) {
@@ -116,12 +212,12 @@ impl InteractionState {
                         TextPosition::Node { node: of, offset } if of == node => Some(offset),
                         _ => None,
                     };
-                    steps.push_back(Step::Text {
+                    visit(Step::Text {
                         node,
                         range: offset(first).unwrap_or(0)..offset(last).unwrap_or(END),
-                    });
+                    })
                 }
-                Found::TableRow(row) => steps.push_back(Step::TableRow { row, container }),
+                Found::TableRow(row) => visit(Step::TableRow { row, container }),
                 Found::Area(area) => {
                     let cut = |end: TextPosition| match end {
                         TextPosition::Row {
@@ -136,20 +232,16 @@ impl InteractionState {
                     let count = tree.windowed_rows(area).map_or(0, |rows| rows.count);
                     let from = first.map_or(0, |(row, _)| row);
                     let to = last.map_or(count, |(row, _)| row.saturating_add(1).min(count));
-                    steps.push_back(Step::Rows {
+                    visit(Step::Rows {
                         area,
                         rows: from..to,
                         first,
                         last,
-                    });
+                    })
                 }
             }
-            ControlFlow::Continue(())
         });
-        Some(CompleteCopy {
-            steps,
-            copied: self.new_copy(),
-        })
+        Some(())
     }
 }
 
@@ -158,14 +250,18 @@ impl CompleteCopy {
     /// At most one row of an outermost collection is built, with the rows of
     /// the collections inside it.
     pub fn step(&mut self, tree: &mut AppTree) -> Result<bool, CopyError> {
+        self.advance(&mut Rows::Built(tree))
+    }
+
+    fn advance(&mut self, source: &mut Rows<'_>) -> Result<bool, CopyError> {
         match self.steps.front_mut() {
             None => {}
             Some(Step::Text { node, range }) => {
-                self.copied.add(tree, *node, range.clone());
+                self.copied.add(source.tree(), *node, range.clone());
                 self.steps.pop_front();
             }
             Some(Step::TableRow { row, container }) => {
-                self.copied.table_row(tree, *row, *container);
+                self.copied.table_row(source.tree(), *row, *container);
                 self.steps.pop_front();
             }
             Some(Step::Rows {
@@ -181,7 +277,7 @@ impl CompleteCopy {
                             end.filter(|&(at, _)| at == row).map(|(_, cut)| cut)
                         };
                         let cuts = of(first).unwrap_or(ROW_START)..of(last).unwrap_or(ROW_END);
-                        self.read_row(tree, area, row, cuts)?;
+                        self.read_row(source, area, row, cuts)?;
                     }
                     None => {
                         self.steps.pop_front();
@@ -199,16 +295,18 @@ impl CompleteCopy {
 
     fn read_row(
         &mut self,
-        tree: &mut AppTree,
+        source: &mut Rows<'_>,
         area: NodeId,
         row: usize,
         cuts: Range<Cut>,
     ) -> Result<(), CopyError> {
-        let mounted = tree
+        let mounted = source
+            .tree()
             .mounted_windowed_rows(area)
             .iter()
             .any(|&(at, _)| at == row);
-        tree.read_windowed_row(area, row, |tree, id| {
+        source.read(area, row, |source, id| {
+            let tree = source.tree();
             let items = items(tree, id);
             if !items.iter().any(|item| matches!(item, Found::Area(_))) {
                 let plain = |(nth, offset): Cut| (nth.unwrap_or(0), offset);
@@ -254,25 +352,25 @@ impl CompleteCopy {
                 to,
                 ended: false,
             };
-            self.read_nested(tree, id, &mut span)
+            self.read_nested(source, id, &mut span)
         })
-        .map_err(read_error)?
     }
 
     /// Read the row `id`, and every row of the collections inside it.
     fn read_nested(
         &mut self,
-        tree: &mut AppTree,
+        source: &mut Rows<'_>,
         id: NodeId,
         span: &mut Span,
     ) -> Result<(), CopyError> {
         // Reading a row inside this one leaves it as it is. A factory that
         // edits a row that is itself temporary shows here and nowhere else.
-        let revision = tree.subtree_revision(id);
-        for item in items(tree, id) {
+        let revision = source.tree().subtree_revision(id);
+        for item in items(source.tree(), id) {
             if span.ended {
                 break;
             }
+            let tree = source.tree();
             match item {
                 Found::Text(node) => {
                     if span.from.is_some_and(|(from, _)| from != node) {
@@ -321,11 +419,8 @@ impl CompleteCopy {
                         if span.ended {
                             break;
                         }
-                        tree.read_windowed_row(area, row, |tree, id| {
-                            self.read_nested(tree, id, span)
-                        })
-                        .map_err(read_error)??;
-                        if tree.subtree_revision(id) != revision {
+                        source.read(area, row, |source, id| self.read_nested(source, id, span))?;
+                        if source.tree().subtree_revision(id) != revision {
                             return Err(CopyError::Changed);
                         }
                     }
