@@ -42,10 +42,12 @@ impl WgpuApp {
 
     /// Whether a copy would write something, and whether Select all would
     /// select something. No row is built to answer.
-    pub(crate) fn command_availability(&self) -> (bool, bool) {
+    pub(crate) fn command_availability(&mut self) -> (bool, bool) {
         if self.preedit.is_some() {
             return (false, false);
         }
+        // As Select all sees them.
+        self.see_open_popovers();
         (self.can_copy(), self.can_select_all())
     }
 
@@ -92,10 +94,6 @@ impl WgpuApp {
     fn can_select_all(&self) -> bool {
         if self.editor_focused() {
             return self.editor_has_text();
-        }
-        // Without selectable text there is nothing to look up.
-        if !self.text_selection.has_texts() && self.interaction.text_selection.is_none() {
-            return false;
         }
         let Some(container) = self.select_all_container() else {
             return false;

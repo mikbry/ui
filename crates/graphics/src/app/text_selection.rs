@@ -53,6 +53,7 @@ impl WgpuApp {
             press.changed = self.drop_text_selection();
             return press;
         };
+        self.text_selection.press_after_focus = true;
         self.refresh_selection();
         let extends = self.shift_held
             && self.core.as_ref().is_some_and(|core| {
@@ -249,9 +250,8 @@ impl WgpuApp {
         selected.then_some(changed)
     }
 
-    /// The container of the focused node, or else of the selection. The focus
-    /// comes first: a press on text moves or clears it, so a focus that is
-    /// there is the later of the two.
+    /// The container of the focused node, or of the selection: of the one that
+    /// came last, a focus move or a press on text, else of the other.
     pub(super) fn select_all_container(&self) -> Option<NodeId> {
         let core = self.core.as_ref()?.borrow();
         let tree = core.tree();
@@ -260,12 +260,16 @@ impl WgpuApp {
             .focused_node
             .and_then(|node| selection_container(tree, node))
             .filter(|&container| self.overlay_allows(tree, container));
-        focused.or_else(|| {
-            self.interaction
-                .text_selection(tree)
-                .map(|selection| selection.container)
-                .filter(|&container| self.overlay_allows(tree, container))
-        })
+        let selected = self
+            .interaction
+            .text_selection(tree)
+            .map(|selection| selection.container)
+            .filter(|&container| self.overlay_allows(tree, container));
+        if self.text_selection.press_after_focus {
+            selected.or(focused)
+        } else {
+            focused.or(selected)
+        }
     }
 
     pub(super) fn editor_focused(&self) -> bool {
@@ -298,7 +302,7 @@ impl WgpuApp {
     }
 
     /// A popover can open or close before the next frame.
-    fn see_open_popovers(&mut self) {
+    pub(super) fn see_open_popovers(&mut self) {
         self.interaction.open_popovers = self.popovers.panels().map(|parts| parts.panel).collect();
     }
 

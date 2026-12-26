@@ -3,8 +3,8 @@
 use std::num::NonZeroU32;
 
 use mikui_core::components::{
-    Command, InputOtp, Mikui, ScrollArea, Table, TableCell, TableRow, Text, TextField, Textarea,
-    View,
+    Button, Command, InputOtp, Mikui, Popover, ScrollArea, Table, TableCell, TableRow, Text,
+    TextField, Textarea, View,
 };
 use mikui_native::appkit::AppKitCommand;
 use mikui_runtime::TextFieldKind;
@@ -259,4 +259,117 @@ fn select_all_reaches_a_command_query_and_leaves_a_code_input_alone() {
     assert_eq!(w.available(), (false, false));
     w.command_select_all();
     assert_eq!(w.selected(), None);
+}
+
+/// A container whose only texts are in a popover.
+fn only_a_popover() -> (Window, NodeId) {
+    let mut w = window(
+        Mikui::new()
+            .child(column().child(Popover::new("Show", "popover title").child(Text::new("body")))),
+    );
+    let trigger = w.node("Show");
+    assert!(w.app.focus_node(trigger));
+    w.app.update_frame();
+    (w, trigger)
+}
+
+fn popover_parts(w: &Window) -> mikui_core::components::popover::Parts {
+    let core = w.core.as_ref().unwrap().borrow();
+    let tree = core.tree();
+    let parts = tree
+        .nodes()
+        .find_map(|node| mikui_core::components::popover::Parts::for_trigger(tree, node.id));
+    parts.unwrap()
+}
+
+#[test]
+fn select_all_is_enabled_for_a_popover_as_it_is_now() {
+    let (mut w, _) = only_a_popover();
+    assert_eq!(w.app.command_availability(), (false, false), "closed");
+    let parts = popover_parts(&w);
+    let core = w.core.clone().unwrap();
+    // No frame after either change.
+    w.app.popovers.open(core.borrow().tree(), parts);
+    assert!(w.app.command_availability().1, "just opened");
+    w.app.update_frame();
+    assert!(w.app.command_availability().1, "open");
+    assert!(w.app.popovers.close().is_some());
+    assert!(!w.app.command_availability().1, "just closed");
+}
+
+#[test]
+fn both_copies_agree_about_a_closed_popover() {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("before"))
+                .child(Popover::new("Show", "popover title").child(Text::new("body")))
+                .child(Text::new("after")),
+        ),
+    );
+    let parts = popover_parts(&w);
+    let core = w.core.clone().unwrap();
+    let at = w.start("before");
+    w.click(at);
+    // After the press, which would close it.
+    w.app.popovers.open(core.borrow().tree(), parts);
+    w.app.update_frame();
+    w.command_select_all();
+    let open = "before\npopover title\nbody\nafter";
+    assert_eq!(w.command_copy().as_deref(), Some(open));
+    assert!(w.app.popovers.close().is_some());
+    // At once, and after a frame.
+    for _ in 0..2 {
+        assert_eq!(w.command_copy().as_deref(), Some("before\nafter"));
+        let whole = {
+            let tree = core.borrow();
+            let copy = w.app.interaction.complete_copy(tree.tree());
+            drop(tree);
+            let mut copy = copy.unwrap();
+            while copy.step(core.borrow_mut().tree_mut()).unwrap() {}
+            copy.finish()
+        };
+        assert_eq!(whole.as_deref(), Some("before\nafter"));
+        w.app.update_frame();
+    }
+}
+
+/// The platform's command and the shortcut choose the container alike.
+#[test]
+fn the_select_all_command_takes_the_press_that_kept_the_focus() {
+    let navigation = View::new()
+        .class("flex flex-col")
+        .child(
+            column()
+                .child(Button::new("act").on_press(|| {}))
+                .child(Text::new("a one")),
+        )
+        .child(column().child(Text::new("b one")));
+    let mut app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(crate::sidebar::WgpuSidebar::new(
+            "Navigation",
+            navigation,
+            View::new(),
+        ))
+        .into_app();
+    let clipboard = Rc::new(Clipboard::default());
+    app.set_platform_host(clipboard.clone());
+    app.resize_scene_viewport(crate::types::Size::new(500.0, 600.0));
+    let mut w = Window {
+        app,
+        actions: Vec::new(),
+        clipboard,
+        now: Instant::now(),
+    };
+    let trigger = w.sidebar.as_ref().unwrap().trigger;
+    let at = w.rect(trigger).center();
+    w.click(at);
+    let act = w.node("act");
+    assert!(w.app.focus_node(act));
+    let at = w.start("b one");
+    w.click(at);
+    assert_eq!(w.focused_node, Some(act), "the focus is kept");
+    w.command_select_all();
+    assert_eq!(w.command_copy().as_deref(), Some("b one"));
 }

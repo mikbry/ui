@@ -4581,6 +4581,7 @@ impl WgpuApp {
         let closed_a_menu =
             self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
         self.interaction.focused_node = new_focus;
+        self.text_selection.focus_moved();
         if self.navigation_pointer_press && self.pointer.armed().is_some() {
             self.pointer.cancel();
             self.update_armed_node();
@@ -4644,6 +4645,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn restore_modal_focus(&mut self, new_focus: Option<NodeId>) {
         self.interaction.focused_node = new_focus;
+        self.text_selection.focus_moved();
         self.invalidate_focus_paint();
     }
 
@@ -4852,6 +4854,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
         self.dismiss_popovers_for_focus(new_focus);
+        self.text_selection.focus_moved();
         if Some(new_focus) == self.interaction.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already

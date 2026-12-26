@@ -52,7 +52,10 @@ pub(super) fn parts(
 mod tests {
     use crate::app::appkit_accessibility::{plan, Plan};
     use crate::{WgpuApp, WgpuRendererRegistry};
-    use mikui_core::components::{Mikui, ScrollArea, Table, TableCell, TableRow, Text, View};
+    use mikui_core::components::popover::Parts;
+    use mikui_core::components::{
+        Mikui, Popover, ScrollArea, Table, TableCell, TableRow, Text, View,
+    };
     use mikui_core::text_selection::{selection_container, TextPosition};
     use mikui_runtime::{AppTree, NodeId, NodeKind, TextVariant};
     use std::cell::RefCell;
@@ -232,6 +235,48 @@ mod tests {
         assert!(!shown.is_empty() && shown.len() < 20, "{shown:?}");
         assert!(shown.iter().all(|(name, part)| name == part), "{shown:?}");
         assert_eq!(core.borrow().tree().nodes().count(), built);
+    }
+
+    #[test]
+    fn nothing_of_the_text_of_a_closed_popover_is_selected() {
+        let app = app(Mikui::new().child(
+            column()
+                .child(Text::new("before"))
+                .child(Popover::new("Show", "popover title").child(Text::new("body")))
+                .child(Text::new("after")),
+        ));
+        frame(&app);
+        let core = app.borrow().core().unwrap().clone();
+        let popover = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let popover = tree
+                .nodes()
+                .find_map(|node| Parts::for_trigger(tree, node.id));
+            popover.unwrap()
+        };
+        app.borrow_mut()
+            .popovers
+            .open(core.borrow().tree(), popover);
+        core.borrow_mut().tree_mut().mark_dirty();
+        frame(&app);
+        select(&app, ("before", 0), ("after", 5));
+        let all = parts(&app);
+        assert!(all.contains(&("body".into(), "body".into())), "{all:?}");
+
+        assert!(app.borrow_mut().popovers.close().is_some());
+        core.borrow_mut().tree_mut().mark_dirty();
+        let shown = parts(&app);
+        assert!(
+            shown.iter().all(|(name, part)| {
+                !matches!(&**name, "popover title" | "body") || part.is_empty()
+            }),
+            "{shown:?}"
+        );
+        assert!(
+            shown.contains(&("after".into(), "after".into())),
+            "{shown:?}"
+        );
     }
 
     #[test]

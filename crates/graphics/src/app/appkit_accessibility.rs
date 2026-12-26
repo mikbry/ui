@@ -339,7 +339,7 @@ impl<'window> AppKitAccessibility<'window> {
         }
         self.schedule_idle();
         if let Some(commands) = &self.commands {
-            let (copy, select_all) = self.app.borrow().command_availability();
+            let (copy, select_all) = self.app.borrow_mut().command_availability();
             commands.set_available(copy, select_all);
         }
         result
