@@ -5,13 +5,16 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use mikui_core::components::{Combobox, Mikui};
-use mikui_runtime::AppTree;
+use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui, View};
+use mikui_runtime::{AppTree, Direction, NodeKind};
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_test::*;
-use web_sys::{Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit};
+use web_sys::{
+    Element, Event, HtmlDialogElement, HtmlElement, HtmlInputElement, KeyboardEvent,
+    KeyboardEventInit,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -618,4 +621,323 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
     assert!(owner.upgrade().is_none());
     dispose(root);
     host.remove();
+}
+
+fn event(input: &HtmlInputElement, name: &str) {
+    input.dispatch_event(&Event::new(name).unwrap()).unwrap();
+}
+
+/// Pick an item as the program does, while nothing is interacting.
+fn choose_in_the_model(owner: &Weak<RefCell<AppTree>>, index: usize) {
+    use mikui_core::components::combobox::{self, Interaction};
+    let owner = owner.upgrade().unwrap();
+    let mut tree = owner.borrow_mut();
+    let view = tree.get(tree.root()).unwrap().children[0];
+    let id = tree.get(view).unwrap().children[0];
+    for interaction in [Interaction::Open, Interaction::Choose(index)] {
+        combobox::interact(&mut tree, id, interaction).unwrap();
+    }
+}
+
+fn visible(input: &HtmlInputElement) -> Vec<String> {
+    let list = document()
+        .get_element_by_id(&input.get_attribute("aria-controls").unwrap())
+        .unwrap();
+    let options = list.query_selector_all("[role='option']:not([hidden])");
+    let options = options.unwrap();
+    (0..options.length())
+        .map(|at| options.item(at).unwrap().text_content().unwrap())
+        .collect()
+}
+
+/// Write the input as the input method leaves it, then end the composition.
+fn end_composition(input: &HtmlInputElement, text: &str, order: &[&str]) {
+    input.set_value(text);
+    for &name in order {
+        if name == "blur" {
+            input.blur().unwrap();
+        } else {
+            event(input, name);
+        }
+    }
+}
+
+const ENDS: [&[&str]; 3] = [
+    &["input", "compositionend"],
+    &["compositionend", "input"],
+    &["blur"],
+];
+
+#[wasm_bindgen_test]
+fn a_composing_query_filters_without_rewriting_the_input() {
+    for [first, second, composing] in [["Apple", "Pear", "Pe"], ["תפוח", "אגס", "אג"]] {
+        for order in ENDS {
+            for confirmed in [false, true] {
+                let case = format!("{order:?} confirmed: {confirmed}, {first}");
+                let combo = || Combobox::new("Fruit").item(first).item(second).value(0);
+                let direction = if first == "Apple" {
+                    Direction::Ltr
+                } else {
+                    Direction::Rtl
+                };
+                let view = View::new().direction(direction).child(combo());
+                let (root, _owner) = render_detached(Mikui::new().child(view));
+                let other = mount(Mikui::new().child(combo()));
+                document().body().unwrap().append_child(&root).unwrap();
+                let input = input(&root, "Fruit");
+                input.focus().unwrap();
+                event(&input, "compositionstart");
+                input.set_value(composing);
+                input.set_selection_range(1, 1).unwrap();
+                event(&input, "input");
+                assert_eq!(visible(&input), [second], "{case}");
+                assert_eq!(input.value(), composing, "{case}");
+                assert_eq!(input.selection_start().unwrap(), Some(1), "{case}");
+                assert_eq!(input.selection_end().unwrap(), Some(1), "{case}");
+
+                let text = if confirmed { composing } else { first };
+                end_composition(&input, text, order);
+                if !confirmed || order == ["blur"] {
+                    assert_eq!(input.value(), first, "{case}");
+                    assert_closed(&input);
+                } else {
+                    assert_eq!(input.value(), composing, "{case}");
+                    assert_eq!(visible(&input), [second], "{case}");
+                    assert_eq!(active(&input).as_deref(), Some(second), "{case}");
+                }
+                assert_eq!(
+                    find(&other, "input")
+                        .unchecked_into::<HtmlInputElement>()
+                        .value(),
+                    first
+                );
+                dispose(root);
+                dispose(other.clone());
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancelled_composition_gives_back_an_open_list() {
+    for order in &ENDS[..2] {
+        let combo = Combobox::new("Fruit")
+            .item("Apple")
+            .item("Banana")
+            .item("Cherry");
+        let root = mount(Mikui::new().child(combo));
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        set_query(&input, "an");
+        set_query(&input, "a");
+        key(&input, "ArrowDown");
+        assert_eq!(active(&input).as_deref(), Some("Banana"));
+        event(&input, "compositionstart");
+        set_query(&input, "ach");
+        assert_eq!(visible(&input), Vec::<String>::new());
+        end_composition(&input, "a", order);
+        assert_eq!(input.value(), "a", "{order:?}");
+        assert_eq!(visible(&input), ["Apple", "Banana"], "{order:?}");
+        assert_eq!(active(&input).as_deref(), Some("Banana"), "{order:?}");
+        dispose(root);
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_confirmed_query_is_not_filtered_again_at_the_end() {
+    // A highlight that filtering would clear survives `compositionend`.
+    let combo = Combobox::new("Fruit")
+        .item("Apple")
+        .item("Banana")
+        .appearance(ComboboxAppearance {
+            nova: true,
+            ..Default::default()
+        });
+    let root = mount(Mikui::new().child(combo));
+    let first = input(&root, "Fruit");
+    first.focus().unwrap();
+    event(&first, "compositionstart");
+    set_query(&first, "a");
+    key(&first, "ArrowDown");
+    event(&first, "compositionend");
+    assert_eq!(active(&first).as_deref(), Some("Apple"));
+    dispose(root);
+
+    // Nor does the `input` that follows it open a list closed meanwhile.
+    let combo = Combobox::new("Fruit").item("Apple").item("Pear");
+    let view = View::new().child(combo);
+    let (root, owner) = render_detached(Mikui::new().child(view));
+    document().body().unwrap().append_child(&root).unwrap();
+    let second = input(&root, "Fruit");
+    second.focus().unwrap();
+    event(&second, "compositionstart");
+    set_query(&second, "Pe");
+    event(&second, "compositionend");
+    // Only "Pear" matches the query.
+    choose_in_the_model(&owner, 1);
+    event(&second, "input");
+    let owner = owner.upgrade().unwrap();
+    let open = owner
+        .borrow()
+        .nodes()
+        .any(|node| matches!(&node.kind, NodeKind::Custom { props, .. } if props["open"] == true));
+    assert!(!open);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn a_program_change_during_a_cancelled_composition_shows() {
+    for order in ENDS {
+        for typed_after in [false, true] {
+            let case = format!("{order:?} typed after: {typed_after}");
+            let combo = Combobox::new("Fruit").item("Apple").item("Pear").value(0);
+            let view = View::new().child(combo);
+            let (root, owner) = render_detached(Mikui::new().child(view));
+            document().body().unwrap().append_child(&root).unwrap();
+            let input = input(&root, "Fruit");
+            input.focus().unwrap();
+            event(&input, "compositionstart");
+            set_query(&input, "Pe");
+            choose_in_the_model(&owner, 1);
+            if typed_after {
+                set_query(&input, "Pea");
+                assert_eq!(visible(&input), ["Pear"], "{case}");
+            }
+            assert_eq!(input.value(), if typed_after { "Pea" } else { "Pe" });
+            end_composition(&input, "Apple", order);
+            assert_eq!(input.value(), "Pear", "{case}");
+            assert_closed(&input);
+            dispose(root);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancelled_composition_keeps_the_query_left_by_a_backdrop_press() {
+    let combo = Combobox::new("Fruit").item("Apple").item("Pear");
+    let (root, _owner) = render_detached(Mikui::new().child(combo));
+    let dialog: HtmlDialogElement = document()
+        .create_element("dialog")
+        .unwrap()
+        .unchecked_into();
+    dialog.append_child(&root).unwrap();
+    document().body().unwrap().append_child(&dialog).unwrap();
+    dialog.show_modal().unwrap();
+    let input = input(&root, "Fruit");
+    input.focus().unwrap();
+    set_query(&input, "Pe");
+    let press: Event = js_sys::eval(
+        "new PointerEvent('pointerdown', {isPrimary: true, button: 0, bubbles: true,
+            cancelable: true, clientX: -1, clientY: -1})",
+    )
+    .unwrap()
+    .unchecked_into();
+    dialog.dispatch_event(&press).unwrap();
+    assert_closed(&input);
+    assert_eq!(input.value(), "Pe");
+
+    event(&input, "compositionstart");
+    set_query(&input, "Pea");
+    end_composition(&input, "Pe", &ENDS[0]);
+    assert_eq!(input.value(), "Pe");
+    assert_closed(&input);
+    dispose(root);
+    dialog.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_clear_made_during_a_composition_stays() {
+    for order in &ENDS[..2] {
+        let combo = Combobox::new("Fruit")
+            .item("Apple")
+            .item("Pear")
+            .value(0)
+            .appearance(ComboboxAppearance {
+                nova: true,
+                clearable: true,
+                ..Default::default()
+            });
+        let root = mount(Mikui::new().child(combo));
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        event(&input, "compositionstart");
+        set_query(&input, "Pe");
+        let clear: HtmlElement = find(&root, "button[data-action='clear']").unchecked_into();
+        clear.click();
+        assert_eq!(input.value(), "", "{order:?}");
+        for &name in *order {
+            event(&input, name);
+        }
+        assert_eq!(input.value(), "", "{order:?}");
+        assert_closed(&input);
+        assert!(root.query_selector("[data-committed]").unwrap().is_none());
+        dispose(root);
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_chip_removed_during_a_cancelled_composition_stays_removed() {
+    let combo = Combobox::new("Fruit")
+        .item("Apple")
+        .item("Pear")
+        .values([0, 1])
+        .appearance(ComboboxAppearance {
+            nova: true,
+            multiple: true,
+            ..Default::default()
+        });
+    let root = mount(Mikui::new().child(combo));
+    let input = input(&root, "Fruit");
+    input.focus().unwrap();
+    event(&input, "compositionstart");
+    set_query(&input, "Pe");
+    let remove: HtmlElement = find(&root, "button[aria-label='Remove Apple']").unchecked_into();
+    remove.click();
+    end_composition(&input, "", &ENDS[0]);
+    let chip = |label: &str| {
+        let remove = find(&root, &format!("button[aria-label='Remove {label}']"));
+        remove.parent_element().unwrap().has_attribute("hidden")
+    };
+    assert!(chip("Apple") && !chip("Pear"));
+    assert_closed(&input);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn a_choice_made_during_a_composition_stays() {
+    for order in [
+        &["input", "compositionend"][..],
+        &["compositionend", "input"],
+    ] {
+        let chosen = Rc::new(Cell::new(0));
+        let seen = chosen.clone();
+        let root = mount(
+            Mikui::new().child(
+                Combobox::new("Fruit")
+                    .item("Apple")
+                    .item("Pear")
+                    .on_select(move |_| seen.set(seen.get() + 1)),
+            ),
+        );
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        input.click();
+        event(&input, "compositionstart");
+        set_query(&input, "Pe");
+        let option: HtmlElement = root
+            .query_selector_all("[role='option']")
+            .unwrap()
+            .item(1)
+            .unwrap()
+            .unchecked_into();
+        option.click();
+        assert_eq!(input.value(), "Pear", "{order:?}");
+        for &name in order {
+            event(&input, name);
+        }
+        assert_eq!(input.value(), "Pear", "{order:?}");
+        assert_closed(&input);
+        assert_eq!(chosen.get(), 1, "{order:?}");
+        dispose(root);
+    }
 }

@@ -178,8 +178,9 @@ component afterwards; the decided value belongs to the application.
 - **Text during typing** belongs to the field, unless the application decides
   it. With a decided value, a report that is ignored puts the application's text
   back and keeps the selection where the text allows it.
-- **A composition of an input method is never interrupted.** A decided text that
-  arrives during one is applied when it ends.
+- **A composition of an input method is never interrupted.**
+  [One rule](#program-writes-during-a-composition) covers every write that
+  arrives during one.
 - **The text of a password field is protected.** It never appears in snapshots,
   traces, error messages or debugging tools. Snapshots contain it today
   ([#1337](https://github.com/mikbry/ui/issues/1337)).
@@ -192,6 +193,34 @@ becomes the call for the decided value.
 
 **This comes first:** an action must be able to carry a value. Until then no
 handler can report one in general, and `TextField` cannot report at all.
+
+### Program writes during a composition
+
+A view, application code, automation and a reload write the text of a field the
+same way while it composes, on single-line and multi-line fields:
+
+- **The write is held,** not shown: text, caret and anchor, the last one wins,
+  also when it equals the text on screen or the one from the start. Nothing on
+  screen moves. Every other property applies at once. The field remembers its
+  text, caret and anchor from the start, and no write changes them.
+- **A composition that leaves the text as it was** (cancelled) shows the held
+  text, with no report.
+- **A composition that changes the text** (confirmed) sends one report, with
+  what the user typed, and drops the held text, whoever wrote it. The user's
+  text is reported first; then the handler or the next run decides, as a view
+  that decides a value does for any change. Without a handler or a view that
+  decides, the held write is lost.
+- **A held write can be withdrawn,** and a writer can put back the one it
+  replaced. A view run that does not decide the text removes only what a view
+  held.
+- **A program that must write at once ends the composition first,** by
+  confirming or cancelling it. No other call ends it.
+- **The user's edits still go to the field.** A field disabled or made read-only
+  meanwhile takes them until the end, and a changed text is still reported. A
+  field that is removed takes its composition, held text and report with it. A
+  field that is already disabled or read-only opens no composition.
+- **A host that keeps composing text outside the field** gives it to the
+  composition, so that confirming can commit it.
 
 ### Async work and threads
 

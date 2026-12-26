@@ -1,5 +1,5 @@
 //! Native text ownership for the opt-in retained AppKit host.
-use super::{TextFieldPreedit, WgpuApp};
+use super::WgpuApp;
 use crate::appkit::{field, input_error, selection, text_caret, visible_edit};
 use crate::input_router::appkit::AppKitInputRouter;
 use crate::platform::{KeyCode, PhysicalKey};
@@ -211,6 +211,8 @@ struct Editor {
     tree: Weak<()>,
     node: NodeId,
     revision: u64,
+    /// The native document has marked text.
+    marked: bool,
     held: HashSet<u16>,
 }
 
@@ -230,10 +232,18 @@ impl Editor {
     }
 
     fn current(&self, app: &WgpuApp) -> bool {
-        app.text_field_ime_target() == Some((self.node, self.revision))
-            && app
-                .core()
-                .is_some_and(|core| self.tree.ptr_eq(&core.borrow().tree().identity()))
+        app.text_field_ime_target().is_some_and(|(node, revision)| {
+            node == self.node
+                    // Marked text survives a change of the field's look, but
+                    // not the end of its composition.
+                    && if self.marked {
+                        app.preedit_holds(node)
+                    } else {
+                        revision == self.revision
+                    }
+        }) && app
+            .core()
+            .is_some_and(|core| self.tree.ptr_eq(&core.borrow().tree().identity()))
     }
 
     fn apply(&mut self, app: &mut WgpuApp, state: &AppKitTextState) -> bool {
@@ -246,19 +256,31 @@ impl Editor {
             .as_ref()
             .is_some_and(|marked| !marked.is_empty())
         {
-            app.preedit = Some(TextFieldPreedit {
-                node: self.node,
-                revision: self.revision,
-                state: edit,
-                show_caret: true,
-                visible: true,
-            });
+            if app.preedit.is_some() && !app.preedit_holds(self.node) {
+                app.drop_preedit();
+            }
+            let previous = app.preedit.take();
+            app.show_preedit(self.node, previous, edit, true);
+            self.marked = true;
         } else {
-            app.preedit = None;
-            let mut core = app.core().expect("checked editor").borrow_mut();
-            let tree = core.tree_mut();
-            tree.edit_text_field(self.node, edit.text(), edit.caret(), edit.anchor());
-            self.revision = tree.subtree_revision(self.node).expect("live editor");
+            let preedit = app.preedit.take();
+            self.marked = false;
+            app.core()
+                .expect("checked editor")
+                .borrow_mut()
+                .tree_mut()
+                .edit_text_field(self.node, edit.text(), edit.caret(), edit.anchor());
+            if let Some(preedit) = preedit {
+                app.end_composition(&preedit);
+            }
+            let core = app.core().expect("checked editor").borrow();
+            let tree = core.tree();
+            // The end can show a held text, which the native document does not
+            // have. Leave the revision behind then: queued replacements are of
+            // the old text, and `sync` starts again from the new one.
+            if field(tree, self.node).is_none_or(|shown| shown.text() == edit.text()) {
+                self.revision = tree.subtree_revision(self.node).expect("live editor");
+            }
             drop(core);
             app.restart_caret_blink();
             // After the revision: a handler that changes the field retires
@@ -330,6 +352,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 // target between event capture and this frame.
                 if !editor.current(app) || self.router.text_input().is_none() {
                     self.blur();
+                    app.drop_preedit();
                     release(app);
                     return;
                 }
@@ -361,6 +384,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 editor.node == routed.node && editor.apply(app, &routed.edit.state)
             }) {
                 self.blur();
+                app.drop_preedit();
                 break;
             }
             if !self.router.acknowledge_text_edit(routed.edit.version) {
@@ -388,10 +412,7 @@ impl<'window> AppKitRetainedInput<'window> {
             let core = app.core().unwrap().borrow();
             (core.tree().identity(), field(core.tree(), node).unwrap())
         };
-        let preview = app
-            .preedit
-            .as_ref()
-            .filter(|p| p.node == node && p.revision == revision);
+        let preview = app.preedit.as_ref().filter(|_| app.preedit_holds(node));
         let visible = preview.map_or(&edit, |p| &p.state);
         let style = app.theme.input_for_viewport(true, app.scene.viewport.width);
         let caret = text_caret(
@@ -410,6 +431,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 match session.update(session.version(), edit.text(), selection(&edit)) {
                     Ok(_) => {
                         editor.revision = revision;
+                        editor.marked = false;
                         return session.set_caret(caret).map_err(input_error);
                     }
                     // A pointer press or tree change cancelled the preview.
@@ -427,6 +449,7 @@ impl<'window> AppKitRetainedInput<'window> {
             tree,
             node,
             revision,
+            marked: false,
             held: HashSet::new(),
         });
         Ok(())
@@ -500,6 +523,7 @@ mod tests {
                 tree,
                 node,
                 revision,
+                marked: false,
                 held: HashSet::new(),
             },
             hits,
@@ -609,6 +633,7 @@ mod tests {
             tree: app.core().unwrap().borrow().tree().identity(),
             node,
             revision,
+            marked: false,
             held: HashSet::new(),
         };
 
@@ -710,5 +735,264 @@ mod tests {
         assert_eq!(app.focused_node(), Some(editor.node));
         assert!(app.preedit.is_some());
         assert_eq!(value(&app, editor.node), "");
+    }
+
+    /// A focused field with a change handler, and its native editor.
+    fn marked_fixture() -> (WgpuApp, Editor, Rc<RefCell<Vec<String>>>) {
+        let seen: Rc<RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let core = Mikui::new()
+            .child(TextField::new("Rocket").on_change(move |text| log.borrow_mut().push(text)));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        app.rebuild_scene_from_tree();
+        let (node, revision) = app.text_field_ime_target().unwrap();
+        let tree = app.core().unwrap().borrow().tree().identity();
+        (
+            app,
+            Editor {
+                tree,
+                node,
+                revision,
+                marked: false,
+                held: HashSet::new(),
+            },
+            seen,
+        )
+    }
+
+    fn marked(text: &str, start: usize) -> AppKitTextState {
+        AppKitTextState {
+            marked: Some(start..text.len()),
+            ..document(text)
+        }
+    }
+
+    fn tree<R>(app: &WgpuApp, run: impl FnOnce(&mut mikui_runtime::AppTree) -> R) -> R {
+        run(app.core().unwrap().borrow_mut().tree_mut())
+    }
+
+    fn program(app: &WgpuApp, node: NodeId, text: &str) {
+        tree(app, |tree| {
+            tree.set_text_field_value(node, text, text.len(), None)
+        });
+    }
+
+    #[test]
+    fn a_write_taken_back_during_marked_text_leaves_no_trace() {
+        for (last, reports) in [("Rocket", vec![]), ("", vec![String::new()])] {
+            let (mut app, mut editor, seen) = marked_fixture();
+            let node = editor.node;
+            assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+            assert!(tree(&app, |tree| tree.is_composing(node)));
+            assert_eq!(value(&app, node), "Rocket");
+            program(&app, node, "");
+            tree(&app, |tree| tree.withdraw_held_text(node));
+            assert!(editor.apply(&mut app, &document(last)));
+            assert_eq!(value(&app, node), last);
+            assert_eq!(*seen.borrow(), reports);
+            assert!(!tree(&app, |tree| tree.is_composing(node)));
+        }
+    }
+
+    #[test]
+    fn a_change_of_look_keeps_the_native_editor_composing() {
+        let (mut app, mut editor, seen) = marked_fixture();
+        let node = editor.node;
+        assert!(editor.apply(&mut app, &marked("Rocket東", 6)));
+        tree(&app, |tree| {
+            tree.set_text_field_presentation(node, "Another", false)
+        });
+        app.rebuild_scene_from_tree();
+        assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+        assert!(editor.apply(&mut app, &document("Rocket東京")));
+        assert_eq!(*seen.borrow(), ["Rocket東京"]);
+        assert!(editor.current(&app));
+    }
+
+    #[test]
+    fn a_held_text_shown_at_the_end_retires_the_native_document() {
+        let (mut app, mut editor, seen) = marked_fixture();
+        let node = editor.node;
+        assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+        program(&app, node, "Tokyo");
+        assert!(editor.apply(&mut app, &document("Rocket")));
+        assert_eq!(value(&app, node), "Tokyo");
+        assert!(!editor.apply(&mut app, &document("Rocket!")));
+        assert_eq!(value(&app, node), "Tokyo");
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_or_cancelled_composition_rejects_the_late_commit() {
+        for confirm in [true, false] {
+            for rebuilt in [true, false] {
+                let (mut app, mut editor, seen) = marked_fixture();
+                let node = editor.node;
+                assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+                tree(&app, |tree| {
+                    if confirm {
+                        tree.confirm_text_composition(node)
+                    } else {
+                        tree.cancel_text_composition(node)
+                    }
+                });
+                if rebuilt {
+                    app.rebuild_scene_from_tree();
+                    let reports: &[&str] = if confirm { &["Rocket東京"] } else { &[] };
+                    assert_eq!(*seen.borrow(), reports);
+                    assert!(app.preedit.is_none());
+                }
+                assert!(!editor.apply(&mut app, &document("Rocketlate")));
+                let expected = if confirm { "Rocket東京" } else { "Rocket" };
+                assert_eq!(value(&app, node), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_or_removed_during_marked_text_ends_the_composition() {
+        for removed in [false, true] {
+            let (mut app, mut editor, seen) = marked_fixture();
+            let node = editor.node;
+            assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+            program(&app, node, "Tokyo");
+            tree(&app, |tree| {
+                if removed {
+                    tree.remove_node(node);
+                } else {
+                    tree.set_text_field_presentation(node, "", true);
+                }
+            });
+            app.rebuild_scene_from_tree();
+            assert!(app.preedit.is_none());
+            assert!(!tree(&app, |tree| tree.is_composing(node)));
+            assert!(!editor.apply(&mut app, &document("Rocket東京")));
+            if !removed {
+                // `value` reads enabled fields only.
+                let shown = tree(&app, |tree| match &tree.get(node).unwrap().kind {
+                    mikui_runtime::NodeKind::TextField(field) => field.value.clone(),
+                    _ => panic!("an editor"),
+                });
+                assert_eq!(shown, "Tokyo");
+            }
+            assert!(seen.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn read_only_counts_only_from_the_start_of_the_composition() {
+        for before in [true, false] {
+            let (mut app, mut editor, seen) = marked_fixture();
+            let node = editor.node;
+            let read_only = |app: &WgpuApp| {
+                tree(app, |tree| tree.set_class(node, "readonly").unwrap());
+            };
+            if before {
+                read_only(&app);
+                app.rebuild_scene_from_tree();
+                editor.revision = app.text_field_ime_target().unwrap().1;
+            }
+            assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+            assert_eq!(tree(&app, |tree| tree.is_composing(node)), !before);
+            if !before {
+                read_only(&app);
+                app.rebuild_scene_from_tree();
+            }
+            assert!(editor.apply(&mut app, &document("Rocket東京")));
+            let (text, reports): (_, &[&str]) = if before {
+                ("Rocket", &[])
+            } else {
+                ("Rocket東京", &["Rocket東京"])
+            };
+            assert_eq!(value(&app, node), text);
+            assert_eq!(*seen.borrow(), reports);
+        }
+    }
+
+    #[test]
+    fn marked_text_is_apart_in_each_field_and_window() {
+        let (mut app, mut editor, _) = fixture();
+        let (mut other, mut other_editor, _) = fixture();
+        let node = editor.node;
+        assert!(editor.apply(&mut app, &marked("שלום", 0)));
+        assert!(other_editor.apply(&mut other, &marked("مرحبا", 0)));
+        program(&app, node, "Avocado");
+        assert!(tree(&app, |tree| tree.held_text(node).is_some()));
+        // The Combobox holds no query of its own between frames.
+        tree(&app, |tree| tree.withdraw_held_text(node));
+        for _ in 0..3 {
+            app.rebuild_scene_from_tree();
+        }
+        assert!(tree(&app, |tree| tree.held_text(node).is_none()));
+        assert!(editor.apply(&mut app, &document("שלום")));
+        assert_eq!(value(&app, node), "שלום");
+        assert!(tree(&other, |tree| tree.is_composing(other_editor.node)));
+
+        // Focus moves on: the next field composes on its own.
+        app.rebuild_scene_from_tree();
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        app.rebuild_scene_from_tree();
+        let (next, revision) = app.text_field_ime_target().unwrap();
+        assert_ne!(next, node);
+        let mut editor = Editor {
+            node: next,
+            revision,
+            tree: editor.tree.clone(),
+            marked: false,
+            held: HashSet::new(),
+        };
+        assert!(editor.apply(&mut app, &marked("Nextに", 4)));
+        assert!(tree(&app, |tree| tree.is_composing(next)
+            && !tree.is_composing(node)));
+    }
+
+    #[test]
+    fn a_one_time_code_waits_for_marked_text_to_end() {
+        use mikui_core::components::view_input::EditorProjection;
+        use mikui_core::components::{input_otp::InputOtp, ViewUpdate};
+
+        let seen: Rc<RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let core = Mikui::new().child(
+            InputOtp::new(4)
+                .value("12")
+                .display_slots()
+                .on_change(move |code| log.borrow_mut().push(code.to_owned())),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        let (root, node) = tree(&app, |tree| {
+            let root = tree.get(tree.root()).unwrap().children[0];
+            let editor = tree.binding::<EditorProjection>(root).unwrap().editor;
+            tree.focus_text_field(editor);
+            (root, editor)
+        });
+        let refresh = |app: &WgpuApp| {
+            tree(app, |tree| ViewUpdate::refresh(tree, root));
+            if let Some(notify) = tree(app, |tree| EditorProjection::take_notification(tree, root))
+            {
+                notify();
+            }
+        };
+        refresh(&app);
+        app.rebuild_scene_from_tree();
+        let (_, revision) = app.text_field_ime_target().unwrap();
+        let mut editor = Editor {
+            node,
+            revision,
+            tree: app.core().unwrap().borrow().tree().identity(),
+            marked: false,
+            held: HashSet::new(),
+        };
+        assert!(editor.apply(&mut app, &marked("123", 2)));
+        refresh(&app);
+        assert!(seen.borrow().is_empty());
+        assert!(editor.apply(&mut app, &document("123")));
+        refresh(&app);
+        assert_eq!(*seen.borrow(), ["123"]);
     }
 }

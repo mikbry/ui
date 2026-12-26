@@ -70,6 +70,12 @@ fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
     let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
         return;
     };
+    // This runs for every frame. The old text must not be held for the end of
+    // a composition; the frame after it projects.
+    if tree.is_composing(editor) {
+        tree.set_text_field_presentation(editor, &state.placeholder, state.disabled);
+        return;
+    }
     let text = display(state);
     let (caret, anchor) = if select {
         (text.len(), Some(0))
@@ -158,7 +164,11 @@ impl WgpuApp {
                 && mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty();
             blur |= focused && !editing;
             let previous = last.as_ref().filter(|(node, _)| *node == editor);
-            if editing && previous.is_some_and(|(_, text)| text != &field.value) {
+            // The composing text filters after the end, against the text that
+            // was projected before it.
+            let composing = tree.is_composing(editor);
+            if composing {
+            } else if editing && previous.is_some_and(|(_, text)| text != &field.value) {
                 let text = field.value.clone();
                 if let Some((filtered, _)) =
                     combobox::interact(tree, id, Interaction::Filter(&text))
@@ -187,7 +197,9 @@ impl WgpuApp {
                 editing && previous.is_none() && !state.model.is_open(),
             );
             if editing {
-                self.comboboxes.editing = Some((editor, display(&state).to_owned()));
+                let shown = previous.filter(|_| composing);
+                let shown = shown.map_or(display(&state), |(_, shown)| shown);
+                self.comboboxes.editing = Some((editor, shown.to_owned()));
             }
         }
         let removed = last.is_some_and(|(id, _)| {
@@ -199,6 +211,11 @@ impl WgpuApp {
         }
         if blur {
             self.blur_focused_text_field();
+            // The blur ends a composition that kept the list as it was.
+            if self.preedit.is_some() {
+                self.sync_native_text_field_ime();
+                self.prepare_comboboxes();
+            }
         }
     }
 
@@ -223,7 +240,9 @@ impl WgpuApp {
             };
             let closed = !state.model.is_open();
             project(tree, editor, &state, closed);
-            self.comboboxes.editing = Some((editor, display(&state).to_owned()));
+            if !tree.is_composing(editor) {
+                self.comboboxes.editing = Some((editor, display(&state).to_owned()));
+            }
             self.comboboxes.reveal = true;
             if closed {
                 self.comboboxes.overlay.pop();

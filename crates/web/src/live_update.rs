@@ -7,7 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
-use crate::render::{NativeCheckbox, NativeTextField};
+use crate::render::{NativeCheckbox, NativeEditor, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_core::components::{
     view_input::{BlockText, EditorProjection, Passive, ViewInput},
@@ -702,8 +702,13 @@ impl DomMount {
     /// focus moves during recovery, the tree reflects the final native focus.
     /// A projected editor must be edited through its own input, so it
     /// rejects ordinary leaf writes before changing its native value.
-    /// The browser owns active composition. Host value replacements and
-    /// disabling may interrupt it.
+    /// The browser owns active composition. While the field composes, a new
+    /// value is held by the tree, also when it equals the text on screen, and
+    /// only the placeholder and disabled state are written now (see
+    /// [`AppTree::begin_text_composition`]). Call
+    /// [`confirm_text_composition`](Self::confirm_text_composition) or
+    /// [`cancel_text_composition`](Self::cancel_text_composition) first to
+    /// write at once.
     /// Release any `tree()` read guard before calling.
     pub fn set_text_field_state(
         &self,
@@ -733,12 +738,13 @@ impl DomMount {
         let placeholder_changed = props.placeholder != placeholder;
         let disabled = disabled || tree.inherits_disabled(id);
         let disabled_changed = props.disabled != disabled;
-        if !value_changed && !placeholder_changed && !disabled_changed {
+        let composing = tree.is_composing(id);
+        if !composing && !value_changed && !placeholder_changed && !disabled_changed {
             return Ok(false);
         }
 
         let old_value = native.read_value(&input).map_err(DomUpdateError::Dom)?;
-        let replace_value = value_changed && old_value != value;
+        let replace_value = !composing && value_changed && old_value != value;
         let selection = native.read_selection(&input).map_err(DomUpdateError::Dom)?;
         let replacement = replace_value.then(|| selection.clamped_to(value));
         let expected_value = if replace_value { value } else { &old_value };
@@ -814,7 +820,7 @@ impl DomMount {
             Ok((final_value, final_selection))
         })()
         .map_err(DomUpdateError::Dom);
-        let (value, final_selection) = result.inspect_err(|_| {
+        let (shown, final_selection) = result.inspect_err(|_| {
             // Roll back while the event guard is still active, even if an
             // attribute method or selection operation failed after a write.
             let restore_properties = || {
@@ -867,9 +873,18 @@ impl DomMount {
 
         // A synchronous blur/selection event may have queued an edit. Use
         // the final native value and selection for this target in one touch.
-        let (caret, anchor) = final_selection.byte_offsets(&value);
-        let changed = tree.set_text_field_state(id, &value, caret, anchor, placeholder, disabled);
-        field_events.discard_value(id);
+        // Held before the queued events, which may end the composition. Their
+        // values are then what the user typed, so they stay.
+        let (value, final_selection) = if composing {
+            (value, final_selection.clamped_to(value))
+        } else {
+            (shown.as_str(), final_selection)
+        };
+        let (caret, anchor) = final_selection.byte_offsets(value);
+        let changed = tree.set_text_field_state(id, value, caret, anchor, placeholder, disabled);
+        if !composing {
+            field_events.discard_value(id);
+        }
         field_events.commit(&mut tree);
         if disabled_changed && disabled && tree.focused_text_field() == Some(id) {
             tree.blur_text_field();
@@ -877,6 +892,63 @@ impl DomMount {
         drop(tree);
         crate::render::fire_action_reports(&self.owner);
         Ok(changed)
+    }
+
+    /// End the composition of a mounted TextField or Textarea now and keep
+    /// the composing text, as
+    /// [`AppTree::confirm_text_composition`] does, and show the result in the
+    /// native element. Returns `false` when the node is not composing. Fields
+    /// that a component projects are not supported. Release any `tree()` read
+    /// guard before calling.
+    pub fn confirm_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
+        self.close_composition(id, AppTree::confirm_text_composition)
+    }
+
+    /// As [`confirm_text_composition`](Self::confirm_text_composition), but
+    /// drop the composing text, as [`AppTree::cancel_text_composition`] does.
+    pub fn cancel_text_composition(&self, id: NodeId) -> Result<bool, DomUpdateError> {
+        self.close_composition(id, AppTree::cancel_text_composition)
+    }
+
+    fn close_composition(
+        &self,
+        id: NodeId,
+        close: fn(&mut AppTree, NodeId) -> bool,
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let editor = {
+            let targets = self.dom.targets.borrow();
+            let element = targets.nodes.get(&id);
+            match &node.kind {
+                NodeKind::TextField(_) => {
+                    check_unprojected(&tree, id)?;
+                    let native = targets
+                        .text_fields
+                        .get(&id)
+                        .ok_or(DomUpdateError::UnsupportedScope(id))?;
+                    let input = element.ok_or(DomUpdateError::StaleBinding(id))?;
+                    NativeEditor::Input(input.clone().unchecked_into(), Rc::clone(native))
+                }
+                NodeKind::Custom { type_name, .. } if type_name == "textarea" => {
+                    let area = element
+                        .and_then(|element| element.dyn_ref::<web_sys::HtmlTextAreaElement>())
+                        .ok_or(DomUpdateError::StaleBinding(id))?;
+                    NativeEditor::Area(area.clone())
+                }
+                _ => return Err(DomUpdateError::UnsupportedScope(id)),
+            }
+        };
+        if !close(&mut tree, id) {
+            return Ok(false);
+        }
+        let shown = editor.show(&tree, id);
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
+        shown.map(|()| true).map_err(DomUpdateError::Dom)
     }
 
     /// Reconcile one mounted leaf Checkbox's checked, mixed and disabled state.

@@ -709,6 +709,24 @@ fn assert_no_cut(core: &Rc<RefCell<Mikui>>, id: NodeId, composing: bool) {
 }
 
 #[test]
+fn a_composition_open_in_the_tree_stops_a_cut() {
+    let (core, id) = field();
+    core.borrow_mut().tree_mut().begin_text_composition(id);
+    assert_no_cut(&core, id, false);
+
+    // Opened while the write is under way.
+    let (core, id) = field();
+    let before = state(&core, id);
+    let mut platform = TestPlatform::new();
+    platform.set_clipboard_completion(ClipboardCompletion::Deferred);
+    let (_, outcomes) = cut(&core, &mut platform);
+    core.borrow_mut().tree_mut().begin_text_composition(id);
+    drain(&mut platform);
+    assert_eq!(*outcomes.borrow(), [CutOutcome::FieldChanged]);
+    assert_eq!(state(&core, id), before);
+}
+
+#[test]
 fn a_password_field_is_neither_written_nor_cut() {
     let (core, id) = focused(TextField::new("secret").kind(TextFieldKind::Password));
     core.borrow_mut()

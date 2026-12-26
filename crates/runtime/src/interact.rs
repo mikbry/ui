@@ -220,6 +220,9 @@ pub fn press(tree: &AppTree, selector: Selector<'_>) -> Result<PressOutcome, Int
 /// user would: through [`AppTree::edit_text_field`], so caret clamping stays
 /// owned there, and then firing the queued reports. Places the caret at the new value's end with no selection, same
 /// as [`crate::tree::TextFieldProps::new`]'s own default.
+///
+/// A composing field holds the value as a program's write
+/// ([`AppTree::begin_text_composition`]), with no report.
 pub fn set_value(
     tree: &mut AppTree,
     selector: Selector<'_>,
@@ -235,7 +238,12 @@ pub fn set_value(
     if field.disabled {
         return Err(InteractError::Disabled);
     }
-    tree.edit_text_field(id, value, value.len(), None);
+    // Automation must not overwrite what an input method is composing.
+    if tree.is_composing(id) {
+        tree.set_text_field_value(id, value, value.len(), None);
+    } else {
+        tree.edit_text_field(id, value, value.len(), None);
+    }
     while let Some((action, value)) = tree.take_action_report() {
         if tree.actions().fire_with(action, value).is_dirty() {
             tree.mark_dirty();

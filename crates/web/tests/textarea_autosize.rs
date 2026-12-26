@@ -1,10 +1,15 @@
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{Button, InputGroup, InputGroupAlign, TextField, Textarea};
+use mikui_core::components::Mikui as CoreMikui;
+use mikui_core::components::{Button, InputGroup, InputGroupAlign, TextField, Textarea, View};
+use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
+use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
+use mikui_web::{DomMount, Mikui};
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
-use web_sys::{Event, HtmlTextAreaElement};
+use web_sys::{Element, Event, HtmlTextAreaElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -123,4 +128,277 @@ async fn canvas_projects_the_focused_editor_name_and_restores_the_original_label
     assert!(!canvas.has_attribute("aria-multiline"));
     drop(handle);
     canvas.remove();
+}
+
+type Seen = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+fn reporting(seen: &Seen) -> Textarea {
+    let seen = seen.clone();
+    Textarea::new("").on_change(move |text| seen.borrow_mut().push(text))
+}
+
+/// Two textareas, with the tree that the test writes to as a program does.
+fn direction(rtl: bool) -> Direction {
+    if rtl {
+        Direction::Rtl
+    } else {
+        Direction::Ltr
+    }
+}
+
+fn render_pair(seen: &[Seen; 2], rtl: bool) -> Rendered {
+    let app = CoreMikui::new().child(
+        View::new()
+            .direction(direction(rtl))
+            .child(reporting(&seen[0]))
+            .child(reporting(&seen[1])),
+    );
+    let (tree, _) = app.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let root = render_tree(
+        &owner.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    document().body().unwrap().append_child(&root).unwrap();
+    let ids = {
+        let tree = owner.borrow();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let children = &tree.get(view).unwrap().children;
+        [children[0], children[1]]
+    };
+    let found = root.query_selector_all("textarea").unwrap();
+    let areas = [0, 1].map(|i| found.item(i).unwrap().dyn_into().unwrap());
+    Rendered {
+        root,
+        owner,
+        ids,
+        areas,
+    }
+}
+
+struct Rendered {
+    root: Element,
+    owner: Rc<RefCell<AppTree>>,
+    ids: [NodeId; 2],
+    areas: [HtmlTextAreaElement; 2],
+}
+
+fn shown(tree: &AppTree, id: NodeId) -> String {
+    match &tree.get(id).unwrap().kind {
+        NodeKind::Custom { props, .. } => props["value"].as_str().unwrap().to_owned(),
+        other => panic!("not a textarea: {other:?}"),
+    }
+}
+
+fn hold(owner: &Rc<RefCell<AppTree>>, id: NodeId, text: &str) {
+    let mut tree = owner.borrow_mut();
+    let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+        panic!("not a textarea");
+    };
+    let mut props = props.clone();
+    props["value"] = text.into();
+    props["caret"] = text.len().into();
+    tree.set_custom_props(id, &props);
+}
+
+fn dispatch(area: &HtmlTextAreaElement, name: &str) {
+    area.dispatch_event(&Event::new(name).unwrap()).unwrap();
+}
+
+fn type_text(area: &HtmlTextAreaElement, text: &str) {
+    area.set_value(text);
+    dispatch(area, "input");
+}
+
+#[wasm_bindgen_test]
+fn a_textarea_reports_each_change_once() {
+    let seen: [Seen; 2] = Default::default();
+    let pair = render_pair(&seen, false);
+    let area = &pair.areas[0];
+    area.focus().unwrap();
+    type_text(area, "a\nb");
+    area.set_selection_range(0, 0).unwrap();
+    for name in ["selectionchange", "keyup", "mouseup", "input"] {
+        dispatch(area, name);
+    }
+    area.blur().unwrap();
+    assert_eq!(*seen[0].borrow(), ["a\nb"]);
+    assert!(seen[1].borrow().is_empty());
+    pair.root.remove();
+}
+
+/// The element rewrites a program's line breaks, which is not a user's edit.
+#[wasm_bindgen_test]
+fn moving_the_caret_in_program_text_reports_nothing() {
+    let seen: [Seen; 2] = Default::default();
+    let pair = render_pair(&seen, false);
+    let (area, id) = (&pair.areas[0], pair.ids[0]);
+    hold(&pair.owner, id, "a\r\nb");
+    area.set_value("a\r\nb");
+    area.focus().unwrap();
+    area.set_selection_range(2, 2).unwrap();
+    dispatch(area, "selectionchange");
+    assert!(seen[0].borrow().is_empty());
+    let tree = pair.owner.borrow();
+    assert_eq!(shown(&tree, id), "a\r\nb");
+    let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+        unreachable!()
+    };
+    assert_eq!(props["caret"], 3);
+    pair.root.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_held_write_follows_the_end_of_a_textarea_composition() {
+    for (rtl, start, composing) in [(false, "ab", "abに"), (true, "שם", "שםל")] {
+        for order in [
+            &["input", "compositionend"][..],
+            &["compositionend", "input"],
+            &["blur"],
+        ] {
+            for confirmed in [false, true] {
+                for held in ["host\ntext", composing] {
+                    let case = format!("{order:?} confirmed: {confirmed}, held: {held}");
+                    let seen: [Seen; 2] = Default::default();
+                    let pair = render_pair(&seen, rtl);
+                    let other = render_pair(&Default::default(), rtl);
+                    let (area, id) = (&pair.areas[0], pair.ids[0]);
+                    area.focus().unwrap();
+                    type_text(area, start);
+                    seen[0].borrow_mut().clear();
+                    dispatch(area, "compositionstart");
+                    type_text(area, composing);
+                    hold(&pair.owner, id, held);
+                    assert_eq!(shown(&pair.owner.borrow(), id), composing, "{case}");
+
+                    area.set_value(if confirmed { composing } else { start });
+                    for &name in order {
+                        if name == "blur" {
+                            area.blur().unwrap();
+                        } else {
+                            dispatch(area, name);
+                        }
+                    }
+                    dispatch(area, "compositionend");
+                    dispatch(area, "input");
+
+                    let expected = if confirmed { composing } else { held };
+                    assert_eq!(area.value(), expected, "{case}");
+                    assert_eq!(shown(&pair.owner.borrow(), id), expected, "{case}");
+                    let reports: &[&str] = if confirmed { &[composing] } else { &[] };
+                    assert_eq!(*seen[0].borrow(), reports, "{case}");
+                    if !confirmed {
+                        let end = held.encode_utf16().count() as u32;
+                        assert_eq!(area.selection_start().unwrap(), Some(end), "{case}");
+                    }
+                    assert!(seen[1].borrow().is_empty());
+                    assert_eq!(pair.areas[1].value(), "");
+                    assert_eq!(other.areas[0].value(), "");
+                    pair.root.remove();
+                    other.root.remove();
+                }
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_mount_ends_a_textarea_composition_and_its_handler_can_borrow() {
+    for confirm in [false, true] {
+        let holder: Rc<RefCell<Option<Rc<DomMount>>>> = Default::default();
+        let seen = Seen::default();
+        let (handler_holder, handler_seen) = (holder.clone(), seen.clone());
+        let host = document().create_element("div").unwrap();
+        host.set_id("app");
+        document().body().unwrap().append_child(&host).unwrap();
+        let app = Mikui::new().unwrap();
+        host.remove_attribute("id").unwrap();
+        let mount = Rc::new(
+            app.child(Textarea::new("").on_change(move |text| {
+                let mount = handler_holder.borrow().clone().unwrap();
+                assert!(mount.tree().nodes().count() > 0);
+                handler_seen.borrow_mut().push(text);
+            }))
+            .mount()
+            .unwrap(),
+        );
+        *holder.borrow_mut() = Some(mount.clone());
+        let area: HtmlTextAreaElement = mount
+            .root()
+            .query_selector("textarea")
+            .unwrap()
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        let id = {
+            let tree = mount.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        area.focus().unwrap();
+        type_text(&area, "typed");
+        dispatch(&area, "compositionstart");
+        type_text(&area, "typed!");
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.unwrap());
+        let expected = if confirm { "typed!" } else { "typed" };
+        assert_eq!(area.value(), expected);
+        dispatch(&area, "compositionend");
+        dispatch(&area, "input");
+        assert_eq!(shown(&mount.tree(), id), expected);
+        let reports: &[&str] = if confirm {
+            &["typed", "typed!"]
+        } else {
+            &["typed"]
+        };
+        assert_eq!(*seen.borrow(), reports);
+        holder.borrow_mut().take();
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancelled_composition_over_program_line_breaks_reports_nothing() {
+    for order in [
+        &["input", "compositionend"][..],
+        &["compositionend", "input"],
+        &["blur"],
+    ] {
+        for held in [None, Some("host")] {
+            let case = format!("{order:?}, held: {held:?}");
+            let seen: [Seen; 2] = Default::default();
+            let pair = render_pair(&seen, false);
+            let (area, id) = (&pair.areas[0], pair.ids[0]);
+            hold(&pair.owner, id, "a\r\nb");
+            area.set_value("a\r\nb");
+            area.focus().unwrap();
+            dispatch(area, "compositionstart");
+            type_text(area, "a\nbに");
+            if let Some(held) = held {
+                hold(&pair.owner, id, held);
+            }
+            area.set_value("a\nb");
+            for &name in order {
+                if name == "blur" {
+                    area.blur().unwrap();
+                } else {
+                    dispatch(area, name);
+                }
+            }
+            assert!(seen[0].borrow().is_empty(), "{case}");
+            assert_eq!(
+                shown(&pair.owner.borrow(), id),
+                held.unwrap_or("a\r\nb"),
+                "{case}"
+            );
+            pair.root.remove();
+        }
+    }
 }

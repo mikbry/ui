@@ -340,7 +340,8 @@ fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
     let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
         return;
     };
-    if field.disabled {
+    // The composing text is not normalised or written back until it ends.
+    if field.disabled || tree.is_composing(editor) {
         return;
     }
     let Some(mounted) = tree.binding::<Mounted>(root) else {
@@ -363,13 +364,20 @@ fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
 fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
     let projection = tree.binding::<EditorProjection>(root)?.clone();
     let editor = projection.editor;
+    // Before the position is taken: the sync after the end needs it.
+    if tree.is_composing(editor) {
+        return None;
+    }
+    // The program's text that a composition's end showed: not a change.
+    let shown_held = tree.take_shown_held_text(editor);
     let NodeKind::TextField(field) = &tree.get(editor)?.kind else {
         return None;
     };
     let mut mounted = tree.binding::<Mounted>(root)?.clone();
     let position = projection.take_position();
     let focused = tree.focused_text_field() == Some(editor) && !field.disabled;
-    if focused == mounted.focused
+    if shown_held.is_none()
+        && focused == mounted.focused
         && position.is_none()
         && field.invalid == mounted.invalid
         && field.disabled == mounted.disabled
@@ -380,6 +388,9 @@ fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
         return None;
     }
     let model = &mut mounted.model;
+    if let Some(shown) = shown_held {
+        model.apply_edit(&shown, shown.len(), None);
+    }
     let edit = model.apply_edit(&field.value, field.caret, field.anchor);
     if focused {
         if let Some(position) = position {

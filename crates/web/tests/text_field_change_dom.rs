@@ -2,8 +2,9 @@
 //! `TextField::on_change` through a real `<input>`.
 
 use mikui_core::components::View;
-use mikui_runtime::{NodeId, NodeKind};
+use mikui_runtime::{Direction, NodeId, NodeKind};
 use mikui_web::prelude::*;
+use mikui_web::render::{render_tree, WebRendererRegistry};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -231,4 +232,271 @@ fn an_inserted_field_keeps_its_handler() {
     mount.remove_child(parent, id).unwrap();
     assert!(!mount.tree().actions().contains(action));
     host.remove();
+}
+
+/// How a browser can end a composition.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    InputFirst,
+    EndFirst,
+    Blur,
+}
+
+fn end(editor: &HtmlInputElement, text: &str, how: End) {
+    editor.set_value(text);
+    match how {
+        End::InputFirst => {
+            dispatch(editor, "input");
+            dispatch(editor, "compositionend");
+        }
+        End::EndFirst => {
+            dispatch(editor, "compositionend");
+            dispatch(editor, "input");
+        }
+        End::Blur => editor.blur().unwrap(),
+    }
+}
+
+/// Two fields in one mount, in the given direction.
+struct Pair {
+    host: Element,
+    mount: DomMount,
+    view: NodeId,
+    ids: [NodeId; 2],
+    inputs: [HtmlInputElement; 2],
+    seen: [Seen; 2],
+}
+
+impl Pair {
+    fn new(rtl: bool) -> Self {
+        let seen: [Seen; 2] = Default::default();
+        let (host, app) = host_app();
+        let mount = app
+            .child(View::new().child(field(&seen[0])).child(field(&seen[1])))
+            .mount()
+            .unwrap();
+        let (view, ids) = {
+            let tree = mount.tree();
+            let view = tree.get(tree.root()).unwrap().children[0];
+            let children = &tree.get(view).unwrap().children;
+            (view, [children[0], children[1]])
+        };
+        if rtl {
+            mount.set_direction(view, Some(Direction::Rtl)).unwrap();
+        }
+        let found = mount.root().query_selector_all("input").unwrap();
+        let inputs = [0, 1].map(|i| found.item(i).unwrap().dyn_into().unwrap());
+        Self {
+            host,
+            mount,
+            view,
+            ids,
+            inputs,
+            seen,
+        }
+    }
+
+    /// Type the start text, then compose one more character after it.
+    fn compose(&self, start: &str, composing: &str) {
+        let editor = &self.inputs[0];
+        editor.focus().unwrap();
+        type_text(editor, start);
+        self.seen[0].borrow_mut().clear();
+        dispatch(editor, "compositionstart");
+        type_text(editor, composing);
+    }
+
+    fn write(&self, text: &str, disabled: bool) -> bool {
+        self.mount
+            .set_text_field_state(self.ids[0], text, "", disabled)
+            .unwrap()
+    }
+
+    fn assert_shows(&self, text: &str) {
+        assert_eq!(self.inputs[0].value(), text);
+        assert_eq!(value(&self.mount, self.ids[0]), text);
+    }
+
+    fn assert_untouched(&self) {
+        assert_eq!(self.inputs[1].value(), "");
+        assert_eq!(value(&self.mount, self.ids[1]), "");
+        assert!(self.seen[1].borrow().is_empty());
+    }
+}
+
+const TEXTS: [(bool, &str, &str); 2] = [(false, "ab", "abに"), (true, "שם", "שםל")];
+
+#[wasm_bindgen_test]
+fn a_held_write_follows_the_end_of_the_composition() {
+    for (rtl, start, composing) in TEXTS {
+        for how in [End::InputFirst, End::EndFirst, End::Blur] {
+            for confirmed in [false, true] {
+                for held in ["host text", composing] {
+                    let case = format!("{how:?} confirmed: {confirmed}, held: {held}, rtl: {rtl}");
+                    let pair = Pair::new(rtl);
+                    let other = Pair::new(rtl);
+                    pair.compose(start, composing);
+                    let editor = &pair.inputs[0];
+                    editor
+                        .set_selection_range_with_direction(0, 1, "backward")
+                        .unwrap();
+                    assert!(!pair.write(held, false), "{case}");
+                    pair.assert_shows(composing);
+
+                    let typed = if confirmed { composing } else { start };
+                    end(editor, typed, how);
+                    // A late end has nothing left to do.
+                    dispatch(editor, "compositionend");
+                    dispatch(editor, "input");
+                    if confirmed {
+                        pair.assert_shows(composing);
+                        assert_eq!(*pair.seen[0].borrow(), [composing], "{case}");
+                    } else {
+                        pair.assert_shows(held);
+                        assert!(pair.seen[0].borrow().is_empty(), "{case}");
+                        assert_eq!(editor.selection_start().unwrap(), Some(0), "{case}");
+                        assert_eq!(editor.selection_end().unwrap(), Some(1), "{case}");
+                        assert_eq!(
+                            editor.selection_direction().unwrap().as_deref(),
+                            Some("backward"),
+                            "{case}"
+                        );
+                    }
+                    pair.assert_untouched();
+                    other.assert_untouched();
+                    assert_eq!(other.inputs[0].value(), "");
+                    pair.host.remove();
+                    other.host.remove();
+                }
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn disabling_a_composing_field_loses_no_report() {
+    for (rtl, start, composing) in TEXTS {
+        for confirmed in [false, true] {
+            let pair = Pair::new(rtl);
+            pair.compose(start, composing);
+            let typed = if confirmed { composing } else { start };
+            type_text(&pair.inputs[0], typed);
+            pair.write("host text", true);
+            assert!(pair.inputs[0].disabled());
+            // The browser ends it for the field that is now disabled.
+            dispatch(&pair.inputs[0], "compositionend");
+            dispatch(&pair.inputs[0], "input");
+            if confirmed {
+                pair.assert_shows(composing);
+                assert_eq!(*pair.seen[0].borrow(), [composing]);
+            } else {
+                pair.assert_shows("host text");
+                assert!(pair.seen[0].borrow().is_empty());
+            }
+            assert!(!pair.mount.tree().is_composing(pair.ids[0]));
+            pair.assert_untouched();
+            pair.host.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_mount_confirms_and_cancels_a_composition() {
+    for (rtl, start, composing) in TEXTS {
+        for how in [End::InputFirst, End::EndFirst, End::Blur] {
+            for (confirm, held) in [(true, true), (false, true), (false, false)] {
+                let pair = Pair::new(rtl);
+                pair.compose(start, composing);
+                if held {
+                    pair.write("host text", false);
+                }
+                let (mount, id) = (&pair.mount, pair.ids[0]);
+                let close = |confirm| {
+                    if confirm {
+                        mount.confirm_text_composition(id).unwrap()
+                    } else {
+                        mount.cancel_text_composition(id).unwrap()
+                    }
+                };
+                assert!(close(confirm));
+                assert!(!close(confirm));
+                let (shown, reports) = match (confirm, held) {
+                    (true, _) => (composing, vec![composing]),
+                    (false, true) => ("host text", vec![]),
+                    (false, false) => (start, vec![]),
+                };
+                pair.assert_shows(shown);
+                end(&pair.inputs[0], shown, how);
+                pair.assert_shows(shown);
+                assert_eq!(*pair.seen[0].borrow(), reports);
+                pair.assert_untouched();
+                pair.host.remove();
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn removing_a_composing_field_drops_its_composition() {
+    let pair = Pair::new(false);
+    pair.compose("ab", "abに");
+    pair.write("host text", false);
+    let editor = pair.inputs[0].clone();
+    pair.mount.remove_child(pair.view, pair.ids[0]).unwrap();
+    dispatch(&editor, "compositionend");
+    dispatch(&editor, "input");
+    assert!(pair.seen[0].borrow().is_empty());
+    assert!(pair.mount.tree().get(pair.ids[0]).is_none());
+    pair.assert_untouched();
+    pair.host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_field_made_read_only_while_composing_still_reports() {
+    for (rtl, start, composing) in TEXTS {
+        let seen = Seen::default();
+        let field = mikui_core::components::TextField::new("").on_change({
+            let seen = seen.clone();
+            move |text| seen.borrow_mut().push(text)
+        });
+        let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+        let view = mikui_core::components::View::new()
+            .direction(direction)
+            .child(field);
+        let (tree, _) = mikui_core::components::Mikui::new()
+            .child(view)
+            .into_parts();
+        let owner = Rc::new(RefCell::new(tree));
+        let root = render_tree(
+            &owner.borrow(),
+            &document(),
+            &WebRendererRegistry::with_defaults(),
+            "",
+            &owner,
+        )
+        .unwrap();
+        document().body().unwrap().append_child(&root).unwrap();
+        let editor: HtmlInputElement = root
+            .query_selector("input")
+            .unwrap()
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        editor.focus().unwrap();
+        type_text(&editor, start);
+        seen.borrow_mut().clear();
+        dispatch(&editor, "compositionstart");
+        {
+            let mut tree = owner.borrow_mut();
+            let view = tree.get(tree.root()).unwrap().children[0];
+            let id = tree.get(view).unwrap().children[0];
+            tree.set_class(id, "readonly").unwrap();
+        }
+        editor.set_read_only(true);
+        type_text(&editor, composing);
+        end(&editor, composing, End::EndFirst);
+        assert_eq!(*seen.borrow(), [composing]);
+        assert_eq!(editor.value(), composing);
+        root.remove();
+    }
 }

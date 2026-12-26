@@ -1,7 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{input_otp::InputOtpPattern, InputOtp};
-use mikui_runtime::NodeKind;
+use mikui_core::components::{input_otp::InputOtpPattern, InputOtp, View};
+use mikui_runtime::{AppTree, Direction, NodeKind};
+use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::{utils::document, Mikui};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::JsCast;
@@ -303,4 +304,171 @@ fn host_class_can_size_the_projected_container() {
     style.remove();
     drop(mount);
     host.remove();
+}
+
+/// Two one-time-code fields, with the tree that the test writes to.
+fn render_codes(
+    slots: bool,
+    events: &Rc<RefCell<Vec<String>>>,
+    rtl: bool,
+) -> (
+    web_sys::Element,
+    Rc<RefCell<AppTree>>,
+    [HtmlInputElement; 2],
+) {
+    let code = |name: &'static str| {
+        let (changes, completions) = (events.clone(), events.clone());
+        let code = InputOtp::new(4)
+            .on_complete(move || completions.borrow_mut().push(format!("complete {name}")));
+        if slots {
+            code.display_slots()
+                .on_change(move |value| changes.borrow_mut().push(format!("{name} {value}")))
+        } else {
+            code
+        }
+    };
+    let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let app = mikui_core::components::Mikui::new().child(
+        View::new()
+            .direction(direction)
+            .child(code("first"))
+            .child(code("second")),
+    );
+    let (tree, _) = app.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let root = render_tree(
+        &owner.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    document().body().unwrap().append_child(&root).unwrap();
+    let found = root.query_selector_all("input").unwrap();
+    let inputs = [0, 1].map(|i| found.item(i).unwrap().dyn_into().unwrap());
+    (root, owner, inputs)
+}
+
+fn dispatch(input: &HtmlInputElement, name: &str) {
+    input.dispatch_event(&Event::new(name).unwrap()).unwrap();
+}
+
+const ENDS: [&[&str]; 3] = [
+    &["input", "compositionend"],
+    &["compositionend", "input"],
+    &["blur"],
+];
+
+/// End a composition with `text` in the input.
+fn end(input: &HtmlInputElement, text: &str, order: &[&str]) {
+    input.set_value(text);
+    for &name in order {
+        if name == "blur" {
+            input.blur().unwrap();
+        } else {
+            dispatch(input, name);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_composing_one_time_code_is_filtered_only_after_the_end() {
+    for (slots, rtl) in [(false, false), (false, true), (true, false), (true, true)] {
+        for order in ENDS {
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let (root, _owner, [input, other]) = render_codes(slots, &events, rtl);
+            let elsewhere = Rc::new(RefCell::new(Vec::new()));
+            let (second_root, _second, [untouched, _]) = render_codes(slots, &elsewhere, rtl);
+            input.focus().unwrap();
+            dispatch(&input, "compositionstart");
+            native_edit(&input, "1a2", 3);
+            assert_eq!(input.value(), "1a2", "slots: {slots}, {order:?}");
+            assert!(events.borrow().is_empty());
+
+            end(&input, "12a34", order);
+            dispatch(&input, "compositionend");
+            dispatch(&input, "input");
+            assert_eq!(input.value(), if slots { "" } else { "1234" });
+            assert_eq!(other.value(), "");
+            // The view's slots reject a code that does not match its pattern.
+            if slots {
+                assert!(events.borrow().is_empty());
+                input.focus().unwrap();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, "1234", 4);
+                assert!(events.borrow().is_empty());
+                end(&input, "1234", order);
+                dispatch(&input, "input");
+                assert_eq!(input.value(), "1234");
+                assert_eq!(*events.borrow(), ["first 1234", "complete first"]);
+            } else {
+                assert_eq!(*events.borrow(), ["complete first"]);
+            }
+            assert_eq!(untouched.value(), "");
+            assert!(elsewhere.borrow().is_empty());
+            root.remove();
+            second_root.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_program_code_during_a_composition_waits_for_a_cancelled_end() {
+    for slots in [false, true] {
+        for order in ENDS {
+            for confirmed in [false, true] {
+                let case = format!("slots: {slots}, {order:?}, confirmed: {confirmed}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (root, owner, [input, other]) = render_codes(slots, &events, confirmed);
+                input.focus().unwrap();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, "1", 1);
+                {
+                    let mut tree = owner.borrow_mut();
+                    let view = tree.get(tree.root()).unwrap().children[0];
+                    let code = tree.get(view).unwrap().children[0];
+                    if slots {
+                        let field = tree
+                            .nodes()
+                            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                            .unwrap()
+                            .id;
+                        tree.set_text_field_value(field, "99", 2, None);
+                    } else {
+                        let NodeKind::Custom { props, .. } = &tree.get(code).unwrap().kind else {
+                            panic!("expected a code");
+                        };
+                        let mut props = props.clone();
+                        props["value"] = "99".into();
+                        tree.set_custom_props(code, &props);
+                    }
+                }
+                assert_eq!(input.value(), "1", "{case}");
+                end(&input, if confirmed { "12" } else { "" }, order);
+                dispatch(&input, "input");
+                let expected = if confirmed { "12" } else { "99" };
+                assert_eq!(input.value(), expected, "{case}");
+                assert_eq!(other.value(), "");
+                // A cancelled end shows the program's code without a report.
+                let reports: &[&str] = match (slots, confirmed) {
+                    (true, true) => &["first 12"],
+                    _ => &[],
+                };
+                assert_eq!(*events.borrow(), reports, "{case}");
+                if slots {
+                    let shown = root.query_selector("[data-slot=input-otp-container]");
+                    let shown = shown.unwrap().unwrap().text_content();
+                    // Without the caret of the active slot.
+                    let shown = shown.map(|shown| shown.replace('│', ""));
+                    assert_eq!(shown.as_deref(), Some(expected), "{case}");
+                    // The next edit is the user's.
+                    input.focus().unwrap();
+                    native_edit(&input, "1234", 4);
+                    assert_eq!(events.borrow()[reports.len()], "first 1234", "{case}");
+                }
+                root.remove();
+            }
+        }
+    }
 }

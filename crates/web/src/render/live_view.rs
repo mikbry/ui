@@ -151,7 +151,8 @@ impl Output {
                 if !matches!(field.kind, mikui_runtime::TextFieldKind::File) =>
             {
                 if let Some(input) = self.el.dyn_ref::<web_sys::HtmlInputElement>() {
-                    if input.value() != field.value {
+                    // A composing input keeps its text until the end.
+                    if !tree.is_composing(self.id) && input.value() != field.value {
                         input.set_value(&field.value);
                     }
                 }
@@ -319,7 +320,8 @@ fn wire_editor(
             Ok(())
         })
     };
-    let composing = Rc::new(Cell::new(false));
+    // While the editor composes, the view's sync does nothing. The field's
+    // own listeners run first, so the run after an end sees it closed.
     for name in [
         "input",
         "focus",
@@ -331,17 +333,9 @@ fn wire_editor(
         "compositionend",
     ] {
         let sync = sync.clone();
-        let composing = composing.clone();
         let handler = Closure::<dyn FnMut(Event)>::new(move |_| {
-            match name {
-                "compositionstart" => composing.set(true),
-                "compositionend" | "blur" => composing.set(false),
-                _ => {}
-            }
-            if !composing.get() {
-                if let Err(e) = sync() {
-                    web_sys::console::error_1(&e);
-                }
+            if let Err(e) = sync() {
+                web_sys::console::error_1(&e);
             }
         });
         listen_for_element(root, &input, name, false, handler)?;
@@ -353,12 +347,7 @@ fn wire_editor(
             let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
                 return;
             };
-            if composing.get()
-                || key.is_composing()
-                || key.ctrl_key()
-                || key.meta_key()
-                || key.alt_key()
-            {
+            if key.is_composing() || key.ctrl_key() || key.meta_key() || key.alt_key() {
                 return;
             }
             let left = match key.key().as_str() {
@@ -369,6 +358,9 @@ fn wire_editor(
             let Ok(mut tree) = owner.try_borrow_mut() else {
                 return;
             };
+            if tree.is_composing(editor) {
+                return;
+            }
             let input = EditorInput::Arrow {
                 left,
                 extend: key.shift_key(),
