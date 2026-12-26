@@ -8,6 +8,7 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
+import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const temporary = mkdtempSync(join(tmpdir(), 'mikui-measured-'));
@@ -41,7 +42,8 @@ test('an invented system is measured, the same twice, and generated', () => {
   assert.equal(again.status, 0, again.stderr);
 
   const part = read(join(specs, 'acme/widget.json')).parts['widget/block'];
-  const { style, animations } = part.cells[part.base];
+  const base = part.base.light;
+  const { style, animations } = part.cells[base];
   assert.deepEqual([style['background-color'].token, style['background-color'].alpha], ['--wash', 0.6]);
   assert.equal(style['border-top-left-radius'].factor, 0.5);
   assert.equal(animations[0].duration, 3000);
@@ -52,28 +54,21 @@ test('an invented system is measured, the same twice, and generated', () => {
   // The container decides the width, the style the height.
   assert.deepEqual(style.width, { result: '200px' });
   assert.equal(style.height, '30px');
-  assert.deepEqual(part.cells[part.base.replace('size=small', 'size=large')].style.width, { result: '300px' });
-  assert.equal(part.overrides.pill[part.base].style['border-top-left-radius'], 'full');
+  assert.deepEqual(part.cells[base.replace('size=small', 'size=large')].style.width, { result: '300px' });
+  assert.equal(part.overrides.pill[base].style['border-top-left-radius'], 'full');
 
-  // The height and the transition set the part apart from a bare element, and
-  // nothing generates them.
+  // The spacing sets the part apart from a bare element, and nothing in the
+  // renderers can say it: it must not be lost.
   const root = stylesheetFor('widget');
-  assert.throws(() => generate(specs, root), /widget\/block: the property block-size cannot be generated/);
-  editSpec('widget', spec => {
-    spec.parts['widget/block'].instance = ['block-size', 'height'];
-  });
-  assert.equal(tool('widget').status, 0);
-  assert.throws(() => generate(specs, root), /the property transition-duration/);
-  editSpec('widget', spec => {
-    for (const property of ['transition-behavior', 'transition-duration', 'transition-property']) {
-      spec.excluded[property] = 'the renderers have no hover';
-    }
-  });
+  assert.throws(() => generate(specs, root), /widget\/block: the property letter-spacing cannot be generated/);
+  editSpec('widget', spec => { spec.excluded['letter-spacing'] = 'the renderers space no letters here'; });
   assert.equal(tool('widget').status, 0);
   const files = generate(specs, root);
   const rust = files.get('crates/style/src/measured/acme/widget.rs');
   assert.match(rust, /Color::Tint\(Token::Wash, 0\.6\)/);
   assert.match(rust, /pub const BLOCK_OPACITY: Animation/);
+  assert.match(rust, /pub const fn block_height\(size: Size\) -> f32/);
+  assert.match(rust, /pub const BLOCK_TRANSITION: Transition/);
   const css = files.get('crates/web/styles.css');
   assert.match(css, /var\(--corner, 20px\) \* 0\.5/);
   assert.match(css, /@keyframes mikui-widget-block/);
@@ -83,7 +78,7 @@ test('a keyframe the reference does not set is stored as the own value', () => {
   const measured = tool('lamp');
   assert.equal(measured.status, 0, measured.stderr);
   const part = read(join(specs, 'acme/lamp.json')).parts['lamp/root'];
-  const { style, differs, animations } = part.cells[part.base];
+  const { style, differs, animations } = part.cells[part.base.light];
   assert.ok(differs.includes('opacity'));
   assert.equal(style.opacity, '0.8');
   // The start is written as 1, the end is not written at all.
@@ -91,10 +86,9 @@ test('a keyframe the reference does not set is stored as the own value', () => {
 
   rmSync(join(specs, 'acme/widget.json'), { force: true });
   const root = stylesheetFor('lamp');
-  assert.throws(() => generate(specs, root), /lamp\/root: the property opacity cannot be generated/);
-  editSpec('lamp', spec => { spec.parts['lamp/root'].instance = ['opacity']; });
-  assert.equal(tool('lamp').status, 0);
   const files = generate(specs, root);
+  // The part's own opacity, beside the animation of it.
+  assert.match(files.get('crates/style/src/measured/acme/lamp.rs'), /pub const ROOT_OWN_OPACITY: f32 = 0\.8;/);
   assert.match(files.get('crates/style/src/measured/acme/lamp.rs'), /value: Some\(0\.2\)[^]*value: None/);
   const css = files.get('crates/web/styles.css');
   // Each frame multiplies with the opacity an application sets on the node.
@@ -106,26 +100,26 @@ test('a keyframe the reference does not set is stored as the own value', () => {
 test('a property nothing explains fails until it is excluded with a reason', () => {
   const failed = tool('glow');
   assert.notEqual(failed.status, 0);
-  assert.match(failed.stderr, /unexplained property box-shadow/);
+  assert.match(failed.stderr, /unexplained property background-image/);
 
-  editSpec('glow', spec => { spec.excluded['box-shadow'] = 'colour inside a shadow'; });
+  editSpec('glow', spec => { spec.excluded['background-image'] = 'colours inside a gradient'; });
   const passed = tool('glow');
   assert.equal(passed.status, 0, passed.stderr);
   const part = read(join(specs, 'acme/glow.json')).parts['glow/root'];
-  assert.equal('box-shadow' in part.cells[part.base].style, false);
+  assert.equal('background-image' in part.cells[part.base.light].style, false);
 
   editSpec('glow', spec => { spec.excluded['no-such-property'] = 'none'; });
   assert.match(tool('glow').stderr, /excluded but never read: no-such-property/);
 });
 
 test('a state that cannot be driven is refused', () => {
-  editSpec('glow', spec => spec.states.push('hover'));
-  assert.match(tool('glow').stderr, /unknown state hover/);
+  editSpec('glow', spec => spec.states.push('swipe'));
+  assert.match(tool('glow').stderr, /unknown state swipe/);
 });
 
 test('the DOM rule has the measured values, yields to a utility and stops for reduced motion', async () => {
   const part = read(join(here, 'shadcn-nova/skeleton.json')).parts['skeleton/root'];
-  const measured = part.cells[part.base];
+  const measured = part.cells[part.base.light];
   const [animation] = measured.animations;
   const styles = readFileSync(resolve(here, '../../../crates/web/styles.css'), 'utf8');
   // The utility comes first and in the same layer: only its specificity can win.
@@ -184,4 +178,237 @@ test('the DOM rule has the measured values, yields to a utility and stops for re
     await emulate('reduce');
     assert.equal((await state())[0].name, 'none', 'media query');
   });
+});
+
+// Draws every cell of the data with the generated DOM rules alone, drives its
+// state and compares, in the order the rules are written in and in the
+// opposite one. `element` returns, for the values of a cell, the markup, the
+// selector of the control and that of what the pointer rests on.
+async function drawnAsMeasured(data, styles, element, { boxed = true } = {}) {
+  const parts = Object.entries(data.parts).map(([id, part]) => ({
+    id, pseudo: /::[\w-]+$/.exec(part.web)?.[0] ?? null, cells: new Map(expand(part)),
+  // Boxes are relative to the root part's.
+  })).sort((a, b) => b.id.endsWith('/root') - a.id.endsWith('/root'));
+  const keys = [...parts[0].cells.keys()];
+  const specimen = key => {
+    const { state, ...at } = cellValues(key);
+    return element(at, Object.values(at).join('-'));
+  };
+  const markup = [...new Map(keys.map(key => [specimen(key).focus, [key, specimen(key)]])).values()].map(([key, one]) => {
+    const { theme, dir } = cellValues(key);
+    const variables = Object.entries(data.variables[theme]).map(([name, value]) => `${name}: ${value}`).join(';');
+    return `<div data-mikui-root class="${theme === 'dark' ? 'dark' : ''}" dir="${dir}" style='${variables}; margin: 20px'>${one.markup}</div>`;
+  }).join('');
+
+  let compared = 0;
+  await withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await cdp.send('DOM.enable');
+    for (const reversed of [false, true]) {
+      // Every rule list of the generated layers, turned around.
+      const moved = await evaluate(cdp, `(() => {
+        document.head.innerHTML = '<style></style>';
+        document.body.innerHTML = ${JSON.stringify(markup)};
+        const style = document.querySelector('style');
+        style.textContent = ${JSON.stringify(styles)};
+        if (!${reversed}) return 0;
+        let moved = 0;
+        for (const layer of style.sheet.cssRules) {
+          if (!(layer instanceof CSSLayerBlockRule)) continue;
+          const texts = [...layer.cssRules].filter(rule => rule.cssText.includes('[data-mikui-root]')
+            && rule instanceof CSSStyleRule).map(rule => rule.cssText);
+          for (let i = layer.cssRules.length - 1; i >= 0; i--) {
+            if (texts.includes(layer.cssRules[i].cssText)) layer.deleteRule(i);
+          }
+          for (const text of texts) layer.insertRule(text, 0);
+          moved += texts.length;
+        }
+        return moved;
+      })()`);
+      if (reversed) assert.ok(moved > 10, `${moved} rules turned around`);
+      const wrong = [];
+      for (const state of Object.keys(STATES)) {
+        const instances = keys.filter(key => cellValues(key).state === state).map(key => ({ key, ...specimen(key) }));
+        if (!instances.length) continue;
+        const readCell = async ({ key, focus, pointer }) => {
+          const wanted = parts.map(part => {
+            const cell = part.cells.get(key);
+            return {
+              pseudo: part.pseudo,
+              properties: Object.fromEntries([...cell.differs, ...cell.target].filter(property => property in cell.style)
+                .map(property => [property, cell.style[property]])
+                .filter(([, value]) => !['result', 'inherited', 'instance'].some(mark => value?.[mark] !== undefined))),
+              box: cell.box,
+            };
+          });
+          const found = await evaluate(cdp, `(() => {
+            for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+            const element = document.querySelector(${JSON.stringify(focus)});
+            const pointer = document.querySelector(${JSON.stringify(pointer)});
+            return ${JSON.stringify(wanted)}.map(({ pseudo, properties }, i) => {
+              const style = getComputedStyle(pointer === element ? element : i ? element : pointer, pseudo);
+              return Object.fromEntries(Object.keys(properties).map(p => [p, style.getPropertyValue(p)]));
+            });
+          })()`);
+          const rects = boxed ? await boxes(cdp, parts.map(part => ({ selector: focus, pseudo: part.pseudo }))) : [];
+          wanted.forEach(({ pseudo, properties, box }, i) => {
+            for (const [property, value] of Object.entries(properties)) {
+              compared++;
+              const expected = property === 'content' && value === 'normal' && pseudo ? '""' : text(value);
+              if (!same(expected, found[i][property])) wrong.push(`${key} ${parts[i].id} ${property}: ${expected}, found ${found[i][property]}`);
+            }
+            if (!boxed) return;
+            const ours = { x: rects[i].x - rects[0].x, y: rects[i].y - rects[0].y, width: rects[i].width, height: rects[i].height };
+            for (const name of Object.keys(box)) {
+              if (Math.abs(box[name] - ours[name]) > 0.1) wrong.push(`${key} ${parts[i].id} box ${name}: ${box[name]}, found ${ours[name]}`);
+            }
+          });
+        };
+        assert.deepEqual(await drive(cdp, evaluate, state, instances, readCell), [], state);
+      }
+      assert.equal(wrong.length, 0, `reversed=${reversed}: ${wrong.length} differences\n${wrong.slice(0, 40).join('\n')}`);
+    }
+  });
+  return compared;
+}
+
+// A measured value as a computed style reads it.
+function text(value) {
+  if (Array.isArray(value)) {
+    return value.filter(({ x, y, blur, spread }) => [x, y, blur, spread].some(length => parseFloat(length)))
+      .map(({ color, x, y, blur, spread, inset }) => `${color.value} ${x} ${y} ${blur} ${spread}${inset ? ' inset' : ''}`)
+      .join(', ') || 'none';
+  }
+  return value?.value ?? value;
+}
+
+function same(expected, found) {
+  if (expected === 'full') return parseFloat(found) > 1e6;
+  // A minimum of `auto` reads as 0px outside a flex or grid layout.
+  if (expected === 'auto' && found === '0px') return true;
+  if (/^-?[\d.]+px$/.test(expected)) return Math.abs(parseFloat(expected) - parseFloat(found)) < 0.02;
+  return round(found) === expected;
+}
+
+const sheet = () => readFileSync(resolve(here, '../../../crates/web/styles.css'), 'utf8');
+
+test('the DOM rules of the Switch and its card give every measured cell, in any order', async () => {
+  for (const component of ['switch', 'choice-card']) {
+    const data = read(join(here, `shadcn-nova/${component}.json`));
+    const card = component === 'choice-card';
+    const compared = await drawnAsMeasured(data, sheet(), (at, id) => {
+      const input = `<input class="switch" type="checkbox" role="switch" data-size="${at.size}" id="${id}"`
+        + `${at.checked === 'true' ? ' checked' : ''}${at.disabled === 'true' ? ' disabled' : ''}`
+        + `${at.invalid === 'true' ? ' aria-invalid="true"' : ''}>`;
+      const inCard = card || at.card === 'true';
+      return {
+        markup: inCard ? `<label class="field-option" data-specimen="${id}">${input} x</label>` : input,
+        focus: `[id="${id}"]`,
+        pointer: card ? `[data-specimen="${id}"]` : `[id="${id}"]`,
+      };
+      // The card's box follows its content, which is not the measured one.
+    }, { boxed: !card });
+    assert.ok(compared > 1000, `${component}: ${compared} compared`);
+  }
+});
+
+// The invented control, alone in its data folder.
+function dial() {
+  const directory = join(temporary, 'dial');
+  cpSync(join(here, 'fixture/acme/system.json'), join(directory, 'acme/system.json'));
+  cpSync(join(here, 'fixture/acme/dial.spec.json'), join(directory, 'acme/dial.spec.json'));
+  const run = (...flags) => spawnSync(process.execPath,
+    [join(here, 'measure.mjs'), 'acme', 'dial', '--dir', directory, ...flags], { encoding: 'utf8' });
+  return { directory, run, data: join(directory, 'acme/dial.json'), spec: join(directory, 'acme/dial.spec.json') };
+}
+
+test('states are really driven, and the smallest axes are found', async () => {
+  const { directory, run, data } = dial();
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  const again = run('--check');
+  assert.equal(again.status, 0, again.stderr);
+
+  const measured = read(data);
+  const root = new Map(expand(measured.parts['dial/root']));
+  const shadow = state => text(root.get(`theme=light,dir=ltr,state=${state},size=small,checked=false`).style['box-shadow']);
+  assert.equal(shadow('rest'), 'none');
+  assert.match(shadow('hover'), /0px 0px 0px 2px$/);
+  assert.match(shadow('focus'), /\/ 0\.4\) 0px 0px 0px 4px$/);
+  assert.equal(shadow('focus-hover'), shadow('focus'));
+  const knob = new Map(expand(measured.parts['dial/knob']));
+  const on = knob.get('theme=light,dir=ltr,state=rest,size=big,checked=true');
+  assert.equal(on.style.translate, 'calc(100% - 1px)');
+  // The knob is in its place with the translation applied.
+  assert.deepEqual(on.box, { x: 9, y: 0, width: 10, height: 10 });
+
+  const root_ = join(temporary, 'dial-root');
+  mkdirSync(join(root_, 'crates/web'), { recursive: true });
+  writeFileSync(join(root_, 'crates/web/styles.css'), '/* generated: dial, start */\n/* generated: dial, end */\n');
+  // Nothing is left to the DOM rules alone unless the spec says why.
+  const kept = readFileSync(data, 'utf8');
+  const unlisted = JSON.parse(kept);
+  delete unlisted.webOnly.appearance;
+  writeFileSync(data, JSON.stringify(unlisted));
+  assert.throws(() => generate(directory, root_), /the property appearance cannot be generated/);
+  writeFileSync(data, kept);
+  const files = generate(directory, root_);
+  const rust = files.get('crates/style/src/measured/acme/dial.rs');
+  for (const signature of ['root_width(size: Size) -> f32', 'root_fill(checked: bool) -> Paint',
+    "root_shadows(focus: bool, hover: bool) -> &'static [Shadow]", 'knob_translation(checked: bool) -> Translation']) {
+    assert.ok(rust.includes(`pub const fn ${signature}`), signature);
+  }
+  assert.match(rust, /pub const KNOB_WIDTH: f32 = 10\.0;/);
+  const css = files.get('crates/web/styles.css');
+  assert.match(css, /\.dial-control:not\(:checked\)\)::before \{\n    translate: none;/);
+  assert.match(css, /\.dial-control:checked\)::before \{\n    translate: calc\(100% - 1px\);/);
+  // Only what decides a property is in the condition of its rule.
+  const widths = css.split('}').filter(rule => /\n    width: (40|60)px;/.test(rule));
+  assert.equal(widths.length, 2);
+  for (const rule of widths) assert.doesNotMatch(rule, /checked|hover|focus|dark/);
+
+  const compared = await drawnAsMeasured(measured, css, (at, id) => ({
+    markup: `<input class="dial-control" type="checkbox" id="${id}" data-size="${at.size}"${at.checked === 'true' ? ' checked' : ''}>`,
+    focus: `[id="${id}"]`,
+    pointer: `[id="${id}"]`,
+  }));
+  assert.ok(compared > 500, `${compared} compared`);
+
+  // A value changed by hand, in what is generated or in the data, fails the check.
+  for (const [path, content] of files) {
+    mkdirSync(join(root_, path, '..'), { recursive: true });
+    writeFileSync(join(root_, path), content);
+  }
+  const check = () => spawnSync(process.execPath,
+    [join(here, 'generate.mjs'), '--check', '--dir', directory, '--root', root_], { encoding: 'utf8' });
+  assert.equal(check().status, 0, check().stderr);
+  for (const [path, from, to] of [
+    ['crates/style/src/measured/acme/dial.rs', 'f32 = 10.0', 'f32 = 11.0'],
+    ['crates/web/styles.css', 'width: 40px', 'width: 41px'],
+  ]) {
+    const before = readFileSync(join(root_, path), 'utf8');
+    writeFileSync(join(root_, path), before.replace(from, to));
+    const failed = check();
+    assert.equal(failed.status, 1, path);
+    assert.match(failed.stderr, new RegExp(path));
+    writeFileSync(join(root_, path), before);
+  }
+});
+
+test('a state that is not reached, or is wrongly called unreachable, fails', () => {
+  const { run, spec } = dial();
+  const original = readFileSync(spec, 'utf8');
+  const changed = change => {
+    const value = JSON.parse(original);
+    change(value);
+    writeFileSync(spec, JSON.stringify(value));
+    const failed = run();
+    writeFileSync(spec, original);
+    assert.notEqual(failed.status, 0);
+    return failed.stderr;
+  };
+  assert.match(changed(value => { value.drive.focus = '.lamp'; value.axes = { size: ['small'], checked: ['false'] }; }),
+    /focus never reached \.lamp/);
+  assert.match(changed(value => { value.unreachable = [{ state: 'focus', size: 'big' }, { state: 'focus-hover', size: 'big' }]; }),
+    /focus reaches #dial-big-false, which "unreachable" lists/);
 });

@@ -369,17 +369,30 @@ the measured `<component>.json`.
 
 To add a component, after `./build.sh`:
 
-1. Write the spec. Each part has a `selector` for one instance to measure, and
-   `every`, `web` and `node`: how to find all its instances on the reference
-   pane, in the DOM pane and in the WebGPU pane (the custom node kind). List
-   overrides, and `excluded` properties with their reason.
+1. Write the spec. Each part has a `selector` (and `pseudo`) for one instance
+   to measure, `every`, `web` and `node` (how to find all its instances on the
+   reference pane, in the DOM pane and in the WebGPU pane), and the DOM
+   `target` element that `web` styles. `axes`, `states`, `unreachable` and
+   `drive` say what is measured and how it is reached; `on` gives the DOM
+   selector of each axis value; `excluded` lists properties left out, each with
+   its reason. A `page` other than the component's own examples shows every
+   combination (`viewer-reference/switch-specimens.tsx`).
 2. `node measured/measure.mjs <system> <component>` writes the data.
-3. Mark an empty region in `crates/web/styles.css`, between
-   `/* generated: <component>, start */` and the matching `end`, then
-   `node measured/generate.mjs` writes it and the Rust values.
-4. Use the generated values in both renderers. Structure and behaviour are
-   still written by hand.
-5. `node measured/verify.mjs <component>` compares both panes with the data.
+   `node measured/generate.mjs` writes the DOM rules and the Rust values.
+3. Use the generated values in both renderers. Structure and behaviour are
+   still written by hand. Until then the spec has `"rendered": false`, and
+   `verify.mjs` says that it does not verify the component.
+4. `node measured/verify.mjs <component>` compares both panes with the data.
+
+States are rest, hover, keyboard focus, focus with hover, and pressed, which is
+left out when it shows nothing hover does not. They are reached with real
+pointer and keyboard input. A cell is stored as its difference from the first
+cell of the same part and theme. `differs` lists what sets a part apart from a
+bare element of the reference, and `target` what the DOM target does not show
+by itself; the generator must say both in the DOM rules, and the first in the
+Rust values too, or stop. Each property follows the smallest set of axes that
+decides it, and the conditions of the DOM rules exclude each other, so their
+order does not matter.
 
 `verify.mjs` compares every instance of a part, per theme and direction:
 
@@ -391,7 +404,7 @@ To add a component, after `./build.sh`:
   timing and easing against the data (DOM), and the pixel where it is palest.
 - Reduced motion, and that the canvas asks for no frame while out of view.
 
-Not covered: states other than rest, boxes and layout (each component's
+`verify.mjs` does not cover: states other than rest, boxes and layout (each component's
 `verify-*.mjs` does that), anything the WebGPU painter draws other than quads,
 and animations of anything but opacity on WebGPU. The data belongs to one
 Chrome major version; the `shadcn-parity-measured` CI job measures the

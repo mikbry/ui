@@ -92,6 +92,7 @@ import radioGroupRows from "../viewer-radio-group-rows.json"
 import { spinnerExamples } from "./spinner-examples"
 import spinnerRows from "../viewer-spinner-rows.json"
 import { switchExamples } from "./switch-examples"
+import { SwitchSpecimens } from "./switch-specimens"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -356,6 +357,8 @@ const documented = new Map<string, ExampleRowsProps>([
 
 const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["table", <TablePreview />],
+  // Measured by ../measured, and listed nowhere.
+  ["switch-specimens", <SwitchSpecimens />],
 ])
 
 function Reference({ children }: { children: ReactNode }) {

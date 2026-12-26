@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { easing, fill, round } from './measure.mjs';
+import { cellValues, easing, expand, fill, round } from './measure.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -260,18 +260,14 @@ async function readCanvas(url, kind, animation, lowest) {
 
 // Every cell of one theme and direction, with and without each override.
 function candidates(part, theme, dir) {
-  const base = part.cells[part.base];
-  return Object.entries(part.cells).filter(([key]) => {
-    const cell = Object.fromEntries(key.split(',').map(pair => pair.split('=')));
+  const overrides = Object.entries(part.overrides).map(([name, cells]) => [name, new Map(expand(part, cells))]);
+  return expand(part).filter(([key]) => {
+    const cell = cellValues(key);
     return cell.theme === theme && cell.dir === dir && cell.state === 'rest';
   }).flatMap(([key, cell]) => [
-    ['', cell], ...Object.entries(part.overrides).map(([name, cells]) => [name, cells[key]]),
-  ].map(([override, changed]) => ({
-    name: override ? `${key},${override}` : key,
-    style: { ...base.style, ...changed.style },
-    differs: changed.differs ?? base.differs,
-    animations: changed.animations ?? base.animations,
-  })));
+    { name: key, ...cell },
+    ...overrides.map(([name, cells]) => ({ name: `${key},${name}`, ...cells.get(key) })),
+  ]);
 }
 
 const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
@@ -513,7 +509,7 @@ async function verifyPart(system, data, id, spec, theme, dir) {
 }
 
 async function main(wantedComponents) {
-  const found = new Set();
+  const found = new Set(), skipped = new Set();
   for (const name of readdirSync(here).sort()) {
     const folder = join(here, name);
     if (!existsSync(join(folder, 'system.json'))) continue;
@@ -522,8 +518,13 @@ async function main(wantedComponents) {
       if (!file.endsWith('.spec.json')) continue;
       const component = file.slice(0, -'.spec.json'.length);
       if (wantedComponents.length && !wantedComponents.includes(component)) continue;
-      found.add(component);
       const spec = json(join(folder, file));
+      if (spec.rendered === false) {
+        console.log(`not verified: ${component}, which no renderer draws from its measured values yet`);
+        skipped.add(component);
+        continue;
+      }
+      found.add(component);
       const data = json(join(folder, `${component}.json`));
       for (const [id, part] of Object.entries(spec.parts)) {
         for (const theme of Object.keys(system.themes)) {
@@ -544,8 +545,8 @@ async function main(wantedComponents) {
       }
     }
   }
-  const unknown = wantedComponents.filter(component => !found.has(component));
-  if (unknown.length || !found.size) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
+  const unknown = wantedComponents.filter(component => !found.has(component) && !skipped.has(component));
+  if (unknown.length || (!found.size && !skipped.size)) throw new Error(`no spec for ${unknown.join(', ') || 'any component'}`);
   for (const [heading, properties] of notes) console.log(`note: ${heading}: ${[...properties].sort().join(', ')}`);
   console.log(`compared ${compared.dom} instances in DOM and ${compared.webgpu} in WebGPU`);
   for (const line of differences) console.error(line);
@@ -553,7 +554,7 @@ async function main(wantedComponents) {
     console.error(`${differences.size} differences`);
     process.exitCode = 1;
   } else {
-    console.log(`Verified ${[...found].join(', ')}`);
+    console.log(`Verified ${[...found].join(', ') || 'nothing'}`);
   }
 }
 

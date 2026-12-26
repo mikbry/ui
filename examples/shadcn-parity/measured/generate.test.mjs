@@ -15,7 +15,7 @@ const read = path => readFileSync(path, 'utf8');
 const systems = readdirSync(here, { withFileTypes: true })
   .filter(entry => entry.isDirectory() && entry.name !== 'fixture').map(entry => entry.name);
 const generated = [...generate().keys()];
-const rust = generated.find(path => path.endsWith('.rs'));
+const rust = generated.find(path => path.endsWith('/switch.rs'));
 const stylesheet = generated.find(path => path.endsWith('.css'));
 
 function check(directory) {
@@ -49,18 +49,20 @@ test('the committed files match the data', () => {
 });
 
 test('a value changed by hand fails and names the file', () => {
-  const measured = `${data}/${systems[0]}/${readdirSync(join(here, systems[0]))
-    .find(name => name.endsWith('.json') && name !== 'system.json' && !name.endsWith('.spec.json'))}`;
+  const [skeleton, control] = ['skeleton', 'switch'].map(name => `${data}/${systems[0]}/${name}.json`);
+  const skeletonRust = generated.find(path => path.endsWith('/skeleton.rs'));
   const region = text => {
     const at = text.indexOf('/* generated:');
     return text.slice(0, at) + raise(/(border-radius: [^\n]*?)(\d+)/)(text.slice(at));
   };
   for (const [path, edit, named] of [
-    [rust, raise(/(radius: )(\d+)/), rust],
+    [skeletonRust, raise(/(radius: )(\d+)/), skeletonRust],
+    [rust, raise(/(Size::Default => )(\d+)/), rust],
     [stylesheet, region, stylesheet],
     // A value the generator uses, and one it only stores.
-    [measured, raise(/("duration": )(\d+)/), rust],
-    [measured, raise(/("browser": )(\d+)/), stylesheet],
+    // Each theme has its own copy.
+    [skeleton, raise(/("duration": )(\d+)/g), skeletonRust],
+    [control, raise(/("browser": )(\d+)/), stylesheet],
   ]) {
     const { status, errors } = edited(path, edit);
     assert.equal(status, 1, path);

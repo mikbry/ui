@@ -1,0 +1,56 @@
+{
+  "page": "switch-specimens",
+  "specimen": "[data-specimen-size={size}][data-specimen-checked={checked}][data-specimen-disabled={disabled}][data-specimen-invalid={invalid}][data-specimen-card=true]",
+  "axes": {
+    "size": ["default", "sm"],
+    "checked": ["false", "true"],
+    "disabled": ["false", "true"],
+    "invalid": ["false", "true"]
+  },
+  "states": ["rest", "hover", "focus", "pressed"],
+  "unreachable": [
+    { "state": "focus", "disabled": "true" },
+    { "state": "focus-hover", "disabled": "true" }
+  ],
+  "drive": {
+    "pointer": "{specimen} [data-slot=field-label]:has(> [data-slot=field])",
+    "focus": "{specimen} [data-slot=switch]"
+  },
+  "parts": {
+    "choice-card/root": {
+      "selector": "{specimen} [data-slot=field-label]:has(> [data-slot=field])",
+      "from": {
+        "selector": "> [data-slot=field]",
+        "properties": ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+      },
+      "web": "label.field-option:has(input.switch[role=switch])",
+      "every": "[data-slot=field-label]:has(> [data-slot=field])",
+      "node": "switch",
+      "target": { "tag": "label" }
+    }
+  },
+  "on": {
+    "size": { "sm": ":has(input.switch[data-size=sm])" },
+    "checked": { "true": ":has(input.switch:checked)" },
+    "disabled": { "true": ":has(input.switch:disabled)" },
+    "invalid": { "true": ":has(input.switch[aria-invalid=true])" },
+    "focus": { "true": ":has(input.switch:focus-visible)" },
+    "hover": { "true": ":hover" },
+    "pressed": { "true": ":active" }
+  },
+  "webOnly": {
+
+  },
+  "excluded": {
+    "column-gap": "layout of the card's content, which each renderer builds itself",
+    "row-gap": "layout of the card's content, which each renderer builds itself",
+    "flex-direction": "layout of the card's content, which each renderer builds itself",
+    "align-items": "layout of the card's content, which each renderer builds itself",
+    "display": "layout of the card's content, which each renderer builds itself",
+    "font-weight": "text of the card's content, not its surface",
+    "line-height": "text of the card's content, not its surface",
+    "user-select": "text selection in the card's content, not its surface",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
+  },
+  "rendered": false
+}

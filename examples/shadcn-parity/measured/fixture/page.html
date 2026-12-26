@@ -7,13 +7,21 @@
       :root { --paper: oklch(0.99 0 0); --ink: oklch(0.2 0 0); --wash: oklch(0.9 0.02 200); --corner: 20px; }
       :root.night { --paper: oklch(0.2 0 0); --ink: oklch(0.99 0 0); --wash: oklch(0.35 0.02 200); }
       body { background: var(--paper); color: var(--ink); }
-      .block { background: color-mix(in oklab, var(--wash) 60%, transparent); border-radius: calc(var(--corner) * 0.5);
+      .block { letter-spacing: 2px; background: color-mix(in oklab, var(--wash) 60%, transparent); border-radius: calc(var(--corner) * 0.5);
         animation: breathe 3s ease-in-out infinite; height: 30px; transition: background-color 1s; }
       .block.pill { border-radius: 9999999px; }
       [data-size=large] .block { height: 60px; }
       .lamp { opacity: 0.8; animation: dim 2s linear infinite; }
       @keyframes dim { from { opacity: 1; } 50% { opacity: 0.2; } }
-      .glow { box-shadow: 0 0 4px var(--ink); }
+      .glow { background-image: linear-gradient(var(--ink), var(--wash)); }
+      .dial { appearance: none; box-sizing: border-box; display: inline-block; margin: 0; width: 40px; height: 20px;
+        border-radius: 9999999px; background: var(--wash); transition: background-color 1s linear; }
+      .dial[data-size=big] { width: 60px; height: 30px; }
+      .dial:checked { background: var(--ink); }
+      .dial:hover { box-shadow: 0 0 0 2px var(--wash); }
+      .dial:focus-visible { outline: none; box-shadow: 0 0 0 4px color-mix(in oklab, var(--ink) 40%, transparent); }
+      .dial::before { content: ""; display: block; width: 10px; height: 10px; background: var(--paper); }
+      .dial:checked::before { translate: calc(100% - 1px); }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -28,5 +36,11 @@
     <div data-size="large" style="width: 300px"><div class="block"></div><div class="block pill"></div></div>
     <div class="glow"></div>
     <div class="lamp"></div>
+    <div>
+      <input class="dial" type="checkbox" id="dial-small-false">
+      <input class="dial" type="checkbox" id="dial-small-true" checked>
+      <input class="dial" type="checkbox" id="dial-big-false" data-size="big">
+      <input class="dial" type="checkbox" id="dial-big-true" data-size="big" checked>
+    </div>
   </body>
 </html>

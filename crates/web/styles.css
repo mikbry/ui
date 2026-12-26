@@ -3204,7 +3204,7 @@
 }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 f4a223914aa6690448fecc7d5fd3d2b045cc2f4fb8510d52cf1f88ad57017819. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 ff846574a065211f9dd1c4cdc01181888cfe12f10bd2ddb47f3ed54232045d3c. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3223,3 +3223,299 @@
   }
 }
 /* generated: skeleton, end */
+
+/* generated: choice-card, start */
+/* From shadcn-nova/choice-card.json, sha256 ec6a2ac70c33bd6129de52388d94e4294a8ba7a988867defa678f7eb51e9a5df. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):hover) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.269 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):not(:hover)) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):hover) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):not(:hover)) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):hover) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.269 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):not(:hover)) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:disabled):hover) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 10%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):not(:hover)) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:disabled)):hover) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):not(:hover)) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:disabled):hover) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):not(:hover)) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:disabled)):hover) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:disabled):not(:hover)) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:disabled):hover) {
+    background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 5%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch])) {
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-radius: var(--radius, 10px);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    box-sizing: border-box;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    outline-style: none;
+    outline-width: 3px;
+    padding: 10px;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
+    border-color: var(--border, oklch(1 0 0 / 0.1));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):not(:has(input.switch:checked)):has(input.switch:focus-visible)) {
+    border-color: var(--ring, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):not(:has(input.switch:focus-visible))) {
+    border-color: color-mix(in oklab, var(--primary, oklch(0.922 0 0)) 20%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):is(.dark *):has(input.switch:checked):has(input.switch:focus-visible)) {
+    border-color: var(--ring, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):not(:has(input.switch:focus-visible))) {
+    border-color: var(--border, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):not(:has(input.switch:checked)):has(input.switch:focus-visible)) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):not(:has(input.switch:focus-visible))) {
+    border-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 30%, transparent);
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(.dark *):has(input.switch:checked):has(input.switch:focus-visible)) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):not(:has(input.switch:focus-visible))) {
+    box-shadow: none;
+  }
+  :where([data-mikui-root] label.field-option:has(input.switch[role=switch]):has(input.switch:focus-visible)) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+}
+/* generated: choice-card, end */
+
+/* generated: switch, start */
+/* From shadcn-nova/switch.json, sha256 34b778fc76460d2c7a302b2065be31c0838ba6528b2b5186a76cb3207591390c. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] input.switch[role=switch])::after {
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    bottom: -8px;
+    box-sizing: border-box;
+    content: "";
+    display: block;
+    left: -12px;
+    position: absolute;
+    right: -12px;
+    top: -8px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):not(:is(label.field-option *)))::after {
+    cursor: auto;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):is(label.field-option *))::after {
+    cursor: default;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:not(:is(label.field-option *)))::after {
+    cursor: not-allowed;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:is(label.field-option *))::after {
+    cursor: not-allowed;
+  }
+
+  :where([data-mikui-root] input.switch[role=switch]) {
+    align-items: center;
+    appearance: none;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-radius: calc(infinity * 1px);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    flex-shrink: 0;
+    margin: 0px;
+    min-height: auto;
+    min-width: auto;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    outline-offset: 0px;
+    outline-style: none;
+    position: relative;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not(:checked)) {
+    background-color: color-mix(in oklab, var(--input, oklch(1 0 0 / 0.15)) 80%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):checked) {
+    background-color: var(--primary, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not(:checked)) {
+    background-color: var(--input, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):checked) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.556 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.556 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *)[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 40%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *)[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.704 0.191 22.216)) 40%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *)[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *)[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):not(:is(label.field-option *))) {
+    cursor: auto;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):is(label.field-option *)) {
+    cursor: default;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:not(:is(label.field-option *))) {
+    cursor: not-allowed;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:is(label.field-option *)) {
+    cursor: not-allowed;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:is(label.field-option *))) {
+    display: inline-flex;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(label.field-option *)) {
+    display: flex;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not([data-size=sm])) {
+    height: 18.4px;
+    width: 32px;
+  }
+  :where([data-mikui-root] input.switch[role=switch][data-size=sm]) {
+    height: 14px;
+    width: 24px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled)) {
+    opacity: 1;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled) {
+    opacity: 0.5;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:focus-visible)) {
+    outline-width: 3px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:focus-visible) {
+    outline-width: 1px;
+  }
+
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):not(:checked))::before {
+    background-color: var(--foreground, oklch(0.985 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:is(.dark *):checked)::before {
+    background-color: var(--primary-foreground, oklch(0.205 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):not(:checked))::before {
+    background-color: var(--background, oklch(1 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(.dark *):checked)::before {
+    background-color: var(--background, oklch(1 0 0));
+  }
+  :where([data-mikui-root] input.switch[role=switch])::before {
+    border-bottom-style: solid;
+    border-color: var(--border, oklch(0.922 0 0));
+    border-left-style: solid;
+    border-radius: calc(infinity * 1px);
+    border-right-style: solid;
+    border-top-style: solid;
+    box-shadow: none;
+    box-sizing: border-box;
+    content: "";
+    display: block;
+    min-height: auto;
+    min-width: auto;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    pointer-events: none;
+    transition-duration: 0.15s;
+    transition-property: transform, translate, scale, rotate;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):not(:is(label.field-option *)))::before {
+    cursor: auto;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not(:disabled):is(label.field-option *))::before {
+    cursor: default;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:not(:is(label.field-option *)))::before {
+    cursor: not-allowed;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:disabled:is(label.field-option *))::before {
+    cursor: not-allowed;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:not([data-size=sm]))::before {
+    height: 16px;
+    width: 16px;
+  }
+  :where([data-mikui-root] input.switch[role=switch][data-size=sm])::before {
+    height: 12px;
+    width: 12px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:dir(ltr):not(:checked))::before {
+    translate: 0px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:dir(ltr):checked)::before {
+    translate: calc(100% - 2px);
+  }
+  :where([data-mikui-root] input.switch[role=switch]:dir(rtl):not(:checked))::before {
+    translate: 0px;
+  }
+  :where([data-mikui-root] input.switch[role=switch]:dir(rtl):checked)::before {
+    translate: calc(-100% + 2px);
+  }
+}
+/* generated: switch, end */
