@@ -1799,3 +1799,86 @@ fn a_scroll_region_of_a_panel_is_reported_where_the_keyboard_is() {
         plan.nodes
     );
 }
+
+/// What AppKit publishes for every overlay form is what the shared tree holds:
+/// the same elements, names, states and painted bounds.
+#[test]
+fn every_overlay_form_is_published_as_the_shared_tree_holds_it() {
+    use crate::app::overlay_accessibility_tests::contract::clips::step::panels::hosts;
+    use crate::app::overlay_accessibility_tests::host_checks::{is_of_an_overlay, may_be_absent};
+    let mut forms = 0;
+    hosts::each_form_app(|name, app| {
+        let plan = frame(&app, None, || {});
+        let borrowed = app.borrow();
+        let core = borrowed.core().unwrap().borrow();
+        let access = overlay_accessibility::tree(&borrowed, core.tree(), &plan.published.walk);
+        // The same targets keep the IDs that the plan gave them.
+        let mut projection = plan.published.projection.clone();
+        let snapshot = projection
+            .update_targets(&access, "", None, |_, _| HostActions::default())
+            .expect("a projection");
+        let target_of = |node: &mikui_a11y::native::NativeNode| {
+            let part = snapshot.part(node.id).map(AccessTarget::Part);
+            part.or_else(|| node.source.map(AccessTarget::Node))
+        };
+        let scale = f64::from(borrowed.ui_scale());
+        let panels: Vec<_> = access
+            .targets()
+            .filter_map(|(target, _)| access.controls(target))
+            .collect();
+        // The bounds of the rest of the page are its layout boxes in the
+        // shared tree, which do not say what shows.
+        let of_overlay = |target: AccessTarget| {
+            let element = access.node(target).expect("a shared element");
+            std::iter::successors(Some(target), |&t| access.parent_of(t))
+                .any(|t| panels.contains(&t))
+                || is_of_an_overlay(&access, target, element)
+        };
+        for shown in &plan.nodes {
+            let held = snapshot
+                .iter()
+                .find(|node| node.id.value() == shown.id)
+                .unwrap_or_else(|| panic!("{name}: not in the shared tree: {shown:?}"));
+            assert_eq!(shown.name, held.name, "{name}");
+            assert_eq!(shown.enabled, !held.disabled, "{name}: {:?}", shown.name);
+            if !of_overlay(target_of(held).expect("a target")) {
+                continue;
+            }
+            let bounds = held.bounds.expect("bounds");
+            let bounds = [
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            ]
+            .map(|value| f64::from(value) * scale);
+            // AppKit's are cut to the surface, so a box that ends a fraction of
+            // a pixel past it differs by that.
+            assert!(
+                std::iter::zip(shown.bounds, bounds).all(|(a, b)| (a - b).abs() < 0.1),
+                "{name}: {:?} {:?} {bounds:?}",
+                shown.name,
+                shown.bounds
+            );
+        }
+        for node in snapshot.iter() {
+            let Some(target) = target_of(node) else {
+                continue;
+            };
+            let element = access.node(target).expect("a shared element");
+            let size = element.bounds.size;
+            if !of_overlay(target) || size.width <= 0. || size.height <= 0. {
+                continue;
+            }
+            assert!(
+                plan.nodes.iter().any(|shown| shown.id == node.id.value())
+                    || may_be_absent(&access, target, element),
+                "{name}: {:?} {:?} is absent",
+                element.role,
+                element.name
+            );
+        }
+        forms += 1;
+    });
+    assert!(forms > 25, "{forms}");
+}

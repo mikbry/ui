@@ -731,12 +731,6 @@ fn native_nodes(
             (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
                 AccessibilityRole::Navigation
             }
-            (_, AccessRole::Button) if props(runtime, CONTROL).is_some() => {
-                AccessibilityRole::Disclosure {
-                    expanded: props(runtime, CONTROL)
-                        .is_some_and(|props| props["expanded"] == true),
-                }
-            }
             (_, AccessRole::Link) if props(runtime, CONTROL).is_some() => AccessibilityRole::Link {
                 current: props(runtime, CONTROL).is_some_and(|props| props["current"] == true),
             },
@@ -753,13 +747,8 @@ fn native_nodes(
         // Never promote a custom Button hint or a hidden focus-only target.
         let routed_button = matches!(runtime.kind, NodeKind::Button(_))
             && node.actions.contains(&NativeAction::Press);
-        // The panel is a group, but its trigger may have crossed unpublished
-        // scroll wrappers. Attach both to the same visible ancestor so the
-        // panel and its actions survive the catalogue's preview ScrollArea.
-        let open_panel = app.popovers.panels().any(|parts| parts.panel == source);
         if table_leaf
             || region
-            || open_panel
             || routed_button
             || matches!(value, Some(AccessibilityValue::Chart(_)))
             || props(runtime, "toggle_group").is_some()

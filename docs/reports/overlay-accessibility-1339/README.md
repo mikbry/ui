@@ -1,11 +1,13 @@
 # What a screen reader is given while an overlay is open
 
 Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before its
-product steps and after the first five.
+product steps, after each of the first six, and after the last one.
 
 The sections from "Table" to "Not measured" record the state **before** that
 step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
-changes. The five "After" sections record what changed.
+changes. Each of the six numbered "After" sections records what one step
+changed, as it was then. "After the last step", at the end, holds the final
+table and says what is so now.
 
 ## Reproduce
 
@@ -43,10 +45,10 @@ text and popup rectangles of both are the same as at the open.
 
 | Key | File under `crates/`, function |
 |---|---|
-| A | `graphics/src/app/appkit_accessibility.rs`, `plan` and `native_nodes`, over `graphics/src/app.rs`, `native_accessibility_tree` |
-| AM | `graphics/src/app/menubar/accessibility.rs`, `Projection::project` |
+| A | `graphics/src/app/appkit_accessibility.rs`, `plan` and `native_nodes`, over `graphics/src/app/overlay_accessibility.rs`, `placed_tree` (which starts from `native_accessibility_tree` in `graphics/src/app.rs`) |
+| AM | `graphics/src/app/menubar/accessibility.rs`, `resolve` and `Request::apply` (presses and focus of the menu bar's parts; at the first measurement this was `Projection::project`) |
 | W | `graphics/src/app/retained_accessibility.rs`, `Owner::turn`, then `graphics/src/app/windows_accessibility/mapping.rs`, `update` |
-| L | `graphics/src/app/retained_accessibility.rs`, `Owner::turn`, then `graphics/src/app/linux_accessibility.rs`, `nodes` |
+| L | `graphics/src/app/retained_accessibility.rs`, `Owner::turn`, then `graphics/src/app/linux_accessibility/mapping.rs`, `nodes` |
 | CL | `web/src/canvas_links.rs`, `CanvasApp::sync_native_links` |
 
 "no (A)" means the path ran, or was read, and holds nothing of the overlay's
@@ -96,9 +98,10 @@ an Alert Dialog description link, is still published as an `<a>` element.
 
 "Background" is the page behind a modal.
 
-"expanded" and the relation between a popup and its trigger are missing on
+"expanded" and the relation between a popup and its trigger were missing on
 Windows and Linux for every overlay: `AccessNode` (`a11y/src/lib.rs`) and
-`NativeNode` (`a11y/src/native.rs`) have no field for either.
+`NativeNode` (`a11y/src/native.rs`) had no field for either, and the tree did
+not hold them elsewhere.
 
 | Overlay | macOS | Windows and Linux |
 |---|---|---|
@@ -123,41 +126,41 @@ Windows and Linux for every overlay: `AccessNode` (`a11y/src/lib.rs`) and
 
 ### The shared tree
 
-`native_accessibility_tree` feeds both owners. Its bounds are layout boxes, not
-clipped; the Windows/Linux host bounds are clipped frames (a submenu row is
-118x28 in the tree and 118x26 at the host). It already holds the panel and
+`native_accessibility_tree` fed both owners. Its bounds were layout boxes, not
+clipped; the Windows/Linux host bounds were clipped frames (a submenu row is
+118x28 in the tree and 118x26 at the host). It already held the panel and
 content for: Dropdown Menu and its
 submenu, `MenubarPanel`, Navigation Menu (both forms), both Popover forms, the
 `open_on_press` Hover Card, Dialog, both Alert Dialog forms, Drawer and mobile
 Sidebar.
 
-It does not hold:
+It did not hold:
 
 - the popup of a Context Menu or of a `MenubarMenu` (painted from host state);
 - the option rows of a Select or a Combobox;
 - the card of `HoverCard::new`, the automatic or host-controlled Tooltip, or a
   Toast.
 
-A Select is one `ComboBox` node with no name (not even the `Select::native`
-label), no expanded state and no options. Its box is the trigger alone for
-`Select::native`, whose list is painted outside it, and trigger plus rows for
-`Select::new().option`. `walk.frames` has no frame for either.
+A Select was one `ComboBox` node with no name (not even the `Select::native`
+label), no expanded state and no options. Its box was the trigger alone for
+`Select::native`, whose list was painted outside it, and trigger plus rows for
+`Select::new().option`. `walk.frames` had no frame for either.
 
-Menu rows are `Generic` views without name, disabled state, checked state or
-action. A Dialog or Drawer panel is `Generic` without a name. The Drawer
-builder stores `role`, `aria-label` and `aria-modal` as `ElementAttributes`
+Menu rows were `Generic` views without name, disabled state, checked state or
+action. A Dialog or Drawer panel was `Generic` without a name. The Drawer
+builder stored `role`, `aria-label` and `aria-modal` as `ElementAttributes`
 (`core/src/components/drawer.rs`, `Drawer::lower_parts`), and
-`runtime/src/semantics.rs`, `tree_access_semantics`, does not read those for a
+`runtime/src/semantics.rs`, `tree_access_semantics`, did not read those for a
 View.
 
 ### Focus
 
-`focus_order()` holds only the overlay's controls for Dialog, both Alert
-Dialog forms, the modal Drawer and the mobile Sidebar. It does not enter a
-Context Menu or `MenubarMenu` popup: there it keeps the trigger and the page's
-controls, and the popup tracks its own highlight.
+`focus_order()` held only the overlay's controls for Dialog, both Alert
+Dialog forms, the modal Drawer and the mobile Sidebar. It did not enter a
+Context Menu or `MenubarMenu` popup: there it kept the trigger and the page's
+controls, and the popup tracked its own highlight.
 
-The shared tree's focus order does not match it, in both directions:
+The shared tree's focus order did not match it, in both directions:
 
 - in `focus_order()` but not focusable in the tree: Dropdown Menu rows, the
   submenu trigger row, the `MenubarMenu` bar, and the Context Menu and
@@ -165,35 +168,35 @@ The shared tree's focus order does not match it, in both directions:
 - numbered in the tree but not in `focus_order()`: the background controls of
   Dialog, both Alert Dialog forms and the modal Drawer (and of the mobile
   Sidebar when the root is the tree root), the group of `Popover::with_trigger`,
-  and the Combobox, which has two stops (combo box and editor) for one.
+  and the Combobox, which had two stops (combo box and editor) for one.
 
-With a `MenubarPanel` open the focused node is the panel, which is not in
-`focus_order()`. The Windows/Linux snapshot reports the window as focused
-whenever the focused node is not a `Button` with a press route.
+With a `MenubarPanel` open the focused node was the panel, which was not in
+`focus_order()`. The Windows/Linux snapshot reported the window as focused
+whenever the focused node was not a `Button` with a press route.
 
 ### Values and host role mapping
 
-The test prints the values `plan` attaches to nodes: the heading level of a
+The test printed the values `plan` attached to nodes: the heading level of a
 title, and a Combobox marker on the Combobox node. Read from the host mappings:
-Windows keeps headings with their level and maps Link and other unlisted roles
-to a generic container (`mapping.rs`, `update`); Linux maps headings to labels
+Windows kept headings with their level and mapped Link and other unlisted roles
+to a generic container (`mapping.rs`, `update`); Linux mapped headings to labels
 without a level, and Link, Group and other unlisted roles to a panel
 (`linux_accessibility.rs`, `nodes`).
 
 ### Background of a modal
 
-- macOS: only the mobile Sidebar is scoped (`plan` passes `sidebar_modal()` as
-  the root). For Dialog, Alert Dialog and Drawer the background is still
+- macOS: only the mobile Sidebar was scoped (`plan` passed `sidebar_modal()` as
+  the root). For Dialog, Alert Dialog and Drawer the background was still
   published, without focus or press.
-- Windows and Linux: the background is published for every modal, without
+- Windows and Linux: the background was published for every modal, without
   actions.
 
 ### Windows and Linux `retain`
 
-`Owner::turn` keeps only View, Card, ScrollArea, Text, Image, Icon, Button and
-`progress` nodes. So every other Custom node is dropped (Select, Combobox,
+`Owner::turn` kept only View, Card, ScrollArea, Text, Image, Icon, Button and
+`progress` nodes. So every other Custom node was dropped (Select, Combobox,
 Menubar, Popover panel, sidebar panel, mounted Navigation Menu, the Context
-Menu, Hover Card and dialog triggers), and so is every TextField, including the
+Menu, Hover Card and dialog triggers), and so was every TextField, including the
 Combobox editor, open or closed.
 
 ### Forms no input opens here
@@ -204,8 +207,9 @@ Combobox editor, open or closed.
 - Hover-timed previews (`Tooltip::description`, `Tooltip::shortcut`,
   `HoverCard::with_trigger` without `open_on_press`): keyboard focus, pointer
   rest and a later clock left the panel without a frame.
-  `grep -rn "update_preview\|update_hover_anchor" crates/graphics/src` finds
-  only tests in `walker/fixed_layers.rs`; the callers are in `crates/web`.
+  `grep -rn "update_preview\|update_hover_anchor" crates/graphics/src` found,
+  at that time, only tests in `walker/fixed_layers.rs`; the callers are in
+  `crates/web`.
   `core/src/components/overlay/hover.rs`, `activate`, opens on press only with
   `open_on_press`.
 
@@ -309,8 +313,8 @@ Limits of this step:
 - The keyboard focus order of the tree equals `focus_order()`. The highlighted
   row is the `active` element of its popup and trigger, and is reported as
   focus on AppKit.
-- Windows and Linux do not publish painted rows yet, and have no menu or
-  tooltip roles.
+- At this step, Windows and Linux did not publish painted rows and had no menu
+  or tooltip roles.
 - Not covered: Combobox, Hover Card, Toast, and the roles of Dialog, Alert
   Dialog, Drawer, Popover and Sidebar.
 
@@ -365,7 +369,8 @@ Limits of this step:
   while a Dialog is open.
 - AppKit has no announcement of a new toast. The native window class posts only
   layout, value and focus changes.
-- Windows and Linux publish none of the parts, and have no roles for them yet.
+- At this step, Windows and Linux published none of the parts and had no roles
+  for them.
 - Not covered: the roles of Dialog, Alert Dialog, Drawer, Popover and Sidebar,
   Navigation Menu, and `HoverCard::with_trigger`.
 
@@ -422,10 +427,11 @@ What holds for them:
 
 Limits of this step:
 
-- Windows and Linux map neither the new relations nor painted rows yet.
+- At this step, Windows and Linux mapped neither the new relations nor painted
+  rows.
 - AppKit has no notification of a dialog appearing beyond the layout change the
   native window class already posts.
-- A form that no input opens on this renderer is as before.
+- At this step, a form that no input opens on this renderer was as before.
 
 ### Sheet
 
@@ -471,13 +477,14 @@ was run, and the Linux host was not compiled.
 
 What holds for them:
 
-- Until the hosts have their own mappings, an element shows under a fallback
-  role. Menu rows, options and tooltips are labels; buttons, links and the
-  combo box are buttons; popups, dialogs, toasts and the rest are groups
-  (Windows) or panels (Linux). Status and Alert do not announce by themselves.
+- Until the hosts had their own mappings (the next two steps), an element
+  showed under a fallback role. Menu rows, options and tooltips were labels;
+  buttons, links and the combo box were buttons; popups, dialogs, toasts and the
+  rest were groups (Windows) or panels (Linux). Status and Alert did not
+  announce by themselves.
 - Expanded, checked, selected, the value of a combo box and the relations
-  (controls, active, described-by) are in the snapshot or the shared tree and
-  are not mapped yet.
+  (controls, active, described-by) were in the snapshot or the shared tree and
+  not mapped at this step.
 - An element with nothing painted is published only if it holds the reported
   focus or something below it is published.
 - As on macOS, the text below a button or link made of a view is left out, and
@@ -603,8 +610,9 @@ What holds for them:
   description for, and labelled by where the tree has it. A relation to an
   element that the frame does not publish is left out.
 - A list box has the Selection interface. SelectChild runs the press of an
-  unselected row. The deselecting methods and SelectAll return false. A menu has
-  no Selection interface, as which radio rows form a group is not known.
+  unselected row. The deselecting methods and SelectAll returned false at this
+  step (deselecting is decided since the last step). A menu has no Selection
+  interface, as which radio rows form a group is not known.
 - Changes of a state, of a role and of a choice are signalled for elements that
   stay. Nothing is announced for the first presented frame of a window, and a
   frame that failed and is tried again announces nothing twice.
@@ -623,7 +631,136 @@ Limits of this step:
   reach a menu, list or Combobox on these hosts.
 - A chosen option that its list has scrolled or filtered out of view has no
   element. NSelectedChildren and GetSelectedChild count the published rows only.
-- A component Navigation Menu or a Hover Card opens on hover only where a host
-  drives its timer, which this renderer does not. Whether such a panel is pinned
-  cannot be read outside the core, so a host that drives the timer itself would
-  see Collapse offered on a trigger whose press pins the panel.
+- A component Navigation Menu, or a Hover Card with `open_on_press`, also opens
+  on hover where a host drives its timer, which this renderer does not. Whether
+  such a panel is pinned cannot be read outside the core, so a host that drives
+  the timer itself would see Collapse offered on a trigger whose press pins the
+  panel.
+
+## After the last step
+
+### Every form, by host
+
+"yes" means that what the host publishes holds the elements of the overlay, with
+the code of the key. It does not mean that everything about them is said: the
+limits of the steps above still hold. "no" means that the host publishes nothing
+of the form. "no tree" means that the renderer publishes no accessibility tree
+at all, for the page or for overlays, so nothing of an overlay is told there.
+"not opened" means that no input opens the form on this renderer. "n/a" means
+the form does not exist for that host. The keys are under "Functions named in
+the table".
+
+"host-opened" marks a form that no input opens on this renderer: it is in the
+tree when the host application opens it with
+`mikui_core::components::overlay::update_preview`.
+
+The native columns are asserted by tests that run on macOS. No UIA or AT-SPI bus
+and no screen reader was used for this table.
+
+| Overlay and form | macOS | Windows | Linux | WebGPU canvas | Console |
+|---|---|---|---|---|---|
+| Dropdown Menu | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Dropdown Menu, submenu | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Context Menu, `item` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Context Menu, `entries` | not opened | not opened | not opened | no tree | no tree |
+| Menubar, `menu(MenubarMenu)` | yes (A, AM) | yes (W, AM) | yes (L, AM) | no tree | no tree |
+| Menubar, `dropdown(MenubarPanel)` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Navigation Menu, `NavigationMenu` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Navigation Menu, `mount_navigation_menu` | yes (A) | yes (W) | yes (L) | n/a | no tree |
+| Select, `Select::new().option` | yes (A), no name | yes (W), no name | yes (L), no name | no tree | no tree |
+| Select, `Select::native` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Combobox, default | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Combobox, `multiple` appearance | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Combobox, `popup` appearance | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Popover, `Popover::new` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Popover, `Popover::with_trigger` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Hover Card, `HoverCard::new` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Hover Card, `with_trigger` with `open_on_press` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Hover Card, `with_trigger`, hover or focus | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
+| Tooltip, `description` | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
+| Tooltip, `shortcut` | yes (A), host-opened | yes (W), host-opened | yes (L), host-opened | no tree | no tree |
+| Tooltip, `new().trigger` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Tooltip, host-controlled `visible` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Dialog | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Alert Dialog, no size | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Alert Dialog, `size` | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Sheet (`WgpuSheet`, host-driven; no tree builder) | no | no | no | no tree | no tree |
+| Drawer, modal | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Drawer, not modal | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Toast | yes (A) | yes (W) | yes (L) | no tree | no tree |
+| Mobile Sidebar | yes (A) | yes (W) | yes (L) | no tree | no tree |
+
+The canvas host still writes the elements listed under "WebGPU canvas (read)".
+Among them a link, inside an overlay or not, is a real `<a>` element (CL). Such
+an element tells nothing of the overlay that holds it. The two searches of that
+section and the one of "Console (read)" were run again for this table and what
+they state holds.
+
+### What this step corrected
+
+- Linux, deselecting. `DeselectChild` and `DeselectSelectedChild` run the press
+  of a chosen row where the list can hold several choices, refuse on a list of
+  one choice, and answer true without a press where the row is not chosen.
+  `SelectAll` and `ClearSelection` still return false.
+- Linux, events. An element that stays emits `AttributesChanged` when its
+  `valuetext` or `level` attribute changes, with an empty string for a value
+  that went away. It emits `StateChanged` `focusable` when gaining or losing the
+  focus changes that state.
+- Windows and Linux, the choice of a Select. Whether it changed is told by the
+  value of the option, where the option has one that no other option of that
+  Select has, and by its index and label otherwise. Options that are reordered
+  or translated are no new choice. Combobox options have no value, so theirs are
+  told by index and label.
+- Windows and Linux, the choices of a Combobox are read by index, in option
+  order and without duplicates.
+- Panels opened by hover or focus. The Hover Card had no role; it is now a group
+  that its trigger controls and says is open. Its
+  trigger says on Windows whether the card is open, and refuses Expand and
+  Collapse, since its press does neither.
+  The `description` Tooltip was already described. A `shortcut` Tooltip was
+  named with its key repeated ("Saves it S S S") and is now named "Saves it S".
+- macOS. Two parts of `appkit_accessibility.rs` that no element reached were
+  removed: the check for an open Popover panel and the arm for the trigger of
+  a mounted Navigation Menu, both decided earlier by what the shared tree holds.
+
+The portable corrections are tested in `overlay_accessibility_panel_tests.rs`,
+`overlay_accessibility_uia_tests.rs` and `overlay_accessibility_atspi_tests.rs`.
+The D-Bus methods and signals are tested in
+`linux_accessibility/bridge_tests.c`, which runs in CI only.
+
+### What stays out
+
+- The canvas and Console renderers publish no accessibility tree.
+- `WgpuSheet` has no node in the app tree.
+- Context Menu `entries` open by no input on this renderer.
+- Previews open by no input on this renderer; only a host opens them.
+- The tree of a `shortcut` Tooltip holds the key's text at three nested depths,
+  as the key's elements declare it. Its name has it once.
+
+### Host code that still knows about overlays
+
+| Code, under `crates/graphics/src/app/` | What it does | Why it stays |
+|---|---|---|
+| `appkit_accessibility.rs`, `overlay_role` | gives a role of the shared tree its AppKit role and value; reads `data-slot` for navigation and the Select trigger's label | maps a role; the shared tree holds no Select value, and `elements.rs` reads the same label |
+| `appkit_accessibility.rs`, `native_nodes` | a menu holds its items, not its layout boxes; a submenu hangs from its item; panel bounds and the arm for popover and sidebar panels; popups and help tags are not pressable; arms for navigation links | the AppKit hierarchy and its safety rules. The popover arm for a `Generic` node was not shown unreachable and is kept |
+| `appkit_accessibility.rs`, `combobox_help` | puts the highlighted row in the help text | AppKit is given no active descendant |
+| `appkit_accessibility.rs`, `plan` | routes through `native_routes` | routes a press |
+| `menubar/accessibility.rs`, `resolve`, `Request::apply`; the test-only `Projection` | presses and focus of the menu bar's parts; a popup identity that tests observe | routes a press |
+| `retained_accessibility/elements.rs` | which triggers open no popup, which presses leave a preview as it is, which drawers stay open, modality, committed choices, paint order | state the shared tree does not carry |
+| `retained_accessibility/publication.rs`, `popup_container`, `mapped`, `left_out`, `identity` | no press on a popup; which nodes get an element; layout boxes of a menu and text a control already says are left out; what an element runs | keeps native identities and actions |
+| `windows_accessibility/mapping.rs`, `role_of`, `describe` | roles and patterns | maps a role |
+| `windows_accessibility/subclass/provider.rs`, `choice`, `chosen`, `one_of_several`, `patterns`, `is_list`, `is_dialog` | serve the UIA patterns; the other rows of a radio row are read from its siblings, as its group is not known | keeps native objects |
+| `windows_accessibility/subclass/provider/events.rs`, `shown` | what the last frame showed, by the IDs of the AccessKit tree | its own form of `elements::shown` |
+| `linux_accessibility/mapping.rs`; `bridge.c` | roles, states, what a selection request does; serves them | maps a role; keeps native objects |
+| `native_routes.rs`, `routes`, `dispatch_of`, `dispatch_action`, `press_route`, `in_menu`, `is_panel_scroll_region`, `is_panel` | finds and runs what a press or focus does; panels are recognised by role and `data-slot`, as previews and navigation panels are only groups | routes a press |
+
+`retained_accessibility.rs` and `linux_accessibility.rs` hold nothing about
+overlays.
+
+What each native host publishes is what the shared tree holds, for each form the
+final table has in a tree. `every_overlay_form_is_published_as_the_shared_tree_holds_it` asserts it in
+`overlay_accessibility_host_tests.rs` for the Windows and Linux publication, and
+under the same name in `appkit_accessibility/overlay_tests.rs` (feature
+`appkit-host`) for the AppKit plan: names and enabled state of its nodes, bounds
+of the overlay elements, and no overlay element with a size missing other than
+those the host leaves out by rule.

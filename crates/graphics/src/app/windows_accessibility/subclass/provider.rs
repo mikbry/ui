@@ -14,7 +14,7 @@ use crate::app::retained_accessibility::elements::{
 };
 use accesskit::{Action, ActionRequest, Live, Point, Role, Toggled, TreeId, TreeUpdate};
 use accesskit_consumer::{Node, NodeId, Tree};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::ptr;
 use std::sync::{Arc, RwLock, Weak};
@@ -56,6 +56,8 @@ struct WindowTree {
     paint: HashMap<u64, u32>,
     /// What each Select and Combobox of that frame has chosen, by AccessKit ID.
     choices: Choices<u64>,
+    /// The triggers of that frame whose press neither opens nor closes them.
+    press_apart: HashSet<u64>,
     /// What events were raised for, of the last presented frame.
     heard: Heard<NodeId>,
 }
@@ -76,6 +78,7 @@ impl Context {
                     providers: HashMap::from([(root, Provider::new(context.clone(), root))]),
                     paint: HashMap::new(),
                     choices: Choices::default(),
+                    press_apart: HashSet::new(),
                     heard: Heard::default(),
                 })),
                 actions: Box::new(actions),
@@ -106,10 +109,14 @@ impl Context {
         providers: Option<&Providers>,
     ) -> Events {
         self.change(providers.is_some(), |tree, changes, generation, frame| {
-            let (paint, choices) = frame;
+            let (paint, choices, press_apart) = frame;
             *generation = providers.map(|p| p.admissions.clone());
             *choices = providers.map_or_else(Choices::default, |p| {
                 p.details.choices.under(|id| p.ids.get(&id).copied())
+            });
+            *press_apart = providers.map_or_else(HashSet::new, |p| {
+                let apart = p.details.press_apart.iter();
+                apart.filter_map(|id| p.ids.get(id).copied()).collect()
             });
             *paint = providers.map_or_else(HashMap::new, |p| {
                 let painted = p.details.paint.iter();
@@ -135,7 +142,7 @@ impl Context {
             &mut Tree,
             &mut Changes,
             &mut Option<Arc<Admissions>>,
-            (&mut HashMap<u64, u32>, &mut Choices<u64>),
+            (&mut HashMap<u64, u32>, &mut Choices<u64>, &mut HashSet<u64>),
         ),
     ) -> Events {
         let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
@@ -147,7 +154,7 @@ impl Context {
             &mut live.tree,
             &mut changes,
             &mut live.generation,
-            (&mut live.paint, &mut live.choices),
+            (&mut live.paint, &mut live.choices, &mut live.press_apart),
         );
         let heard = presented.then_some(&mut live.heard);
         changes.finish(live.tree.state(), &live.choices, heard)
@@ -354,10 +361,10 @@ fn expanded_state(node: &Node<'_>) -> Option<ExpandCollapseState> {
     })
 }
 
-fn expand(node: &Node<'_>, want: bool) -> Option<Request> {
+fn expand(press_apart: &HashSet<u64>, node: &Node<'_>, want: bool) -> Option<Request> {
     let data = node.data();
     let open = data.is_expanded()?;
-    let press = data.supports_action(Action::Click);
+    let press = data.supports_action(Action::Click) && !press_apart.contains(&node.locate().0 .0);
     let stays_open = open && !data.supports_action(Action::Collapse);
     Some(elements::expand(
         node.is_disabled(),
@@ -849,11 +856,11 @@ impl IRangeValueProvider_Impl for Provider_Impl {
 
 impl IExpandCollapseProvider_Impl for Provider_Impl {
     fn Expand(&self) -> Result<()> {
-        self.perform(|_, node| expand(node, true))
+        self.perform(|live, node| expand(&live.press_apart, node, true))
     }
 
     fn Collapse(&self) -> Result<()> {
-        self.perform(|_, node| expand(node, false))
+        self.perform(|live, node| expand(&live.press_apart, node, false))
     }
 
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {

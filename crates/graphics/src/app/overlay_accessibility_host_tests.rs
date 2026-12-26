@@ -354,6 +354,8 @@ fn assert_offers_run(name: &str, make: &Presented<'_>) -> u32 {
                         .name
                         .as_deref()
                         .is_some_and(|name| ["After", "Apply", "Follow", "Save"].contains(&name))
+                    // The press leaves a preview that hover opens as it is.
+                    || name == "hover card, hover" && node.name.as_deref() == Some("Profile")
                     || signature(&before) != signature(&after),
                 "{what} did nothing"
             ),
@@ -504,6 +506,13 @@ fn other_forms() -> Vec<Opened> {
         ("mounted navigation open", || mounted_navigation(true)),
         ("hover card", hover_card),
         ("tooltip", tooltip),
+        ("tooltip described, hover", || {
+            hovered(described(false), "Save")
+        }),
+        ("tooltip shortcut, hover", || {
+            hovered(described(true), "Save")
+        }),
+        ("hover card, hover", || hovered(preview(), "Profile")),
     ]
 }
 
@@ -1500,6 +1509,57 @@ fn text_a_control_does_not_say_stays_readable() {
     for text in ["Your last invoice is due", "Three new messages"] {
         assert_eq!(count(text, AccessRole::StaticText), 1, "{text}");
     }
+}
+
+/// The Windows/Linux publication of every overlay form is what the shared tree
+/// holds. AppKit's is compared by the test of the same name in its own tests.
+#[test]
+fn every_overlay_form_is_published_as_the_shared_tree_holds_it() {
+    let mut forms = 0;
+    each_form_app(|name, app| {
+        check(name, app);
+        forms += 1;
+    });
+    assert!(forms > 25, "{forms}");
+}
+
+/// Each form, open, as the app a host attaches to.
+pub(in crate::app) fn each_form_app(mut run: impl FnMut(&str, App)) {
+    for form in FORMS {
+        let app = at_rest(form, WIDE);
+        open(&app, form);
+        run(&format!("{form:?}"), app);
+    }
+    for (name, app) in opened().into_iter().chain(other_forms()) {
+        run(name, app());
+    }
+    // The forms that have no listing of their own.
+    for (name, multiple, popup) in [
+        ("combobox multiple", true, false),
+        ("combobox popup", false, true),
+    ] {
+        let appearance = mikui_core::components::combobox::ComboboxAppearance {
+            nova: true,
+            multiple,
+            popup,
+            ..Default::default()
+        };
+        let app = shared_app(page(fruit().appearance(appearance)), WIDE);
+        open_combo(&app);
+        read(&app);
+        run(name, app);
+    }
+    let app = shared_app(page(Tooltip::new("Hint").visible(true)), WIDE);
+    read(&app);
+    run("tooltip visible", app);
+}
+
+/// `component` with the preview of its button `label` opened by its timer.
+fn hovered(component: impl Component + 'static, label: &str) -> App {
+    let app = shared_app(page(component), WIDE);
+    read(&app);
+    open_preview(&app, label);
+    app
 }
 
 /// Each form, open, in a fresh owner: for the mapping tests of one host.

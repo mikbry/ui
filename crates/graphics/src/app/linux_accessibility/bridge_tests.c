@@ -240,6 +240,14 @@ static void on_signal(GDBusConnection *connection, const char *sender, const cha
     int state;
     g_variant_get_child(parameters, 0, "&s", &detail);
     g_variant_get_child(parameters, 1, "i", &state);
+    // A changed attribute is named, with its new value.
+    if (EQ(name, "AttributesChanged")) {
+        g_autoptr(GVariant) value = NULL;
+        g_variant_get_child(parameters, 3, "v", &value);
+        g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%s:%s", name, detail,
+            g_variant_get_string(value, NULL), path));
+        return;
+    }
     g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%d:%s", name,
         EQ(name, "StateChanged") ? detail : "", state, path));
 }
@@ -926,6 +934,8 @@ static void overlay_events(void) {
     mikui_atspi_commit(bus);
     const char *opened[] = {
         "StateChanged:focused:0:" NODE(1), "StateChanged:expanded:1:" NODE(1),
+        // It had the focus without a focus route, so it loses that state too.
+        "StateChanged:focusable:0:" NODE(1),
         "AddAccessible", "ChildrenChanged::1:" NODE(0),
         // The item's parent is new too: its cache item says where it hangs.
         "AddAccessible", "StateChanged:focused:1:" NODE(3),
@@ -938,7 +948,8 @@ static void overlay_events(void) {
     const char *shut[] = {
         "RemoveAccessible", "StateChanged:focused:0:" NODE(3),
         "RemoveAccessible", "ChildrenChanged::1:" NODE(0),
-        "StateChanged:expanded:0:" NODE(1), "StateChanged:focused:1:" NODE(1),
+        "StateChanged:expanded:0:" NODE(1), "StateChanged:focusable:1:" NODE(1),
+        "StateChanged:focused:1:" NODE(1),
     };
     assert_events(bus, &seen, shut, G_N_ELEMENTS(shut));
 
@@ -968,6 +979,109 @@ static void overlay_events(void) {
 
     g_dbus_connection_signal_unsubscribe(peer, object);
     g_dbus_connection_signal_unsubscribe(peer, cache);
+    unexport(bus, peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+// A list of several choices, whose chosen row is not its first child.
+static void deselect_requests(void) {
+    GDBusConnection *peer;
+    Bus *bus = exported(&peer);
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = LIST_BOX, .flags = LIST | MULTISELECTABLE });
+    add(bus, (MikuiAtspiNode){ .id = 2, .parent = 1, .role = LIST_ITEM, .flags = SELECTABLE,
+        .states = HAS_PRESS, .choose = CHOOSE_PRESS | CHOOSE_NOTHING << DESELECT_SHIFT });
+    add(bus, (MikuiAtspiNode){ .id = 3, .parent = 1, .role = LIST_ITEM,
+        .flags = SELECTABLE | SELECTED, .states = HAS_PRESS,
+        .choose = CHOOSE_NOTHING | CHOOSE_PRESS << DESELECT_SHIFT });
+    mikui_atspi_commit(bus);
+
+    // The method, its index, its answer and the object it presses.
+    const struct { const char *method; int index; gboolean answer; uint64_t pressed; } calls[] = {
+        { "DeselectChild", 1, TRUE, 3 },
+        { "DeselectChild", 0, TRUE, 0 },
+        { "DeselectChild", 2, FALSE, 0 },
+        { "DeselectChild", -1, FALSE, 0 },
+        { "DeselectSelectedChild", 0, TRUE, 3 },
+        { "DeselectSelectedChild", 1, FALSE, 0 },
+        { "DeselectSelectedChild", -1, FALSE, 0 },
+        { "SelectChild", 0, TRUE, 2 },
+        { "SelectChild", 1, TRUE, 0 },
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(calls); i++) {
+        asked = 0;
+        asked_of = 0;
+        g_assert_cmpint(boolean(bus, peer, NODE(1), SELECTION, calls[i].method,
+            g_variant_new("(i)", calls[i].index)), ==, calls[i].answer);
+        g_assert_cmpint(asked, ==, calls[i].pressed ? 2 : 0);
+        g_assert_cmpuint(asked_of, ==, calls[i].pressed);
+    }
+    asked = 0;
+    g_assert_false(boolean(bus, peer, NODE(1), SELECTION, "SelectAll", NULL));
+    g_assert_false(boolean(bus, peer, NODE(1), SELECTION, "ClearSelection", NULL));
+    g_assert_cmpint(asked, ==, 0);
+    unexport(bus, peer);
+}
+
+// A combo box, two headings and a button that has the focus without a focus
+// route, as one frame after another has them.
+static void publish_attributes(Bus *bus, const char *chosen, uint32_t level,
+                               const char *other, uint32_t states) {
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = COMBO_BOX, .value = chosen });
+    add(bus, (MikuiAtspiNode){ .id = 2, .role = HEADING, .level = level });
+    add(bus, (MikuiAtspiNode){ .id = 3, .role = COMBO_BOX, .value = other });
+    add(bus, (MikuiAtspiNode){ .id = 4, .role = BUTTON, .states = states });
+    mikui_atspi_commit(bus);
+}
+
+// A changed attribute is told of an object that stays, and FOCUSABLE follows
+// the focus of an object without a focus route.
+static void attribute_events(void) {
+    GDBusConnection *peer;
+    Bus *bus = exported(&peer);
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint object = g_dbus_connection_signal_subscribe(peer, NULL,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+        on_signal, &seen, NULL);
+    settle(peer);
+    publish_attributes(bus, "One", 2, "Gone", IS_FOCUSED);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_ptr_array_set_size(seen.seen, 0);
+    g_assert_true(has(states_of(bus, peer, NODE(4)), ATSPI_STATE_FOCUSABLE));
+    g_assert_false(boolean(bus, peer, NODE(4), COMPONENT, "GrabFocus", NULL));
+
+    publish_attributes(bus, "Two", 3, NULL, 0);
+    const char *changed[] = {
+        "StateChanged:focused:0:" NODE(4),
+        "AttributesChanged:valuetext:Two:" NODE(1),
+        "AttributesChanged:level:3:" NODE(2),
+        "AttributesChanged:valuetext::" NODE(3),
+        "StateChanged:focusable:0:" NODE(4),
+    };
+    assert_events(bus, &seen, changed, G_N_ELEMENTS(changed));
+    g_assert_false(has(states_of(bus, peer, NODE(4)), ATSPI_STATE_FOCUSABLE));
+
+    // The same frame again says nothing.
+    publish_attributes(bus, "Two", 3, NULL, 0);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 0);
+
+    // With a focus route the object is focusable before and after the focus.
+    publish_attributes(bus, "Two", 3, NULL, IS_FOCUSABLE);
+    publish_attributes(bus, "Two", 3, NULL, IS_FOCUSABLE | IS_FOCUSED);
+    const char *routed[] = {
+        "StateChanged:focusable:1:" NODE(4), "StateChanged:focused:1:" NODE(4),
+    };
+    assert_events(bus, &seen, routed, G_N_ELEMENTS(routed));
+
+    g_dbus_connection_signal_unsubscribe(peer, object);
     unexport(bus, peer);
     g_ptr_array_unref(seen.seen);
 }
@@ -1013,5 +1127,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/full-table-late-close", full_table_late_close);
     g_test_add_func("/atspi/overlay-objects", overlay_objects);
     g_test_add_func("/atspi/overlay-events", overlay_events);
+    g_test_add_func("/atspi/deselect-requests", deselect_requests);
+    g_test_add_func("/atspi/attribute-events", attribute_events);
     return g_test_run();
 }

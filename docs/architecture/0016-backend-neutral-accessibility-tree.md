@@ -111,7 +111,7 @@ inventing a new one for semantics:
   already hand a `Custom` node's `props` across the FFI boundary as a
   JSON string.
 - **The `mikui-web` DOM adapter ships in this PR too (#605's web half);
-  `mikui-graphics`/native and console stay follow-ups.** The issue's
+  `mikui-graphics`/native and console were left as follow-ups.** The issue's
   Out-of-Scope line draws the line at "platform-specific accessibility
   backend implementation beyond the first adapter proof" — read plainly,
   exactly one *data* mapping is the strict minimum. `mikui-a11y`'s
@@ -129,7 +129,7 @@ inventing a new one for semantics:
   `render_node`, setting the real HTML attributes on every element it
   creates. An `AccessKit`-shaped tree for `mikui-graphics`/native (#605,
   blocked on #56 — real `accesskit` dependency vetting) and a console
-  textual-affordance adapter remain follow-ups (see Consequences) — each
+  textual-affordance adapter were left as follow-ups (see Consequences) — each
   is a real per-backend integration, not a design-doc-sized addition, and
   neither is gated by this issue's acceptance criteria, which ask only
   that adapters be *designed* for.
@@ -171,27 +171,30 @@ inventing a new one for semantics:
     attributes pass. An unhinted `Custom` node never calls this function
     at all (gated on `custom_has_explicit_access_hint`), so it was, and
     remains, fully untouched either way.
-    name is actually present (e.g. via a `Custom` node's `a11y` hint).
 
 ## Consequences
 
-2026-12-12 status: #56 is completed and its declarative bridge is present.
-`mikui_a11y::native` now supplies a dependency-free projection and guarded
-request-resolution seam. The real platform adapter, dependency promotion
-and physical screen-reader proof remain open under #605; see the
-[native evidence and vetting report](../design/native-accessibility-605.md).
-The original follow-up scope below is retained as historical context.
+**Status, 2026-12-26 (#1339): the gap for open overlays is closed on the native
+hosts.** Layout omits overlay subtrees, so the walk alone left an open overlay
+out. The host that paints it now adds it to this tree, and the macOS, Windows
+and Linux adapters publish what the tree holds. The canvas and Console renderers
+publish no accessibility tree at all, for the page or for overlays. The
+[overlay report](../reports/overlay-accessibility-1339/README.md) lists each
+form by host and what stays out.
 
-- **Two concrete follow-up issues remain** (the `mikui-web` DOM wiring
-  that used to be a third is done in this PR):
-  1. A real `AccessKit`-style tree/adapter for `mikui-graphics`/native,
-     consuming `mikui-a11y::AccessTree` — this is the "wgpu bridge for
-     custom-rendered backend path" the issue's own Dependencies section
-     names as blocking real native accessibility (#56). Tracked as #605,
-     genuinely blocked (not deferred for convenience): it needs the
-     `accesskit` crate as a new external dependency, which needs the same
-     `deny.toml`/`audit.toml` vetting as any new supply-chain addition.
-  2. A console textual-affordance adapter (`crates/console`).
+2026-12-12 status, as of that date: #56 was completed and its declarative bridge
+present, `mikui_a11y::native` supplied a dependency-free projection and guarded
+request-resolution seam, and the platform adapter was open under #605; see the
+[native evidence and vetting report](../design/native-accessibility-605.md).
+
+- **The two follow-ups this ADR left** (the `mikui-web` DOM wiring that was to
+  be a third was done with it):
+  1. The native adapter exists, over `mikui_a11y::native`, in
+     `crates/graphics/src/app/`: `appkit_accessibility.rs` on macOS (with the
+     AppKit elements of `crates/native`), `windows_accessibility/` on Windows
+     (UI Automation, through `accesskit`) and `linux_accessibility/` on Linux
+     (AT-SPI).
+  2. A console textual-affordance adapter (`crates/console`) was not built.
 - **Open overlays are added by the host that painted them (#1339).**
   Layout omits overlay subtrees and some popups are painted without nodes,
   so the walk alone does not describe them. `AccessTree` can hold *parts*
@@ -204,11 +207,13 @@ The original follow-up scope below is retained as historical context.
   `HoverCard::new`. A trigger or menu
   bar with nothing painted keeps its place in the focus order, with empty
   bounds. The host also describes the panels made of nodes: Dialog, Alert
-  Dialog, Drawer, the mobile Sidebar, Popover, a Hover Card that a press
-  opens and Navigation Menu, with the name and description their component
+  Dialog, Drawer, the mobile Sidebar, Popover, a Hover Card with a
+  trigger and Navigation Menu, with the name and description their component
   declares or holds, and the relations of their triggers. Roles declared as
   element attributes are read by the walk's own reader, never by
-  `tree_access_semantics`, so DOM and terminal output do not change.
+  `tree_access_semantics`, so DOM and terminal output do not change. A Tooltip
+  or Hover Card that only hover or focus opens is described once a host opens
+  it; no input of the graphics renderer does.
   The Windows and Linux owner publishes these elements too, parts included,
   and runs their focus and press through the routes the AppKit owner uses. It
   keys them by `AccessTarget`, offers an action only if the request it becomes
@@ -222,9 +227,10 @@ The original follow-up scope below is retained as historical context.
   same decisions; `linux_accessibility/mapping.rs` translates them to AT-SPI and
   the C bridge serves the objects, relations, the Selection interface of a list
   and the events. Committed choices, not the published rows, say whether another
-  option is chosen and whether a new choice was made.
+  option is chosen and whether a new choice was made; for a Select the latter is
+  told by the value of its option, where the application gave it one.
   Toasts stay outside the modal scope where the pointer reaches them over a
-  modal. The web and console hosts do not use this.
+  modal. The DOM, canvas and Console renderers do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
   supplies the accessible name of an image-backed Avatar. The role stays
   `Image` and the node has no actions. Without an image the Avatar's
@@ -259,13 +265,15 @@ The original follow-up scope below is retained as historical context.
     still computes the placeholder-derived name in its `label` field
     (a future non-DOM adapter, e.g. `AccessKit`, has no native fallback
     to lean on); only `mikui-web`'s DOM render path omits it.
-- **Falsifiable claims, dated 2026-12-10:**
-  `grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` is empty.
-  `grep -n "mikui_a11y" crates/web/src` finds exactly one consumer
-  (`render.rs`'s `apply_aria_attributes`), calling
-  `aria_attributes_for_semantics` — the DOM half is wired up.
-  `grep -n "mikui_a11y" crates/graphics/src crates/console/src` still returns
-  nothing; re-run after the two remaining follow-up issues above land.
+- **Falsifiable claims, dated 2026-12-26:**
+  `grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` finds one line, the
+  doc comment in `lib.rs` that quotes this command.
+  `grep -rn "mikui_a11y" crates/web/src` finds the DOM host only, `render.rs`
+  and `live_update.rs`, which call `aria_attributes_for_semantics`; the canvas
+  host does not use the crate.
+  `grep -rln "mikui_a11y" crates/graphics/src` lists the native adapters, the
+  overlay description and their tests.
+  `grep -rn "mikui_a11y" crates/console/src` finds nothing.
 
 ## Alternatives considered
 
