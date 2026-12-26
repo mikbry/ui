@@ -14,9 +14,17 @@
 // minimum counts and the stale entries are then not checked.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { closeServer, evaluate, port, waitForPaneReload, withPage } from './measure-input-text.mjs';
 import { documented } from './viewer.mjs';
 import { noCanvasHost } from './viewer-pane.mjs';
+
+// Headless Linux can report no pointing device, and the reference then words
+// some texts for touch. Set before measure-input-text.mjs, which reads the
+// variable, loads.
+process.env.CHROME_EXTRA_ARGS ??= '';
+if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
+  process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+}
+const { closeServer, evaluate, port, waitForPaneReload, withPage } = await import('./measure-input-text.mjs');
 
 const pages = { reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html' };
 const languages = ['ar', 'he'];
