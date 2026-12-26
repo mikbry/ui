@@ -6,6 +6,16 @@ use std::time::Duration;
 /// The control points `x1, y1, x2, y2` of a CSS `cubic-bezier()`.
 pub type Easing = [f32; 4];
 
+/// How a value moves to a new one, as CSS `transition`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transition {
+    /// The CSS names of what moves, or `all`.
+    pub properties: &'static [&'static str],
+    pub duration: Duration,
+    pub delay: Duration,
+    pub easing: Easing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keyframe {
     /// Position in the cycle, from 0 to 1.

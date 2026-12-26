@@ -60,6 +60,19 @@ test('the table names the jobs of the workflow', () => {
   assert.deepEqual(Object.keys(GATES).sort(), [...others].sort());
 });
 
+test('a job in parts runs each of its parts', () => {
+  let found = 0;
+  for (const [name, job] of jobs) {
+    const text = [...job.values()].flatMap(key => key.below).join('\n');
+    for (const [, count] of text.matchAll(/\$\{\{ matrix\.part \}\}\/(\d+)/g)) {
+      const parts = /^ +part: \[(.*)\]$/m.exec(text)?.[1].split(',').map(Number);
+      assert.deepEqual(parts, Array.from({ length: Number(count) }, (_, i) => i + 1), name);
+      found++;
+    }
+  }
+  assert.ok(found >= 2, `found ${found} jobs in parts`);
+});
+
 // Jobs that need more than `changes`: what they wait for, and which of those
 // must have succeeded.
 const PARITY_BUILD = 'shadcn-parity-build';

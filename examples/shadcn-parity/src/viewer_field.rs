@@ -5,7 +5,7 @@ use mikui_core::components::{
     slider::RangeSlider,
     text_field::TextFieldKind,
     ButtonSize, Checkbox, Field, FieldGroup, FieldSet, RadioCards, RadioGroup, Select,
-    SelectOption, TextField, Textarea, Toggle, View,
+    SelectOption, Switch, TextField, Textarea, View,
 };
 use mikui_core::headless::ButtonVariant;
 
@@ -323,8 +323,9 @@ fn radio() -> FieldSet {
 }
 
 fn switch() -> Field {
-    Field::new("Multi-factor authentication", Toggle::new().checked(false))
+    Field::new("Multi-factor authentication", Switch::new().id("2fa"))
         .orientation(FieldOrientation::Horizontal)
+        .class("w-fit")
 }
 
 fn choice_card() -> FieldSet {

@@ -98,6 +98,7 @@ pub mod separator;
 pub mod skeleton;
 pub mod slider;
 pub mod spinner;
+pub mod switch;
 pub mod table;
 pub mod tabs;
 pub mod text;
@@ -209,6 +210,7 @@ pub use slider::{
     set_value, RangeSlider, Slider,
 };
 pub use spinner::Spinner;
+pub use switch::{Switch, SwitchSize};
 pub use table::*;
 pub use tabs::Tabs;
 pub use text::*;
@@ -424,6 +426,7 @@ impl LoweringRegistry {
         reg.register::<Badge>();
         reg.register::<Kbd>();
         reg.register::<KbdGroup>();
+        reg.register::<Switch>();
         reg.register::<Toggle>();
         reg.register::<ToggleGroup>();
         reg.register::<Tooltip>();
