@@ -17,7 +17,7 @@
 #[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
 mod checkbox_paint;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_accordion;
@@ -141,6 +141,8 @@ mod viewer_skeleton;
 mod viewer_slider;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_spinner;
+#[cfg(test)]
+mod viewer_stand_ins;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]

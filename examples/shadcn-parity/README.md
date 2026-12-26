@@ -215,8 +215,8 @@ days as the `viewer-comparison` artifact.
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for
-the WebGPU pane: a check (matches), a not-equal sign (differs) or a dash (not
-measured). A small triangle marks a protected example. The component's title
+the WebGPU pane: a check (matches), a not-equal sign (differs), two arrows
+(stand-in) or a dash (not measured). A small triangle marks a protected example. The component's title
 counts the examples that match on each renderer.
 
 The button opens a panel with the revision, date, browser and graphics adapter of
@@ -231,6 +231,13 @@ running build first, then the newest.
 - **Older** means the result is not known to be from the running build
   (`pkg/build-stamp.json`): the build it measured was of another revision
   or other sources, or of an uncommitted revision without a digest.
+- **Stand-in** (two arrows) means that a renderer shows another component, or
+  parts put together by the example, in place of the reference's own component.
+  It is never shown as a match, whatever the picture. The panel names the
+  component, what is shown and what is missing. The list is
+  [viewer-stand-ins.json](viewer-stand-ins.json) (#1367). An entry goes away
+  only with the real component: `src/viewer_stand_ins.rs` fails when the entry
+  is removed first, and when it stays afterwards.
 - **Protected** entries are on [viewer-lock.json](viewer-lock.json). The panel
   says how many of the example's entries are.
 

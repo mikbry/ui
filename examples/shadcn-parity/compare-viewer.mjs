@@ -30,7 +30,7 @@ const STATES = ['hover', 'focus', 'open'];
 const THEMES = ['light', 'dark'];
 const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
 // Committing these does not change what is built.
-const NOT_BUILT = [...RECORDS, 'viewer-lock.json'];
+const NOT_BUILT = [...RECORDS, 'viewer-lock.json', 'viewer-stand-ins.json'];
 const PANES = ['reference', ...RENDERERS];
 const BUDGET = 'time budget used up';
 const DEFAULT_OUT = join(here, 'dist/viewer-comparison');

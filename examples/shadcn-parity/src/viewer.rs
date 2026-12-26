@@ -1,8 +1,10 @@
 //! Single-component scenes for the interactive viewer. Without a selection,
 //! the existing capture and measurement pages retain the full fixture.
 use mikui_core::components::View;
+#[cfg(target_arch = "wasm32")]
 use showcase_common as recipes;
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn selected() -> Option<String> {
     let document = web_sys::window()?.document()?;
     document.document_element()?.get_attribute("data-component")
@@ -16,6 +18,7 @@ pub(super) fn rows() -> Option<Vec<String>> {
     Some(ids.split(',').map(str::to_owned).collect())
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn scene(id: &str) -> View {
     let view = content(id);
     let direction = web_sys::window()
@@ -29,7 +32,7 @@ pub(super) fn scene(id: &str) -> View {
     }
 }
 
-fn content(id: &str) -> View {
+pub(super) fn content(id: &str) -> View {
     match id {
         "accordion" => return super::viewer_accordion::examples(),
         "alert" => return super::viewer_alert::examples(),
@@ -89,6 +92,17 @@ fn content(id: &str) -> View {
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
+    preview(id)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn preview(id: &str) -> View {
+    unreachable!("{id} has no examples")
+}
+
+/// The pages without examples of their own.
+#[cfg(target_arch = "wasm32")]
+fn preview(id: &str) -> View {
     // Both renderers use the same inset and omit legacy capture classes.
     let root = View::new().class("flex flex-col p-6");
     match id {

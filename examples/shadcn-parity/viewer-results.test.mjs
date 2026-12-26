@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { exampleOptions, narrowRun, readIndex, writeLocal } from './compare-viewer.mjs';
 import { compareRest, compareState, differenceImage, record, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
-import { countsOf, entriesOf, isOlder, pickRun, protectedOf, readEntry, resultsData, slotsOf, statusOf, statusWords, writeEntry } from './viewer-results.mjs';
+import { countsOf, entriesOf, isOlder, pickRun, protectedOf, readEntry, resultsData, shownStatus, slotsOf, standInsData, standInsOf, statusOf, statusWords, writeEntry } from './viewer-results.mjs';
 
 const measured = (differs, extra) => ({ status: 'measured', differs, share: differs ? 0.05 : 0, ...extra });
 const unmeasured = reason => ({ status: 'not-measured', reason });
@@ -195,7 +195,31 @@ test('protected entries are counted per renderer', () => {
 
 test('the counts of a component leave out what was not measured', () => {
   const data = resultsData({ summary: { runs: { a: committed() } } });
-  assert.deepEqual(countsOf(data, 'a', ['x', 'y', 'z']).dom, { matches: 2, unmeasured: 1, total: 3 });
+  assert.deepEqual(countsOf(data, { examples: {} }, 'a', ['x', 'y', 'z']).dom, { matches: 2, standIns: 0, unmeasured: 1, total: 3 });
+});
+
+test('a stand-in is never a match, on the renderer that shows it', () => {
+  const list = standInsData({ examples: { 'a/x': [{ part: 'Select', shown: 'Native Select', missing: 'a Select', renderers: ['dom'] }] } });
+  const kept = record(run());
+  assert.equal(status(kept), 'matches');
+  assert.equal(statusWords(shownStatus(kept, list, 'dom', 'a', 'x')), 'stand-in');
+  assert.equal(shownStatus(kept, list, 'webgpu', 'a', 'x').status, 'matches');
+  assert.equal(shownStatus(kept, list, 'dom', 'a', 'y').status, 'matches');
+  assert.equal(shownStatus(null, list, 'dom', 'a', 'x').status, 'stand-in');
+  assert.equal(shownStatus(record(changed(() => measured(true))), list, 'dom', 'a', 'x').status, 'stand-in');
+  const data = resultsData({ summary: { runs: { a: committed() } } });
+  assert.deepEqual(countsOf(data, list, 'a', ['x', 'y', 'z']).dom, { matches: 1, standIns: 1, unmeasured: 1, total: 3 });
+});
+
+test('a damaged list of stand-ins is refused, so none can show as a match', () => {
+  const entry = { part: 'Select', shown: 'Native Select', missing: 'a Select', renderers: ['dom'] };
+  const bad = [null, [], {}, { examples: [] }, { examples: { x: [entry] } }, { examples: { 'a/x': [] } }, { examples: { 'a/x': entry } },
+    ...['part', 'shown', 'missing'].map(field => ({ examples: { 'a/x': [{ ...entry, [field]: ' ' }] } })),
+    { examples: { 'a/x': [{ ...entry, renderers: [] }] } }, { examples: { 'a/x': [{ ...entry, renderers: ['console'] }] } }];
+  for (const file of bad) assert.throws(() => standInsData(file), /expected shape/, JSON.stringify(file));
+  const stored = standInsData(JSON.parse(readFileSync(new URL('./viewer-stand-ins.json', import.meta.url), 'utf8')));
+  assert.equal(standInsOf(stored, 'dom', 'select', 'demo')[0].part, 'Select');
+  assert.deepEqual(standInsOf(stored, 'dom', 'native-select', 'demo'), []);
 });
 
 test('the index keeps the full run and single examples apart', () => {

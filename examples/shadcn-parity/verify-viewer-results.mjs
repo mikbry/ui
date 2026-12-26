@@ -322,6 +322,49 @@ async function verifyProvenance(cdp) {
   }
 }
 
+/** #1367: a pane with another component in place of the reference's is never a match. */
+async function verifyStandIns() {
+  const list = { examples: {
+    'button/demo': [{ part: 'Select', shown: 'Native Select', missing: 'a Select', renderers: ['dom', 'webgpu'] }],
+    'button/size': [{ part: 'Slider', shown: 'two Sliders', missing: 'three thumbs', renderers: ['dom'] }],
+    'button/link': [{ part: 'Dialog', shown: 'a dialog of the page', missing: 'a Dialog', renderers: ['webgpu'] }],
+  } };
+  const server = await serve(name => (name === 'viewer-stand-ins.json' ? list : fixtures[name]));
+  try {
+    await withPage(`${server.base}/index.html?component=button`, async cdp => {
+      await size(cdp, 1440, 900);
+      await ready(cdp);
+      const all = await marks(cdp);
+      const statuses = id => all[id].map(mark => mark.status);
+      assert.deepEqual(statuses('demo'), ['stand-in', 'stand-in']);
+      assert.deepEqual(statuses('size'), ['stand-in', 'differs']);
+      assert.deepEqual(statuses('link'), ['unmeasured', 'stand-in']);
+      assert.deepEqual(statuses('ghost'), ['matches', 'matches']);
+      const shapes = new Map(Object.values(all).flat().map(mark => [mark.status, mark.shape]));
+      assert.equal(new Set(shapes.values()).size, 4, 'a stand-in has no shape of its own');
+      assert.match(await label(cdp, 'demo'), /: DOM stand-in, WebGPU stand-in/);
+      assert.deepEqual((await counts(cdp)).map(text => text.replace(/, \d+ not measured/, '')),
+        [`DOM 2 of ${ids.length} match, 2 stand-ins`, `WebGPU 3 of ${ids.length} match, 2 stand-ins`]);
+      await open(cdp, 'demo');
+      const got = await panel(cdp);
+      assert.equal(got.verdict, 'DOM: stand-in · WebGPU: stand-in');
+      assert.match(got.text, /DOM and WebGPU: Native Select in place of Select\. Missing: a Select/);
+      assert.equal(got.sections[0].short, 'DOM same picture, WebGPU same picture');
+      assert.doesNotMatch(await evaluate(cdp, "document.querySelector('#result-dialog .result-body').innerText"), /matches/);
+      await capture(cdp, 'results-stand-in');
+      await close(cdp);
+      await open(cdp, 'size');
+      assert.match((await panel(cdp)).text, /Stand-inDOM: two Sliders in place of Slider\. Missing: three thumbs/);
+      await close(cdp);
+    });
+  } finally { server.close(); }
+  const damaged = await serve(name => (name === 'viewer-stand-ins.json' ? { examples: { 'button/demo': [{}] } } : fixtures[name]));
+  try {
+    await assert.rejects(withPage(`${damaged.base}/index.html?component=button`, async () => {}),
+      /data-smoke never reached "pass" \(got fail\)/, 'a damaged list of stand-ins was accepted');
+  } finally { damaged.close(); }
+}
+
 async function verifyNarrow(cdp) {
   await size(cdp, 400, 800);
   await ready(cdp);
@@ -398,6 +441,7 @@ const tasks = [
   ['panel', page(verifyPanel)],
   ['provenance', page(verifyProvenance)],
   ['narrow', page(verifyNarrow)],
+  ['stand-ins', verifyStandIns],
   ['full run and stamped address', verifyStamped],
   ['no files', broken('no files', {})],
   ['damaged files', broken('damaged files', Object.fromEntries(everyFile.map(name => [name, '{ damaged'])))],

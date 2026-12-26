@@ -117,7 +117,35 @@ export function statusOf(run, renderer, component, example) {
   return { status: differs ? 'differs' : gap ? 'unmeasured' : 'matches', measured };
 }
 
-export const statusWords = ({ status, measured }) => (status !== 'unmeasured' ? status : measured ? 'not fully measured' : 'not measured');
+export const statusWords = ({ status, measured }) => (status === 'unmeasured' ? (measured ? 'not fully measured' : 'not measured') : status);
+
+// ---- stand-ins (#1367) ----
+
+/**
+ * What an example shows in place of the reference's component on one renderer:
+ * `[{ part, shown, missing }]`. The list is `viewer-stand-ins.json`; the tests in
+ * `src/viewer_stand_ins.rs` compare it with what the examples mount.
+ */
+export const standInsOf = (standIns, renderer, component, example) =>
+  (standIns.examples[`${component}/${example}`] ?? []).filter(entry => entry.renderers.includes(renderer));
+
+/** Refuses a list of another shape: without it a stand-in could show as a match. */
+export function standInsData(file) {
+  const text = value => typeof value === 'string' && value.trim() !== '';
+  const whole = isObject(file?.examples) && Object.entries(file.examples).every(([key, entries]) => key.split('/').length === 2
+    && key.split('/').every(part => ID.test(part)) && Array.isArray(entries) && entries.length
+    && entries.every(entry => isObject(entry) && text(entry.part) && text(entry.shown) && text(entry.missing)
+      && Array.isArray(entry.renderers) && entry.renderers.length && entry.renderers.every(renderer => RENDERERS.includes(renderer))));
+  if (!whole) throw Error('viewer-stand-ins.json does not have the expected shape');
+  return file;
+}
+
+/** `statusOf`, except that a stand-in is never a match, whatever its picture. */
+export function shownStatus(run, standIns, renderer, component, example) {
+  const picture = statusOf(run, renderer, component, example);
+  const entries = standInsOf(standIns, renderer, component, example);
+  return entries.length ? { status: 'stand-in', measured: picture.measured, entries } : { ...picture, entries };
+}
 
 /** The revision of the build that a run measured, or of the checkout when that is not known. */
 export const revisionOf = run => run.revision?.build ?? run.revision;
@@ -184,11 +212,12 @@ export function protectedOf(lock, run, renderer, component, example) {
   return { n: listed.length, m: all.size, listed };
 }
 
-export function countsOf(data, component, ids) {
+export function countsOf(data, standIns, component, ids) {
   return Object.fromEntries(RENDERERS.map(renderer => {
-    const statuses = ids.map(id => statusOf(pickRun(data, component, id)?.run, renderer, component, id).status);
+    const statuses = ids.map(id => shownStatus(pickRun(data, component, id)?.run, standIns, renderer, component, id).status);
     return [renderer, {
       matches: statuses.filter(s => s === 'matches').length,
+      standIns: statuses.filter(s => s === 'stand-in').length,
       unmeasured: statuses.filter(s => s === 'unmeasured').length,
       total: ids.length,
     }];
@@ -214,7 +243,7 @@ export async function loadResults() {
   return resultsData({ summary, lock, stamp, index }, platform);
 }
 
-const ICONS = { matches: 'check', differs: 'not-equal', unmeasured: 'dash' };
+const ICONS = { matches: 'check', differs: 'not-equal', unmeasured: 'dash', 'stand-in': 'swap' };
 const THEME_NAMES = { light: 'Light', dark: 'Dark' };
 
 function element(tag, className, ...children) {
@@ -228,13 +257,13 @@ const short = head => (typeof head === 'string' ? head.slice(0, 9) : 'an unknown
 const slotName = slot => (slot === 'rest' ? 'at rest' : slot.replace(/-(\d+)$/, (_, n) => ` ${Number(n) + 1}`));
 const command = (component, example) => `node examples/shadcn-parity/compare-viewer.mjs --example ${component}/${example}`;
 
-function summaryOf(data, component, example) {
+function summaryOf(data, standIns, component, example) {
   const picked = pickRun(data, component, example);
   return {
     picked,
     sides: RENDERERS.map(renderer => ({
       renderer,
-      ...statusOf(picked?.run, renderer, component, example),
+      ...shownStatus(picked?.run, standIns, renderer, component, example),
       lock: protectedOf(data.lock, picked?.run, renderer, component, example),
     })),
   };
@@ -312,7 +341,7 @@ function numbers(run, slot, result, isProtected) {
   return element('ul', 'result-numbers', ...lines.map(line => element('li', '', line)));
 }
 
-const resultWord = (result, slot) => (result?.status === 'measured' ? (result.differs ? 'differs' : 'matches')
+const resultWord = (result, slot, standIn) => (result?.status === 'measured' ? (result.differs ? 'differs' : standIn ? 'same picture' : 'matches')
   : result?.status === 'not-applicable' ? (slot.startsWith('open') ? 'not tried' : 'neither side reacts') : 'not measured');
 
 function provenance(data, { picked, sides }, component) {
@@ -364,7 +393,7 @@ function sections(data, { picked, sides }, component, example, name) {
   return all.map(({ theme, slot, found }, index) => {
     const title = `${THEME_NAMES[theme]} · ${slotName(slot)}`;
     const summary = element('summary', '', element('span', 'result-title', title),
-      element('span', 'result-short', RENDERERS.map((renderer, i) => `${PANE_NAMES[renderer]} ${resultWord(found[i], slot)}`).join(', ')));
+      element('span', 'result-short', RENDERERS.map((renderer, i) => `${PANE_NAMES[renderer]} ${resultWord(found[i], slot, sides[i].entries.length)}`).join(', ')));
     const details = element('details', '', summary);
     details.dataset.entry = `${theme}/${slot}`;
     const fill = () => {
@@ -372,7 +401,7 @@ function sections(data, { picked, sides }, component, example, name) {
       details.append(...RENDERERS.map((renderer, i) => {
         const result = found[i];
         const isProtected = sides[i].lock.listed.includes(`${theme}/${slot}`);
-        const side = element('div', 'result-side', element('h3', '', `${PANE_NAMES[renderer]}: ${resultWord(result, slot)}`),
+        const side = element('div', 'result-side', element('h3', '', `${PANE_NAMES[renderer]}: ${resultWord(result, slot, sides[i].entries.length)}`),
           numbers(picked?.run, slot, result, isProtected),
           picked ? pictures({ picked, component, example, theme, slot, renderer, result, name })
             : noPicture('There is no local run for this example, so there is no picture.', component, example));
@@ -389,8 +418,23 @@ function sections(data, { picked, sides }, component, example, name) {
   });
 }
 
+/** Which component is missing, and what is shown instead. */
+function standInNotes(sides) {
+  const notes = new Map();
+  for (const { renderer, entries } of sides) {
+    for (const { part, shown, missing } of entries) {
+      const text = `${shown} in place of ${part}. Missing: ${missing}`;
+      notes.set(text, [...notes.get(text) ?? [], PANE_NAMES[renderer]]);
+    }
+  }
+  if (!notes.size) return [];
+  const list = element('ul', '', ...[...notes].map(([text, names]) => element('li', '', `${names.join(' and ')}: ${text}`)));
+  return [element('div', 'result-stand-ins', element('h3', '', 'Stand-in'), list,
+    element('p', '', 'The numbers below compare pictures only. They never make a stand-in a match.'))];
+}
+
 /** The row buttons, the component's counts and the panel they open. */
-export function resultsView(data) {
+export function resultsView(data, standIns) {
   const dialog = document.querySelector('#result-dialog');
   const title = dialog.querySelector('h2');
   const verdict = dialog.querySelector('header p');
@@ -402,18 +446,18 @@ export function resultsView(data) {
   dialog.addEventListener('close', () => opener?.focus({ preventScroll: true }));
 
   function show(button, component, example, name) {
-    const summary = summaryOf(data, component, example);
+    const summary = summaryOf(data, standIns, component, example);
     opener = button;
     title.textContent = name;
     verdict.textContent = summary.sides.map(side => `${PANE_NAMES[side.renderer]}: ${statusWords(side)}`).join(' · ');
-    body.replaceChildren(...provenance(data, summary, component), ...sections(data, summary, component, example, name));
+    body.replaceChildren(...standInNotes(summary.sides), ...provenance(data, summary, component), ...sections(data, summary, component, example, name));
     dialog.showModal();
     body.scrollTop = 0;
   }
 
   return {
     button(component, example, name) {
-      const { picked, sides } = summaryOf(data, component, example);
+      const { picked, sides } = summaryOf(data, standIns, component, example);
       const listed = sides.reduce((sum, side) => sum + side.lock.n, 0);
       const of = picked && sides.reduce((sum, side) => sum + side.lock.m, 0);
       const label = [
@@ -437,10 +481,11 @@ export function resultsView(data) {
     },
     counts(component, ids) {
       if (!ids.length) return null;
-      const counts = countsOf(data, component, ids);
+      const counts = countsOf(data, standIns, component, ids);
       return element('span', 'result-counts', ...RENDERERS.map(renderer => {
-        const { matches, unmeasured, total } = counts[renderer];
+        const { matches, standIns: replaced, unmeasured, total } = counts[renderer];
         const line = element('span', '', `${PANE_NAMES[renderer]} ${matches} of ${total} match`);
+        if (replaced) line.append(', ', element('span', 'result-gap', `${replaced} stand-in${replaced === 1 ? '' : 's'}`));
         if (unmeasured) line.append(', ', element('span', 'result-gap', `${unmeasured} not measured`));
         line.dataset.renderer = renderer;
         return line;

@@ -1,0 +1,266 @@
+//! `viewer-stand-ins.json` against what the examples mount (#1367). An entry
+//! goes away only with the real component: removing it while the substitute is
+//! still there fails, and so does keeping it once the substitute is gone.
+use std::collections::BTreeSet;
+
+use mikui_core::components::Mikui;
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use serde_json::Value;
+
+const LIST: &str = include_str!("../viewer-stand-ins.json");
+
+/// Example, part, renderer.
+type Entry = (String, String, String);
+
+const DOM: &[&str] = &["dom"];
+const WEBGPU: &[&str] = &["webgpu"];
+const BOTH: &[&str] = &["dom", "webgpu"];
+
+fn add(found: &mut BTreeSet<Entry>, key: &str, part: &str, renderers: &[&str]) {
+    for renderer in renderers {
+        found.insert((key.into(), part.into(), (*renderer).into()));
+    }
+}
+
+/// Pages with a row descriptor, and so with single examples.
+fn pages() -> Vec<String> {
+    let catalogue: Vec<Value> =
+        serde_json::from_str(include_str!("../viewer-catalogue.json")).unwrap();
+    let ids = catalogue
+        .iter()
+        .map(|page| page["id"].as_str().unwrap().to_owned());
+    ids.filter(|id| read(&format!("examples/shadcn-parity/viewer-{id}-rows.json")).is_some())
+        .collect()
+}
+
+fn examples_of(page: &str) -> Vec<String> {
+    let rows = read(&format!("examples/shadcn-parity/viewer-{page}-rows.json"))
+        .unwrap_or_else(|| panic!("{page} has no examples"));
+    let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+    rows.iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn read(path: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).ok()
+}
+
+/// Every entry on the list, once per renderer.
+fn listed() -> BTreeSet<Entry> {
+    let list: Value = serde_json::from_str(LIST).unwrap();
+    let mut all = BTreeSet::new();
+    for (key, entries) in list["examples"].as_object().unwrap() {
+        for entry in entries.as_array().unwrap() {
+            let part = entry["part"].as_str().unwrap();
+            for renderer in entry["renderers"].as_array().unwrap() {
+                let renderer = renderer.as_str().unwrap().to_owned();
+                assert!(
+                    all.insert((key.clone(), part.to_owned(), renderer)),
+                    "{key} lists {part} twice"
+                );
+            }
+        }
+    }
+    all
+}
+
+fn subtree(tree: &AppTree, id: NodeId, visit: &mut impl FnMut(&str, &Value)) {
+    let node = tree.get(id).unwrap();
+    if let NodeKind::Custom { type_name, props } = &node.kind {
+        visit(type_name, props);
+    }
+    for &child in &node.children {
+        subtree(tree, child, visit);
+    }
+}
+
+/// The reference itself uses the browser's menu: Native Select, or the month
+/// and year of a Calendar. Ours is then the real component.
+fn reference_has_a_browser_select(page: &str, example: &str) -> bool {
+    let path = format!("examples/shadcn-parity/viewer-reference/examples/{page}-{example}.tsx");
+    // A few references have another file name. They count as without one, so
+    // a browser select of ours there has to be on the list.
+    read(&path).is_some_and(|source| {
+        source.contains("<NativeSelect") || source.contains("captionLayout=\"dropdown\"")
+    })
+}
+
+/// The renderers that show a page's examples. The WebGPU pane of a page without
+/// a canvas host shows a message, so nothing stands in for anything there.
+fn renderers_of(page: &str) -> &'static [&'static str] {
+    let pane = include_str!("../viewer-pane.mjs");
+    let start = pane.find("const noCanvasHost = new Map([").unwrap();
+    let list = &pane[start..start + pane[start..].find("]);").unwrap()];
+    if list.contains(&format!("['{page}',")) {
+        DOM
+    } else {
+        BOTH
+    }
+}
+
+/// The substitutes that show in the mounted tree, on any page. Both renderers
+/// draw this one tree.
+fn mounted() -> BTreeSet<Entry> {
+    let mut found = BTreeSet::new();
+    for page in pages() {
+        let app = Mikui::new().child(super::viewer::content(&page));
+        let tree = app.tree();
+        let renderers = renderers_of(&page);
+        for example in examples_of(&page) {
+            // The Button page has rows of its own.
+            let classes = [
+                format!("sample-id-{example}"),
+                format!("button-sample-{example}"),
+            ];
+            let is_row = |class: &str| classes.iter().any(|name| name == class);
+            let row = tree
+                .nodes()
+                .find(|node| node.class.raw().split_whitespace().any(is_row))
+                .unwrap_or_else(|| panic!("{page}/{example} is not in the mounted page"));
+            let key = format!("{page}/{example}");
+            let native = reference_has_a_browser_select(&page, &example);
+            let mut sliders = 0;
+            subtree(tree, row.id, &mut |type_name, props| match type_name {
+                "select" if props.get("option_meta").is_some() => {
+                    match props["id"].as_str().unwrap_or_default() {
+                        // The reference's picker is its own Select, on every page.
+                        "language-selector" | "button-language-selector" => {
+                            add(&mut found, &key, "Select, as language picker", renderers);
+                        }
+                        _ if native => {}
+                        _ => {
+                            add(&mut found, &key, "Select", renderers);
+                        }
+                    }
+                }
+                "toggle" => {
+                    add(&mut found, &key, "Switch", renderers);
+                }
+                "slider" => sliders += 1,
+                _ => {}
+            });
+            if sliders > 1 {
+                add(&mut found, &key, "Slider", renderers);
+            }
+        }
+    }
+    found
+}
+
+/// Substitutes that the tree does not tell apart, by the code that makes each
+/// one. When that code moves or gets another name, change it here too.
+/// Examples, part, renderers, file, code.
+type Written = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+);
+
+const WRITTEN: &[Written] = &[
+    ("attachment/trigger", "Dialog", WEBGPU, "viewer_attachment", ".attach_browser_dialog("),
+    ("button/button-group", "Button Group around three groups", BOTH, "viewer_button", "fn grouped() -> View"),
+    ("calendar/time", "Field", BOTH, "viewer_calendar", "fn time_field(label: &str, id: &str, value: &str) -> View"),
+    ("code-block/chat", "Message", BOTH, "viewer_code_block", r#".child(question("How do I stream a response?"))"#),
+    ("code-block/markdown", "Message with Markdown", BOTH, "viewer_code_block", r#".child(words("Wrap the value"#),
+    ("code-block/trace", "Trace", BOTH, "viewer_code_block", r#"Collapsible::new("Ran node --version")"#),
+    ("code-block/typeset", "Typeset prose", BOTH, "viewer_code_block", r#"words("Create a route handler that calls streamText"#),
+    ("collapsible/settings", "Field", BOTH, "viewer_collapsible", r#"Label::new(label).for_id(id).class("sr-only")"#),
+    ("combobox/rtl", "Field", BOTH, "viewer_combobox", r#"Text::new(label).class("text-sm leading-snug font-medium")"#),
+    ("command/basic command/shortcuts command/groups command/scrollable", "Command in a Dialog", WEBGPU, "viewer_command", ".attach_browser_dialog("),
+    ("data-table/demo data-table/rtl", "Dropdown Menu with checkboxes, for the columns", BOTH, "viewer_data_table", "Popover::new(t.columns"),
+    ("date-picker/basic date-picker/range date-picker/dob date-picker/time", "Field", BOTH, "viewer_date_picker", "fn column(class: &str, label: &str, button: Button) -> View"),
+    ("date-picker/input date-picker/natural-language", "Field", BOTH, "viewer_date_picker", "fn editor(kind: Example, label: &str, value: &str, placeholder: &str, class: &str) -> View"),
+    ("date-picker/demo date-picker/basic date-picker/range date-picker/dob date-picker/input date-picker/time date-picker/natural-language date-picker/rtl", "Popover with Calendar", WEBGPU, "viewer_date_picker", ".attach_browser_date_picker("),
+    ("drawer/demo", "Radio Group with choice cards", BOTH, "viewer_drawer", "RadioCards::new("),
+    ("drawer/dialog", "Dialog on a wide screen", BOTH, "viewer_drawer", ".wide_side(Edge::Center)"),
+    ("field/choice-card", "Radio Group with choice cards", BOTH, "viewer_field", "RadioCards::new("),
+    ("message-scroller/anchoring", "Toggle Group", BOTH, "message_scroller/turns", r#"("data-slot", "toggle-group".into())"#),
+    ("message-scroller/animation", "Select", BOTH, "message_scroller/motion", "DropdownMenu::new(trigger)"),
+    ("message-scroller/demo message-scroller/streaming message-scroller/previous-context", "Input Group", BOTH, "message_scroller/chat", r#"("data-slot", "input-group".into())"#),
+    ("message-scroller/load-history", "Toast", BOTH, "message_scroller/controls", "pub(super) fn notice("),
+    ("message-scroller/opening-position", "Tabs", BOTH, "message_scroller/controls", r#"("data-slot", "tabs-list".into())"#),
+    ("questionnaire/dialog", "Dialog", BOTH, "viewer_questionnaire", "fn dialog() -> Questionnaire"),
+    ("sheet/demo sheet/side sheet/rtl", "Sheet header and footer", DOM, "viewer_sheet", r#"Text::new(title).class("sheet-title")"#),
+    ("sheet/no-close-button", "Sheet header", DOM, "viewer_sheet", r#"Text::new(title).class("sheet-title")"#),
+    ("sidebar/demo", "Sidebar parts", DOM, "viewer_sidebar", "fn item(label: &str, icon: Option<&str>) -> Button"),
+    (
+        "bubble/link-button bubble/reactions drawer/demo marker/link-button questionnaire/demo questionnaire/multiple questionnaire/freeform questionnaire/skip questionnaire/shortcuts questionnaire/validation questionnaire/controlled questionnaire/resume questionnaire/conditional questionnaire/navigation-state questionnaire/progress questionnaire/animated questionnaire/card questionnaire/dialog",
+        "Toast",
+        WEBGPU,
+        "viewer_toast",
+        "ToastViewport::new(",
+    ),
+    ("input-otp/pattern input-otp/form input-otp/rtl", "Field", BOTH, "viewer_input_otp", "fn otp_label(id: &str, name: &str) -> Label"),
+    ("message-scroller/demo message-scroller/anchoring message-scroller/group-chat message-scroller/previous-context message-scroller/streaming message-scroller/opening-position message-scroller/load-history message-scroller/animation message-scroller/commands message-scroller/visibility message-scroller/scrollable", "Card", BOTH, "message_scroller", "tree.push_view(parent, recipe::HEADER)"),
+    ("questionnaire/card questionnaire/validation", "Card", BOTH, "questionnaire/parts", "tree.set_presentation(form, style::CARD_SURFACE)"),
+    ("skeleton/card", "Card header", BOTH, "viewer_skeleton", r#".class("flex flex-col gap-1")"#),
+    ("collapsible/file-tree", "Card header", BOTH, "viewer_collapsible", "CardContent::new().child(\n                Tabs::new()"),
+    ("calendar/presets", "Card footer", BOTH, "viewer_calendar", "calendar = calendar.preset(label,"),
+    ("carousel/demo carousel/size carousel/spacing carousel/api carousel/plugin carousel/rtl", "Card content", BOTH, "viewer_carousel", "Card::new().class(\"flex flex-col py-4\").child(\n                AspectRatio::new()"),
+    ("carousel/orientation", "Card content", BOTH, "viewer_carousel", ".class(\"flex items-center justify-center\")\n                .child(text)\n        } else {"),
+    ("input/inline", "Field", BOTH, "viewer_input", "fn inline() -> FieldGroup"),
+    ("chart/demo", "Card", BOTH, "viewer_chart", "summary: Some("),
+];
+
+fn written() -> BTreeSet<Entry> {
+    let mut found = BTreeSet::new();
+    for (examples, part, renderers, file, code) in WRITTEN {
+        let path = if file.starts_with("viewer_") {
+            format!("examples/shadcn-parity/src/{file}.rs")
+        } else {
+            format!("crates/core/src/components/{file}.rs")
+        };
+        if read(&path).is_some_and(|source| source.contains(code)) {
+            for key in examples.split(' ') {
+                add(&mut found, key, part, renderers);
+            }
+        }
+    }
+    found
+}
+
+/// What the list lacks and what it has too much. Empty when they agree.
+fn disagreements(listed: &BTreeSet<Entry>, shown: &BTreeSet<Entry>) -> Vec<String> {
+    let missing = shown.difference(listed).map(|(key, part, renderer)| {
+        format!("{key} still shows a substitute for {part} on {renderer}: keep it in viewer-stand-ins.json")
+    });
+    let extra = listed.difference(shown).map(|(key, part, renderer)| {
+        format!("{key}: no substitute for {part} was found on {renderer}. If the real component is there, take the entry off viewer-stand-ins.json. If the code of the substitute only moved, change WRITTEN in viewer_stand_ins.rs")
+    });
+    missing.chain(extra).collect()
+}
+
+fn shown() -> BTreeSet<Entry> {
+    mounted().union(&written()).cloned().collect()
+}
+
+#[test]
+fn the_list_is_what_the_examples_show() {
+    let problems = disagreements(&listed(), &shown());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn an_entry_cannot_go_while_its_substitute_stays() {
+    let (listed, shown) = (listed(), shown());
+    for entry in &listed {
+        let mut without = listed.clone();
+        without.remove(entry);
+        assert_eq!(disagreements(&without, &shown).len(), 1, "{entry:?}");
+        // The other way: the substitute is gone and the entry stays.
+        let mut replaced = shown.clone();
+        replaced.remove(entry);
+        assert_eq!(disagreements(&listed, &replaced).len(), 1, "{entry:?}");
+    }
+}
+
+#[test]
+fn every_entry_names_an_example_of_the_viewer() {
+    for (key, _, _) in listed() {
+        let (page, example) = key.split_once('/').unwrap();
+        assert!(examples_of(page).iter().any(|id| id == example), "{key}");
+    }
+}
