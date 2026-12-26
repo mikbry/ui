@@ -8,8 +8,8 @@
 - Why: the shadcn pin `0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4`
   (`apps/v4/lib/fonts.ts`) names Geist for Latin sans and headings, and
   `globals.css` switches only actual Arabic **language** (`lang`) to Noto Sans
-  Arabic. Direction (`dir`) and language are distinct; this mode is Latin only and
-  does not stage Noto Sans Arabic.
+  Arabic. Direction (`dir`) and language are distinct; this mode is Latin only:
+  its font list leaves out the Noto Sans Arabic of [the viewer](../arabic/PROVENANCE.md).
 - Used only by `shadcn.html?refFont=geist` (CLI `--reference-font geist`). The
   product DOM (`mikui.html`) is unchanged and keeps Lato, so a typography
   mismatch is reported, not normalized away. The default Lato pane stays the

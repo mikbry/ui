@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
-import {DRAWN, escape, ledger, mouse, pixels, resize, until, useAmiri} from './modal-parity.mjs';
+import {DRAWN, escape, ledger, mouse, pixels, resize, until} from './modal-parity.mjs';
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -24,18 +24,10 @@ const wanted = key => !only.length || only.some(arg => key === arg || key.starts
 // longer differs fails the run.
 const shrunk = 'the reference shrinks a centred description of one line to its text; '
   + 'here the box spans the column, with the same text position';
-const spaces = 'a browser takes the spaces and punctuation of an Arabic line from the Latin font; '
-  + 'the canvas shapes them with the Arabic one, which makes the line a few pixels wider';
-const pretty = 'from 768 px the reference uses text-pretty, which here moves a word down so that the last '
-  + 'line has two; the canvas wraps greedily, and its wider spaces do not change that';
 const inset = "the reference's buttons clip their fill inside a transparent 1 px border; the canvas fills "
   + 'the whole button';
 const listed = (key, cause, fields) => fields.map(field => ({host: 'gpu', key, field, cause}));
 const differences = [
-  ...listed('420/6', spaces, ['lines.0.left', 'lines.0.right', 'lines.1.left', 'lines.1.right']),
-  ...listed('700/6', spaces, ['titleLines.0.left', 'lines.0.left', 'lines.1.left']),
-  ...listed('1024/6', spaces, ['titleLines.0.left']),
-  ...listed('1024/6', pretty, ['lines.0.words', 'lines.0.left', 'lines.1.words', 'lines.1.left']),
   ...['420/7', '700/7'].flatMap(key => listed(key, shrunk, ['description.x', 'description.width'])),
   ...Object.entries(painted).flatMap(([theme, keys]) => keys.map(key =>
     ({host: `canvas ${theme}`, key, field: 'action edge', cause: inset}))),
@@ -141,8 +133,6 @@ function collect(host, theme, cases) {
     if (host === 'gpu') {
       await read(CANVAS_BACKDROP);
       await read(`(${trackMessagePaint})()`);
-    } else {
-      await read(useAmiri);
     }
     const found = {};
     for (const [width, indices] of Object.entries(cases)) {
@@ -215,12 +205,8 @@ function compare(host, key, actual, reference) {
     reference[part].forEach(([text, left, right], i) => {
       const line = actual[part]?.[i];
       check(host, key, `${part}.${i}.words`, line?.[0], text);
-      // This centred Arabic title differs by the listed spaces' cause, halved by
-      // the centring to just under 1 px: the margin keeps another machine's
-      // rounding from deciding the run.
-      const tolerance = host === 'gpu' && key === '420/6' && part === 'titleLines' ? 1.25 : 1;
-      check(host, key, `${part}.${i}.left`, line?.[1], left, tolerance);
-      check(host, key, `${part}.${i}.right`, line?.[2], right, tolerance);
+      check(host, key, `${part}.${i}.left`, line?.[1], left);
+      check(host, key, `${part}.${i}.right`, line?.[2], right);
     });
   }
 }

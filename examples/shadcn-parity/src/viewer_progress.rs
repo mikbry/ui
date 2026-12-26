@@ -106,7 +106,7 @@ fn arabic_numeric_label_paints_the_percent_sign_on_the_left() {
             0,
         )
         .unwrap();
-    super::viewer_rtl::configure_bidi_labels(&mut system, &[font_id]).unwrap();
+    super::viewer_rtl::configure_bidi_labels(&mut system, &[font_id], &[]).unwrap();
     let runs = system.layout(
         label,
         &LayoutSpec {

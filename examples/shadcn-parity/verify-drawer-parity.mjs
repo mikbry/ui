@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
-import {DRAWN, escape, ledger, mouse, pixels, resize, until, useAmiri} from './modal-parity.mjs';
+import {DRAWN, escape, ledger, mouse, pixels, resize, until} from './modal-parity.mjs';
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5, 6];
@@ -182,8 +182,6 @@ async function open(host, theme, body, options) {
     if (host === 'gpu') {
       await read(CANVAS_BACKDROP);
       await read(`(${trackMessagePaint})()`);
-    } else {
-      await read(useAmiri);
     }
     return body({cdp, read, drawn, settled});
   }, options);

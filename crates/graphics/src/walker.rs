@@ -158,6 +158,9 @@ pub(crate) mod input_group;
 pub(crate) mod menubar;
 
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
+#[cfg(all(test, feature = "slug", feature = "opentype-shaping"))]
+#[path = "walker/bidi_label_tests.rs"]
+mod bidi_label_tests;
 #[cfg(test)]
 mod cache_probe;
 mod conversation;
@@ -3441,34 +3444,77 @@ fn paint_alert_dialog_link(
     let (pad_x, _) = mikui_layout::leaf_padding_px(&description.resolved);
     let start = before.chars().count() as u32;
     let range = start..start + label.chars().count() as u32;
-    let mut link_rect: Option<Rect> = None;
+    // A line holds a run for each face, and bidi order can split one link.
+    struct LinkLine {
+        baseline: f32,
+        ascent: f32,
+        /// Left and right edge of each of the link's glyphs.
+        extents: Vec<(f32, f32)>,
+    }
+    let mut lines: Vec<LinkLine> = Vec::new();
     for run in ctx.text_system.layout(&text.content, &spec, Some(width)) {
         // In right-to-left text the glyphs' order is not their clusters'.
-        let extent = run
+        let mut extents = run
             .glyphs
             .iter()
             .filter(|glyph| range.contains(&glyph.cluster))
-            .map(|glyph| (glyph.x_px, glyph.x_px + glyph.x_advance_px))
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
-        let Some((left, right)) = extent else {
+            .map(|glyph| {
+                let left = run.origin_x_px + glyph.x_px;
+                (left, left + glyph.x_advance_px)
+            })
+            .peekable();
+        if extents.peek().is_none() {
             continue;
-        };
-        let x = rect.origin.x + pad_x + offset + run.origin_x_px + left;
-        let baseline = rect.origin.y + run.line_y_baseline_px;
-        let line = Rect::new(
-            Point::new(x, baseline - run.line_ascent_px),
-            Size::new(right - left, line_height),
-        );
-        ctx.scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(x, baseline + 2.0),
-                Size::new(line.size.width, 1.0),
-            ),
-            fill: ctx.theme.tokens.muted_foreground,
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
+        }
+        match lines
+            .iter_mut()
+            .find(|line| line.baseline == run.line_y_baseline_px)
+        {
+            Some(line) => {
+                line.ascent = line.ascent.max(run.line_ascent_px);
+                line.extents.extend(extents);
+            }
+            None => lines.push(LinkLine {
+                baseline: run.line_y_baseline_px,
+                ascent: run.line_ascent_px,
+                extents: extents.collect(),
+            }),
+        }
+    }
+    let mut link_rect: Option<Rect> = None;
+    for LinkLine {
+        baseline,
+        ascent,
+        mut extents,
+    } in lines
+    {
+        // One underline for each stretch of glyphs that touch.
+        extents.sort_by(|a, b| a.0.total_cmp(&b.0));
+        extents.dedup_by(|next, kept| {
+            let touches = next.0 <= kept.1 + 0.01;
+            if touches {
+                kept.1 = kept.1.max(next.1);
+            }
+            touches
         });
-        link_rect = Some(link_rect.map_or(line, |link_rect| link_rect.union(line)));
+        let baseline = rect.origin.y + baseline;
+        for (left, right) in extents {
+            let x = rect.origin.x + pad_x + offset + left;
+            let line = Rect::new(
+                Point::new(x, baseline - ascent),
+                Size::new(right - left, line_height),
+            );
+            ctx.scene.quad(Quad {
+                rect: Rect::new(
+                    Point::new(x, baseline + 2.0),
+                    Size::new(line.size.width, 1.0),
+                ),
+                fill: ctx.theme.tokens.muted_foreground,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            link_rect = Some(link_rect.map_or(line, |link_rect| link_rect.union(line)));
+        }
     }
     let Some(rect) = link_rect else { return };
     if ctx.focused_node == Some(link) {
