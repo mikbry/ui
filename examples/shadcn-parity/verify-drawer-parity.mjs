@@ -163,7 +163,7 @@ function probes({window: [x, y, width, height], bar, close}) {
 // What the pixel reads cover, kept inside the canvas.
 const region = ([x, y, width, height]) => [Math.max(8, x - 150), y, width - 2 + Math.min(150, x - 8), height - 16];
 
-async function open(host, theme, body) {
+async function open(host, theme, body, options) {
   const query = `component=drawer&theme=${theme}&canvasRenderMode=readable`;
   return withPage(`http://127.0.0.1:${port}/${pages[host]}?${query}`, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
@@ -186,7 +186,7 @@ async function open(host, theme, body) {
       await read(useAmiri);
     }
     return body({cdp, read, drawn, settled});
-  });
+  }, options);
 }
 
 // One page per host, theme and pixel ratio, resized between widths. The cases
@@ -256,6 +256,48 @@ const short = host => open(host, 'light', async ({cdp, read, drawn, settled}) =>
     await drawn();
   }
 });
+
+// A classic scrollbar is inside the width a media query sees and outside
+// clientWidth: in this window the reference's example is past its 768 px
+// breakpoint beside 760 px of page.
+const SCROLLBAR = `document.head.append(Object.assign(document.createElement('style'),
+  {textContent: 'html { overflow-y: scroll } ::-webkit-scrollbar { width: 15px }'})), true`;
+
+// The responsive example beside that scrollbar, then, still open, in a window
+// below the breakpoint.
+const scrollbar = host => open(host, 'light', async ({cdp, read, drawn, settled}) => {
+  await read(SCROLLBAR);
+  await resize(cdp, host, {width: 775, height: 820});
+  assert.deepEqual(await read('[innerWidth, document.documentElement.clientWidth]'), [775, 760],
+    `${host}: no classic scrollbar of 15 px`);
+  await mouse(cdp, await settled(() => read(trigger(host, 6)), `${host} 775/6 trigger`));
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
+  const wide = await settled(() => read(DOM_STATE(host)), `${host} 775/6 panel`);
+  await drawn();
+  // The reference swaps its dialog for a drawer, which stays open.
+  await resize(cdp, host, {width: 448, height: 820});
+  // The page takes a resize at its next frame.
+  await read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+  return {wide, resized: await settled(() => read(DOM_STATE(host)), `${host} 448/6 resized panel`)};
+}, {scrollbars: true});
+
+// The panel's place across the window, and its parts. Its height is left to the
+// cases above: the fields in this example have their own.
+function compareAcross(key, actual, reference) {
+  for (const [i, side] of [[0, 'x'], [2, 'width']]) {
+    check('dom', key, `panel.${side}`, actual.window[i], reference.window[i]);
+  }
+  for (const part of ['handle', 'close', 'title', 'description']) {
+    if (!reference[part]) {
+      check('dom', key, part, actual[part] ? 'present' : 'none', 'none');
+      continue;
+    }
+    sides.forEach((side, i) => check('dom', key, `${part}.${side}`, actual[part]?.[i], reference[part][i]));
+  }
+  for (const field of ['radius', 'border', 'shadow', 'ringAlpha']) {
+    check('dom', key, field, actual[field], reference[field], 0.001);
+  }
+}
 
 // One after the other, so that no more than three pages are open.
 const collect = async (host, theme, cases) => ({
@@ -345,10 +387,15 @@ try {
   const dumped = await run('light', cases);
   if (!only.length) await run('dark', dark);
   if (!only.length) await Promise.all(['gpu', 'dom'].map(short));
+  if (!only.length) {
+    const [reference, dom] = await Promise.all(['reference', 'dom'].map(scrollbar));
+    compareAcross('775 with a scrollbar/6', dom.wide, reference.wide);
+    compareAcross('448 after a resize/6', dom.resized, reference.resized);
+  }
   if (process.env.PARITY_DUMP) console.log(JSON.stringify(dumped));
   finish();
   console.log(`PASS Drawer geometry, lines and paint: ${Object.values(cases).flat().length} light cases`
-    + `${only.length ? '' : ' and 3 dark, 3 in a short window'} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
+    + `${only.length ? '' : ' and 3 dark, 3 in a short window, 1 beside a scrollbar'} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
 } finally {
   closeServer();
 }

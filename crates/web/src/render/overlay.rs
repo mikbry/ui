@@ -11,8 +11,11 @@ use std::{
 
 use js_sys::WeakMap;
 use mikui_core::components::overlay::{self, Bounds, Edge, Input, Layer};
-use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind};
-use mikui_style::element::Surface;
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, Frameless, Spacing},
+    AppTree, NodeId, NodeKind,
+};
+use mikui_style::element::{BalancedText, PanelRecipe, Surface};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, FocusEvent, HtmlDialogElement, HtmlElement,
@@ -29,9 +32,16 @@ use crate::{
 const MARKER: &str = "data-mikui-floating-view";
 const HANDLE: &str = "[data-overlay-swipe-handle]";
 
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "overlay_scroll_tests.rs"]
+mod scroll_tests;
+
 thread_local! {
     static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
     static ROUTERS: RefCell<Vec<Weak<Router>>> = const { RefCell::new(Vec::new()) };
+    /// How many times the parts of a panel have been walked.
+    #[cfg(test)]
+    static WALKS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Reconcile a stack changed by a retained input before returning focus.
@@ -126,6 +136,28 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         "}",
     )));
     Ok(style)
+}
+
+/// A panel, its sections and what each section holds. The body of a panel with
+/// content is a scroll area, whose children are the application's; so is what
+/// a part of the footer holds.
+fn drawer_parts(tree: &AppTree, panel: NodeId) -> Vec<NodeId> {
+    let children = |id| tree.get(id).map_or(&[][..], |node| &node.children);
+    let mut parts = vec![panel];
+    for &section in children(panel) {
+        parts.push(section);
+        if tree.presentation::<Frameless>(section).is_none() {
+            parts.extend_from_slice(children(section));
+        }
+    }
+    parts
+}
+
+/// Keep the width the page's media queries see, which a classic scrollbar does
+/// not take from, so that the geometry switches where the stylesheet would.
+fn record_media_width(tree: &mut AppTree, document: &Document) {
+    let width = super::viewport_width_px(document.default_view().as_ref());
+    overlay::set_media_width(tree, width);
 }
 
 fn viewport(document: &Document) -> Bounds {
@@ -311,6 +343,17 @@ struct Panel {
     trigger: HtmlElement,
     element: HtmlDialogElement,
     hover: Option<TimedAnchor>,
+    /// What an edge panel's parts were last given.
+    styled: Cell<Option<Styled>>,
+}
+
+/// The parts change only with their tree or the edge they are on.
+#[derive(Clone, Copy, PartialEq)]
+struct Styled {
+    revision: Option<u64>,
+    epoch: u64,
+    edge: Edge,
+    past: bool,
 }
 
 struct TimedAnchor {
@@ -429,6 +472,7 @@ impl Panel {
             trigger,
             element,
             hover,
+            styled: Cell::default(),
         })
     }
 
@@ -548,12 +592,16 @@ impl Panel {
             }
             style.set_property("box-shadow", &shadows)?;
         }
-        if layer.swipe.is_some() {
-            self.element.set_attribute("data-mikui-can-swipe", "")?;
-        } else {
-            self.element.remove_attribute("data-mikui-can-swipe")?;
+        let swipes = layer.swipe.is_some();
+        if self.element.has_attribute("data-mikui-can-swipe") != swipes {
+            self.element
+                .toggle_attribute_with_force("data-mikui-can-swipe", swipes)?;
         }
-        if self.trigger.has_attribute("aria-expanded") {
+        if self
+            .trigger
+            .get_attribute("aria-expanded")
+            .is_some_and(|expanded| expanded != "true")
+        {
             self.trigger.set_attribute("aria-expanded", "true")?;
         }
         Ok(())
@@ -1128,6 +1176,7 @@ impl Mount {
         }
         let mut actions = Vec::new();
         let target = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            record_media_width(&mut tree, &self.router.document);
             if overlay::routed(&tree, control) {
                 overlay::route_deferred(&mut tree, control, input, frame, &mut actions)
             } else if input == Input::Activate {
@@ -1167,6 +1216,7 @@ impl Mount {
 
     fn swipe(self: &Rc<Self>, dx: f32, dy: f32) -> Result<bool, JsValue> {
         let next = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            record_media_width(&mut tree, &self.router.document);
             overlay::swipe(&mut tree, dx, dy, viewport(&self.router.document))
         });
         if let Some(next) = next {
@@ -1239,6 +1289,73 @@ impl Mount {
                 super::write_text_field_selection(&native, input, field)?;
             }
         }
+        Ok(())
+    }
+
+    /// Tell the stylesheet which edge a panel placed on one is on and whether
+    /// it is past its breakpoint, and give it and its parts the attributes,
+    /// visibility and spacing that a later run of the view may have changed.
+    /// A scroll also comes through here, so nothing is done until the tree or
+    /// the edge has changed.
+    fn style_edge_panel(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
+        let (Some(panel), Some(recipe)) =
+            (self.panels.get(&id), tree.presentation::<PanelRecipe>(id))
+        else {
+            return Ok(());
+        };
+        let width = super::viewport_width_px(self.router.document.default_view().as_ref());
+        let Some(edge) = overlay::panel_edge(tree, id, width) else {
+            return Ok(());
+        };
+        let styled = Styled {
+            revision: tree.subtree_revision(id),
+            epoch: tree.epoch(),
+            edge,
+            past: width >= recipe.breakpoint,
+        };
+        if panel.styled.get() == Some(styled) {
+            return Ok(());
+        }
+        let element: &Element = panel.element.as_ref();
+        let name = match edge {
+            Edge::Top => "top",
+            Edge::Right => "right",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+            Edge::Center => "center",
+        };
+        if element.get_attribute("data-edge").as_deref() != Some(name) {
+            element.set_attribute("data-edge", name)?;
+        }
+        if element.has_attribute("data-past-breakpoint") != styled.past {
+            element.toggle_attribute_with_force("data-past-breakpoint", styled.past)?;
+        }
+        #[cfg(test)]
+        WALKS.set(WALKS.get() + 1);
+        for part in drawer_parts(tree, id) {
+            let Some(element) = self.elements.get(&part) else {
+                continue;
+            };
+            super::view_geometry::project_attributes(tree, part, element)?;
+            super::view_geometry::project_visibility(tree, part, element)?;
+            if let Some(spacing) = tree.presentation::<Spacing>(part) {
+                super::view_geometry::project_spacing(spacing, element)?;
+            }
+            // A centered panel's description is not balanced; one that a view
+            // moved there, or back, was mounted as the other.
+            if element.get_attribute("data-slot").as_deref() == Some("drawer-description") {
+                let style = super::table_element_style(element)?;
+                if tree
+                    .presentation::<BalancedText>(part)
+                    .is_some_and(|balanced| balanced.below_px.is_none())
+                {
+                    style.set_property("text-wrap", "balance")?;
+                } else {
+                    style.remove_property("text-wrap")?;
+                }
+            }
+        }
+        panel.styled.set(Some(styled));
         Ok(())
     }
 
@@ -1327,6 +1444,7 @@ impl Mount {
                     }
                 }
                 panel.set_layer(&tree, layer)?;
+                self.style_edge_panel(&tree, layer.panel)?;
                 if let Some((viewport, top)) = saved_scroll {
                     if viewport.scroll_top() != top {
                         viewport.set_scroll_top(top);
@@ -1589,6 +1707,7 @@ impl Router {
             let Ok(mut tree) = owner.try_borrow_mut() else {
                 return Ok(());
             };
+            record_media_width(&mut tree, &self.document);
             let reconciled = overlay::reconcile(&mut tree, frame);
             let before = overlay::layers(&tree, frame);
             let clipped = overlay::reconcile_anchors(&mut tree, |id| {

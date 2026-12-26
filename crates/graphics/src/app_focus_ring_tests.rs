@@ -259,3 +259,6 @@ fn a_popover_in_an_open_dialog_is_ringed_by_keyboard_only() {
     assert!(app.focused_node.is_some());
     assert_eq!(ringed(&app), app.focused_node, "opened by keyboard");
 }
+
+#[path = "app_focus_redraw_tests.rs"]
+mod redraw;

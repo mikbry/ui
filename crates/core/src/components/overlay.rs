@@ -240,7 +240,7 @@ fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
     let mut pending = vec![panel];
     while let Some(id) = pending.pop() {
         let Some(node) = tree.get(id) else { continue };
-        if id != panel && (node.resolved.at_viewport(width).hidden || is_panel(tree, id)) {
+        if id != panel && (tree.is_node_hidden_at(node, width) || is_panel(tree, id)) {
             continue;
         }
         let focusable = match &node.kind {
@@ -315,7 +315,8 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
         return Some(spec.layer(tree, root, trigger, panel, viewport));
     }
     let recipe = tree.presentation::<PanelRecipe>(panel)?;
-    let edge = if viewport.width >= recipe.breakpoint {
+    let media = media_width(tree, viewport.width);
+    let edge = if media >= recipe.breakpoint {
         b.wide.unwrap_or(b.edge)
     } else {
         b.edge
@@ -323,7 +324,7 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
     let side = matches!(edge, Edge::Left | Edge::Right);
     let center = edge == Edge::Center;
     let viewport_width = viewport.width;
-    let wide_side = viewport_width >= recipe.side_breakpoint;
+    let wide_side = media >= recipe.side_breakpoint;
     let viewport = if center {
         viewport
     } else {
@@ -384,15 +385,15 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
         scrim: if b.modal { recipe.scrim } else { Scrim::NONE },
         radius: recipe.radius,
         swipe: (!center).then_some(edge),
-        focus: owned(tree, panel, viewport_width).first().copied(),
+        focus: owned(tree, panel, media).first().copied(),
     })
 }
 
 fn visible(tree: &AppTree, root: NodeId, viewport: Bounds) -> bool {
     parts(tree, root).is_some_and(|(trigger, panel)| {
         contains(tree, tree.root(), root)
-            && !tree.is_hidden_at_viewport(trigger, viewport.width)
-            && !tree.is_hidden_at_viewport(panel, viewport.width)
+            && !tree.is_hidden_at_viewport(trigger, media_width(tree, viewport.width))
+            && !tree.is_hidden_at_viewport(panel, media_width(tree, viewport.width))
     })
 }
 
@@ -443,6 +444,22 @@ pub fn modal_panel(tree: &AppTree) -> Option<NodeId> {
         .find_map(|entry| parts(tree, entry.node).map(|(_, panel)| panel))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct MediaWidth(f32);
+
+/// Record the width that a page's media queries see. A classic scrollbar is
+/// inside it and outside the viewport that panels are placed in, so it decides
+/// the breakpoints. Other hosts have one width and need not call this.
+#[doc(hidden)]
+pub fn set_media_width(tree: &mut AppTree, width: f32) {
+    tree.set_binding(tree.root(), MediaWidth(width));
+}
+
+fn media_width(tree: &AppTree, viewport_width: f32) -> f32 {
+    tree.binding::<MediaWidth>(tree.root())
+        .map_or(viewport_width, |width| width.0)
+}
+
 /// The height a renderer last laid a content-sized panel out at.
 #[derive(Clone, Copy, PartialEq)]
 struct ContentExtent(f32);
@@ -459,7 +476,7 @@ fn content_sized(tree: &AppTree, root: NodeId, edge: Edge) -> bool {
 pub fn panel_edge(tree: &AppTree, panel: NodeId, viewport_width: f32) -> Option<Edge> {
     let b = tree.binding::<Binding>(tree.get(panel)?.parent?)?;
     let recipe = tree.presentation::<PanelRecipe>(panel)?;
-    Some(if viewport_width >= recipe.breakpoint {
+    Some(if media_width(tree, viewport_width) >= recipe.breakpoint {
         b.wide.unwrap_or(b.edge)
     } else {
         b.edge
@@ -507,6 +524,8 @@ pub fn layers_measured(
         .filter(|entry| visible(tree, entry.node, viewport))
         .filter_map(|entry| layer(tree, entry.node, viewport))
         .collect();
+    // A panel as high as its content starts at the most it may take.
+    let limits: Vec<f32> = layers.iter().map(|layer| layer.rect.height).collect();
     for layer in &mut layers {
         if !is_content_sized(tree, layer.panel, viewport.width) {
             continue;
@@ -531,11 +550,20 @@ pub fn layers_measured(
         }
         if let Some(recipe) = tree.presentation::<PanelRecipe>(back.panel) {
             // A parent as high as its content takes the front panel's height,
-            // or its far end would show past the front one.
+            // up to its own limit, or its far end would show past the front
+            // one.
             if matches!(front.swipe, Some(Edge::Top | Edge::Bottom))
                 && is_content_sized(tree, back.panel, viewport.width)
             {
-                back.rect.height = front.rect.height;
+                let height = front.rect.height.min(limits[index - 1]);
+                if front.swipe == Some(Edge::Bottom) {
+                    back.rect.y += back.rect.height - height;
+                }
+                back.rect.height = height;
+                // Held at its own limit, it stays on its edge of the window.
+                if height < front.rect.height {
+                    continue;
+                }
             }
             let peek = recipe.stack_offset;
             match front.swipe {
@@ -603,7 +631,7 @@ pub(crate) fn open_control(
     reconcile(tree, viewport);
     if !(matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
         || (routed(tree, control) && matches!(tree.get(control)?.kind, NodeKind::View(_))))
-        || tree.is_hidden_at_viewport(control, viewport.width)
+        || tree.is_hidden_at_viewport(control, media_width(tree, viewport.width))
     {
         return None;
     }
@@ -638,7 +666,7 @@ pub(crate) fn open_control(
     stack.push(OverlayEntry {
         node: root,
         rect: Rect::new(Point::new(r.x, r.y), Size::new(r.width, r.height)),
-        owned: owned(tree, entry.panel, viewport.width),
+        owned: owned(tree, entry.panel, media_width(tree, viewport.width)),
         dismiss: DismissOn {
             escape: true,
             outside_press: entry.dismiss_outside,
@@ -686,7 +714,10 @@ pub fn swipe(tree: &mut AppTree, dx: f32, dy: f32, viewport: Bounds) -> Option<N
     } else {
         top.rect.height
     };
-    let pos = tree.binding::<Position>(top.root).copied()?;
+    let mut pos = tree.binding::<Position>(top.root).copied()?;
+    // A later run of the view may have taken the stored stop away; the panel
+    // then shows the last one.
+    pos.snap = pos.snap.min(count.saturating_sub(1));
     match pos.release(side, dx, dy, extent, count) {
         Release::Close => dismiss(tree, false),
         Release::Stay => None,

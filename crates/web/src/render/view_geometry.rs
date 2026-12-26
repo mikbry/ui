@@ -1,6 +1,7 @@
 use mikui_runtime::{
     view_geometry::{
-        ElementAttributes, FollowChildVisibility, ReverseRow, TextContentHeight, ViewGeometry,
+        ElementAttributes, FollowChildVisibility, ReverseRow, ShownAt, TextContentHeight,
+        ViewGeometry,
     },
     AppTree, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
@@ -23,6 +24,9 @@ struct LayoutFrame {
 struct ViewportLayout {
     frames: [LayoutFrame; 3],
     display: String,
+    /// Kept apart from the frames: its width is any width, theirs are the
+    /// stylesheet's two.
+    shown: Option<ShownAt>,
 }
 
 struct ResizeBinding {
@@ -60,15 +64,19 @@ impl ViewportLayout {
         if let Some(direction) = frame.direction {
             style.set_property("flex-direction", direction)?;
         }
+        let hidden = frame.hidden || self.shown.is_some_and(|shown| !shown.at(width));
         let managed_hidden = element.has_attribute(LAYOUT_HIDDEN);
         // A structural wrapper only owns the visibility it added. Allow a
         // surrounding host to hide it independently.
         if frame.direction.is_none() && element.has_attribute("hidden") && !managed_hidden {
             return Ok(());
         }
-        if frame.hidden {
-            element.set_attribute(LAYOUT_HIDDEN, "")?;
-            element.set_attribute("hidden", "")?;
+        if hidden {
+            for name in [LAYOUT_HIDDEN, "hidden"] {
+                if !element.has_attribute(name) {
+                    element.set_attribute(name, "")?;
+                }
+            }
             style.set_property("display", "none")?;
         } else if managed_hidden || frame.direction.is_some() {
             element.remove_attribute(LAYOUT_HIDDEN)?;
@@ -90,7 +98,8 @@ fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(),
     let geometry =
         matches!(node.kind, NodeKind::View(_)) && tree.presentation::<ViewGeometry>(id).is_some();
     let followed = FollowChildVisibility::source(tree, id);
-    if !geometry && followed.is_none() {
+    let shown = tree.presentation::<ShownAt>(id).copied();
+    if !geometry && followed.is_none() && shown.is_none() {
         return Ok(());
     }
     let delegated = node
@@ -129,14 +138,15 @@ fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(),
             Some(display) => display,
             None => style.get_property_value("display")?,
         },
+        shown,
     };
     let window = element.owner_document().and_then(|doc| doc.default_view());
     layout.apply(element, super::viewport_width_px(window.as_ref()))?;
     if let Some(key) = key {
         RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.insert(key, layout));
-    } else if let Some(window) =
-        window.filter(|_| followed.is_some() || frames[0] != frames[1] || frames[1] != frames[2])
-    {
+    } else if let Some(window) = window.filter(|_| {
+        shown.is_some() || followed.is_some() || frames[0] != frames[1] || frames[1] != frames[2]
+    }) {
         install_resize(element, &window, layout)?;
     }
     Ok(())
@@ -176,6 +186,63 @@ fn install_resize(
     Ok(())
 }
 
+/// Bring an element that is, or was, shown on only some widths up to date with
+/// the tree.
+pub(super) fn project_visibility(
+    tree: &AppTree,
+    id: NodeId,
+    element: &Element,
+) -> Result<(), JsValue> {
+    let managed = || RESIZE_KEYS.with(|keys| keys.has(element));
+    if tree.presentation::<ShownAt>(id).is_some() || managed() {
+        project_viewport(tree, id, element)?;
+    }
+    Ok(())
+}
+
+thread_local! {
+    // What the tree last gave each element, by attribute name.
+    static PROJECTED: js_sys::WeakMap<Element, js_sys::Map> = js_sys::WeakMap::new_typed();
+}
+
+/// Write the attributes that the tree has changed since it last wrote this
+/// element, and remove those it dropped. A value that the renderer or the
+/// browser changed stays until the tree has another one.
+pub(super) fn project_attributes(
+    tree: &AppTree,
+    id: NodeId,
+    element: &Element,
+) -> Result<(), JsValue> {
+    let current = tree
+        .presentation::<ElementAttributes>(id)
+        .map_or(&[][..], |attributes| attributes.0.as_slice());
+    let previous = PROJECTED.with(|map| map.get_checked(element));
+    if current.is_empty() && previous.is_none() {
+        return Ok(());
+    }
+    let next = js_sys::Map::new();
+    for (name, value) in current {
+        let (name, value) = (JsValue::from_str(name), JsValue::from_str(value));
+        next.set(&name, &value);
+    }
+    for (name, value) in current {
+        let key = JsValue::from_str(name);
+        if previous.as_ref().map(|map| map.get(&key)) != Some(next.get(&key)) {
+            element.set_attribute(name, value)?;
+        }
+    }
+    if let Some(previous) = previous {
+        for key in previous.keys() {
+            let key = key?;
+            if let Some(name) = key.as_string().filter(|_| !next.has(&key)) {
+                element.remove_attribute(&name)?;
+            }
+        }
+    }
+    PROJECTED.with(|map| map.set(element, &next));
+    Ok(())
+}
+
 /// Apply geometry and semantics at the ordinary element boundary.
 pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
     if tree
@@ -184,11 +251,7 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     {
         super::table_element_style(element)?.set_property("pointer-events", "none")?;
     }
-    if let Some(attributes) = tree.presentation::<ElementAttributes>(id) {
-        for (name, value) in &attributes.0 {
-            element.set_attribute(name, value)?;
-        }
-    }
+    project_attributes(tree, id, element)?;
     if let Some(frame) = tree.presentation::<mikui_style::element::PaintMotion>(id) {
         let style = super::table_element_style(element)?;
         let base = tree.get(id).map_or(1., |node| node.transform.opacity);
@@ -426,7 +489,7 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
 
 /// A stylesheet lays a spaced View out, and reads its values from variables.
 /// Each such View sets all of them, so none is inherited from an outer one.
-fn project_spacing(
+pub(super) fn project_spacing(
     spacing: &mikui_runtime::view_geometry::Spacing,
     element: &Element,
 ) -> Result<(), JsValue> {
@@ -448,11 +511,60 @@ fn project_spacing(
 }
 
 #[cfg(all(test, target_arch = "wasm32"))]
+#[path = "view_geometry_shown_tests.rs"]
+mod shown_tests;
+
+#[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_test::wasm_bindgen_test;
     use web_sys::{Event, HtmlIFrameElement};
+
+    #[wasm_bindgen_test]
+    fn an_update_writes_only_the_attributes_that_changed() {
+        if web_sys::window().is_none() {
+            return;
+        }
+        let element = crate::utils::document().create_element("div").unwrap();
+        let mut tree = AppTree::new();
+        let node = tree.push_view(tree.root(), "flex").unwrap();
+        let set = |tree: &mut AppTree, value: &str| {
+            let attributes = vec![("data-a", value.to_owned()), ("data-b", "kept".into())];
+            tree.set_presentation(node, ElementAttributes(attributes));
+        };
+        set(&mut tree, "1");
+        project(&tree, node, &element).unwrap();
+        let observer = web_sys::MutationObserver::new(&js_sys::Function::new_no_args("")).unwrap();
+        let options = web_sys::MutationObserverInit::new();
+        options.set_attributes(true);
+        observer.observe_with_options(&element, &options).unwrap();
+        let written = |tree: &AppTree| {
+            project(tree, node, &element).unwrap();
+            observer
+                .take_records()
+                .iter()
+                .map(|record| record.unchecked_into::<web_sys::MutationRecord>())
+                .filter_map(|record| record.attribute_name())
+                .filter(|name| name.starts_with("data-"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(written(&tree), Vec::<String>::new());
+        set(&mut tree, "2");
+        assert_eq!(written(&tree), ["data-a"]);
+        assert_eq!(element.get_attribute("data-a").as_deref(), Some("2"));
+        element.set_attribute("data-b", "the renderer's").unwrap();
+        observer.take_records();
+        set(&mut tree, "3");
+        assert_eq!(written(&tree), ["data-a"]);
+        assert_eq!(
+            element.get_attribute("data-b").as_deref(),
+            Some("the renderer's")
+        );
+        tree.set_presentation(node, ElementAttributes(Vec::new()));
+        project(&tree, node, &element).unwrap();
+        assert!(!element.has_attribute("data-a"));
+    }
 
     #[wasm_bindgen_test]
     fn responsive_geometry_uses_one_listener_and_the_latest_retained_rules() {

@@ -1254,12 +1254,22 @@ impl AppTree {
             let Some(node) = self.get(node_id) else {
                 return false;
             };
-            if node.resolved.at_viewport(viewport_width).hidden {
+            if self.is_node_hidden_at(node, viewport_width) {
                 return true;
             }
             current = node.parent;
         }
         false
+    }
+
+    /// Whether this node's own class or [`ShownAt`](crate::view_geometry::ShownAt)
+    /// hides it at this viewport width, whatever its ancestors do.
+    #[doc(hidden)]
+    pub fn is_node_hidden_at(&self, node: &Node, viewport_width: f32) -> bool {
+        node.resolved.at_viewport(viewport_width).hidden
+            || self
+                .presentation::<crate::view_geometry::ShownAt>(node.id)
+                .is_some_and(|shown| !shown.at(viewport_width))
     }
 
     /// Look up a node by id. Returns `None` if the slot is empty or the id
