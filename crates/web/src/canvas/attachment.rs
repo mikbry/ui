@@ -63,6 +63,22 @@ impl CanvasHandle {
         description: Option<NodeId>,
     ) -> impl Fn(Option<&str>, Option<&str>) + 'static {
         let owner = Rc::downgrade(&self.inner);
+        // A muted trigger shows a placeholder.
+        let placeholder = {
+            use mikui_style::element::{Foreground, Paint};
+            let app = self.inner.borrow();
+            let tree = app.core.tree();
+            match tree.get(trigger).map(|node| &node.kind) {
+                Some(NodeKind::Button(props))
+                    if tree
+                        .presentation::<Foreground>(trigger)
+                        .is_some_and(|tone| tone.0 == Paint::MutedForeground) =>
+                {
+                    Some(props.label.clone())
+                }
+                _ => None,
+            }
+        };
         move |value, note| {
             let Some(owner) = owner.upgrade() else { return };
             CanvasApp::update(&owner, |app| {
@@ -72,6 +88,18 @@ impl CanvasHandle {
                         tree.set_text_field_value(input, value, value.len(), None);
                     } else {
                         tree.set_button_label(trigger, value);
+                        // A chosen value is written in the normal colour, and
+                        // the placeholder in the muted one when it comes back.
+                        use mikui_style::element::{Foreground, HoverForeground, Paint};
+                        if let Some(placeholder) = &placeholder {
+                            let paint = if placeholder == value {
+                                Paint::MutedForeground
+                            } else {
+                                Paint::Foreground
+                            };
+                            tree.set_presentation(trigger, Foreground(paint));
+                            tree.set_presentation(trigger, HoverForeground(paint));
+                        }
                     }
                 }
                 if let Some((id, message)) = description.zip(note) {

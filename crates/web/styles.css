@@ -501,6 +501,7 @@
   :where(.command-panel > [data-slot="command-input"]) {
     min-height: 2rem;
     padding-inline: .5rem 1.75rem;
+    font-size: .875rem;
     border: 1px solid color-mix(in oklab, var(--input) 30%, transparent);
     background-color: color-mix(in oklab, var(--input) 30%, transparent);
     border-radius: .5rem;

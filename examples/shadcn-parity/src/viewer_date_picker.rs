@@ -135,7 +135,12 @@ fn column(class: &str, label: &str, button: Button) -> View {
 }
 
 fn demo() -> Button {
-    trigger(Example::Demo, "Pick a date", "w-53 justify-between")
+    trigger(
+        Example::Demo,
+        "Pick a date",
+        "w-53 justify-between font-normal",
+    )
+    .placeholder(true)
 }
 
 fn basic() -> View {
@@ -200,17 +205,23 @@ fn input() -> View {
     )
 }
 
+// The reference's row: its date field takes what the time field leaves, which
+// is narrower than the 128 px both author.
 fn time() -> View {
     View::new()
-        .class("flex gap-7")
+        .class("w-full max-w-80 flex gap-5")
         .child(column(
-            "w-32",
+            "flex-1 min-w-0",
             "Date",
-            trigger(Example::Time, "Select date", "w-32 justify-between"),
+            trigger(
+                Example::Time,
+                "Select date",
+                "w-full justify-between font-normal",
+            ),
         ))
         .child(
             View::new()
-                .class("w-32 flex flex-col gap-2")
+                .class("w-23 shrink-0 flex flex-col gap-2")
                 .child(
                     Label::new("Time")
                         .class("text-sm leading-snug font-medium")
@@ -246,9 +257,12 @@ fn rtl() -> View {
             "he" => "בחר תאריך",
             _ => "Pick a date",
         };
+        // The reference's preview centres the label and the chevron.
         View::new()
             .class("w-full flex flex-col items-center")
-            .child(trigger(Example::Rtl, label, "w-53 justify-between"))
+            .child(
+                trigger(Example::Rtl, label, "w-53 justify-center font-normal").placeholder(true),
+            )
     })
 }
 
@@ -520,6 +534,11 @@ mod host {
                 None
             };
             let label_target = trigger.clone();
+            // The placeholder, where the trigger writes it in the muted colour.
+            let placeholder = trigger
+                .has_attribute("data-mikui-tone")
+                .then(|| trigger.text_content())
+                .flatten();
             let input_target = input.clone();
             let publish = Rc::new(move |value: Option<&str>, note: Option<&str>| {
                 if let Some(value) = value {
@@ -535,6 +554,14 @@ mod host {
                             text.set_node_value(Some(value));
                         } else {
                             label_target.set_text_content(Some(value));
+                        }
+                        // The muted colour is the placeholder's alone.
+                        if let Some(placeholder) = &placeholder {
+                            let _ = if placeholder == value {
+                                label_target.set_attribute("data-mikui-tone", "")
+                            } else {
+                                label_target.remove_attribute("data-mikui-tone")
+                            };
                         }
                         if label_target.has_attribute("aria-label") {
                             let _ = label_target.set_attribute("aria-label", value);

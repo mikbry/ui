@@ -347,3 +347,40 @@ fn a_height_cap_applies_to_the_ratio_before_children_are_placed() {
     assert_eq!(outer.size.height, 80.0);
     assert_eq!(inner.origin.y - outer.origin.y, 30.0);
 }
+
+#[test]
+fn a_button_takes_the_width_its_classes_author() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    // "Go" measures 48 px.
+    let button = |tree: &mut AppTree, parent, class: &str| {
+        tree.push_button(parent, "Go", ButtonVariant::Outline, class, None)
+            .unwrap()
+    };
+    let column = view(&mut tree, root, "flex flex-col w-80");
+    let plain = button(&mut tree, column, "");
+    let fixed = button(&mut tree, column, "w-53");
+    let capped = button(&mut tree, column, "w-53 max-w-40");
+    let full = button(&mut tree, column, "w-full");
+    let wide = button(&mut tree, column, "md:w-40");
+    assert_eq!(
+        widths(&tree, 800.0, &[plain, fixed, capped, full, wide]),
+        [48.0, 212.0, 160.0, 320.0, 160.0]
+    );
+    assert_eq!(widths(&tree, 640.0, &[wide]), [48.0]);
+    // It is also what a row and a parent sized by its content make room for.
+    let row = view(&mut tree, root, "flex");
+    let first = button(&mut tree, row, "w-32");
+    let second = button(&mut tree, row, "");
+    assert_eq!(
+        rects(&tree, 800.0, &[first, second])
+            .iter()
+            .map(|r| (r.0, r.1))
+            .collect::<Vec<_>>(),
+        [(0.0, 128.0), (128.0, 48.0)]
+    );
+    let outer = view(&mut tree, root, "flex flex-col items-center");
+    let hugging = view(&mut tree, outer, "flex flex-col");
+    button(&mut tree, hugging, "w-53");
+    assert_eq!(widths(&tree, 800.0, &[hugging]), [212.0]);
+}

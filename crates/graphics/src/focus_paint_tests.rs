@@ -4,11 +4,14 @@
 use crate::components::{BlendSpace, WgpuResizable};
 use crate::theme::WgpuTheme;
 use crate::types::{Color, Primitive, Quad, Rect, Scene, Size};
-use crate::{walk_app_tree, WalkOptions, WgpuRendererRegistry};
+use crate::{
+    walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkStats, WgpuRendererRegistry,
+};
 use mikui_core::components::{
-    Accordion, AccordionItem, AlertDialog, AlertDialogSize, Breadcrumb, Button, Checkbox, Item,
-    ItemVariant, MenuEntry, MessageScroller, Mikui, PaginationLink, PaginationLinks, RadioGroup,
-    RadioItem, ScrollArea, TextField, ToggleGroup, ToggleGroupItem, View,
+    Accordion, AccordionItem, AlertDialog, AlertDialogSize, Breadcrumb, Bubble, BubbleVariant,
+    Button, Checkbox, Item, ItemVariant, MenuEntry, MessageScroller, Mikui, PaginationLink,
+    PaginationLinks, RadioGroup, RadioItem, ScrollArea, TextField, ToggleGroup, ToggleGroupItem,
+    View,
 };
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ButtonSize, ButtonVariant, NodeId, NodeKind};
@@ -350,10 +353,8 @@ fn a_link_in_a_text_takes_the_outline_of_a_browser() {
     }
 }
 
-/// The first part of `core` with the slot `slot`, focused: its rect and the scene.
-fn focus_slot(core: &Mikui, slot: &str, theme: WgpuTheme, space: BlendSpace) -> (Rect, Scene) {
-    let item = core
-        .tree()
+fn slot_node(core: &Mikui, slot: &str) -> NodeId {
+    core.tree()
         .nodes()
         .find(|node| {
             core.tree()
@@ -366,7 +367,12 @@ fn focus_slot(core: &Mikui, slot: &str, theme: WgpuTheme, space: BlendSpace) -> 
                 })
         })
         .expect("a part with that slot")
-        .id;
+        .id
+}
+
+/// The first part of `core` with the slot `slot`, focused: its rect and the scene.
+fn focus_slot(core: &Mikui, slot: &str, theme: WgpuTheme, space: BlendSpace) -> (Rect, Scene) {
+    let item = slot_node(core, slot);
     let output = walk(core, theme, space, Some(item));
     let layouts = &output.layouts;
     let rect = layouts.iter().find(|l| l.node == item).unwrap().rect;
@@ -375,7 +381,11 @@ fn focus_slot(core: &Mikui, slot: &str, theme: WgpuTheme, space: BlendSpace) -> 
 
 #[test]
 fn a_linked_item_takes_a_ring_border_and_an_outer_halo() {
-    let core = Mikui::new().child(Item::new("Docs").link("#docs"));
+    let core = Mikui::new().child(
+        View::new()
+            .class("p-4")
+            .child(Item::new("Docs").link("#docs")),
+    );
     for theme in themes() {
         for space in SPACES {
             let page = theme.tokens.surface.with_alpha(1.0);
@@ -395,9 +405,11 @@ fn a_linked_item_takes_a_ring_border_and_an_outer_halo() {
 #[test]
 fn an_outlined_linked_item_has_no_idle_border_under_its_ring() {
     let core = Mikui::new().child(
-        Item::new("Docs")
-            .variant(ItemVariant::Outline)
-            .link("#docs"),
+        View::new().class("p-4").child(
+            Item::new("Docs")
+                .variant(ItemVariant::Outline)
+                .link("#docs"),
+        ),
     );
     for theme in themes() {
         let (rect, scene) = focus_slot(&core, "item", theme, BlendSpace::Linear);
@@ -463,7 +475,7 @@ fn a_dark_outline_dialog_trigger_keeps_its_border_and_takes_the_ring() {
 
 #[test]
 fn a_scroll_area_s_inset_ring_is_mixed_as_css_mixes_it() {
-    let core = Mikui::new().child(ScrollArea::new().class("h-16").child(View::new()));
+    let core = Mikui::new().child(ScrollArea::new().class("h-14").child(View::new()));
     for theme in themes() {
         for space in SPACES {
             let page = theme.tokens.surface.with_alpha(1.0);
@@ -506,7 +518,11 @@ fn a_destructive_button_s_focus_border_lies_over_the_page() {
 
 #[test]
 fn a_pagination_link_takes_a_ring_border_and_an_outer_halo() {
-    let core = Mikui::new().child(PaginationLinks::new().link(PaginationLink::new("2", "#2")));
+    let core = Mikui::new().child(
+        View::new()
+            .class("p-4")
+            .child(PaginationLinks::new().link(PaginationLink::new("2", "#2"))),
+    );
     for theme in themes() {
         let page = theme.tokens.surface.with_alpha(1.0);
         for space in SPACES {
@@ -534,7 +550,11 @@ fn error_halos(scene: &Scene) -> usize {
 
 #[test]
 fn a_radio_item_is_ringed_round_its_circle() {
-    let core = Mikui::new().child(RadioGroup::fields("Plan").item(RadioItem::new("a", "Monthly")));
+    let core = Mikui::new().child(
+        View::new()
+            .class("p-4")
+            .child(RadioGroup::fields("Plan").item(RadioItem::new("a", "Monthly"))),
+    );
     for theme in themes() {
         let page = theme.tokens.surface.with_alpha(1.0);
         let colour = theme.tokens.primary_ring;
@@ -565,7 +585,7 @@ fn an_invalid_radio_keeps_its_one_halo_and_a_checked_one_its_line() {
         if checked {
             fields = fields.default_value("a");
         }
-        let core = Mikui::new().child(fields);
+        let core = Mikui::new().child(View::new().class("p-4").child(fields));
         for theme in themes() {
             let scene = focus_first(&core, theme, BlendSpace::Linear).1;
             assert!(strokes(&scene, 3.0).is_empty(), "no second halo");
@@ -754,4 +774,368 @@ fn a_clipped_fill_meets_its_border_without_a_gap() {
     assert!((fill.height_end() - 51.5).abs() < 1e-3);
     // Without a line there is nothing to reach under.
     assert_eq!(fill_of(between, 0.0).0, between.expand(-1.0));
+}
+
+/// One walk with the things a test changes between frames.
+fn walk_state(
+    core: &Mikui,
+    viewport: Size,
+    theme: WgpuTheme,
+    space: BlendSpace,
+    [focused_node, hovered_node, armed_node]: [Option<NodeId>; 3],
+    cache: Option<&mut WalkCache>,
+) -> (crate::walker::WalkOutput, WalkStats) {
+    let text_system = BitmapTextSystem::new();
+    let offsets = HashMap::new();
+    let options = WalkOptions {
+        viewport,
+        theme,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &offsets,
+        hovered_node,
+        armed_node,
+        focused_node,
+        root_backdrop: None,
+        blend_space: space,
+    };
+    let registry = WgpuRendererRegistry::with_defaults();
+    match cache {
+        Some(cache) => walk_app_tree_cached(core.tree(), &registry, &options, cache).expect("walk"),
+        None => (
+            walk_app_tree(core.tree(), &registry, &options).expect("walk"),
+            WalkStats::default(),
+        ),
+    }
+}
+
+const WINDOW: Size = Size {
+    width: 800.0,
+    height: 600.0,
+};
+
+#[test]
+fn an_invalid_radio_that_fills_the_window_shows_its_focus_inside() {
+    let fields = RadioGroup::fields("Plan")
+        .item(RadioItem::new("a", "Monthly"))
+        .default_value("a")
+        .invalid(true);
+    let core = Mikui::new().child(fields);
+    for theme in themes() {
+        let (row, _) = focus_slot(&core, "radio-group-item", theme, BlendSpace::Linear);
+        let window = Size::new(row.width_end(), row.height_end());
+        let focus = [Some(slot_node(&core, "radio-group-item")), None, None];
+        let scene = walk_state(&core, window, theme, BlendSpace::Linear, focus, None)
+            .0
+            .scene;
+        let lines = strokes(&scene, 2.0);
+        for line in &lines {
+            assert!(
+                line.rect.origin.x >= 0.0
+                    && line.rect.origin.y >= 0.0
+                    && line.rect.width_end() <= window.width
+                    && line.rect.height_end() <= window.height,
+                "{:?} leaves the window of {window:?}",
+                line.rect
+            );
+        }
+        assert!(
+            lines.iter().any(|line| line.rect == row.expand(-2.0)
+                && line.stroke.unwrap().color == theme.tokens.primary_ring),
+            "a line inside the row"
+        );
+    }
+}
+
+fn scrolled_item() -> (Mikui, NodeId, NodeId) {
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("h-14 p-4")
+            .child(Item::new("Docs").link("#")),
+    );
+    let output = walk(&core, WgpuTheme::light(), BlendSpace::Linear, None);
+    let area = *output
+        .scroll_viewports
+        .keys()
+        .next()
+        .expect("a scroll area");
+    let item = slot_node(&core, "item");
+    (core, area, item)
+}
+
+fn resize(core: &mut Mikui, node: NodeId, from: &str, to: &str) {
+    let class = core.tree().get(node).unwrap().class.raw().replace(from, to);
+    assert!(core.tree_mut().set_class(node, &class).unwrap());
+}
+
+/// The ring depends on the clips round the control, which change without the
+/// control's own box or revision.
+#[test]
+fn a_cached_ring_follows_the_clip_of_an_ancestor() {
+    let theme = WgpuTheme::light();
+    let space = BlendSpace::Linear;
+    for (from, to) in [("h-14", "h-64"), ("h-64", "h-14")] {
+        let (mut core, area, item) = scrolled_item();
+        if from == "h-64" {
+            resize(&mut core, area, "h-14", "h-64");
+        }
+        let focus = [Some(item), None, None];
+        let mut cache = WalkCache::new();
+        let before = walk_state(&core, WINDOW, theme, space, focus, Some(&mut cache)).0;
+        let revision = core.tree().subtree_revision(item);
+        resize(&mut core, area, from, to);
+        assert_eq!(core.tree().subtree_revision(item), revision);
+        let cached = walk_state(&core, WINDOW, theme, space, focus, Some(&mut cache)).0;
+        let fresh = walk_state(&core, WINDOW, theme, space, focus, None).0;
+        let rect = |output: &crate::walker::WalkOutput| {
+            let layout = output.layouts.iter().find(|layout| layout.node == item);
+            layout.unwrap().rect
+        };
+        assert_eq!(rect(&before), rect(&fresh));
+        assert_ne!(
+            strokes(&before.scene, 3.0).len(),
+            strokes(&fresh.scene, 3.0).len(),
+            "the ring changes its form"
+        );
+        assert_eq!(cached.scene.primitives, fresh.scene.primitives, "{from}");
+    }
+}
+
+#[test]
+fn a_clip_does_not_miss_the_cache_of_an_unfocused_tree() {
+    let theme = WgpuTheme::light();
+    let space = BlendSpace::Linear;
+    let (mut core, area, _) = scrolled_item();
+    let mut cache = WalkCache::new();
+    walk_state(&core, WINDOW, theme, space, [None; 3], Some(&mut cache));
+    resize(&mut core, area, "h-14", "h-64");
+    let stats = walk_state(&core, WINDOW, theme, space, [None; 3], Some(&mut cache)).1;
+    assert_eq!(stats.reused, 1, "the item is replayed");
+}
+
+/// What shows on the left edge of `rect`, from the page up through the fills
+/// that reach it and the border.
+fn border_pixel(scene: &Scene, rect: Rect, page: Color, space: BlendSpace) -> [f32; 3] {
+    let x = rect.origin.x + 0.5;
+    let y = rect.origin.y + rect.size.height * 0.5;
+    let mut under = page;
+    for primitive in &scene.primitives {
+        let Primitive::Quad(quad) = primitive else {
+            continue;
+        };
+        let inside = quad.rect.origin.x <= x
+            && x < quad.rect.width_end()
+            && quad.rect.origin.y <= y
+            && y < quad.rect.height_end();
+        let paints = [
+            (inside && quad.fill.a > 0.0).then_some(quad.fill),
+            quad.stroke
+                .filter(|stroke| quad.rect == rect && stroke.width == 1.0)
+                .map(|stroke| stroke.color),
+        ];
+        for paint in paints.into_iter().flatten() {
+            let [r, g, b] = shown(paint, under, space).map(|channel| channel / 255.0);
+            under = Color { r, g, b, a: 1.0 };
+        }
+    }
+    [under.r * 255.0, under.g * 255.0, under.b * 255.0]
+}
+
+/// The quads that make the box of a button at `rect`: with their fill to its
+/// edge, or with the fill inside the border.
+fn box_quads(scene: &Scene, rect: Rect) -> Vec<Quad> {
+    scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::Quad(quad) if quad.rect == rect || quad.rect == rect.expand(-1.0) => {
+                Some(*quad)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn outline_buttons() -> [Mikui; 2] {
+    [
+        Mikui::new().child(
+            View::new().class("p-4").child(
+                Button::new("Save")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Default),
+            ),
+        ),
+        Mikui::new().child(
+            View::new().class("p-4").child(
+                AlertDialog::new("Delete")
+                    .size(AlertDialogSize::Sm)
+                    .trigger_variant(ButtonVariant::Outline),
+            ),
+        ),
+    ]
+}
+
+/// `background-clip: padding-box`: the translucent border of a dark outline
+/// button lies over the page, not over the fill.
+#[test]
+fn the_border_of_a_focused_dark_outline_button_lies_over_the_page() {
+    let theme = WgpuTheme::dark();
+    let page = theme.tokens.surface.with_alpha(1.0);
+    let input = theme.tokens.input;
+    let expected = css(input, input.a, page);
+    for (index, core) in outline_buttons().iter().enumerate() {
+        for space in SPACES {
+            let (rect, scene) = focus_first(core, theme, space);
+            let actual = border_pixel(&scene, rect, page, space);
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() <= 1.0),
+                "button {index} {space:?}: shown {actual:?}, the browser shows {expected:?}"
+            );
+        }
+    }
+}
+
+/// The fill and border the outline recipe gives a resting button on the page.
+fn resting_colours(
+    core: &Mikui,
+    node: NodeId,
+    theme: WgpuTheme,
+    space: BlendSpace,
+) -> (Color, Color) {
+    let input = crate::walker::ButtonColorInput {
+        resolved: &core.tree().get(node).unwrap().resolved,
+        disabled: false,
+        hovered: false,
+        armed: false,
+        highlighted: false,
+        backdrop: theme.tokens.surface.with_alpha(1.0),
+        blend_space: space,
+    };
+    let variant = crate::walker::map_button_variant(ButtonVariant::Outline);
+    let colours = crate::walker::button_colors(
+        &theme,
+        variant,
+        crate::theme::ButtonSize::Default,
+        input,
+        false,
+        true,
+    );
+    (colours.1, colours.2)
+}
+
+/// Only focus moves the fill inside the border.
+#[test]
+fn an_outline_button_without_focus_keeps_its_one_quad() {
+    let disabled = Mikui::new().child(
+        Button::new("Save")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Default)
+            .disabled(true),
+    );
+    let disabled_trigger = Mikui::new().child(
+        AlertDialog::new("Delete")
+            .size(AlertDialogSize::Sm)
+            .trigger_variant(ButtonVariant::Outline)
+            .disabled(true),
+    );
+    let [button, trigger] = outline_buttons();
+    for theme in themes() {
+        for space in SPACES {
+            for core in [&button, &trigger, &disabled, &disabled_trigger] {
+                let hit = walk(core, theme, space, None).hit_tests[0].clone();
+                let node = Some(hit.node);
+                let mut states = vec![[None; 3], [None, node, None], [None, node, node]];
+                if hit.disabled {
+                    states.push([node, None, None]);
+                }
+                for state in states {
+                    let scene = walk_state(core, WINDOW, theme, space, state, None).0.scene;
+                    // A held button moves down.
+                    let quads = scene.primitives.iter().filter_map(|p| match p {
+                        Primitive::Quad(quad) if quad.rect.size == hit.rect.size => Some(*quad),
+                        _ => None,
+                    });
+                    let [quad] = quads.collect::<Vec<_>>()[..] else {
+                        panic!("one box")
+                    };
+                    assert_eq!(quad.stroke.unwrap().width, 1.0);
+                    assert!(box_quads(&scene, quad.rect).len() == 1);
+                    if state == [None; 3] && !hit.disabled {
+                        let (fill, stroke) = resting_colours(core, hit.node, theme, space);
+                        assert_eq!((quad.fill, quad.stroke.unwrap().color), (fill, stroke));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_outline_or_ghost_link_in_a_breadcrumb_keeps_the_button_ring() {
+    for variant in [ButtonVariant::Outline, ButtonVariant::Ghost] {
+        let link = Button::new("Menu")
+            .variant(variant)
+            .size(ButtonSize::Default)
+            .link("#");
+        let core = Mikui::new().child(Breadcrumb::list().control(link).page("Now"));
+        for theme in themes() {
+            let (rect, scene) = focus_first(&core, theme, BlendSpace::Linear);
+            assert!(strokes(&scene, 2.0).is_empty(), "{variant:?}: no outline");
+            halo(&scene, rect);
+        }
+    }
+}
+
+#[test]
+fn a_link_bubble_has_its_fill_to_its_edge() {
+    for variant in [BubbleVariant::Default, BubbleVariant::Outline] {
+        let button = Button::new("Open").size(ButtonSize::Default).link("#");
+        let core = Mikui::new().child(
+            View::new()
+                .class("p-4")
+                .child(Bubble::new("").variant(variant).content_button(button)),
+        );
+        for theme in themes() {
+            let idle = walk(&core, theme, BlendSpace::Linear, None);
+            let rect = idle.hit_tests[0].rect;
+            let focused = focus_first(&core, theme, BlendSpace::Linear).1;
+            for scene in [&idle.scene, &focused] {
+                let filled: Vec<_> = box_quads(scene, rect)
+                    .into_iter()
+                    .filter(|quad| quad.fill.a > 0.0)
+                    .collect();
+                assert_eq!(filled.len(), 1, "{variant:?}");
+                assert_eq!(filled[0].rect, rect, "{variant:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn font_normal_writes_a_button_s_label_in_the_regular_weight() {
+    for class in ["", "font-normal"] {
+        let core = Mikui::new().child(Button::new("Pick a date").class(class));
+        let output = walk(&core, WgpuTheme::light(), BlendSpace::Linear, None);
+        let weights: Vec<_> = output
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Text(text) => Some(text.style.weight),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(weights.len(), 1);
+        assert_eq!(
+            weights[0] == crate::types::FontWeight::Regular,
+            class == "font-normal"
+        );
+    }
 }
