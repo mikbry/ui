@@ -17,7 +17,7 @@ const themes = ['light', 'dark'];
 const domOnly = ['reference', 'dom'];
 const cases = [
   ['button', 'outline'], ['button', 'ghost'], ['button', 'destructive'], ['accordion', 'demo'],
-  ['checkbox', 'basic'], ['card', 'spacing'], ['item', 'link'], ['pagination', 'demo'],
+  ['checkbox', 'basic'], ['card', 'spacing'], ['item', 'link'], ['item', 'image'], ['pagination', 'demo'],
   ['radio-group', 'demo'], ['combobox', 'demo'], ['breadcrumb', 'demo'],
   // The scroller is focusable through its overflow alone, so it is named.
   ['scroll-area', 'demo', {panes: domOnly, reference: '[data-slot=scroll-area-viewport]', dom: '.scroll-area'}],

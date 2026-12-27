@@ -5747,6 +5747,15 @@ fn control_focus_ring(
         emit_inset_focus_ring(ctx.scene, rect, radius, color);
         return;
     }
+    // The ring's line replaces the idle border: at a fractional position both
+    // would cover a part of the same pixels.
+    let idle = ctx.scene.primitives.iter_mut().rev().find_map(|p| match p {
+        Primitive::Quad(quad) if quad.rect == rect && quad.stroke.is_some() => Some(quad),
+        _ => None,
+    });
+    if let Some(quad) = idle {
+        quad.stroke = None;
+    }
     ctx.scene.quad(Quad {
         rect,
         fill: Color::TRANSPARENT,

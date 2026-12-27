@@ -7,8 +7,8 @@ use crate::types::{Color, Primitive, Quad, Rect, Scene, Size};
 use crate::{walk_app_tree, WalkOptions, WgpuRendererRegistry};
 use mikui_core::components::{
     Accordion, AccordionItem, AlertDialog, AlertDialogSize, Breadcrumb, Button, Checkbox, Item,
-    Mikui, PaginationLink, PaginationLinks, RadioGroup, RadioItem, ScrollArea, TextField,
-    ToggleGroup, ToggleGroupItem, View,
+    ItemVariant, Mikui, PaginationLink, PaginationLinks, RadioGroup, RadioItem, ScrollArea,
+    TextField, ToggleGroup, ToggleGroupItem, View,
 };
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ButtonSize, ButtonVariant, NodeId, NodeKind};
@@ -387,6 +387,27 @@ fn a_linked_item_takes_a_ring_border_and_an_outer_halo() {
             );
             assert!(strokes(&scene, 2.0).is_empty(), "no inset line as well");
         }
+    }
+}
+
+/// At a fractional position two borders on one another would both cover a part
+/// of the same pixels, so the ring's line takes the place of the idle one.
+#[test]
+fn an_outlined_linked_item_has_no_idle_border_under_its_ring() {
+    let core = Mikui::new().child(
+        Item::new("Docs")
+            .variant(ItemVariant::Outline)
+            .link("#docs"),
+    );
+    for theme in themes() {
+        let (rect, scene) = focus_slot(&core, "item", theme, BlendSpace::Linear);
+        let lines = strokes(&scene, 1.0);
+        let on_the_item: Vec<_> = lines.iter().filter(|quad| quad.rect == rect).collect();
+        assert_eq!(on_the_item.len(), 1);
+        assert_eq!(
+            on_the_item[0].stroke.unwrap().color,
+            theme.tokens.primary_ring
+        );
     }
 }
 

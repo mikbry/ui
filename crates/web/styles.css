@@ -3186,10 +3186,12 @@
    shows in forced colours, which drop shadows. After the Button recipe, so that
    the Breadcrumb rule wins. */
 @layer mikui-defaults {
+  /* An outlined Item draws its border as an inline shadow, so the ring must be
+     important to replace it. */
   :where(.mikui-item:is(a, button):focus-visible) {
     outline: 2px solid transparent;
     border-color: var(--ring, oklch(0.708 0 0));
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent) !important;
   }
   :where([data-slot="navigation-menu-trigger"]:focus-visible, [data-slot="navigation-menu-link"]:focus-visible) {
     outline: 2px solid transparent;
