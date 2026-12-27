@@ -23,6 +23,8 @@ fn role_of(control: Control) -> Role {
         Control::List => Role::ListBox,
         Control::ListItem => Role::ListBoxOption,
         Control::ComboBox => Role::ComboBox,
+        // UIA Edit, for several lines too.
+        Control::Edit => Role::TextInput,
         Control::Dialog => Role::Dialog,
         Control::AlertDialog => Role::AlertDialog,
         Control::ToolTip => Role::Tooltip,
@@ -70,7 +72,18 @@ fn describe(node: &mut Node, element: &Element, providers: &Providers) {
     }
     if let Some(value) = &element.value {
         node.set_value(value.as_str());
-        node.set_read_only();
+        if element
+            .editor
+            .as_ref()
+            .is_none_or(|editor| !editor.writable)
+        {
+            node.set_read_only();
+        }
+    }
+    // Every editor, and nothing else: its text can be selected. What it holds
+    // goes beside the tree.
+    if element.editor.is_some() {
+        node.add_action(Action::SetTextSelection);
     }
     if let Some(popup) = element.controls {
         node.set_controls(vec![id(popup)]);
@@ -103,7 +116,12 @@ pub(super) fn update(
     let mut nodes = Vec::new();
     for projected in snapshot.iter() {
         let element = element(snapshot, &providers.details, projected);
-        let role = role_of(element.control);
+        let role = match &element.editor {
+            Some(editor) if editor.password && element.control == Control::Edit => {
+                Role::PasswordInput
+            }
+            _ => role_of(element.control),
+        };
         let mut node = Node::new(role);
         if let Control::Heading(level) = element.control {
             node.set_level(usize::from(level));

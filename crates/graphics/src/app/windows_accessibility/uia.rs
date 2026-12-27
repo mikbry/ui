@@ -96,8 +96,10 @@ impl WindowsAccessibility {
     }
 
     /// Apply a host change before the next presentation. Queries still see
-    /// the last presented frame, but its actions are fenced. For mutations
-    /// through a shared core alias call [Self::invalidate] first.
+    /// the last presented frame, but its actions are fenced. A write into one
+    /// of its editors is still queued, and made if the editor takes it by
+    /// then. For mutations through a shared core alias call
+    /// [Self::invalidate] first.
     pub fn change(&mut self, change: impl FnOnce(&mut WgpuApp)) {
         // Publishing an empty root on every keystroke would retire every
         // provider a client holds, and move its focus away and back.

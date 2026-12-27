@@ -1388,3 +1388,70 @@ fn a_disabled_combobox_closes_while_the_tree_composes() {
     assert!(!screen.state().model.is_open());
     assert!(screen.hits.borrow().is_empty());
 }
+
+/// The same sequences in the editor of a Combobox, which is also its query.
+#[test]
+fn the_windows_sequences_write_the_query_once_and_choose_nothing() {
+    let marked = |text: &str| Ime::Preedit(text.into(), Some((text.len(), text.len())));
+    let empty = || Ime::Preedit(String::new(), None);
+    let result = |text: &str| vec![empty(), Ime::Commit(text.into())];
+    let ended = |text: &str| [result(text), vec![Ime::Disabled]].concat();
+    // Each message of the input method: the query and whether it composes.
+    let twice = vec![
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("に")], "", true),
+        (result("に"), "に", false),
+        (vec![Ime::Disabled], "に", false),
+        (vec![Ime::Enabled], "に", false),
+        (vec![marked("ほ")], "に", true),
+        (result("ほ"), "にほ", false),
+        (vec![Ime::Disabled], "にほ", false),
+    ];
+    let commit_then_next = vec![
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("に")], "", true),
+        ([result("に"), vec![marked("ほ")]].concat(), "に", true),
+        (result("ほ"), "にほ", false),
+        (vec![Ime::Disabled], "にほ", false),
+    ];
+    let korean = vec![
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("한")], "", true),
+        (ended("한"), "한", false),
+        (result("한"), "한", false),
+    ];
+    let cancel = vec![
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("に")], "", true),
+        (vec![empty()], "", false),
+        (vec![Ime::Disabled], "", false),
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("に")], "", true),
+        (vec![empty()], "", false),
+        (ended(""), "", false),
+    ];
+    for (script, messages) in [twice, commit_then_next, korean, cancel]
+        .into_iter()
+        .enumerate()
+    {
+        let mut f = Fixture::new();
+        f.tab();
+        f.key(KeyCode::ArrowDown);
+        f.app.ime_target = Some(f.editor);
+        for (step, (events, query, composing)) in messages.into_iter().enumerate() {
+            let at = format!("script {script}, step {step}");
+            for event in events {
+                f.app
+                    .own_window_event(winit::event::WindowEvent::Ime(event), &mut None);
+            }
+            f.app.flush_native_text_field_ime();
+            assert_eq!(f.field().value, query, "{at}");
+            assert_eq!(f.state().model.query(), query, "{at}");
+            let core = f.app.core().unwrap().borrow();
+            assert_eq!(core.tree().is_composing(f.editor), composing, "{at}");
+            drop(core);
+            assert!(f.hits.borrow().is_empty(), "{at}");
+            assert!(f.state().model.is_open(), "{at}");
+        }
+    }
+}

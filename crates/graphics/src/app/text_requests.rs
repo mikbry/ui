@@ -17,7 +17,8 @@ pub(super) enum TextWrite<'a> {
     SetValue(&'a str),
     /// Type over the selection, or insert at the caret.
     ReplaceSelection(&'a str),
-    /// Select a range, counted as the platform does.
+    /// Select a range, counted as the platform does. A password's client
+    /// counts its bullets, whatever unit it names.
     Select {
         location: usize,
         length: usize,
@@ -55,7 +56,11 @@ impl WgpuApp {
                     location,
                     length,
                     unit,
-                } => select_range(tree, node, location, length, unit),
+                } => {
+                    let password = matches!(before, Some(ShownText::Password { .. }));
+                    let unit = if password { TextUnit::Chars } else { unit };
+                    select_range(tree, node, location, length, unit)
+                }
             }
         };
         match outcome {

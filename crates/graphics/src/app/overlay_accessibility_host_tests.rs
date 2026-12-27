@@ -1556,16 +1556,16 @@ fn a_clipped_away_trigger_has_no_rectangle_of_its_popup() {
 fn the_focus_of_an_unmapped_control_goes_to_what_holds_it() {
     let app = rest(
         mikui_core::components::Dialog::new("Edit", "Edit profile")
-            .child(TextField::new("abc"))
+            .child(mikui_core::components::Checkbox::new())
             .footer_button(Button::new("Save").on_press(|| {})),
     );
     click_on(&app, |app| custom(app, "alert_dialog_trigger"));
-    let field = nodes_where(&app.borrow(), |k| matches!(k, NodeKind::TextField(_)))[0];
-    assert!(tab_to(&mut app.borrow_mut(), field));
-    let (_, _, snapshot) = check("a field in a dialog", app);
+    let unmapped = custom(&app.borrow(), "checkbox");
+    assert!(tab_to(&mut app.borrow_mut(), unmapped));
+    let (_, _, snapshot) = check("a checkbox in a dialog", app);
     let focused = snapshot.get(snapshot.focus).expect("a focused element");
     assert_ne!(snapshot.focus, NativeNodeId::WINDOW);
-    assert!(snapshot.iter().all(|node| node.source != Some(field)));
+    assert!(snapshot.iter().all(|node| node.source != Some(unmapped)));
     assert!(focused.focusable && !focused.actions.contains(&NativeAction::Focus));
 }
 

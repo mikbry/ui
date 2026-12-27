@@ -103,6 +103,8 @@ static const struct { guint role; const char *name; } roles[] = {
     { ATSPI_ROLE_STATUS_BAR, "status bar" },
     { ATSPI_ROLE_HEADING, "heading" },
     { ATSPI_ROLE_IMAGE, "image" },
+    { ATSPI_ROLE_ENTRY, "entry" },
+    { ATSPI_ROLE_PASSWORD_TEXT, "password text" },
 };
 
 // What bridge.rs sets in MikuiAtspiNode.states, in its order.

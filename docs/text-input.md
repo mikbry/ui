@@ -20,7 +20,8 @@ replaces exactly its range. The cases in
 | Browser, canvas | Yes [1] [2] | Yes [1] [2] [3] | Yes [1] | Yes: through the field's native proxy [1] |
 | macOS, owned AppKit window (default) | Yes [4] [7] [8] | Yes [3] [8] [9] [10] | Yes [4] [5] [6] | Yes [8] [9] |
 | macOS, winit window (opt-in) | Yes [4] | No: it has no accessibility tree | Yes [4] [5] [6] | No |
-| Windows | Not yet: the window does not turn the input method on; the handling of its events is tested [4] | Not yet | Yes [4] [5] [6] | Not yet |
+| Windows, winit window | Yes [4] [11] | No: it has no accessibility tree | Yes [4] [5] [6] | No |
+| Windows, `WindowsAccessibility` owner (opt-in, `windows-accessibility`) | Not by the owner: its host gives it the input | Yes [3] [12] [13] | Yes [4] [5] [6] | Yes [13] |
 | Linux | Not yet: the window does not turn the input method on; the handling of its events is tested [4] | Not yet | Yes [4] [5] [6] | Not yet |
 | Console | The terminal composes; only the committed text arrives | Not yet | Yes [5] [6] | Not yet |
 
@@ -44,9 +45,31 @@ Input methods are for single-line and multi-line fields alike.
    native text session of an owned window.
 9. `crates/native/tests/macos_window_text.rs`: the elements alone.
 10. `crates/graphics/src/app/text_requests/tests.rs`.
+11. `the_windows_sequences_write_and_report_each_commit_once`,
+    `a_live_window_turns_its_input_method_on_on_macos_and_windows`,
+    `only_a_press_the_input_method_took_is_left_alone`,
+    `a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field`,
+    `a_window_that_loses_focus_turns_the_input_method_off_and_on_again` and
+    `the_first_enabled_counts_only_after_the_turn_that_turned_the_input_method_on`
+    in `crates/graphics/src/app/preedit/tests.rs`, and
+    `the_windows_sequences_write_the_query_once_and_choose_nothing` in
+    `crates/graphics/src/app/combobox/tests.rs`: winit's events as it sends them on
+    Windows, with no real input method.
+12. `crates/graphics/src/app/retained_accessibility/editor_tests.rs` (the owner,
+    on every platform) and
+    `crates/graphics/src/app/retained_accessibility/text_ranges/tests.rs`.
+13. `crates/graphics/src/app/windows_accessibility/subclass/tests/text.rs`: the
+    UI Automation providers, on Windows.
 
 Notes:
 
+- **Input methods on Windows.** A key press that the input method consumed, such
+  as the Enter that confirms or the Backspace that edits the composing text, does
+  nothing to the editor [11].
+- **Read-only editors** are copied from. Cut and Paste change nothing and leave
+  the clipboard alone, on the desktop and in the browser canvas
+  (`cut_and_paste_leave_a_read_only_editor_and_the_clipboard_alone` in
+  `crates/graphics/src/app.rs` and `crates/web/tests/text_input_canvas.rs`).
 - **Canvas.** Each editor has a transparent native `<input>` or `<textarea>`, which
   holds the focus of the focused editor. A field that is scrolled out of view or
   covered has none, unless it is focused or composing, so a tool finds it only once
@@ -56,8 +79,8 @@ Notes:
 - **Tool writes** on the canvas go through `mikui_core::text_access::edit_text`: a
   field's length limit and filter apply, one changed text is reported, and a
   disabled or read-only field refuses it. A tool can also select in an editor that
-  is not focused, and focus stays where it is. Windows and Linux have no write path
-  from their accessibility interfaces yet.
+  is not focused, and focus stays where it is. Linux has no write path from its
+  accessibility interface yet.
 - **Tool writes on macOS** reach the editors of an owned AppKit window through
   the same entry point. A client can set the value, replace the selected text and
   set the selected range [8].
@@ -72,16 +95,45 @@ Notes:
     [8]. An `InputOtp` without slots and the query box of a `Command` take no
     write.
   - A single write of more than 64 KiB is refused.
+- **Tool writes on Windows** reach the editors of the `WindowsAccessibility`
+  owner through the same entry point, by the value pattern and the text pattern
+  [12] [13]. A combo box of a `Combobox` is an editor too; a `Select` is not.
+  - A code of `InputOtp` with slots is one field. An `InputOtp` without slots and
+    the query box of a `Command` take no write.
+  - A client sets the value, or sets the selected range through a text range. UI
+    Automation has no "replace the selected text": select, then type, or set the
+    value.
+  - Writes are applied in order, in the owner's next turn and before a later key.
+    A read straight after a write still gives the old value. During a composition
+    a write is held.
+  - A call succeeds when the write is queued. One that the field's filter then
+    refuses, or that finds its editor gone or behind a modal dialog, changes
+    nothing.
+  - A refused call says why: `UIA_E_ELEMENTNOTENABLED` for a disabled editor,
+    `UIA_E_INVALIDOPERATION` for a read-only one (which still takes a
+    selection), `UIA_E_ELEMENTNOTAVAILABLE` for an element that is gone or a
+    closed window, `E_INVALIDARG` for a null text, broken UTF-16 or more than
+    64 KiB of UTF-8, and `E_FAIL` when 64 writes are waiting or the window cannot
+    be woken.
+  - A password shows one bullet for each character in its ranges, and its value
+    cannot be read: the value pattern answers access denied.
+  - A line of a text range is its paragraph, as wrapped lines are not known
+    there. The rectangles of a range are the frame of its field, as the places of
+    glyphs are not known.
 - **Passwords** can be set by a tool and are not in the accessibility tree. As with
   any native password input, a script in the same page can read the value. On
-  macOS the element shows one bullet for each character, and its ranges count
-  bullets [8].
+  macOS and Windows the element shows one bullet for each character, and its
+  ranges count bullets [8] [13].
 - **Long texts.** In an owned AppKit window a field or textarea with more than
   60 KiB of text is typed by its keys, without an input method
   (`crates/graphics/tests/macos_text_commands.rs`).
 - **Change announcements** mean that a changed text reaches a screen reader without
   being asked for. An owned AppKit window posts one notice for a changed value
-  and one for a moved caret or selection [8] [9]. Windows and Linux do not publish
-  a text field's value yet, so no notice is sent for one.
+  and one for a moved caret or selection [8] [9]. The `WindowsAccessibility` owner
+  raises the value and text events once for a changed text, and the selection
+  event once for a moved caret or selection [13].
+- **Linux.** The `LinuxAccessibility` owner publishes text fields and textareas
+  with their role (entry or password text), without their text and with no writes
+  [12]. The input method is off.
 - **Test platform.** Scripted compositions (`PlatformEvent::Composition`) are sent
   only by `TestPlatform`.

@@ -57,14 +57,22 @@ impl Subclass {
             )
         };
         let handle = hwnd.0 as isize;
+        let post = move || {
+            // SAFETY: posting is cross-thread. The inbox lock serializes this
+            // post with retirement, before the HWND can be reused.
+            unsafe { PostMessageW(Some(HWND(handle as _)), wake, WPARAM(0), LPARAM(0)).is_ok() }
+        };
         let actions = Actions {
             inbox: inbox.clone(),
-            wake: move || {
-                // SAFETY: posting is cross-thread. The inbox lock serializes
-                // this post with retirement, before the HWND can be reused.
-                unsafe { PostMessageW(Some(HWND(handle as _)), wake, WPARAM(0), LPARAM(0)).is_ok() }
-            },
+            wake: post,
         };
+        let context = Context::new(hwnd, move |generation, request| {
+            actions.do_action(generation, request)
+        });
+        let writes = inbox.clone();
+        context.set_writer(move |generation, id, write| {
+            writes.lock().unwrap().write(generation, id, write, post)
+        });
 
         let state = Rc::new(State {
             hwnd,
@@ -73,9 +81,7 @@ impl Subclass {
             inbox,
             closing: Cell::new(false),
             active: Cell::new(false),
-            context: Context::new(hwnd, move |generation, request| {
-                actions.do_action(generation, request)
-            }),
+            context,
         });
         // SAFETY: winit's Window::window_handle requires the event thread.
         // SetWindowSubclass is thread-affine and does no ref-counting. Give
