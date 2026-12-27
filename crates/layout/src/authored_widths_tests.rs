@@ -368,6 +368,14 @@ fn a_button_takes_the_width_its_classes_author() {
         [48.0, 212.0, 160.0, 320.0, 160.0]
     );
     assert_eq!(widths(&tree, 640.0, &[wide]), [48.0]);
+    // A full width gives way to a fixed one from its breakpoint on.
+    let until = button(&mut tree, column, "w-full md:w-40");
+    assert_eq!(widths(&tree, 640.0, &[until]), [320.0]);
+    assert_eq!(widths(&tree, 800.0, &[until]), [160.0]);
+    // One that also grows still fills what its row gives it.
+    let line = view(&mut tree, root, "flex w-80");
+    let grown = button(&mut tree, line, "flex-1 w-full md:w-40");
+    assert_eq!(widths(&tree, 800.0, &[grown]), [320.0]);
     // It is also what a row and a parent sized by its content make room for.
     let row = view(&mut tree, root, "flex");
     let first = button(&mut tree, row, "w-32");

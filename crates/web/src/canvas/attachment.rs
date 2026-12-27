@@ -88,17 +88,19 @@ impl CanvasHandle {
                         tree.set_text_field_value(input, value, value.len(), None);
                     } else {
                         tree.set_button_label(trigger, value);
-                        // A chosen value is written in the normal colour, and
-                        // the placeholder in the muted one when it comes back.
+                        // A chosen value takes the colours of the Button's
+                        // variant, and the placeholder the muted one again
+                        // when it comes back.
                         use mikui_style::element::{Foreground, HoverForeground, Paint};
                         if let Some(placeholder) = &placeholder {
-                            let paint = if placeholder == value {
-                                Paint::MutedForeground
+                            if placeholder == value {
+                                let muted = Paint::MutedForeground;
+                                tree.set_presentation(trigger, Foreground(muted));
+                                tree.set_presentation(trigger, HoverForeground(muted));
                             } else {
-                                Paint::Foreground
-                            };
-                            tree.set_presentation(trigger, Foreground(paint));
-                            tree.set_presentation(trigger, HoverForeground(paint));
+                                tree.clear_presentation::<Foreground>(trigger);
+                                tree.clear_presentation::<HoverForeground>(trigger);
+                            }
                         }
                     }
                 }
