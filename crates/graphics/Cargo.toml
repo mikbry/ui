@@ -230,6 +230,13 @@ required-features = ["appkit-host"]
 harness = false
 path = "tests/macos_password_accessibility.rs"
 
+# A client's writes into text fields through the same owner; process main.
+[[test]]
+name = "macos_text_access"
+required-features = ["appkit-host"]
+harness = false
+path = "tests/macos_text_access.rs"
+
 # Two real windows of one application over one device (#1237); AppKit and
 # winit need process main. The AppKit host half runs with `appkit-host`.
 [[test]]

@@ -7,6 +7,7 @@
 //! a password stays where it is.
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
@@ -63,6 +64,116 @@ pub enum TextAccessRefusal {
     /// The field's own filter or length limit took nothing.
     #[error("the editor does not accept this text")]
     Rejected,
+    /// The range does not fit the text, or ends inside a character.
+    #[error("the range is not in the text")]
+    OutOfRange,
+}
+
+/// The unit that a platform counts text in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextUnit {
+    /// Code units of UTF-16.
+    Utf16,
+    /// Unicode scalar values.
+    Chars,
+}
+
+impl TextUnit {
+    fn of(self, ch: char) -> usize {
+        match self {
+            Self::Utf16 => ch.len_utf16(),
+            Self::Chars => 1,
+        }
+    }
+
+    /// The byte at which `units` of `text` end. `None` inside a character or
+    /// past the end.
+    fn byte(self, text: &str, units: usize) -> Option<usize> {
+        let mut counted = 0;
+        for (byte, ch) in text.char_indices() {
+            if counted >= units {
+                return (counted == units).then_some(byte);
+            }
+            counted += self.of(ch);
+        }
+        (counted == units).then_some(text.len())
+    }
+}
+
+/// The text of an editor as assistive technology may see it. It has no
+/// `Debug`, so that no text is printed.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ShownText {
+    Text(String),
+    /// A password shows only its length, in chars.
+    Password {
+        characters: usize,
+    },
+}
+
+/// What a platform publishes of an editor.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EditorState {
+    pub multiline: bool,
+    pub disabled: bool,
+    pub read_only: bool,
+    /// The committed text: what is composing is not part of it.
+    pub value: ShownText,
+    /// The selected part, empty at the caret. In bytes of the text, and in
+    /// chars for a password.
+    pub selection: Range<usize>,
+}
+
+/// The state of the `TextField` or textarea `id`. `None` for anything else.
+pub fn editor_state(tree: &AppTree, id: NodeId) -> Option<EditorState> {
+    let editor = Editor::read(tree, id)?;
+    let (text, caret, anchor) = match tree.text_composition_start(id) {
+        Some((text, caret, anchor)) => (text.to_owned(), caret, anchor),
+        None => (editor.text, editor.caret, editor.anchor),
+    };
+    // A view can give offsets past the end or inside a character.
+    let (text, caret, anchor) = clamped(editor.multiline, (&text, caret, anchor));
+    let anchor = anchor.unwrap_or(caret);
+    let selection = caret.min(anchor)..caret.max(anchor);
+    let (value, selection) = if editor.password {
+        let chars = |to: usize| text[..to].chars().count();
+        let selection = chars(selection.start)..chars(selection.end);
+        let characters = text.chars().count();
+        (ShownText::Password { characters }, selection)
+    } else {
+        (ShownText::Text(text), selection)
+    };
+    Some(EditorState {
+        multiline: editor.multiline,
+        disabled: editor.disabled,
+        read_only: editor.read_only,
+        value,
+        selection,
+    })
+}
+
+/// Select `length` units from `location`, as a platform counts them, in the
+/// text that a write would change: what is pending during a composition, else
+/// the editor's own. Else as [`edit_text`] with a selection.
+pub fn select_range(
+    tree: &mut AppTree,
+    id: NodeId,
+    location: usize,
+    length: usize,
+    unit: TextUnit,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
+    let text = tree.pending_text(id).map_or(editor.text, |(text, ..)| text);
+    let range = location
+        .checked_add(length)
+        .and_then(|end| Some((unit.byte(&text, location)?, unit.byte(&text, end)?)));
+    let (anchor, caret) = match range {
+        // A disabled editor is refused as such.
+        None if !editor.disabled => return Err(TextAccessRefusal::OutOfRange),
+        range => range.unwrap_or_default(),
+    };
+    edit_text(tree, id, TextAccess::SetSelection { anchor, caret })
 }
 
 /// What a `TextField` or textarea shows and allows.
@@ -70,6 +181,7 @@ pub(crate) struct Editor {
     pub multiline: bool,
     pub disabled: bool,
     pub read_only: bool,
+    password: bool,
     text: String,
     caret: usize,
     anchor: Option<usize>,
@@ -79,6 +191,10 @@ impl Editor {
     /// `None` for anything else, a file input too: a platform picker owns it.
     pub(crate) fn read(tree: &AppTree, id: NodeId) -> Option<Self> {
         let node = tree.get(id)?;
+        let password = matches!(
+            &node.kind,
+            NodeKind::TextField(field) if field.kind == TextFieldKind::Password
+        );
         let (multiline, disabled, text, caret, anchor) = match &node.kind {
             NodeKind::TextField(field) if field.kind != TextFieldKind::File => (
                 false,
@@ -107,6 +223,7 @@ impl Editor {
                 .raw()
                 .split_whitespace()
                 .any(|token| token == "readonly"),
+            password,
             text,
             caret,
             anchor,
@@ -127,6 +244,24 @@ pub(crate) fn write(
         });
     } else {
         tree.edit_text_field(id, text, caret, anchor);
+    }
+}
+
+/// `state` with its offsets on char boundaries of its text.
+fn clamped(
+    multiline: bool,
+    (text, caret, anchor): (&str, usize, Option<usize>),
+) -> (String, usize, Option<usize>) {
+    macro_rules! clamp {
+        ($state:ty) => {{
+            let state = <$state>::from_parts(text, caret, anchor);
+            (state.text().to_owned(), state.caret(), state.anchor())
+        }};
+    }
+    if multiline {
+        clamp!(TextareaEditState)
+    } else {
+        clamp!(TextEditState)
     }
 }
 
@@ -182,15 +317,9 @@ pub fn edit_text(
     let state = (before.0.as_str(), before.1, before.2);
     let next = match access {
         TextAccess::SetSelection { anchor, caret } => {
-            // `from_parts` clamps; only a textarea's keeps line breaks.
-            let text = before.0.as_str();
-            if editor.multiline {
-                let state = TextareaEditState::from_parts(text, caret, Some(anchor));
-                (before.0.clone(), state.caret(), state.anchor())
-            } else {
-                let state = TextEditState::from_parts(text, caret, Some(anchor));
-                (before.0.clone(), state.caret(), state.anchor())
-            }
+            // Only the offsets change; the text stays as it is.
+            let (_, caret, anchor) = clamped(editor.multiline, (&before.0, caret, Some(anchor)));
+            (before.0.clone(), caret, anchor)
         }
         TextAccess::SetValue(text) | TextAccess::ReplaceSelection(text) => {
             let all = matches!(access, TextAccess::SetValue(_));

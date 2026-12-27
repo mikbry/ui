@@ -617,6 +617,41 @@ fn a_composing_field_keeps_its_text() {
     assert_eq!(value(&live, id), ("Grace".into(), 5));
 }
 
+#[test]
+fn every_change_of_a_fields_text_is_counted() {
+    let mut live = AppTree::new();
+    let field = |value: &'static str| {
+        move |tree: &mut AppTree| {
+            let root = tree.root();
+            tree.push_text_field(root, value, "", "", false, false, None)
+                .unwrap();
+        }
+    };
+    field("abc")(&mut live);
+    let root = live.root();
+    let id = first_child(&live, root);
+    let start = live.text_field_changes(id);
+
+    // A view's text of the same length, and then the same one.
+    apply(&mut live, field("def")).unwrap();
+    assert_eq!(live.text_field_changes(id), start + 1);
+    apply(&mut live, field("def")).unwrap();
+    live.set_text_field_value(id, "def", 0, None);
+    assert_eq!(live.text_field_changes(id), start + 1);
+
+    live.edit_text_field(id, "ghi", 3, None);
+    live.set_text_field_value(id, "jkl", 3, None);
+    assert_eq!(live.text_field_changes(id), start + 3);
+
+    // A draft that fails takes its count with it.
+    let (_, retired) = live.edit_nodes(|draft| {
+        draft.set_text_field_value(id, "mno", 3, None);
+        Err::<(), _>(())
+    });
+    drop(retired);
+    assert_eq!(live.text_field_changes(id), start + 3);
+}
+
 const ANIMATED: Transform = Transform {
     rotation: 0.25,
     scale: 2.0,

@@ -99,6 +99,10 @@ pub(super) struct Comboboxes {
     // Comparing with the last projected string separates real edits (including
     // paste and IME commit) from selection motion and host-side model updates.
     editing: Option<(NodeId, String)>,
+    // An editor without focus whose list a tool's write opened, and the focus
+    // at that time. It is no `editing` one: keys stay with the focused control.
+    // One list is open at a time: this one, or else the editing one's.
+    written: Option<(NodeId, Option<NodeId>)>,
     pub(super) overlay: OverlayStack,
     popup: Option<Popup>,
     scroll: ScrollState,
@@ -176,6 +180,16 @@ impl WgpuApp {
                 && mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty();
             blur |= focused && !editing;
             let previous = last.as_ref().filter(|(node, _)| *node == editor);
+            let written = !editing
+                && self.comboboxes.written == Some((editor, self.interaction.focused_node))
+                && state.model.is_open()
+                && !state.disabled
+                && self.sidebar_allows(tree, editor)
+                && !tree.is_hidden_at_viewport(editor, self.scene.viewport.width)
+                && mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty();
+            if !written && self.comboboxes.written.is_some_and(|(id, _)| id == editor) {
+                self.comboboxes.written = None;
+            }
             // The composing text filters after the end, against the text that
             // was projected before it.
             if composing && editing {
@@ -190,7 +204,7 @@ impl WgpuApp {
                     state = filtered;
                     self.comboboxes.reveal = true;
                 }
-            } else if !editing && state.model.is_open() {
+            } else if !editing && !written && state.model.is_open() {
                 // Disabled nodes reject all interactions, including Dismiss.
                 if state.disabled {
                     if let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind {
@@ -219,6 +233,19 @@ impl WgpuApp {
         let removed = last.is_some_and(|(id, _)| {
             self.interaction.focused_node == Some(id) && tree.get(id).is_none()
         });
+        // The focused editor's list opened, by a key or by typing.
+        if let (Some((written, _)), Some((editing, _))) =
+            (self.comboboxes.written, &self.comboboxes.editing)
+        {
+            if owner(tree, *editing).is_some_and(|(_, state)| state.model.is_open()) {
+                if let Some((id, _)) = owner(tree, written) {
+                    if let Some((closed, _)) = combobox::interact(tree, id, Interaction::Dismiss) {
+                        project(tree, written, &closed, false);
+                    }
+                }
+                self.comboboxes.written = None;
+            }
+        }
         drop(core);
         if removed {
             self.set_focused_node(None);
@@ -241,7 +268,9 @@ impl WgpuApp {
             let Some((id, before)) = owner(tree, editor) else {
                 return false;
             };
-            if tree.focused_text_field() != Some(editor)
+            let focused = tree.focused_text_field() == Some(editor);
+            let written = self.comboboxes.written == Some((editor, self.interaction.focused_node));
+            if !(focused || written)
                 || before.disabled
                 || !self.sidebar_allows(tree, editor)
                 || tree.is_hidden_at_viewport(editor, self.scene.viewport.width)
@@ -254,7 +283,7 @@ impl WgpuApp {
             };
             let closed = !state.model.is_open();
             project(tree, editor, &state, closed);
-            if !tree.is_composing(editor) {
+            if focused && !tree.is_composing(editor) {
                 self.comboboxes.editing = Some((editor, display(&state).to_owned()));
             }
             self.comboboxes.reveal = true;
@@ -268,6 +297,32 @@ impl WgpuApp {
             self.fire_action_id(action);
         }
         true
+    }
+
+    /// Filter for a text that a tool wrote, as for typing. The editor need
+    /// not have the focus.
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
+    pub(super) fn filter_written_combobox(&mut self, editor: NodeId, text: &str) {
+        if !self.is_combobox_editor(editor) {
+            return;
+        }
+        let focused = self
+            .core
+            .as_ref()
+            .is_some_and(|core| core.borrow().tree().focused_text_field() == Some(editor));
+        if !focused {
+            // The list of the focused editor makes room for this one.
+            if let Some(editing) = self.comboboxes.editing.as_ref().map(|(id, _)| *id) {
+                self.interact_combobox(editing, Interaction::Dismiss);
+            }
+        }
+        self.comboboxes.written = (!focused).then_some((editor, self.interaction.focused_node));
+        if !self.interact_combobox(editor, Interaction::Filter(text)) {
+            self.comboboxes.written = None;
+        }
     }
 
     #[cfg(any(
@@ -326,7 +381,8 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::ArrowDown) => Interaction::Next,
             PhysicalKey::Code(KeyCode::ArrowUp) => Interaction::Previous,
             PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => {
-                if self.comboboxes.overlay.is_empty() {
+                // The overlay may be of a list that a write opened elsewhere.
+                if self.comboboxes.overlay.top().and_then(|list| list.trigger) != Some(editor) {
                     Interaction::Open
                 } else {
                     Interaction::Confirm
@@ -357,8 +413,12 @@ impl WgpuApp {
     }
 
     pub(super) fn blur_combobox(&mut self) -> bool {
+        let written = self.comboboxes.written.map(|(editor, _)| editor);
+        let dismissed =
+            written.is_some_and(|editor| self.interact_combobox(editor, Interaction::Dismiss));
+        self.comboboxes.written = None;
         if self.comboboxes.editing.is_none() {
-            return false;
+            return dismissed;
         }
         self.cancel_pending_gestures();
         self.dismiss_combobox();
@@ -432,7 +492,9 @@ impl WgpuApp {
     pub(super) fn paint_combobox(&mut self) {
         let previous = self.comboboxes.overlay.pop();
         self.comboboxes.popup = None;
-        let Some(&(editor, _)) = self.comboboxes.editing.as_ref() else {
+        let written = self.comboboxes.written.map(|(editor, _)| editor);
+        let editing = self.comboboxes.editing.as_ref().map(|(editor, _)| *editor);
+        let Some(editor) = written.or(editing) else {
             return;
         };
         let Some(core) = self.core.clone() else {

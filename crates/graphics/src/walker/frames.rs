@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Chart/Spinner
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Textarea/Checkbox/Progress/Slider/Chart/Spinner
 //! plus named images and the retained Sidebar, Popover, Menubar and Navigation Menu
 //! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
@@ -19,6 +19,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
@@ -155,6 +156,7 @@ pub struct FrameSnapshot {
     combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    textarea_geometry: bool,
     toggle_geometry: [bool; 2],
     slider_geometry: bool,
     progress_geometry: bool,
@@ -165,6 +167,8 @@ pub struct FrameSnapshot {
     clips: HashMap<NodeId, PaintClip>,
     /// The same around each list lifted out of its card, where it was painted.
     floating_clips: HashMap<NodeId, PaintClip>,
+    /// Transparent editors, by the view that shows each one.
+    shown_by: HashMap<NodeId, NodeId>,
     /// Where in the scene each node, and each lifted list, starts to paint.
     painted_at: HashMap<(NodeId, bool), usize>,
     spinner_geometry: bool,
@@ -192,10 +196,16 @@ impl FrameSnapshot {
     /// that was lifted out of its card.
     #[allow(dead_code)] // Read where an accessibility host is compiled.
     pub(crate) fn paint_clip(&self, node: NodeId, floating: bool) -> Option<&PaintClip> {
+        let node = self.shown_by(node).unwrap_or(node);
         floating
             .then(|| self.floating_clips.get(&node))
             .flatten()
             .or_else(|| self.clips.get(&node))
+    }
+
+    /// The view whose frame stands in for this transparent editor's.
+    pub(crate) fn shown_by(&self, editor: NodeId) -> Option<NodeId> {
+        self.shown_by.get(&editor).copied()
     }
 
     #[allow(dead_code)] // Read where an accessibility host is compiled.
@@ -290,6 +300,7 @@ impl FrameSnapshot {
             combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            textarea_geometry: registry.textarea_geometry,
             toggle_geometry: registry.toggle_geometry,
             slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
@@ -297,6 +308,7 @@ impl FrameSnapshot {
             menubar_geometry,
             menubar_transforms: HashMap::new(),
             clips: HashMap::new(),
+            shown_by: HashMap::new(),
             floating_clips: HashMap::new(),
             painted_at: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
@@ -373,6 +385,7 @@ impl FrameSnapshot {
             let supported_leaf = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if ((type_name == "checkbox" && self.checkbox_geometry)
+                        || (type_name == "textarea" && self.textarea_geometry)
                         || (type_name == "slider" && self.slider_geometry)
                         || (type_name == "progress" && self.progress_geometry)
                         || (type_name == "chart" && self.chart_geometry))
@@ -475,6 +488,18 @@ impl FrameSnapshot {
         });
         for &child in &node.children {
             self.visit(tree, layout, scroll, child, children);
+        }
+        // A projected editor is transparent and its view shows the text, as
+        // the slots of a one-time code do. Nothing else transparent is shown.
+        if let Some(projection) = tree
+            .binding::<EditorProjection>(id)
+            .filter(|projection| projection.root() == id)
+        {
+            let editor = projection.editor;
+            if self.nodes.get(&editor) == Some(&Err(FrameError::Invisible)) {
+                self.nodes.insert(editor, self.get(id));
+                self.shown_by.insert(editor, id);
+            }
         }
     }
 }

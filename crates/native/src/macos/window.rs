@@ -19,8 +19,9 @@ mod text_input;
 #[doc(hidden)]
 pub use accessibility::accessibility_tree_is_publishable;
 pub use accessibility::{
-    AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityGeneration,
-    AccessibilityNode, AccessibilityRole, AccessibilityValue,
+    AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityEditor,
+    AccessibilityExtras, AccessibilityGeneration, AccessibilityNode, AccessibilityRole,
+    AccessibilityTextRequest, AccessibilityValue,
 };
 pub use application::{AppKitApplication, AppKitEvent, AppKitEventRef, AppKitWake};
 pub use commands::{AppKitCommand, AppKitCommandAttachment};

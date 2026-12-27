@@ -1773,27 +1773,48 @@ mod canvas_demo {
             };
             canvas.inspect(|tree, layouts| {
                 let editors = layouts.iter().filter_map(|layout| {
-                    let (id, text) = match &tree.get(layout.node)?.kind {
+                    let (id, text, caret) = match &tree.get(layout.node)?.kind {
                         // A password's text stays out of the page.
                         NodeKind::TextField(f)
                             if f.kind == mikui_runtime::TextFieldKind::Password =>
                         {
-                            (f.id.as_deref()?, "")
+                            (f.id.as_deref()?, "", 0)
                         }
-                        NodeKind::TextField(f) => (f.id.as_deref()?, f.value.as_str()),
-                        NodeKind::Custom { type_name, props } if type_name == "textarea" => {
-                            (props["id"].as_str()?, props["value"].as_str()?)
-                        }
+                        NodeKind::TextField(f) => (f.id.as_deref()?, f.value.as_str(), f.caret),
+                        NodeKind::Custom { type_name, props } if type_name == "textarea" => (
+                            props["id"].as_str()?,
+                            props["value"].as_str()?,
+                            props["caret"].as_u64().unwrap_or(0) as usize,
+                        ),
                         _ => return None,
                     };
                     let r = layout.rect;
-                    Some(serde_json::json!({"id":id,"text":text,
+                    Some(serde_json::json!({"id":id,"text":text,"caret":caret,
                         "composing":tree.is_composing(layout.node),
                         "x":r.origin.x,"y":r.origin.y,"width":r.size.width,"height":r.size.height}))
                 });
                 serde_json::Value::Array(editors.collect()).to_string()
             })
         })
+    }
+
+    /// Ends the composition of the editor `id`, as a program does.
+    #[wasm_bindgen]
+    pub fn debug_confirm_composition(id: &str) {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else { return };
+            canvas.debug_edit_tree(|tree| {
+                let editor = tree.nodes().find(|node| match &node.kind {
+                    NodeKind::TextField(f) => f.id.as_deref() == Some(id),
+                    NodeKind::Custom { props, .. } => props["id"] == id,
+                    _ => false,
+                });
+                if let Some(editor) = editor.map(|node| node.id) {
+                    tree.confirm_text_composition(editor);
+                }
+            });
+        });
     }
 
     /// Live control state and measured hit targets for WebGPU input tests.

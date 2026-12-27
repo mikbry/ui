@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) mod model;
-mod responder;
+pub(super) mod responder;
 use model::{validate, Editor};
 
 /// Identity of one native text receiver, renewed on each text focus entry.

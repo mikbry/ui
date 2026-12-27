@@ -5195,6 +5195,7 @@ fn render_textarea(
     textarea.set_placeholder(placeholder);
     textarea.set_rows(rows);
     textarea.set_disabled(disabled);
+    textarea.set_read_only(class_has_token(node.class.raw(), "readonly"));
 
     // Restore the supplied `caret`/`anchor` — see `render_text_field`'s
     // own comment on why `set_value` alone isn't enough.
