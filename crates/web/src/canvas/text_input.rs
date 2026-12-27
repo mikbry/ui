@@ -349,8 +349,19 @@ impl CanvasApp {
         }
         moving.set(false);
         if let Ok(app) = owner.try_borrow() {
-            app.show_proxies(&ended);
+            app.show_ended(&ended);
         }
+    }
+
+    /// Show the tree again after the browser's own end of a composition, which
+    /// can move the caret once the proxy has shown it.
+    fn show_ended(&self, ended: &[(NodeId, NativeEditor)]) {
+        for (id, _) in ended {
+            if let Some(proxy) = self.inputs.proxies.get(id) {
+                proxy.shown.take();
+            }
+        }
+        self.show_proxies(ended);
     }
 
     fn show_proxies(&self, ended: &[(NodeId, NativeEditor)]) {
@@ -399,7 +410,7 @@ impl CanvasApp {
         }
         moving.set(false);
         if let Ok(app) = owner.try_borrow() {
-            app.show_proxies(&ended);
+            app.show_ended(&ended);
         }
     }
 

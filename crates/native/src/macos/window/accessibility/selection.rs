@@ -2,7 +2,10 @@
 //!
 //! A range is kept beside the roles and values of a publication, and both the
 //! selected text and its UTF-16 range are read from the text the element gives.
-use super::{AccessibilityNode, AccessibilityRole, AccessibilityValue, Element, Values};
+//! A text editor also has a caret, an empty part, and a number of characters.
+use super::{
+    AccessibilityEditor, AccessibilityNode, AccessibilityRole, AccessibilityValue, Element, Values,
+};
 use crate::macos::window::text_input::model::NsRange;
 use crate::macos::{ns_string, sel, send1, Id};
 use std::collections::{HashMap, HashSet};
@@ -22,7 +25,7 @@ type Part = (NsRange, String);
 pub(super) struct Selections {
     /// The elements that were given an answer and have to lose it again.
     set: Vec<u64>,
-    /// The non-empty parts of the publication.
+    /// The non-empty parts of the publication, and where each editor's is.
     current: HashMap<u64, Part>,
     /// What observers were last told.
     delivered: HashMap<u64, Part>,
@@ -40,10 +43,31 @@ impl Selections {
         nodes: &[AccessibilityNode],
         values: &Values,
         selection: &HashMap<u64, Range<usize>>,
+        editors: &HashMap<u64, AccessibilityEditor>,
         elements: &HashMap<u64, Element>,
     ) {
         self.current.clear();
         for node in nodes {
+            if let Some(editor) = editors.get(&node.id) {
+                let Some((value, element)) = values.get(&node.id).zip(elements.get(&node.id))
+                else {
+                    continue;
+                };
+                let (characters, part) = editor_part(value, editor.selection.clone());
+                unsafe {
+                    send1::<_, ()>(
+                        element.0,
+                        sel("setAccessibilityNumberOfCharacters:"),
+                        characters as isize,
+                    );
+                }
+                if let Some((range, part)) = part {
+                    unsafe { write(element.0, ns_string(&part), range) };
+                    self.set.push(node.id);
+                    self.current.insert(node.id, (range, part));
+                }
+                continue;
+            }
             // Only an element whose text is its name: a heading's value is its
             // level.
             let text = node.role == AccessibilityRole::StaticText
@@ -101,6 +125,30 @@ impl Selections {
 
     pub(super) fn delivered(&mut self) {
         self.delivered.clone_from(&self.current);
+    }
+}
+
+/// The number of characters of an editor, and its selected part if it fits.
+/// A password is counted in bullets: its text is not here to count otherwise.
+fn editor_part(value: &AccessibilityValue, selected: Range<usize>) -> (usize, Option<Part>) {
+    match value {
+        AccessibilityValue::SecureTextField { characters } => {
+            let part = (selected.start <= selected.end && selected.end <= *characters).then(|| {
+                let range = NsRange::new(selected.start, selected.len());
+                (range, "•".repeat(selected.len()))
+            });
+            (*characters, part)
+        }
+        AccessibilityValue::TextField(text)
+        | AccessibilityValue::TextArea(text)
+        | AccessibilityValue::ComboboxText(text) => {
+            let part = text.get(selected.clone()).map(|part| {
+                let range = NsRange::from_bytes(text, selected);
+                (range, part.to_owned())
+            });
+            (text.encode_utf16().count(), part)
+        }
+        _ => (0, None),
     }
 }
 

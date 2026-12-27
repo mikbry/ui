@@ -769,3 +769,22 @@ fn closing_a_text_field_again_from_blur_does_nothing() {
         host.remove();
     }
 }
+
+#[wasm_bindgen_test]
+fn a_read_only_textarea_takes_no_typing() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(Textarea::new("kept").class("readonly"))
+        .mount()
+        .unwrap();
+    let editor: web_sys::HtmlTextAreaElement = mount
+        .root()
+        .query_selector("textarea")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    assert!(editor.read_only());
+    drop(mount);
+    host.remove();
+}

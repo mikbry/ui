@@ -51,3 +51,9 @@ path = "tests/macos_window_owner.rs"
 name = "macos_window_commands"
 harness = false
 path = "tests/macos_window_commands.rs"
+
+# Writes into text editors by assistive technology. AppKit needs process main.
+[[test]]
+name = "macos_window_text"
+harness = false
+path = "tests/macos_window_text.rs"

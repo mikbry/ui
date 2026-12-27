@@ -364,22 +364,54 @@ fn a_field_disabled_or_read_only_meanwhile_still_takes_and_reports_the_text() {
         assert_eq!(*seen.borrow(), ["東京都"]);
     }
 
-    let (mut tree, id, seen) = composing(Kind::Line);
-    tree.set_class(id, "readonly").unwrap();
-    assert!(tree.edit_text_field(id, "東京都", 9, None));
-    end(&mut tree, id);
-    assert_eq!(*seen.borrow(), ["東京都"]);
-    assert!(!tree.edit_text_field(id, "more", 4, None));
+    for kind in KINDS {
+        let (mut tree, id, seen) = composing(kind);
+        tree.set_class(id, "readonly").unwrap();
+        kind.user(&mut tree, id, "東京都");
+        assert_eq!(shown(&tree, id), end_of("東京都"), "{kind:?}");
+        end(&mut tree, id);
+        assert_eq!(*seen.borrow(), ["東京都"]);
 
-    // Read-only from the start: it takes no edit, composing or not.
-    tree.begin_text_composition(id);
-    assert!(!tree.is_composing(id));
-    assert!(!tree.edit_text_field(id, "more", 4, None));
+        // Read-only from the start: it takes no edit, composing or not.
+        kind.user(&mut tree, id, "more");
+        tree.begin_text_composition(id);
+        assert!(!tree.is_composing(id), "{kind:?}");
+        kind.user(&mut tree, id, "more");
+        assert_eq!(shown(&tree, id), end_of("東京都"), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_read_only_editor_takes_a_selection_and_a_programs_write_but_no_edit() {
+    for kind in KINDS {
+        let mut tree = AppTree::new();
+        let (id, seen) = kind.add(&mut tree, "Rocket");
+        tree.set_class(id, "readonly").unwrap();
+        kind.user(&mut tree, id, "Rockets");
+        assert_eq!(shown(&tree, id), end_of("Rocket"), "{kind:?}");
+        kind.select(&mut tree, id, "Rocket", 1, Some(3));
+        assert_eq!(shown(&tree, id), at("Rocket", 1, Some(3)), "{kind:?}");
+        fire(&mut tree);
+        assert!(seen.borrow().is_empty());
+        // A field's program writes its whole state: the value alone is
+        // refused, as before.
+        let written = match kind {
+            Kind::Line => tree.set_text_field_state(id, "Tokyo", 5, None, "Name", false),
+            Kind::Area => kind.program(&mut tree, id, "Tokyo"),
+        };
+        assert!(written, "{kind:?}");
+        assert_eq!(shown(&tree, id), end_of("Tokyo"), "{kind:?}");
+    }
 }
 
 #[test]
 fn a_field_that_takes_no_input_opens_no_composition() {
-    for (kind, read_only) in [(Kind::Line, false), (Kind::Line, true), (Kind::Area, false)] {
+    for (kind, read_only) in [
+        (Kind::Line, false),
+        (Kind::Line, true),
+        (Kind::Area, false),
+        (Kind::Area, true),
+    ] {
         let mut tree = AppTree::new();
         let (id, seen) = kind.add(&mut tree, "Rocket");
         if read_only {

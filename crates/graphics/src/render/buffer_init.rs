@@ -17,6 +17,10 @@ impl BufferInit for wgpu::Device {
 
     #[cfg(target_arch = "wasm32")]
     fn create_buffer_init(&self, desc: &BufferInitDescriptor<'_>) -> wgpu::Buffer {
+        // WebGL maps in memory, which cannot throw.
+        let Some(device) = self.as_webgpu() else {
+            return wgpu::util::DeviceExt::create_buffer_init(self, desc);
+        };
         // Sized and padded as wgpu's helper does, which writes need too.
         let align = wgpu::COPY_BUFFER_ALIGNMENT;
         let size = (desc.contents.len() as u64).div_ceil(align) * align;
@@ -30,7 +34,7 @@ impl BufferInit for wgpu::Device {
         if contents.len() as u64 != size {
             contents.to_mut().resize(size as usize, 0);
         }
-        if let (Some(device), Some(target)) = (self.as_webgpu(), buffer.as_webgpu()) {
+        if let Some(target) = buffer.as_webgpu() {
             // A write that fails means a lost device: there is nothing to draw on.
             let _ = device
                 .queue()

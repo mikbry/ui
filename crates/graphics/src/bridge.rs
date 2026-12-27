@@ -319,6 +319,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) combobox_geometry: bool,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) textarea_geometry: bool,
     pub(crate) toggle_geometry: [bool; 2],
     pub(crate) slider_geometry: bool,
     pub(crate) progress_geometry: bool,
@@ -396,6 +397,7 @@ impl WgpuRendererRegistry {
             combobox_geometry: false,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            textarea_geometry: false,
             toggle_geometry: [false; 2],
             slider_geometry: false,
             progress_geometry: false,
@@ -483,6 +485,10 @@ impl WgpuRendererRegistry {
             mikui_core::components::Spinner::TYPE_NAME => {
                 self.spinner_geometry =
                     TypeId::of::<T>() == TypeId::of::<crate::components::spinner::SpinnerRenderer>()
+            }
+            "textarea" => {
+                self.textarea_geometry =
+                    TypeId::of::<T>() == TypeId::of::<builtins::TextareaRenderer>()
             }
             "checkbox" => {
                 self.checkbox_geometry =

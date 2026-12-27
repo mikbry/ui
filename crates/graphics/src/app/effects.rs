@@ -69,7 +69,7 @@ impl Outbox {
         self.effects.borrow_mut().push_back(effect);
     }
 
-    fn pop(&self) -> Option<Effect> {
+    pub(super) fn pop(&self) -> Option<Effect> {
         self.effects.borrow_mut().pop_front()
     }
 

@@ -7,6 +7,7 @@ mod appkit {
     use mikui_graphics::app::AppKitAccessibility;
     use mikui_graphics::{WgpuApp, WgpuRendererRegistry};
     use mikui_native::appkit::AppKitWindow;
+    use mikui_runtime::NodeKind;
     use std::cell::RefCell;
     use std::ffi::{c_char, c_void, CStr};
     use std::sync::OnceLock;
@@ -126,11 +127,31 @@ mod appkit {
     /// Text, caret, selection anchor.
     type Edit = (&'static str, usize, Option<usize>);
 
+    /// What changes the field before a frame.
+    #[derive(Clone, Copy)]
+    enum Step {
+        Program(Edit),
+        User(Edit),
+        /// A client's write of the value, through the element.
+        Client(&'static str),
+        /// The program shows or hides the text.
+        Kind(TextFieldKind),
+    }
+
     /// Take a field through edits. Returns, for each state, the live
     /// element's text and what each notification's target answered.
     fn publish(kind: TextFieldKind, edits: &[Edit]) -> Vec<(Vec<Option<String>>, Vec<Posted>)> {
+        let steps: Vec<_> = edits.iter().map(|&edit| Step::Program(edit)).collect();
+        run_steps(kind, edits[0].0, &steps)
+    }
+
+    fn run_steps(
+        kind: TextFieldKind,
+        start: &str,
+        steps: &[Step],
+    ) -> Vec<(Vec<Option<String>>, Vec<Posted>)> {
         let core = Mikui::new().child(
-            TextField::new(edits[0].0)
+            TextField::new(start)
                 .accessible_name("Secret")
                 .kind(kind)
                 .class("w-40 h-12"),
@@ -149,31 +170,130 @@ mod appkit {
         let mut owner = AppKitAccessibility::new(&window, app);
         assert!(owner.set_enabled(true));
         POSTED.with(RefCell::take);
-        let states = edits
+        let element = || unsafe {
+            let children: Id = query(view, c"accessibilityChildren");
+            assert_eq!(query::<usize>(children, c"count"), 1);
+            query::<Id>(children, c"firstObject")
+        };
+        let states = steps
             .iter()
-            .map(|&(text, caret, anchor)| {
+            .enumerate()
+            .map(|(index, &step)| {
+                if let Step::Client(text) = step {
+                    unsafe { set_value(element(), text) };
+                }
                 let frame = owner.update(
                     |_| {
                         let mut core = core.borrow_mut();
-                        core.tree_mut()
-                            .set_text_field_value(field, text, caret, anchor);
+                        let tree = core.tree_mut();
+                        match step {
+                            Step::Program((text, caret, anchor)) => {
+                                tree.set_text_field_value(field, text, caret, anchor);
+                            }
+                            Step::User((text, caret, anchor)) => {
+                                tree.edit_text_field(field, text, caret, anchor);
+                            }
+                            Step::Client(_) => {}
+                            Step::Kind(kind) => {
+                                let NodeKind::TextField(props) =
+                                    &mut tree.get_mut(field).unwrap().kind
+                                else {
+                                    panic!("a field")
+                                };
+                                props.kind = kind;
+                                tree.mark_dirty();
+                            }
+                        }
                     },
                     |_| true,
                 );
-                assert!(frame.published, "{text:?} was not published");
-                let element = unsafe {
-                    let children: Id = query(view, c"accessibilityChildren");
-                    assert_eq!(query::<usize>(children, c"count"), 1);
-                    read(query(children, c"firstObject"))
-                };
-                (element, POSTED.with(RefCell::take))
+                assert!(frame.published, "step {index} was not published");
+                (unsafe { read(element()) }, POSTED.with(RefCell::take))
             })
             .collect();
         unsafe { object_setClass(window.as_raw().as_ptr(), own_class) };
         states
     }
 
+    unsafe fn set_value(element: Id, text: &str) {
+        extern "C" {
+            fn objc_getClass(name: *const c_char) -> Id;
+        }
+        let make: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let text = std::ffi::CString::new(text).unwrap();
+        let string = make(
+            objc_getClass(c"NSString".as_ptr()),
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            text.as_ptr(),
+        );
+        let set: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+        set(
+            element,
+            sel_registerName(c"setAccessibilityValue:".as_ptr()),
+            string,
+        );
+    }
+
+    /// A password replaced by another of the same length reads as the same
+    /// bullets, and is still announced, once.
+    fn same_length() {
+        use Step::{Client, Program, User};
+        let steps = [
+            Program(("abc", 3, None)),
+            Program(("def", 3, None)),
+            Program(("def", 3, None)),
+            Program(("def", 1, Some(0))),
+            User(("ghi", 3, None)),
+            User(("ghi", 0, None)),
+            Client("jkl"),
+            Client("jkl"),
+            Program(("jkl", 3, None)),
+        ];
+        let states = run_steps(TextFieldKind::Password, "abc", &steps);
+        let counts: Vec<_> = states
+            .iter()
+            .map(|(element, posted)| {
+                assert_eq!(element[3].as_deref(), Some("•••"));
+                posted
+                    .iter()
+                    .filter(|(name, _)| name == "AXValueChanged")
+                    .count()
+            })
+            .collect();
+        assert_eq!(counts, [0, 1, 0, 0, 1, 0, 1, 0, 0]);
+        println!("macos_password_accessibility: a same-length replacement is announced, passed");
+
+        // Showing and hiding it is no change of the text, also once it has
+        // been changed. The element stays.
+        let steps = [
+            Program(("abc", 3, None)),
+            Program(("def", 3, None)),
+            Step::Kind(TextFieldKind::Text),
+            Step::Kind(TextFieldKind::Password),
+            Program(("ghi", 3, None)),
+        ];
+        let states = run_steps(TextFieldKind::Password, "abc", &steps);
+        let values: Vec<_> = states
+            .iter()
+            .map(|(element, _)| element[3].clone().unwrap())
+            .collect();
+        assert_eq!(values, ["•••", "•••", "def", "•••", "•••"]);
+        let counts: Vec<_> = states
+            .iter()
+            .map(|(_, posted)| {
+                posted
+                    .iter()
+                    .filter(|(name, _)| name == "AXValueChanged")
+                    .count()
+            })
+            .collect();
+        assert_eq!(counts, [0, 1, 0, 0, 1]);
+        println!("macos_password_accessibility: showing a password is no change, passed");
+    }
+
     pub fn run() {
+        same_length();
         // Shown, edited, selected, cleared, typed again.
         let edits: [Edit; 5] = [
             ("privé", 6, None),

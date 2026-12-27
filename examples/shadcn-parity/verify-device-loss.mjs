@@ -108,7 +108,6 @@ function injectLoss(config) {
   };
 
   const requestAdapter = GPU.prototype.requestAdapter;
-  state.probe = async () => !!(await requestAdapter.call(navigator.gpu));
   GPU.prototype.requestAdapter = async function (...args) {
     const mode = state.modes.shift() ?? state.mode;
     const request = { at: clock(), mode, failedAt: null, refused: false };
@@ -640,6 +639,8 @@ async function noDevice(page) {
 
   await check(page, 'devices that arrive lost: attempts end after five', async () => {
     await page.open();
+    // A canvas with a level of its own must not cover the message.
+    await page.run("void (document.querySelector('canvas').style.cssText += ';position:relative;z-index:3;background:red')");
     // One is refused, as the browser does when its connection has just gone.
     await page.run("void (gpuTest.modes = ['lost', 'refuse'], gpuTest.mode = 'lost')");
     await page.lose();
@@ -650,7 +651,7 @@ async function noDevice(page) {
     assert.equal(report.devices.length + refused, 6, 'every attempt asked for a device');
     assert.deepEqual(report.devices.slice(0, -1).filter(device => !device.destroyed), [],
       'every replaced device is destroyed');
-    assert.equal((await message(page))?.text, MESSAGE);
+    assert.deepEqual(await message(page), { tag: 'P', role: 'alert', text: MESSAGE, inside: true, onTop: true });
     await stayedQuiet(page, 5000);
   });
 }
@@ -674,18 +675,21 @@ async function realCrash(page) {
       const { devices, events } = await page.report();
       return events.length || (devices.length > 1 && devices.at(-1).submits > 0);
     }, 'a new device or the end of the attempts', ANSWER_MS + LIMIT);
-    const adapter = await page.run('gpuTest.probe()');
     const report = await page.report();
     assert.ok(report.requests.length > 1, 'a new adapter was asked for');
-    if (adapter) {
-      assert.equal(report.events.length, 0, 'there is an adapter, so the canvas must not give up');
+    const recovered = report.events.length === 0;
+    if (recovered) {
       assert.equal(await message(page), null);
       await page.same(before, 'after the crash');
     } else {
       await gaveUp(page);
+      assert.equal(report.requests.length, 6, 'the first request and five attempts');
+      assert.ok(report.devices.every(device => device.lostAt !== null), 'the canvas gives up only without a working device');
+      assert.equal(report.requests.filter(request => request.refused).length + report.devices.length, 6,
+        'every attempt was refused by the browser or got a device that was lost');
       assert.equal((await message(page))?.text, MESSAGE);
     }
-    console.log(`  after the crash ${adapter ? 'an adapter came back: recovered' : 'there is no adapter: gave up'}`);
+    console.log(`  after the crash ${recovered ? 'a device came back: recovered' : 'the browser gave no device: gave up'}`);
   });
 }
 

@@ -441,6 +441,13 @@ impl CanvasApp {
         ] {
             let _ = style.set_property(name, &value);
         }
+        // Later in the document than the canvas, so above it at the same level.
+        if let Some(level) = web_sys::window()
+            .and_then(|window| window.get_computed_style(&self.canvas).ok().flatten())
+            .and_then(|canvas| canvas.get_property_value("z-index").ok())
+        {
+            let _ = style.set_property("z-index", &level);
+        }
         // From where `0, 0` put it to the canvas's visible corner.
         let canvas = self.canvas.get_bounding_client_rect();
         let at = message.get_bounding_client_rect();

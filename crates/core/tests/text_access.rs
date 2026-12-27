@@ -6,8 +6,10 @@ use std::rc::Rc;
 use mikui_core::components::input_otp::InputOtp;
 use mikui_core::components::view_input::EditorProjection;
 use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
+use mikui_core::platform::{apply_composition, CompositionEvent};
 use mikui_core::text_access::{
-    edit_text, TextAccess, TextAccessOutcome as Outcome, TextAccessRefusal as Refusal,
+    edit_text, editor_state, select_range, ShownText, TextAccess, TextAccessOutcome as Outcome,
+    TextAccessRefusal as Refusal, TextUnit,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
@@ -113,6 +115,13 @@ impl Editor {
             ),
             _ => panic!("an editor"),
         }
+    }
+
+    /// The selected bytes.
+    fn selected(&self) -> std::ops::Range<usize> {
+        let (_, caret, anchor) = self.state();
+        let anchor = anchor.unwrap_or(caret);
+        caret.min(anchor)..caret.max(anchor)
     }
 
     fn text(&self) -> String {
@@ -407,4 +416,64 @@ fn composing_starts_from_a_clamped_selection() {
         assert!(apply_composition(editor.tree(), &commit));
         assert_eq!(editor.text(), shown, "caret {caret}, anchor {anchor:?}");
     }
+}
+
+#[test]
+fn a_range_is_counted_in_the_platforms_units_and_must_fit_the_text() {
+    // "a😀é": 1 + 2 + 1 units of UTF-16, three chars, seven bytes.
+    for kind in EDITORS {
+        let mut editor = editor(kind, "a😀é", false, "");
+        let id = editor.id;
+        let utf16 = |editor: &mut Editor, at, length| {
+            select_range(editor.tree(), id, at, length, TextUnit::Utf16)
+        };
+        assert_eq!(utf16(&mut editor, 1, 2), Ok(Outcome::Changed), "{kind:?}");
+        assert_eq!(editor.selected(), 1..5);
+        // Inside the pair, past the end, and overflowing.
+        for (at, length) in [(2, 0), (1, 1), (5, 0), (0, 5), (usize::MAX, 2)] {
+            assert_eq!(
+                utf16(&mut editor, at, length),
+                Err(Refusal::OutOfRange),
+                "{kind:?} {at} {length}"
+            );
+        }
+        assert_eq!(editor.selected(), 1..5);
+        assert_eq!(utf16(&mut editor, 4, 0), Ok(Outcome::Changed));
+        assert_eq!(editor.selected(), 7..7);
+        let chars = select_range(editor.tree(), id, 2, 1, TextUnit::Chars);
+        assert_eq!(chars, Ok(Outcome::Changed));
+        assert_eq!(editor.selected(), 5..7);
+        editor.settle();
+        assert!(editor.seen.borrow().is_empty());
+    }
+}
+
+#[test]
+fn an_editor_shows_its_committed_text_and_a_password_only_its_length() {
+    for kind in EDITORS {
+        let mut editor = editor(kind, "né", false, "");
+        let id = editor.id;
+        editor.tree().focus_text_field(id);
+        let update = CompositionEvent::Update {
+            text: "XYZ".into(),
+            selection: None,
+        };
+        assert!(apply_composition(editor.tree(), &update));
+        let state = editor_state(editor.app.tree(), id).unwrap();
+        assert!(matches!(&state.value, ShownText::Text(text) if text == "né"));
+        assert_eq!(state.selection, 3..3, "{kind:?}");
+        assert_eq!(state.multiline, kind == Kind::Area);
+        // A range is of the text that the write will change.
+        let range = select_range(editor.tree(), id, 0, 2, TextUnit::Utf16);
+        assert_eq!(range, Ok(Outcome::Held));
+        let long = select_range(editor.tree(), id, 0, 3, TextUnit::Utf16);
+        assert_eq!(long, Err(Refusal::OutOfRange));
+    }
+
+    let mut app = Mikui::new().child(TextField::new("né😀").kind(TextFieldKind::Password));
+    let id = app.tree().get(app.tree().root()).unwrap().children[0];
+    app.tree_mut().set_text_field_value(id, "né😀", 7, Some(1));
+    let state = editor_state(app.tree(), id).unwrap();
+    assert!(matches!(state.value, ShownText::Password { characters: 3 }));
+    assert_eq!(state.selection, 1..3);
 }

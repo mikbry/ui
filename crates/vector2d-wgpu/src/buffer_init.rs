@@ -2,10 +2,7 @@
 //! creation: on a lost device `createBuffer` then throws and wgpu unwraps it,
 //! in the middle of a frame (#1409).
 
-/// A buffer of `size` bytes that holds each of `parts` at its offset. Offsets
-/// and lengths are multiples of [`wgpu::COPY_BUFFER_ALIGNMENT`].
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn create_buffer_with(
+pub(crate) fn create_mapped_buffer_with(
     device: &wgpu::Device,
     label: &str,
     size: u64,
@@ -30,6 +27,13 @@ pub(crate) fn create_buffer_with(
     buffer
 }
 
+/// A buffer of `size` bytes that holds each of `parts` at its offset. Offsets
+/// and lengths are multiples of [`wgpu::COPY_BUFFER_ALIGNMENT`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use create_mapped_buffer_with as create_buffer_with;
+
+/// A buffer of `size` bytes that holds each of `parts` at its offset. Offsets
+/// and lengths are multiples of [`wgpu::COPY_BUFFER_ALIGNMENT`].
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn create_buffer_with(
     device: &wgpu::Device,
@@ -38,14 +42,18 @@ pub(crate) fn create_buffer_with(
     usage: wgpu::BufferUsages,
     parts: &[(usize, &[u8])],
 ) -> wgpu::Buffer {
+    // WebGL maps in memory, which cannot throw.
+    let Some(web_device) = device.as_webgpu() else {
+        return create_mapped_buffer_with(device, label, size, usage, parts);
+    };
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size,
         usage: usage | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    if let (Some(device), Some(target)) = (device.as_webgpu(), buffer.as_webgpu()) {
-        let queue = device.queue();
+    if let Some(target) = buffer.as_webgpu() {
+        let queue = web_device.queue();
         for &(offset, bytes) in parts {
             // A write that fails means a lost device: there is nothing to draw on.
             let _ = queue.write_buffer_with_f64_and_u8_slice(target, offset as f64, bytes);

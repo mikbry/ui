@@ -556,8 +556,14 @@ fn press_route(
 
 /// Whether this is an enabled text editor on screen.
 fn editor_focusable(node: &mikui_runtime::Node, walk: &WalkSnapshot) -> bool {
-    matches!(&node.kind, NodeKind::TextField(field) if !field.disabled)
-        && walk.frames.get(node.id).is_ok()
+    let enabled = match &node.kind {
+        NodeKind::TextField(field) => !field.disabled,
+        NodeKind::Custom { type_name, props } => {
+            type_name == "textarea" && props["disabled"] != true
+        }
+        _ => false,
+    };
+    enabled && walk.frames.get(node.id).is_ok()
 }
 
 /// Whether this element is a panel made of nodes.
