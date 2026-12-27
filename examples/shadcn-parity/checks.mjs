@@ -73,6 +73,8 @@ export const CHECKS = [
   check('button-canvas', 16),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
+  // Measured on a developer machine: the waits between attempts are real time.
+  check('device-loss', 60),
   check('calendar', 27),
   check('card', 11),
   check('carousel', 27),

@@ -1,9 +1,9 @@
 //! Analytic coverage for solid-color quadratic strokes.
 
+use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
 use mikui_vector::{LineCap, LineJoin, PathCommand, Vec2};
 use std::sync::OnceLock;
-use wgpu::util::DeviceExt;
 
 use crate::PlacedStroke;
 

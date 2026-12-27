@@ -66,7 +66,7 @@ use bytemuck::{Pod, Zeroable};
 // both the native `Renderer` and the wasm32-compiled
 // `embedded::EmbeddedRenderer`) needs `create_buffer_init` on every
 // target, same as `embedded.rs`'s own unconditional import of this trait.
-use wgpu::util::DeviceExt;
+use buffer_init::BufferInit as _;
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 use winit::window::Window;
 
@@ -565,6 +565,8 @@ pub mod embedded;
 /// Also used by [`embedded::EmbeddedRenderer::render_into_with_backdrop`]
 /// with an explicit host snapshot, including on WebGPU.
 mod backdrop;
+
+mod buffer_init;
 
 /// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
 /// `Primitive::PopLayer` composite disabled chrome at group opacity.

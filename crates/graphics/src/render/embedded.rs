@@ -120,7 +120,7 @@ use super::{
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
 
-use wgpu::util::DeviceExt;
+use super::buffer_init::BufferInit as _;
 
 #[path = "embedded_backdrop.rs"]
 mod embedded_backdrop;
