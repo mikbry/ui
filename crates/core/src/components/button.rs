@@ -21,6 +21,7 @@ pub struct Button {
     disabled: bool,
     full_width: bool,
     submit: bool,
+    placeholder: bool,
     command: Option<element_command::ButtonCommand>,
     feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
     details: Option<Box<ButtonDetails>>,
@@ -42,6 +43,7 @@ impl Button {
             disabled: false,
             full_width: false,
             submit: false,
+            placeholder: false,
             command: None,
             feedback_icon: None,
             details: None,
@@ -71,6 +73,13 @@ impl Button {
     /// Fill the available inline width while keeping the button's chosen size.
     pub fn full_width(mut self, full_width: bool) -> Self {
         self.full_width = full_width;
+        self
+    }
+
+    /// Write the label and icons in the muted colour, as a picker's trigger
+    /// does while nothing is chosen.
+    pub fn placeholder(mut self, empty: bool) -> Self {
+        self.placeholder = empty;
         self
     }
 
@@ -313,6 +322,11 @@ impl LowerToTree for Button {
         if submit {
             tree.set_binding(id, crate::headless::form::Role::Submit);
         }
+        if self.placeholder {
+            let muted = mikui_style::element::Paint::MutedForeground;
+            tree.set_presentation(id, mikui_style::element::Foreground(muted));
+            tree.set_presentation(id, mikui_style::element::HoverForeground(muted));
+        }
         if let Some(details) = self.details.take() {
             let NodeKind::Button(props) = &mut tree.get_mut(id).unwrap().kind else {
                 unreachable!("push_button creates a Button");
@@ -383,6 +397,26 @@ pub(crate) fn description_link(tree: &mut mikui_runtime::AppTree, id: mikui_runt
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_placeholder_is_written_in_the_muted_colour() {
+        use super::super::Mikui;
+        use mikui_style::element::{Foreground, HoverForeground, Paint};
+        let (tree, _) = Mikui::new()
+            .child(super::Button::new("Pick").placeholder(true))
+            .child(super::Button::new("Done").placeholder(false))
+            .into_parts();
+        let ids = tree.get(tree.root()).unwrap().children.clone();
+        let tone = |id| {
+            (
+                tree.presentation::<Foreground>(id).map(|tone| tone.0),
+                tree.presentation::<HoverForeground>(id).map(|tone| tone.0),
+            )
+        };
+        let muted = Some(Paint::MutedForeground);
+        assert_eq!(tone(ids[0]), (muted, muted));
+        assert_eq!(tone(ids[1]), (None, None));
+    }
+
     use super::*;
     use crate::components::{icon::glyph, Mikui};
     use mikui_runtime::NodeKind;

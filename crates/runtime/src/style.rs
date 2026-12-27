@@ -435,6 +435,10 @@ pub struct ResolvedStyle {
     /// Text size + weight + alignment.
     pub text_size: Option<TextSize>,
     pub font_medium: bool,
+    /// `font-normal`: the regular weight, where a component has a heavier one
+    /// of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub font_normal: bool,
     pub font_semibold: bool,
     pub font_bold: bool,
     pub text_center: bool,
@@ -740,6 +744,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "text-2xl" => out.text_size = Some(TextSize::Xl2),
         "text-4xl" => out.text_size = Some(TextSize::Xl4),
         "font-medium" => out.font_medium = true,
+        "font-normal" => out.font_normal = true,
         "font-semibold" => out.font_semibold = true,
         "font-bold" => out.font_bold = true,
         "text-center" => out.text_center = true,

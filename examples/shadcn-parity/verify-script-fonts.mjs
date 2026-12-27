@@ -323,6 +323,45 @@ function compare(pane, where, component, reference, actual) {
   return matched;
 }
 
+// The two panes of ours against each other: each text has the same lines on the
+// canvas as in the DOM pane, each as wide within a pixel. A difference that is
+// listed for the pane "dom-gpu" must still be there.
+const direct = { compared: 0, listed: 0 };
+function comparePanes(key, dom, gpu) {
+  const [component] = key.split(' ');
+  // As against the reference, code and the modifier keys are left out.
+  const group = list => {
+    const found = new Map();
+    for (const item of list) {
+      const text = normal(item.text);
+      if (text && !KEYS.test(text) && (component !== 'code-block' || hasScript(text))) {
+        found.set(text, [...found.get(text) ?? [], item]);
+      }
+    }
+    return found;
+  };
+  const [inDom, onCanvas] = [group(dom), group(gpu)];
+  for (const text of new Set([...inDom.keys(), ...onCanvas.keys()])) {
+    const [a, b] = [inDom.get(text) ?? [], onCanvas.get(text) ?? []];
+    const wrong = a.length !== b.length ? [`${a.length} in the DOM pane, ${b.length} on the canvas`] : a.flatMap((item, index) => {
+      const got = b[index];
+      if (item.lines.length !== got.lines.length) return [`${item.lines.length} line(s) in the DOM pane, ${got.lines.length} on the canvas`];
+      return item.lines.flatMap(([words, left, right], line) => {
+        const [mine, from, to] = got.lines[line];
+        if (normal(mine) !== normal(words)) return [`line ${line + 1} is "${words}" in the DOM pane, "${mine}" on the canvas`];
+        if (Math.abs((to - from) - (right - left)) <= 1) return [];
+        return [`line ${line + 1} is ${(right - left).toFixed(1)}px wide in the DOM pane (${styleOf(item)}), ${(to - from).toFixed(1)}px on the canvas (${styleOf(got)})`];
+      });
+    });
+    if (!wrong.length) {
+      direct.compared += a.length;
+    } else if (difference('dom-gpu', component, entry => entry.texts?.includes(text))) {
+      usedDifferences.add(`${component} dom-gpu ${text}`);
+      direct.listed += 1;
+    } else failures.push(`dom against canvas ${key} "${text.slice(0, 60)}": ${wrong.join('; ')}`);
+  }
+}
+
 const settle = cdp => evaluate(cdp,
   'document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))))',
   { awaitPromise: true });
@@ -458,6 +497,10 @@ try {
       if (!matched) failures.push(`${where}: no text was compared`);
     }
   }
+  for (const [key, shown] of dom) {
+    if (!key.startsWith('picker') && gpu.has(key)) comparePanes(key, shown, gpu.get(key));
+  }
+  console.log(`dom against canvas: ${direct.compared} texts alike, ${direct.listed} listed differences`);
   const missingCanvas = components.filter(id => noCanvasHost.has(id));
   const reasons = new Map();
   for (const { where, text, reason } of leftOut) {
@@ -479,6 +522,7 @@ try {
       }
     }
     // Far under what runs today, so that a pane that shows nothing cannot pass.
+    if (direct.compared < 800) failures.push(`only ${direct.compared} texts alike in the two panes, expected at least 800`);
     for (const [pane, least] of [['dom', 1100], ['gpu', 1080]]) {
       if (compared[pane] < least) failures.push(`${pane}: only ${compared[pane]} texts compared, expected at least ${least}`);
     }

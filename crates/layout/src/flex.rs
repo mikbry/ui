@@ -1214,7 +1214,9 @@ fn is_skeleton(node: &Node) -> bool {
 fn upright_separator(node: &Node, measure: &dyn LeafMeasure) -> Option<bool> {
     match &node.kind {
         NodeKind::Custom { type_name, props }
-            if type_name == "separator" && measure.paints_allotted_width(type_name, props) =>
+            if type_name == "separator"
+                && measure.paints_allotted_width(type_name, props)
+                && measure.custom_container_insets(node).is_none() =>
         {
             Some(props["orientation"] == "vertical")
         }
@@ -1247,6 +1249,16 @@ fn asked_width(
     measure: &dyn LeafMeasure,
 ) -> Option<f32> {
     share_width(style, inner).or_else(|| flat_rule(node, style, measure).then_some(inner))
+}
+
+/// A `Button`'s `w-*`, within its `max-w-*`, as a browser sizes it. `None`
+/// leaves it as wide as its content, or as the side of a square one.
+fn authored_button_width(tree: &AppTree, node: &Node, viewport_width: f32) -> Option<f32> {
+    if square_side(tree, node).is_some() {
+        return None;
+    }
+    let style = &node.resolved.at_viewport(viewport_width);
+    explicit_width_px(style).map(|width| max_width_px(style).map_or(width, |max| width.min(max)))
 }
 
 /// Whether a leaf takes the width its parent allots, instead of its measured
@@ -1638,7 +1650,9 @@ fn natural_width(
                 + pad_x * 2.0
         }
         NodeKind::Button(b) => {
-            button_layout_size(tree, node, b, measure, viewport_width, None).width
+            authored_button_width(tree, node, viewport_width).unwrap_or_else(|| {
+                button_layout_size(tree, node, b, measure, viewport_width, None).width
+            })
         }
         NodeKind::TextField(f) => {
             measure
@@ -1895,7 +1909,9 @@ fn min_content_width(
                 + pad_x * 2.0
         }
         NodeKind::Button(b) => {
-            button_layout_size(tree, node, b, measure, viewport_width, None).width
+            authored_button_width(tree, node, viewport_width).unwrap_or_else(|| {
+                button_layout_size(tree, node, b, measure, viewport_width, None).width
+            })
         }
         // See `TEXT_FIELD_MIN_WIDTH_PX`'s doc comment: a text field fills
         // whatever width it's given, so its floor is a small fixed
@@ -2219,6 +2235,9 @@ fn layout_subtree_inner(
                 Some(avail_width.max(0.0)),
             );
             let mut size = intrinsic;
+            if let Some(width) = authored_button_width(tree, node, viewport_width) {
+                size.width = width;
+            }
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
             }

@@ -591,6 +591,8 @@ struct WalkTraversal<'a> {
     // Paint an elevated branch last at each level, keeping its transforms
     // and clipping ancestors intact. Layout positions stay in tree order.
     raised: std::collections::HashSet<NodeId>,
+    /// The focused node and its ancestors.
+    focus_path: std::collections::HashSet<NodeId>,
     saw_custom: bool,
     floating_clip_depth: usize,
     floating: Vec<FloatingPaint>,
@@ -781,6 +783,9 @@ struct CacheKey {
     /// Zero except on the paths to selected texts, where it changes with the
     /// selection.
     selection: u64,
+    /// `None` except on the path to the focused node, where it is what the open
+    /// clips leave: the form of a focus ring depends on it.
+    ring_clip: Option<Rect>,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -1372,7 +1377,11 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 line_height,
                 TextAlign::Start,
                 None,
-                label_style.weight,
+                if style.font_normal {
+                    FontWeight::Regular
+                } else {
+                    label_style.weight
+                },
             )
             .size
             .width;
@@ -1389,7 +1398,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         let Some(parts) = button
             .details
             .as_deref()
-            .and_then(|details| SizedButton::new(details, &button.label, self))
+            .and_then(|details| SizedButton::new(details, &button.label, style, self))
         else {
             return self.measure_button(&button.label, button.variant, style, max_width_px);
         };
@@ -4058,6 +4067,7 @@ fn walk_app_tree_inner_with_snapshot(
     }
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
     logical_focus = logical_focus.filter(|&id| tree.get(id).is_some());
+    stats.focus_path = std::iter::successors(focused_node, |&id| tree.get(id)?.parent).collect();
     // Rows are mounted by now.
     if let Some(selection) = selection.as_deref_mut() {
         selection.prepare(tree, options.viewport.width, popovers);
@@ -4656,6 +4666,11 @@ fn walk_node_or_cached(
         selection: layout
             .selection
             .map_or(0, |selection| selection.key(node.id)),
+        ring_clip: stats
+            .focus_path
+            .contains(&node.id)
+            .then(|| open_clip(ctx.scene))
+            .flatten(),
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -5824,34 +5839,55 @@ fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
     })
 }
 
-/// Whether an open clip of `scene` would cut a part of `outer`.
-fn clip_cuts(scene: &Scene, outer: Rect) -> bool {
-    let mut clips = Vec::new();
+/// The part of the canvas that the open clips of `scene` leave, `None` without
+/// one.
+fn open_clip(scene: &Scene) -> Option<Rect> {
+    let mut clips: Vec<Rect> = Vec::new();
     for primitive in &scene.primitives {
         match primitive {
-            Primitive::PushClip(clip) | Primitive::PushClipRounded(clip, _) => clips.push(*clip),
+            Primitive::PushClip(clip) | Primitive::PushClipRounded(clip, _) => {
+                clips.push(clips.last().map_or(*clip, |open| open.intersect(*clip)));
+            }
+            // A selection pass ends with a `PopClip` too.
+            Primitive::PushSelectionPass(..) => {
+                clips.push(
+                    clips
+                        .last()
+                        .copied()
+                        .unwrap_or(Rect::new(Point::new(0.0, 0.0), scene.viewport)),
+                );
+            }
             Primitive::PopClip => {
                 clips.pop();
             }
             _ => {}
         }
     }
-    let cuts = |clip: &Rect| {
-        const SLACK: f32 = 0.01;
-        outer.origin.x < clip.origin.x - SLACK
-            || outer.origin.y < clip.origin.y - SLACK
-            || outer.width_end() > clip.width_end() + SLACK
-            || outer.height_end() > clip.height_end() + SLACK
-    };
-    clips.iter().any(cuts)
+    clips.pop()
+}
+
+/// Whether `clip` would cut a part of `outer`.
+fn cuts(clip: Rect, outer: Rect) -> bool {
+    const SLACK: f32 = 0.01;
+    outer.origin.x < clip.origin.x - SLACK
+        || outer.origin.y < clip.origin.y - SLACK
+        || outer.width_end() > clip.width_end() + SLACK
+        || outer.height_end() > clip.height_end() + SLACK
+}
+
+/// Whether an open clip of `scene` would cut a part of `outer`.
+fn clip_cuts(scene: &Scene, outer: Rect) -> bool {
+    open_clip(scene).is_some_and(|clip| cuts(clip, outer))
 }
 
 /// A 2 px line 3 px outside `rect`, as `outline-offset: 3px` places it; inside
-/// the box where a clip would cut it.
+/// the box where a clip or the edge of the canvas would cut it.
 fn emit_offset_outline(scene: &mut Scene, rect: Rect, radius: f32, color: Color) {
     const OFFSET: f32 = crate::components::FOCUS_RING_HALO_WIDTH_PX;
     const WIDTH: f32 = 2.0;
-    if clip_cuts(scene, rect.expand(OFFSET + WIDTH)) {
+    let outer = rect.expand(OFFSET + WIDTH);
+    let canvas = Rect::new(Point::new(0.0, 0.0), scene.viewport);
+    if cuts(canvas, outer) || clip_cuts(scene, outer) {
         emit_inset_focus_ring(scene, rect, radius, color);
         return;
     }
@@ -7854,6 +7890,7 @@ impl SizedButton {
     fn new(
         details: &mikui_runtime::ButtonDetails,
         label: &str,
+        style: &ResolvedStyle,
         measure: &WgpuLeafMeasure<'_>,
     ) -> Option<Self> {
         let size = details.size.map(mikui_runtime::ButtonSize::as_str);
@@ -7868,7 +7905,7 @@ impl SizedButton {
                     metrics.line_height,
                     TextAlign::Start,
                     None,
-                    if metrics.font_weight == 400 {
+                    if metrics.font_weight == 400 || style.font_normal {
                         FontWeight::Regular
                     } else {
                         FontWeight::Medium
@@ -8012,7 +8049,8 @@ fn render_button(
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
-    let sized = details.and_then(|details| SizedButton::new(details, &button.label, measure));
+    let sized = details
+        .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure));
     let (
         mut style,
         mut fill,
@@ -8047,10 +8085,14 @@ fn render_button(
         style.label_style.font_size_px = parts.metrics.font_size;
         style.label_style.line_height_px = parts.metrics.line_height;
     }
+    if node.resolved.font_normal {
+        style.label_style.weight = FontWeight::Regular;
+    }
     if details.is_some_and(|d| d.rounded) {
         style.corner_radius = rect.size.height / 2.0;
     }
-    if let Some((bubble_fill, ink, radius, border)) = conversation::bubble_colors(ctx, node) {
+    let bubble = conversation::bubble_colors(ctx, node);
+    if let Some((bubble_fill, ink, radius, border)) = bubble {
         let hover = ctx.hovered_node == Some(node.id) && !button.disabled;
         fill = if hover {
             bubble_fill.lerp(theme.tokens.primary, 0.08)
@@ -8110,7 +8152,8 @@ fn render_button(
     let focused = !button.disabled && ctx.focused_node == Some(node.id);
     // A Breadcrumb link is a plain link: it takes the browser's own outline.
     // Another button in a Breadcrumb keeps the Button's ring.
-    let plain_link = details.is_some_and(|details| details.href.is_some())
+    let plain_link = variant == ThemeButtonVariant::Link
+        && details.is_some_and(|details| details.href.is_some())
         && node
             .parent
             .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
@@ -8305,7 +8348,14 @@ fn render_button(
     if chrome != rect {
         ctx.scene.push_clip(rect);
     }
-    if sized.is_some() && !grouped && !calendar_day && base_stroke.a <= 0.0 {
+    // With no idle border, or with the focus one, the fill stops inside it. A
+    // bubble has its fill up to its edge.
+    if sized.is_some()
+        && !grouped
+        && !calendar_day
+        && bubble.is_none()
+        && (base_stroke.a <= 0.0 || focused)
+    {
         crate::components::clipped_button_box(
             ctx.scene,
             chrome,

@@ -13,6 +13,11 @@ const item = {name: 'item', slot: 'item'};
 const inputGroup = {name: 'input-group', slot: 'input-group'};
 const track = {name: 'track', slot: 'slider-track', own: true};
 const separator = {name: 'separator', slot: 'separator', horizontal: true};
+// A Date Picker's trigger: ours by its class, the reference's as the button
+// that has its popup.
+// Not in the `time` row, where the browser's own time field, as wide as the
+// machine's clock format needs, decides what is left for it.
+const trigger = {name: 'trigger', slot: 'date-picker-example', reference: 'popover-trigger'};
 const examples = {
   spinner: {demo: [item], 'input-group': [inputGroup], rtl: [item]},
   slider: {demo: [track], range: [track], multiple: [track], vertical: [track], controlled: [track], disabled: [track],
@@ -30,7 +35,8 @@ const examples = {
   'code-block': {demo: [], basic: [], tabs: []},
   collapsible: {demo: [], basic: [], settings: [], 'file-tree': [], rtl: []},
   combobox: {multiple: [], rtl: []},
-  'date-picker': {'natural-language': []},
+  'date-picker': {demo: [trigger], time: [], 'natural-language': [], rtl: [trigger]},
+  'input-group': {rtl: [inputGroup]},
   select: {invalid: []},
 };
 // Boxes that differ for a cause other than how a width is resolved. An entry
@@ -54,18 +60,30 @@ const known = [
     cause: 'the DOM stylesheet has no rule for max-w-87'},
   {component: 'collapsible', row: 'rtl', box: 'outer', panes: ['gpu'], widths: [640],
     cause: 'the example authors max-w-87, 348 px; the reference is 350 px wide'},
+  {component: 'input-group', row: 'rtl', box: 'outer', panes: ['dom', 'gpu'], widths: [640, 320],
+    cause: 'the reference example is a w-full max-w-sm box around its centred column; ours is the column'},
+  {component: 'input-group', row: 'rtl', box: 'input-group', panes: ['dom'], widths: [640, 320],
+    cause: 'the column is as wide as its content: the DOM add-on has no gap or end padding at its spinner, 283 px for 295'},
+  {component: 'input-group', row: 'rtl', box: 'input-group', panes: ['gpu'], widths: [640, 320],
+    cause: 'the column is as wide as its content: a canvas text field counts as wide as its placeholder, 261 px for 295'},
 ];
 const widths = [640, 320];
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 
 // In the reference and DOM pages: each example's box and the boxes inside it.
 function pageBoxes(reference) {
+  // An element's children that have boxes: those of a `display: contents`
+  // wrapper stand for it, and what is not displayed is left out.
+  const boxed = element => [...element.children].filter(child => !(child instanceof SVGElement)).flatMap(child => {
+    const {display} = getComputedStyle(child);
+    return display === 'contents' ? boxed(child) : display === 'none' ? [] : [child];
+  });
   const describe = element => {
     const {x, width, height} = element.getBoundingClientRect();
     return {slot: element.dataset.slot, class: element.getAttribute('class') ?? '',
       select: element.dataset.slot === 'native-select-wrapper', box: [x, width, height],
       // Icons are left out: a turning one's box never stops changing.
-      children: [...element.children].filter(child => !(child instanceof SVGElement)).map(describe)};
+      children: boxed(element).map(describe)};
   };
   if (reference) {
     return [...document.querySelectorAll('[data-example]')].map(row => {
@@ -78,7 +96,7 @@ function pageBoxes(reference) {
     let body = row.lastElementChild.firstElementChild;
     if (body.classList.contains('justify-center')) body = body.firstElementChild;
     const id = [...row.classList].find(name => name.startsWith('sample-id-')).slice('sample-id-'.length);
-    return {id, example: describe(body.firstElementChild)};
+    return {id, example: describe(boxed(body)[0])};
   });
 }
 
@@ -104,7 +122,8 @@ function exampleRoot(example) {
 const within = (node, matches) => [node, ...node.children.flatMap(child => within(child, () => true))].filter(matches);
 
 function partBoxes(root, part, pane) {
-  let found = within(root, node => node.slot === part.slot || node.class.split(' ').includes(part.slot));
+  const slot = pane === 'reference' && part.reference || part.slot;
+  let found = within(root, node => node.slot === slot || node.class.split(' ').includes(slot));
   if (!found.length && part.own && pane !== 'reference') {
     found = within(root, node => node.slot === 'slider' || /(^| )slider( |$)/.test(node.class));
   }
@@ -200,7 +219,7 @@ try {
       }
     }
     // A little under what runs today, so that rows cannot drop out unseen.
-    if (compared < 305) failures.push(`only ${compared} boxes compared, expected at least 305`);
+    if (compared < 345) failures.push(`only ${compared} boxes compared, expected at least 345`);
   }
   assert.equal(failures.length, 0, `${failures.length} failure(s):\n${failures.join('\n')}`);
   console.log('Verified authored widths');
