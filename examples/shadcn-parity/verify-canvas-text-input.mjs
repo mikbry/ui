@@ -285,7 +285,7 @@ async function accessibility(cdp, page) {
     removes('line-breaks', 3, 5, 'a\r\nbd'));
 
   await check('canvas tool write of the composing text', async () => {
-    const id = 'case-5-line';
+    const id = 'case-2-line';
     await page.enter(id);
     await settles(async () => (await page.focused()).name, id, 'focus');
     const text = `${await page.text(id)}に`;
