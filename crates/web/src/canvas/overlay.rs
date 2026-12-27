@@ -748,9 +748,19 @@ impl CanvasApp {
     }
 
     /// The ScrollArea ancestors above an out-of-flow panel do not move
-    /// its controls and should never scroll to reveal one.
+    /// its controls and should never scroll to reveal one. An open
+    /// `AlertDialog` is such a panel too, but no layer of `self.overlay`.
     pub(super) fn overlay_scroll_parent(&self, target: NodeId, parent: NodeId) -> bool {
-        self.overlay.scroll_parent(self.core.tree(), target, parent)
+        use mikui_core::components::alert_dialog;
+        let tree = self.core.tree();
+        let dialog = alert_dialog::open_trigger_ids(tree)
+            .into_iter()
+            .next()
+            .filter(|&trigger| {
+                target != trigger && alert_dialog::trigger_for(tree, target) == Some(trigger)
+            });
+        self.overlay.scroll_parent(tree, target, parent)
+            && dialog.is_none_or(|trigger| alert_dialog::trigger_for(tree, parent) == Some(trigger))
     }
 
     pub(super) fn focus_overlay_target(&mut self, target: NodeId) {
@@ -803,6 +813,14 @@ impl CanvasApp {
             }
             if app.scroll_into_view(target) {
                 app.rebuild_and_render();
+                if app.interaction.focused_node != Some(target) {
+                    return None;
+                }
+            }
+            // The new scene can ask for the move that is under way here. Left
+            // for the end of this update, it would start over instead.
+            if app.overlay.page_focus == Some(target) {
+                app.overlay.page_focus = None;
             }
             Some((app.links.anchor(target).cloned(), app.canvas.clone()))
         });
