@@ -677,7 +677,9 @@ impl Form {
                     },
                 );
                 let value = m.input(i).unwrap_or_default();
-                if matches!(tree.get(editor).map(|n|&n.kind),Some(NodeKind::TextField(field)) if field.value!=value)
+                // While composing, the model still has the text from before.
+                if !tree.is_composing(editor)
+                    && matches!(tree.get(editor).map(|n|&n.kind),Some(NodeKind::TextField(field)) if field.value!=value)
                 {
                     tree.set_text_field_value(editor, value, value.len(), None);
                 }

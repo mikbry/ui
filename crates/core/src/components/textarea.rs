@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use mikui_runtime::reconcile::Facts;
-use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use mikui_runtime::{ActionValue, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -24,9 +26,15 @@ const FACTS: Facts = Facts {
 /// every backend drives them through [`edit`], the one write-back path,
 /// rather than each backend reimplementing caret/selection logic.
 ///
-/// Unlike [`super::TextField`], it has no `.on_change(...)` yet. The current
-/// value lives in the tree itself — any code holding a `NodeId` and the tree
-/// reads it back directly.
+/// [`on_change`](Self::on_change) reports each change the user makes, as on
+/// [`super::TextField`]. The current value also lives in the tree, so code
+/// holding a `NodeId` and the tree can read it back.
+///
+/// An input method composition reports once, when it ends, if it changed the
+/// text. A program's write during it
+/// ([`AppTree::set_custom_props`]) is held until the end and dropped if the
+/// text changed, as described by
+/// [`AppTree::begin_text_composition`].
 pub struct Textarea {
     value: String,
     placeholder: String,
@@ -36,6 +44,7 @@ pub struct Textarea {
     html_id: Option<String>,
     accessible_name: Option<String>,
     class: String,
+    on_change: Option<Rc<dyn Fn(String)>>,
     origin: crate::origin::Origin,
 }
 
@@ -52,7 +61,16 @@ impl Textarea {
             html_id: None,
             accessible_name: None,
             class: String::new(),
+            on_change: None,
         }
+    }
+
+    /// Call `handler` with the new text after each change the user makes.
+    /// Moving the caret or the selection, and a write by the program, report
+    /// nothing.
+    pub fn on_change(mut self, handler: impl Fn(String) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
     }
 
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
@@ -139,6 +157,15 @@ impl LowerToTree for Textarea {
         }
         let id = tree.push_custom(parent, "textarea", props, class)?;
         tree.set_facts(id, &FACTS);
+        if let Some(handler) = self.on_change.take() {
+            let action = tree.actions_mut().register_local(move |ctx| {
+                if let Some(ActionValue::Text(text)) = ctx.take_value() {
+                    handler(text);
+                    ctx.mark_dirty();
+                }
+            });
+            tree.set_text_change_action(id, action);
+        }
         if self.autosize {
             tree.set_presentation(
                 id,
@@ -178,8 +205,12 @@ impl LowerToTree for Textarea {
 /// line in between clamped it to — see
 /// [`TextareaEditState::with_preferred_column`]'s own doc.
 ///
+/// This is the user's path: a changed text is queued for the change handler,
+/// except during a composition (see [`AppTree::edit_textarea`]). Hosts then
+/// fire what [`AppTree::take_action_report`] returns.
+///
 /// Returns `false` (and does not call `f`) if `id` isn't a `"textarea"`
-/// node, or the node is disabled.
+/// node, or the node is disabled and not composing.
 pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditState)) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
@@ -194,7 +225,8 @@ pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditStat
         .get("disabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    if disabled {
+    // A field disabled during a composition still takes the final text.
+    if disabled && !tree.is_composing(id) {
         return false;
     }
 
@@ -218,8 +250,18 @@ pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditStat
     new_props["caret"] = json!(state.caret());
     new_props["anchor"] = json!(state.anchor());
     new_props["preferred_column"] = json!(state.preferred_column());
-    tree.set_custom_props(id, &new_props);
+    tree.edit_textarea(id, &new_props);
     true
+}
+
+/// Before a write that changes something else: leave the text of a composing
+/// textarea out, so that it does not count as a write of it.
+pub(crate) fn leave_text(tree: &AppTree, id: NodeId, props: &mut serde_json::Value) {
+    if let (true, Some(props)) = (tree.is_composing(id), props.as_object_mut()) {
+        for key in FACTS.own_props {
+            props.remove(*key);
+        }
+    }
 }
 
 #[cfg(test)]

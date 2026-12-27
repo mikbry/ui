@@ -3161,7 +3161,7 @@ impl CanvasApp {
     /// [`PointerState::on_press`]) to a caret position inside its
     /// `TextField`, if `armed` names a live, enabled one — writing the
     /// resolved caret straight into the tree via
-    /// `AppTree::set_text_field_value`, collapsing any prior selection
+    /// `AppTree::edit_text_field`, collapsing any prior selection
     /// (`anchor: None`), matching a plain, non-Shift click. Previously only
     /// [`CanvasApp::handle_text_field_focus_click`] (on release) touched a
     /// clicked field at all, and only to focus it — never to move the
@@ -3170,7 +3170,7 @@ impl CanvasApp {
     /// missed every `TextField` (nothing to drag-select).
     ///
     /// #459: restarts the caret blink whenever this actually moves the
-    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret (`edit_text_field`'s own `bool` return — the "did the
     /// caret's position actually change" signal, independent of whether
     /// focus itself changed). A click within a field that's *already*
     /// focused reaches this same path but never touches
@@ -3199,7 +3199,7 @@ impl CanvasApp {
         let changed = self
             .core
             .tree_mut()
-            .set_text_field_value(node_id, &value, caret, None);
+            .edit_text_field(node_id, &value, caret, None);
         if changed {
             self.restart_caret_blink();
         }
@@ -3270,10 +3270,10 @@ impl CanvasApp {
         ) else {
             return;
         };
-        let changed =
-            self.core
-                .tree_mut()
-                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        let changed = self
+            .core
+            .tree_mut()
+            .edit_text_field(node_id, &value, caret, Some(anchor));
         if changed {
             self.restart_caret_blink();
         }
@@ -3366,7 +3366,7 @@ impl CanvasApp {
         let changed = self
             .core
             .tree_mut()
-            .set_text_field_value(node_id, &value, end, anchor);
+            .edit_text_field(node_id, &value, end, anchor);
         if changed {
             self.restart_caret_blink();
         }
@@ -3401,10 +3401,10 @@ impl CanvasApp {
             _ => return None,
         };
         let anchor = (!value.is_empty()).then_some(0);
-        let changed =
-            self.core
-                .tree_mut()
-                .set_text_field_value(node_id, &value, value.len(), anchor);
+        let changed = self
+            .core
+            .tree_mut()
+            .edit_text_field(node_id, &value, value.len(), anchor);
         if changed {
             self.restart_caret_blink();
         }

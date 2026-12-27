@@ -152,7 +152,7 @@ async function open(url, selector, run) {
     await until(cdp, `!!document.querySelector(${JSON.stringify(selector)})`, `${url}: nothing matches ${selector}`);
     await evaluate(cdp, `document.fonts.ready.then(${settle})`, { awaitPromise: true });
     await run(cdp);
-  });
+  }, { coldStart: true });
 }
 
 const motion = (cdp, value) => cdp.send('Emulation.setEmulatedMedia', { features: [
@@ -293,7 +293,7 @@ async function readCanvas(url, kind, animation, lowest) {
     // Read before asking the painter, which would draw the canvas again.
     read.stillPixels = await canvasPixels(read.rest.nodes);
     read.still = await run(report);
-  });
+  }, { coldStart: true });
   return read;
 }
 
@@ -499,7 +499,7 @@ async function verifyPart(system, data, id, spec, theme, dir) {
     await withPage(`${origin}/${address}`, async cdp => {
       const found = await evaluate(cdp, inPage(list => list.map(rgba), wantedColors));
       wantedColors.forEach((color, i) => colors.set(color, found[i]));
-    });
+    }, { coldStart: true });
   }
 
   const domList = dom.styles.map((item, i) => ({ ...item, animation: dom.animations[i], still: dom.still[i] }));

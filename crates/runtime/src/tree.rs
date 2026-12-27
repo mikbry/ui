@@ -710,10 +710,16 @@ pub struct AppTree {
     building: bool,
     /// Values waiting for a host to fire their handlers, oldest first.
     reports: std::collections::VecDeque<(ActionId, ActionValue)>,
-    /// What each composing `TextField` had before its composition, and what
-    /// waits for its end. Kept off the node, so its revision does not move.
-    /// Never printed.
+    /// What each composing `TextField` or textarea had before its composition,
+    /// and what waits for its end. Kept off the node, so its revision does not
+    /// move. Never printed.
     compositions: std::collections::HashMap<NodeId, Composition>,
+    /// Held text that the end of a composition put on screen, until a
+    /// component takes it. Never printed.
+    shown_held: std::collections::HashMap<NodeId, String>,
+    /// Held writes that the end of a composition dropped, with its start and
+    /// ended texts, until [`AppTree::show_dropped_held_text`] is asked.
+    dropped_held: std::collections::HashMap<NodeId, (String, String, HeldText)>,
     /// How far [`AppTree::position_among_unkeyed`] has counted under a parent.
     counted: std::cell::RefCell<std::collections::HashMap<NodeId, Counted>>,
 }
@@ -727,13 +733,6 @@ struct Counted {
     last: Option<NodeId>,
     kinds: std::collections::HashMap<(std::mem::Discriminant<NodeKind>, Option<String>), usize>,
     seen: std::collections::HashSet<NodeId>,
-}
-
-#[derive(Clone)]
-struct Composition {
-    before: String,
-    /// The text of the latest run, where the view decides it.
-    decided: Option<String>,
 }
 
 /// The binding that names a `TextField`'s change handler.
@@ -998,6 +997,8 @@ impl AppTree {
             // The draft collects only its own reports.
             reports: Default::default(),
             compositions: self.compositions.clone(),
+            shown_held: self.shown_held.clone(),
+            dropped_held: self.dropped_held.clone(),
             counted: Default::default(),
         };
         let result = edit(&mut draft);
@@ -1011,6 +1012,8 @@ impl AppTree {
             std::mem::swap(&mut self.collections, &mut draft.collections);
             self.actions.swap_allocations(&mut draft.actions);
             std::mem::swap(&mut self.compositions, &mut draft.compositions);
+            std::mem::swap(&mut self.shown_held, &mut draft.shown_held);
+            std::mem::swap(&mut self.dropped_held, &mut draft.dropped_held);
             self.reports.append(&mut draft.reports);
         }
         (result, draft)
@@ -1033,6 +1036,8 @@ impl AppTree {
             building: false,
             reports: Default::default(),
             compositions: Default::default(),
+            shown_held: Default::default(),
+            dropped_held: Default::default(),
             counted: Default::default(),
         };
         // The root is allocated like any other node so its NodeId follows the
@@ -2517,6 +2522,10 @@ impl AppTree {
     /// `mikui_graphics::components::text_field`'s caret-placement math) —
     /// clamping here means every caller gets that safety for free instead
     /// of re-deriving it three times.
+    ///
+    /// While the field composes, the write is held (see
+    /// [`begin_text_composition`](Self::begin_text_composition)) and this
+    /// returns `false`, as nothing on screen changes.
     pub fn set_text_field_value(
         &mut self,
         id: NodeId,
@@ -2527,14 +2536,19 @@ impl AppTree {
         if self.refuses_text(id, value) {
             return false;
         }
-        let changed = self.update_text_field(id, value, caret, anchor, None);
-        self.replace_composition_base(id, changed);
-        changed.0
+        if self.is_composing(id) {
+            self.hold_field_write(id, value, caret, anchor);
+            return false;
+        }
+        // The last write wins, also when it repeats the text on screen.
+        self.dropped_held.remove(&id);
+        self.update_text_field(id, value, caret, anchor, None).0
     }
 
     fn refuses_text(&self, id: NodeId, value: &str) -> bool {
+        let start = self.composition_start(id);
         self.get(id).is_some_and(|node| {
-            matches!(&node.kind, NodeKind::TextField(field) if field.value != value)
+            matches!(&node.kind, NodeKind::TextField(field) if start.unwrap_or(&field.value) != value)
                 && node
                     .class
                     .raw()
@@ -2551,7 +2565,8 @@ impl AppTree {
     /// runs inside this call.
     ///
     /// Nothing is queued for a disabled field, or during a composition (see
-    /// [`begin_text_composition`](Self::begin_text_composition)).
+    /// [`begin_text_composition`](Self::begin_text_composition)). A field made
+    /// read-only during a composition takes the user's edits until the end.
     pub fn edit_text_field(
         &mut self,
         id: NodeId,
@@ -2559,90 +2574,44 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
-        if self.refuses_text(id, value) {
+        // Made read-only meanwhile: refusing would lose the composed text.
+        if !self.is_composing(id) && self.refuses_text(id, value) {
             return false;
         }
         let (changed, text_changed) = self.update_text_field(id, value, caret, anchor, None);
-        if text_changed && !self.compositions.contains_key(&id) {
-            self.queue_text_report(id);
+        if text_changed {
+            if self.is_composing(id) {
+                self.forget_preedit(id);
+            } else {
+                self.queue_text_report(id);
+            }
         }
         changed
     }
 
-    fn queue_text_report(&mut self, id: NodeId) {
-        let Some(action) = self.text_change_action(id) else {
-            return;
+    /// A user's edit of a textarea: `props` replace the node's, also during a
+    /// composition. When the text changes, a report is queued as for
+    /// [`edit_text_field`](Self::edit_text_field). Returns whether anything
+    /// changed.
+    pub fn edit_textarea(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
+        let text = |tree: &Self| match tree.get(id).map(|node| &node.kind) {
+            Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+                Some(props["value"].clone())
+            }
+            _ => None,
         };
-        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
-            if !field.disabled {
-                let value = ActionValue::Text(field.value.clone());
-                self.reports.push_back((action, value));
+        let Some(before) = text(self) else {
+            return false;
+        };
+        let changed = self.write_custom_props(id, props);
+        if text(self) != Some(before) {
+            if self.is_composing(id) {
+                self.forget_preedit(id);
+            } else {
+                self.queue_text_report(id);
             }
         }
-    }
-
-    /// A program write during a composition is not the user's change.
-    fn replace_composition_base(&mut self, id: NodeId, (_, text_changed): (bool, bool)) {
-        if !text_changed || !self.compositions.contains_key(&id) {
-            return;
-        }
-        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
-            let value = field.value.clone();
-            if let Some(composition) = self.compositions.get_mut(&id) {
-                composition.before = value;
-            }
-        }
-    }
-
-    /// For a host that writes composing text into the tree: until the
-    /// composition ends, [`edit_text_field`](Self::edit_text_field) writes
-    /// without queueing. A second call keeps the first value.
-    pub fn begin_text_composition(&mut self, id: NodeId) {
-        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
-            let value = field.value.clone();
-            self.compositions.entry(id).or_insert(Composition {
-                before: value,
-                decided: None,
-            });
-        }
-    }
-
-    /// Keep the text that a view gives a composing field until the composition
-    /// ends; `None` when the view does not decide it.
-    pub(crate) fn hold_text(&mut self, id: NodeId, decided: Option<String>) {
-        if let Some(composition) = self.compositions.get_mut(&id) {
-            composition.decided = decided;
-        }
-    }
-
-    /// Queue one report if the composition changed the value. Without a
-    /// change, show the text that a view gave meanwhile. Does nothing when no
-    /// composition is open.
-    pub fn end_text_composition(&mut self, id: NodeId) {
-        let Some(Composition { before, decided }) = self.compositions.remove(&id) else {
-            return;
-        };
-        let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) else {
-            return;
-        };
-        if field.value == before {
-            // With a change, the run after the report decides instead.
-            if let Some(decided) = decided {
-                let (caret, anchor) = (field.caret, field.anchor);
-                // Not `set_text_field_value`, which leaves a read-only field.
-                self.update_text_field(id, &decided, caret, anchor, None);
-            }
-        } else if let Some(action) = self.text_change_action(id) {
-            // Not `queue_text_report`: a field disabled meanwhile still
-            // reports what was typed.
-            let value = ActionValue::Text(field.value.clone());
-            self.reports.push_back((action, value));
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn is_composing(&self, id: NodeId) -> bool {
-        self.compositions.contains_key(&id)
+        changed
     }
 
     /// The oldest queued report whose action still exists. Release every
@@ -2656,15 +2625,12 @@ impl AppTree {
         None
     }
 
-    /// Make `action` the change handler of a `TextField`. The node owns it,
+    /// Make `action` the change handler of a `TextField` or textarea. The node
+    /// owns it,
     /// as with [`own_action`](Self::own_action), and a previous handler is
     /// removed.
     pub fn set_text_change_action(&mut self, id: NodeId, action: ActionId) -> bool {
-        if !matches!(
-            self.get(id).map(|node| &node.kind),
-            Some(NodeKind::TextField(_))
-        ) || !self.own_action(id, action)
-        {
+        if !self.is_editor(id) || !self.own_action(id, action) {
             return false;
         }
         if let Some(previous) = self
@@ -2704,6 +2670,8 @@ impl AppTree {
     /// tracked mutation. Keeps its identity, HTML id and validation state.
     /// An enclosing disabled scope keeps the input disabled.
     /// Text and selection use the same normalization as [Self::set_text_field_value].
+    /// While the field composes, they are held as there, and only the
+    /// placeholder and disabled flag change now.
     pub fn set_text_field_state(
         &mut self,
         id: NodeId,
@@ -2713,10 +2681,30 @@ impl AppTree {
         placeholder: &str,
         disabled: bool,
     ) -> bool {
-        let changed =
-            self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)));
-        self.replace_composition_base(id, changed);
-        changed.0
+        if self.is_composing(id) {
+            self.hold_field_write(id, value, caret, anchor);
+            return self.set_text_field_presentation(id, placeholder, disabled);
+        }
+        self.dropped_held.remove(&id);
+        self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)))
+            .0
+    }
+
+    /// Set a TextField's placeholder and disabled flag, and write no text. For
+    /// a change that must not count as a write of the text while the field
+    /// composes. Returns `false` when unchanged, stale or not a TextField.
+    pub fn set_text_field_presentation(
+        &mut self,
+        id: NodeId,
+        placeholder: &str,
+        disabled: bool,
+    ) -> bool {
+        let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) else {
+            return false;
+        };
+        let (value, caret, anchor) = (field.value.clone(), field.caret, field.anchor);
+        self.update_text_field(id, &value, caret, anchor, Some((placeholder, disabled)))
+            .0
     }
 
     /// Returns whether anything changed, and whether the text did.
@@ -2780,7 +2768,21 @@ impl AppTree {
     /// happens on the actually-changed path for ordinary nodes. A control
     /// inside a disabled Field or FieldSet must keep an object payload and
     /// its effective disabled flag, even if the replacement omits the flag.
+    ///
+    /// This is a program's write. While a textarea composes, `value`, `caret`,
+    /// `anchor` and `preferred_column` are held (see
+    /// [`begin_text_composition`](Self::begin_text_composition)) and every
+    /// other property applies now. `props` with a `value` count as a write of
+    /// the text even when it is the one on screen, so leave these out to
+    /// change something else only.
     pub fn set_custom_props(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
+        match self.hold_props(id, props) {
+            Some(now) => self.write_custom_props(id, &now),
+            None => self.write_custom_props(id, props),
+        }
+    }
+
+    fn write_custom_props(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
         let mut effective;
         let props = if self.field_slot(id) == Some(FieldSlot::Control)
             && self.inherits_disabled(id)
@@ -3146,6 +3148,8 @@ impl AppTree {
         self.counted.get_mut().remove(&id);
         actions.extend(self.actions.take_owned(id));
         self.compositions.remove(&id);
+        self.shown_held.remove(&id);
+        self.dropped_held.remove(&id);
         for child in node.children.clone() {
             self.free_subtree(child, actions);
         }
@@ -3339,6 +3343,11 @@ impl std::fmt::Debug for AppTree {
             .finish()
     }
 }
+
+#[path = "tree_composition.rs"]
+mod composition;
+use composition::Composition;
+pub use composition::HeldText;
 
 #[cfg(test)]
 #[path = "tree_position_tests.rs"]

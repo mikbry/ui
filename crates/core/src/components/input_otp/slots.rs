@@ -189,14 +189,16 @@ pub(super) fn lower(
     }
     let editor = field.lower_to_tree(tree, anchor, registry)?;
     let (length, pattern) = (input.length, options.pattern);
-    // The view may have shortened the code. A composition is not interrupted.
+    // The view may have shortened the code. A composition is not interrupted,
+    // nor is its end before the sync has looked at it.
     tree.set_before_compare(editor, move |live, id, kind| {
         let NodeKind::TextField(field) = kind else {
             return;
         };
         let model =
             HeadlessInputOtp::from_value_with_pattern(field.value.as_str(), length, pattern);
-        if field.value != model.value() && !live.is_composing(id) {
+        if field.value != model.value() && !live.is_composing(id) && !live.has_dropped_held_text(id)
+        {
             field.value = model.value().to_owned();
             field.caret = field.caret.min(model.caret());
             field.anchor = field.anchor.map(|anchor| anchor.min(model.caret()));
@@ -332,15 +334,34 @@ pub(super) fn lower(
     Ok(root)
 }
 
+/// A composition's end drops a held program write when the text changed. Text
+/// that normalises to the start is no change, so the write shows after all.
+fn show_held_after_no_change(tree: &mut AppTree, root: NodeId, editor: NodeId) {
+    let Some(mounted) = tree.binding::<Mounted>(root) else {
+        return;
+    };
+    let mut model = mounted.model.clone();
+    tree.show_dropped_held_text(editor, |start, ended| {
+        // The sync may be behind the text that the composition started from.
+        model.apply_edit(start, start.len(), None);
+        let mut after = model.clone();
+        after.apply_edit(ended, ended.len(), None);
+        after.value() == model.value()
+    });
+}
+
 fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
     let Some(projection) = tree.binding::<EditorProjection>(root) else {
         return;
     };
     let editor = projection.editor;
+    // The end of a composition may not have been synced yet.
+    show_held_after_no_change(tree, root, editor);
     let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
         return;
     };
-    if field.disabled {
+    // The composing text is not normalised or written back until it ends.
+    if field.disabled || tree.is_composing(editor) {
         return;
     }
     let Some(mounted) = tree.binding::<Mounted>(root) else {
@@ -363,13 +384,21 @@ fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
 fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
     let projection = tree.binding::<EditorProjection>(root)?.clone();
     let editor = projection.editor;
+    // Before the position is taken: the sync after the end needs it.
+    if tree.is_composing(editor) {
+        return None;
+    }
+    show_held_after_no_change(tree, root, editor);
+    // The program's text that a composition's end showed: not a change.
+    let shown_held = tree.take_shown_held_text(editor);
     let NodeKind::TextField(field) = &tree.get(editor)?.kind else {
         return None;
     };
     let mut mounted = tree.binding::<Mounted>(root)?.clone();
     let position = projection.take_position();
     let focused = tree.focused_text_field() == Some(editor) && !field.disabled;
-    if focused == mounted.focused
+    if shown_held.is_none()
+        && focused == mounted.focused
         && position.is_none()
         && field.invalid == mounted.invalid
         && field.disabled == mounted.disabled
@@ -380,6 +409,9 @@ fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
         return None;
     }
     let model = &mut mounted.model;
+    if let Some(shown) = shown_held {
+        model.apply_edit(&shown, shown.len(), None);
+    }
     let edit = model.apply_edit(&field.value, field.caret, field.anchor);
     if focused {
         if let Some(position) = position {

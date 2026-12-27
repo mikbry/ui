@@ -660,3 +660,94 @@ fn popover_child_owns_results_outside_the_panel_and_dismisses_first() {
     assert_eq!(app.focused_node(), Some(trigger));
     assert_eq!(app.focus_order(), [trigger]);
 }
+
+#[test]
+fn a_composing_combobox_filters_once_at_the_end() {
+    for confirmed in [true, false] {
+        let mut f = Fixture::new();
+        f.tab();
+        f.key(KeyCode::ArrowDown);
+        f.compose();
+        let held = |f: &Fixture| {
+            let core = f.app.core().unwrap().borrow();
+            core.tree().held_text(f.editor).is_some()
+        };
+        for _ in 0..3 {
+            f.app.rebuild_scene_from_tree();
+        }
+        assert!(!held(&f), "no old query waits for the end");
+        assert!(f.app.preedit.is_some());
+        assert_eq!(f.state().model.query(), "");
+        if confirmed {
+            assert!(f.app.apply_text_field_ime(Ime::Commit("桃".into())));
+        } else {
+            assert!(f.app.apply_text_field_ime(Ime::Commit(String::new())));
+        }
+        f.app.rebuild_scene_from_tree();
+        let query = if confirmed { "桃" } else { "" };
+        assert_eq!(f.state().model.query(), query);
+        // The open list's editor shows the query.
+        assert_eq!(f.field().value, query);
+    }
+}
+
+#[test]
+fn a_held_text_shown_by_a_cancel_is_not_taken_for_typing() {
+    for drawn_before_typing in [true, false] {
+        let mut f = Fixture::new();
+        f.tab();
+        f.compose();
+        f.app
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(f.editor, "Zed", 3, None);
+        assert!(f.app.apply_text_field_ime(Ime::Commit(String::new())));
+        if drawn_before_typing {
+            for _ in 0..2 {
+                f.app.rebuild_scene_from_tree();
+                assert!(!f.state().model.is_open());
+                assert_eq!(f.state().model.query(), "");
+                assert_eq!(f.field().value, "Banana");
+            }
+        }
+        f.input("A");
+        assert!(f.state().model.is_open());
+        assert!(f.state().model.query().ends_with('A'));
+    }
+}
+
+#[test]
+fn focus_leaving_a_composing_combobox_shows_its_value_in_the_same_frame() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.input("A");
+    f.compose();
+    f.tab();
+    assert!(f.app.preedit.is_none());
+    assert_eq!(f.field().value, "Banana");
+    assert!(!f.state().model.is_open());
+}
+
+#[test]
+fn a_composing_combobox_that_loses_its_editor_closes_in_the_same_frame() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.compose();
+    {
+        let mut core = f.app.core().unwrap().borrow_mut();
+        let tree = core.tree_mut();
+        let NodeKind::Custom { props, .. } = &tree.get(f.id).unwrap().kind else {
+            panic!()
+        };
+        let mut props = props.clone();
+        props["disabled"] = true.into();
+        tree.set_custom_props(f.id, &props);
+    }
+    f.app.rebuild_scene_from_tree();
+    assert!(f.app.preedit.is_none());
+    assert!(!f.state().model.is_open());
+    assert_eq!(f.field().value, "Banana");
+}

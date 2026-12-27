@@ -1276,6 +1276,7 @@ impl Mount {
             };
             if field.kind == mikui_runtime::TextFieldKind::File
                 || !overlay::contains(tree, layer.panel, id)
+                || tree.is_composing(id)
             {
                 continue;
             }

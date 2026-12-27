@@ -99,7 +99,7 @@ pub struct AppKitTextWindow<'window> {
     font: FontId,
     #[cfg(feature = "slug")]
     slug_ids: crate::default_fonts::DefaultFontIds,
-    preview: Option<TextEditState>,
+    preview: Option<Preview>,
     presentation: Presentation,
     zoom: f64,
     primary_press: Option<PrimaryPress>,
@@ -248,8 +248,8 @@ impl<'window> AppKitTextWindow<'window> {
         // act on the replacement editor, even if captured after refocus.
         self.primary_press = None;
         self.input.blur_text_input();
-        if self.preview.take().is_some() {
-            self.tree.mark_dirty();
+        if end_preview(&mut self.tree, &mut self.preview) {
+            self.fire_action_reports();
         }
         if self.tree.blur_text_field() {
             self.window.request_redraw();
@@ -380,14 +380,11 @@ impl<'window> AppKitTextWindow<'window> {
             }
             let edit = visible_edit(&routed.edit.state);
             if edit.is_composing() {
-                self.preview = Some(edit);
-                self.tree.mark_dirty();
+                show_preview(&mut self.tree, &mut self.preview, routed.node, edit);
                 self.window.request_redraw();
             } else {
-                if self.preview.take().is_some() {
-                    self.tree.mark_dirty();
-                }
                 self.store(routed.node, &edit);
+                end_preview(&mut self.tree, &mut self.preview);
             }
             if !self.input.acknowledge_text_edit(routed.edit.version) {
                 return Err(MikuiError::generic("AppKit edit lost its focus generation"));
@@ -476,7 +473,7 @@ impl<'window> AppKitTextWindow<'window> {
         };
         let preview = focused_node
             .zip(self.preview.as_ref())
-            .map(|(node, state)| PreeditPaint {
+            .map(|(node, (_, state))| PreeditPaint {
                 node,
                 state,
                 show_caret: true,
@@ -527,6 +524,7 @@ impl<'window> AppKitTextWindow<'window> {
             let caret = self
                 .preview
                 .as_ref()
+                .map(|(_, edit)| edit)
                 .or(committed.as_ref())
                 .and_then(|edit| self.caret(&self.presentation.hits, node, edit, viewport.width));
             if let Some(caret) = caret {
@@ -551,6 +549,36 @@ impl<'window> AppKitTextWindow<'window> {
         }
         Ok(())
     }
+}
+
+/// Marked text and the field that composes it.
+type Preview = (NodeId, TextEditState);
+
+/// Keep marked text out of the field's value, in an open composition.
+fn show_preview(
+    tree: &mut AppTree,
+    preview: &mut Option<Preview>,
+    node: NodeId,
+    edit: TextEditState,
+) {
+    tree.begin_text_composition(node);
+    let shown = edit
+        .composing()
+        .filter(|(start, end)| start != end)
+        .map(|_| (edit.text(), edit.caret(), edit.anchor()));
+    tree.set_text_composition_preedit(node, shown);
+    *preview = Some((node, edit));
+    tree.mark_dirty();
+}
+
+/// The one way to drop the marked text: its composition ends with it.
+fn end_preview(tree: &mut AppTree, preview: &mut Option<Preview>) -> bool {
+    let Some((node, _)) = preview.take() else {
+        return false;
+    };
+    tree.end_text_composition(node);
+    tree.mark_dirty();
+    true
 }
 
 fn tab_target(mut fields: impl Iterator<Item = NodeId>, current: Option<NodeId>) -> Option<NodeId> {
@@ -730,5 +758,44 @@ mod tests {
         assert_eq!(selection(&committed), document.selection);
         document.selection = 11..11;
         assert_eq!(selection(&visible_edit(&document)), 11..11);
+    }
+
+    #[test]
+    fn a_confirm_commits_the_marked_range_where_it_is_shown() {
+        let mut tree = AppTree::new();
+        let node = tree
+            .push_text_field(tree.root(), "Rocket", "", "", false, false, None)
+            .unwrap();
+        let mut preview = None;
+        let state = AppKitTextState {
+            text: "R東ket".into(),
+            marked: Some(1..4),
+            selection: 4..4,
+        };
+        show_preview(&mut tree, &mut preview, node, visible_edit(&state));
+        assert!(tree.confirm_text_composition(node));
+        assert_eq!(field(&tree, node).unwrap().text(), "R東ket");
+        assert_eq!(field(&tree, node).unwrap().caret(), 4);
+    }
+
+    #[test]
+    fn marked_text_opens_a_composition_that_ends_with_it() {
+        let mut tree = AppTree::new();
+        let node = tree
+            .push_text_field(tree.root(), "Rocket", "", "", false, false, None)
+            .unwrap();
+        let mut preview = None;
+        let state = AppKitTextState {
+            text: "Rocket東京".into(),
+            marked: Some(6..12),
+            selection: 12..12,
+        };
+        show_preview(&mut tree, &mut preview, node, visible_edit(&state));
+        assert!(tree.is_composing(node));
+        assert!(!tree.set_text_field_value(node, "Tokyo", 5, None));
+        assert!(end_preview(&mut tree, &mut preview));
+        assert!(!tree.is_composing(node));
+        assert_eq!(field(&tree, node).unwrap().text(), "Tokyo");
+        assert!(!end_preview(&mut tree, &mut preview));
     }
 }

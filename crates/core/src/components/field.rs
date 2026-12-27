@@ -11,9 +11,9 @@ pub use mikui_style::field::FieldWidth;
 use mikui_style::measured::shadcn_nova::choice_card;
 
 use super::{
-    view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component, InputButtonGroup,
-    InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select, Separator, Slider,
-    Switch, TextField, Textarea, Toggle,
+    textarea, view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component,
+    InputButtonGroup, InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select,
+    Separator, Slider, Switch, TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -1241,15 +1241,8 @@ pub(super) fn disable_content(tree: &mut AppTree, root: NodeId) {
                 tree.set_button_state(id, &label, true);
             }
             Some(NodeKind::TextField(input)) if !input.disabled => {
-                let input = input.clone();
-                tree.set_text_field_state(
-                    id,
-                    &input.value,
-                    input.caret,
-                    input.anchor,
-                    &input.placeholder,
-                    true,
-                );
+                let placeholder = input.placeholder.clone();
+                tree.set_text_field_presentation(id, &placeholder, true);
             }
             Some(NodeKind::Custom { props, .. }) if props["disabled"] == false => {
                 let mut props = props.clone();
@@ -1262,6 +1255,7 @@ pub(super) fn disable_content(tree: &mut AppTree, root: NodeId) {
                     hint.insert("focusable".into(), false.into());
                     hint.insert("actions".into(), serde_json::json!([]));
                 }
+                textarea::leave_text(tree, id, &mut props);
                 tree.set_custom_props(id, &props);
             }
             _ => {}
@@ -1457,6 +1451,7 @@ pub fn set_field_errors(
         Some(NodeKind::Custom { props, .. }) if accepts_flag(props) => {
             let mut next = props.clone();
             next["invalid"] = invalid.into();
+            textarea::leave_text(tree, control, &mut next);
             tree.set_custom_props(control, &next);
         }
         _ => {}

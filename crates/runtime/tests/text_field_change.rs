@@ -192,22 +192,40 @@ fn a_cancelled_composition_and_a_lone_end_report_nothing() {
 }
 
 #[test]
-fn a_program_write_replaces_the_value_a_composition_started_from() {
+fn a_program_write_waits_for_a_composition_and_the_typed_text_is_reported() {
     let (mut tree, id, seen) = setup("a");
     tree.begin_text_composition(id);
     edit(&mut tree, id, "an");
-    tree.set_text_field_value(id, "host", 4, None);
+    assert!(!tree.set_text_field_value(id, "host", 4, None));
     tree.end_text_composition(id);
     fire(&mut tree);
-    assert!(seen.borrow().is_empty());
+    assert_eq!(*seen.borrow(), ["an"]);
+}
 
-    // A write that leaves the text alone does not.
+/// The field holds `Rocket` and shows `東京` in a composition. A program
+/// writes another text, the input method's next update puts `東京` back, and
+/// the user ends with `last`.
+fn reports_after_a_passing_write(last: &str) -> Vec<String> {
+    let (mut tree, id, seen) = setup("Rocket");
     tree.begin_text_composition(id);
-    edit(&mut tree, id, "hosts");
-    tree.set_text_field_state(id, "hosts", 0, None, "Other", false);
+    edit(&mut tree, id, "東京");
+    tree.set_text_field_value(id, "", 0, None);
+    edit(&mut tree, id, "東京");
+    edit(&mut tree, id, last);
     tree.end_text_composition(id);
     fire(&mut tree);
-    assert_eq!(*seen.borrow(), ["hosts"]);
+    let reports = seen.borrow().clone();
+    reports
+}
+
+#[test]
+fn returning_to_the_start_text_after_a_program_write_reports_nothing() {
+    assert!(reports_after_a_passing_write("Rocket").is_empty());
+}
+
+#[test]
+fn emptying_the_field_after_a_program_write_reports_once() {
+    assert_eq!(reports_after_a_passing_write(""), [""]);
 }
 
 #[test]

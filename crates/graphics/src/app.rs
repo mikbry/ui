@@ -252,13 +252,9 @@ fn native_accessibility_tree(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct TextFieldPreedit {
-    node: NodeId,
-    revision: u64,
-    state: crate::text_edit::TextEditState,
-    show_caret: bool,
-    visible: bool,
-}
+mod preedit;
+#[cfg(not(target_arch = "wasm32"))]
+use preedit::TextFieldPreedit;
 
 /// The modifiers of a native shortcut chord.
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
@@ -498,6 +494,9 @@ pub struct WgpuApp {
     ime_session_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
     preedit: Option<TextFieldPreedit>,
+    /// Compositions of a tree that was swapped out before they could end.
+    #[cfg(not(target_arch = "wasm32"))]
+    orphaned_compositions: Vec<(std::sync::Weak<()>, NodeId)>,
     /// The real-OS-clipboard seam (#447) a focused `TextField`'s
     /// Ctrl/Cmd+C/X/V routes through, rather than this module calling an
     /// OS clipboard API inline — see
@@ -1125,6 +1124,8 @@ impl WgpuApp {
             comboboxes: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             preedit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            orphaned_compositions: Vec::new(),
             platform_host: None,
             #[cfg(winit_shell)]
             outbox: None,
@@ -2063,6 +2064,9 @@ impl WgpuApp {
         if unavailable_focus {
             self.blur_focused_text_field();
         }
+        // Comboboxes project nothing into an editor that still composes.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_native_text_field_ime();
         self.prepare_comboboxes();
         if snapshot.is_some() {
             self.reconcile_owner_text_field_focus();
@@ -2713,7 +2717,7 @@ impl WgpuApp {
         use mikui_native::appkit::AppKitInput;
 
         let Some(snapshot) = snapshot else {
-            self.preedit = None;
+            self.drop_preedit();
             self.cancel_window_input();
             self.blur_focused_text_field();
             self.handle_cursor_left();
@@ -6312,7 +6316,7 @@ impl WgpuApp {
     /// [`crate::pointer::PointerState::on_press`]) to a caret position
     /// inside its `TextField`, if `armed` names a live, enabled one —
     /// writing the resolved caret straight into the tree via
-    /// `AppTree::set_text_field_value`, collapsing any prior selection
+    /// `AppTree::edit_text_field`, collapsing any prior selection
     /// (`anchor: None`), matching a plain, non-Shift click. Previously only
     /// [`WgpuApp::handle_text_field_focus_click`] (on release) touched a
     /// clicked field at all, and only to focus it — never to move the
@@ -6324,7 +6328,7 @@ impl WgpuApp {
     /// rather than reimplementing it here.
     ///
     /// #459: restarts the caret blink whenever this actually moves the
-    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret (`edit_text_field`'s own `bool` return — the "did the
     /// caret's position actually change" signal, independent of whether
     /// focus itself changed). A click within a field that's *already*
     /// focused reaches this same path but never touches
@@ -6352,7 +6356,7 @@ impl WgpuApp {
         let changed = core
             .borrow_mut()
             .tree_mut()
-            .set_text_field_value(node_id, &value, caret, None);
+            .edit_text_field(node_id, &value, caret, None);
         if changed {
             self.restart_caret_blink();
         }
@@ -6503,7 +6507,7 @@ impl WgpuApp {
         let changed = core
             .borrow_mut()
             .tree_mut()
-            .set_text_field_value(node_id, &value, end, anchor);
+            .edit_text_field(node_id, &value, end, anchor);
         if changed {
             self.restart_caret_blink();
         }
@@ -6541,7 +6545,7 @@ impl WgpuApp {
         let changed =
             core.borrow_mut()
                 .tree_mut()
-                .set_text_field_value(node_id, &value, value.len(), anchor);
+                .edit_text_field(node_id, &value, value.len(), anchor);
         if changed {
             self.restart_caret_blink();
         }
@@ -6782,7 +6786,7 @@ impl WgpuApp {
         let changed =
             core.borrow_mut()
                 .tree_mut()
-                .set_text_field_value(node_id, &value, caret, Some(anchor));
+                .edit_text_field(node_id, &value, caret, Some(anchor));
         if changed {
             self.restart_caret_blink();
         }
@@ -7285,8 +7289,9 @@ impl WgpuApp {
         Some((node, tree.subtree_revision(node)?))
     }
 
-    /// Keep marked text local to this window. A tree edit or focus change
-    /// invalidates the insertion point captured when preedit began.
+    /// Keep marked text local to this window. A focus change, the end of its
+    /// composition or a user's edit under it drops it; a program's write of the
+    /// field does not.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_native_text_field_ime(&mut self) {
         let target = self.text_field_ime_target();
@@ -7299,10 +7304,9 @@ impl WgpuApp {
                     cfg!(target_os = "macos") && state.window.has_focus()
                 })
         });
-        let stale_preedit = self
-            .preedit
-            .as_ref()
-            .is_some_and(|preedit| target != Some((preedit.node, preedit.revision)));
+        let stale_preedit = self.preedit.as_ref().is_some_and(|preedit| {
+            target.map(|(node, _)| node) != Some(preedit.node) || !self.preedit_holds(preedit.node)
+        });
         if stale_preedit || requested_target != live_target {
             self.reset_native_text_field_ime(live_target);
         }
@@ -7310,7 +7314,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn reset_native_text_field_ime(&mut self, target: Option<NodeId>) {
-        self.preedit = None;
+        self.drop_preedit();
         // A new AppKit marked-text session announces itself with Ime::Enabled.
         // Ignore queued text events from the previous session during handoff.
         self.ime_session_active = false;
@@ -7319,6 +7323,16 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn flush_native_text_field_ime(&mut self) {
+        // A program confirmed or cancelled the composition: discard the native
+        // marked text too.
+        if self
+            .preedit
+            .as_ref()
+            .is_some_and(|preedit| !self.preedit_holds(preedit.node))
+        {
+            self.reset_native_text_field_ime(self.ime_target);
+            self.redraw_requested = true;
+        }
         // Winit delivers the synthetic clear from inside AppKit's insertText:
         // callback, before the commit and before Winit updates its IME state.
         // Touch the native input context only after that callback has unwound.
@@ -7329,7 +7343,8 @@ impl WgpuApp {
                 .as_ref()
                 .is_some_and(|preedit| !preedit.visible)
             {
-                self.preedit = None;
+                self.drop_preedit();
+                self.redraw_requested = true;
             }
             return;
         };
@@ -7394,9 +7409,9 @@ impl WgpuApp {
         }
         if event == Ime::Disabled {
             self.ime_session_active = false;
-            return self.preedit.take().is_some();
+            return self.drop_preedit();
         }
-        let Some((node, revision)) = self
+        let Some((node, _)) = self
             .text_field_ime_target()
             .filter(|(node, _)| self.ime_target == Some(*node))
         else {
@@ -7412,7 +7427,7 @@ impl WgpuApp {
         if self
             .preedit
             .as_ref()
-            .is_some_and(|preedit| (node, revision) != (preedit.node, preedit.revision))
+            .is_some_and(|preedit| !self.preedit_holds(preedit.node) || preedit.node != node)
         {
             self.reset_native_text_field_ime(Some(node));
             return true;
@@ -7422,19 +7437,16 @@ impl WgpuApp {
         // also when the user cancels. In either case restore the display
         // of the committed value and keep the original insertion point.
         if matches!(&event, Ime::Preedit(text, _) if text.is_empty()) {
-            return self
-                .preedit
-                .as_mut()
-                .is_some_and(|preedit| std::mem::replace(&mut preedit.visible, false));
+            return self.hide_preedit();
         }
 
-        let core = self.core.as_ref().expect("a focused text field has a tree");
-        let preview = self.preedit.take();
         if matches!(&event, Ime::Commit(text) if text.is_empty()) {
-            return preview.is_some();
+            return self.drop_preedit();
         }
-        let mut edit = if let Some(preview) = preview {
-            preview.state
+        let core = self.core.clone().expect("a focused text field has a tree");
+        let preview = self.preedit.take();
+        let mut edit = if let Some(preview) = &preview {
+            preview.state.clone()
         } else {
             let core = core.borrow();
             let Some(NodeKind::TextField(field)) = core.tree().get(node).map(|node| &node.kind)
@@ -7446,13 +7458,7 @@ impl WgpuApp {
         match event {
             Ime::Preedit(text, cursor) => {
                 edit.set_composing_with_cursor_range(&text, cursor);
-                self.preedit = Some(TextFieldPreedit {
-                    node,
-                    revision,
-                    state: edit,
-                    show_caret: cursor.is_some(),
-                    visible: true,
-                });
+                self.show_preedit(node, preview, edit, cursor.is_some());
             }
             Ime::Commit(text) => {
                 edit.commit_composing(&text);
@@ -7462,6 +7468,10 @@ impl WgpuApp {
                     edit.caret(),
                     edit.anchor(),
                 );
+                // Written while composing, so a field made read-only takes it.
+                if let Some(preview) = &preview {
+                    self.end_composition(preview);
+                }
                 self.restart_caret_blink();
                 self.fire_action_reports();
             }
@@ -7840,6 +7850,7 @@ impl WgpuApp {
         mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), id, |s| {
             *s = state;
         });
+        self.fire_action_reports();
         self.restart_caret_blink();
         true
     }
@@ -8254,6 +8265,14 @@ fn focused_editable_snapshot(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn focused_composes(core: &Rc<RefCell<mikui_core::components::Mikui>>) -> bool {
+    let core = core.borrow();
+    let tree = core.tree();
+    tree.focused_text_field()
+        .is_some_and(|field| tree.is_composing(field))
+}
+
 /// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
 /// focused editable node's caret via `TextEditState::paste` (`TextField`)
 /// or `TextareaEditState::paste` (`Textarea`, #581), same
@@ -8290,7 +8309,7 @@ fn apply_clipboard_paste_to_core(
     if text.is_empty() {
         return false;
     }
-    if focused_editable_snapshot(core).as_ref() != Some(snapshot) {
+    if focused_editable_snapshot(core).as_ref() != Some(snapshot) || focused_composes(core) {
         return false;
     }
     match snapshot {
@@ -8315,6 +8334,7 @@ fn apply_clipboard_paste_to_core(
             mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), *field, |s| {
                 s.paste(text);
             });
+            fire_action_reports(core);
         }
     }
     true
@@ -8350,7 +8370,8 @@ fn delete_focused_editable_selection_if_unchanged(
     core: &Rc<RefCell<mikui_core::components::Mikui>>,
     snapshot: &FocusedEditableSnapshot,
 ) -> bool {
-    if focused_editable_snapshot(core).as_ref() != Some(snapshot) {
+    // A composing editor keeps what it shows.
+    if focused_editable_snapshot(core).as_ref() != Some(snapshot) || focused_composes(core) {
         return false;
     }
     match snapshot {
@@ -8388,6 +8409,7 @@ fn delete_focused_editable_selection_if_unchanged(
             mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), *field, |s| {
                 *s = state;
             });
+            fire_action_reports(core);
             true
         }
     }
@@ -18734,6 +18756,11 @@ mod tests {
         core.borrow_mut()
             .tree_mut()
             .set_text_field_value(field, "host", 4, None);
+        // The write waits: the composition and its marked text go on.
+        assert!(app.apply_text_field_ime(Ime::Preedit("xy".into(), None)));
+        assert_eq!(app.pending_ime_target, None);
+        assert_eq!(focused_editable_snapshot(&core), original);
+        assert!(core.borrow_mut().tree_mut().cancel_text_composition(field));
         // AppKit is still inside insertText: when Winit reports this clear.
         assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
         assert_eq!(app.pending_ime_target, Some(Some(field)));
@@ -19394,7 +19421,9 @@ mod tests {
         *host.paste_result.borrow_mut() = Some(Ok("zz".into()));
         app.preedit = Some(TextFieldPreedit {
             node: field,
-            revision: 0,
+            tree: Default::default(),
+            composing: false,
+            base: None,
             state: crate::text_edit::TextEditState::new(""),
             show_caret: true,
             visible: true,

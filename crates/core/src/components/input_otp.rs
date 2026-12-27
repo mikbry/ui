@@ -224,6 +224,28 @@ pub fn apply_key(tree: &mut AppTree, id: NodeId, key: InputOtpKey) -> Option<Opt
 /// shrink (the user backspaced inside the native field) is honored
 /// too, not just a grow.
 pub fn replace_value(tree: &mut AppTree, id: NodeId, raw_value: &str) -> Option<Option<ActionId>> {
+    replace(tree, id, raw_value, None)
+}
+
+/// [`replace_value`] for the text that an input method confirmed. `start` is
+/// the value when the composition began. The confirmed text is compared with
+/// it, not with what a program wrote meanwhile: if it reads as `start` again,
+/// the user changed nothing and the program's value stays.
+pub fn replace_composed_value(
+    tree: &mut AppTree,
+    id: NodeId,
+    raw_value: &str,
+    start: &str,
+) -> Option<Option<ActionId>> {
+    replace(tree, id, raw_value, Some(start))
+}
+
+fn replace(
+    tree: &mut AppTree,
+    id: NodeId,
+    raw_value: &str,
+    start: Option<&str>,
+) -> Option<Option<ActionId>> {
     let node = tree.get(id)?;
     let NodeKind::Custom { type_name, props } = &node.kind else {
         return None;
@@ -244,23 +266,23 @@ pub fn replace_value(tree: &mut AppTree, id: NodeId, raw_value: &str) -> Option<
     let on_complete: Option<ActionId> = props
         .get("on_complete_action")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let was_complete = props
-        .get("value")
-        .and_then(|v| v.as_str())
-        .map(|v| v.chars().count() >= length)
-        .unwrap_or(false);
+    let current = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+    let before = start.unwrap_or(current);
+    let was_complete = props.get("value").is_some() && before.chars().count() >= length;
 
     let mut otp = HeadlessInputOtp::new(length);
     otp.paste(raw_value);
-    if otp.value() == props.get("value").and_then(|v| v.as_str()).unwrap_or("") {
+    if start == Some(otp.value()) {
         return Some(None);
     }
+    let completed = otp.value() != before && otp.is_complete() && !was_complete;
+    if otp.value() != current {
+        let mut new_props = props.clone();
+        new_props["value"] = json!(otp.value());
+        tree.set_custom_props(id, &new_props);
+    }
 
-    let mut new_props = props.clone();
-    new_props["value"] = json!(otp.value());
-    tree.set_custom_props(id, &new_props);
-
-    if otp.is_complete() && !was_complete {
+    if completed {
         Some(on_complete)
     } else {
         Some(None)
@@ -324,6 +346,18 @@ mod tests {
         // nothing, so it must not refire.
         let rejected = apply_key(app.tree_mut(), id, InputOtpKey::Insert('x'));
         assert_eq!(rejected, Some(None));
+    }
+
+    #[test]
+    fn composed_text_that_reads_as_the_start_keeps_the_programs_code() {
+        for (raw, program) in [("12-", "56"), ("12あ", "5678")] {
+            let mut app = Mikui::new().child(InputOtp::new(4).value("12").on_complete(|| {}));
+            let id = app.tree().get(app.tree().root()).unwrap().children[0];
+            replace_value(app.tree_mut(), id, program);
+            let outcome = replace_composed_value(app.tree_mut(), id, raw, "12");
+            assert_eq!(outcome, Some(None), "{raw}");
+            assert_eq!(props_of(app.tree(), id)["value"], json!(program), "{raw}");
+        }
     }
 
     #[test]
