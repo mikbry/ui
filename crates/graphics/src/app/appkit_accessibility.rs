@@ -7,15 +7,18 @@ use super::native_routes::{dispatch_action, dispatch_of, is_panel, routes, Dispa
 #[cfg(test)]
 use super::overlay_accessibility::PartKind;
 use super::overlay_accessibility::{self, Hits};
+use super::text_requests::TextWrite;
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
 };
 use mikui_a11y::AccessTarget;
+use mikui_core::text_access::{editor_state, ShownText, TextUnit};
 use mikui_native::appkit::{
-    AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-    AccessibilityValue, AppKitCommandAttachment, AppKitWindow,
+    AccessibilityAction, AccessibilityAttachment, AccessibilityEditor, AccessibilityExtras,
+    AccessibilityNode, AccessibilityRole, AccessibilityTextRequest, AccessibilityValue,
+    AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
     view_geometry::ElementAttributes, AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
@@ -63,6 +66,8 @@ struct Published {
     projection: NativeProjection,
     // Only the visible subset of the portable projection reaches AppKit.
     controls: HashSet<u64>,
+    /// The node of each published text editor, for a client's writes.
+    editor_nodes: HashMap<u64, NodeId>,
     #[cfg(test)]
     menus: menus::Projection,
 }
@@ -78,6 +83,7 @@ struct Plan {
     paint: HashMap<u64, u32>,
     /// The selected bytes of the names of the elements with selectable text.
     selection: HashMap<u64, Range<usize>>,
+    editors: HashMap<u64, AccessibilityEditor>,
 }
 
 impl Plan {
@@ -167,8 +173,9 @@ impl<'window> AppKitAccessibility<'window> {
         }
     }
 
-    /// Whether the platform sent the window a Copy or Select all that the next
-    /// turn will run. A host has that turn before AppKit dispatches another
+    /// Whether the platform sent the window a Copy or Select all, or assistive
+    /// technology a write into a text field, that the next turn will run. A
+    /// host has that turn before AppKit dispatches another
     /// event, and also while the window is occluded or has no size, with a
     /// presentation callback that returns false: input received after the
     /// command must not be applied before it.
@@ -176,6 +183,10 @@ impl<'window> AppKitAccessibility<'window> {
         self.commands
             .as_ref()
             .is_some_and(AppKitCommandAttachment::has_pending_commands)
+            || self
+                .attachment
+                .as_ref()
+                .is_some_and(AccessibilityAttachment::has_text_requests)
     }
 
     /// Enable or disable this window's native child lease. Returns false if
@@ -281,6 +292,18 @@ impl<'window> AppKitAccessibility<'window> {
         let pending = commands
             .as_ref()
             .map_or_else(Vec::new, AppKitCommandAttachment::take);
+        // An ID is of the publication that the client read, so it is resolved
+        // there, before this turn replaces that publication.
+        let requests =
+            attachment.map_or_else(Vec::new, AccessibilityAttachment::take_text_requests);
+        let written_tree = published.as_ref().map(|p| p.version.identity.clone());
+        let writes: Vec<_> = requests
+            .into_iter()
+            .filter_map(|(id, request)| {
+                let node = *published.as_ref()?.editor_nodes.get(&id)?;
+                Some((node, request))
+            })
+            .collect();
         let change = || {
             result.action_applied = dispatch_action(app, dispatch);
             {
@@ -294,6 +317,16 @@ impl<'window> AppKitAccessibility<'window> {
                     // A command for a tree that was replaced is dropped.
                     for command in pending {
                         app.run_command(command);
+                    }
+                }
+                // After this turn's input, as commands are: earlier, a write
+                // would retire the native editor and lose typed keys. A tree
+                // that was replaced, also by an earlier write's handler, has
+                // none of these nodes.
+                for (node, request) in writes {
+                    let identity = app.core().map(|core| core.borrow().tree().identity());
+                    if !window.is_closed() && same_tree(written_tree.as_ref(), identity.as_ref()) {
+                        write_text(&mut app, node, &request);
                     }
                 }
             }
@@ -326,10 +359,12 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some((generation, mut plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
             let paint = std::mem::take(&mut plan.paint);
-            let selection = std::mem::take(&mut plan.selection);
+            let mut extras = AccessibilityExtras::default();
+            extras.paint = paint;
+            extras.selection = std::mem::take(&mut plan.selection);
+            extras.editors = std::mem::take(&mut plan.editors);
             if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
-                attachment
-                    .publish_with_selection(generation, nodes, focus, values, paint, selection)
+                attachment.publish_with_editors(generation, nodes, focus, values, extras)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -454,6 +489,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .ok()?;
     let (nodes, focus, values) = native_nodes(app, tree, &walk, snapshot);
     let selection = selection::parts(app, tree, snapshot, &nodes, &values);
+    let (editors, editor_nodes) = editors(tree, snapshot, &values);
     let order = overlay_accessibility::paint_order(app, &walk, &access);
     let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
     let paint = snapshot
@@ -487,6 +523,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
                 .filter(|n| n.focusable || n.pressable)
                 .map(|n| n.id)
                 .collect(),
+            editor_nodes,
             #[cfg(test)]
             menus: menus::Projection { popup },
         },
@@ -495,7 +532,70 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         focus,
         paint,
         selection,
+        editors,
     })
+}
+
+/// What a client may write into each published editor, and its node.
+fn editors(
+    tree: &AppTree,
+    snapshot: &NativeSnapshot,
+    values: &ControlValues,
+) -> (HashMap<u64, AccessibilityEditor>, HashMap<u64, NodeId>) {
+    let mut editors = HashMap::new();
+    let mut nodes = HashMap::new();
+    for node in snapshot.iter() {
+        let id = node.id.value();
+        let editor = matches!(
+            values.get(&id),
+            Some(
+                AccessibilityValue::TextField(_)
+                    | AccessibilityValue::TextArea(_)
+                    | AccessibilityValue::SecureTextField { .. }
+                    | AccessibilityValue::ComboboxText(_)
+            )
+        );
+        let Some(source) = node.source.filter(|_| editor) else {
+            continue;
+        };
+        let Some(state) = editor_state(tree, source) else {
+            continue;
+        };
+        editors.insert(
+            id,
+            AccessibilityEditor::new(!state.read_only, state.selection),
+        );
+        nodes.insert(id, source);
+    }
+    (editors, nodes)
+}
+
+/// Make one client's write, converted to what every host shares.
+fn write_text(app: &mut WgpuApp, node: NodeId, request: &AccessibilityTextRequest) {
+    let write = match request {
+        AccessibilityTextRequest::SetValue(text) => TextWrite::SetValue(text),
+        AccessibilityTextRequest::ReplaceSelection(text) => TextWrite::ReplaceSelection(text),
+        &AccessibilityTextRequest::SetSelection { location, length } => {
+            let password = app.core().is_some_and(|core| {
+                matches!(
+                    editor_state(core.borrow().tree(), node).map(|state| state.value),
+                    Some(ShownText::Password { .. })
+                )
+            });
+            TextWrite::Select {
+                location,
+                length,
+                // A password's client counts its bullets.
+                unit: if password {
+                    TextUnit::Chars
+                } else {
+                    TextUnit::Utf16
+                },
+            }
+        }
+        _ => return,
+    };
+    app.write_editor_text(node, write);
 }
 
 /// The nodes, values and focus `plan` would publish for this walk, for measurement.
@@ -661,8 +761,14 @@ fn native_nodes(
         let mut help = node.description.clone();
         let mut value = None;
         let role = match (&runtime.kind, node.role) {
-            (NodeKind::TextField(field), AccessRole::TextField) => {
-                value = Some(text_field::committed_value(field));
+            (NodeKind::TextField(_), AccessRole::TextField) => {
+                value = text_field::committed_value(tree, source);
+                AccessibilityRole::StaticText
+            }
+            (NodeKind::Custom { type_name, .. }, AccessRole::Textarea)
+                if type_name == "textarea" =>
+            {
+                value = text_field::committed_value(tree, source);
                 AccessibilityRole::StaticText
             }
             (NodeKind::View(_), AccessRole::Generic | AccessRole::Group | AccessRole::Alert)
@@ -793,6 +899,7 @@ fn native_nodes(
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::Textarea
                     | AccessRole::Slider
                     | AccessRole::ProgressBar
                     | AccessRole::Status
@@ -949,12 +1056,16 @@ fn overlay_role(
             (AccessibilityRole::StaticText, None)
         }
         // A Combobox editor, which holds its value.
-        AccessRole::ComboBox if matches!(runtime.kind, NodeKind::TextField(_)) => (
-            disclosure(expanded == Some(true)),
-            Some(AccessibilityValue::ComboboxText(
-                snapshot.value(node.id)?.to_owned(),
-            )),
-        ),
+        AccessRole::ComboBox if matches!(runtime.kind, NodeKind::TextField(_)) => {
+            let committed = match editor_state(tree, runtime.id)?.value {
+                ShownText::Text(text) => text,
+                ShownText::Password { .. } => return None,
+            };
+            (
+                disclosure(expanded == Some(true)),
+                Some(AccessibilityValue::ComboboxText(committed)),
+            )
+        }
         AccessRole::ComboBox => {
             let props = props(runtime, "select")?;
             (

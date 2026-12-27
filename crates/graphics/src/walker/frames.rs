@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Chart/Spinner
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Textarea/Checkbox/Progress/Slider/Chart/Spinner
 //! plus named images and the retained Sidebar, Popover, Menubar and Navigation Menu
 //! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
@@ -155,6 +155,7 @@ pub struct FrameSnapshot {
     combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    textarea_geometry: bool,
     toggle_geometry: [bool; 2],
     slider_geometry: bool,
     progress_geometry: bool,
@@ -290,6 +291,7 @@ impl FrameSnapshot {
             combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            textarea_geometry: registry.textarea_geometry,
             toggle_geometry: registry.toggle_geometry,
             slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
@@ -373,6 +375,7 @@ impl FrameSnapshot {
             let supported_leaf = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if ((type_name == "checkbox" && self.checkbox_geometry)
+                        || (type_name == "textarea" && self.textarea_geometry)
                         || (type_name == "slider" && self.slider_geometry)
                         || (type_name == "progress" && self.progress_geometry)
                         || (type_name == "chart" && self.chart_geometry))

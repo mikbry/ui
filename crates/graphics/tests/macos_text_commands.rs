@@ -545,6 +545,18 @@ mod appkit {
                 if scenario == "covered" {
                     COVERED.with(|covered| covered.set(true));
                 }
+                // A client's write, then a key: the write is applied first.
+                if scenario == "written" {
+                    let view = window.content_view().as_raw().as_ptr();
+                    let children: Id = query(view, c"accessibilityChildren");
+                    let field: Id = query(children, c"firstObject");
+                    let string = objc_getClass(c"NSString".as_ptr());
+                    let text: Id = pass(string, c"stringWithUTF8String:", c"tool".as_ptr());
+                    pass::<_, ()>(field, c"setAccessibilityValue:", text);
+                    post(raw, 10, 0, c"x", 7);
+                    post(raw, 11, 0, c"z", 6);
+                    return;
+                }
                 // A key that came before the command is applied before it.
                 if scenario == "typed" {
                     post(raw, 10, 0, c"x", 7);
@@ -576,6 +588,7 @@ mod appkit {
             Some(_) if scenario == "typed" => {
                 assert_eq!(*page.clipboard.0.borrow(), ["field valuex"]);
             }
+            Some(field) if scenario == "written" => assert_eq!(value(field), "toolx"),
             None => assert_eq!(*page.clipboard.0.borrow(), ["first\nsecond"]),
             Some(field) => assert_eq!(value(field), "x", "{scenario}"),
         }
@@ -639,7 +652,7 @@ mod appkit {
         let instance = wgpu::Instance::default();
         match pollster::block_on(instance.request_adapter(&Default::default())) {
             Ok(_) => {
-                let failed: Vec<_> = ["copy", "letter", "covered", "typed"]
+                let failed: Vec<_> = ["copy", "letter", "covered", "typed", "written"]
                     .into_iter()
                     .filter(|scenario| !drive(scenario))
                     .collect();
