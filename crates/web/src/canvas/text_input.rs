@@ -4,7 +4,7 @@
 
 use super::{fire_action_reports, links, CanvasApp};
 use crate::render::{self, NativeEditor, NativeTextField};
-use mikui_core::text_access::{edit_text, TextAccess};
+use mikui_core::text_access::{edit_text, select_clusters, TextAccess};
 use mikui_graphics::{Composing, Rect, Size};
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AppTree, FieldSlot, NodeId, NodeKind, TextFieldKind};
@@ -874,16 +874,17 @@ impl CanvasApp {
                 at
             }
         };
-        let access = TextAccess::SetSelection {
-            anchor: offset(anchor.unwrap_or(caret)),
-            caret: offset(caret),
-        };
-        match edit_text(self.core.tree_mut(), id, access) {
+        let (anchor, caret) = (offset(anchor.unwrap_or(caret)), offset(caret));
+        match select_clusters(self.core.tree_mut(), id, anchor, caret) {
             Ok(_) => {
                 if self.core.tree().focused_text_field() == Some(id) {
                     self.restart_caret_blink();
                 }
                 self.rebuild_and_render();
+                // Moved to clusters, maybe back to where the tree was.
+                if !editor.shows_selection(self.core.tree(), id).unwrap_or(true) {
+                    show(&editor, self.core.tree(), id);
+                }
             }
             // Refused: the element shows the tree's selection again.
             Err(_) => show(&editor, self.core.tree(), id),

@@ -34,6 +34,20 @@ pub(in crate::app) enum Write {
         length: usize,
         unit: TextUnit,
     },
+    /// Replace from `start` to `end`, counted as for `Select` in the text that
+    /// the editor holds when the write is made: an earlier write in the queue
+    /// has changed it by then. During a composition it is held, so a
+    /// composition that commits a change drops it, and any other end shows and
+    /// reports it. Writes are made before the next window event, so this also
+    /// holds for one queued just before an input method's commit. AT-SPI alone
+    /// asks for it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    ReplaceRange {
+        start: usize,
+        end: usize,
+        text: String,
+        unit: TextUnit,
+    },
 }
 
 impl Write {
@@ -48,6 +62,17 @@ impl Write {
             } => TextWrite::Select {
                 location,
                 length,
+                unit,
+            },
+            &Self::ReplaceRange {
+                start,
+                end,
+                ref text,
+                unit,
+            } => TextWrite::ReplaceRange {
+                start,
+                end,
+                text,
                 unit,
             },
         }
@@ -160,7 +185,11 @@ impl Inbox {
         match &write {
             Write::Select { .. } => {}
             _ if !editor.writable => return Err(WriteRefusal::ReadOnly),
-            Write::SetValue(text) | Write::ReplaceSelection(text) if text.len() > MAX_TEXT => {
+            Write::SetValue(text)
+            | Write::ReplaceSelection(text)
+            | Write::ReplaceRange { text, .. }
+                if text.len() > MAX_TEXT =>
+            {
                 return Err(WriteRefusal::TooLong)
             }
             _ => {}

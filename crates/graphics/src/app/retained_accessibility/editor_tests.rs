@@ -110,6 +110,16 @@ fn select(location: usize, length: usize) -> Write {
     }
 }
 
+/// Counted in chars, as AT-SPI does.
+fn replace(start: usize, end: usize, text: &str) -> Write {
+    Write::ReplaceRange {
+        start,
+        end,
+        text: text.into(),
+        unit: TextUnit::Chars,
+    }
+}
+
 fn waiting(owner: &Owner) -> usize {
     owner.inbox.lock().unwrap().writes.len()
 }
@@ -493,6 +503,122 @@ fn a_value_and_a_range_of_it_can_be_queued_together() {
     assert_eq!(seen.borrow().len(), 4);
 }
 
+/// Each range is of the text that the write finds, which an earlier one in
+/// the queue may have made.
+#[test]
+fn a_range_is_resolved_when_its_write_runs() {
+    let Editors { mut owner, seen } = every_editor();
+    for name in ["Field", "Area", "Secret"] {
+        seen.borrow_mut().clear();
+        let id = published(&mut owner, name).0;
+        for queued in [
+            set(""),
+            // Both find the end of what is there.
+            replace(usize::MAX, usize::MAX, "e\u{301}"),
+            replace(2, 2, "مرحبا"),
+            replace(7, 7, "!"),
+        ] {
+            assert_eq!(admit(&owner, id, queued), Ok(()), "{name}");
+        }
+        frame(&mut owner);
+        assert_eq!(seen.borrow().last().unwrap(), "e\u{301}مرحبا!", "{name}");
+        assert_eq!(seen.borrow().len(), 4, "{name}");
+        // The caret is after what was inserted, as after typing.
+        assert_eq!(admit(&owner, id, replace(2, 7, "?")), Ok(()));
+        frame(&mut owner);
+        let editor = shown(&mut owner, name);
+        let at = if editor.password {
+            "•••".len()
+        } else {
+            "e\u{301}?".len()
+        };
+        assert_eq!(editor.selection, at..at, "{name}");
+        assert_eq!(seen.borrow().last().unwrap(), "e\u{301}?!", "{name}");
+    }
+    let id = published(&mut owner, "Area").0;
+    assert_eq!(admit(&owner, id, set("one\ntwo")), Ok(()));
+    let chars = |location, length| Write::Select {
+        location,
+        length,
+        unit: TextUnit::Chars,
+    };
+    assert_eq!(admit(&owner, id, chars(4, 99)), Ok(()));
+    frame(&mut owner);
+    assert_eq!(shown(&mut owner, "Area").selection, 4..7);
+}
+
+#[test]
+fn a_queued_range_keeps_clusters_and_the_editors_rules() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let clusters = format!("e\u{301}{family}");
+    let Editors { mut owner, seen } = every_editor();
+    for name in ["Field", "Area"] {
+        seen.borrow_mut().clear();
+        let id = published(&mut owner, name).0;
+        // Read from an earlier text: it ends inside both clusters.
+        for queued in [set(&clusters), replace(1, 3, "")] {
+            assert_eq!(admit(&owner, id, queued), Ok(()));
+        }
+        frame(&mut owner);
+        assert_eq!(*seen.borrow(), [clusters.as_str(), ""], "{name}");
+    }
+    seen.borrow_mut().clear();
+    let id = published(&mut owner, "Code").0;
+    for queued in [
+        replace(0, 0, "123456"),
+        // Full, and not digits.
+        replace(0, 0, "7"),
+        replace(1, 3, "ab"),
+        replace(1, 3, "99"),
+    ] {
+        assert_eq!(admit(&owner, id, queued), Ok(()));
+    }
+    frame(&mut owner);
+    assert_eq!(*seen.borrow(), ["1234", "1994"]);
+}
+
+/// A queued write is made before the next window event, so one that waits while
+/// the editor composes is held, and the commit drops it. A composition that a
+/// program confirms first leaves the write the committed text.
+#[test]
+fn a_range_queued_during_a_composition_follows_the_rule_of_held_writes() {
+    for by_the_method in [true, false] {
+        let Editors { mut owner, seen } = every_editor();
+        let node = find(
+            &owner,
+            |kind| matches!(kind, NodeKind::TextField(field) if field.value == "one"),
+        );
+        owner.change(|app| {
+            app.handle_text_field_focus_click(Some(node));
+            app.set_focused_node(Some(node));
+            app.sync_native_text_field_ime();
+            app.flush_native_text_field_ime();
+            app.ime_target = Some(node);
+            app.apply_text_field_ime(Ime::Enabled);
+            assert!(app.apply_text_field_ime(Ime::Preedit("ka".into(), Some((2, 2)))));
+        });
+        let id = published(&mut owner, "Field").0;
+        let queued = replace(usize::MAX, usize::MAX, "!");
+        assert_eq!(admit(&owner, id, queued), Ok(()));
+        if by_the_method {
+            owner.change(|app| {
+                app.apply_text_field_ime(Ime::Preedit(String::new(), None));
+                app.apply_text_field_ime(Ime::Commit("か".into()));
+            });
+        } else {
+            let core = core(&owner);
+            core.borrow_mut().tree_mut().confirm_text_composition(node);
+        }
+        frame(&mut owner);
+        let expected: &[&str] = if by_the_method {
+            &["oneか"]
+        } else {
+            &["oneka", "oneka!"]
+        };
+        assert_eq!(*seen.borrow(), expected);
+    }
+}
+
 #[test]
 fn a_key_after_a_write_does_not_overtake_it() {
     let seen = Seen::default();
@@ -696,11 +822,22 @@ fn a_handler_that_replaces_the_tree_ends_the_writes() {
 fn a_refused_write_is_not_queued() {
     let Editors { mut owner, seen } = every_editor();
     let id = published(&mut owner, "Field").0;
-    let current = generation(&owner);
     let long = "a".repeat(MAX_TEXT + 1);
-    for refused in [set(&long), Write::ReplaceSelection(long.clone())] {
+    for refused in [
+        set(&long),
+        Write::ReplaceSelection(long.clone()),
+        replace(0, 0, &long),
+    ] {
         assert_eq!(admit(&owner, id, refused), Err(WriteRefusal::TooLong));
     }
+    let kept = published(&mut owner, "Kept").0;
+    let refused = admit(&owner, kept, replace(0, 1, "x"));
+    assert_eq!(refused, Err(WriteRefusal::ReadOnly));
+    let off = published(&mut owner, "Off").0;
+    let refused = admit(&owner, off, replace(0, 1, "x"));
+    assert_eq!(refused, Err(WriteRefusal::Disabled));
+    let id = published(&mut owner, "Field").0;
+    let current = generation(&owner);
     assert_eq!(admit(&owner, u64::MAX, set("x")), Err(WriteRefusal::Stale));
     assert_eq!(
         owner

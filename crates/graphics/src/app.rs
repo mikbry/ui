@@ -7411,6 +7411,19 @@ impl WgpuApp {
         })
     }
 
+    /// Whether an input method may write in the editor `node`: a read-only one
+    /// starts no composition, and finishes an open one (ADR 0026).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn takes_composition(&self, node: NodeId) -> bool {
+        self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.is_composing(node)
+                || !mikui_core::text_access::editor_state(tree, node)
+                    .is_some_and(|editor| editor.read_only)
+        })
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn is_textarea(&self, node: NodeId) -> bool {
         self.core.as_ref().is_some_and(|core| {
@@ -7428,7 +7441,9 @@ impl WgpuApp {
     fn sync_native_text_field_ime(&mut self) {
         let target = self.input_editor_target();
         let requested_target = self.pending_ime_target.unwrap_or(self.ime_target);
-        let node = target.map(|(node, _)| node);
+        let node = target
+            .map(|(node, _)| node)
+            .filter(|&node| self.takes_composition(node));
         let live_target = match &self.state {
             Some(state) => live_ime_target(std::env::consts::OS, state.window.has_focus(), node),
             None => node.filter(|node| requested_target == Some(*node)),
@@ -7558,7 +7573,8 @@ impl WgpuApp {
             self.ime_session_active = true;
             return false;
         }
-        if !self.ime_session_active {
+        // An event can come before the window hears of a read-only editor.
+        if !self.ime_session_active || !self.takes_composition(node) {
             return false;
         }
         if self

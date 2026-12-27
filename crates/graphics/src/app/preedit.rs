@@ -137,6 +137,14 @@ impl WgpuApp {
                 )
             }
         };
+        // A read-only field took no composition, so it shows what it holds.
+        // The input method composes all the same, so the guards stay.
+        let (state, show_caret) = match &base {
+            Some((value, caret, anchor)) if !composing => {
+                (TextEditState::from_parts(value, *caret, *anchor), true)
+            }
+            _ => (state, show_caret),
+        };
         tree.set_text_composition_preedit(node, shown_edit(&state));
         self.preedit = Some(TextFieldPreedit {
             node,

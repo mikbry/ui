@@ -8,8 +8,8 @@ use mikui_core::components::view_input::EditorProjection;
 use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
 use mikui_core::platform::{apply_composition, CompositionEvent};
 use mikui_core::text_access::{
-    edit_text, editor_state, select_range, ShownText, TextAccess, TextAccessOutcome as Outcome,
-    TextAccessRefusal as Refusal, TextUnit,
+    edit_text, editor_state, replace_range, select_clusters, select_range, ShownText, TextAccess,
+    TextAccessOutcome as Outcome, TextAccessRefusal as Refusal, TextUnit,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
@@ -486,4 +486,203 @@ fn an_editor_shows_its_committed_text_and_a_password_only_its_length() {
     app.tree_mut().set_text_field_value(id, "né", 1, Some(3));
     let state = editor_state(app.tree(), id).unwrap();
     assert_eq!((state.selection, state.caret), (1..3, 1));
+}
+
+/// "e" with an acute accent, then a family: two clusters, 21 bytes, seven
+/// chars and ten units of UTF-16.
+const CLUSTERS: &str = "e\u{301}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+
+/// A range read from an earlier text can end inside a cluster of this one.
+#[test]
+fn a_range_that_splits_a_cluster_takes_the_whole_of_it() {
+    for kind in EDITORS {
+        let mut editor = editor(kind, "", false, "");
+        editor.write(TextAccess::SetValue(CLUSTERS)).unwrap();
+        let id = editor.id;
+        for (unit, location, length, expected) in [
+            // A caret stays one caret, at the start of its cluster.
+            (TextUnit::Utf16, 1, 0, 0..0),
+            (TextUnit::Chars, 4, 0, 3..3),
+            // Each end moves out.
+            (TextUnit::Utf16, 1, 3, 0..21),
+            (TextUnit::Utf16, 4, 1, 3..21),
+            (TextUnit::Chars, 1, 1, 0..3),
+            (TextUnit::Chars, 0, 3, 0..21),
+        ] {
+            select_range(editor.tree(), id, location, length, unit).unwrap();
+            assert_eq!(editor.selected(), expected, "{kind:?} {location} {length}");
+        }
+    }
+    // A password shows a bullet for each char, so none is part of another.
+    let mut app = Mikui::new().child(TextField::new(CLUSTERS).kind(TextFieldKind::Password));
+    let id = app.tree().get(app.tree().root()).unwrap().children[0];
+    select_range(app.tree_mut(), id, 1, 1, TextUnit::Chars).unwrap();
+    assert_eq!(editor_state(app.tree(), id).unwrap().selection, 1..2);
+}
+
+fn replace(
+    editor: &mut Editor,
+    start: usize,
+    end: usize,
+    text: &str,
+    unit: TextUnit,
+) -> Result<Outcome, Refusal> {
+    let id = editor.id;
+    let outcome = replace_range(editor.tree(), id, start, end, text, unit);
+    editor.settle();
+    outcome
+}
+
+#[test]
+fn a_range_is_replaced_as_one_write() {
+    for kind in EDITORS {
+        let mut editor = editor(kind, "abcd", false, "");
+        let chars = TextUnit::Chars;
+        assert_eq!(
+            replace(&mut editor, 1, 3, "XY", chars),
+            Ok(Outcome::Changed)
+        );
+        assert_eq!(editor.state(), ("aXYd".into(), 3, None), "{kind:?}");
+        // The other way round, and past the end.
+        replace(&mut editor, 3, 1, "", chars).unwrap();
+        assert_eq!(editor.state(), ("ad".into(), 1, None), "{kind:?}");
+        replace(&mut editor, usize::MAX, 9, "!", chars).unwrap();
+        assert_eq!(editor.state(), ("ad!".into(), 3, None), "{kind:?}");
+        replace(&mut editor, 2, usize::MAX, "", TextUnit::Utf16).unwrap();
+        assert_eq!(editor.state(), ("ad".into(), 2, None), "{kind:?}");
+        // The same text over itself moves the caret and reports nothing.
+        assert_eq!(replace(&mut editor, 0, 1, "a", chars), Ok(Outcome::Changed));
+        assert_eq!(editor.state(), ("ad".into(), 1, None), "{kind:?}");
+        // Nothing put nowhere moves nothing.
+        assert_eq!(
+            replace(&mut editor, 0, 0, "", chars),
+            Ok(Outcome::Unchanged)
+        );
+        assert_eq!(editor.state(), ("ad".into(), 1, None), "{kind:?}");
+        assert_eq!(editor.reports(), ["aXYd", "ad", "ad!", "ad"], "{kind:?}");
+    }
+    let mut empty = editor(Kind::Field, "", false, "");
+    replace(&mut empty, 0, 5, "new", TextUnit::Chars).unwrap();
+    assert_eq!(empty.state(), ("new".into(), 3, None));
+    let mut field = editor(Kind::Field, "ab", false, "");
+    let breaks = replace(&mut field, 1, 1, "\n", TextUnit::Chars);
+    assert_eq!(breaks, Ok(Outcome::Unchanged));
+    let mut area = editor(Kind::Area, "one\ntwo\nthree", false, "");
+    replace(&mut area, 3, 8, " ", TextUnit::Chars).unwrap();
+    assert_eq!(area.state(), ("one three".into(), 4, None));
+    let mut arabic = editor(Kind::Field, "مرحبا بك", false, "");
+    replace(&mut arabic, 6, 8, "", TextUnit::Chars).unwrap();
+    assert_eq!(arabic.text(), "مرحبا ");
+}
+
+#[test]
+fn a_replaced_range_leaves_no_part_of_a_cluster() {
+    for kind in EDITORS {
+        for (start, end, text, expected, caret) in [
+            // A deletion takes whole clusters.
+            (1, 2, "", &CLUSTERS[3..], 0),
+            (4, 5, "x", "e\u{301}x", 4),
+            // An insertion goes to a boundary.
+            (
+                4,
+                4,
+                "x",
+                "e\u{301}x\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+                4,
+            ),
+        ] {
+            let mut editor = editor(kind, "", false, "");
+            editor.write(TextAccess::SetValue(CLUSTERS)).unwrap();
+            replace(&mut editor, start, end, text, TextUnit::Chars).unwrap();
+            assert_eq!(editor.state(), (expected.into(), caret, None), "{kind:?}");
+        }
+    }
+    let app = Mikui::new().child(TextField::new("").kind(TextFieldKind::Password));
+    let id = app.tree().get(app.tree().root()).unwrap().children[0];
+    let mut password = Editor {
+        app,
+        id,
+        code: None,
+        seen: Seen::default(),
+    };
+    password.write(TextAccess::SetValue(CLUSTERS)).unwrap();
+    replace(&mut password, 1, 2, "", TextUnit::Utf16).unwrap();
+    assert_eq!(password.text(), format!("e{}", &CLUSTERS[3..]));
+}
+
+#[test]
+fn a_replaced_range_obeys_the_editors_rules() {
+    let mut disabled = editor(Kind::Field, "12", true, "");
+    let refused = replace(&mut disabled, 0, 1, "3", TextUnit::Chars);
+    assert_eq!(refused, Err(Refusal::Disabled));
+    let mut read_only = editor(Kind::Area, "12", false, "readonly");
+    let refused = replace(&mut read_only, 0, 1, "3", TextUnit::Chars);
+    assert_eq!(refused, Err(Refusal::ReadOnly));
+    assert_eq!(
+        (disabled.text(), read_only.text()),
+        ("12".into(), "12".into())
+    );
+    // Half of a surrogate pair is no place.
+    let mut pair = editor(Kind::Field, "\u{1f600}", false, "");
+    let refused = replace(&mut pair, 1, 2, "x", TextUnit::Utf16);
+    assert_eq!(refused, Err(Refusal::OutOfRange));
+
+    // A one-time code keeps its filter and length, and a refused write moves
+    // no selection.
+    let mut code = editor(Kind::Code, "123456", false, "");
+    let before = code.state();
+    for (start, end, text) in [(1, 3, "ab"), (0, 0, "7")] {
+        let refused = replace(&mut code, start, end, text, TextUnit::Chars);
+        assert_eq!(refused, Err(Refusal::Rejected), "{text}");
+        assert_eq!(code.state(), before);
+    }
+    let nothing = replace(&mut code, 2, 2, "", TextUnit::Chars);
+    assert_eq!(nothing, Ok(Outcome::Unchanged));
+    assert_eq!(code.state(), before);
+    replace(&mut code, 0, 2, "99", TextUnit::Chars).unwrap();
+    assert_eq!(code.text(), "993456");
+    assert_eq!(code.reports(), ["993456"]);
+}
+
+#[test]
+fn a_replaced_range_during_a_composition_is_held() {
+    for kind in EDITORS {
+        for confirm in [false, true] {
+            let mut editor = editor(kind, "abc", false, "");
+            editor.compose("abcに");
+            let held = replace(&mut editor, 0, 1, "X", TextUnit::Chars);
+            assert_eq!(held, Ok(Outcome::Held));
+            // The next speaks of the held text.
+            let held = replace(&mut editor, 1, 1, "Y", TextUnit::Chars);
+            assert_eq!(held, Ok(Outcome::Held));
+            assert!(editor.reports().is_empty());
+            editor.end(confirm);
+            let expected = if confirm { "abcに" } else { "XYbc" };
+            assert_eq!(editor.text(), expected, "{kind:?}");
+            assert_eq!(editor.reports(), [expected], "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_tools_selection_in_bytes_takes_whole_clusters_and_keeps_its_direction() {
+    for kind in EDITORS {
+        let mut editor = editor(kind, "", false, "");
+        editor.write(TextAccess::SetValue(CLUSTERS)).unwrap();
+        let id = editor.id;
+        // Backwards, from inside the family to inside the first cluster.
+        select_clusters(editor.tree(), id, 7, 1).unwrap();
+        let (_, caret, anchor) = editor.state();
+        assert_eq!((caret, anchor), (0, Some(21)), "{kind:?}");
+        select_clusters(editor.tree(), id, 7, 7).unwrap();
+        assert_eq!(editor.selected(), 3..3, "{kind:?}");
+        // As the user's own edit leaves it, a caret is kept where it is.
+        editor
+            .write(TextAccess::SetSelection {
+                anchor: 1,
+                caret: 1,
+            })
+            .unwrap();
+        assert_eq!(editor.selected(), 1..1, "{kind:?}");
+    }
 }

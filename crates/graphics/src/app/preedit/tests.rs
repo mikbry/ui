@@ -258,9 +258,9 @@ fn leaving_the_field_ends_the_composition_and_shows_the_held_text() {
 fn a_read_only_field_takes_a_composition_only_if_it_began_before() {
     let mut app = host("Rocket");
     app.tree(|tree| tree.set_class(app.field, "readonly").unwrap());
-    app.preedit("東京");
-    assert!(!app.composing());
-    app.commit("東京");
+    assert!(!app.ime(Ime::Preedit("東京".into(), Some((6, 6)))));
+    assert!(app.app.preedit.is_none() && !app.composing());
+    assert!(!app.ime(Ime::Commit("東京".into())));
     assert_eq!(app.value(app.field), "Rocket");
     assert!(app.reports().is_empty());
 
@@ -270,6 +270,40 @@ fn a_read_only_field_takes_a_composition_only_if_it_began_before() {
     app.commit("東京");
     assert_eq!(app.value(app.field), "Rocket東京");
     assert_eq!(app.reports(), ["Rocket東京"]);
+}
+
+/// The window's input method is for an editor that can start a composition.
+#[test]
+fn a_read_only_editor_has_no_input_method_but_finishes_its_composition() {
+    for multiline in [false, true] {
+        let mut app = if multiline {
+            area("a", "")
+        } else {
+            host("Rocket")
+        };
+        let read_only = |app: &mut Host, on: bool| {
+            let class = if on { "readonly" } else { "" };
+            app.tree(|tree| tree.set_class(app.field, class).unwrap());
+            app.app.sync_native_text_field_ime();
+            app.app.flush_native_text_field_ime();
+        };
+        assert_eq!(app.app.ime_target, Some(app.field));
+        read_only(&mut app, true);
+        assert_eq!(app.app.ime_target, None, "multiline {multiline}");
+        assert!(!app.app.takes_composition(app.field));
+        read_only(&mut app, false);
+        assert!(app.app.takes_composition(app.field));
+        // With no window, only a focus asks for the target again.
+        app.focus(app.field);
+        app.preedit("東京");
+        read_only(&mut app, true);
+        assert_eq!(app.app.ime_target, Some(app.field), "it composes");
+        app.commit("東京");
+        assert!(app.value(app.field).ends_with("東京"));
+        app.app.sync_native_text_field_ime();
+        app.app.flush_native_text_field_ime();
+        assert_eq!(app.app.ime_target, None);
+    }
 }
 
 #[test]

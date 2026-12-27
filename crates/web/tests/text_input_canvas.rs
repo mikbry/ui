@@ -690,6 +690,44 @@ async fn a_tool_writes_the_value_and_the_selection() {
     assert!(!page.host.inner_html().contains("hunter2"));
 }
 
+/// As on the desktop: a selection that a tool makes takes whole clusters.
+#[wasm_bindgen_test]
+async fn a_tools_selection_inside_a_cluster_takes_the_whole_of_it() {
+    let page = mount(Mikui::new().child(TextField::new("e\u{301}x"))).await;
+    let editor = page.editors()[0];
+    let element = page
+        .host
+        .query_selector("[data-mikui-canvas-text-input]")
+        .unwrap()
+        .expect("a proxy");
+    let select = |start: u32, end: u32| {
+        script(
+            "el.setSelectionRange(a, b); el.dispatchEvent(new Event('selectionchange'))",
+            &element,
+            &start.into(),
+            &end.into(),
+        );
+        let tree = page
+            .handle
+            .inspect(|tree, _| match &tree.get(editor).unwrap().kind {
+                NodeKind::TextField(field) => (field.caret, field.anchor),
+                _ => unreachable!(),
+            });
+        let shown = script(
+            "return [el.selectionStart, el.selectionEnd].join()",
+            &element,
+            &JsValue::NULL,
+            &JsValue::NULL,
+        );
+        (tree, shown.as_string().unwrap())
+    };
+    // In bytes in the tree, in UTF-16 in the element.
+    assert_eq!(select(1, 2), ((3, Some(0)), "0,2".to_owned()));
+    assert_eq!(select(0, 0), ((0, None), "0,0".to_owned()));
+    // The tree has the caret there already, and the element is put back.
+    assert_eq!(select(1, 1), ((0, None), "0,0".to_owned()));
+}
+
 #[wasm_bindgen_test]
 async fn the_focused_editor_is_the_one_textbox_and_tab_goes_through() {
     let reports = Reports::default();
