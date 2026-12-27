@@ -145,7 +145,9 @@ struct Shown {
 struct Press {
     /// The button that opened the list is still down.
     opening: bool,
-    opened_ms: f64,
+    /// When the button went down, by the event's own clock: a page that is busy
+    /// with the list handles a quick release late.
+    pressed_ms: f64,
     travel: f32,
     item: Option<usize>,
     touch: bool,
@@ -521,7 +523,7 @@ impl Host {
                     self.shown.borrow_mut().touch = touch;
                     let mut press = self.press.borrow_mut();
                     press.opening = true;
-                    press.opened_ms = self.now();
+                    press.pressed_ms = event.time_stamp();
                     press.travel = 0.;
                     press.item = None;
                 }
@@ -1525,7 +1527,7 @@ impl Host {
                     let opening = std::mem::take(&mut press.opening);
                     (
                         opening,
-                        self.now() - press.opened_ms,
+                        event.time_stamp() - press.pressed_ms,
                         press.travel,
                         press.item,
                         press.touch,

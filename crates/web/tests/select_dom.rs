@@ -873,6 +873,34 @@ fn a_still_press_released_over_an_aligned_list_leaves_it_open() {
     assert_eq!(page.input().value(), "blueberry");
 }
 
+/// The hold is what the user did, not how long the page took to come to it.
+#[wasm_bindgen_test]
+async fn a_click_that_a_slow_page_handles_late_is_no_long_press() {
+    let page = Page::new(fruit().selected(2));
+    let trigger = page.trigger();
+    mouse(&trigger, "pointerdown");
+    mouse(&trigger, "mousedown");
+    let item = page.item("Blueberry");
+    // Released at once, while the page is busy with the list.
+    let release = js_sys::Function::new_with_args(
+        "target",
+        "const release = new MouseEvent('mouseup', {bubbles: true, button: 0, detail: 1}); \
+         const end = performance.now() + 500; while (performance.now() < end); \
+         target.dispatchEvent(release);",
+    );
+    release.call1(&JsValue::NULL, &item).unwrap();
+    assert!(page.open(), "a click left the list open");
+    mouse(&page.find(".select-backdrop"), "mousedown");
+    assert!(!page.open());
+
+    mouse(&trigger, "pointerdown");
+    mouse(&trigger, "mousedown");
+    wait(450).await;
+    mouse(&page.item("Blueberry"), "mouseup");
+    assert!(!page.open(), "a long press chooses the option under it");
+    assert_eq!(page.input().value(), "blueberry");
+}
+
 #[wasm_bindgen_test]
 fn a_popover_a_combobox_a_tooltip_and_a_sheet_close_an_open_list() {
     let page = Page::new(
