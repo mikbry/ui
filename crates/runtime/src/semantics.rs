@@ -288,6 +288,10 @@ pub fn declared_access_semantics(
         Some("menuitemcheckbox") => AccessRole::MenuItemCheckbox(is("aria-checked")),
         Some("menuitemradio") => AccessRole::MenuItemRadio(is("aria-checked")),
         Some("tooltip") => AccessRole::Tooltip,
+        Some("listbox") => AccessRole::ListBox,
+        Some("option") => AccessRole::ListBoxOption(is("aria-selected")),
+        // Only a Select's: other groups keep the role hosts publish for them.
+        Some("group") if attribute("data-slot") == Some("select-group") => AccessRole::Group,
         Some("dialog") => AccessRole::Dialog,
         Some("alertdialog") => AccessRole::AlertDialog,
         Some("heading") if matches!(node.kind, NodeKind::Text(_)) => {
@@ -305,7 +309,10 @@ pub fn declared_access_semantics(
     semantics.disabled |= is("aria-disabled") || tree.inherits_disabled(node.id);
     let item = matches!(
         role,
-        AccessRole::MenuItem | AccessRole::MenuItemCheckbox(_) | AccessRole::MenuItemRadio(_)
+        AccessRole::MenuItem
+            | AccessRole::MenuItemCheckbox(_)
+            | AccessRole::MenuItemRadio(_)
+            | AccessRole::ListBoxOption(_)
     );
     semantics.actions = if item && !semantics.disabled {
         vec![AccessAction::Press]

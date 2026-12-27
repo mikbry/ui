@@ -3,7 +3,7 @@
 //! still there fails, and so does keeping it once the substitute is gone.
 use std::collections::BTreeSet;
 
-use mikui_core::components::Mikui;
+use mikui_core::components::{select::is_native, Mikui, Select, SelectOption};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use serde_json::Value;
 
@@ -114,6 +114,21 @@ fn renderers_of(page: &str) -> &'static [&'static str] {
     }
 }
 
+/// The part that a `"select"` node stands in for, if it does. The real Select
+/// never does. `browser` is whether the reference uses the browser's menu in
+/// this example too.
+fn select_stand_in(props: &Value, browser: bool) -> Option<&'static str> {
+    if !is_native(props) {
+        return None;
+    }
+    match props["id"].as_str().unwrap_or_default() {
+        // The reference's picker is its own Select, on every page.
+        "language-selector" | "button-language-selector" => Some("Select, as language picker"),
+        _ if browser => None,
+        _ => Some("Select"),
+    }
+}
+
 /// The substitutes that show in the mounted tree, on any page. Both renderers
 /// draw this one tree.
 fn mounted() -> BTreeSet<Entry> {
@@ -137,16 +152,9 @@ fn mounted() -> BTreeSet<Entry> {
             let native = reference_has_a_browser_select(&page, &example);
             let (mut sliders, mut toggles) = (0, 0);
             subtree(tree, row.id, &mut |type_name, props| match type_name {
-                "select" if props.get("option_meta").is_some() => {
-                    match props["id"].as_str().unwrap_or_default() {
-                        // The reference's picker is its own Select, on every page.
-                        "language-selector" | "button-language-selector" => {
-                            add(&mut found, &key, "Select, as language picker", renderers);
-                        }
-                        _ if native => {}
-                        _ => {
-                            add(&mut found, &key, "Select", renderers);
-                        }
+                "select" => {
+                    if let Some(part) = select_stand_in(props, native) {
+                        add(&mut found, &key, part, renderers);
                     }
                 }
                 "toggle" => toggles += 1,
@@ -288,6 +296,30 @@ fn a_new_substitute_for_a_switch_is_found() {
         assert!(lacks_a_switch(&source, count - 1), "{page}/{example}");
         assert!(!lacks_a_switch(&source, count), "{page}/{example}");
     }
+}
+
+/// A native Select put where the reference has the real one is still found.
+#[test]
+fn a_native_select_in_place_of_the_real_one_is_found() {
+    let found = |select: Select, browser| {
+        let item = SelectOption::new("apple", "Apple");
+        let app = Mikui::new().child(select.item(item));
+        let tree = app.tree();
+        let found = tree.nodes().find_map(|node| match &node.kind {
+            NodeKind::Custom { type_name, props } if type_name == "select" => {
+                Some(select_stand_in(props, browser))
+            }
+            _ => None,
+        });
+        found
+    };
+    assert_eq!(found(Select::native("Fruit"), false), Some(Some("Select")));
+    assert_eq!(found(Select::native("Fruit"), true), Some(None));
+    assert_eq!(found(Select::new(), false), Some(None));
+    assert_eq!(
+        found(Select::native("Language").id("language-selector"), true),
+        Some(Some("Select, as language picker"))
+    );
 }
 
 #[test]

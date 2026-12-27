@@ -404,7 +404,7 @@ fn closing_select_does_not_restore_a_field_removed_during_the_final_walk() {
     use mikui_core::components::Select;
 
     let core = Mikui::new()
-        .child(Select::new().option("One"))
+        .child(Select::native("Fruit").option("One"))
         .child(TextField::new("Next"));
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     let owner = app.core().unwrap().clone();

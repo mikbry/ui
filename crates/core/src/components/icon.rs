@@ -279,6 +279,16 @@ pub mod glyph {
         )
     }
 
+    /// A chevron that points up or down, as [`chevron_document`] does sideways.
+    pub fn chevron_vertical_document(up: bool) -> Document {
+        let path = if up {
+            [(18., 15.), (12., 9.), (6., 15.)]
+        } else {
+            [(6., 9.), (12., 15.), (18., 9.)]
+        };
+        stroked_document(24., 2., &[&path])
+    }
+
     pub fn chevron_document(left: bool) -> Document {
         let path = if left {
             [(15., 18.), (9., 12.), (15., 6.)]

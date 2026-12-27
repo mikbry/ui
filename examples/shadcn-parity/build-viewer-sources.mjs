@@ -57,6 +57,26 @@ export function collectSources() {
     'WebGPU renderer': fn('crates/graphics/src/walker.rs', 'render_button'),
     'WebGPU colors': fn('crates/graphics/src/walker.rs', 'button_colors'),
   };
+  // The real Select, with its list and the values generated for it.
+  const code = path => /^#\[cfg\(test\)\]/m.test(read(path))
+    ? excerpt(path, /^/, /^#\[cfg\(test\)\]/, -1) : excerpt(path);
+  const select = () => ({
+    'Select API and parts': code('crates/core/src/components/select.rs'),
+    'Select list': code('crates/core/src/components/select/list.rs'),
+    'List placement': code('crates/core/src/components/select/position.rs'),
+    'Headless selection': code('crates/core/src/headless/select.rs'),
+    'Generated trigger values': code('crates/style/src/measured/shadcn_nova/select_trigger.rs'),
+    'Generated list values': code('crates/style/src/measured/shadcn_nova/select_list.rs'),
+    'Generated motion values': code('crates/style/src/measured/shadcn_nova/select_motion.rs'),
+    'DOM renderer': fn('crates/web/src/render.rs', 'render_select'),
+    'DOM list': code('crates/web/src/render/select_list.rs'),
+    'DOM trigger rules': excerpt('crates/web/styles.css', /^\/\* generated: select-trigger, start/, /^\/\* generated: select-trigger, end/),
+    'DOM list rules': excerpt('crates/web/styles.css', /^\/\* generated: select-list, start/, /^\/\* generated: select-list, end/),
+    'DOM motion rules': excerpt('crates/web/styles.css', /^\/\* generated: select-motion, start/, /^\/\* generated: select-motion, end/),
+    'WebGPU list host': code('crates/graphics/src/select_host.rs'),
+    'WebGPU painting': code('crates/graphics/src/walker/select_list.rs'),
+    'Canvas list input': code('crates/web/src/canvas/select_list.rs'),
+  });
   const examples = {};
   const rows = JSON.parse(read(fixture + 'viewer-button-rows.json'));
   const calls = [...read(button).matchAll(/^        \.child\(row\(\s*"([^"]+)"/gm)];
@@ -368,6 +388,7 @@ export function collectSources() {
             rust['DOM submission'] = excerpt('crates/web/src/render.rs', /let form_role =/, /if let Some\(surface\)/, -1);
             rust['Implicit submission'] = excerpt('crates/web/src/canvas.rs', /^        if key == Key::Enter$/, /^        }$/);
             rust['Canvas validation'] = excerpt('crates/web/src/canvas/element_presentation.rs', /^    pub\(super\) fn element_command/, /^    }$/);
+            Object.assign(rust, select());
             ref.Select = tsx('ui/select');
           }
           if (id === 'badge') ref.Badge = tsx('ui/badge');
@@ -731,16 +752,11 @@ export function collectSources() {
         if (id !== 'horizontal-demo') ref.Separator = tsx('ui/separator');
       }
       if (component === 'select') {
-        rust['Select API and parts'] = excerpt('crates/core/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['Select recipe'] = excerpt('crates/style/src/native_select.rs');
-        rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_select');
-        rust['WebGPU select'] = excerpt('crates/graphics/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['WebGPU placement'] = excerpt('crates/graphics/src/bridge.rs', /^    impl WgpuRenderable for SelectRenderer /, /^    }$/);
-        rust['WebGPU pointer'] = fn('crates/graphics/src/pointer.rs', 'select_target');
-        rust['Option scrolling'] = excerpt('crates/graphics/src/pointer.rs', /^pub struct ChoiceScroll /, /^fn select_target/, -2);
-        rust['Touch selection'] = excerpt('crates/web/src/canvas/overlay.rs', /^    pub\(super\) fn begin_overlay_gesture/, /^    pub\(super\) fn escape_overlay/, -2);
-        rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_custom_control_key');
+        Object.assign(rust, select());
+        ref.Select = tsx('ui/select');
+        if (id === 'align-item') {
+          rust['Align Item switch'] = excerpt(module, /^const ALIGN_SELECT/, /^fn groups\(/, -2);
+        }
         ref['Reference frame'] = tsx('select-examples');
         if (id === 'align-item') Object.assign(ref, { Field: tsx('ui/field'), Switch: tsx('ui/switch'), Label: tsx('ui/label') });
         if (id === 'invalid') ref.Field = tsx('ui/field');
@@ -929,10 +945,7 @@ export function collectSources() {
           rust['Field layout'] = excerpt('crates/core/src/components/field.rs', /^impl LowerToTree for Field /, /^}$/);
           rust['Field recipe'] = excerpt('crates/style/src/field.rs');
           rust['Label association'] = fn('crates/core/src/components/label.rs', 'associated_control');
-          const select = examples['native-select/demo'].rust;
-          for (const section of ['Select API and parts', 'Headless selection', 'Select recipe', 'DOM native select', 'WebGPU select', 'WebGPU placement', 'WebGPU pointer', 'WebGPU keyboard']) {
-            rust[section] = select[section];
-          }
+          Object.assign(rust, select());
           ref.Field = tsx('ui/field');
           ref.Select = tsx('ui/select');
         }
@@ -1012,6 +1025,10 @@ export function collectSources() {
         rust.Checkbox = excerpt('crates/core/src/components/checkbox.rs');
         rust['Field layout'] = excerpt('crates/core/src/components/field.rs');
         rust['Label recipe'] = excerpt('crates/style/src/label.rs');
+        if (id === 'field') {
+          Object.assign(rust, select());
+          ref.Select = tsx('ui/select');
+        }
         ref.Checkbox = tsx('ui/checkbox');
         ref['Reference frame'] = tsx('label-examples');
       }
@@ -1127,6 +1144,11 @@ export function collectSources() {
           rust['Checkout form'] = fn(module, 'checkout');
           rust['Checkout data'] = excerpt(module, /^struct CheckoutCopy/, /^fn input_control/, -2);
         }
+        if (checkout || id === 'select') {
+          Object.assign(rust, select());
+          delete rust.select;
+          ref.select = tsx('ui/select');
+        }
         for (const helper of ['input_control', 'checkbox_row', 'action_row', 'options']) {
           if ([rust.Example, rust['Checkout form']].some(key => sources[key]?.code.includes(helper + '('))) {
             rust[helper] = fn(module, helper);
@@ -1190,7 +1212,7 @@ export function collectSources() {
         rust['Overlay behavior'] = excerpt('crates/core/src/components/overlay.rs');
         rust['Drawer recipe'] = excerpt('crates/style/src/drawer.rs');
         rust['Button recipe'] = excerpt('crates/style/src/button.rs');
-        rust['DOM theme selection'] = excerpt(fixture + 'src/lib.rs', /^    pub fn start\(\) -> Result/, /^            mikui_web::Mikui::new/);
+        rust['DOM theme selection'] = excerpt(fixture + 'src/lib.rs', /^    pub fn start\(\) -> Result/, /^            let app = mikui_web::Mikui::new/);
         rust['Accent tokens'] = excerpt('crates/web/styles.css', /^  :where\(\[data-mikui-accent/, /^  :where\(\.kbd,/, -2);
         rust['WebGPU accent'] = excerpt('crates/graphics/src/theme.rs', /^    pub fn with_blue_accent/, /^    }/);
         rust['DOM overlay'] = excerpt('crates/web/src/render/overlay.rs');

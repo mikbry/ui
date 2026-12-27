@@ -1770,6 +1770,7 @@
             "border-top-style": "solid",
             "border-top-width": "1px",
             "bottom": {
+              "auto": true,
               "result": "0px"
             },
             "box-decoration-break": "slice",
@@ -1890,15 +1891,19 @@
             "initial-letter": "normal",
             "inline-size": "32px",
             "inset-block-end": {
+              "auto": true,
               "result": "0px"
             },
             "inset-block-start": {
+              "auto": true,
               "result": "0px"
             },
             "inset-inline-end": {
+              "auto": true,
               "result": "0px"
             },
             "inset-inline-start": {
+              "auto": true,
               "result": "0px"
             },
             "interactivity": "auto",
@@ -1910,6 +1915,7 @@
             "justify-items": "normal",
             "justify-self": "auto",
             "left": {
+              "auto": true,
               "result": "0px"
             },
             "letter-spacing": "normal",
@@ -2009,6 +2015,7 @@
             "reading-order": "0",
             "resize": "none",
             "right": {
+              "auto": true,
               "result": "0px"
             },
             "rotate": "none",
@@ -2111,6 +2118,7 @@
             "timeline-trigger-name": "none",
             "timeline-trigger-source": "auto",
             "top": {
+              "auto": true,
               "result": "0px"
             },
             "touch-action": "auto",
@@ -2534,6 +2542,7 @@
             "border-top-style": "solid",
             "border-top-width": "1px",
             "bottom": {
+              "auto": true,
               "result": "0px"
             },
             "box-decoration-break": "slice",
@@ -2654,15 +2663,19 @@
             "initial-letter": "normal",
             "inline-size": "32px",
             "inset-block-end": {
+              "auto": true,
               "result": "0px"
             },
             "inset-block-start": {
+              "auto": true,
               "result": "0px"
             },
             "inset-inline-end": {
+              "auto": true,
               "result": "0px"
             },
             "inset-inline-start": {
+              "auto": true,
               "result": "0px"
             },
             "interactivity": "auto",
@@ -2674,6 +2687,7 @@
             "justify-items": "normal",
             "justify-self": "auto",
             "left": {
+              "auto": true,
               "result": "0px"
             },
             "letter-spacing": "normal",
@@ -2773,6 +2787,7 @@
             "reading-order": "0",
             "resize": "none",
             "right": {
+              "auto": true,
               "result": "0px"
             },
             "rotate": "none",
@@ -2875,6 +2890,7 @@
             "timeline-trigger-name": "none",
             "timeline-trigger-source": "auto",
             "top": {
+              "auto": true,
               "result": "0px"
             },
             "touch-action": "auto",
@@ -4635,7 +4651,7 @@
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
   "pressed": "the same as hover",
-  "served": "fa309b7219a0122712ab328ce346812ace39c8f65e62251d0e1f51ccf0cbd1ff",
+  "served": "761b576750a5024f498e19970f97eb35dcd4b2bf67450ef41698b4ee34de49df",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

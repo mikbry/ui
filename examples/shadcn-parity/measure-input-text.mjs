@@ -90,11 +90,14 @@ export function closeServer() { server.close(); }
 
 // Minimal CDP client, the same shape as webgpu-smoke.mjs's own.
 class CdpClient {
-  #ws; #nextId = 1; #pending = new Map();
+  #ws; #nextId = 1; #pending = new Map(); #lost = null;
   constructor(ws) {
     this.#ws = ws;
+    // Nothing answers after these: without them a script waits for ever.
+    ws.addEventListener('close', () => this.#lose('the browser closed the connection'));
     ws.addEventListener('message', (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.method === 'Inspector.targetCrashed') return this.#lose('the page crashed');
       const pending = this.#pending.get(msg.id);
       if (!pending) return;
       this.#pending.delete(msg.id);
@@ -110,10 +113,16 @@ class CdpClient {
     this.#ws.addEventListener('message', listener);
     return () => this.#ws.removeEventListener('message', listener);
   }
+  #lose(reason) {
+    this.#lost ??= reason;
+    for (const { reject, method } of this.#pending.values()) reject(new Error(`${method}: ${reason}`));
+    this.#pending.clear();
+  }
   send(method, params = {}) {
     const id = this.#nextId++;
     return new Promise((resolve_, reject) => {
-      this.#pending.set(id, { resolve: resolve_, reject });
+      if (this.#lost) return reject(new Error(`${method}: ${this.#lost}`));
+      this.#pending.set(id, { resolve: resolve_, reject, method });
       this.#ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -183,6 +192,8 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
   const deadline = Date.now() + REAL_WAIT_MS;
   const cdp = new CdpClient(browser.ws);
   try {
+    // Says when the page crashes.
+    await raceTimeout(cdp.send('Inspector.enable'), REAL_WAIT_MS, 'the empty page does not answer');
     const { errorText } = await raceTimeout(cdp.send('Page.navigate', { url }), REAL_WAIT_MS, `${url}: navigation timed out`);
     if (errorText) throw new Error(`${url}: ${errorText}`);
     let state = null;

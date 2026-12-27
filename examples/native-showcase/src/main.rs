@@ -844,7 +844,16 @@ mod tests {
             assert_eq!(type_name, "tabs");
         }
 
-        assert_custom_row(16, 2, "select", "select");
+        // Each Select is a wrapper around its trigger and its list.
+        let selects = app.tree().get(wrapper.children[16]).unwrap();
+        assert_eq!(selects.children.len(), 2, "select row length");
+        for &id in &selects.children {
+            let trigger = app.tree().get(id).unwrap().children[0];
+            assert!(matches!(
+                &app.tree().get(trigger).unwrap().kind,
+                NodeKind::Custom { type_name, .. } if type_name == "select"
+            ));
+        }
 
         // #582: Alert/Skeleton/Breadcrumb, same `NodeKind::Custom` shape.
         assert_custom_row(17, 2, "alert", "alert");

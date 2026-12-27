@@ -84,6 +84,10 @@ web-sys = { workspace = true, features = [
     "ShadowRoot",
     "ShadowRootMode",
     "FocusEvent",
+    # The Select's list: its form events, its focus and its passive listeners.
+    "AddEventListenerOptions",
+    "EventInit",
+    "FocusOptions",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
     # (#447) and for the default DOM path's `WebPlatformHost` (#220) —
     # `Navigator::clipboard()` returns `Clipboard`, so both features are

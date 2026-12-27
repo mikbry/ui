@@ -39,11 +39,11 @@ fn change(select: &HtmlSelectElement, value: &str) {
 }
 
 #[wasm_bindgen_test]
-fn legacy_select_keeps_decimal_indices_and_the_plain_control() {
+fn legacy_options_keep_decimal_indices_in_the_browsers_menu() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let record = Rc::clone(&seen);
     let (root, select) = mount(
-        Select::new()
+        Select::native("Theme")
             .option("Light")
             .option("Dark")
             .selected(1)
@@ -51,7 +51,10 @@ fn legacy_select_keeps_decimal_indices_and_the_plain_control() {
     );
     assert_eq!(select.value(), "1");
     assert_eq!(select.class_name(), "select");
-    assert!(!select.has_attribute("data-slot"));
+    assert_eq!(
+        select.get_attribute("data-slot").as_deref(),
+        Some("native-select")
+    );
     change(&select, "0");
     change(&select, "0");
     assert_eq!(*seen.borrow(), [0]);

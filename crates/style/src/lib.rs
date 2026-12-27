@@ -69,6 +69,9 @@ mod material;
 pub mod measured {
     pub mod shadcn_nova {
         pub mod choice_card;
+        pub mod select_list;
+        pub mod select_motion;
+        pub mod select_trigger;
         pub mod skeleton;
         pub mod switch;
     }

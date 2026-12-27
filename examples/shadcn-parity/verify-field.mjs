@@ -41,9 +41,9 @@ async function verify(cdp, host) {
   async function click(e) {
     assert.ok(e, host+' missing control');
     const x=e.x+e.width/2, y=e.y+e.height/2;
-    for(const type of ['mousePressed','mouseReleased']) {
-      await cdp.send('Input.dispatchMouseEvent',{type,x,y,clickCount:1,button:'left'});
-    }
+    // Both at once: a late release is a long press, which chooses in a list.
+    await Promise.all(['mousePressed','mouseReleased'].map(type =>
+      cdp.send('Input.dispatchMouseEvent',{type,x,y,clickCount:1,button:'left'})));
     await delay(100);
   }
   async function key(key, windowsVirtualKeyCode) {
@@ -94,33 +94,29 @@ async function verify(cdp, host) {
     await key('f',70);
     if (!gpu) assert.equal(await read("document.getElementById('feedback').value"),'f',host+' feedback');
     const department = gpu
-      ? fields.filter(e=>e.kind==='select')[2]
-      : await read(`(()=>{const e=document.querySelector('[data-example=select] :is(select,[role=combobox])');
+      ? fields.find(e=>e.kind==='select' && e.example==='select')
+      : await read(`(()=>{const e=document.querySelector('[data-example=select] [data-slot=select-trigger], .sample-id-select [data-slot=select-trigger]');
           const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}})()`);
-    if(host==='dom') {
-      await read("document.querySelector('[data-example=select] select').focus({preventScroll:true})");
-      await key('e',69);
-      assert.equal(await read("document.querySelector('[data-example=select] select').value"),'engineering');
+    await click(department);
+    if(gpu) {
+      await key('ArrowDown',40);
+      await key('Enter',13);
+      assert.equal((await controls()).find(e=>e.kind==='select' && e.example==='select').value,'engineering',host+' department');
     } else {
-      await click(department);
-      if(gpu) {
-        await key('ArrowDown',40);
-        await key('Enter',13);
-        assert.equal((await controls()).filter(e=>e.kind==='select')[2].selected,1,host+' department');
-      } else {
-        // The menu opens with an animation: press the option once it is still.
-        let option, last;
-        for(const end=Date.now()+5000; Date.now()<end; last=option) {
-          option=await read(`(()=>{const e=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('Engineering'));
-            if(!e) return null; const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}})()`);
-          if(option && JSON.stringify(option)===JSON.stringify(last)) break;
-          await delay(100);
-        }
-        await click(option);
-        const chosen=()=>read("document.querySelector('[data-example=select] [data-slot=select-value]').textContent.trim()");
-        for(const end=Date.now()+2000; Date.now()<end && await chosen()!=='Engineering';) await delay(50);
-        assert.equal(await chosen(),'Engineering');
+      // The menu opens with an animation: press the option once it is still.
+      let option, last;
+      for(const end=Date.now()+5000; Date.now()<end; last=option) {
+        option=await read(`(()=>{const e=[...document.querySelectorAll('[data-slot=select-content][data-open] [role=option]')].find(e=>e.textContent.includes('Engineering'));
+          if(!e) return null; const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}})()`);
+        if(option && JSON.stringify(option)===JSON.stringify(last)) break;
+        await delay(100);
       }
+      await click(option);
+      const chosen=()=>read("document.querySelector(':is([data-example=select],.sample-id-select) [data-slot=select-value]').textContent.trim()");
+      for(const end=Date.now()+2000; Date.now()<end && await chosen()!=='Engineering';) await delay(50);
+      assert.equal(await chosen(),'Engineering',host+' department');
+      assert.equal(await read("document.querySelectorAll(':is([data-example=select],.sample-id-select) select:not([aria-hidden=true])').length"),
+        0,host+' department is not a native select');
     }
     const boxes=async()=> (await controls()).filter(e=>e.kind==='checkbox');
     const initial=await boxes();

@@ -1306,6 +1306,17 @@ mod tests {
     use mikui_runtime::ActionId as RtActionId;
     use mikui_runtime::NodeId;
 
+    /// The trigger of the only Select, drawing its options from its props, in
+    /// flow, as the caption selects of a Calendar do.
+    fn the_select(core: &mut mikui_core::components::Mikui) -> mikui_runtime::NodeId {
+        mikui_core::components::overlay::keep_select_inline(core.tree_mut());
+        core.tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "select"))
+            .expect("a select")
+            .id
+    }
+
     fn entry_with_action(
         x: f32,
         y: f32,
@@ -2189,10 +2200,10 @@ mod tests {
             Select::new()
                 .option("Light")
                 .option("Dark")
-                .option("System"),
+                .option("System")
+                .selected(0),
         );
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let select = root.children[0];
+        let select = the_select(&mut app);
         // Closed: `measure_custom`'s own height is just the trigger's.
         let rect = Rect::new(
             Point::new(0.0, 0.0),
@@ -2223,8 +2234,7 @@ mod tests {
                 .option("Dark")
                 .option("System"),
         );
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let select = root.children[0];
+        let select = the_select(&mut app);
         let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
         let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
         // Open: `measure_custom`'s own height reserves the trigger plus

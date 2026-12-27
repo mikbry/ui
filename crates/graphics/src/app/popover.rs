@@ -61,6 +61,8 @@ impl WgpuApp {
 
     pub(super) fn popover_outside(&self, cursor: Point) -> bool {
         self.popovers.top().is_some()
+            // A Select's list lies outside the popover that holds it.
+            && self.open_list().is_none()
             && !self.has_open_alert_dialog()
             && !self.menubars.is_open(self.interaction.focused_node)
             && self.popovers.outside(
@@ -194,60 +196,51 @@ mod tests {
 
     #[test]
     fn short_panel_reveals_the_highlight_and_commits_that_option_once() {
-        use crate::components::{SELECT_OPTION_ROW_HEIGHT_PX, SELECT_TRIGGER_HEIGHT_PX};
+        use mikui_core::components::select::SelectOption;
         use mikui_core::components::Select;
         use std::{cell::RefCell, rc::Rc};
 
         let calls = Rc::new(RefCell::new(Vec::new()));
         let changed = calls.clone();
-        let mut select = Select::new().on_change(move |i| changed.borrow_mut().push(i));
-        for label in ["A", "B", "C", "D", "E", "F", "G", "H"] {
-            select = select.option(label);
-        }
+        let select = ["A", "B", "C", "D", "E", "F", "G", "H"]
+            .into_iter()
+            .fold(Select::new().aria_label("Letter"), |select, label| {
+                select.item(SelectOption::new(label, label))
+            })
+            .on_value_change(move |value| changed.borrow_mut().push(value.to_owned()));
         let core = Mikui::new().child(Popover::new("Show", "Options").child(select));
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
         app.resize_scene_viewport(Size::new(360.0, 144.0));
         assert!(app.apply_tab_press(false));
         activate(&mut app, KeyCode::Enter);
-        let id = app.focused_node().unwrap();
+        let trigger = app.focused_node().unwrap();
+        let key = |app: &mut WgpuApp, code| {
+            assert!(app.route_anchored_key(PhysicalKey::Code(code), None, false));
+            app.rebuild_scene_from_tree();
+        };
+        key(&mut app, KeyCode::Enter);
         for (step, index) in (0..8).chain([6, 5]).enumerate() {
-            let code = if step >= 8 {
-                KeyCode::ArrowUp
-            } else {
-                KeyCode::ArrowDown
-            };
-            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false));
-            let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
-            let clip = hit.clip_rect.unwrap();
-            let mut row = hit.rect;
-            row.origin.y += SELECT_TRIGGER_HEIGHT_PX + index as f32 * SELECT_OPTION_ROW_HEIGHT_PX;
-            row.size.height = SELECT_OPTION_ROW_HEIGHT_PX;
-            assert_eq!(
-                row.intersect(clip),
-                row,
-                "option {index} clipped by {clip:?}"
-            );
-            assert!(app
-                .scene()
-                .primitives
-                .iter()
-                .any(|p| matches!(p, crate::Primitive::Quad(q)
-                if q.rect == row && q.fill == app.theme.select_list().option_highlighted_fill)));
+            if step > 0 {
+                key(
+                    &mut app,
+                    if step >= 8 {
+                        KeyCode::ArrowUp
+                    } else {
+                        KeyCode::ArrowDown
+                    },
+                );
+            }
+            let item = app.focused_node().unwrap();
+            let hit = app.hit_tests.iter().find(|h| h.node == item).unwrap();
+            let clip = hit.clip_rect.expect("the list clips its items");
+            assert_eq!(hit.rect.intersect(clip), hit.rect, "option {index}");
             assert!(calls.borrow().is_empty());
         }
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
-        assert!(!app.select_is_open(id));
-        assert_eq!(*calls.borrow(), [5]);
-        let core = app.core().unwrap().borrow();
-        let mikui_runtime::NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind
-        else {
-            panic!("expected Select");
-        };
-        let selected = props["selected"].as_u64().unwrap() as usize;
-        assert_eq!(props["options"][selected], "F");
-        assert_eq!(app.focused_node(), Some(id));
-        let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
-        assert_eq!(hit.rect.intersect(hit.clip_rect.unwrap()), hit.rect);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.open_list().is_none());
+        assert_eq!(*calls.borrow(), ["F"]);
+        assert_eq!(app.focused_node(), Some(trigger));
+        assert!(app.popovers.top().is_some(), "the popover stays open");
     }
 
     #[test]

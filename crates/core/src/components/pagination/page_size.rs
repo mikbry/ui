@@ -25,11 +25,18 @@ mod tests {
 
     #[test]
     fn size_field_preserves_width_id_and_label_association() {
-        for (classes, width) in [
-            ("shrink-0", mikui_style::pagination::page_size().select),
-            ("shrink-0 w-24", "w-24"),
-        ] {
-            let field = Select::native("Rows")
+        let kinds: [fn() -> Select; 2] = [|| Select::native("Rows"), Select::new];
+        for (kind, classes, width) in kinds.into_iter().flat_map(|kind| {
+            [
+                (
+                    kind,
+                    "shrink-0",
+                    mikui_style::pagination::page_size().select,
+                ),
+                (kind, "shrink-0 w-24", "w-24"),
+            ]
+        }) {
+            let field = kind()
                 .id("row-count")
                 .class(classes)
                 .item(SelectOption::new("10", "10"))

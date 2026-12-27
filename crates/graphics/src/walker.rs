@@ -174,6 +174,7 @@ mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
 pub(crate) mod preformatted;
+pub(crate) mod select_list;
 pub(crate) mod selection;
 mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
@@ -543,6 +544,9 @@ pub struct WalkOutput {
     /// its way back under the real max. A `ScrollArea` id with no entry
     /// here is not a `ScrollArea` in the tree at all (or no longer is).
     pub scroll_offsets: HashMap<NodeId, f32>,
+    /// Where each open list of a real Select was put, by its panel. A host
+    /// keeps it with `set_list_state`, so that a scrolled list stays put.
+    pub select_lists: Vec<(NodeId, mikui_core::components::select::ListState)>,
     /// Each live `ScrollArea`'s real content length (#335), the same
     /// value `apply_scroll_offsets` measured and `render_scroll_area`
     /// sized its scrollbar chrome from (via
@@ -601,6 +605,8 @@ struct WalkTraversal<'a> {
     logical_focus: Option<NodeId>,
     #[cfg(native_shell)]
     menubars: Option<&'a crate::app::menubar::Menubars>,
+    /// The open lists of Selects, by panel.
+    select_lists: Vec<(NodeId, mikui_core::components::select::ListState)>,
     // Private diagnostic admission, absent from production builds.
     #[cfg(test)]
     probe_separator: bool,
@@ -1501,7 +1507,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return self.measure_custom(type_name, props, style, max_width_px);
         };
         let width = mikui_layout::explicit_width_px(style).unwrap_or_else(|| {
-            metrics
+            let label = metrics
                 .labels
                 .iter()
                 .map(|label| {
@@ -1516,9 +1522,15 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     .size
                     .width
                 })
-                .fold(0., f32::max)
-                .ceil()
-                + metrics.inline_inset
+                .fold(0., f32::max);
+            // A list's trigger is as wide as its label, not the next whole
+            // pixel; the margin keeps the label from being cut by rounding.
+            let label = if type_name == "select" && mikui_core::components::select::is_list(props) {
+                label + 0.01
+            } else {
+                label.ceil()
+            };
+            label + metrics.inline_inset
         });
         Measured::new(
             width.min(max_width_px.unwrap_or(f32::INFINITY)),
@@ -3985,17 +3997,33 @@ fn walk_app_tree_inner_with_snapshot(
             radius,
         );
     for layer in &mut layers {
-        if !fixed_layers::place(
-            source.tree(),
-            layer,
-            layer_viewport,
-            &layout_result,
-            &scroll_viewports,
-            &registered_measure,
-            options.viewport.width,
-        ) {
+        // See `lists_within`.
+        let card = alert_dialog_panel(source.tree())
+            .map(|(_, panel)| panel.id)
+            .is_some_and(|card| {
+                select_list::is_panel(source.tree(), layer.panel)
+                    && mikui_core::components::overlay::contains(source.tree(), card, layer.trigger)
+            });
+        if card
+            || !fixed_layers::place(
+                source.tree(),
+                layer,
+                layer_viewport,
+                &layout_result,
+                &scroll_viewports,
+                &registered_measure,
+                options.viewport.width,
+                &mut stats.select_lists,
+            )
+        {
             continue;
         }
+        let offsets = select_list::offsets(
+            source.tree(),
+            layer.panel,
+            &stats.select_lists,
+            options.scroll_offsets,
+        );
         let bounds = fixed_layers::layout_rect(layer.rect);
         match &mut source {
             WalkTree::Read(tree) => layout_result.insert_fixed(
@@ -4035,9 +4063,18 @@ fn walk_app_tree_inner_with_snapshot(
             tree,
             &mut layout_result,
             nodes,
-            options.scroll_offsets,
-            hairline,
-            radius,
+            &offsets,
+            // A list's viewport has no frame: its panel clips it.
+            if select_list::is_panel(tree, layer.panel) {
+                0.
+            } else {
+                hairline
+            },
+            if select_list::is_panel(tree, layer.panel) {
+                0.
+            } else {
+                radius
+            },
         );
         clamped_scroll_offsets.extend(offsets);
         scroll_content_lens.extend(lengths);
@@ -4106,6 +4143,8 @@ fn walk_app_tree_inner_with_snapshot(
         }
         Some(cache)
     });
+    // Scroll state of the lists that popovers hold, laid out while painting.
+    let mut nested = (HashMap::new(), HashMap::new(), HashMap::new());
     // A custom renderer can walk another tree with this registry.
     let _faces = registry.enter_text_faces(measure.text_faces());
     let outer_editor = registry.editor.replace(EditorPaint {
@@ -4257,6 +4296,99 @@ fn walk_app_tree_inner_with_snapshot(
             &mut stats,
             scrim_in_alpha,
         )?;
+        // A card painted after the floating panels covers them, so the lists
+        // of the Selects it holds are placed and painted after it.
+        macro_rules! lists_within {
+            ($inside:expr) => {
+                for layer in &mut layers {
+                    if !select_list::is_panel(tree, layer.panel)
+                        || !$inside(layer.trigger)
+                        || !fixed_layers::place(
+                            tree,
+                            layer,
+                            layer_viewport,
+                            &layout_result,
+                            &scroll_viewports,
+                            &registered_measure,
+                            options.viewport.width,
+                            &mut stats.select_lists,
+                        )
+                    {
+                        continue;
+                    }
+                    let offsets = select_list::offsets(
+                        tree,
+                        layer.panel,
+                        &stats.select_lists,
+                        options.scroll_offsets,
+                    );
+                    layout_result.insert_fixed(
+                        tree,
+                        &registered_measure,
+                        viewport.width,
+                        layer.panel,
+                        fixed_layers::layout_rect(layer.rect),
+                    );
+                    let nodes = subtree_node_ids(tree, layer.panel, false)
+                        .into_iter()
+                        .chain(std::iter::once(layer.panel));
+                    let (offsets, lengths, viewports) =
+                        apply_scroll_offsets(tree, &mut layout_result, nodes, &offsets, 0., 0.);
+                    // The context lends the maps of the nodes already laid out;
+                    // the list draws with its own added.
+                    let mut all_offsets = ctx.scroll_offsets.clone();
+                    let mut all_lengths = ctx.scroll_content_lens.clone();
+                    let mut all_viewports = ctx.scroll_viewports.clone();
+                    all_offsets.extend(offsets.iter().map(|(&id, &at)| (id, at)));
+                    all_lengths.extend(lengths.iter().map(|(&id, &len)| (id, len)));
+                    all_viewports.extend(viewports.iter().map(|(&id, &area)| (id, area)));
+                    nested.0.extend(offsets);
+                    nested.1.extend(lengths);
+                    nested.2.extend(viewports);
+                    fixed_layers::paint(
+                        tree,
+                        std::slice::from_ref(layer),
+                        layer_viewport,
+                        &mut WgpuRenderCtx {
+                            tree: ctx.tree,
+                            registry: ctx.registry,
+                            scene: &mut *ctx.scene,
+                            theme: ctx.theme,
+                            hits: &mut *ctx.hits,
+                            viewport_width: ctx.viewport_width,
+                            cursor_y: ctx.cursor_y,
+                            content_x: ctx.content_x,
+                            resolved_size: ctx.resolved_size,
+                            current_foreground: ctx.current_foreground,
+                            current_background: ctx.current_background,
+                            blend_space: ctx.blend_space,
+                            supports_disabled_layers: ctx.supports_disabled_layers,
+                            text_system: ctx.text_system,
+                            scroll_offsets: &all_offsets,
+                            scroll_content_lens: &all_lengths,
+                            scroll_viewports: &all_viewports,
+                            hovered_node: ctx.hovered_node,
+                            armed_node: ctx.armed_node,
+                            highlighted_node: ctx.highlighted_node,
+                            focused_node: ctx.focused_node,
+                            slug_font_id: ctx.slug_font_id,
+                            caret_visible: ctx.caret_visible,
+                            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+                        },
+                        &WalkLayout {
+                            geometry: &layout_result,
+                            text_offsets,
+                            text_measure: &measure,
+                            labels,
+                            selection: selected,
+                        },
+                        &mut layouts,
+                        &mut stats,
+                        scrim_in_alpha,
+                    )?;
+                }
+            };
+        }
         // The legacy modal owns input above the fixed pane containing its trigger.
         if let Some((trigger, panel)) = alert_dialog_panel(tree) {
             let visible =
@@ -4321,6 +4453,8 @@ fn walk_app_tree_inner_with_snapshot(
                     );
                 }
                 paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
+                let inside = |id| mikui_core::components::overlay::contains(tree, panel.id, id);
+                lists_within!(inside);
             }
         }
         // The trigger has already been translated and clipped by its scroll
@@ -4429,6 +4563,7 @@ fn walk_app_tree_inner_with_snapshot(
                         .map_or(rect, |existing| rect.intersect(existing)),
                 );
             }
+            lists_within!(|trigger| parts.contains(tree, trigger));
         }
         paint_automatic_tooltip(
             tree,
@@ -4447,6 +4582,9 @@ fn walk_app_tree_inner_with_snapshot(
         .caret
         .filter(|&(id, _)| hit_tests.iter().any(|hit| hit.node == id))
         .map(|(_, rect)| rect);
+    clamped_scroll_offsets.extend(nested.0);
+    scroll_content_lens.extend(nested.1);
+    scroll_viewports.extend(nested.2);
 
     if let Some(selection) = selection {
         selection.take_texts(&mut hit_tests);
@@ -4486,6 +4624,7 @@ fn walk_app_tree_inner_with_snapshot(
             hit_tests,
             layouts,
             scroll_offsets: clamped_scroll_offsets,
+            select_lists: stats.select_lists,
             scroll_content_lens,
             scroll_viewports,
             caret_rect,
@@ -5107,6 +5246,18 @@ fn walk_node_dispatch(
         // after the normal walk, so it contributes no in-flow primitives or hits.
         NodeKind::Custom { type_name, .. }
             if type_name == mikui_core::components::ToastViewport::TYPE_NAME => {}
+        NodeKind::Custom { type_name, props }
+            if type_name == "select" && mikui_core::components::select::is_list(props) =>
+        {
+            stats.saw_custom = true;
+            select_list::trigger(
+                node,
+                props,
+                ctx,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+            );
+        }
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER =>
         {
@@ -5748,6 +5899,9 @@ fn render_view(
         },
         stats,
     );
+    if select_list::is_item(node) && walked.is_ok() {
+        select_list::check_mark(tree, node, ctx, rect, layouts);
+    }
     if clip {
         ctx.scene.pop_clip();
         if !attachment_group {
@@ -5762,8 +5916,10 @@ fn render_view(
     walked?;
 
     // A popup can receive focus while none of its actions is active.
-    // The focus ring belongs on the interactive descendants.
+    // The focus ring belongs on the interactive descendants. The highlight of
+    // a Select's item says where the focus is.
     if ctx.focused_node == Some(node.id)
+        && !select_list::is_item(node)
         && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
@@ -6742,7 +6898,15 @@ fn render_scroll_area(
     // entirely once there's nothing to scroll, so an ordinary
     // shorter-than-its-box `ScrollArea` paints no chrome at all.
     let scrollbar_style = ctx.theme.scrollbar();
-    if state.is_scrollable() {
+    // A list laid over its trigger shows arrows instead.
+    let aligned_list = stats.select_lists.iter().any(|(panel, list)| {
+        node.parent == Some(*panel)
+            && matches!(
+                list.placement.side,
+                mikui_core::components::select::position::ListSide::Aligned(_)
+            )
+    });
+    if state.is_scrollable() && !aligned_list {
         // #513 review follow-up: the track/thumb are pill-shaped quads
         // flush with the container's own right edge (#194) — at either
         // scroll extreme, the thumb's own (smaller) pill rounding still
@@ -9378,6 +9542,16 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
+    /// The trigger of the only Select, in a tree set up as this crate's hosts
+    /// set theirs up: they draw its options from its props.
+    fn the_select(core: &mut mikui_core::components::Mikui) -> mikui_runtime::NodeId {
+        core.tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "select"))
+            .expect("a select")
+            .id
+    }
+
     pub(crate) fn walk(core: &CoreMikui) -> WalkOutput {
         walk_with_viewport(core, Size::new(800.0, 600.0))
     }
@@ -10381,10 +10555,11 @@ mod tests {
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
         let mut core = CoreMikui::new().child(
-            Select::new()
+            Select::native("Fruit")
                 .option("Light")
                 .option("Dark")
-                .option("System"),
+                .option("System")
+                .selected(0),
         );
 
         let before = walk(&core);
@@ -10401,8 +10576,7 @@ mod tests {
             "a closed select must not paint any option row"
         );
 
-        let root = core.tree().get(core.tree().root()).unwrap();
-        let select = root.children[0];
+        let select = the_select(&mut core);
         let hit_rect = before
             .hit_tests
             .iter()
@@ -10426,25 +10600,31 @@ mod tests {
                 .any(|t| t.content == "Dark"),
             "an open select must paint every option row"
         );
-        let hit_rect_open = after_open
+        let popup = after_open
             .hit_tests
             .iter()
-            .find(|h| h.node == select)
-            .expect("select must still register a hit entry while open")
-            .rect;
+            .filter(|h| h.node == select)
+            .find_map(|h| h.value_rect)
+            .expect("an open native select has a popup");
 
         // A release in the second option row ("Dark") commits it and
         // closes the list again.
-        let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
-        let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
-        let picked = pointer::dispatch_custom_click(
+        let row_height = core
+            .tree()
+            .presentation::<mikui_style::element::ChoiceField>(select)
+            .expect("a native select's look")
+            .row_height;
+        let row = Point::new(popup.origin.x + 10.0, popup.origin.y + row_height * 1.5);
+        let picked = pointer::dispatch_custom_hit(
             core.tree_mut(),
-            select,
-            hit_rect_open,
-            Point::new(
-                hit_rect_open.origin.x + 10.0,
-                hit_rect_open.origin.y + trigger_height + row_height * 1.5,
-            ),
+            pointer::ClickHit {
+                node: select,
+                rect: hit_rect,
+                value_rect: Some(popup),
+                local_cursor: None,
+                action: None,
+            },
+            row,
         );
         assert!(picked.is_some());
 
@@ -10607,7 +10787,7 @@ mod tests {
 
         // Group headings in a native popup also leave the trigger in place.
         let mut core = CoreMikui::new().child(
-            Select::new()
+            Select::native("Food")
                 .group(
                     "Fruits",
                     [SelectOption::new("a", "A"), SelectOption::new("b", "B")],
@@ -10631,7 +10811,7 @@ mod tests {
 
         // Embedded controls retain their small in-flow geometry.
         let mut core = CoreMikui::new().child(
-            Select::new()
+            Select::native("Size")
                 .option("A")
                 .option("B")
                 .small(true)
@@ -10645,69 +10825,6 @@ mod tests {
         };
         let r = in_flow_highlight_rect(props, bounds).unwrap();
         assert_eq!(r.origin.y, 100.0 + 32.0 + row_h);
-    }
-
-    #[test]
-    fn opening_a_select_pushes_a_later_sibling_down_in_flow() {
-        // #581/#619 review: the whole point of `Select`'s in-flow (not
-        // popover) treatment is that `mikui_layout` actually reserves
-        // the open list's extra height, so a later sibling moves down
-        // rather than the list painting over it — this is the one test
-        // that proves `measure_custom`'s own "select" reservation (see
-        // that test above) is actually consumed by layout, not just
-        // computed and ignored.
-        use mikui_core::components::{Mikui as CoreMikui, Select};
-        use mikui_core::prelude::Text as CoreText;
-
-        let mut core = CoreMikui::new()
-            .child(
-                Select::new()
-                    .option("Light")
-                    .option("Dark")
-                    .option("System"),
-            )
-            .child(CoreText::new("below the select"));
-
-        let before = walk(&core);
-        let y_before = text_primitives(&before.scene)
-            .iter()
-            .find(|t| t.content == "below the select")
-            .expect("the sibling text must paint")
-            .rect
-            .origin
-            .y;
-
-        let root = core.tree().get(core.tree().root()).unwrap();
-        let select = root.children[0];
-        let hit_rect = before
-            .hit_tests
-            .iter()
-            .find(|h| h.node == select)
-            .expect("select must register a hit entry")
-            .rect;
-
-        let opened = pointer::dispatch_custom_click(
-            core.tree_mut(),
-            select,
-            hit_rect,
-            Point::new(hit_rect.origin.x + 10.0, hit_rect.origin.y + 10.0),
-        );
-        assert!(opened.is_some());
-
-        let after = walk(&core);
-        let y_after = text_primitives(&after.scene)
-            .iter()
-            .find(|t| t.content == "below the select")
-            .expect("the sibling text must still paint")
-            .rect
-            .origin
-            .y;
-
-        assert_eq!(
-            y_after,
-            y_before + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            "the sibling must move down by exactly the 3 newly-open option rows"
-        );
     }
 
     #[test]

@@ -1,0 +1,35 @@
+{
+  "axes": {
+    "way": [
+      "down",
+      "up"
+    ]
+  },
+  "open": {
+    "press": ".opener[data-way={way}]",
+    "panel": ".sheet[data-way={way}][data-open]"
+  },
+  "layout": [
+    "--opener-width"
+  ],
+  "excluded": {},
+  "states": [
+    "rest"
+  ],
+  "parts": {
+    "flap/panel": {
+      "selector": ".sheet[data-way={way}]",
+      "web": ".flap",
+      "motion": {
+        "enter": "[data-open]",
+        "leave": "[data-closed]"
+      }
+    }
+  },
+  "on": {
+    "way": {
+      "down": "[data-way=down]",
+      "up": "[data-way=up]"
+    }
+  }
+}
