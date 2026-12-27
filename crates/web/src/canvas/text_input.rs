@@ -515,6 +515,8 @@ impl CanvasApp {
                 self.inputs.layer.insert(layer).clone()
             }
         };
+        // Read once: after a style write below it would cost a layout each time.
+        let origin = layer.get_bounding_client_rect();
         for (id, described, mut rect) in kept {
             let proxy = match self.inputs.proxies.entry(id) {
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
@@ -566,7 +568,6 @@ impl CanvasApp {
                     rect = Rect::new(caret.origin, Size::new(1.0, caret.size.height));
                 }
             }
-            let origin = layer.get_bounding_client_rect();
             let style = format!(
                 "position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;\
                  min-width:0;min-height:0;opacity:0;pointer-events:none;resize:none;\

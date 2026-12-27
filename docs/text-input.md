@@ -21,7 +21,7 @@ and Delete take whole characters (grapheme clusters). The cases in
 | Console | The terminal composes; only the committed text arrives | Not yet | Yes [5] [6] | Not yet |
 
 1. `examples/shadcn-parity/verify-canvas-text-input.mjs`, with Chrome's own
-   composition and keys.
+   composition and keys. No check runs in Safari or Firefox.
 2. `crates/web/tests/text_input_canvas.rs`.
 3. `crates/core/tests/text_access.rs`.
 4. `the_shared_text_input_cases_hold` in
@@ -41,13 +41,17 @@ and Delete take whole characters (grapheme clusters). The cases in
 Notes:
 
 - **Canvas.** Each editor has a transparent native `<input>` or `<textarea>`, which
-  holds the focus of the focused editor. A Combobox paints the composing text at
+  holds the focus of the focused editor. A field that is scrolled out of view or
+  covered has none, unless it is focused or composing, so a tool finds it only once
+  it is in view. A Combobox paints the composing text at
   once and filters its list when the composition ends; in the DOM it filters while
   composing.
 - **Tool writes** on the canvas go through `mikui_core::text_access::edit_text`: a
   field's length limit and filter apply, one changed text is reported, and a
   disabled or read-only field refuses it. The desktop platforms have no write path
   from their accessibility interfaces yet.
+- **Passwords** can be set by a tool and are not in the accessibility tree. As with
+  any native password input, a script in the same page can read the value.
 - **Change announcements** mean that a changed text reaches a screen reader without
   being asked for. Windows and Linux do not publish a text field's value yet, so no
   notice is sent for one.
