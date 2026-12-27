@@ -48,7 +48,8 @@ export async function checkField({ evaluate, send, origin }) {
     }
     assert.equal(await evaluate('host.querySelector("fieldset > legend").textContent'), 'Profile');
     assert.equal(await evaluate('host.querySelectorAll("[role=group][data-slot=field]").length'), 7);
-    assert(await evaluate(`[...host.querySelectorAll('input,textarea,select')].every(input =>
+    // The Select's own hidden input only carries its value for the form.
+    assert(await evaluate(`[...host.querySelectorAll('input:not([data-slot=select-input]),textarea,[role=combobox]')].every(input =>
       input.labels.length === 1 && input.labels[0].control === input)`));
     assert(await evaluate(`email.getAttribute('aria-invalid') === 'true'
       && email.closest('[data-slot=field]').dataset.invalid === 'true'
@@ -89,7 +90,7 @@ export async function checkField({ evaluate, send, origin }) {
         const box = input.getBoundingClientRect();
         const label = input.labels[0].getBoundingClientRect();
         return {side: box.left >= label.right, below: box.top >= label.bottom,
-          fits: [...host.querySelectorAll('input,textarea,select,label,p,li,[role=radiogroup]')].every(el => {
+          fits: [...host.querySelectorAll('input:not([data-slot=select-input]),textarea,[role=combobox],label,p,li,[role=radiogroup]')].every(el => {
             const r = el.getBoundingClientRect();
             return r.left >= 0 && r.right <= innerWidth && r.width > 0;
           })};
@@ -113,16 +114,21 @@ export async function checkField({ evaluate, send, origin }) {
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       await click('label[for=profile-language]');
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
-      // The label click opens the picker; on Linux it takes keys without committing them, so close it.
-      if (await evaluate('document.activeElement.matches(":open")')) await key('Escape', 27);
-      assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
-      const before = await evaluate('document.activeElement.selectedIndex');
-      // Native type-ahead works even where ArrowDown opens an OS popup.
-      const letter = before ? 'e' : 'f';
+      const select = () => evaluate(`(() => {
+        const trigger = host.querySelector('#profile-language');
+        return { open: trigger.getAttribute('aria-expanded') === 'true', shown: trigger.textContent.trim(),
+          focused: document.activeElement === trigger };
+      })()`);
+      const before = await select();
+      // Its label focuses a Select and leaves the list closed.
+      assert.deepEqual(before, { open: false, shown: before.shown, focused: true });
+      assert(['English', 'French'].includes(before.shown), before.shown);
+      const next = before.shown === 'English' ? 'French' : 'English';
+      const letter = next[0].toLowerCase();
       const code = 'Key' + letter.toUpperCase();
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: letter, code, text: letter });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code });
-      assert.equal(await evaluate('document.activeElement.selectedIndex'), 1 - before);
+      assert.deepEqual(await select(), { open: false, shown: next, focused: true });
       await key('Tab', 9);
       assert(await evaluate('document.activeElement.matches("#profile-visibility input:checked")'));
       const radio = await evaluate('document.activeElement.labels[0].textContent');
