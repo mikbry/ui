@@ -44,14 +44,16 @@
 use crate::error::MikuiError;
 
 mod clipboard;
+mod composition;
 mod contract;
 pub mod test_platform;
 mod wake;
 
 pub use clipboard::{cut_focused_selection, CutOutcome};
+pub use composition::apply_composition;
 pub use contract::{
-    ApplicationState, CursorKind, Menu, MenuItem, MenuItemId, Platform, PlatformError,
-    PlatformEvent, TimerToken, WindowId, WindowOptions,
+    ApplicationState, CompositionEvent, CursorKind, Menu, MenuItem, MenuItemId, Platform,
+    PlatformError, PlatformEvent, TimerToken, WindowId, WindowOptions,
 };
 pub use test_platform::{ClipboardCompletion, TestPlatform, TestWindow};
 pub use wake::{WakeClosed, WakeHandle, WakeReceiver, WakeSender, WakeSource};

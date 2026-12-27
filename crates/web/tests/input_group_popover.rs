@@ -92,6 +92,12 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
             point.y + canvas_rect.y() as f32,
         );
     };
+    let focused_editor = |name: &str| {
+        let proxy = doc.active_element().unwrap();
+        assert!(proxy.has_attribute("data-mikui-canvas-text-input"));
+        assert_eq!(proxy.get_attribute("aria-label").as_deref(), Some(name));
+        assert!(!canvas.has_attribute("role"));
+    };
     click("Open filters");
     // A description trigger retains the popover and its place in Tab order.
     click("Save");
@@ -103,11 +109,7 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
         .dispatch_event(&web_sys::PointerEvent::new("pointermove").unwrap())
         .unwrap();
     click("/");
-    assert_eq!(canvas.get_attribute("role").as_deref(), Some("textbox"));
-    assert_eq!(
-        canvas.get_attribute("aria-label").as_deref(),
-        Some("Search filter")
-    );
+    focused_editor("Search filter");
 
     let tab = KeyboardEventInit::new();
     tab.set_key("Tab");
@@ -116,11 +118,7 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
     canvas
         .dispatch_event(&KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &tab).unwrap())
         .unwrap();
-    assert_eq!(canvas.get_attribute("role").as_deref(), Some("textbox"));
-    assert_eq!(
-        canvas.get_attribute("aria-label").as_deref(),
-        Some("Category")
-    );
+    focused_editor("Category");
 
     drop(handle);
     canvas.remove();

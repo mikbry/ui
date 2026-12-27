@@ -278,7 +278,7 @@ impl CanvasApp {
         self.swipe_start = None;
         self.handle_text_field_focus_click(None);
         let _ = self.canvas.set_pointer_capture(pointer);
-        let _ = self.canvas.focus();
+        self.inputs.focus_canvas = true;
         true
     }
 

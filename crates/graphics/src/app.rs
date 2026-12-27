@@ -2325,6 +2325,7 @@ impl WgpuApp {
                         WalkPaint {
                             text_offsets: None,
                             preedit,
+                            composing: None,
                             menubars,
                             popovers: Some(&self.popovers),
                             modal_viewport: None,
@@ -8094,9 +8095,6 @@ impl WgpuApp {
             // Nothing is selected: `selected` has a field's range too.
             Some(false)
         } else if ch.eq_ignore_ascii_case("x") {
-            let Some(text) = self.copy_focused_editable_selection() else {
-                return Some(false);
-            };
             // #447 review regression: `copy_to_clipboard`'s `Ok` only
             // means the write was *dispatched*, not that it actually
             // succeeded — see `copy_to_clipboard_then`'s own doc. The
@@ -8105,6 +8103,9 @@ impl WgpuApp {
             // re-checks once that callback actually resolves, same
             // reason the Ctrl/Cmd+V arm above needs one.
             let Some(snapshot) = focused_editable_snapshot(core) else {
+                return Some(false);
+            };
+            let Some(text) = snapshot.cut_text() else {
                 return Some(false);
             };
             let core = Rc::clone(core);
@@ -8226,6 +8227,30 @@ enum FocusedEditableSnapshot {
         caret: usize,
         anchor: Option<usize>,
     },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FocusedEditableSnapshot {
+    /// What the cut will remove, which can be more than what is selected.
+    fn cut_text(&self) -> Option<String> {
+        match self {
+            Self::TextField {
+                value,
+                caret,
+                anchor,
+                ..
+            } => crate::text_edit::TextEditState::from_parts(value.clone(), *caret, *anchor).cut(),
+            Self::Textarea {
+                value,
+                caret,
+                anchor,
+                ..
+            } => {
+                mikui_core::headless::TextareaEditState::from_parts(value.clone(), *caret, *anchor)
+                    .cut()
+            }
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

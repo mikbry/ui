@@ -594,7 +594,8 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
             | PlatformEvent::Redraw(window)
             | PlatformEvent::Native(window)
             | PlatformEvent::Resized { window, .. }
-            | PlatformEvent::Input { window, .. } => Some(*window),
+            | PlatformEvent::Input { window, .. }
+            | PlatformEvent::Composition { window, .. } => Some(*window),
             _ => None,
         };
         let open = &mut self.open;

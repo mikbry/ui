@@ -106,29 +106,28 @@ async fn canvas_projects_the_focused_editor_name_and_restores_the_original_label
         let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options).unwrap();
         assert!(!canvas.dispatch_event(&event).unwrap());
     };
+    // The focused editor is named by its text proxy, never by the canvas too.
+    let expect = |tag: &str, name: &str| {
+        let proxy = doc.active_element().unwrap();
+        assert_eq!(proxy.tag_name(), tag);
+        assert_eq!(proxy.get_attribute("aria-label").as_deref(), Some(name));
+        assert!(!canvas.has_attribute("role"));
+        assert_eq!(
+            canvas.get_attribute("aria-label").as_deref(),
+            Some("Editor preview")
+        );
+    };
     canvas.focus().unwrap();
-    assert_eq!(
-        canvas.get_attribute("aria-label").as_deref(),
-        Some("Server URL")
-    );
-    assert_eq!(canvas.get_attribute("role").as_deref(), Some("textbox"));
-    assert!(!canvas.has_attribute("aria-multiline"));
+    expect("INPUT", "Server URL");
     tab();
-    assert_eq!(
-        canvas.get_attribute("aria-label").as_deref(),
-        Some("Message")
-    );
-    assert_eq!(
-        canvas.get_attribute("aria-multiline").as_deref(),
-        Some("true")
-    );
+    expect("TEXTAREA", "Message");
     tab();
+    assert_eq!(doc.active_element().as_ref(), Some(canvas.as_ref()));
     assert_eq!(
         canvas.get_attribute("aria-label").as_deref(),
         Some("Editor preview")
     );
     assert!(!canvas.has_attribute("role"));
-    assert!(!canvas.has_attribute("aria-multiline"));
     drop(handle);
     canvas.remove();
 }

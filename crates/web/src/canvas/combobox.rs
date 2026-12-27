@@ -60,6 +60,20 @@ pub(super) struct Comboboxes {
     highlight: Option<usize>,
 }
 
+/// The focused editor's caret and composition, for the combobox text that
+/// stands in for the editor's own.
+pub(super) struct EditorCaret {
+    pub node: NodeId,
+    pub text: String,
+    pub position: usize,
+    /// Whether the blink shows it now.
+    pub visible: bool,
+    pub composing: Option<(usize, usize)>,
+    /// Where the painted caret is: the walk's answer on the way in, replaced
+    /// where the combobox covers the editor.
+    pub rect: Option<Rect>,
+}
+
 pub(super) struct Paint<'a> {
     pub cursor: Option<Point>,
     pub blend: BlendSpace,
@@ -67,7 +81,7 @@ pub(super) struct Paint<'a> {
     pub theme: &'a WgpuTheme,
     pub system: &'a dyn mikui_text::TextSystem,
     pub font: mikui_text::FontId,
-    pub caret: Option<(NodeId, usize)>,
+    pub caret: Option<EditorCaret>,
 }
 
 impl Paint<'_> {
@@ -107,8 +121,28 @@ impl Paint<'_> {
             .fold(0.0, f32::max)
     }
 
+    fn composes(&self, editor: NodeId) -> bool {
+        self.caret
+            .as_ref()
+            .is_some_and(|caret| caret.node == editor && caret.composing.is_some())
+    }
+
+    /// The editor's caret is under what is painted next.
+    fn cover(&mut self, editor: NodeId) {
+        if let Some(caret) = self.caret.as_mut().filter(|caret| caret.node == editor) {
+            caret.rect = None;
+        }
+    }
+
     fn query(&mut self, editor: NodeId, bounds: Rect, value: &str, placeholder: &str, rtl: bool) {
         let theme = self.theme;
+        // While it composes, the editor's own text is the one to show.
+        let own = self
+            .caret
+            .as_ref()
+            .filter(|caret| caret.node == editor && caret.composing.is_some())
+            .map(|caret| caret.text.clone());
+        let value = own.as_deref().unwrap_or(value);
         let color = if value.is_empty() {
             theme.tokens.muted_foreground
         } else {
@@ -117,28 +151,48 @@ impl Paint<'_> {
         let text = if value.is_empty() { placeholder } else { value };
         self.scene.push_clip(bounds);
         label(self.scene, theme, bounds, text, color, 14.0, rtl);
-        if let Some((_, position)) = self.caret.filter(|(focus, _)| *focus == editor) {
-            if let Some(prefix) = value.get(..position.min(value.len())) {
-                let offset = self
-                    .text_width(prefix, 14.0)
-                    .min((bounds.size.width - 1.0).max(0.0));
+        if let Some(caret) = self.caret.as_ref().filter(|caret| caret.node == editor) {
+            let (position, visible, composing) = (caret.position, caret.visible, caret.composing);
+            let limit = (bounds.size.width - 1.0).max(0.0);
+            // How far a byte of the text is from the edge the text starts at.
+            let offset = |byte: usize| {
+                let prefix = value.get(..byte.min(value.len()))?;
+                Some(self.text_width(prefix, 14.0).min(limit))
+            };
+            let underline = composing
+                .and_then(|(start, end)| Some((offset(start)?, offset(end)?)))
+                .map(|(start, end)| {
+                    let width = (end - start).max(14.0 * 0.125);
+                    let x = if rtl {
+                        bounds.width_end() - start - width
+                    } else {
+                        bounds.origin.x + start
+                    };
+                    rect(x, bounds.height_end() - 4.0, width, 1.0)
+                });
+            let bar = offset(position).map(|offset| {
                 let x = if rtl {
                     bounds.width_end() - 1.0 - offset
                 } else {
                     bounds.origin.x + offset
                 };
-                box_fill(
-                    self.scene,
-                    rect(
-                        x,
-                        bounds.origin.y + 3.0,
-                        1.0,
-                        (bounds.size.height - 6.0).max(0.0),
-                    ),
-                    theme.tokens.body_foreground,
-                    0.0,
-                    None,
-                );
+                rect(
+                    x,
+                    bounds.origin.y + 3.0,
+                    1.0,
+                    (bounds.size.height - 6.0).max(0.0),
+                )
+            });
+            let ink = theme.tokens.body_foreground;
+            if let Some(underline) = underline {
+                box_fill(self.scene, underline, ink, 0.0, None);
+            }
+            if let Some(bar) = bar.filter(|_| visible) {
+                box_fill(self.scene, bar, ink, 0.0, None);
+            }
+            let shown = bar.and_then(|bar| mikui_graphics::painted_rect(self.scene, bar));
+            if let Some(caret) = self.caret.as_mut() {
+                caret.rect = shown;
             }
         }
         self.scene.pop_clip();
@@ -327,6 +381,13 @@ impl Comboboxes {
 
     pub(super) fn open(&mut self, tree: &mut AppTree, editor: NodeId) -> bool {
         self.act(tree, editor, Interaction::Open)
+    }
+
+    /// Open the closed popup of `editor`, the one place where its text shows.
+    pub(super) fn open_popup(&mut self, tree: &mut AppTree, editor: NodeId) -> bool {
+        let closed = owner(tree, editor)
+            .is_some_and(|(_, state)| state.appearance.popup && !state.model.is_open());
+        closed && self.open(tree, editor)
     }
 
     pub(super) fn key(&mut self, tree: &mut AppTree, editor: NodeId, key: &str) -> bool {
@@ -616,6 +677,7 @@ impl Comboboxes {
             || state.appearance.leading_icon.is_some()
         {
             box_fill(paint.scene, inner, panel, 5.0, None);
+            paint.cover(editor);
         }
         if state.appearance.multiple {
             let mut used = inset;
@@ -729,24 +791,22 @@ impl Comboboxes {
             } else {
                 bounds.origin.x + start
             };
-            label(
-                paint.scene,
-                theme,
-                rect(
-                    left,
-                    text_top,
-                    (bounds.size.width - start - 28.0).max(0.0),
-                    22.0,
-                ),
-                value,
-                if state.display().is_empty() && !state.appearance.popup {
+            let slot = rect(
+                left,
+                text_top,
+                (bounds.size.width - start - 28.0).max(0.0),
+                22.0,
+            );
+            if !state.appearance.popup && paint.composes(editor) {
+                paint.query(editor, slot, state.display(), &state.placeholder, rtl);
+            } else {
+                let color = if state.display().is_empty() && !state.appearance.popup {
                     muted
                 } else {
                     ink
-                },
-                14.0,
-                rtl,
-            );
+                };
+                label(paint.scene, theme, slot, value, color, 14.0, rtl);
+            }
         }
         if let Some(icon) = &state.appearance.leading_icon {
             let left = if rtl {
@@ -1751,6 +1811,112 @@ mod tests {
         let (_, state) = owner(tree, editor).unwrap();
         assert!(state.model.is_open());
         assert_eq!(state.model.query(), "G");
+    }
+
+    /// The chips, the popup's search and the slot beside a leading icon each
+    /// stand in for the editor, so each paints the composing text itself.
+    #[wasm_bindgen_test]
+    fn a_covered_editor_paints_its_composing_text_and_caret() {
+        let viewport = rect(0., 0., 240., 240.);
+        let icon =
+            mikui_runtime::IconDocument::new(mikui_core::components::icon::glyph::check_document());
+        for (multiple, popup, leading_icon) in [
+            (true, false, None),
+            (false, true, None),
+            (false, false, Some(icon)),
+        ] {
+            let mut core = Mikui::new().child(Combobox::new("Language").item("Rust").appearance(
+                ComboboxAppearance {
+                    nova: true,
+                    multiple,
+                    popup,
+                    leading_icon,
+                    ..Default::default()
+                },
+            ));
+            let tree = core.tree_mut();
+            let mut boxes = Comboboxes::default();
+            boxes.prepare(tree, None);
+            let parent = tree.get(tree.root()).unwrap().children[0];
+            let editor = tree.get(parent).unwrap().children[0];
+            if popup {
+                combobox::interact(tree, parent, Interaction::Open).unwrap();
+            }
+            boxes.prepare(tree, Some(editor));
+            let hit = HitTestEntry {
+                node: editor,
+                rect: rect(0., 10., 200., 32.),
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(4.),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+                transform: None,
+            };
+            let theme = WgpuTheme::default();
+            let mut scene = Scene::new(viewport.size);
+            let mut paint = Paint {
+                scene: &mut scene,
+                theme: &theme,
+                system: &mikui_text::BitmapTextSystem::new(),
+                font: mikui_text::FontId::BITMAP,
+                caret: Some(EditorCaret {
+                    node: editor,
+                    text: "ni".into(),
+                    position: 2,
+                    visible: false,
+                    composing: Some((0, 2)),
+                    rect: None,
+                }),
+                cursor: None,
+                blend: mikui_graphics::BlendSpace::Linear,
+            };
+            boxes.paint(tree, &[&hit], Some(editor), &mut paint, viewport, |_, _| {
+                true
+            });
+            let caret = paint.caret.and_then(|caret| caret.rect).expect("a caret");
+            assert!(scene.primitives.iter().any(|primitive| matches!(
+                primitive,
+                Primitive::Text(text) if text.content == "ni"
+            )));
+            assert!(scene.primitives.iter().any(|primitive| matches!(
+                primitive,
+                Primitive::Quad(quad) if quad.fill == theme.tokens.body_foreground
+                    && quad.rect.size.height == 1.0
+                    && (quad.rect.width_end() - caret.origin.x).abs() < 0.01
+            )));
+
+            // At rest the editor is still covered: only the chips have a caret,
+            // known while the blink hides it.
+            scene.primitives.clear();
+            let mut paint = Paint {
+                scene: &mut scene,
+                theme: &theme,
+                system: &mikui_text::BitmapTextSystem::new(),
+                font: mikui_text::FontId::BITMAP,
+                caret: Some(EditorCaret {
+                    node: editor,
+                    text: "ni".into(),
+                    position: 0,
+                    visible: false,
+                    composing: None,
+                    rect: Some(viewport),
+                }),
+                cursor: None,
+                blend: mikui_graphics::BlendSpace::Linear,
+            };
+            boxes.paint(tree, &[&hit], Some(editor), &mut paint, viewport, |_, _| {
+                true
+            });
+            let rect = paint.caret.and_then(|caret| caret.rect);
+            assert_eq!(rect.is_some(), multiple || popup);
+            assert_ne!(rect, Some(viewport));
+            assert!(!scene.primitives.iter().any(|primitive| matches!(
+                primitive,
+                Primitive::Text(text) if text.content == "ni"
+            )));
+        }
     }
 
     impl Screen {

@@ -225,6 +225,10 @@ same way while it composes, on single-line and multi-line fields:
   held.
 - **A program that must write at once ends the composition first,** by
   confirming or cancelling it. No other call ends it.
+- **A tool's write is the user's edit** (`mikui_core::text_access`). The
+  control's own filter and limits apply, and one changed text is reported
+  once. During a composition it is held as a program's write is, but one that
+  is then shown is reported. A later program write replaces it, unreported.
 - **The user's edits still go to the field.** A field disabled or made read-only
   meanwhile takes them until the end, and a changed text is still reported. A
   field that is removed takes its composition, held text and report with it. A

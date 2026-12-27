@@ -539,6 +539,19 @@ fn denied() -> PlatformError {
 }
 
 #[test]
+fn the_clipboard_gets_all_that_a_cut_removes() {
+    let flag = "\u{1f1eb}\u{1f1f7}";
+    let (core, id) = focused(TextField::new(format!("a{flag}b")));
+    core.borrow_mut()
+        .tree_mut()
+        .set_text_field_value(id, &format!("a{flag}b"), 10, Some(5));
+    let mut platform = TestPlatform::new();
+    assert!(cut(&core, &mut platform).0);
+    assert_eq!(state(&core, id).0, "a");
+    assert_eq!(platform.clipboard(), format!("{flag}b"));
+}
+
+#[test]
 fn cut_deletes_after_an_immediate_success() {
     let (core, id) = field();
     let mut platform = TestPlatform::new();

@@ -181,33 +181,16 @@ async fn canvas_focuses_the_native_file_input_and_keeps_selection_across_redraws
     assert_eq!(doc.active_element().as_ref(), Some(control.as_ref()));
     assert_eq!(selected_name(&control).as_deref(), Some("picture.png"));
 
-    let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let focus_event = wasm_bindgen::closure::Closure::once({
-        let observed = observed.clone();
-        let canvas = canvas.clone();
-        move |_: web_sys::FocusEvent| {
-            *observed.borrow_mut() = Some((
-                canvas.get_attribute("role"),
-                canvas.get_attribute("aria-label"),
-            ));
-        }
-    });
-    canvas
-        .add_event_listener_with_callback("focus", focus_event.as_ref().unchecked_ref())
-        .unwrap();
     let options = KeyboardEventInit::new();
     options.set_key("Tab");
     options.set_cancelable(true);
     let tab = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options).unwrap();
     assert!(!control.dispatch_event(&tab).unwrap());
-    assert_eq!(doc.active_element().as_ref(), Some(canvas.as_ref()));
-    assert_eq!(
-        *observed.borrow(),
-        Some((Some("textbox".into()), Some("Search".into())))
-    );
-    canvas
-        .remove_event_listener_with_callback("focus", focus_event.as_ref().unchecked_ref())
-        .unwrap();
+    // The editor's own text proxy takes focus, and is the only textbox.
+    let proxy = doc.active_element().unwrap();
+    assert!(proxy.has_attribute("data-mikui-canvas-text-input"));
+    assert_eq!(proxy.get_attribute("aria-label").as_deref(), Some("Search"));
+    assert!(!canvas.has_attribute("role"));
 
     drop(handle);
     host.remove();

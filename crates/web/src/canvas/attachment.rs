@@ -113,17 +113,20 @@ impl CanvasHandle {
 
 impl CanvasApp {
     pub(super) fn sync_date_picker_for_focused_input(&self) {
-        let Some(focused) = self.interaction.focused_node else {
-            return;
-        };
+        if let Some(focused) = self.interaction.focused_node {
+            self.sync_date_picker_for_input(focused);
+        }
+    }
+
+    pub(super) fn sync_date_picker_for_input(&self, input: NodeId) {
         let Some(picker) = self
             .browser_date_pickers
             .values()
-            .find(|picker| picker.input == Some(focused))
+            .find(|picker| picker.input == Some(input))
         else {
             return;
         };
-        let Some(NodeKind::TextField(field)) = self.core.tree().get(focused).map(|node| &node.kind)
+        let Some(NodeKind::TextField(field)) = self.core.tree().get(input).map(|node| &node.kind)
         else {
             return;
         };
