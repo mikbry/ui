@@ -1,5 +1,6 @@
 //! The browser Canvas projection of the retained Combobox editor and popup.
 use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
+use mikui_core::components::{Combobox, Mikui};
 use mikui_core::{
     geometry as geo,
     overlay::{place_anchored, Anchor, Side},
@@ -10,6 +11,8 @@ use mikui_graphics::types::{
 use mikui_graphics::walker::RoundedClipChain;
 use mikui_graphics::BlendSpace;
 use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
+use mikui_runtime::reconcile::reconcile_node;
+use mikui_runtime::tree::Retired;
 use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,6 +192,24 @@ fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
         state.disabled,
     );
     tree.set_text_field_invalid(editor, state.appearance.invalid);
+}
+
+/// Make the Combobox `id` equal to `next`, as a run of its view does. Its text
+/// field is not the view's and stays; the next frame projects the new state.
+pub(super) fn run_again(
+    tree: &mut AppTree,
+    id: NodeId,
+    next: Combobox,
+    retired: &mut Retired,
+) -> Result<(), String> {
+    if combobox::options(tree, id).is_none() {
+        return Err(format!("{id:?} is no live Combobox of this canvas"));
+    }
+    let (spare, _) = Mikui::new().child(next).into_parts();
+    let next = spare.get(spare.root()).expect("a root").children[0];
+    reconcile_node(tree, id, spare, next, retired)
+        .map(|_| ())
+        .map_err(|error| format!("the Combobox cannot be updated: {error:?}"))
 }
 
 impl Comboboxes {
@@ -977,7 +998,7 @@ mod tests {
         combobox::ComboboxAppearance, Combobox, Mikui, Select, Text as Label,
     };
     use mikui_graphics::types::Primitive;
-    use mikui_runtime::{reconcile::reconcile, tree::Retired};
+    use mikui_runtime::reconcile::reconcile;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -1401,6 +1422,29 @@ mod tests {
                 assert!(screen.hits.borrow().is_empty());
             }
         }
+    }
+
+    /// What `CanvasHandle::update_combobox` runs in a mounted canvas.
+    #[wasm_bindgen_test]
+    fn an_update_of_one_combobox_keeps_its_editor_and_takes_the_new_handler() {
+        let mut screen = Screen::typed(VIEW, "Ast");
+        let hits = Hits::default();
+        let log = Rc::clone(&hits);
+        let next = Combobox::new("Framework")
+            .item("Aurelia")
+            .item("Astro")
+            .on_select(move |at| log.borrow_mut().push(at));
+        let (tree, id) = (screen.core.tree_mut(), screen.owner);
+        run_again(tree, id, next, &mut Retired::default()).unwrap();
+        screen.frame();
+        screen.assert_editing("Ast");
+        assert_eq!(screen.shown(), ["Astro"]);
+        screen.key("Enter");
+        assert_eq!(*hits.borrow(), [1]);
+        assert!(screen.hits.borrow().is_empty());
+        let (tree, editor) = (screen.core.tree_mut(), screen.editor);
+        let other = Combobox::new("Other");
+        assert!(run_again(tree, editor, other, &mut Retired::default()).is_err());
     }
 
     #[wasm_bindgen_test]

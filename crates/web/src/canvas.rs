@@ -7298,6 +7298,35 @@ impl CanvasHandle {
         })
     }
 
+    /// Run the view of one mounted [`Combobox`] again: `next` is what it
+    /// returns now. The canvas runs no views by itself. `id` is its node in
+    /// the tree given to [`mount`].
+    ///
+    /// The tree is compared as a view run compares it, so the text field with
+    /// its focus, text and selection, the choice and an open list stay, and
+    /// the handlers are those of `next`. A press that began on a Combobox that
+    /// this changes chooses nothing. A disabled or hidden one closes its list.
+    ///
+    /// It is an error if `id` is no live Combobox, or while the canvas is
+    /// busy, as in a handler that it calls: update after the handler returns.
+    ///
+    /// [`Combobox`]: mikui_core::components::Combobox
+    pub fn update_combobox(
+        &self,
+        id: NodeId,
+        next: mikui_core::components::Combobox,
+    ) -> Result<(), CanvasError> {
+        if self.inner.try_borrow_mut().is_err() {
+            return Err(CanvasError("the canvas is busy".into()));
+        }
+        CanvasApp::update(&self.inner, |app| {
+            combobox::run_again(app.core.tree_mut(), id, next, &mut app.retired)
+                .map_err(CanvasError)?;
+            app.rebuild_and_render();
+            Ok(())
+        })
+    }
+
     /// Test/debug: whether the canvas is configured so that the browser mixes
     /// a scrim's colour with what shows through it.
     pub fn debug_scrim_in_alpha(&self) -> bool {
