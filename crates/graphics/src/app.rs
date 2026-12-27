@@ -7365,14 +7365,11 @@ impl WgpuApp {
     fn sync_native_text_field_ime(&mut self) {
         let target = self.input_editor_target();
         let requested_target = self.pending_ime_target.unwrap_or(self.ime_target);
-        let live_target = target.map(|(node, _)| node).filter(|node| {
-            self.state
-                .as_ref()
-                .map_or(requested_target == Some(*node), |state| {
-                    // This handoff uses AppKit's text input context.
-                    cfg!(target_os = "macos") && state.window.has_focus()
-                })
-        });
+        let node = target.map(|(node, _)| node);
+        let live_target = match &self.state {
+            Some(state) => live_ime_target(std::env::consts::OS, state.window.has_focus(), node),
+            None => node.filter(|node| requested_target == Some(*node)),
+        };
         let stale_preedit = self.preedit.as_ref().is_some_and(|preedit| {
             target.map(|(node, _)| node) != Some(preedit.node) || !self.preedit_holds(preedit.node)
         });
@@ -7384,8 +7381,11 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn reset_native_text_field_ime(&mut self, target: Option<NodeId>) {
         self.drop_preedit();
-        // A new AppKit marked-text session announces itself with Ime::Enabled.
-        // Ignore queued text events from the previous session during handoff.
+        // A new session announces itself with Ime::Enabled: one of AppKit's
+        // marked text, or each composition on Windows. Ignore queued events of
+        // the previous session during handoff. On Windows winit only takes the
+        // input context off the window, and no call here drops its composing
+        // text: this flag is what keeps those events out of the next field.
         self.ime_session_active = false;
         self.pending_ime_target = Some(target);
     }
@@ -7402,9 +7402,10 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             self.redraw_requested = true;
         }
-        // Winit delivers the synthetic clear from inside AppKit's insertText:
-        // callback, before the commit and before Winit updates its IME state.
-        // Touch the native input context only after that callback has unwound.
+        // Winit delivers the empty preedit and the commit together: from
+        // inside AppKit's insertText: callback, before it updates its IME
+        // state, or from one Windows message. Touch the native input context
+        // only after they are both in.
         let Some(target) = self.pending_ime_target.take() else {
             // A clear with no corresponding commit in this turn was a cancel.
             if self
@@ -7432,7 +7433,7 @@ impl WgpuApp {
         if self.pending_ime_target.is_some() {
             return;
         }
-        // AppKit can ask for the candidate position during the first key
+        // The platform can ask for the candidate position during the first key
         // event, before winit delivers the enabled notification.
         let Some(target) = self.ime_target else {
             return;
@@ -8207,6 +8208,14 @@ impl WgpuApp {
         {
             return Some(false);
         }
+        // A read-only editor takes neither Cut nor Paste, so the clipboard is
+        // not touched for them.
+        if (ch.eq_ignore_ascii_case("x") || ch.eq_ignore_ascii_case("v"))
+            && mikui_core::text_access::editor_state(core.borrow().tree(), focused)
+                .is_some_and(|editor| editor.read_only)
+        {
+            return Some(false);
+        }
         if ch.eq_ignore_ascii_case("c") {
             // Nothing is selected: `selected` has a field's range too.
             Some(false)
@@ -8286,6 +8295,21 @@ impl WgpuApp {
             None
         }
     }
+}
+
+/// The editor for which a live window has its input method on. `platform` is
+/// [`std::env::consts::OS`].
+#[cfg(not(target_arch = "wasm32"))]
+fn live_ime_target(platform: &str, has_focus: bool, target: Option<NodeId>) -> Option<NodeId> {
+    target.filter(|_| has_focus && matches!(platform, "macos" | "windows"))
+}
+
+/// Whether the input method consumed this key press. Windows still names the
+/// physical key, Enter or Backspace, with `Process` as its meaning, so acting
+/// on it would edit or move under the composition.
+#[cfg(winit_shell)]
+fn taken_by_input_method(key: &Key, state: ElementState) -> bool {
+    state == ElementState::Pressed && *key == Key::Named(crate::platform::NamedKey::Process)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -8979,6 +9003,12 @@ impl WgpuApp {
     /// An event of this host's own window.
     fn own_window_event(&mut self, event: WindowEvent, end: &mut Option<ShellEnd>) {
         self.bind_interaction();
+        // Before any route, as they read the physical key too.
+        if matches!(&event, WindowEvent::KeyboardInput { event, .. }
+            if taken_by_input_method(&event.logical_key, event.state))
+        {
+            return;
+        }
         if self.route_toast(&event)
             || self.route_resizable(&event)
             || self.route_menubar_event(&event)
@@ -20533,6 +20563,62 @@ mod tests {
             Some(true)
         );
         assert_eq!(textarea_value(&app, field), "bye");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cut_and_paste_leave_a_read_only_editor_and_the_clipboard_alone() {
+        use mikui_core::components::{Mikui, TextField, Textarea};
+
+        let editors = [
+            || Mikui::new().child(TextField::new("secret").read_only(true)),
+            || Mikui::new().child(Textarea::new("secret").class("readonly")),
+        ];
+        for (multiline, editor) in editors.into_iter().enumerate() {
+            let multiline = multiline == 1;
+            let mut app = WgpuApp::with_app_tree(editor(), WgpuRendererRegistry::with_defaults());
+            let field = textarea_node(&app);
+            app.handle_text_field_focus_click(Some(field));
+            if multiline {
+                select_all_textarea_via_ctrl_a(&mut app);
+            } else {
+                select_all_via_ctrl_a(&mut app);
+            }
+            let host = Rc::new(RecordingPlatformHost::default());
+            *host.paste_result.borrow_mut() = Some(Ok("bye".to_string()));
+            app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+            let untouched = |app: &WgpuApp, key: &str| {
+                let at = format!("{key}, multiline {multiline}");
+                assert_eq!(*host.copied.borrow(), Vec::<String>::new(), "{at}");
+                assert!(host.paste_result.borrow().is_some(), "not read: {at}");
+                let value = if multiline {
+                    textarea_value(app, field)
+                } else {
+                    let core = app.core.as_ref().unwrap().borrow();
+                    match &core.tree().get(field).unwrap().kind {
+                        NodeKind::TextField(field) => field.value.clone(),
+                        _ => panic!("expected a text field"),
+                    }
+                };
+                assert_eq!(value, "secret", "{at}");
+            };
+            app.ctrl_held = true;
+            for key in ["x", "v"] {
+                let taken = app.try_clipboard_shortcut(&Key::Character(key.into()));
+                untouched(&app, key);
+                assert_eq!(taken, Some(false), "nothing to repaint");
+            }
+            app.ctrl_held = false;
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+            for code in [7, 9] {
+                app.appkit_command_key(code);
+                untouched(&app, "AppKit");
+            }
+            // Copy still works.
+            app.ctrl_held = true;
+            let _ = app.try_clipboard_shortcut(&Key::Character("c".into()));
+            assert_eq!(*host.copied.borrow(), ["secret"]);
+        }
     }
 
     // ---- #459: caret blink restarts once a clipboard cut/paste mutation

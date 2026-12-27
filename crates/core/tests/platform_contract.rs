@@ -772,16 +772,13 @@ fn nothing_is_cut_while_composing_or_without_a_selection_or_focus() {
 }
 
 #[test]
-fn a_read_only_field_is_copied_and_keeps_its_text() {
+fn a_read_only_field_is_not_cut_and_keeps_its_text() {
     let (core, id) = focused(TextField::new("share").read_only(true));
     core.borrow_mut()
         .tree_mut()
         .set_text_field_value(id, "share", 5, Some(0));
-    let mut platform = TestPlatform::new();
-    let (_, outcomes) = cut(&core, &mut platform);
-    assert_eq!(*outcomes.borrow(), [CutOutcome::ReadOnly]);
+    assert_no_cut(&core, id, false);
     assert_eq!(state(&core, id), ("share".into(), 5, Some(0)));
-    assert_eq!(platform.clipboard(), "share");
 }
 
 #[test]
@@ -838,7 +835,24 @@ fn a_field_in_a_disabled_scope_is_neither_written_nor_cut() {
 }
 
 #[test]
-fn a_read_only_editor_is_copied_but_not_cut() {
+fn a_field_made_read_only_during_the_write_keeps_its_text() {
+    let (core, id) = field();
+    let before = state(&core, id);
+    let mut platform = TestPlatform::new();
+    platform.set_clipboard_completion(ClipboardCompletion::Deferred);
+    let (started, outcomes) = cut(&core, &mut platform);
+    assert!(started);
+    core.borrow_mut()
+        .tree_mut()
+        .set_class(id, "readonly")
+        .unwrap();
+    drain(&mut platform);
+    assert_eq!(*outcomes.borrow(), [CutOutcome::ReadOnly]);
+    assert_eq!(state(&core, id), before);
+}
+
+#[test]
+fn a_read_only_editor_is_not_cut() {
     for (core, id) in [field(), focused(Textarea::new("hello world"))] {
         {
             let mut app = core.borrow_mut();
@@ -849,10 +863,7 @@ fn a_read_only_editor_is_copied_but_not_cut() {
             tree.set_class(id, "readonly").unwrap();
         }
         let before = state(&core, id);
-        let mut platform = TestPlatform::new();
-        let (started, outcomes) = cut(&core, &mut platform);
-        assert!(started);
-        assert_eq!(*outcomes.borrow(), [CutOutcome::ReadOnly]);
+        assert_no_cut(&core, id, false);
         assert_eq!(state(&core, id), before);
     }
 }
