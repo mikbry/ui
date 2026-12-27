@@ -3238,6 +3238,12 @@
     --mikui-focus-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
     box-shadow: var(--mikui-focus-shadow);
   }
+  /* An invalid one looks the same without focus, so its row takes a line of its
+     own, clear of the 3px error halo. The reference shows nothing here. */
+  :where([data-slot="radio-group-item"][aria-invalid="true"]:focus-visible) {
+    outline: 2px solid var(--ring, oklch(0.708 0 0));
+    outline-offset: 3px;
+  }
   /* The reference's tab also has a solid 1px outline. */
   :where(.tabs-trigger:focus-visible) {
     outline: 1px solid var(--ring, oklch(0.708 0 0));

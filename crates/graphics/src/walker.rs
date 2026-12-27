@@ -5683,6 +5683,11 @@ fn render_view(
                     first_primitive,
                     saved_background,
                 );
+                // An invalid one shows its error halo without focus too, so
+                // its row takes a line of its own, clear of that halo.
+                if attribute(tree, node.id, "aria-invalid") == Some("true") {
+                    emit_offset_outline(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring);
+                }
             }
             _ => emit_inset_focus_ring(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring),
         }
@@ -5722,6 +5727,57 @@ fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
     })
 }
 
+/// Whether an open clip of `scene` would cut a part of `outer`.
+fn clip_cuts(scene: &Scene, outer: Rect) -> bool {
+    let mut clips = Vec::new();
+    for primitive in &scene.primitives {
+        match primitive {
+            Primitive::PushClip(clip) | Primitive::PushClipRounded(clip, _) => clips.push(*clip),
+            Primitive::PopClip => {
+                clips.pop();
+            }
+            _ => {}
+        }
+    }
+    let cuts = |clip: &Rect| {
+        const SLACK: f32 = 0.01;
+        outer.origin.x < clip.origin.x - SLACK
+            || outer.origin.y < clip.origin.y - SLACK
+            || outer.width_end() > clip.width_end() + SLACK
+            || outer.height_end() > clip.height_end() + SLACK
+    };
+    clips.iter().any(cuts)
+}
+
+/// A 2 px line 3 px outside `rect`, as `outline-offset: 3px` places it; inside
+/// the box where a clip would cut it.
+fn emit_offset_outline(scene: &mut Scene, rect: Rect, radius: f32, color: Color) {
+    const OFFSET: f32 = crate::components::FOCUS_RING_HALO_WIDTH_PX;
+    const WIDTH: f32 = 2.0;
+    if clip_cuts(scene, rect.expand(OFFSET + WIDTH)) {
+        emit_inset_focus_ring(scene, rect, radius, color);
+        return;
+    }
+    // Square corners stay square, as in a browser.
+    let (rect, radius) = (
+        rect.expand(OFFSET + WIDTH),
+        if radius > 0.0 {
+            radius + OFFSET + WIDTH
+        } else {
+            0.0
+        },
+    );
+    scene.quad(Quad {
+        rect,
+        fill: Color::TRANSPARENT,
+        corner_radii: CornerRadii::all(radius),
+        stroke: Some(Stroke {
+            color,
+            width: WIDTH,
+        }),
+    });
+}
+
 /// The ring of a control made of views: a border in the ring colour and the
 /// halo outside it, over `outside`; an invalid one takes the destructive
 /// colour. Where an ancestor's clip would cut the halo, a line of the halo
@@ -5754,24 +5810,7 @@ fn control_focus_ring(
     };
     let halo = ring.multiply_alpha(alpha);
     let outer = rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
-    let mut clips = Vec::new();
-    for primitive in &ctx.scene.primitives {
-        match primitive {
-            Primitive::PushClip(clip) | Primitive::PushClipRounded(clip, _) => clips.push(*clip),
-            Primitive::PopClip => {
-                clips.pop();
-            }
-            _ => {}
-        }
-    }
-    let cuts = |clip: &Rect| {
-        const SLACK: f32 = 0.01;
-        outer.origin.x < clip.origin.x - SLACK
-            || outer.origin.y < clip.origin.y - SLACK
-            || outer.width_end() > clip.width_end() + SLACK
-            || outer.height_end() > clip.height_end() + SLACK
-    };
-    if clips.iter().any(cuts) {
+    if clip_cuts(ctx.scene, outer) {
         let color = crate::components::halo_color(halo, ctx.current_background, ctx.blend_space);
         emit_inset_focus_ring(ctx.scene, rect, radius, color);
         return;

@@ -584,6 +584,52 @@ fn an_invalid_radio_keeps_its_one_halo_and_a_checked_one_its_line() {
     }
 }
 
+/// Its circle looks the same with and without focus, so the row has the cue.
+#[test]
+fn an_invalid_radio_shows_the_focus_round_its_row() {
+    for cards in [false, true] {
+        for checked in [false, true] {
+            let mut fields = RadioGroup::fields("Plan")
+                .item(RadioItem::new("a", "Monthly"))
+                .choice_cards(cards)
+                .invalid(true);
+            if checked {
+                fields = fields.default_value("a");
+            }
+            let core = Mikui::new().child(View::new().class("p-4").child(fields));
+            for theme in themes() {
+                let idle = walk(&core, theme, BlendSpace::Linear, None);
+                assert!(strokes(&idle.scene, 2.0).is_empty(), "no cue at rest");
+                let (rect, scene) = focus_first(&core, theme, BlendSpace::Linear);
+                let [line] = strokes(&scene, 2.0)[..] else {
+                    panic!("one line round the row")
+                };
+                // Clear of the 3 px error halo.
+                assert_eq!(line.rect, rect.expand(5.0));
+                assert_eq!(line.stroke.unwrap().color, theme.tokens.primary_ring);
+                assert_eq!(error_halos(&scene), 1, "the error halo is not stacked");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_invalid_radio_that_fills_a_scroll_area_shows_its_focus_inside() {
+    let fields = RadioGroup::fields("Plan")
+        .item(RadioItem::new("a", "Monthly"))
+        .default_value("a")
+        .invalid(true);
+    let core = Mikui::new().child(ScrollArea::new().child(fields));
+    for theme in themes() {
+        let (rect, scene) = focus_slot(&core, "radio-group-item", theme, BlendSpace::Linear);
+        assert!(strokes(&scene, 2.0).iter().any(|line| {
+            line.stroke.unwrap().color == theme.tokens.primary_ring
+                && line.rect.origin.x >= rect.origin.x
+                && line.rect.width_end() <= rect.width_end()
+        }));
+    }
+}
+
 #[test]
 fn a_focused_item_leaves_the_border_of_its_parent() {
     let core = Mikui::new().child(
