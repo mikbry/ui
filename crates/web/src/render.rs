@@ -7459,6 +7459,31 @@ impl NativeEditor {
         }
     }
 
+    /// Give the element this text and selection, with offsets in bytes of it.
+    #[cfg(feature = "webgpu")]
+    pub(crate) fn write(
+        &self,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+    ) -> Result<(), JsValue> {
+        let selection = InputSelection::from_offsets(value, caret, anchor);
+        match self {
+            Self::Input(input, native) => {
+                native.write_value(input, value)?;
+                native.write_selection(input, &selection)
+            }
+            Self::Area(area) => {
+                area.set_value(value);
+                area.set_selection_range_with_direction(
+                    selection.start,
+                    selection.end,
+                    &selection.direction,
+                )
+            }
+        }
+    }
+
     /// Write the tree's text and selection where the element differs, so
     /// that a later `input` event does not report old text as the user's.
     pub(crate) fn show(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {

@@ -477,6 +477,93 @@ async fn a_program_confirms_cancels_and_writes_during_a_composition() {
 }
 
 #[wasm_bindgen_test]
+async fn a_tools_write_during_a_composition_is_held() {
+    let reports = Reports::default();
+    let page = mount(form(&reports)).await;
+    page.canvas.focus().unwrap();
+    for (index, id) in page.editors().into_iter().enumerate() {
+        page.press(id);
+        let element = proxy();
+        reports.borrow_mut().clear();
+        let write = |text: &str, shown: &str| {
+            set(&element, text, text.len());
+            input(&element, false);
+            assert_eq!(page.text(id), shown, "editor {index}");
+            assert_eq!(value(&element), shown, "editor {index}");
+            assert_eq!(caret(&element) as usize, shown.encode_utf16().count());
+            assert!(page.composing(id));
+        };
+
+        // Typed text wins over the held write, also when nothing follows it.
+        composition(&element, "compositionstart", "");
+        compose(&element, "に");
+        write("tool", "に");
+        compose(&element, "にほ");
+        write("tool", "にほ");
+        assert!(reports.borrow().is_empty());
+        composition(&element, "compositionend", "にほ");
+        assert_eq!(page.text(id), "にほ");
+        assert_eq!(*reports.borrow(), ["にほ"]);
+
+        // After a cancel the held write shows, and is reported once.
+        composition(&element, "compositionstart", "");
+        compose(&element, "にほん");
+        write("tool", "にほん");
+        commit(&element, "にほ", "");
+        assert_eq!(page.text(id), "tool");
+        assert_eq!(value(&element), "tool");
+        assert_eq!(*reports.borrow(), ["にほ", "tool"]);
+
+        // Safari's last events of a composition are not `composing`.
+        composition(&element, "compositionstart", "");
+        compose(&element, "toolに");
+        set(&element, "tool日", 5);
+        script(
+            "el.dispatchEvent(new InputEvent('input',
+                {inputType: 'insertFromComposition', bubbles: true}))",
+            &element,
+            &JsValue::NULL,
+            &JsValue::NULL,
+        );
+        assert_eq!(page.text(id), "tool日");
+        composition(&element, "compositionend", "日");
+        assert_eq!(*reports.borrow(), ["にほ", "tool", "tool日"]);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_tools_write_leaves_a_composing_popup_its_text() {
+    let page = mount(
+        Mikui::new().child(
+            Combobox::new("Language")
+                .item("Rust")
+                .item("日本語")
+                .value(0)
+                .appearance(ComboboxAppearance {
+                    nova: true,
+                    popup: true,
+                    ..Default::default()
+                }),
+        ),
+    )
+    .await;
+    let id = page.editors()[0];
+    page.canvas.focus().unwrap();
+    let element = proxy();
+    set(&element, "Rust", 4);
+    composition(&element, "compositionstart", "");
+    compose(&element, "Rust日");
+    assert_eq!(page.text(id), "日");
+    set(&element, "tool", 4);
+    input(&element, false);
+    assert_eq!(page.text(id), "日");
+    assert_eq!(value(&element), "Rust日", "the element keeps its own text");
+    compose(&element, "Rust日本");
+    composition(&element, "compositionend", "日本");
+    assert_eq!(page.text(id), "日本");
+}
+
+#[wasm_bindgen_test]
 async fn a_tool_writes_the_value_and_the_selection() {
     let reports = Reports::default();
     let page = mount(

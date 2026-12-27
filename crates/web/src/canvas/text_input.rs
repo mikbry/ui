@@ -40,6 +40,8 @@ struct Proxy {
     escaped: bool,
     /// The text that the element held when it started.
     start: (String, usize, Option<usize>),
+    /// What the input method last left in the element during it.
+    composed: (String, usize, Option<usize>),
     /// The editor takes no focus, whatever the tree names as focused.
     disabled: bool,
 }
@@ -595,6 +597,7 @@ impl CanvasApp {
         proxy.open = true;
         proxy.escaped = false;
         proxy.start = read(&proxy.editor).unwrap_or_default();
+        proxy.composed = proxy.start.clone();
         if self.core.tree().focused_text_field() != Some(id) {
             self.on_canvas_focus(id);
         }
@@ -617,13 +620,14 @@ impl CanvasApp {
 
     /// Write the composing text of the proxy into the tree.
     fn write_composing(&mut self, id: NodeId) {
-        let Some(proxy) = self.inputs.proxies.get(&id) else {
+        let Some(proxy) = self.inputs.proxies.get_mut(&id) else {
             return;
         };
         let editor = proxy.editor.clone();
         let Some((mut value, mut caret, mut anchor)) = read(&editor) else {
             return;
         };
+        proxy.composed = (value.clone(), caret, anchor);
         // A popup that opened for this composition shows its query, not what
         // the element holds: put what was composed in place of its selection.
         if let (NativeEditor::Input(..), Some((text, at, from))) =
@@ -660,18 +664,51 @@ impl CanvasApp {
         );
     }
 
-    fn on_proxy_input(&mut self, id: NodeId, composing: bool) {
+    /// `composing` is the event's own flag; `by_method` is also set for the
+    /// events with which an input method ends a composition.
+    fn on_proxy_input(&mut self, id: NodeId, composing: bool, by_method: bool) {
         let Some(proxy) = self.inputs.proxies.get(&id) else {
             return;
         };
-        if proxy.open {
+        if proxy.open && by_method {
             self.write_composing(id);
             self.edited();
+        } else if proxy.open {
+            self.hold_from_tool(id);
         } else if composing {
             // What is left of a composition that has ended.
             show(&proxy.editor, self.core.tree(), id);
         } else {
             self.write_from_tool(id);
+        }
+    }
+
+    /// A tool wrote the element's value during a composition: the write is
+    /// held, and the element shows the composing text again, which the end of
+    /// the composition reads.
+    fn hold_from_tool(&mut self, id: NodeId) {
+        let Some(proxy) = self.inputs.proxies.get(&id) else {
+            return;
+        };
+        let (editor, composed) = (proxy.editor.clone(), proxy.composed.clone());
+        let Some((value, caret, anchor)) = read(&editor) else {
+            return;
+        };
+        // An event without a new text is no write.
+        if value == composed.0 {
+            return;
+        }
+        let tree = self.core.tree_mut();
+        if edit_text(tree, id, TextAccess::SetValue(&value)).is_ok() {
+            let access = TextAccess::SetSelection {
+                anchor: anchor.unwrap_or(caret),
+                caret,
+            };
+            let _ = edit_text(tree, id, access);
+        }
+        let (value, caret, anchor) = composed;
+        if let Err(error) = editor.write(&value, caret, anchor) {
+            web_sys::console::error_1(&error);
         }
     }
 
@@ -858,12 +895,22 @@ fn on_event(app: &Rc<RefCell<CanvasApp>>, id: NodeId, event: &Event) {
             let composing = event
                 .dyn_ref::<web_sys::InputEvent>()
                 .is_some_and(web_sys::InputEvent::is_composing);
-            let history = input_type().starts_with("history");
+            let kind = input_type();
+            let history = kind.starts_with("history");
+            // Safari can end a composition with events that are not `composing`.
+            let by_method = composing
+                || matches!(
+                    kind.as_str(),
+                    "insertCompositionText"
+                        | "insertFromComposition"
+                        | "deleteCompositionText"
+                        | "deleteByComposition"
+                );
             CanvasApp::update(app, |state| {
                 if history {
                     state.rebuild_and_render();
                 } else {
-                    state.on_proxy_input(id, composing);
+                    state.on_proxy_input(id, composing, by_method);
                 }
             });
         }
@@ -904,6 +951,7 @@ impl Proxy {
             open: false,
             escaped: false,
             start: Default::default(),
+            composed: Default::default(),
             disabled: false,
         };
         for kind in [
