@@ -127,16 +127,23 @@ const size = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { ...WINDOW, 
 
 // The pixels around a panel, at `spots` from its corner.
 const picked = (panel, clip, spots) => `Object.fromEntries(Object.entries(${JSON.stringify(spots)}).map(([name, [x, y]]) => {
-  const i = 4 * (Math.floor(${panel.y} + y - ${clip.y}) * image.width + Math.floor(${panel.x} + x - ${clip.x}));
+  const [column, row] = [Math.floor(${panel.x} + x - ${clip.x}), Math.floor(${panel.y} + y - ${clip.y})];
+  if (!(column >= 0 && column < image.width && row >= 0 && row < image.height)) throw new Error(name + ' is outside the picture');
+  const i = 4 * (row * image.width + column);
   return [name, [image.data[i] / 255, image.data[i + 1] / 255, image.data[i + 2] / 255]];
 }))`;
-const around = ({ x, y, width, height }) => {
-  const [left, top] = [Math.max(0, Math.floor(x) - 10), Math.max(0, Math.floor(y) - 10)];
-  return {
+// The crop of the window around a panel. The box and the crop are of the page,
+// which is scrolled by `scroll`.
+const around = ({ x, y, width, height }, [scrollX, scrollY] = [0, 0]) => {
+  const [left, top] = [Math.max(scrollX, Math.floor(x) - 10), Math.max(scrollY, Math.floor(y) - 10)];
+  const clip = {
     x: left, y: top,
-    width: Math.min(WINDOW.width, Math.ceil(x + width) + 10) - left,
-    height: Math.min(WINDOW.height, Math.ceil(y + height) + 10) - top,
+    width: Math.min(scrollX + WINDOW.width, Math.ceil(x + width) + 10) - left,
+    height: Math.min(scrollY + WINDOW.height, Math.ceil(y + height) + 10) - top,
   };
+  // Chrome on Linux never answers for a crop without a size.
+  if (!(clip.width > 0 && clip.height > 0)) throw new Error(`the panel at ${[x, y, width, height]} is not in the window`);
+  return clip;
 };
 
 // Where pixels are compared, clear of every edge and text.
@@ -172,7 +179,7 @@ async function referencePixels(cdp, spec, instance, state, spots) {
     if (!node.querySelector(${JSON.stringify(opening.panel)}) && !node.matches(${JSON.stringify(opening.panel)})) node.style.visibility = 'hidden';
   }`);
   await evaluate(cdp, frames, { awaitPromise: true });
-  const clip = around(panel);
+  const clip = around(panel, await evaluate(cdp, '[scrollX, scrollY]'));
   const { data } = await cdp.send('Page.captureScreenshot', { captureBeyondViewport: false, clip: { ...clip, scale: 1 } });
   const found = await evaluate(cdp, `(async () => {
     const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
