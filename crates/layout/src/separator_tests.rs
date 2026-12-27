@@ -1,7 +1,7 @@
 //! A `Separator` takes the size of its row or column, with the boxes a
 //! browser gives for `width: 100%` and `height: 100%`.
 
-use mikui_runtime::{AppTree, ButtonVariant, NodeId, NodeKind, TextVariant};
+use mikui_runtime::{AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant};
 use serde_json::json;
 
 use super::authored_widths_tests::{custom, view, Boxes};
@@ -252,4 +252,71 @@ fn a_button_group_keeps_its_boxes() {
             [40.0, 44.0, 16.0, 0.0],
         ]
     );
+}
+
+/// A separator that a renderer replaced with a box of its own with padding.
+struct Replaced;
+
+impl LeafMeasure for Replaced {
+    fn measure_text(
+        &self,
+        content: &str,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_text(content, variant, style, width)
+    }
+
+    fn measure_button(
+        &self,
+        label: &str,
+        variant: ButtonVariant,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_button(label, variant, style, width)
+    }
+
+    fn measure_text_field(
+        &self,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_text_field(value, placeholder, style, width)
+    }
+
+    fn measure_custom(
+        &self,
+        kind: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_custom(kind, props, style, width)
+    }
+
+    fn custom_container_insets(&self, node: &mikui_runtime::Node) -> Option<Insets> {
+        matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "separator")
+            .then_some(Insets {
+                left: 4.0,
+                top: 4.0,
+                right: 4.0,
+                bottom: 4.0,
+            })
+    }
+}
+
+#[test]
+fn a_replaced_one_with_insets_keeps_its_own_box() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    // A centred row, where only `height: 100%` would give it the row's height.
+    let row = view(&mut tree, root, "flex items-center w-80");
+    view(&mut tree, row, "h-10");
+    let replaced = upright(&mut tree, row, "");
+    let layout = compute_layout(&tree, Size::new(800.0, 600.0), &Replaced);
+    assert_eq!(layout.get(replaced).unwrap().size.height, 8.0);
 }

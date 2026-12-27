@@ -129,9 +129,9 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
     let published = owner.published.as_ref().unwrap();
     let walk = &published.walk;
     assert_eq!(SIZE.bounds(walk, None), [0., 0., 800., 480.]);
-    assert_eq!(SIZE.bounds(walk, Some(source)), [0., 60., 160., 150.]);
+    assert_eq!(SIZE.bounds(walk, Some(source)), [0., 60., 400., 150.]);
     let projected = initial.get(button).unwrap();
-    assert_eq!(SIZE.node_bounds(walk, projected), [0., 60., 160., 150.]);
+    assert_eq!(SIZE.node_bounds(walk, projected), [0., 60., 400., 150.]);
     assert!(published
         .resolve(&owner.app.borrow(), SIZE, (disabled, NativeAction::Press))
         .is_none());
@@ -255,7 +255,7 @@ fn clipped_frames_retire_ids_and_never_fall_back_to_layout() {
             )
             .unwrap()
     };
-    assert_eq!(resize(120), Some([0., 60., 160., 120.]));
+    assert_eq!(resize(120), Some([0., 60., 400., 120.]));
     assert_eq!(resize(40), None);
     assert_ne!(find(&frame(&mut owner), "Run"), first);
 }
@@ -1109,7 +1109,7 @@ fn projected_bounds_follow_the_surface_and_the_zoom() {
         )
         .unwrap();
     // UI zoom 1.25 at a scale of 2.
-    assert_eq!(bounds, [0., 60., 160., 150.]);
+    assert_eq!(bounds, [0., 60., 400., 150.]);
     assert_eq!(window, [0., 0., 800., 480.]);
 }
 
