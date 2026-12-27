@@ -51,7 +51,11 @@ impl EditorDefaults {
         for (id, value) in self.0 {
             let still_owned = std::iter::successors(Some(id), |&node| tree.get(node)?.parent)
                 .any(|node| node == panel);
-            if still_owned {
+            // While composing, a caret-only write must not become a held text.
+            let caret_only = tree.is_composing(id)
+                && matches!(tree.get(id).map(|node| &node.kind),
+                    Some(NodeKind::TextField(field)) if field.value == value);
+            if still_owned && !caret_only {
                 tree.set_text_field_value(id, &value, value.len(), None);
             }
         }

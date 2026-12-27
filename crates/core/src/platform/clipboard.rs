@@ -28,9 +28,9 @@ pub enum CutOutcome {
 ///
 /// Returns `false`, writing nothing and never calling `done`, when there is
 /// nothing to cut: no focused editor or selection, a password or disabled
-/// field, or a composition in progress. The tree does not hold the input
-/// method's preedit, so `composing` says whether there is one; it is asked
-/// again when the write completes.
+/// field, or a composition in progress. A host may compose without opening one
+/// in the tree, so `composing` says whether there is one; it is asked again
+/// when the write completes.
 ///
 /// Otherwise the selection is deleted only when the write succeeds and the
 /// field is still the same node of the same tree, with the same value, caret
@@ -86,7 +86,7 @@ struct Editor {
 /// The focused field whose text may go to the clipboard and be removed.
 fn focused_editor(tree: &AppTree) -> Option<Editor> {
     let field = tree.focused_text_field()?;
-    if tree.inherits_disabled(field) {
+    if tree.inherits_disabled(field) || tree.is_composing(field) {
         return None;
     }
     match &tree.get(field)?.kind {

@@ -11,9 +11,10 @@ use web_sys::{
 };
 
 use super::{
-    closed_shadow_at, fire_action,
+    closed_shadow_at, end_projected_composition, fire_action,
     popup::PopupOwner,
     windowed::{listen_for_element, AttachedListener},
+    Composer, InputSelection, NativeTextField,
 };
 use crate::dialog::claim_popup_backdrop;
 
@@ -22,6 +23,41 @@ thread_local! {
 }
 
 type PressTimer = (Window, i32, Closure<dyn FnMut()>);
+
+/// The props that a composition's filtering can move.
+const STATE: [&str; 5] = ["value", "values", "open", "query", "highlighted"];
+
+#[derive(Default)]
+enum Composing {
+    #[default]
+    No,
+    Open {
+        /// The native text and selection at the start.
+        text: String,
+        selection: InputSelection,
+        /// What a cancelled composition gives back.
+        before: Value,
+        /// Whether a closed input still showed its query then.
+        keep_query: bool,
+        /// The state as this projection left it. Another one is the program's.
+        ours: Value,
+    },
+    /// Ended with this text. The browser may send one more `input` for it,
+    /// which is not a new query.
+    Ended(String),
+}
+
+fn props(tree: &AppTree, id: NodeId) -> Option<&Value> {
+    match &tree.get(id)?.kind {
+        mikui_runtime::NodeKind::Custom { props, .. } => Some(props),
+        _ => None,
+    }
+}
+
+fn state(props: &Value) -> Value {
+    let state = STATE.map(|key| (key.to_owned(), props[key].clone()));
+    Value::Object(state.into_iter().collect())
+}
 
 // Owned by one open popup. Dropping the press removes both routes and
 // cancels the fallback, including on close/reopen or projection disposal.
@@ -54,6 +90,13 @@ struct Projection {
     toggle: Option<HtmlElement>,
     was_connected: Cell<bool>,
     keep_query_until_blur: Cell<bool>,
+    /// While open, the list filters but the native text and selection are
+    /// never written.
+    composing: RefCell<Composing>,
+    native: Rc<NativeTextField>,
+    /// Set while the mount ends the browser's composition: its events are not
+    /// the user's.
+    ending: Cell<bool>,
     dismissal: PopupOwner,
     outside_listener: Cell<Option<AttachedListener>>,
     pending_presses: RefCell<Vec<PendingPress>>,
@@ -84,7 +127,7 @@ impl Projection {
             snapshot.display()
         };
         // Leave the native caret, selection and IME alone during input.
-        if self.input.value() != value {
+        if !self.is_composing() && self.input.value() != value {
             self.input.set_value(value);
         }
 
@@ -180,6 +223,10 @@ impl Projection {
         !self.popup.hidden()
     }
 
+    fn is_composing(&self) -> bool {
+        matches!(*self.composing.borrow(), Composing::Open { .. })
+    }
+
     fn interact(&self, interaction: Interaction<'_>) {
         if !self.root.is_connected() || self.input.disabled() {
             return;
@@ -188,12 +235,39 @@ impl Projection {
         let editing_continues =
             matches!(interaction, Interaction::Confirm | Interaction::Choose(_));
         let was_open = self.is_open();
-        let Some((snapshot, action)) = self
-            .owner
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut tree| combobox::interact(&mut tree, self.id, interaction))
-        else {
+        let chooses = matches!(
+            interaction,
+            Interaction::Choose(_) | Interaction::Clear | Interaction::Confirm
+        );
+        let removes = matches!(interaction, Interaction::Remove(_));
+        let Some((snapshot, action)) = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            let current = state(props(&tree, self.id)?);
+            let (snapshot, action) = combobox::interact(&mut tree, self.id, interaction)?;
+            let after = state(props(&tree, self.id)?);
+            let mut composing = self.composing.borrow_mut();
+            if let Composing::Open {
+                before,
+                keep_query,
+                ours,
+                ..
+            } = &mut *composing
+            {
+                if current != *ours {
+                    *before = current.clone();
+                    *keep_query = false;
+                }
+                // A choice is the user's, so it replaces the composing text.
+                if chooses && after != current {
+                    *composing = Composing::Ended(snapshot.display().to_owned());
+                } else {
+                    if removes {
+                        before["values"] = after["values"].clone();
+                    }
+                    *ours = after;
+                }
+            }
+            Some((snapshot, action))
+        }) else {
             return;
         };
         if self.sync(&snapshot).is_ok() {
@@ -206,7 +280,7 @@ impl Projection {
                     if let Some(button) = &self.toggle {
                         let _ = button.focus();
                     }
-                } else {
+                } else if !self.is_composing() {
                     self.input.select();
                 }
             }
@@ -216,14 +290,112 @@ impl Projection {
         }
     }
 
-    fn keydown(&self, event: &KeyboardEvent) {
-        if event.is_composing()
-            || event.key_code() == 229
-            || event.alt_key()
-            || event.ctrl_key()
-            || event.meta_key()
-            || event.shift_key()
+    fn typed(&self) {
+        let value = self.input.value();
+        let settled = {
+            let mut composing = self.composing.borrow_mut();
+            match &*composing {
+                Composing::Ended(text) => {
+                    let settled = *text == value;
+                    *composing = Composing::No;
+                    settled
+                }
+                _ => false,
+            }
+        };
+        if !settled {
+            self.interact(Interaction::Filter(&value));
+        }
+    }
+
+    fn start_composition(&self) {
+        if self.is_composing() {
+            return;
+        }
+        let start = self
+            .owner
+            .try_borrow()
+            .ok()
+            .and_then(|tree| props(&tree, self.id).map(state));
+        let selection = match self.native.read_selection(&self.input) {
+            Ok(selection) => selection,
+            Err(error) => return web_sys::console::error_1(&error),
+        };
+        *self.composing.borrow_mut() = start.map_or(Composing::No, |before| Composing::Open {
+            text: self.input.value(),
+            selection,
+            keep_query: self.keep_query_until_blur.get(),
+            ours: before.clone(),
+            before,
+        });
+    }
+
+    /// Changed text is the user's and stays the query. Unchanged text was
+    /// cancelled: the state of the start returns, unless the program has
+    /// written since.
+    fn end_composition(&self) {
+        if !self.is_composing() {
+            return;
+        }
+        let Composing::Open {
+            text,
+            before,
+            keep_query,
+            ours,
+            ..
+        } = self.composing.take()
+        else {
+            return;
+        };
+        let value = self.input.value();
+        if value != text {
+            *self.composing.borrow_mut() = Composing::Ended(value.clone());
+            // Each `input` has filtered already, unless something came after.
+            let filtered = self.owner.try_borrow().is_ok_and(|tree| {
+                props(&tree, self.id)
+                    .is_some_and(|props| props["open"] == true && props["query"] == value.as_str())
+            });
+            if !filtered {
+                self.interact(Interaction::Filter(&value));
+            }
+            return;
+        }
+        let snapshot = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            let mut props = props(&tree, self.id)?.clone();
+            let ours = state(&props) == ours;
+            self.keep_query_until_blur.set(ours && keep_query);
+            if ours {
+                for key in STATE {
+                    props[key] = before[key].clone();
+                }
+                tree.set_custom_props(self.id, &props);
+            }
+            Snapshot::from_props(&props)
+        });
+        if let Some(Err(error)) = snapshot.map(|snapshot| self.sync(&snapshot)) {
+            web_sys::console::error_1(&error);
+        }
+        *self.composing.borrow_mut() = Composing::Ended(self.input.value());
+    }
+
+    /// Focus went to `next`; outside the control, that closes it.
+    fn left(&self, next: Option<&web_sys::Node>) {
+        if !self.root.contains(next)
+            && (self.keep_query_until_blur.replace(false) || self.is_open())
         {
+            self.interact(Interaction::Dismiss);
+        }
+    }
+
+    fn keydown(&self, event: &KeyboardEvent) {
+        if event.is_composing() || event.key_code() == 229 {
+            return;
+        }
+        // Text typed after a key is new, also when it reads the same.
+        if !self.is_composing() {
+            self.composing.take();
+        }
+        if event.alt_key() || event.ctrl_key() || event.meta_key() || event.shift_key() {
             return;
         }
         let interaction = match event.key().as_str() {
@@ -238,7 +410,7 @@ impl Projection {
                     if let Some(button) = &self.toggle {
                         let _ = button.focus();
                     }
-                } else {
+                } else if !self.is_composing() {
                     self.input.select();
                 }
                 return;
@@ -404,8 +576,49 @@ impl Projection {
         handler: impl Fn(&Self, Event) + 'static,
     ) -> Result<(), JsValue> {
         let projection = Rc::clone(self);
-        let listener = Closure::<dyn Fn(Event)>::new(move |event| handler(&projection, event));
+        let listener = Closure::<dyn Fn(Event)>::new(move |event| {
+            if !projection.ending.get() {
+                handler(&projection, event);
+            }
+        });
         listen_for_element(&self.root, target, name, false, listener)
+    }
+}
+
+impl Composer for Projection {
+    fn is_composing(&self) -> bool {
+        !self.ending.get() && Projection::is_composing(self)
+    }
+
+    fn close(&self, confirm: bool) -> Result<bool, JsValue> {
+        // Called again from the `blur` that is ending the composition.
+        if self.ending.get() {
+            return Ok(false);
+        }
+        // Read before the browser may commit something on its way out.
+        let (text, selection) = match &*self.composing.borrow() {
+            Composing::Open { .. } if confirm => {
+                (self.input.value(), self.native.read_selection(&self.input)?)
+            }
+            Composing::Open {
+                text, selection, ..
+            } => (text.clone(), selection.clone()),
+            _ => return Ok(false),
+        };
+        let (lost_focus, ended) =
+            end_projected_composition(&self.input, &self.native, &self.ending);
+        self.input.set_value(&text);
+        self.end_composition();
+        let selected = if self.input.value() == text {
+            self.native.write_selection(&self.input, &selection)
+        } else {
+            Ok(())
+        };
+        if lost_focus {
+            let next = crate::live_update::focused_element(&self.input);
+            self.left(next.as_deref());
+        }
+        ended.and(selected).map(|()| true)
     }
 }
 
@@ -587,6 +800,9 @@ pub(super) fn render(
         toggle,
         was_connected: Cell::new(false),
         keep_query_until_blur: Cell::new(false),
+        composing: RefCell::default(),
+        native: Rc::new(NativeTextField::new(document)?),
+        ending: Cell::new(false),
         dismissal: PopupOwner::new(document)?,
         outside_listener: Cell::new(None),
         pending_presses: RefCell::new(Vec::new()),
@@ -595,6 +811,8 @@ pub(super) fn render(
     if snapshot.disabled {
         return Ok(root);
     }
+    let composer: Rc<dyn Composer> = projection.clone();
+    crate::live_update::record_composer(owner, id, &composer);
 
     if let Some(toggle) = &projection.toggle {
         projection.listen(toggle, "mousedown", |_, event| event.prevent_default())?;
@@ -636,8 +854,12 @@ pub(super) fn render(
             this.interact(Interaction::Open);
         }
     })?;
-    projection.listen(&projection.input, "input", |this, _| {
-        this.interact(Interaction::Filter(&this.input.value()));
+    projection.listen(&projection.input, "input", |this, _| this.typed())?;
+    projection.listen(&projection.input, "compositionstart", |this, _| {
+        this.start_composition();
+    })?;
+    projection.listen(&projection.input, "compositionend", |this, _| {
+        this.end_composition();
     })?;
     projection.listen(&projection.input, "keydown", |this, event| {
         if let Some(event) = event.dyn_ref::<KeyboardEvent>() {
@@ -645,15 +867,13 @@ pub(super) fn render(
         }
     })?;
     projection.listen(&projection.input, "blur", |this, event| {
+        // Browsers may send no `compositionend` to a field losing focus.
+        this.end_composition();
         let next = event
             .dyn_ref::<web_sys::FocusEvent>()
             .and_then(web_sys::FocusEvent::related_target)
             .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
-        if !this.root.contains(next.as_ref())
-            && (this.keep_query_until_blur.replace(false) || this.is_open())
-        {
-            this.interact(Interaction::Dismiss);
-        }
+        this.left(next.as_ref());
     })?;
     // Keep input focus through a mouse selection. The option remains outside
     // the tab order, including when a screen reader activates it by click.

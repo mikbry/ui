@@ -156,6 +156,13 @@ fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
 }
 
 fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
+    // This runs for every frame. The old text must not be held for the end of
+    // a composition; the frame after it projects.
+    if tree.is_composing(editor) {
+        tree.set_text_field_presentation(editor, &state.placeholder, state.disabled);
+        tree.set_text_field_invalid(editor, state.appearance.invalid);
+        return;
+    }
     let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
         return;
     };
@@ -201,12 +208,23 @@ impl Comboboxes {
                     .expect("combobox editor"),
                 _ => continue,
             };
+            let composing = tree.is_composing(editor);
+            // A program's text that a composition's end showed is not typing.
+            let held = (!composing)
+                .then(|| tree.take_shown_held_text(editor))
+                .flatten();
             let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
                 continue;
             };
             let previous = prior.as_ref().filter(|(node, _)| *node == editor);
             let current = focused == Some(editor) && !state.disabled;
-            if current && previous.is_some_and(|(_, projected)| projected != &field.value) {
+            // The composing text filters after the end, against the text that
+            // was projected before it.
+            if composing {
+            } else if current
+                && previous.is_some_and(|(_, projected)| projected != &field.value)
+                && held.as_ref() != Some(&field.value)
+            {
                 let value = field.value.clone();
                 if let Some((filtered, _)) =
                     combobox::interact(tree, id, Interaction::Filter(&value))
@@ -226,7 +244,9 @@ impl Comboboxes {
                 current && previous.is_none() && !state.model.is_open(),
             );
             if current {
-                self.projected = Some((editor, state.display().to_owned()));
+                let shown = previous.filter(|_| composing);
+                let shown = shown.map_or(state.display(), |(_, shown)| shown);
+                self.projected = Some((editor, shown.to_owned()));
             }
         }
     }
@@ -239,7 +259,9 @@ impl Comboboxes {
             return false;
         };
         project(tree, editor, &state, !state.model.is_open());
-        self.projected = Some((editor, state.display().to_owned()));
+        if !tree.is_composing(editor) {
+            self.projected = Some((editor, state.display().to_owned()));
+        }
         self.reveal = true;
         if let Some(action) = action {
             tree.fire_action(action);
@@ -1047,5 +1069,67 @@ mod tests {
         assert!(boxes.popup.is_none());
         assert!(!boxes.press(Point::new(105., 18.), 1));
         assert!(paint.scene.primitives.is_empty());
+    }
+
+    #[wasm_bindgen_test]
+    fn a_composing_editor_holds_no_projected_query() {
+        for confirmed in [false, true] {
+            let mut core = Mikui::new()
+                .child(Combobox::new("Language").item("Rust").item("Go").value(0))
+                .child(Combobox::new("Other").item("Rust").value(0));
+            let tree = core.tree_mut();
+            let mut boxes = Comboboxes::default();
+            boxes.prepare(tree, None);
+            let parents = tree.get(tree.root()).unwrap().children.clone();
+            let [editor, other] =
+                [parents[0], parents[1]].map(|id| tree.get(id).unwrap().children[0]);
+            boxes.prepare(tree, Some(editor));
+            tree.begin_text_composition(editor);
+            tree.edit_text_field(editor, "G", 1, None);
+            for _ in 0..3 {
+                boxes.prepare(tree, Some(editor));
+            }
+            assert!(tree.held_text(editor).is_none());
+            let value = |tree: &AppTree, id| match &tree.get(id).unwrap().kind {
+                NodeKind::TextField(field) => field.value.clone(),
+                _ => panic!("not an editor"),
+            };
+            assert_eq!(value(tree, editor), "G");
+            if !confirmed {
+                tree.edit_text_field(editor, "Rust", 4, None);
+            }
+            tree.end_text_composition(editor);
+            boxes.prepare(tree, Some(editor));
+            let (_, state) = owner(tree, editor).unwrap();
+            assert_eq!(value(tree, editor), if confirmed { "G" } else { "Rust" });
+            assert_eq!(state.model.is_open(), confirmed);
+            assert_eq!(value(tree, other), "Rust");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_held_text_shown_by_a_cancel_is_not_taken_for_typing() {
+        let mut core =
+            Mikui::new().child(Combobox::new("Language").item("Rust").item("Go").value(0));
+        let tree = core.tree_mut();
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(tree, None);
+        let parent = tree.get(tree.root()).unwrap().children[0];
+        let editor = tree.get(parent).unwrap().children[0];
+        boxes.prepare(tree, Some(editor));
+        tree.begin_text_composition(editor);
+        tree.set_text_field_value(editor, "Zed", 3, None);
+        tree.end_text_composition(editor);
+        for _ in 0..2 {
+            boxes.prepare(tree, Some(editor));
+            let (_, state) = owner(tree, editor).unwrap();
+            assert!(!state.model.is_open());
+            assert_eq!(state.model.query(), "");
+        }
+        tree.edit_text_field(editor, "G", 1, None);
+        boxes.prepare(tree, Some(editor));
+        let (_, state) = owner(tree, editor).unwrap();
+        assert!(state.model.is_open());
+        assert_eq!(state.model.query(), "G");
     }
 }

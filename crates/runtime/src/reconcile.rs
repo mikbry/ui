@@ -10,9 +10,9 @@
 //! ids, is declared as data ([`Facts`], [`RemapIds`]); nothing here knows a
 //! component. What data cannot express, a component does in a hook: before a
 //! node's values are compared ([`AppTree::set_before_compare`]), or after the
-//! whole comparison ([`AppTree::set_after_run`]), children first. One node kind
-//! has a rule of its own: a `TextField` keeps its selection while its text is
-//! unchanged, and a composition is never interrupted.
+//! whole comparison ([`AppTree::set_after_run`]), children first. Text editors
+//! have rules of their own: a `TextField` keeps its selection while its text is
+//! unchanged, and a composition on it or on a textarea is never interrupted.
 //!
 //! A panic in a hook, or in the equality or `remap_ids` of an attachment, is
 //! caught. While ids are checked it is an error. Once the comparison writes, it
@@ -1188,6 +1188,22 @@ fn keep_text(live: &AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts) {
                     .filter(|&anchor| anchor != new.caret);
             }
         }
+        (
+            NodeKind::Custom { type_name, props },
+            Some(NodeKind::Custom {
+                type_name: old_name,
+                props: old,
+            }),
+        ) if type_name == "textarea" && old_name == type_name && live.is_composing(id) => {
+            if let Some(props) = props.as_object_mut() {
+                for key in ["value", "caret", "anchor", "preferred_column"] {
+                    match old.get(key) {
+                        Some(value) => props.insert(key.to_owned(), value.clone()),
+                        None => props.remove(key),
+                    };
+                }
+            }
+        }
         (NodeKind::Text(new), Some(NodeKind::Text(old))) if facts.own_text => {
             new.content.clone_from(&old.content);
         }
@@ -1225,9 +1241,18 @@ fn write_values(
         keep_leading_tokens(&mut class, &old.class, facts.own_leading_classes);
     }
     if !inserted {
-        if let NodeKind::TextField(field) = &new.kind {
-            let decided = (!facts.own_text).then(|| field.value.clone());
-            live.hold_text(id, decided);
+        match &new.kind {
+            NodeKind::TextField(field) => {
+                let decided = (!facts.own_text).then(|| field.value.clone());
+                live.hold_text(id, decided);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                let decided = (!facts.own_props.contains(&"value"))
+                    .then(|| props["value"].as_str().map(str::to_owned))
+                    .flatten();
+                live.hold_text(id, decided);
+            }
+            _ => {}
         }
     }
     let shown = |live: &AppTree| {

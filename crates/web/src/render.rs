@@ -5229,13 +5229,33 @@ fn render_textarea(
         let node_idx = id.index();
         let node_gen = id.generation();
 
+        let area = ComposingArea {
+            element: textarea.clone(),
+            start: Rc::default(),
+        };
+
         let owner_for_input = Rc::clone(owner);
-        let textarea_for_input = textarea.clone();
+        let textarea_for_input = area.clone();
         let oninput = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_textarea(&owner_for_input, node_idx, node_gen, &textarea_for_input);
+            sync_textarea(&owner_for_input, id, &textarea_for_input);
         }) as Box<dyn FnMut(_)>);
         textarea.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         windowed::keep_listener(oninput);
+
+        for (name, active) in [("compositionstart", true), ("compositionend", false)] {
+            let owner = Rc::clone(owner);
+            let area = area.clone();
+            let listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                if active {
+                    area.remember_start(&owner, id);
+                    update_text_field(&owner, id, [TextFieldChange::BeginComposition]);
+                } else {
+                    end_textarea_composition(&owner, id, &area, []);
+                }
+            }) as Box<dyn FnMut(_)>);
+            textarea.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&textarea, name, listener);
+        }
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
@@ -5245,23 +5265,23 @@ fn render_textarea(
         windowed::keep_listener(onfocus);
 
         let owner_for_blur = Rc::clone(owner);
-        let textarea_for_blur = textarea.clone();
+        let textarea_for_blur = area.clone();
         let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_textarea(&owner_for_blur, node_idx, node_gen, &textarea_for_blur);
-            blur_text_field(&owner_for_blur, node_idx, node_gen);
+            // Browsers may send no `compositionend` to a field losing focus.
+            end_textarea_composition(
+                &owner_for_blur,
+                id,
+                &textarea_for_blur,
+                [TextFieldChange::Blur],
+            );
         }) as Box<dyn FnMut(_)>);
         textarea.set_onblur(Some(onblur.as_ref().unchecked_ref()));
         windowed::keep_listener(onblur);
 
         let owner_for_selection = Rc::clone(owner);
-        let textarea_for_selection = textarea.clone();
+        let textarea_for_selection = area.clone();
         let onselectionchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_textarea(
-                &owner_for_selection,
-                node_idx,
-                node_gen,
-                &textarea_for_selection,
-            );
+            sync_textarea(&owner_for_selection, id, &textarea_for_selection);
         }) as Box<dyn FnMut(_)>);
         textarea.add_event_listener_with_callback(
             "selectionchange",
@@ -5270,22 +5290,17 @@ fn render_textarea(
         windowed::keep_listener(onselectionchange);
 
         let owner_for_keyup = Rc::clone(owner);
-        let textarea_for_keyup = textarea.clone();
+        let textarea_for_keyup = area.clone();
         let onkeyup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_textarea(&owner_for_keyup, node_idx, node_gen, &textarea_for_keyup);
+            sync_textarea(&owner_for_keyup, id, &textarea_for_keyup);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
         windowed::keep_listener(onkeyup);
 
         let owner_for_mouseup = Rc::clone(owner);
-        let textarea_for_mouseup = textarea.clone();
+        let textarea_for_mouseup = area.clone();
         let onmouseup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_textarea(
-                &owner_for_mouseup,
-                node_idx,
-                node_gen,
-                &textarea_for_mouseup,
-            );
+            sync_textarea(&owner_for_mouseup, id, &textarea_for_mouseup);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
         windowed::keep_listener(onmouseup);
@@ -5294,50 +5309,75 @@ fn render_textarea(
     Ok(textarea.into())
 }
 
-/// Read `textarea`'s current value and selection and write them into
-/// `owner`'s `"textarea"` node at `(index, generation)` — the `"textarea"`
-/// counterpart of [`sync_text_field`]; see that function's own doc for the
-/// UTF-16↔byte conversion and directional-selection reasoning, identical
-/// here. Goes through [`mikui_core::components::textarea::edit`] (the one
-/// write-back path every backend's activation code drives) rather than a
-/// dedicated `AppTree` method: the browser's native `<textarea>` already
-/// performed the actual edit (typing, backspace, visual-wrap-aware arrow
-/// keys, …), so the closure below discards whatever stale state `edit`
-/// read out of the tree and substitutes the browser's own value/caret/
-/// anchor wholesale — there is no headless operation to replay. This also
-/// means a browser-driven change always resets `preferred_column`
-/// (`from_parts` never sets it): correct, since the sticky column only
-/// matters to `mikui-graphics`/`mikui-console`'s own hand-rolled vertical
-/// navigation, which this value never came from.
-fn sync_textarea(
-    owner: &Rc<RefCell<AppTree>>,
-    index: u32,
-    generation: u32,
+fn read_textarea_selection(
     textarea: &web_sys::HtmlTextAreaElement,
-) -> bool {
-    let id = NodeId::from_raw(index, generation);
-    let value = textarea.value();
-    let start = textarea.selection_start().ok().flatten().unwrap_or(0) as usize;
-    let end = textarea
-        .selection_end()
-        .ok()
-        .flatten()
-        .map(|v| v as usize)
-        .unwrap_or(start);
-    let backward = textarea.selection_direction().ok().flatten().as_deref() == Some("backward");
-    let (caret_utf16, anchor_utf16) = if start == end {
-        (start, None)
-    } else if backward {
-        (start, Some(end))
-    } else {
-        (end, Some(start))
-    };
-    let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
-    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
-
-    mikui_core::components::textarea::edit(&mut owner.borrow_mut(), id, |state| {
-        *state = mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor);
+) -> Result<InputSelection, JsValue> {
+    let start = textarea.selection_start()?.unwrap_or(0);
+    Ok(InputSelection {
+        start,
+        end: textarea.selection_end()?.unwrap_or(start),
+        direction: textarea.selection_direction()?.unwrap_or_default(),
     })
+}
+
+/// A textarea with the text that its composition began with.
+#[derive(Clone)]
+struct ComposingArea {
+    element: web_sys::HtmlTextAreaElement,
+    start: Rc<RefCell<Option<String>>>,
+}
+
+impl ComposingArea {
+    fn remember_start(&self, owner: &Rc<RefCell<AppTree>>, id: NodeId) {
+        let Ok(tree) = owner.try_borrow() else {
+            return;
+        };
+        if tree.is_composing(id) {
+            return;
+        }
+        *self.start.borrow_mut() = match tree.get(id).map(|node| &node.kind) {
+            Some(NodeKind::Custom { props, .. }) => props["value"].as_str().map(str::to_owned),
+            _ => None,
+        };
+    }
+}
+
+/// Read `textarea`'s current value and selection, as a change of the tree.
+/// The browser's native `<textarea>` already performed the edit (typing,
+/// backspace, visual-wrap-aware arrow keys, …), so there is no headless
+/// operation to replay. A browser-driven change always resets
+/// `preferred_column`: the sticky column only matters to the hand-rolled
+/// vertical navigation of `mikui-graphics`/`mikui-console`.
+fn read_textarea_event(area: &ComposingArea) -> Option<TextFieldChange> {
+    let value = area.element.value();
+    let selection = read_textarea_selection(&area.element).ok()?;
+    let (caret, anchor) = selection.byte_offsets(&value);
+    Some(TextFieldChange::AreaValue {
+        value,
+        caret,
+        anchor,
+        start: area.start.borrow().clone(),
+    })
+}
+
+/// Write one native event of a textarea into the tree, through the same
+/// guarded path as a `TextField`.
+fn sync_textarea(owner: &Rc<RefCell<AppTree>>, id: NodeId, area: &ComposingArea) {
+    if !area.element.disabled() {
+        update_text_field(owner, id, read_textarea_event(area));
+    }
+}
+
+/// The final text first, so that the one report carries it.
+fn end_textarea_composition<const N: usize>(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    area: &ComposingArea,
+    then: [TextFieldChange; N],
+) {
+    let value = read_textarea_event(area).map(|value| value.last(!area.element.disabled()));
+    let end = TextFieldChange::EndComposition(Some(NativeEditor::Area(area.element.clone())));
+    update_text_field(owner, id, value.into_iter().chain([end]).chain(then));
 }
 
 /// Render a `"input_otp"` `NodeKind::Custom` node (#582) as shadcn's own
@@ -6809,35 +6849,119 @@ fn render_input_otp(
     // Same "no handler installed on a disabled control" choice
     // `render_toggle` makes.
     if !disabled {
-        let owner = Rc::clone(owner);
-        let node_index = id.index();
-        let node_generation = id.generation();
-        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            let Some(target) = event.target() else {
-                return;
-            };
-            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
-                return;
-            };
-            let raw_value = input.value();
-            let Some(authoritative) =
-                sync_input_otp(&owner, node_index, node_generation, &raw_value)
-            else {
-                return;
-            };
-            input.set_value(&authoritative);
-            let chars: Vec<char> = authoritative.chars().collect();
-            for (i, slot) in slots.iter().enumerate() {
-                slot.set_text_content(chars.get(i).map(|ch| ch.to_string()).as_deref());
-            }
-            set_active_input_otp_slot(&slots, chars.len());
-        }) as Box<dyn FnMut(_)>);
-        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        windowed::keep_listener(oninput);
+        let code = Rc::new(NativeCode {
+            owner: Rc::clone(owner),
+            id,
+            input: input.clone(),
+            native: Rc::new(NativeTextField::new(document)?),
+            slots,
+            composing: RefCell::default(),
+            ending: Cell::new(false),
+        });
+        let composer: Rc<dyn Composer> = code.clone();
+        crate::live_update::record_composer(owner, id, &composer);
+        for name in ["input", "compositionstart", "compositionend", "blur"] {
+            let code = Rc::clone(&code);
+            let listener = Closure::wrap(Box::new(move |_: web_sys::Event| {
+                if code.ending.get() {
+                    return;
+                }
+                let start = match name {
+                    "compositionstart" => {
+                        code.start_composition();
+                        return;
+                    }
+                    "input" if code.composing.borrow().is_some() => return,
+                    "input" => None,
+                    _ => match code.composing.borrow_mut().take() {
+                        Some((start, _)) => Some(start),
+                        None => return,
+                    },
+                };
+                code.take_value(start);
+            }) as Box<dyn FnMut(_)>);
+            input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&input, name, listener);
+        }
     }
 
     wrapper.append_child(&input)?;
     Ok(wrapper)
+}
+
+/// The single input of a one-time code without projected slots.
+struct NativeCode {
+    owner: Rc<RefCell<AppTree>>,
+    id: NodeId,
+    input: HtmlInputElement,
+    native: Rc<NativeTextField>,
+    slots: Vec<Element>,
+    /// The text and selection at the start of a composition. Until it ends,
+    /// nothing is filtered or written back.
+    composing: RefCell<Option<(String, InputSelection)>>,
+    ending: Cell<bool>,
+}
+
+impl NativeCode {
+    fn start_composition(&self) {
+        if self.composing.borrow().is_some() {
+            return;
+        }
+        match self.native.read_selection(&self.input) {
+            Ok(selection) => {
+                *self.composing.borrow_mut() = Some((self.input.value(), selection));
+            }
+            Err(error) => web_sys::console::error_1(&error),
+        }
+    }
+
+    /// Give the tree what the input holds, and show what the tree then holds.
+    /// `start` is the text that a composition began with.
+    fn take_value(&self, start: Option<String>) {
+        let raw_value = self.input.value();
+        // A cancelled composition shows the model, which the program may have
+        // changed meanwhile.
+        let value = if start.as_ref() == Some(&raw_value) {
+            input_otp_value(&self.owner, self.id)
+        } else {
+            sync_input_otp(&self.owner, self.id, &raw_value, start.as_deref())
+        };
+        let Some(value) = value else {
+            return;
+        };
+        self.input.set_value(&value);
+        let chars: Vec<char> = value.chars().collect();
+        for (i, slot) in self.slots.iter().enumerate() {
+            slot.set_text_content(chars.get(i).map(|ch| ch.to_string()).as_deref());
+        }
+        set_active_input_otp_slot(&self.slots, chars.len());
+    }
+}
+
+impl Composer for NativeCode {
+    fn is_composing(&self) -> bool {
+        !self.ending.get() && self.composing.borrow().is_some()
+    }
+
+    fn close(&self, confirm: bool) -> Result<bool, JsValue> {
+        if !self.is_composing() {
+            return Ok(false);
+        }
+        // Read before the browser may commit something on its way out.
+        let shown = (self.input.value(), self.native.read_selection(&self.input)?);
+        let (_, ended) = end_projected_composition(&self.input, &self.native, &self.ending);
+        let Some(start) = self.composing.borrow_mut().take() else {
+            return ended.map(|()| false);
+        };
+        let from = start.0.clone();
+        let (text, selection) = if confirm { shown } else { start };
+        self.input.set_value(&text);
+        self.take_value(Some(from));
+        if self.input.value() == text {
+            self.native.write_selection(&self.input, &selection)?;
+        }
+        ended.map(|()| true)
+    }
 }
 
 /// Drive `mikui_core::components::input_otp::replace_value` for the
@@ -6854,13 +6978,19 @@ fn render_input_otp(
 /// shows until the caller writes this back into it.
 fn sync_input_otp(
     owner: &Rc<RefCell<AppTree>>,
-    index: u32,
-    generation: u32,
+    id: NodeId,
     raw_value: &str,
+    start: Option<&str>,
 ) -> Option<String> {
-    let id = NodeId::from_raw(index, generation);
-    let action =
-        mikui_core::components::input_otp::replace_value(&mut owner.borrow_mut(), id, raw_value);
+    use mikui_core::components::input_otp::{replace_composed_value, replace_value};
+    // Removing a focused input can blur it while the tree is being changed.
+    let action = {
+        let mut tree = owner.try_borrow_mut().ok()?;
+        match start {
+            Some(start) => replace_composed_value(&mut tree, id, raw_value, start),
+            None => replace_value(&mut tree, id, raw_value),
+        }
+    };
     action?;
     if let Some(action_id) = action.flatten() {
         let mut ctx = owner.borrow().actions().fire(action_id);
@@ -6869,7 +6999,12 @@ fn sync_input_otp(
         }
         ctx.drain_emitted();
     }
-    let tree = owner.borrow();
+    input_otp_value(owner, id)
+}
+
+/// The value that the tree holds for an `"input_otp"` node.
+fn input_otp_value(owner: &Rc<RefCell<AppTree>>, id: NodeId) -> Option<String> {
+    let tree = owner.try_borrow().ok()?;
     let node = tree.get(id)?;
     let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
         return None;
@@ -7254,24 +7389,228 @@ pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize 
     utf16_count
 }
 
+/// A control that a component projects, so that the mount cannot close its
+/// composition through the tree alone.
+pub(crate) trait Composer {
+    /// `false` once a close has begun: the host's `blur` handler runs inside
+    /// it, and a close from there does nothing.
+    fn is_composing(&self) -> bool;
+    /// Keep the composing text, or go back to the start. `false` when nothing
+    /// composes. Called with the tree not borrowed.
+    fn close(&self, confirm: bool) -> Result<bool, JsValue>;
+}
+
+/// End the browser's composition in a projected input, while `ending` tells
+/// the control's own listeners to stand by. Returns whether focus left the
+/// input for good, which those listeners did not see, and whether the browser
+/// reported an error. The caller closes its composition either way.
+fn end_projected_composition(
+    input: &HtmlInputElement,
+    native: &Rc<NativeTextField>,
+    ending: &Cell<bool>,
+) -> (bool, Result<(), JsValue>) {
+    let focused =
+        || crate::live_update::focused_element(input).as_ref() == Some(input.unchecked_ref());
+    if !focused() {
+        return (false, Ok(()));
+    }
+    ending.set(true);
+    let ended = NativeEditor::Input(input.clone(), Rc::clone(native)).end_native_composition();
+    ending.set(false);
+    (!focused(), ended)
+}
+
+/// Focus without moving what the user looks at.
+fn in_place() -> web_sys::FocusOptions {
+    let options = web_sys::FocusOptions::new();
+    options.set_prevent_scroll(true);
+    options
+}
+
+/// A native editor that must show what the tree holds after a composition.
+pub(crate) enum NativeEditor {
+    Input(HtmlInputElement, Rc<NativeTextField>),
+    Area(web_sys::HtmlTextAreaElement),
+}
+
+impl NativeEditor {
+    pub(crate) fn element(&self) -> &Element {
+        match self {
+            Self::Input(input, _) => input,
+            Self::Area(area) => area,
+        }
+    }
+
+    /// Make the browser end its own composition in the focused element, which
+    /// only a loss of focus does reliably. It may commit text on the way.
+    /// Focus comes back unless a blur handler gave it to something else.
+    pub(crate) fn end_native_composition(&self) -> Result<(), JsValue> {
+        match self {
+            Self::Input(input, native) => native.blur(input)?,
+            Self::Area(area) => area.blur()?,
+        }
+        if !crate::live_update::focus_is_free(self.element()) {
+            return Ok(());
+        }
+        match self {
+            Self::Input(input, native) => native.focus_in_place(input),
+            Self::Area(area) => area.focus_with_options(&in_place()),
+        }
+    }
+
+    /// Write the tree's text and selection where the element differs, so
+    /// that a later `input` event does not report old text as the user's.
+    pub(crate) fn show(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
+        let Some(node) = tree.get(id) else {
+            return Ok(());
+        };
+        match (self, &node.kind) {
+            (Self::Input(input, native), NodeKind::TextField(field)) => {
+                if native.read_value(input)? != field.value {
+                    native.write_value(input, &field.value)?;
+                }
+                let selection =
+                    InputSelection::from_offsets(&field.value, field.caret, field.anchor);
+                if !native.read_selection(input)?.matches(&selection) {
+                    native.write_selection(input, &selection)?;
+                }
+            }
+            (Self::Area(area), NodeKind::Custom { props, .. }) => {
+                let value = props["value"].as_str().unwrap_or("");
+                let shown = normalize_newlines(value);
+                if area.value() != shown {
+                    area.set_value(value);
+                }
+                // The element counts each line break once.
+                let offset = |key: &str| {
+                    props[key].as_u64().map(|at| {
+                        let at = (at as usize).min(value.len());
+                        value
+                            .get(..at)
+                            .map_or(at, |before| normalize_newlines(before).len())
+                    })
+                };
+                let selection = InputSelection::from_offsets(
+                    &shown,
+                    offset("caret").unwrap_or(0),
+                    offset("anchor"),
+                );
+                if !read_textarea_selection(area)?.matches(&selection) {
+                    area.set_selection_range_with_direction(
+                        selection.start,
+                        selection.end,
+                        &selection.direction,
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Line breaks as a `<textarea>` gives them back.
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The byte offset in `raw` of the byte offset `at` in its normalized text.
+fn raw_offset(raw: &str, at: usize) -> usize {
+    let bytes = raw.as_bytes();
+    let mut offset = 0;
+    for _ in 0..at {
+        if offset >= bytes.len() {
+            break;
+        }
+        offset += if bytes[offset..].starts_with(b"\r\n") {
+            2
+        } else {
+            1
+        };
+    }
+    offset
+}
+
+/// The user's edit of a textarea, as the element reports it. `start` is the
+/// text that the composition began with.
+fn edit_native_textarea(
+    tree: &mut AppTree,
+    id: NodeId,
+    value: String,
+    caret: usize,
+    anchor: Option<usize>,
+    start: Option<String>,
+) -> bool {
+    let start = start.filter(|_| tree.is_composing(id));
+    mikui_core::components::textarea::edit(tree, id, |state| {
+        // Line breaks that only the element rewrote are not the user's change.
+        // Composing text replaced them in the tree, so a return to the start
+        // is checked against the start.
+        let unchanged = start
+            .as_deref()
+            .into_iter()
+            .chain([state.text()])
+            .find(|text| normalize_newlines(text) == value)
+            .map(str::to_owned);
+        *state = if let Some(text) = unchanged {
+            let caret = raw_offset(&text, caret);
+            let anchor = anchor.map(|at| raw_offset(&text, at));
+            mikui_core::headless::TextareaEditState::from_parts(text, caret, anchor)
+        } else {
+            mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor)
+        };
+    })
+}
+
 enum TextFieldChange {
     Value(String, usize, Option<usize>),
+    AreaValue {
+        value: String,
+        caret: usize,
+        anchor: Option<usize>,
+        start: Option<String>,
+    },
+    /// The last value of an element that is disabled: only an open composition
+    /// takes it.
+    IfComposing(Box<TextFieldChange>),
     BeginComposition,
-    EndComposition,
+    EndComposition(Option<NativeEditor>),
     Focus,
     Blur,
 }
 
 impl TextFieldChange {
+    /// The value read when a composition ends or the element loses focus.
+    fn last(self, enabled: bool) -> Self {
+        if enabled {
+            self
+        } else {
+            Self::IfComposing(Box::new(self))
+        }
+    }
+
     fn apply(self, tree: &mut AppTree, id: NodeId) -> bool {
         match self {
             Self::Value(value, caret, anchor) => tree.edit_text_field(id, &value, caret, anchor),
+            Self::AreaValue {
+                value,
+                caret,
+                anchor,
+                start,
+            } => edit_native_textarea(tree, id, value, caret, anchor, start),
+            Self::IfComposing(change) => tree.is_composing(id) && change.apply(tree, id),
             Self::BeginComposition => {
                 tree.begin_text_composition(id);
                 false
             }
-            Self::EndComposition => {
-                tree.end_text_composition(id);
+            Self::EndComposition(editor) => {
+                // Without an open composition the element is already right.
+                if tree.is_composing(id) {
+                    tree.end_text_composition(id);
+                    if let Some(Err(error)) = editor.map(|editor| editor.show(tree, id)) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
                 false
             }
             Self::Focus => tree.focus_text_field(id),
@@ -7310,7 +7649,11 @@ impl TextFieldEventGuard {
 
     pub(crate) fn discard_value(&self, id: NodeId) {
         self.0.events.borrow_mut().retain(|(target, change)| {
-            *target != id || !matches!(change, TextFieldChange::Value(..))
+            *target != id
+                || !matches!(
+                    change,
+                    TextFieldChange::Value(..) | TextFieldChange::AreaValue { .. }
+                )
         });
     }
 
@@ -7551,6 +7894,10 @@ impl NativeTextField {
         self.focus.call0(target).map(|_| ())
     }
 
+    fn focus_in_place(&self, target: &Element) -> Result<(), JsValue> {
+        self.focus.call1(target, in_place().as_ref()).map(|_| ())
+    }
+
     pub(crate) fn blur(&self, target: &Element) -> Result<(), JsValue> {
         self.blur.call0(target).map(|_| ())
     }
@@ -7637,6 +7984,7 @@ impl NativeTextField {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct InputSelection {
     start: u32,
     end: u32,
@@ -7644,6 +7992,27 @@ pub(crate) struct InputSelection {
 }
 
 impl InputSelection {
+    /// The selection for the tree's byte offsets into `value`.
+    fn from_offsets(value: &str, caret: usize, anchor: Option<usize>) -> Self {
+        let caret_utf16 = byte_offset_to_utf16_offset(value, caret) as u32;
+        let (start, end, direction) = match anchor {
+            Some(anchor) => {
+                let anchor_utf16 = byte_offset_to_utf16_offset(value, anchor) as u32;
+                if caret <= anchor {
+                    (caret_utf16, anchor_utf16, "backward")
+                } else {
+                    (anchor_utf16, caret_utf16, "forward")
+                }
+            }
+            None => (caret_utf16, caret_utf16, "none"),
+        };
+        Self {
+            start,
+            end,
+            direction: direction.into(),
+        }
+    }
+
     pub(crate) fn matches(&self, other: &Self) -> bool {
         // Browsers may normalize direction when the selection is collapsed.
         self.start == other.start
@@ -7684,12 +8053,35 @@ fn read_text_field_event(
     native: &NativeTextField,
 ) -> Option<TextFieldChange> {
     let target = event.current_target()?;
+    if !native.is_enabled(target.unchecked_ref()) {
+        return None;
+    }
+    read_text_field(owner, event, composing, native)
+}
+
+/// As [`read_text_field_event`], for an event that ends a composition: one
+/// that is still open takes the text of a disabled input too.
+fn read_last_text_field_event(
+    owner: &Rc<RefCell<AppTree>>,
+    event: &web_sys::Event,
+    composing: bool,
+    native: &NativeTextField,
+) -> Option<TextFieldChange> {
+    let target = event.current_target()?;
+    let enabled = native.is_enabled(target.unchecked_ref());
+    read_text_field(owner, event, composing, native).map(|value| value.last(enabled))
+}
+
+fn read_text_field(
+    owner: &Rc<RefCell<AppTree>>,
+    event: &web_sys::Event,
+    composing: bool,
+    native: &NativeTextField,
+) -> Option<TextFieldChange> {
+    let target = event.current_target()?;
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
     let input: &HtmlInputElement = target.unchecked_ref();
-    if !native.is_enabled(input) {
-        return None;
-    }
     let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
     else {
         return None;
@@ -7706,21 +8098,18 @@ fn read_text_field_event(
     Some(TextFieldChange::Value(value, caret, anchor))
 }
 
+/// The input a listener runs on, to write the tree's text back to it.
+fn input_editor(event: &web_sys::Event, native: &Rc<NativeTextField>) -> Option<NativeEditor> {
+    let input = event.current_target()?.unchecked_into();
+    Some(NativeEditor::Input(input, Rc::clone(native)))
+}
+
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
 /// live [`mikui_runtime::AppTree::focused_text_field`] (#312). Called from
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
 fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = NodeId::from_raw(index, generation);
     update_text_field(owner, id, [TextFieldChange::Focus])
-}
-
-/// Clear focus when the departing input still owns the runtime focus slot.
-fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
-    update_text_field(
-        owner,
-        NodeId::from_raw(index, generation),
-        [TextFieldChange::Blur],
-    )
 }
 
 pub(crate) fn configure_text_input(
@@ -7764,25 +8153,9 @@ fn write_text_field_selection(
     // `anchor`) is a collapsed caret; otherwise the smaller of the two is
     // `selectionStart` and `selectionDirection` says which end `caret`
     // actually is.
-    let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
-    let (start, end, direction) = match field.anchor {
-        Some(anchor) => {
-            let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
-            if field.caret <= anchor {
-                (caret_utf16, anchor_utf16, "backward")
-            } else {
-                (anchor_utf16, caret_utf16, "forward")
-            }
-        }
-        None => (caret_utf16, caret_utf16, "none"),
-    };
     native.write_selection(
         input,
-        &InputSelection {
-            start,
-            end,
-            direction: direction.into(),
-        },
+        &InputSelection::from_offsets(&field.value, field.caret, field.anchor),
     )
 }
 
@@ -7863,8 +8236,9 @@ fn render_text_field(
                     update_text_field(&owner, id, [TextFieldChange::BeginComposition]);
                 } else {
                     // The final text first, so the one report carries it.
-                    let value = read_text_field_event(&owner, &event, false, &native);
-                    let changes = value.into_iter().chain([TextFieldChange::EndComposition]);
+                    let value = read_last_text_field_event(&owner, &event, false, &native);
+                    let end = TextFieldChange::EndComposition(input_editor(&event, &native));
+                    let changes = value.into_iter().chain([end]);
                     update_text_field(&owner, id, changes);
                 }
             }) as Box<dyn FnMut(_)>);
@@ -7890,16 +8264,15 @@ fn render_text_field(
         let composing_on_blur = Rc::clone(&composing);
         let id = node.id;
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            let value = read_text_field_event(
+            let value = read_last_text_field_event(
                 &owner_for_blur,
                 &event,
                 composing_on_blur.get(),
                 &native_on_blur,
             );
             // Browsers may send no `compositionend` to a field losing focus.
-            let changes = value
-                .into_iter()
-                .chain([TextFieldChange::EndComposition, TextFieldChange::Blur]);
+            let end = TextFieldChange::EndComposition(input_editor(&event, &native_on_blur));
+            let changes = value.into_iter().chain([end, TextFieldChange::Blur]);
             update_text_field(&owner_for_blur, id, changes);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
@@ -8082,14 +8455,14 @@ mod tests {
         // through `replace_value`'s filter pass, not a naive truncate
         // (which `maxlength` alone, if it were still set, would only
         // ever hand this function `"12-3"`).
-        let result = sync_input_otp(&owner, id.index(), id.generation(), "12-34");
+        let result = sync_input_otp(&owner, id, "12-34", None);
         assert_eq!(result, Some("1234".to_string()));
         assert_eq!(fired.get(), 1, "on_complete must fire once the value fills");
 
         // Re-reporting the same already-complete value is a no-op, not
         // a refire — the native `<input>`'s `oninput` can fire again
         // with an unchanged value.
-        let unchanged = sync_input_otp(&owner, id.index(), id.generation(), "1234");
+        let unchanged = sync_input_otp(&owner, id, "1234", None);
         assert_eq!(unchanged, Some("1234".to_string()));
         assert_eq!(fired.get(), 1);
     }

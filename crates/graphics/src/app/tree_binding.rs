@@ -38,6 +38,8 @@ impl WgpuApp {
         {
             self.reset_native_text_field_ime(None);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_orphaned_compositions();
         self.focus_ring_fade_anchor = None;
         #[cfg(all(target_os = "macos", feature = "appkit-host"))]
         self.appkit_key_owner.clear();
