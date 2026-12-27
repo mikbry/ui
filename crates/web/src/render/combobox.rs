@@ -289,14 +289,28 @@ impl Projection {
         shown.position(|option| option.id() == id)
     }
 
-    fn reveal(&self, option: &HtmlElement) {
+    /// How far the list must scroll to show all of `option`.
+    fn distance(&self, option: &HtmlElement) -> f64 {
         let list = self.list.get_bounding_client_rect();
         let row = option.get_bounding_client_rect();
-        let delta = if row.top() < list.top() {
+        if row.top() < list.top() {
             (row.top() - list.top()).floor()
         } else {
             (row.bottom() - list.bottom()).ceil().max(0.0)
-        };
+        }
+    }
+
+    /// Whether the list shows all of the highlighted option.
+    fn shows_highlight(&self) -> bool {
+        let id = self.input.get_attribute("aria-activedescendant");
+        let rows = self.parts.borrow().rows.clone();
+        (rows.options.iter())
+            .find(|option| id.as_ref() == Some(&option.id()))
+            .is_some_and(|option| self.distance(option) == 0.0)
+    }
+
+    fn reveal(&self, option: &HtmlElement) {
+        let delta = self.distance(option);
         if delta != 0.0 {
             self.list
                 .set_scroll_top(self.list.scroll_top() + delta as i32);
@@ -760,9 +774,10 @@ impl Projection {
             self.input.remove_attribute("aria-invalid")?;
         }
         let focused = self.input.matches(":focus")?;
-        // Where the user scrolled the list to, for as long as the highlight
-        // stays in its place.
+        // Where the user scrolled the list to. It stays there, unless the
+        // highlight moves to another place or was in view and no longer is.
         let (scroll, place) = (self.list.scroll_top(), self.highlight_place());
+        let shown = self.shows_highlight();
         let rows = self.parts.borrow().rows.clone();
         self.draw(document, snapshot)?;
         // A move without `Element.moveBefore` loses the focus, and the list
@@ -783,7 +798,7 @@ impl Projection {
         if !Rc::ptr_eq(&rows, &self.parts.borrow().rows) {
             self.list.set_scroll_top(scroll);
         }
-        if let Some(active) = active.filter(|_| self.highlight_place() != place) {
+        if let Some(active) = active.filter(|_| shown || self.highlight_place() != place) {
             self.reveal(&active);
         }
         Ok(())
