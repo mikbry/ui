@@ -7938,7 +7938,11 @@ fn render_button(
         .parent
         .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
     if focused && sized.is_some() && !plain_link {
-        stroke_color = style.focus_ring_color;
+        stroke_color = if attribute(ctx.tree, node.id, "data-focus-border") == Some("ring") {
+            theme.tokens.primary_ring
+        } else {
+            style.focus_ring_color
+        };
     }
     let hit_rect = rect;
     let mut rect = rect;
@@ -8124,10 +8128,21 @@ fn render_button(
     if chrome != rect {
         ctx.scene.push_clip(rect);
     }
+    // The recipe clips the fill to the padding box, so where the border is
+    // transparent the fill stops inside it.
+    let clipped = sized.is_some() && !grouped && !calendar_day && quad_stroke.a <= 0.0;
+    let (fill_rect, fill_radii) = if clipped {
+        (
+            chrome.expand(-effective_stroke_width),
+            edges.radii((style.corner_radius - effective_stroke_width).max(0.0)),
+        )
+    } else {
+        (chrome, corner_radii)
+    };
     ctx.scene.quad(Quad {
-        rect: chrome,
+        rect: fill_rect,
         fill: quad_fill,
-        corner_radii,
+        corner_radii: fill_radii,
         stroke: Some(Stroke {
             color: quad_stroke,
             width: effective_stroke_width,

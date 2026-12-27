@@ -7,8 +7,8 @@ use crate::types::{Color, Primitive, Quad, Rect, Scene, Size};
 use crate::{walk_app_tree, WalkOptions, WgpuRendererRegistry};
 use mikui_core::components::{
     Accordion, AccordionItem, AlertDialog, AlertDialogSize, Breadcrumb, Button, Checkbox, Item,
-    ItemVariant, Mikui, PaginationLink, PaginationLinks, RadioGroup, RadioItem, ScrollArea,
-    TextField, ToggleGroup, ToggleGroupItem, View,
+    ItemVariant, MenuEntry, MessageScroller, Mikui, PaginationLink, PaginationLinks, RadioGroup,
+    RadioItem, ScrollArea, TextField, ToggleGroup, ToggleGroupItem, View,
 };
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ButtonSize, ButtonVariant, NodeId, NodeKind};
@@ -571,5 +571,39 @@ fn a_breadcrumb_link_takes_the_outline_of_a_browser() {
                 css(theme.tokens.primary_ring, 0.5, page),
             );
         }
+    }
+}
+
+#[test]
+fn a_transparent_border_shows_the_page_round_the_fill() {
+    let core = Mikui::new().child(
+        Button::new("Delete")
+            .variant(ButtonVariant::Destructive)
+            .size(ButtonSize::Default),
+    );
+    for theme in themes() {
+        let idle = walk(&core, theme, BlendSpace::Linear, None);
+        let rect = idle.hit_tests[0].rect;
+        assert!(idle.scene.primitives.iter().any(|primitive| matches!(
+            primitive,
+            Primitive::Quad(quad) if quad.rect == rect.expand(-1.0) && quad.fill.a > 0.0
+        )));
+        // The focus border is painted, so the box is whole again.
+        let focused = focus_first(&core, theme, BlendSpace::Linear).1;
+        assert!(border(&focused, rect).0.a > 0.0);
+    }
+}
+
+#[test]
+fn the_chat_menu_takes_a_ring_border_in_dark_too() {
+    let core = Mikui::new().child(
+        MessageScroller::new("Chat", "Messages")
+            .scripted_chat("Reset", "No messages", false, 20)
+            .chat_menu("Add files", [MenuEntry::new("Add a photo")])
+            .exchange("a", "Hello", "Hi"),
+    );
+    for theme in themes() {
+        let (rect, scene) = focus_slot(&core, "dropdown-menu-trigger", theme, BlendSpace::Linear);
+        assert_eq!(border(&scene, rect).0, theme.tokens.primary_ring);
     }
 }

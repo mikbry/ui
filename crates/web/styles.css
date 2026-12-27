@@ -2236,6 +2236,7 @@
     border-color: var(--button-focus-border);
     box-shadow: 0 0 0 var(--button-focus-width) var(--button-focus-ring);
   }
+  :where(.btn[data-size][data-focus-border="ring"]:focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
   :where(.btn[data-size]:not(:disabled, [aria-disabled="true"]):hover) {
     background-color: var(--button-hover-fill);
     color: var(--button-hover-text);
