@@ -44,7 +44,9 @@ fn callback<R: Copy>(view: Id, fallback: R, run: impl FnOnce(&Receiver) -> R) ->
     .unwrap_or(fallback)
 }
 
-unsafe fn string(mut value: Id) -> Option<String> {
+/// The text of an `NSString` or `NSAttributedString` that is valid UTF-16 and
+/// no longer than [TEXT_LIMIT] bytes.
+pub(in crate::macos::window) unsafe fn string(mut value: Id) -> Option<String> {
     if value.is_null() {
         return None;
     }

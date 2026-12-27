@@ -13,6 +13,9 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 mod selection;
+mod text;
+
+pub use text::{AccessibilityEditor, AccessibilityTextRequest};
 
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
@@ -31,10 +34,14 @@ extern "C" {
     static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
+    static NSAccessibilityTextAreaRole: Id;
     static NSAccessibilitySecureTextFieldSubrole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
     static NSAccessibilitySliderRole: Id;
     static NSAccessibilityFocusedAttribute: Id;
+    static NSAccessibilityValueAttribute: Id;
+    static NSAccessibilitySelectedTextAttribute: Id;
+    static NSAccessibilitySelectedTextRangeAttribute: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -90,6 +97,9 @@ pub enum AccessibilityValue {
     /// A password editor, with the same node rules as [Self::TextField]. It
     /// carries only the character count: AXValue is that many bullets.
     SecureTextField { characters: usize },
+    /// A multi-line editor, with the same node rules as [Self::TextField]. Its
+    /// committed text may hold line breaks.
+    TextArea(String),
     /// Selected category and series values of a named, navigable chart group.
     Chart(String),
     /// Outline level (1–6) of a non-interactive static text node.
@@ -146,7 +156,9 @@ impl PartialEq for AccessibilityValue {
             (Self::ToggleButton(a), Self::ToggleButton(b)) | (Self::Radio(a), Self::Radio(b)) => {
                 a == b
             }
-            (Self::TextField(a), Self::TextField(b)) | (Self::Chart(a), Self::Chart(b)) => a == b,
+            (Self::TextField(a), Self::TextField(b))
+            | (Self::TextArea(a), Self::TextArea(b))
+            | (Self::Chart(a), Self::Chart(b)) => a == b,
             (Self::SecureTextField { characters: a }, Self::SecureTextField { characters: b }) => {
                 a == b
             }
@@ -193,7 +205,7 @@ impl AccessibilityValue {
             Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
                 node.role == AccessibilityRole::Button
             }
-            Self::TextField(_) | Self::SecureTextField { .. } => {
+            Self::TextField(_) | Self::TextArea(_) | Self::SecureTextField { .. } => {
                 node.role == AccessibilityRole::StaticText && !node.pressable
             }
             Self::Chart(readout) => {
@@ -264,8 +276,22 @@ impl AccessibilityValue {
 }
 
 type Values = HashMap<u64, AccessibilityValue>;
-/// Where each element was painted, and the selected bytes of its name.
-type Extras = (HashMap<u64, u32>, HashMap<u64, Range<usize>>);
+/// What [AccessibilityAttachment::publish_with_editors] takes beside the nodes
+/// and their values. Keys are node IDs.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct AccessibilityExtras {
+    /// As in [AccessibilityAttachment::publish_in_paint_order].
+    pub paint: HashMap<u64, u32>,
+    /// The selected bytes of static texts and headings, as in
+    /// [AccessibilityAttachment::publish_with_selection].
+    pub selection: HashMap<u64, Range<usize>>,
+    /// The text editors among the nodes.
+    pub editors: HashMap<u64, AccessibilityEditor>,
+}
+
+/// The writes of a client that may wait for the host.
+const QUEUE_LIMIT: usize = 64;
 
 type Reviewed = (
     HashMap<Option<u64>, Vec<u64>>,
@@ -388,6 +414,10 @@ struct State {
     // takes the last one painted under the point.
     paint: HashMap<u64, u32>,
     selections: selection::Selections,
+    editors: HashMap<u64, AccessibilityEditor>,
+    // Unlike `pending`, these outlive an invalidation: a client that selects
+    // and then types must not lose either write to a new frame.
+    requests: Vec<(u64, AccessibilityTextRequest)>,
 }
 
 impl State {
@@ -619,31 +649,39 @@ unsafe extern "C" fn is_focused(object: Id, _: Sel) -> ObjcBool {
 }
 // AppKit can report AXFocused as writable on a press-only element even
 // when isAccessibilitySelectorAllowed: rejects setAccessibilityFocused:.
-// The only attribute write handled by the owner is a focus request.
+// The owner handles a focus request and the writes of a text editor.
 unsafe extern "C" fn settable(object: Id, _: Sel, attribute: Id) -> ObjcBool {
-    to_objc_bool(
-        from_objc_bool(send1(
-            attribute,
-            sel("isEqualToString:"),
-            NSAccessibilityFocusedAttribute,
-        )) && with_element(object, |_, state, id| {
-            supports(state, id, AccessibilityAction::Focus)
-        }),
-    )
+    let is = |name: Id| from_objc_bool(send1(attribute, sel("isEqualToString:"), name));
+    let text = if is(NSAccessibilityValueAttribute) || is(NSAccessibilitySelectedTextAttribute) {
+        Some(true)
+    } else if is(NSAccessibilitySelectedTextRangeAttribute) {
+        Some(false)
+    } else if is(NSAccessibilityFocusedAttribute) {
+        None
+    } else {
+        return to_objc_bool(false);
+    };
+    to_objc_bool(with_element(object, |_, state, id| match text {
+        Some(text) => text::may_write(state, id, text),
+        None => supports(state, id, AccessibilityAction::Focus),
+    }))
 }
 unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
+    if let Some(text) = text::written_by(selector) {
+        return to_objc_bool(with_element(object, |_, state, id| {
+            text::may_write(state, id, text)
+        }));
+    }
     let action = if selector == sel_registerName(c"setAccessibilityFocused:".as_ptr()) {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
     } else if [
-        c"setAccessibilityValue:",
         c"setAccessibilityMinValue:",
         c"setAccessibilityMaxValue:",
-        c"setAccessibilitySelectedText:",
-        c"setAccessibilitySelectedTextRange:",
         c"setAccessibilitySelectedTextRanges:",
         c"setAccessibilityVisibleCharacterRange:",
+        c"setAccessibilityNumberOfCharacters:",
     ]
     .iter()
     .any(|name| selector == sel_registerName(name.as_ptr()))
@@ -789,7 +827,10 @@ fn element_class() -> Id {
                 allowed as *const _,
                 allow,
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(text::methods())
+        {
             if !from_objc_bool(class_addMethod(cls, sel(selector), imp, encoding.as_ptr())) {
                 objc_disposeClassPair(cls);
                 return 0;
@@ -822,6 +863,7 @@ unsafe fn clear(object: Id) {
     ] {
         send1::<_, ()>(object, sel(selector), ptr::null_mut::<()>());
     }
+    send1::<_, ()>(object, sel("setAccessibilityNumberOfCharacters:"), 0_isize);
     send1::<_, ()>(object, sel("setAccessibilityElement:"), to_objc_bool(false));
     send1::<_, ()>(object, sel("setAccessibilityEnabled:"), to_objc_bool(false));
     send1::<_, ()>(
@@ -1091,7 +1133,10 @@ impl<'window> AccessibilityAttachment<'window> {
             focus,
             values,
             (&[], None),
-            (paint, HashMap::new()),
+            AccessibilityExtras {
+                paint,
+                ..Default::default()
+            },
         )
     }
 
@@ -1116,8 +1161,27 @@ impl<'window> AccessibilityAttachment<'window> {
             focus,
             values,
             (&[], None),
-            (paint, selection),
+            AccessibilityExtras {
+                paint,
+                selection,
+                ..Default::default()
+            },
         )
+    }
+
+    /// [Self::publish_with_selection], with the text editors among the nodes.
+    /// Each gives its selection or caret, the selected text and the number of
+    /// characters, and records the writes of a client that its
+    /// [AccessibilityEditor] allows: see [Self::take_text_requests].
+    pub fn publish_with_editors(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: HashMap<u64, AccessibilityValue>,
+        extras: AccessibilityExtras,
+    ) -> bool {
+        self.publish_ordered(ticket, nodes, focus, values, (&[], None), extras)
     }
 
     fn publish_ordered(
@@ -1127,7 +1191,7 @@ impl<'window> AccessibilityAttachment<'window> {
         focus: Option<u64>,
         values: Values,
         (bars, popup): (&[u64], Option<u64>),
-        extras: Extras,
+        extras: AccessibilityExtras,
     ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
@@ -1147,8 +1211,13 @@ impl<'window> AccessibilityAttachment<'window> {
         focus: Option<u64>,
         values: Values,
         (bars, popup): (&[u64], Option<u64>),
-        (paint, selection): Extras,
+        extras: AccessibilityExtras,
     ) -> bool {
+        let AccessibilityExtras {
+            paint,
+            selection,
+            mut editors,
+        } = extras;
         if !self.is_current(&ticket) {
             return false;
         }
@@ -1261,6 +1330,11 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityTextFieldRole
                     }
                     AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::TextArea(_))) =>
+                    {
+                        NSAccessibilityTextAreaRole
+                    }
+                    AccessibilityRole::StaticText
                         if matches!(value, Some(AccessibilityValue::Slider { .. })) =>
                     {
                         NSAccessibilitySliderRole
@@ -1286,9 +1360,11 @@ impl<'window> AccessibilityAttachment<'window> {
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
                 let ax_value = match value {
-                    Some(AccessibilityValue::TextField(text) | AccessibilityValue::Chart(text)) => {
-                        Some(ns_string(text))
-                    }
+                    Some(
+                        AccessibilityValue::TextField(text)
+                        | AccessibilityValue::TextArea(text)
+                        | AccessibilityValue::Chart(text),
+                    ) => Some(ns_string(text)),
                     Some(AccessibilityValue::SecureTextField { characters }) => {
                         Some(ns_string(&"•".repeat(*characters)))
                     }
@@ -1458,7 +1534,8 @@ impl<'window> AccessibilityAttachment<'window> {
                 selections,
                 ..
             } = &mut *state;
-            selections.apply(&nodes, &values, &selection, elements);
+            editors.retain(|id, _| values.get(id).is_some_and(AccessibilityValue::is_editor));
+            selections.apply(&nodes, &values, &selection, &editors, elements);
         }
         ELEMENTS.with(|entries| {
             let mut entries = entries.borrow_mut();
@@ -1472,6 +1549,7 @@ impl<'window> AccessibilityAttachment<'window> {
         state.nodes = nodes;
         // With their elements, before any post: a callback may hit test.
         state.paint = paint;
+        state.editors = editors;
         state.focus = focus;
         state.geometry = Some(ticket.geometry);
         let changed_values: Vec<_> = state

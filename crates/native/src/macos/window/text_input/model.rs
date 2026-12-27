@@ -2,7 +2,7 @@ use super::{AppKitTextInputError, AppKitTextState};
 use std::ops::Range;
 
 pub(super) const TEXT_LIMIT: usize = 64 * 1024;
-pub(super) const NOT_FOUND: usize = isize::MAX as usize;
+pub(in crate::macos) const NOT_FOUND: usize = isize::MAX as usize;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
