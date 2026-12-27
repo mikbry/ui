@@ -158,10 +158,22 @@ impl WgpuApp {
         let Some(written) = area_state(tree, mark.node) else {
             return;
         };
+        let composing = tree.is_composing(mark.node);
+        // A read-only area took no text: there is nothing to underline. The
+        // input method is composing all the same, so the guards stay.
+        let mark = if composing {
+            mark
+        } else {
+            Composing {
+                range: (written.1, written.1),
+                selection: None,
+                ..mark
+            }
+        };
         self.preedit = Some(TextFieldPreedit {
             node: mark.node,
             tree: tree.identity(),
-            composing: tree.is_composing(mark.node),
+            composing,
             area: Some(AreaPreedit { written, mark }),
             base: None,
             state: TextEditState::new(""),

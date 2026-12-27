@@ -177,18 +177,12 @@ impl AppTree {
     }
 
     fn takes_no_input(&self, id: NodeId) -> bool {
-        self.get(id).is_some_and(|node| match &node.kind {
-            NodeKind::TextField(field) => {
-                field.disabled
-                    || node
-                        .class
-                        .raw()
-                        .split_whitespace()
-                        .any(|token| token == "readonly")
-            }
+        let disabled = self.get(id).is_some_and(|node| match &node.kind {
+            NodeKind::TextField(field) => field.disabled,
             NodeKind::Custom { props, .. } => props["disabled"] == true,
             _ => false,
-        })
+        });
+        disabled || self.is_read_only(id)
     }
 
     /// Whether a composition is open on this node.

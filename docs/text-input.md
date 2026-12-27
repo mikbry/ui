@@ -20,8 +20,8 @@ replaces exactly its range. The cases in
 | Browser, canvas | Yes [1] [2] | Yes [1] [2] [3] | Yes [1] | Yes: through the field's native proxy [1] |
 | macOS, owned AppKit window (default) | Yes [4] [7] [8] | Yes [3] [8] [9] [10] | Yes [4] [5] [6] | Yes [8] [9] |
 | macOS, winit window (opt-in) | Yes [4] | No: it has no accessibility tree | Yes [4] [5] [6] | No |
-| Windows | Yes [4] | Not yet | Yes [4] [5] [6] | Not yet |
-| Linux | Yes [4] | Not yet | Yes [4] [5] [6] | Not yet |
+| Windows | Not yet: the window does not turn the input method on; the handling of its events is tested [4] | Not yet | Yes [4] [5] [6] | Not yet |
+| Linux | Not yet: the window does not turn the input method on; the handling of its events is tested [4] | Not yet | Yes [4] [5] [6] | Not yet |
 | Console | The terminal composes; only the committed text arrives | Not yet | Yes [5] [6] | Not yet |
 
 Input methods are for single-line and multi-line fields alike.

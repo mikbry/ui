@@ -405,6 +405,8 @@ struct State {
     // value baseline independent so a retry posts only the undelivered suffix.
     values: Values,
     delivered_values: Values,
+    // Each editor's `text_changes` that goes with its delivered value.
+    delivered_text_changes: HashMap<u64, u64>,
     geometry: Option<Geometry>,
     announced_geometry: Option<Geometry>,
     focus: Option<u64>,
@@ -450,6 +452,11 @@ impl State {
         if published {
             // Establish initial values and retire omissions only on success.
             self.delivered_values.clone_from(&self.values);
+            self.delivered_text_changes = self
+                .editors
+                .iter()
+                .map(|(&id, editor)| (id, editor.text_changes))
+                .collect();
             self.selections.delivered();
             self.needs_restoration = false;
         } else {
@@ -1557,9 +1564,19 @@ impl<'window> AccessibilityAttachment<'window> {
             .iter()
             .filter_map(|node| {
                 let value = values.get(&node.id)?;
-                value
-                    .changed_from(state.delivered_values.get(&node.id)?)
-                    .then(|| (node.id, value.clone()))
+                let previous = state.delivered_values.get(&node.id)?;
+                // A password before and after: the count of a field that was
+                // only shown or hidden is not one of its text.
+                let secure = |value| matches!(value, &AccessibilityValue::SecureTextField { .. });
+                let replaced = secure(previous)
+                    && secure(value)
+                    && state.editors.get(&node.id).is_some_and(|editor| {
+                        state
+                            .delivered_text_changes
+                            .get(&node.id)
+                            .is_some_and(|&delivered| delivered != editor.text_changes)
+                    });
+                (value.changed_from(previous) || replaced).then(|| (node.id, value.clone()))
             })
             .collect();
         let layout_changed = state.announce_layout(values);
@@ -1580,6 +1597,9 @@ impl<'window> AccessibilityAttachment<'window> {
                 let target = Element(unsafe { send0(state.elements[&id].0, sel("retain")) });
                 // Count this call even if its own observer invalidates the ticket.
                 state.delivered_values.insert(id, value);
+                if let Some(count) = state.editors.get(&id).map(|editor| editor.text_changes) {
+                    state.delivered_text_changes.insert(id, count);
+                }
                 target
             };
             unsafe {

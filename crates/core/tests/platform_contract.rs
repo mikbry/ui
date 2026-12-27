@@ -836,3 +836,23 @@ fn a_field_in_a_disabled_scope_is_neither_written_nor_cut() {
     assert!(state(&core, id).2.is_some(), "has a selection");
     assert_no_cut(&core, id, false);
 }
+
+#[test]
+fn a_read_only_editor_is_copied_but_not_cut() {
+    for (core, id) in [field(), focused(Textarea::new("hello world"))] {
+        {
+            let mut app = core.borrow_mut();
+            let tree = app.tree_mut();
+            if matches!(tree.get(id).unwrap().kind, NodeKind::Custom { .. }) {
+                assert!(textarea::edit(tree, id, |state| state.select_all()));
+            }
+            tree.set_class(id, "readonly").unwrap();
+        }
+        let before = state(&core, id);
+        let mut platform = TestPlatform::new();
+        let (started, outcomes) = cut(&core, &mut platform);
+        assert!(started);
+        assert_eq!(*outcomes.borrow(), [CutOutcome::ReadOnly]);
+        assert_eq!(state(&core, id), before);
+    }
+}

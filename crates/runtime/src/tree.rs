@@ -714,6 +714,9 @@ pub struct AppTree {
     /// and what waits for its end. Kept off the node, so its revision does not
     /// move. Never printed.
     compositions: std::collections::HashMap<NodeId, Composition>,
+    /// How often the text of each `TextField` changed. A count only: a
+    /// password's change is told apart without keeping or hashing the text.
+    text_changes: std::collections::HashMap<NodeId, u64>,
     /// Held text that the end of a composition put on screen, until a
     /// component takes it. Never printed.
     shown_held: std::collections::HashMap<NodeId, String>,
@@ -999,6 +1002,7 @@ impl AppTree {
             // The draft collects only its own reports.
             reports: Default::default(),
             compositions: self.compositions.clone(),
+            text_changes: self.text_changes.clone(),
             shown_held: self.shown_held.clone(),
             dropped_held: self.dropped_held.clone(),
             counted: Default::default(),
@@ -1014,6 +1018,7 @@ impl AppTree {
             std::mem::swap(&mut self.collections, &mut draft.collections);
             self.actions.swap_allocations(&mut draft.actions);
             std::mem::swap(&mut self.compositions, &mut draft.compositions);
+            std::mem::swap(&mut self.text_changes, &mut draft.text_changes);
             std::mem::swap(&mut self.shown_held, &mut draft.shown_held);
             std::mem::swap(&mut self.dropped_held, &mut draft.dropped_held);
             self.reports.append(&mut draft.reports);
@@ -1038,6 +1043,7 @@ impl AppTree {
             building: false,
             reports: Default::default(),
             compositions: Default::default(),
+            text_changes: Default::default(),
             shown_held: Default::default(),
             dropped_held: Default::default(),
             counted: Default::default(),
@@ -2571,11 +2577,15 @@ impl AppTree {
         let start = self.composition_start(id);
         self.get(id).is_some_and(|node| {
             matches!(&node.kind, NodeKind::TextField(field) if start.unwrap_or(&field.value) != value)
-                && node
-                    .class
-                    .raw()
-                    .split_whitespace()
-                    .any(|token| token == "readonly")
+        }) && self.is_read_only(id)
+    }
+
+    pub(super) fn is_read_only(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|node| {
+            node.class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "readonly")
         })
     }
 
@@ -2614,7 +2624,8 @@ impl AppTree {
     /// A user's edit of a textarea: `props` replace the node's, also during a
     /// composition. When the text changes, a report is queued as for
     /// [`edit_text_field`](Self::edit_text_field). Returns whether anything
-    /// changed.
+    /// changed. A read-only textarea refuses a change of its text, as a
+    /// `TextField` does.
     pub fn edit_textarea(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
         let text = |tree: &Self| match tree.get(id).map(|node| &node.kind) {
             Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
@@ -2625,6 +2636,10 @@ impl AppTree {
         let Some(before) = text(self) else {
             return false;
         };
+        // Made read-only meanwhile: refusing would lose the composed text.
+        if !self.is_composing(id) && self.is_read_only(id) && props["value"] != before {
+            return false;
+        }
         let changed = self.write_custom_props(id, props);
         if text(self) != Some(before) {
             if self.is_composing(id) {
@@ -2776,7 +2791,22 @@ impl AppTree {
         if changed {
             self.touch(id);
         }
+        if text_changed {
+            self.count_text_change(id);
+        }
         (changed, text_changed)
+    }
+
+    pub(crate) fn count_text_change(&mut self, id: NodeId) {
+        *self.text_changes.entry(id).or_default() += 1;
+    }
+
+    /// A number that moves each time the text of this `TextField` changes, by
+    /// the user, a program or a view. It says nothing about the text: a host
+    /// that may not read one, as of a password, compares it to know that the
+    /// text is another.
+    pub fn text_field_changes(&self, id: NodeId) -> u64 {
+        self.text_changes.get(&id).copied().unwrap_or(0)
     }
 
     /// Wholesale replace a `Custom` node's `props` payload (`type_name`
@@ -3170,6 +3200,7 @@ impl AppTree {
         self.counted.get_mut().remove(&id);
         actions.extend(self.actions.take_owned(id));
         self.compositions.remove(&id);
+        self.text_changes.remove(&id);
         self.shown_held.remove(&id);
         self.dropped_held.remove(&id);
         for child in node.children.clone() {

@@ -561,10 +561,12 @@ fn editors(
         let Some(state) = editor_state(tree, source) else {
             continue;
         };
-        editors.insert(
-            id,
-            AccessibilityEditor::new(!state.read_only, state.selection),
-        );
+        let mut editor = AccessibilityEditor::new(!state.read_only, state.selection);
+        // Any other value says by itself that it changed.
+        if matches!(state.value, ShownText::Password { .. }) {
+            editor = editor.with_text_changes(tree.text_field_changes(source));
+        }
+        editors.insert(id, editor);
         nodes.insert(id, source);
     }
     (editors, nodes)

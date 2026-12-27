@@ -675,6 +675,62 @@ fn a_program_ends_a_textareas_native_composition_too() {
     }
 }
 
+#[test]
+fn a_read_only_textarea_takes_no_typed_text_by_keys_or_the_input_method() {
+    let mut app = area("a\nb", "\nz");
+    app.tree(|tree| tree.set_class(app.field, "readonly").unwrap());
+    app.app.rebuild_scene_from_tree();
+
+    assert!(!app.ime(Ime::Preedit("東京".into(), Some((6, 6)))));
+    assert!(!app.composing());
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(underlines(&app.app), 0);
+    app.ime(Ime::Commit("東京".into()));
+    assert_eq!(app.value(app.field), "a\nb\nz");
+
+    for code in [KeyCode::Enter, KeyCode::Backspace, KeyCode::Delete] {
+        app.key(code);
+    }
+    app.app
+        .apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a"));
+    let snapshot = focused_editable_snapshot(app.app.core.as_ref().unwrap()).unwrap();
+    apply_clipboard_paste_to_core(app.app.core.as_ref().unwrap(), &snapshot, "pasted");
+    // Cut of a selection.
+    app.select(0, Some(3));
+    let core = app.app.core.clone().unwrap();
+    let selected = focused_editable_snapshot(&core).unwrap();
+    assert!(selected.cut_text().is_some());
+    delete_focused_editable_selection_if_unchanged(&core, &selected);
+    app.select(3, None);
+    assert_eq!(app.value(app.field), "a\nb\nz");
+    assert!(app.reports().is_empty());
+
+    // The caret and the selection still move.
+    app.key(KeyCode::ArrowLeft);
+    assert_eq!(app.selection(), (2, None));
+
+    // A program's write still works.
+    app.tree(|tree| {
+        let NodeKind::Custom { props, .. } = &tree.get(app.field).unwrap().kind else {
+            panic!("a textarea")
+        };
+        let mut props = props.clone();
+        props["value"] = "program".into();
+        tree.set_custom_props(app.field, &props);
+    });
+    assert_eq!(app.value(app.field), "program");
+}
+
+#[test]
+fn a_textarea_made_read_only_while_composing_takes_the_text() {
+    let mut app = area("a\n", "");
+    app.preedit("東京");
+    app.tree(|tree| tree.set_class(app.field, "readonly").unwrap());
+    app.commit("東京");
+    assert_eq!(app.value(app.field), "a\n東京");
+    assert_eq!(app.reports(), ["a\n東京"]);
+}
+
 /// The underlines that the desktop walk painted.
 fn underlines(app: &WgpuApp) -> usize {
     use crate::types::Primitive;

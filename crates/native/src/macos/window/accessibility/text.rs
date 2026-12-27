@@ -34,6 +34,9 @@ pub struct AccessibilityEditor {
     /// The selected part, empty at the caret. In bytes of the published text,
     /// and in characters for a password. One that does not fit is left out.
     pub selection: Range<usize>,
+    /// For a password, whose value is bullets only: see
+    /// [Self::with_text_changes].
+    pub text_changes: u64,
 }
 
 impl AccessibilityEditor {
@@ -41,7 +44,17 @@ impl AccessibilityEditor {
         Self {
             writable,
             selection,
+            text_changes: 0,
         }
+    }
+
+    /// A number that the host moves when the text becomes another one, so
+    /// that the change is announced also when the published value reads the
+    /// same, as a password of the same length does. It must say nothing about
+    /// the text: a count, never the text or a hash of it.
+    pub fn with_text_changes(mut self, text_changes: u64) -> Self {
+        self.text_changes = text_changes;
+        self
     }
 }
 

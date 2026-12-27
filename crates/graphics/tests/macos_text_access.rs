@@ -844,6 +844,92 @@ mod appkit {
         println!("macos_text_access: a textarea composes, passed");
     }
 
+    /// The text that the native document of this responder has.
+    unsafe fn native_text(responder: Id) -> String {
+        let send: unsafe extern "C" fn(Id, Sel, Range, *mut Range) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let name = selector(c"attributedSubstringForProposedRange:actualRange:");
+        let found = send(responder, name, range(0, 1000), std::ptr::null_mut());
+        assert!(!found.is_null());
+        string(query(found, c"string")).unwrap()
+    }
+
+    /// A native edit that the tree does not take as it is leaves the native
+    /// document ahead of it: it is written again, and typing goes on.
+    fn a_document_that_the_tree_did_not_follow_is_written_again() {
+        let window = window();
+        let mut page = Page::new(&window, editors);
+        let notes = page.node(1);
+        let mut keyboard = AppKitRetainedInput::new(&window);
+        keyboard.focus_gained();
+        unsafe {
+            let yes = Bool::from(true);
+            pass::<_, ()>(page.element("Notes"), c"setAccessibilityFocused:", yes);
+        }
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        let responder: Id = unsafe { query(window.as_raw().as_ptr(), c"firstResponder") };
+        let nowhere = range(NOT_FOUND, 0);
+        let insert = |text: &str| unsafe {
+            pass_two(
+                responder,
+                c"insertText:replacementRange:",
+                ns(text),
+                nowhere,
+            );
+        };
+        let class = |page: &mut Page<'_>, class: &str| {
+            let core = page.core.clone();
+            let class = class.to_owned();
+            page.owner.update(
+                |_| {
+                    let mut core = core.borrow_mut();
+                    core.tree_mut().set_class(notes, &class).unwrap();
+                },
+                |_| true,
+            );
+        };
+
+        // Refused: the tree keeps its revision.
+        class(&mut page, "readonly");
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        insert("x");
+        drain(&mut page, &mut keyboard);
+        assert_eq!(page.text(notes), "two");
+        assert_eq!(unsafe { native_text(responder) }, "two");
+        class(&mut page, "");
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        insert("!");
+        drain(&mut page, &mut keyboard);
+        assert_eq!(page.text(notes), "two!");
+
+        // A selection held over a cancel is where the next text goes.
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        unsafe {
+            let selected = range(1, 0);
+            let name = c"setMarkedText:selectedRange:replacementRange:";
+            pass_three(responder, name, ns("に"), selected, nowhere);
+        }
+        drain(&mut page, &mut keyboard);
+        page.set_range("Notes", 0, 1);
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        unsafe {
+            let selected = range(0, 0);
+            let name = c"setMarkedText:selectedRange:replacementRange:";
+            pass_three(responder, name, ns(""), selected, nowhere);
+        }
+        drain(&mut page, &mut keyboard);
+        assert_eq!(page.text(notes), "two!");
+        insert("T");
+        drain(&mut page, &mut keyboard);
+        assert_eq!(page.text(notes), "Two!");
+        page.finish();
+        println!("macos_text_access: a document is written again, passed");
+    }
+
     fn typing_before_and_after_a_write_keeps_the_order() {
         let window = window();
         let mut page = Page::new(&window, editors);
@@ -1035,6 +1121,7 @@ mod appkit {
         what_may_not_be_written_is_left_alone();
         a_write_during_a_composition_waits_for_its_end();
         a_textarea_composes_through_the_native_session();
+        a_document_that_the_tree_did_not_follow_is_written_again();
         typing_before_and_after_a_write_keeps_the_order();
         a_write_in_an_occluded_window_runs();
     }

@@ -268,6 +268,9 @@ struct Editor {
     revision: u64,
     /// The native document has marked text.
     marked: bool,
+    /// The native document is not what the tree shows: it takes no more
+    /// edits until `sync` has written it again.
+    stale: bool,
     held: HashSet<u16>,
 }
 
@@ -287,6 +290,9 @@ impl Editor {
     }
 
     fn current(&self, app: &WgpuApp) -> bool {
+        if self.stale {
+            return false;
+        }
         app.input_editor_target().is_some_and(|(node, revision)| {
             node == self.node
                     // Marked text survives a change of the field's look, but
@@ -354,11 +360,16 @@ impl Editor {
             {
                 let core = core.borrow();
                 let tree = core.tree();
-                // The end can show a held text, which the native document does
-                // not have. Leave the revision behind then: queued replacements
-                // are of the old text, and `sync` starts again from the new one.
-                if document(tree, self.node).is_none_or(|(shown, _)| shown == state.text) {
+                // The end can show a held text or selection, and a read-only
+                // editor refuses a text: the native document has neither.
+                // Queued replacements are of what it has, so they are dropped,
+                // and `sync` starts again from the tree.
+                if document(tree, self.node).is_none_or(|(shown, selected)| {
+                    shown == state.text && selected == state.selection
+                }) {
                     self.revision = tree.subtree_revision(self.node).expect("live editor");
+                } else {
+                    self.stale = true;
                 }
             }
             app.restart_caret_blink();
@@ -546,6 +557,7 @@ impl<'window> AppKitRetainedInput<'window> {
                     Ok(_) => {
                         editor.revision = revision;
                         editor.marked = false;
+                        editor.stale = false;
                         return session.set_caret(caret).map_err(input_error);
                     }
                     // A pointer press or tree change cancelled the preview.
@@ -564,6 +576,7 @@ impl<'window> AppKitRetainedInput<'window> {
             node,
             revision,
             marked: false,
+            stale: false,
             held: HashSet::new(),
         });
         Ok(())
@@ -638,6 +651,7 @@ mod tests {
                 node,
                 revision,
                 marked: false,
+                stale: false,
                 held: HashSet::new(),
             },
             hits,
@@ -748,6 +762,7 @@ mod tests {
             node,
             revision,
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
 
@@ -875,6 +890,7 @@ mod tests {
                 node,
                 revision,
                 marked: false,
+                stale: false,
                 held: HashSet::new(),
             },
             seen,
@@ -1099,6 +1115,7 @@ mod tests {
             revision,
             tree: editor.tree.clone(),
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
         assert!(editor.apply(&mut app, &marked("Nextに", 4)));
@@ -1143,6 +1160,7 @@ mod tests {
             revision,
             tree: app.core().unwrap().borrow().tree().identity(),
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
         assert!(editor.apply(&mut app, &marked("123", 2)));
@@ -1193,6 +1211,7 @@ mod tests {
             node,
             revision,
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
         Area { app, editor, seen }
@@ -1415,6 +1434,111 @@ mod tests {
             let expected = if confirm { "a\n東京\nz" } else { "a\n\nz" };
             assert_eq!(area.text(), expected);
         }
+    }
+
+    #[test]
+    fn a_read_only_textarea_refuses_native_edits_and_retires_the_document() {
+        let mut area = area("a\n", "b");
+        let node = area.editor.node;
+        tree(&area.app, |tree| tree.set_class(node, "readonly").unwrap());
+        area.app.rebuild_scene_from_tree();
+        area.editor.revision = area.app.input_editor_target().unwrap().1;
+        let base = area.document();
+
+        // Marked text opens no composition.
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        assert!(!tree(&area.app, |tree| tree.is_composing(node)));
+        assert_eq!(area.text(), "a\nb");
+        area.app.rebuild_scene_from_tree();
+        // Its commit, and a plain insertion, are refused: the native document
+        // then holds text that the tree has not, so it takes nothing more.
+        area.apply(&put(&base, &base.selection, "x", 1, false));
+        assert!(!area
+            .editor
+            .apply(&mut area.app, &put(&base, &base.selection, "xy", 2, false)));
+        assert_eq!(area.text(), "a\nb");
+        area.app.drop_preedit();
+        for code in [KeyCode::Enter, KeyCode::Backspace] {
+            area.app.appkit_key(code.into(), true, false, false);
+            area.app.appkit_key(code.into(), false, false, false);
+        }
+        assert_eq!(area.text(), "a\nb");
+        assert!(area.seen.borrow().is_empty());
+
+        // A new document moves the caret.
+        area.app.rebuild_scene_from_tree();
+        let mut area = Area {
+            editor: Editor {
+                tree: area.editor.tree.clone(),
+                node,
+                revision: area.app.input_editor_target().unwrap().1,
+                marked: false,
+                stale: false,
+                held: HashSet::new(),
+            },
+            ..area
+        };
+        let mut moved = area.document();
+        moved.selection = 0..0;
+        area.apply(&moved);
+        assert_eq!(area.shown(), ("a\nb".into(), 0, None));
+    }
+
+    #[test]
+    fn a_selection_held_over_a_cancel_retires_the_native_document() {
+        use mikui_core::text_access::{edit_text, TextAccess};
+        let held = TextAccess::SetSelection {
+            anchor: 0,
+            caret: 1,
+        };
+
+        let mut area = area("a\n", "b");
+        let node = area.editor.node;
+        let base = area.document();
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        tree(&area.app, |tree| edit_text(tree, node, held).unwrap());
+        area.apply(&base);
+        assert_eq!(area.shown(), ("a\nb".into(), 1, Some(0)));
+        // Queued behind the cancel, over the old range.
+        let queued = put(&base, &base.selection, "x", 1, false);
+        assert!(!area.editor.apply(&mut area.app, &queued));
+        assert_eq!(area.shown(), ("a\nb".into(), 1, Some(0)));
+
+        let (mut app, mut editor, seen) = marked_fixture();
+        let node = editor.node;
+        assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+        tree(&app, |tree| edit_text(tree, node, held).unwrap());
+        assert!(editor.apply(&mut app, &document("Rocket")));
+        assert!(!editor.apply(&mut app, &document("Rocketx")));
+        assert_eq!(value(&app, node), "Rocket");
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn queued_typing_arrives_whole_also_over_a_backward_selection() {
+        let mut area = area("a\nbc", "");
+        area.key(KeyCode::ArrowLeft, false, true);
+        area.key(KeyCode::ArrowLeft, false, true);
+        assert_eq!(area.shown(), ("a\nbc".into(), 2, Some(4)));
+        let mut shown = area.document();
+        area.apply(&shown);
+        for text in ["x", "y", "z"] {
+            shown = put(&shown, &shown.selection, text, 1, false);
+            area.apply(&shown);
+        }
+        assert_eq!(area.text(), "a\nxyz");
+
+        let (mut app, mut editor, _) = marked_fixture();
+        let node = editor.node;
+        tree(&app, |tree| {
+            tree.edit_text_field(node, "Rocket", 0, Some(6))
+        });
+        app.rebuild_scene_from_tree();
+        editor.revision = app.text_field_ime_target().unwrap().1;
+        for text in ["x", "xy", "xyz"] {
+            assert!(editor.apply(&mut app, &document(text)));
+        }
+        assert_eq!(value(&app, node), "xyz");
     }
 
     #[test]
