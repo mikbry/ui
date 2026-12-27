@@ -1422,9 +1422,13 @@ mod web {
                     .ok_or_else(|| JsValue::from_str("Missing viewer mount"))?
                     .set_attribute("data-mikui-accent", "blue")?;
             }
-            mikui_web::Mikui::new()?
-                .child(super::viewer::scene(&id))
-                .run()?;
+            let app = mikui_web::Mikui::new()?.child(super::viewer::scene(&id));
+            if id == "select" {
+                // The Align Item switch changes a mounted Select.
+                super::viewer_select::host::keep(app.mount()?);
+            } else {
+                app.run()?;
+            }
             if matches!(
                 id.as_str(),
                 "bubble" | "drawer" | "marker" | "questionnaire"
@@ -1678,6 +1682,15 @@ mod canvas_demo {
         static CONTEXT_MENU_SELECTIONS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
+    /// Runs `act` with the mounted pane, once it is there.
+    pub(crate) fn with_canvas(act: impl FnOnce(&mikui_web::canvas::CanvasHandle)) {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            if let Some(canvas) = slot.as_ref() {
+                act(canvas);
+            }
+        });
+    }
+
     /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
     /// `false` (rather than a panic) before `canvas_start` has mounted.
     #[wasm_bindgen]
@@ -1902,6 +1915,7 @@ mod canvas_demo {
                             ("select",json!({"id":props["id"],"open":props["open"],"label":props["label"],
                                 "selected":select::selected_index(props),"value":select::selected_value(props),
                                 "highlighted":props["highlighted"],"disabled":props["disabled"],"options":options,"rows":rows,
+                                "name":mikui_runtime::tree_access_semantics(tree,node).name,
                                 "invalid":select::is_invalid(tree,node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}}))
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({

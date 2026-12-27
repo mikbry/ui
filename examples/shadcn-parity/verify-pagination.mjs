@@ -58,9 +58,9 @@ async function verify(cdp, host, width, theme) {
     const x = rect.x + rect.width / 2;
     const y = rect.y + rect.height / 2;
     await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
-    }
+    // Both at once: a late release is a long press, which chooses in a list.
+    await Promise.all(['mousePressed', 'mouseReleased'].map(type =>
+      cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1})));
   }
 
   async function resize(available) {
@@ -181,7 +181,9 @@ async function verify(cdp, host, width, theme) {
   async function select(picker = false) {
     const id = picker ? 'language-selector' : 'select-rows-per-page';
     if (gpu) {
-      const {part, origin, focus, elements} = await canvas(`({
+      const {part, list, origin, focus, elements} = await canvas(`({
+        // One real Select on this page: the page sizes. The picker is native.
+        list: JSON.parse(m.debug_select_lists())[0],
         part: JSON.parse(m.debug_example_controls()).find(item=>item.id===${JSON.stringify(id)} && item.kind==='select'),
         origin: document.querySelector('canvas').getBoundingClientRect().toJSON(),
         focus: Array.from(m.debug_focused_control_center()),
@@ -189,12 +191,13 @@ async function verify(cdp, host, width, theme) {
       })`);
       if (!part) return null;
       const rect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
-      return {...rect(part), rows: part.rows?.map(rect), options: part.options?.map(opt => opt.value),
+      const items = list?.items.map(({label, rect: [x, y, width, height]}) => ({label, x, y, width, height}));
+      return {...rect(part), rows: (picker ? part.rows : items)?.map(rect), options: part.options?.map(opt => opt.value),
         focus: Math.abs(focus[0] - part.x - part.width / 2) <= 1 && Math.abs(focus[1] - part.y - part.height / 2) <= 1,
         label: elements.find(item => item.kind === 'text' && item.text === 'Rows per page')?.text};
     }
-    const selector = reference ? (picker ? '[data-name="language-selector"]' : '#' + id)
-      : `select#${id}, #${id} select`;
+    const selector = !picker ? '#' + id
+      : reference ? '[data-name="language-selector"]' : '#language-selector select';
     return read(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
@@ -228,7 +231,7 @@ async function verify(cdp, host, width, theme) {
     await activated();
   }
 
-  async function referenceOptions() {
+  async function openOptions() {
     return read(`Array.from(document.querySelectorAll('[data-slot="select-content"][data-open] [role="option"]'), option => ({
       ...option.getBoundingClientRect().toJSON(), label: option.innerText.trim(),
       selected: option.getAttribute('aria-selected') === 'true',
@@ -236,9 +239,9 @@ async function verify(cdp, host, width, theme) {
     }))`);
   }
 
-  const referencePickerClosed = () => until(() => read(`!document.querySelector(
+  const listClosed = () => until(() => read(`!document.querySelector(
     '[data-slot="select-content"][data-open], [data-slot="select-content"][data-ending-style]')`),
-    closed => closed, 'reference Select popup closes');
+    closed => closed, 'the Select list closes');
 
   async function chooseLanguage(language) {
     const previousOrigin = reference ? null : await read('performance.timeOrigin');
@@ -270,9 +273,9 @@ async function verify(cdp, host, width, theme) {
       await click(option);
     } else if (reference) {
       await click(control);
-      const options = await until(referenceOptions, items => items?.some(item => item.label === name && item.width > 0), name);
+      const options = await until(openOptions, items => items?.some(item => item.label === name && item.width > 0), name);
       await click(options.find(item => item.label === name));
-      await referencePickerClosed();
+      await listClosed();
     } else {
       await read('document.querySelector("select#language-selector, #language-selector select").focus()');
       await key(name[0].toLowerCase());
@@ -346,44 +349,31 @@ async function verify(cdp, host, width, theme) {
     for (const size of ['100', '10', '25', '50']) {
       await click(await select());
       const opened = await until(() => select(), part => part?.open && part.rows?.some(row => row.label === size), 'page sizes opened');
-      await click(opened.rows.find(row => row.label === size));
+      const option = opened.rows.find(row => row.label === size);
+      assert.ok(!await read(`document.elementFromPoint(${option.x + option.width / 2}, ${option.y + option.height / 2})?.closest('a')`
+        + `?.getAttribute('aria-label') ?? ''`), `${context} page size ${size} is covered by a link`);
+      await click(option);
       await selectedSize(size);
     }
-  } else if (reference) {
+  } else {
+    assert.ok(!field.native, `${context} page sizes are the real Select`);
     await key('ArrowDown');
-    const options = await until(referenceOptions, items => items?.length === sizes.length &&
+    const options = await until(openOptions, items => items?.length === sizes.length &&
       items.some(item => item.label === '25' && item.focused), 'page sizes opened on the selected option');
     assert.deepEqual(options.map(item => item.label), sizes, `${context} all page size choices`);
     assert.equal(options.find(item => item.selected)?.label, '25', `${context} selected option`);
     await key('End');
-    await until(referenceOptions, items => items?.some(item => item.label === '100' && item.focused), 'End focuses 100');
+    await until(openOptions, items => items?.some(item => item.label === '100' && item.focused), 'End focuses 100');
     await key('Enter');
     await selectedSize('100');
-    await referencePickerClosed();
+    await listClosed();
     for (const size of ['10', '25', '50']) {
       await click(await select());
-      const opened = await until(referenceOptions, items => items?.some(item => item.label === size && item.width > 0), 'page sizes opened');
+      const opened = await until(openOptions, items => items?.some(item => item.label === size && item.width > 0), 'page sizes opened');
       await click(opened.find(item => item.label === size));
       await selectedSize(size);
-      await referencePickerClosed();
+      await listClosed();
     }
-  } else {
-    assert.ok(field.native, `${context} page sizes render a native select`);
-    assert.deepEqual(field.options, sizes, `${context} all page size choices`);
-    await key('5');
-    await selectedSize('50');
-    // Let Chrome's native typeahead buffer expire before changing prefixes.
-    await delay(1100);
-    await key('1');
-    await selectedSize('100');
-    await key('1');
-    await selectedSize('10');
-    await delay(1100);
-    await key('2');
-    await selectedSize('25');
-    await delay(1100);
-    await key('5');
-    await selectedSize('50');
   }
 
   await clickLink('icons-only', names.next);

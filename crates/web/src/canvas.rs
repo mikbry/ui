@@ -7495,6 +7495,30 @@ impl CanvasHandle {
         })
     }
 
+    /// Change [`Select::align_item_with_trigger`] of one mounted Select, which
+    /// keeps its choice. The next time its list opens it is placed accordingly.
+    ///
+    /// It is an error if `id` is no live Select with a list of its own, or
+    /// while the canvas is busy, as in a handler that it calls: call it after
+    /// the handler returns.
+    ///
+    /// [`Select::align_item_with_trigger`]: mikui_core::components::Select::align_item_with_trigger
+    pub fn set_select_align_item(&self, id: NodeId, align: bool) -> Result<(), CanvasError> {
+        if self.inner.try_borrow_mut().is_err() {
+            return Err(CanvasError("the canvas is busy".into()));
+        }
+        CanvasApp::update(&self.inner, |app| {
+            mikui_core::components::select::set_align_item_with_trigger(
+                app.core.tree_mut(),
+                id,
+                align,
+            )
+            .ok_or_else(|| CanvasError(format!("{id:?} is no live Select of this canvas")))?;
+            app.rebuild_and_render();
+            Ok(())
+        })
+    }
+
     /// Test/debug: whether the canvas is configured so that the browser mixes
     /// a scrim's colour with what shows through it.
     pub fn debug_scrim_in_alpha(&self) -> bool {

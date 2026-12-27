@@ -363,10 +363,10 @@ one, and every report shows the removals.
 ## Measured components (#1367)
 
 A measured component takes its style values from the pinned reference instead
-of from hand. Skeleton, Switch and the choice card of a Switch or Checkbox are
-measured. A viewer example that uses one needs no stand-in entry, and
+of from hand. Skeleton, Switch, Select and the choice card of a Switch or
+Checkbox are measured. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
-reference does. `Toggle` without `pressed` is the same control as `Switch`.
+reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
 `system.json` (reference page, themes, directions, colour and radius variables,
 pinned files), and for each component a hand-written `<component>.spec.json` and
@@ -441,7 +441,20 @@ on the page: our list cannot be asked for another.
 `select-trigger` and `select-list` also name the WebGPU renderer. The canvas is
 read from what it was given to draw and from the pixels of its texture
 (`measured/verify-panel-canvas.mjs`); the run names what it cannot compare
-there. `select-motion` is compared in the DOM only.
+there. `select-motion` is compared in the DOM only. In native windows and on
+the canvas the list opens and closes without motion.
+On Web the arrow keys move off a chosen disabled option, where the reference's
+do not.
+
+`node verify-select.mjs` checks the viewer's pages. On the seven Select
+examples, at 320 and 840 px in light and dark, the DOM and WebGPU panes must
+have the reference pane's closed trigger and, after each step, its open list:
+entries, highlight, choice, place and size, pointer, keys, typeahead, Escape and
+focus, the Align Item switch and a language change. It compares geometry and
+state, not pixels. Where the reference leaves a trigger without a name, ours has
+one. CI runs it as a blocking check. The other examples with a Select are
+covered by their component's `verify-*.mjs`. The language picker is not this
+Select yet.
 
 `node verify-select-behaviour.mjs` runs the same keys and pointer input on the
 reference's Select and on ours and compares the state after every step: open,
@@ -571,7 +584,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
 | switch | [`Switch`](../../crates/core/src/components/switch.rs), with [measured values](#measured-components-1367); in Graphics the thumb does not slide and the ring does not fade (#1353) | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
-| checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
+| checkbox, radio-group, separator, label, textarea, tabs | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs` (#662) | Yes | Yes | Yes | Yes |
+| select | `Select`, with [measured values](#select); in Graphics and on the canvas the list has no motion; the console draws its own popup | Partial | Yes | Partial | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |

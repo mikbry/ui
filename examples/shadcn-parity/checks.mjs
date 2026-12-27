@@ -127,7 +127,7 @@ export const CHECKS = [
   check('radio-group', 31),
   check('resizable', 61),
   check('scroll-area', 63),
-  check('select', 67),
+  check('select', 72),
   check('select-behaviour', 60),
   check('select-behaviour-canvas', 90, 'webgpu', 'verify-select-behaviour.mjs', ['webgpu']),
   check('separator', 25),

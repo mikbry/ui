@@ -69,9 +69,9 @@ async function moveTo(cdp, pane, selector) {
 
 async function click(cdp, pane, selector) {
   const point = await moveTo(cdp, pane, selector);
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
-  }
+  // Both at once: a late release is a long press, which chooses in a list.
+  await Promise.all(['mousePressed', 'mouseReleased'].map(type =>
+    cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })));
 }
 
 async function until(cdp, pane, condition) {
@@ -173,8 +173,7 @@ async function verifyButtonStates(cdp) {
       doc.defaultView.getComputedStyle(doc.querySelector('${selector}')).backgroundColor !== ${JSON.stringify(idle)}`);
     assert.equal(await read('getComputedStyle(el).cursor'), 'default');
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-    await delay(240);
-    assert.equal(await top(), y + 1);
+    await until(cdp, pane, `doc.querySelector('${selector}').getBoundingClientRect().top === ${y + 1}`);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
     await key(cdp, 'Tab', 9);
     await until(cdp, pane, "doc.activeElement.matches('[data-example=secondary] button:focus-visible')");
@@ -229,19 +228,20 @@ async function commitNativeOption(cdp, selector, index) {
 }
 
 async function verifySelect(cdp) {
-  await commitNativeOption(cdp, '.sample-id-demo select', 2);
-  await until(cdp, 0, "doc.querySelector('.sample-id-demo select').selectedOptions[0].textContent === 'Banana'");
-  const trigger = '[data-example=demo] [data-slot=select-trigger]';
-  await click(cdp, 1, trigger);
-  await until(cdp, 1, "doc.querySelectorAll('[role=option]').length === 6");
-  await delay(200);
-  await click(cdp, 1, '[role=option]:last-child');
-  await until(cdp, 1, `doc.querySelector('${trigger}').textContent.startsWith('Pineapple')`);
-  await delay(220);
-  await key(cdp, 'ArrowDown', 40);
-  await until(cdp, 1, `doc.querySelector('${trigger}').getAttribute('aria-expanded') === 'true'`);
-  await key(cdp, 'Escape', 27);
-  await until(cdp, 1, `doc.activeElement.matches('${trigger}') && doc.activeElement.getAttribute('aria-expanded') === 'false'`);
+  const option = '[data-slot=select-content][data-open] [role=option]';
+  for (const [pane, demo] of [[0, '.sample-id-demo'], [1, '[data-example=demo]']]) {
+    const trigger = `${demo} [data-slot=select-trigger]`;
+    await click(cdp, pane, trigger);
+    await until(cdp, pane, `doc.querySelectorAll('${option}').length === 6`);
+    await delay(200);
+    await click(cdp, pane, `${option}:last-child`);
+    await until(cdp, pane, `doc.querySelector('${trigger}').textContent.startsWith('Pineapple')`);
+    await delay(220);
+    await key(cdp, 'ArrowDown', 40);
+    await until(cdp, pane, `doc.querySelector('${trigger}').getAttribute('aria-expanded') === 'true'`);
+    await key(cdp, 'Escape', 27);
+    await until(cdp, pane, `doc.activeElement.matches('${trigger}') && doc.activeElement.getAttribute('aria-expanded') === 'false'`);
+  }
 }
 
 async function verifyLanguages(cdp) {
@@ -253,6 +253,8 @@ async function verifyLanguages(cdp) {
   await until(cdp, 0, "doc.querySelector('[dir=rtl]')?.textContent.includes('כפתור')");
   await click(cdp, 1, language);
   await until(cdp, 1, "doc.querySelectorAll('[role=option]').length === 3");
+  // The list is still being placed when its options appear.
+  await delay(200);
   await click(cdp, 1, '[role=option]:last-child');
   await until(cdp, 1, "doc.querySelector('[dir=rtl]')?.textContent.includes('כפתור')");
 }

@@ -1156,6 +1156,22 @@ impl DomMount {
         Ok(())
     }
 
+    /// Change [`Select::align_item_with_trigger`] of one mounted Select, which
+    /// keeps its choice. The next time its list opens it is placed accordingly.
+    /// Returns `false` for an equal value. Release any `tree()` guard before
+    /// calling.
+    ///
+    /// [`Select::align_item_with_trigger`]: mikui_core::components::Select::align_item_with_trigger
+    pub fn set_select_align_item(&self, id: NodeId, align: bool) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        self.dom.check_surface(tree.root())?;
+        mikui_core::components::select::set_align_item_with_trigger(&mut tree, id, align)
+            .ok_or(DomUpdateError::UnsupportedScope(id))
+    }
+
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
         self.dom.check_surface(tree.root())?;
         let targets = self.dom.targets.borrow();

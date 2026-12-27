@@ -205,6 +205,12 @@ type ValueHandler = Rc<dyn Fn(&str)>;
 /// the highlight and the disclosure in the props of one `"select"` node, which
 /// the functions of this module drive.
 ///
+/// Use `new` where the Select must look and behave as the reference's on every
+/// renderer that draws it (the console draws its own popup). In native windows
+/// and on the web canvas its list opens and closes without motion. Use `native`
+/// where the platform's own menu is wanted, such as the browser's picker on a
+/// phone.
+///
 /// ```
 /// use mikui_core::components::{Mikui, Select, SelectOption};
 /// let app = Mikui::new().child(
@@ -645,6 +651,24 @@ impl LowerToTree for Select {
         declare(tree, id, given, identities);
         Ok(if native { id } else { root })
     }
+}
+
+/// Change [`Select::align_item_with_trigger`] of a mounted Select. The choice
+/// stays, and the next time the list opens it is placed accordingly. `None`
+/// when `id` is not a live Select with a list of its own, otherwise whether
+/// the value changed.
+pub fn set_align_item_with_trigger(tree: &mut AppTree, id: NodeId, align: bool) -> Option<bool> {
+    if !list_node(tree, id) {
+        return None;
+    }
+    let NodeKind::Custom { props, .. } = &tree.get(id)?.kind else {
+        return None;
+    };
+    let mut next = props.clone();
+    next["align_item"] = json!(align);
+    let changed = tree.set_custom_props(id, &next);
+    list::project(tree, id);
+    Some(changed)
 }
 
 /// Validation state supplied by the application.
@@ -1160,6 +1184,30 @@ mod tests {
         reset(tree, id);
         assert_eq!(selected_value(&props_of(tree, id)), Some(""));
         assert_eq!(props_of(tree, id)["open"], false);
+    }
+
+    #[test]
+    fn the_alignment_of_a_mounted_select_changes_and_its_choice_stays() {
+        let items = |select: Select| select.option("Apple").option("Banana").selected(1);
+        let mut app = Mikui::new()
+            .child(items(Select::new()))
+            .child(items(Select::native("Fruit")));
+        let tree = app.tree_mut();
+        let id = first_select(tree);
+        assert_eq!(props_of(tree, id)["align_item"], true);
+        assert_eq!(set_align_item_with_trigger(tree, id, true), Some(false));
+        assert_eq!(set_align_item_with_trigger(tree, id, false), Some(true));
+        assert_eq!(props_of(tree, id)["align_item"], false);
+        assert_eq!(selected_index(&props_of(tree, id)), Some(1));
+        assert_eq!(set_align_item_with_trigger(tree, id, true), Some(true));
+        assert_eq!(props_of(tree, id)["align_item"], true);
+
+        let native = *tree.get(tree.root()).unwrap().children.last().unwrap();
+        assert!(is_native(&props_of(tree, native)));
+        let before = props_of(tree, native);
+        assert_eq!(set_align_item_with_trigger(tree, native, false), None);
+        assert_eq!(props_of(tree, native), before);
+        assert_eq!(set_align_item_with_trigger(tree, tree.root(), false), None);
     }
 
     #[test]

@@ -187,16 +187,18 @@ fn button_group() -> Field {
 }
 
 fn country() -> Select {
-    [
+    let countries = [
         ("us", "United States"),
         ("uk", "United Kingdom"),
         ("ca", "Canada"),
-    ]
-    .into_iter()
-    .fold(
-        Select::native("Country").id("form-country").selected(0),
-        |select, (value, label)| select.item(SelectOption::new(value, label)),
-    )
+    ];
+    Select::new()
+        .id("form-country")
+        .group(
+            "",
+            countries.map(|(value, label)| SelectOption::new(value, label)),
+        )
+        .selected(0)
 }
 
 fn form() -> Form {

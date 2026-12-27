@@ -685,6 +685,14 @@ impl LowerToTree for Field {
                 );
             }
         }
+        // Under a real Select, the text and the errors keep the distance that
+        // the reference has between the parts of a stacked field.
+        if list && orientation == FieldOrientation::Vertical {
+            if let Some(mut geometry) = tree.presentation::<ViewGeometry>(content).copied() {
+                geometry.gap = Some(style.stacked_gap);
+                tree.set_presentation(content, geometry);
+            }
+        }
         if self.disabled && target != control_root {
             disable_content(tree, control_root);
         }
@@ -1576,6 +1584,32 @@ mod tests {
                 .0,
             [("aria-hidden", "true".into())],
         );
+    }
+
+    /// Only a real Select in a vertical field takes the stacked distance.
+    #[test]
+    fn a_real_select_in_a_vertical_field_has_the_stacked_gap() {
+        let gap = |select: Select, orientation| {
+            let app = Mikui::new().child(
+                Field::new("Fruit", select.option("Apple"))
+                    .orientation(orientation)
+                    .errors(["Choose one."]),
+            );
+            let tree = app.tree();
+            let mut id = parts(tree, FieldSlot::Control)[0];
+            loop {
+                id = tree.get(id).unwrap().parent.expect("a node with a gap");
+                let geometry = tree.presentation::<ViewGeometry>(id);
+                if let Some(gap) = geometry.and_then(|geometry| geometry.gap) {
+                    return gap;
+                }
+            }
+        };
+        let style = mikui_style::field::field();
+        let vertical = FieldOrientation::Vertical;
+        assert_eq!(gap(Select::new(), vertical), style.stacked_gap);
+        assert_eq!(gap(Select::native("Fruit"), vertical), style.content_gap);
+        assert_ne!(style.stacked_gap, style.content_gap);
     }
 
     fn parts(tree: &AppTree, slot: FieldSlot) -> Vec<NodeId> {

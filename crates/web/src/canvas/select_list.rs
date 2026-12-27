@@ -194,8 +194,15 @@ impl CanvasApp {
             return false;
         };
         let before = self.interaction.scroll_offsets.clone();
+        // A list can grow to show the item and keep its scroll offset.
+        let place = |app: &Self| {
+            let tree = app.core.tree();
+            let trigger = select::list_trigger(tree, node)?;
+            Some(select::list_state(tree, trigger)?.placement.rect)
+        };
+        let placed = place(self);
         select_host::reveal(self.core.tree_mut(), node, &mut frame!(self));
-        before != self.interaction.scroll_offsets
+        before != self.interaction.scroll_offsets || placed != place(self)
     }
 
     /// The frame with a list a press opened has been drawn.
@@ -344,6 +351,8 @@ impl super::CanvasHandle {
                 });
             // Every named box of the open list, in tree order.
             let mut parts = Vec::new();
+            // The text of each heading, which `parts` cannot say.
+            let mut headings = Vec::new();
             let mut pending: Vec<_> = open
                 .then(|| select::list_panel(tree, trigger))
                 .flatten()
@@ -353,12 +362,20 @@ impl super::CanvasHandle {
                 let Some(node) = tree.get(id) else { continue };
                 pending.extend(node.children.iter().rev().copied());
                 let name = node.class.raw().split_whitespace().last();
+                if name == Some("select-label") {
+                    let text = node.children.first().and_then(|&id| tree.get(id));
+                    if let Some(NodeKind::Text(text)) = text.map(|node| &node.kind) {
+                        headings.push(text.content.clone());
+                    }
+                }
                 if let (Some(name), Some(rect)) = (name, rect(id)) {
                     parts.push(serde_json::json!([name, rect]));
                 }
             }
             Some(serde_json::json!({
                 "parts": parts,
+                "headings": headings,
+                "placeholder": select::is_placeholder(props),
                 "side": side,
                 "value_box": kept
                     .and_then(|state| state.input.value)
