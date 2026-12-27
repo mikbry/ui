@@ -55,7 +55,15 @@ pub(super) fn props(node: &Node) -> Option<&TextFieldProps> {
     }
 }
 
-fn name(tree: &AppTree, id: NodeId, field: &TextFieldProps) -> String {
+/// The accessible name of a native control: its own, its labels', or else its
+/// placeholder. Never its value.
+pub(super) fn name(
+    tree: &AppTree,
+    id: NodeId,
+    dom_id: Option<&str>,
+    placeholder: &str,
+    fallback: &str,
+) -> String {
     if let Some(name) = mikui_runtime::explicit_accessible_name(tree, id) {
         return name.to_owned();
     }
@@ -64,8 +72,8 @@ fn name(tree: &AppTree, id: NodeId, field: &TextFieldProps) -> String {
         .filter_map(|node| match &node.kind {
             NodeKind::Text(text)
                 if text.variant == TextVariant::Label
-                    && field.id.is_some()
-                    && text.for_id == field.id
+                    && dom_id.is_some()
+                    && text.for_id.as_deref() == dom_id
                     && !text.content.trim().is_empty() =>
             {
                 Some(text.content.trim())
@@ -75,14 +83,14 @@ fn name(tree: &AppTree, id: NodeId, field: &TextFieldProps) -> String {
         .collect();
     if !labels.is_empty() {
         labels.join(" ")
-    } else if field.placeholder.trim().is_empty() {
-        "Choose file".into()
+    } else if placeholder.trim().is_empty() {
+        fallback.into()
     } else {
-        field.placeholder.clone()
+        placeholder.into()
     }
 }
 
-fn description(tree: &AppTree, id: NodeId) -> Option<&str> {
+pub(super) fn description(tree: &AppTree, id: NodeId) -> Option<&str> {
     let parents = std::iter::successors(tree.get(id)?.parent, |id| tree.get(*id)?.parent);
     let field = parents
         .into_iter()
@@ -166,8 +174,14 @@ impl CanvasApp {
                 }
             };
             let input = &binding.element;
-            let _ =
-                file_input::set_attribute(input, "aria-label", Some(&name(tree, node.id, field)));
+            let label = name(
+                tree,
+                node.id,
+                field.id.as_deref(),
+                &field.placeholder,
+                "Choose file",
+            );
+            let _ = file_input::set_attribute(input, "aria-label", Some(&label));
             let _ =
                 file_input::set_attribute(input, "aria-description", description(tree, node.id));
             let Some((hit, visible)) = hit
@@ -240,7 +254,9 @@ impl FileInput {
             let to_canvas = event
                 .dyn_ref::<web_sys::FocusEvent>()
                 .and_then(|event| event.related_target())
-                .is_some_and(|target| target == *state.canvas.as_ref());
+                .is_some_and(|target| {
+                    target == *state.canvas.as_ref() || state.inputs.owns(&target)
+                });
             let clear = state.interaction.focused_node == Some(id) && !to_canvas;
             drop(state);
             if clear {

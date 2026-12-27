@@ -48,7 +48,7 @@ pub fn cut_focused_selection(
     let taken = {
         let core = core.borrow();
         focused_editor(core.tree()).and_then(|editor| {
-            let text = editor.selected_text()?;
+            let text = editor.cut_text()?;
             Some((editor, text, core.tree().identity()))
         })
     };
@@ -116,11 +116,12 @@ fn focused_editor(tree: &AppTree) -> Option<Editor> {
 }
 
 impl Editor {
-    fn selected_text(&self) -> Option<String> {
+    /// What the cut will remove, which can be more than what is selected.
+    fn cut_text(&self) -> Option<String> {
         if self.multiline {
-            TextareaEditState::from_parts(self.value.clone(), self.caret, self.anchor).copy()
+            TextareaEditState::from_parts(self.value.clone(), self.caret, self.anchor).cut()
         } else {
-            TextEditState::from_parts(self.value.clone(), self.caret, self.anchor).copy()
+            TextEditState::from_parts(self.value.clone(), self.caret, self.anchor).cut()
         }
     }
 

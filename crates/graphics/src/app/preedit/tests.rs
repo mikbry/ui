@@ -387,3 +387,43 @@ fn a_textareas_edits_reach_its_change_handler() {
     assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
     assert_eq!(*seen.borrow(), ["a"]);
 }
+
+#[test]
+fn the_shared_text_input_cases_hold() {
+    use mikui_core::text_input_cases::{cases, Step};
+
+    for case in cases() {
+        let mut app = host(&case.start);
+        let mut texts = Vec::new();
+        for step in &case.steps {
+            match step {
+                Step::Compose { text, cursor } => {
+                    let cursor = Some((*cursor, *cursor));
+                    assert!(app.ime(Ime::Preedit(text.clone(), cursor)));
+                }
+                Step::Commit(text) if app.composing() => app.commit(text),
+                Step::Commit(text) => assert!(app.ime(Ime::Commit(text.clone()))),
+                Step::Cancel => app.drop_marked(),
+                Step::Key(name) => {
+                    let code = match name.as_str() {
+                        "Backspace" => KeyCode::Backspace,
+                        "Delete" => KeyCode::Delete,
+                        "ArrowLeft" => KeyCode::ArrowLeft,
+                        "ArrowRight" => KeyCode::ArrowRight,
+                        _ => panic!("unknown key {name}"),
+                    };
+                    let code = PhysicalKey::Code(code);
+                    assert!(app.app.apply_focused_text_field_key(code, None));
+                }
+            }
+            // Marked text stays out of the value; the field shows it.
+            let shown = app.app.preedit.as_ref().filter(|marked| marked.visible);
+            texts.push(shown.map_or_else(
+                || app.value(app.field),
+                |marked| marked.state.text().to_owned(),
+            ));
+        }
+        assert_eq!(texts, case.texts, "{}", case.name);
+        assert_eq!(app.reports(), case.reports, "{}", case.name);
+    }
+}

@@ -149,6 +149,8 @@ mod viewer_stand_ins;
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch_specimens;
+#[cfg(target_arch = "wasm32")]
+mod viewer_text_input;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
@@ -1761,6 +1763,39 @@ mod canvas_demo {
         })
     }
 
+    /// The text and place of every editor with an id, for the text input check.
+    #[wasm_bindgen]
+    pub fn debug_text_inputs() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let editors = layouts.iter().filter_map(|layout| {
+                    let (id, text) = match &tree.get(layout.node)?.kind {
+                        // A password's text stays out of the page.
+                        NodeKind::TextField(f)
+                            if f.kind == mikui_runtime::TextFieldKind::Password =>
+                        {
+                            (f.id.as_deref()?, "")
+                        }
+                        NodeKind::TextField(f) => (f.id.as_deref()?, f.value.as_str()),
+                        NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                            (props["id"].as_str()?, props["value"].as_str()?)
+                        }
+                        _ => return None,
+                    };
+                    let r = layout.rect;
+                    Some(serde_json::json!({"id":id,"text":text,
+                        "composing":tree.is_composing(layout.node),
+                        "x":r.origin.x,"y":r.origin.y,"width":r.size.width,"height":r.size.height}))
+                });
+                serde_json::Value::Array(editors.collect()).to_string()
+            })
+        })
+    }
+
     /// Live control state and measured hit targets for WebGPU input tests.
     /// Keep password values out of the inspection output.
     #[wasm_bindgen]
@@ -2589,6 +2624,7 @@ mod canvas_demo {
                     | "avatar"
                     | "breadcrumb"
                     | "badge"
+                    | "text-input"
             )
         ) {
             super::viewer_rtl::configure_bidi_labels(

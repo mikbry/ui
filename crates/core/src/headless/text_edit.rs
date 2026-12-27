@@ -11,12 +11,10 @@
 //! Nothing in this module touches an OS API.
 //!
 //! Positions (`caret`, selection bounds, composing range) are byte offsets
-//! into [`TextEditState::text`], always on a UTF-8 char boundary. Movement
-//! steps by `char`, not by byte, so multi-byte scalars (accents, CJK) move
-//! correctly in one key press. Grapheme-cluster-aware movement (so e.g. a
-//! base character + combining marks, or an emoji ZWJ sequence, moves as one
-//! unit) is out of scope here — deferred to whichever issue adds a
-//! grapheme-segmentation dependency.
+//! into [`TextEditState::text`], always on a UTF-8 char boundary. Movement,
+//! Backspace and Delete take a whole grapheme cluster, so that a letter with
+//! its marks, a flag or an emoji of several code points is one unit. An offset
+//! given inside a cluster is accepted; the next step leaves it.
 //!
 //! [`TextEditState`] only tracks logical state; it has no pixel/x-position
 //! concept and no fixed-width character count. Caret/selection pixel
@@ -220,9 +218,9 @@ impl TextEditState {
         self.normalize();
     }
 
-    /// Move the caret one char left. A plain (non-extending) move with an
+    /// Move the caret one cluster left. A plain (non-extending) move with an
     /// active selection collapses to the selection start instead of moving
-    /// one further char, matching standard text-field behavior.
+    /// one further cluster, matching standard text-field behavior.
     pub fn move_left(&mut self, extend_selection: bool) {
         if !extend_selection {
             if let Some((start, _)) = self.selection() {
@@ -232,11 +230,11 @@ impl TextEditState {
                 return;
             }
         }
-        let pos = prev_char_boundary(&self.text, self.caret);
+        let pos = prev_cluster_boundary(&self.text, self.caret);
         self.set_caret(pos, extend_selection);
     }
 
-    /// Move the caret one char right. See [`Self::move_left`] for the
+    /// Move the caret one cluster right. See [`Self::move_left`] for the
     /// collapse-on-plain-move-with-selection behavior.
     pub fn move_right(&mut self, extend_selection: bool) {
         if !extend_selection {
@@ -247,7 +245,7 @@ impl TextEditState {
                 return;
             }
         }
-        let pos = next_char_boundary(&self.text, self.caret);
+        let pos = next_cluster_boundary(&self.text, self.caret);
         self.set_caret(pos, extend_selection);
     }
 
@@ -286,6 +284,15 @@ impl TextEditState {
         Some(removed)
     }
 
+    /// Before a deletion, not before text that replaces the selection, whose
+    /// exact range a tool may have chosen.
+    fn select_whole_clusters(&mut self) {
+        if let Some(selection) = self.selection() {
+            let (start, end) = whole_clusters(&self.text, selection);
+            (self.anchor, self.caret) = (Some(start), end);
+        }
+    }
+
     /// Insert `s` at the caret, replacing the selection if any. The caret
     /// lands just after the inserted text. Line breaks are stripped — this
     /// is a single-line field, so pasted or typed multi-line text is
@@ -311,23 +318,26 @@ impl TextEditState {
         self.insert_str(c.encode_utf8(&mut buf));
     }
 
-    /// Delete the selection, or the char before the caret.
+    /// Delete the selection, or the cluster before the caret.
     pub fn backspace(&mut self) {
+        self.select_whole_clusters();
         if self.delete_selection().is_none() && self.caret != 0 {
             self.resolve_composing_before_edit();
-            let start = prev_char_boundary(&self.text, self.caret);
-            self.text.replace_range(start..self.caret, "");
-            self.caret = start;
+            let range = backspace_range(&self.text, self.caret);
+            self.caret = range.start;
+            self.text.replace_range(range, "");
         }
         self.normalize();
     }
 
-    /// Delete the selection, or the char after the caret.
+    /// Delete the selection, or the cluster after the caret.
     pub fn delete(&mut self) {
+        self.select_whole_clusters();
         if self.delete_selection().is_none() && self.caret != self.text.len() {
             self.resolve_composing_before_edit();
-            let end = next_char_boundary(&self.text, self.caret);
-            self.text.replace_range(self.caret..end, "");
+            let range = delete_range(&self.text, self.caret);
+            self.caret = range.start;
+            self.text.replace_range(range, "");
         }
         self.normalize();
     }
@@ -349,6 +359,7 @@ impl TextEditState {
     /// [`Self::insert_str`] / [`Self::backspace`] / [`Self::delete`], a
     /// no-op `cut` is not an edit).
     pub fn cut(&mut self) -> Option<String> {
+        self.select_whole_clusters();
         self.delete_selection()
     }
 
@@ -574,8 +585,6 @@ pub(super) fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// The byte offset of the char immediately before `byte_idx` (which must be
-/// a valid char boundary), or `0` at the start of the string.
 /// Clamp `pos` to `[0, s.len()]`, then snap down to the nearest UTF-8 char
 /// boundary at or before it (#312). Mirrors `mikui_runtime::tree`'s private
 /// helper of the same name/shape — kept duplicated rather than shared
@@ -589,25 +598,76 @@ fn clamp_to_char_boundary(s: &str, pos: usize) -> usize {
     pos
 }
 
-fn prev_char_boundary(s: &str, byte_idx: usize) -> usize {
-    if byte_idx == 0 {
-        return 0;
-    }
-    s[..byte_idx]
-        .char_indices()
-        .next_back()
-        .map(|(i, _)| i)
+/// The start of the grapheme cluster before `at`, a char boundary of `s`, or
+/// of the one that `at` is inside; `0` at the start.
+pub(super) fn prev_cluster_boundary(s: &str, at: usize) -> usize {
+    // With all of the text as its one chunk, a cursor's calls cannot fail.
+    GraphemeCursor::new(at, s.len(), true)
+        .prev_boundary(s, 0)
+        .ok()
+        .flatten()
         .unwrap_or(0)
 }
 
-/// The byte offset of the char immediately after `byte_idx` (which must be a
-/// valid char boundary), or `s.len()` at the end of the string.
-fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
-    s[byte_idx..]
-        .char_indices()
-        .nth(1)
-        .map(|(i, _)| byte_idx + i)
+/// The end of the grapheme cluster after `at`, a char boundary of `s`, or of
+/// the one that `at` is inside; `s.len()` at the end.
+pub(super) fn next_cluster_boundary(s: &str, at: usize) -> usize {
+    // From the start of the cluster: a step from inside a flag miscounts.
+    let mut cursor = GraphemeCursor::new(at, s.len(), true);
+    let start = match cursor.is_boundary(s, 0) {
+        Ok(false) => prev_cluster_boundary(s, at),
+        _ => at,
+    };
+    GraphemeCursor::new(start, s.len(), true)
+        .next_boundary(s, 0)
+        .ok()
+        .flatten()
         .unwrap_or(s.len())
+}
+
+/// Whether `at`, a char boundary of `s`, is within a grapheme cluster.
+fn splits_cluster(s: &str, at: usize) -> bool {
+    matches!(
+        GraphemeCursor::new(at, s.len(), true).is_boundary(s, 0),
+        Ok(false)
+    )
+}
+
+/// What Backspace takes at `at`: the cluster before it, or the whole of the
+/// one it is inside.
+pub(super) fn backspace_range(s: &str, at: usize) -> std::ops::Range<usize> {
+    let end = if splits_cluster(s, at) {
+        next_cluster_boundary(s, at)
+    } else {
+        at
+    };
+    prev_cluster_boundary(s, at)..end
+}
+
+/// `start..end` with each end that is inside a cluster moved out of it: what a
+/// deletion of that selection takes, so that no half of a character stays.
+pub(super) fn whole_clusters(s: &str, (start, end): (usize, usize)) -> (usize, usize) {
+    let start = if splits_cluster(s, start) {
+        prev_cluster_boundary(s, start)
+    } else {
+        start
+    };
+    let end = if splits_cluster(s, end) {
+        next_cluster_boundary(s, end)
+    } else {
+        end
+    };
+    (start, end)
+}
+
+/// What Delete takes at `at`, as [`backspace_range`] for Backspace.
+pub(super) fn delete_range(s: &str, at: usize) -> std::ops::Range<usize> {
+    let start = if splits_cluster(s, at) {
+        prev_cluster_boundary(s, at)
+    } else {
+        at
+    };
+    start..next_cluster_boundary(s, at)
 }
 
 /// The byte range of the run of characters around `at`, which must be a
@@ -920,6 +980,52 @@ mod tests {
         assert_eq!(state.caret(), 3);
         state.move_right(false);
         assert_eq!(state.caret(), 6);
+    }
+
+    #[test]
+    fn a_whole_cluster_is_moved_over_and_deleted() {
+        // A family, a flag, a skin tone and a combining mark.
+        for cluster in [
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{1f1eb}\u{1f1f7}",
+            "\u{1f44d}\u{1f3fd}",
+            "e\u{301}",
+        ] {
+            let text = format!("a{cluster}{cluster}");
+            let end = 1 + cluster.len();
+            let mut state = TextEditState::new(text.clone());
+            state.move_left(false);
+            assert_eq!(state.caret(), end, "{cluster}");
+            state.move_left(false);
+            state.move_right(false);
+            assert_eq!(state.caret(), end, "{cluster}");
+            state.backspace();
+            assert_eq!(state.text(), format!("a{cluster}"));
+            state.move_home(false);
+            state.move_right(false);
+            state.delete();
+            assert_eq!(state.text(), "a");
+            // Backspace and Delete from inside a cluster take all of it.
+            let inside = 1 + cluster.chars().next().unwrap().len_utf8();
+            for delete in [false, true] {
+                let mut state = TextEditState::from_parts(text.clone(), inside, None);
+                if delete {
+                    state.delete();
+                } else {
+                    state.backspace();
+                }
+                assert_eq!(state.text(), format!("a{cluster}"));
+                assert_eq!(state.caret(), 1, "{cluster}");
+            }
+            // An offset inside a cluster is accepted, and steps out of it.
+            let inside = 1 + cluster.chars().next().unwrap().len_utf8();
+            let mut state = TextEditState::from_parts(text.clone(), inside, None);
+            state.move_left(false);
+            assert_eq!(state.caret(), 1, "{cluster}");
+            let mut state = TextEditState::from_parts(text, inside, None);
+            state.move_right(false);
+            assert_eq!(state.caret(), end, "{cluster}");
+        }
     }
 
     #[test]
@@ -1476,5 +1582,53 @@ mod tests {
         assert!(state.is_focused());
         state.handle_event(TextEditEvent::Blur);
         assert!(!state.is_focused());
+    }
+
+    /// Clusters of several characters, between an "a" and a "b".
+    const CLUSTERS: [&str; 3] = [
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f1eb}\u{1f1f7}",
+        "e\u{301}",
+    ];
+
+    #[test]
+    fn a_deletion_of_a_selection_that_splits_a_cluster_takes_all_of_it() {
+        for cluster in CLUSTERS {
+            let text = format!("a{cluster}b");
+            let inside = 1 + cluster.chars().next().unwrap().len_utf8();
+            for ((from, to), left) in [
+                // The start inside, the end inside, both inside, neither.
+                ((inside, text.len()), "a".to_string()),
+                ((0, inside), "b".to_string()),
+                (
+                    (
+                        inside,
+                        inside + cluster[inside - 1..].chars().next().unwrap().len_utf8(),
+                    ),
+                    "ab".to_string(),
+                ),
+                ((0, 1), format!("{cluster}b")),
+                ((text.len() - 1, text.len()), format!("a{cluster}")),
+            ] {
+                let cut = text.len() - left.len();
+                for (caret, anchor) in [(from, to), (to, from)] {
+                    let new = || TextEditState::from_parts(text.clone(), caret, Some(anchor));
+                    let mut state = new();
+                    state.backspace();
+                    assert_eq!(state.text(), left, "backspace {from}..{to} of {cluster}");
+                    let mut state = new();
+                    state.delete();
+                    assert_eq!(state.text(), left, "delete {from}..{to} of {cluster}");
+                    let mut state = new();
+                    let removed = state.cut().unwrap();
+                    assert_eq!(state.text(), left, "cut {from}..{to} of {cluster}");
+                    assert_eq!(removed.len(), cut);
+                    // Text put over a selection keeps the exact range.
+                    let mut state = new();
+                    state.insert_str("x");
+                    assert_eq!(state.text(), format!("{}x{}", &text[..from], &text[to..]));
+                }
+            }
+        }
     }
 }

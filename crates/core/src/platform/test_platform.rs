@@ -255,7 +255,8 @@ impl TestPlatform {
                 | PlatformEvent::Redraw(window)
                 | PlatformEvent::Native(window)
                 | PlatformEvent::Resized { window, .. }
-                | PlatformEvent::Input { window, .. } => Some(*window),
+                | PlatformEvent::Input { window, .. }
+                | PlatformEvent::Composition { window, .. } => Some(*window),
                 _ => None,
             };
             if window.is_none_or(|id| self.windows.contains_key(&id)) {

@@ -5316,7 +5316,7 @@ fn render_textarea(
     Ok(textarea.into())
 }
 
-fn read_textarea_selection(
+pub(crate) fn read_textarea_selection(
     textarea: &web_sys::HtmlTextAreaElement,
 ) -> Result<InputSelection, JsValue> {
     let start = textarea.selection_start()?.unwrap_or(0);
@@ -7428,13 +7428,14 @@ fn end_projected_composition(
 }
 
 /// Focus without moving what the user looks at.
-fn in_place() -> web_sys::FocusOptions {
+pub(crate) fn in_place() -> web_sys::FocusOptions {
     let options = web_sys::FocusOptions::new();
     options.set_prevent_scroll(true);
     options
 }
 
 /// A native editor that must show what the tree holds after a composition.
+#[derive(Clone)]
 pub(crate) enum NativeEditor {
     Input(HtmlInputElement, Rc<NativeTextField>),
     Area(web_sys::HtmlTextAreaElement),
@@ -7465,6 +7466,49 @@ impl NativeEditor {
         }
     }
 
+    /// Give the element this text and selection, with offsets in bytes of it.
+    #[cfg(feature = "webgpu")]
+    pub(crate) fn write(
+        &self,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+    ) -> Result<(), JsValue> {
+        let selection = InputSelection::from_offsets(value, caret, anchor);
+        match self {
+            Self::Input(input, native) => {
+                native.write_value(input, value)?;
+                native.write_selection(input, &selection)
+            }
+            Self::Area(area) => {
+                area.set_value(value);
+                area.set_selection_range_with_direction(
+                    selection.start,
+                    selection.end,
+                    &selection.direction,
+                )
+            }
+        }
+    }
+
+    /// Whether the element's selection is the one [`Self::show`] gives it.
+    #[cfg(feature = "webgpu")]
+    pub(crate) fn shows_selection(&self, tree: &AppTree, id: NodeId) -> Result<bool, JsValue> {
+        Ok(match (self, tree.get(id).map(|node| &node.kind)) {
+            (Self::Input(input, native), Some(NodeKind::TextField(field))) => {
+                let selection =
+                    InputSelection::from_offsets(&field.value, field.caret, field.anchor);
+                native.read_selection(input)?.matches(&selection)
+            }
+            (Self::Area(area), Some(NodeKind::Custom { props, .. })) => {
+                let value = props["value"].as_str().unwrap_or("");
+                let selection = area_selection(props, value, &normalize_newlines(value));
+                read_textarea_selection(area)?.matches(&selection)
+            }
+            _ => true,
+        })
+    }
+
     /// Write the tree's text and selection where the element differs, so
     /// that a later `input` event does not report old text as the user's.
     pub(crate) fn show(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
@@ -7488,20 +7532,7 @@ impl NativeEditor {
                 if area.value() != shown {
                     area.set_value(value);
                 }
-                // The element counts each line break once.
-                let offset = |key: &str| {
-                    props[key].as_u64().map(|at| {
-                        let at = (at as usize).min(value.len());
-                        value
-                            .get(..at)
-                            .map_or(at, |before| normalize_newlines(before).len())
-                    })
-                };
-                let selection = InputSelection::from_offsets(
-                    &shown,
-                    offset("caret").unwrap_or(0),
-                    offset("anchor"),
-                );
+                let selection = area_selection(props, value, &shown);
                 if !read_textarea_selection(area)?.matches(&selection) {
                     area.set_selection_range_with_direction(
                         selection.start,
@@ -7516,13 +7547,27 @@ impl NativeEditor {
     }
 }
 
+/// The selection a `<textarea>` showing `shown`, the normalized `value`, has
+/// for the offsets of `props`: it counts each line break once.
+fn area_selection(props: &serde_json::Value, value: &str, shown: &str) -> InputSelection {
+    let offset = |key: &str| {
+        props[key].as_u64().map(|at| {
+            let at = (at as usize).min(value.len());
+            value
+                .get(..at)
+                .map_or(at, |before| normalize_newlines(before).len())
+        })
+    };
+    InputSelection::from_offsets(shown, offset("caret").unwrap_or(0), offset("anchor"))
+}
+
 /// Line breaks as a `<textarea>` gives them back.
-fn normalize_newlines(text: &str) -> String {
+pub(crate) fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// The byte offset in `raw` of the byte offset `at` in its normalized text.
-fn raw_offset(raw: &str, at: usize) -> usize {
+pub(crate) fn raw_offset(raw: &str, at: usize) -> usize {
     let bytes = raw.as_bytes();
     let mut offset = 0;
     for _ in 0..at {
@@ -7540,7 +7585,7 @@ fn raw_offset(raw: &str, at: usize) -> usize {
 
 /// The user's edit of a textarea, as the element reports it. `start` is the
 /// text that the composition began with.
-fn edit_native_textarea(
+pub(crate) fn edit_native_textarea(
     tree: &mut AppTree,
     id: NodeId,
     value: String,
@@ -7777,7 +7822,7 @@ pub(crate) struct NativeTextField {
 }
 
 impl NativeTextField {
-    fn new(document: &Document) -> Result<Self, JsValue> {
+    pub(crate) fn new(document: &Document) -> Result<Self, JsValue> {
         let missing = || JsValue::from_str("Native TextField operations unavailable");
         // Documents without a browsing context can use the current window's
         // prototype. Web IDL receiver checks accept inputs across realms.

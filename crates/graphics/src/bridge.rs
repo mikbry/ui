@@ -310,6 +310,7 @@ pub struct WgpuRendererRegistry {
         std::cell::RefCell<Option<Vec<(usize, crate::app::animation::Motion)>>>,
     /// The tooltips the current walk painted.
     pub(crate) painted_tooltips: std::cell::RefCell<Vec<crate::walker::frames::PaintedTooltip>>,
+    pub(crate) editor: std::cell::RefCell<crate::walker::EditorPaint>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -386,6 +387,7 @@ impl WgpuRendererRegistry {
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
+            editor: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -3096,7 +3098,14 @@ pub mod builtins {
                 ctx.scene
                     .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
             }
-            crate::components::textarea(
+            let composing = ctx
+                .registry
+                .editor
+                .borrow()
+                .composing
+                .filter(|mark| focused && mark.node == node.id && !value.is_empty())
+                .map(|mark| crate::walker::clamped_range(value, mark.range));
+            let caret_rect = crate::components::textarea_composing(
                 ctx.scene,
                 rect,
                 display_value,
@@ -3105,7 +3114,11 @@ pub mod builtins {
                 &style,
                 ctx.text_system,
                 ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                composing,
             );
+            if let Some(caret_rect) = caret_rect {
+                crate::walker::record_caret(ctx, node.id, caret_rect);
+            }
             if use_layer {
                 ctx.scene.pop_layer();
             }

@@ -293,18 +293,12 @@ impl CanvasApp {
                         .cloned()
                         .map(|anchor| anchor.unchecked_into::<HtmlElement>())
                 });
-            if moved && control.is_none() {
-                app.project_editor_semantics();
-            }
             (moved, control, app.canvas.clone())
         });
         if let Some(anchor) = anchor {
             let _ = anchor.focus();
-        } else if moved && !canvas.matches(":focus").unwrap_or(false) {
+        } else if moved && !owner.borrow().holds_focus() {
             let _ = canvas.focus();
-            if !canvas.matches(":focus").unwrap_or(false) {
-                Self::update(owner, Self::sync_editor_semantics);
-            }
         }
         moved
     }
@@ -344,7 +338,9 @@ impl Anchor {
             let to_canvas = event
                 .dyn_ref::<web_sys::FocusEvent>()
                 .and_then(|event| event.related_target())
-                .is_some_and(|target| target == *state.canvas.as_ref());
+                .is_some_and(|target| {
+                    target == *state.canvas.as_ref() || state.inputs.owns(&target)
+                });
             let clear = state.interaction.focused_node == Some(node) && !to_canvas;
             drop(state);
             if clear {
