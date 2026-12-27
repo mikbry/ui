@@ -3,16 +3,20 @@
 //! here talks to a bus, so it is tested on every platform; the bridge only
 //! serves it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use mikui_a11y::native::{NativeAction, NativeNodeId, NativeSnapshot};
+use mikui_core::text_access::TextUnit;
 use mikui_runtime::NodeId;
 
 #[cfg(test)]
 use super::retained_accessibility::Owner;
 use super::retained_accessibility::{
-    elements::{self, Announce, Choice, Control, Heard, Notice, Request, Shown},
-    Providers, Surface,
+    elements::{self, Announce, Choice, Control, EditorText, Heard, Notice, Request, Shown},
+    text_ranges::{Document, Unit},
+    writes::Write,
+    Admissions, Inbox, Providers, Surface,
 };
 use super::WalkSnapshot;
 #[cfg(test)]
@@ -69,6 +73,11 @@ pub(super) mod flag {
     pub(in crate::app) const LIST: u32 = 1 << 9;
     /// Its choices changed since the last presented frame.
     pub(in crate::app) const SELECTION_CHANGED: u32 = 1 << 10;
+    pub(in crate::app) const EDITABLE: u32 = 1 << 11;
+    pub(in crate::app) const READ_ONLY: u32 = 1 << 12;
+    pub(in crate::app) const SINGLE_LINE: u32 = 1 << 13;
+    pub(in crate::app) const MULTI_LINE: u32 = 1 << 14;
+    pub(in crate::app) const SELECTABLE_TEXT: u32 = 1 << 15;
 }
 
 /// What SelectChild, or a deselecting method, does with a child.
@@ -80,6 +89,180 @@ pub(super) enum Choose {
     /// It is chosen already.
     Nothing,
     Press,
+}
+
+/// What the Text interface serves of an editor. Every offset is counted in
+/// chars (Unicode code points), as AT-SPI counts.
+#[derive(Clone, Default)]
+pub(super) struct Text {
+    /// The committed text as shown: bullets for a password.
+    pub(super) shown: Arc<str>,
+    /// The selected part, empty at the caret.
+    pub(super) selection: (u32, u32),
+    pub(super) caret: u32,
+    /// Where the words and the paragraphs start. [`Told::apply`] fills them.
+    pub(super) words: Arc<[u32]>,
+    pub(super) paragraphs: Arc<[u32]>,
+    /// Tells a new password from the last one.
+    changes: u64,
+    /// What this frame is to say: `deleted` chars at `at` were replaced by
+    /// `inserted` ones.
+    pub(super) at: u32,
+    pub(super) deleted: u32,
+    pub(super) inserted: u32,
+    pub(super) selection_moved: bool,
+    pub(super) caret_moved: bool,
+}
+
+/// No text of a window has more chars than the bus can count.
+fn count(chars: usize) -> u32 {
+    u32::try_from(chars).unwrap_or(u32::MAX)
+}
+
+impl Text {
+    fn of(editor: &EditorText) -> Self {
+        let chars = |to: usize| count(editor.text[..to].chars().count());
+        Self {
+            shown: editor.text.as_str().into(),
+            selection: (chars(editor.selection.start), chars(editor.selection.end)),
+            caret: chars(editor.caret),
+            changes: editor.changes,
+            ..Self::default()
+        }
+    }
+
+    /// Where the units of `unit` start.
+    fn starts(&self, unit: Unit) -> Arc<[u32]> {
+        let (mut bytes, mut chars) = (0, 0);
+        let starts = Document(&self.shown).starts(unit).into_iter();
+        starts
+            .map(|at| {
+                chars += self.shown[bytes..at].chars().count();
+                bytes = at;
+                count(chars)
+            })
+            .collect()
+    }
+
+    /// Note what differs from `before`, the same object in the last frame: the
+    /// smallest span that changed.
+    fn compare(&mut self, before: &Self) {
+        let selected = |text: &Self| text.selection.0 != text.selection.1;
+        self.selection_moved =
+            self.selection != before.selection && (selected(self) || selected(before));
+        self.caret_moved = self.caret != before.caret;
+        let (old, new) = (before.shown.chars().count(), self.shown.chars().count());
+        let (kept_start, kept_end) = if self.shown != before.shown {
+            let same = |(a, b): &(char, char)| a == b;
+            let start = before.shown.chars().zip(self.shown.chars());
+            let start = start.take_while(same).count();
+            let end = before.shown.chars().rev().zip(self.shown.chars().rev());
+            let end = end.take_while(same).count();
+            (start, end.min(old.min(new) - start))
+        } else if self.changes != before.changes {
+            // Bullets for bullets: what changed in them is not known.
+            (0, 0)
+        } else {
+            return;
+        };
+        self.at = count(kept_start);
+        self.deleted = count(old - kept_start - kept_end);
+        self.inserted = count(new - kept_start - kept_end);
+    }
+}
+
+/// What a client's call asks for, as the bridge read it.
+pub(super) enum Asked<'a> {
+    Focus,
+    Press,
+    SetValue(&'a str),
+    /// `length` counts bytes of `text`: InsertText in the EditableText.xml of
+    /// at-spi2-core.
+    Insert {
+        position: i32,
+        text: &'a str,
+        length: i32,
+    },
+    Delete {
+        start: i32,
+        end: i32,
+    },
+    Select {
+        start: i32,
+        end: i32,
+    },
+}
+
+/// The offsets stay as they were asked: they are of the text that the write
+/// finds when it runs. -1 as an end is the end, and any other negative offset
+/// is refused.
+fn written(asked: &Asked<'_>) -> Option<Write> {
+    let offset = |at: i32| usize::try_from(at).ok();
+    let end = |at: i32| {
+        if at == -1 {
+            Some(usize::MAX)
+        } else {
+            offset(at)
+        }
+    };
+    let replace = |start, end, text: &str| Write::ReplaceRange {
+        start,
+        end,
+        text: text.to_owned(),
+        unit: TextUnit::Chars,
+    };
+    Some(match *asked {
+        Asked::Focus | Asked::Press => return None,
+        Asked::SetValue(text) => Write::SetValue(text.to_owned()),
+        Asked::Insert {
+            position,
+            text,
+            length,
+        } => {
+            // A negative length is the whole text, as in GTK.
+            let mut taken = offset(length).map_or(text.len(), |length| length.min(text.len()));
+            // A character is not cut.
+            while !text.is_char_boundary(taken) {
+                taken -= 1;
+            }
+            let at = offset(position)?;
+            replace(at, at, &text[..taken])
+        }
+        Asked::Delete { start, end: to } => replace(offset(start)?, end(to)?, ""),
+        Asked::Select { start, end: to } => {
+            let (start, to) = (offset(start)?, end(to)?);
+            Write::Select {
+                location: start.min(to),
+                length: start.abs_diff(to),
+                unit: TextUnit::Chars,
+            }
+        }
+    })
+}
+
+/// Queue what a client asked of the object `id`, and say whether it was
+/// queued. An action goes to `acting`, the frame that may be acted on, and a
+/// write to `writing`, the last one published: a write is not refused between
+/// a key and the next frame.
+pub(super) fn admit(
+    inbox: &mut Inbox,
+    acting: Option<&Arc<Admissions>>,
+    writing: Option<&Arc<Admissions>>,
+    id: u64,
+    asked: Asked<'_>,
+) -> bool {
+    let action = match asked {
+        Asked::Focus => NativeAction::Focus,
+        Asked::Press => NativeAction::Press,
+        _ => {
+            let (Some(generation), Some(write)) = (writing, written(&asked)) else {
+                return false;
+            };
+            // The caller asks for the frame that will make the write.
+            return inbox.write(generation, id, write, || true).is_ok();
+        }
+    };
+    acting.is_some_and(|generation| inbox.enqueue(generation, id, action))
 }
 
 /// The bridge takes both decisions in one number: SelectChild's in the low
@@ -111,6 +294,8 @@ pub(super) struct Node {
     pub(super) rank: u32,
     /// The text of a Combobox or the choice of a Select.
     pub(super) value: Option<String>,
+    /// What an editor holds. It has the Text and EditableText interfaces.
+    pub(super) text: Option<Text>,
     pub(super) controls: Option<u64>,
     pub(super) labelled_by: Option<u64>,
     pub(super) described_by: Vec<u64>,
@@ -231,6 +416,15 @@ pub(super) fn nodes(
                             decided(elements::remove_from_selection(choice)),
                         )
                     });
+            if let Some(editor) = &element.editor {
+                // On every editor, so that no interface comes or goes: these
+                // states say what it takes.
+                set(editor.writable && !disabled, flag::EDITABLE);
+                set(!editor.writable && !disabled, flag::READ_ONLY);
+                set(!editor.multiline, flag::SINGLE_LINE);
+                set(editor.multiline, flag::MULTI_LINE);
+                set(true, flag::SELECTABLE_TEXT);
+            }
             let [left, top, right, bottom] = surface.node_bounds(walk, node);
             let x = left.floor() as i32;
             let y = top.floor() as i32;
@@ -267,6 +461,7 @@ pub(super) fn nodes(
                 },
                 rank: details.paint.get(&node.id).copied().unwrap_or(0),
                 value: element.value,
+                text: element.editor.as_ref().map(Text::of),
                 controls: element.controls.map(id),
                 labelled_by: element.labelled_by.map(id),
                 described_by: element.described_by.into_iter().map(id).collect(),
@@ -287,13 +482,15 @@ pub(super) fn nodes(
 #[derive(Default)]
 pub(super) struct Told {
     heard: Heard<NativeNodeId>,
+    /// The editors of that frame, by the ID of their object.
+    texts: HashMap<u64, Text>,
     /// Whether a frame of the window was presented before this one.
     started: bool,
 }
 
 impl Told {
     /// Mark on `nodes`, those of a frame that was presented, what it has to
-    /// announce and where a choice changed. `shown` is
+    /// announce, where a choice changed and what changed in a text. `shown` is
     /// [`elements::shown`] of the same frame.
     pub(super) fn apply(&mut self, nodes: &mut [Node], shown: Vec<Shown<NativeNodeId>>) {
         let present: HashSet<_> = nodes.iter().map(|node| node.element).collect();
@@ -336,5 +533,27 @@ impl Told {
             }
         }
         self.started = true;
+        let mut texts = HashMap::new();
+        for node in nodes {
+            let Some(text) = &mut node.text else { continue };
+            // A new object has nothing to compare with.
+            let before = self.texts.get(&node.id);
+            match before {
+                // Words are only looked for again in a new text.
+                Some(before) if before.shown == text.shown => {
+                    text.words = before.words.clone();
+                    text.paragraphs = before.paragraphs.clone();
+                }
+                _ => {
+                    text.words = text.starts(Unit::Word);
+                    text.paragraphs = text.starts(Unit::Paragraph);
+                }
+            }
+            if let Some(before) = before {
+                text.compare(before);
+            }
+            texts.insert(node.id, text.clone());
+        }
+        self.texts = texts;
     }
 }

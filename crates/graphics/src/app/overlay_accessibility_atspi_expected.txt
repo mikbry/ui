@@ -139,7 +139,7 @@ Panel
 Button "After" [action]
 == combobox
 Label "Text before"
-ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+ComboBox "Fruit" expandable expanded has-popup editable single-line selectable-text text="" valuetext="" controller-for=ListBox:Fruit
   ListBox "Fruit" [selection]
     ListItem "Apple" selectable [action] focused
     ListItem "Apricot" disabled
@@ -158,7 +158,7 @@ Panel
     Label "Line 1"
     Label "Line 2"
     Label "Line 3"
-    ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+    ComboBox "Fruit" expandable expanded has-popup editable single-line selectable-text text="" valuetext="" controller-for=ListBox:Fruit
       ListBox "Fruit" [selection]
         ListItem "Apple" selectable [action] focused
         ListItem "Apricot" disabled
@@ -174,7 +174,7 @@ Panel
 Label "Text before"
 Panel
   Panel
-    ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+    ComboBox "Fruit" expandable expanded has-popup editable single-line selectable-text text="" valuetext="" controller-for=ListBox:Fruit
       ListBox "Fruit" [selection]
         ListItem "Apple" selectable [action] focused
         ListItem "Apricot" disabled
@@ -188,14 +188,14 @@ Panel
   Label "Line 3"
   Label "Line 4"
   Label "Line 5"
-  ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+  ComboBox "Fruit" expandable expanded has-popup editable single-line selectable-text text="" valuetext="" controller-for=ListBox:Fruit
     ListBox "Fruit" [selection]
       ListItem "Apple" selectable [action] focused
       ListItem "Apricot" disabled
       ListItem "Banana" selectable [action]
 == scrolled popup
 Label "Text before"
-ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+ComboBox "Fruit" expandable expanded has-popup editable single-line selectable-text text="" valuetext="" controller-for=ListBox:Fruit
   ListBox "Fruit" [selection]
     ListItem "Row 15" selectable [action]
     ListItem "Row 16" selectable [action]

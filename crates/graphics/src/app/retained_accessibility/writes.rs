@@ -20,9 +20,13 @@ pub(in crate::app) const MAX_TEXT: usize = 64 * 1024;
 
 /// What a client asks of an editor. No `Debug`, as it holds a text.
 #[cfg_attr(
-    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    not(any(
+        test,
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    )),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // Only a host with a text interface writes.
 pub(in crate::app) enum Write {
     SetValue(String),
     /// UIA has no request for it.
@@ -41,7 +45,10 @@ pub(in crate::app) enum Write {
     /// reports it. Writes are made before the next window event, so this also
     /// holds for one queued just before an input method's commit. AT-SPI alone
     /// asks for it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
     ReplaceRange {
         start: usize,
         end: usize,
@@ -82,9 +89,13 @@ impl Write {
 /// Why a write was not queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    not(any(
+        test,
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    )),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // Only a host with a text interface writes.
 pub(in crate::app) enum WriteRefusal {
     /// The element is not an editor of the frame in place.
     Stale,
@@ -157,9 +168,13 @@ impl Inbox {
     /// Queue `write` for the editor `id` of the frame `generation`, and wake
     /// the owner. Nothing stays queued when this refuses.
     #[cfg_attr(
-        not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+        not(any(
+            test,
+            all(target_os = "windows", feature = "windows-accessibility"),
+            all(target_os = "linux", feature = "linux-accessibility")
+        )),
         allow(dead_code)
-    )] // Linux has no text interface yet.
+    )] // Only a host with a text interface writes.
     pub(in crate::app) fn write(
         &mut self,
         generation: &Arc<Admissions>,

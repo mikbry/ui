@@ -32,7 +32,7 @@ pub(in crate::app) struct Document<'a>(pub(in crate::app) &'a str);
 
 impl<'a> Document<'a> {
     /// Where the units start. An empty text has one empty unit.
-    fn starts(self, unit: Unit) -> Vec<usize> {
+    pub(in crate::app) fn starts(self, unit: Unit) -> Vec<usize> {
         let text = self.0;
         let mut starts: Vec<_> = match unit {
             Unit::Character => text.grapheme_indices(true).map(|(at, _)| at).collect(),

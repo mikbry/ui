@@ -33,7 +33,7 @@ pub(super) mod tests;
 #[cfg_attr(
     not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // AT-SPI only asks where its units start.
 pub(in crate::app) mod text_ranges;
 pub(in crate::app) mod writes;
 

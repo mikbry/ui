@@ -82,6 +82,11 @@ fn line(nodes: &[Node], node: &Node) -> String {
         (flag::MODAL, "modal"),
         (flag::MULTISELECTABLE, "multiselectable"),
         (flag::LIST, "[selection]"),
+        (flag::EDITABLE, "editable"),
+        (flag::READ_ONLY, "read-only"),
+        (flag::SINGLE_LINE, "single-line"),
+        (flag::MULTI_LINE, "multi-line"),
+        (flag::SELECTABLE_TEXT, "selectable-text"),
     ] {
         if node.flags & bit != 0 {
             write!(out, " {state}").unwrap();
@@ -98,6 +103,9 @@ fn line(nodes: &[Node], node: &Node) -> String {
     }
     if node.level != 0 {
         write!(out, " level={}", node.level).unwrap();
+    }
+    if let Some(text) = &node.text {
+        write!(out, " text={:?}", text.shown).unwrap();
     }
     if let Some(value) = &node.value {
         write!(out, " valuetext={value:?}").unwrap();
