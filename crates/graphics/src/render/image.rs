@@ -11,8 +11,8 @@
 
 use std::{borrow::Cow, collections::HashMap};
 
+use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 use crate::types::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
 

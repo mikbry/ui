@@ -14,7 +14,8 @@
 //! ## What this module owns vs. what the caller owns
 //!
 //! - **This module**: WebGPU instance/surface/device/queue negotiation
-//!   (including the unsupported-adapter error contract), per-frame scene
+//!   (including the unsupported-adapter error contract), a new device after
+//!   a loss (see the `device` module for the `mikui-graphics-lost` event), per-frame scene
 //!   rebuild + draw, resize/device-pixel-ratio tracking, pointer/wheel
 //!   input, click-to-focus + keyboard text editing for a canvas
 //!   `TextField` (#372), keyboard Tab-focus traversal (#391), real-OS-
@@ -179,6 +180,7 @@ mod combobox;
 #[cfg(test)]
 #[path = "canvas/declared_transform_tests.rs"]
 mod declared_transform_tests;
+mod device;
 mod element_presentation;
 mod file_input;
 #[path = "canvas_links.rs"]
@@ -493,7 +495,9 @@ type AnimationFrameClosureCell = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 struct CanvasApp {
     canvas: HtmlCanvasElement,
     inputs: text_input::CanvasTextInputs,
-    surface: wgpu::Surface<'static>,
+    /// Shared with the request for a new device.
+    surface: Rc<wgpu::Surface<'static>>,
+    graphics: device::Graphics,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -1770,6 +1774,10 @@ impl CanvasApp {
     }
 
     fn draw(&mut self, scene: &Scene, mode: CanvasRenderMode) {
+        // Until there is a new device. The scene stays current for input.
+        if self.graphics.lost {
+            return;
+        }
         // A scrim samples what is under it. Where the frame's target can be
         // sampled, the browser is left to mix the scrim's colour: see
         // `scrim_backdrop`.
@@ -1946,8 +1954,14 @@ impl CanvasApp {
         self.canvas.set_height(physical_height);
         self.config.width = physical_width;
         self.config.height = physical_height;
-        self.surface.configure(&self.device, &self.config);
+        if self.graphics.lost {
+            // A canvas put back into the document tries again here.
+            self.recover();
+        } else {
+            self.surface.configure(&self.device, &self.config);
+        }
         self.rebuild_and_render();
+        self.place_graphics_message();
     }
 
     /// Review round 11, #385: the portion of this canvas's own
@@ -5054,6 +5068,7 @@ impl CanvasApp {
     fn set_theme(&mut self, theme: WgpuTheme) {
         self.theme = theme;
         self.rebuild_and_render();
+        self.place_graphics_message();
     }
 
     /// `&self`-reading wrapper around [`scroll_area_for_key`] — same
@@ -8247,6 +8262,12 @@ impl CanvasHandle {
 /// labels through that registered face; `None` falls back to
 /// `slug_font_id`'s own (regular) face.
 ///
+/// A canvas whose device the browser takes away asks for a new one and draws
+/// again with its state kept. When none can be had, it dispatches a
+/// cancellable, bubbling `mikui-graphics-lost` event, with the reason as
+/// `detail`, and shows a plain message unless the event was cancelled. An
+/// adapter that refuses a device at mount is asked again before this returns.
+///
 /// Returns [`CanvasError`] when no WebGPU adapter/device is available —
 /// the Rust-side half of ADR 0013's unsupported-WebGPU contract. The
 /// caller is expected to have already checked `navigator.gpu` in JS before
@@ -8312,26 +8333,25 @@ pub async fn mount_with_render_mode(
     let surface = instance
         .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
         .map_err(|err| CanvasError(format!("creating the WebGPU surface failed: {err}")))?;
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        })
+    let source = device::Source {
+        instance,
+        surface: Rc::new(surface),
+        canvas: canvas.clone(),
+        mode: render_mode,
+        fonts: [slug_font_id, slug_font_id_bold, slug_font_id_medium],
+    };
+    let graphics = device::Graphics::new(&source);
+    let surface = source.surface.clone();
+    let device::Built {
+        device,
+        queue,
+        config,
+        renderer,
+        readable,
+        scrim_target_supported,
+    } = device::first(source)
         .await
-        .map_err(|err| CanvasError(format!("no WebGPU adapter is available: {err}")))?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("mikui-web canvas device"),
-            // Preserve full resolution for tall documents on capable adapters.
-            // clamped_physical_size still bounds both axes on smaller devices.
-            required_limits: wgpu::Limits {
-                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .await
-        .map_err(|err| CanvasError(format!("requesting a WebGPU device failed: {err}")))?;
+        .map_err(|failure| CanvasError(failure.to_string()))?;
 
     let rect = canvas.get_bounding_client_rect();
     let device_pixel_ratio = web_sys::window()
@@ -8340,38 +8360,8 @@ pub async fn mount_with_render_mode(
         .max(0.0001);
     let css_width = rect.width().max(1.0);
     let css_height = rect.height().max(1.0);
-    // #374 review follow-up: same clamp `CanvasApp::resize` applies on
-    // every later resize — a host could just as easily hand this initial
-    // mount an already-oversized layout box as `rebuild_and_render`'s own
-    // content-driven growth can produce one later.
-    let (physical_width, physical_height) = clamped_physical_size(
-        css_width,
-        css_height,
-        device_pixel_ratio,
-        device.limits().max_texture_dimension_2d,
-    );
-
-    let surface_format = *surface
-        .get_capabilities(&adapter)
-        .formats
-        .first()
-        .ok_or_else(|| CanvasError("the WebGPU surface advertised no texture formats".into()))?;
-    // A plain (non-sRGB) UNORM canvas format needs the manual linear->sRGB
-    // encode `EmbeddedColorSpace::EncodedUnorm` selects; an sRGB-view format
-    // would auto-encode on write (`Linear`) — see `EmbeddedRenderer`'s own
-    // "Color space" module docs for why this is decided by the specific
-    // target format, not inferred generically.
-    let color_space = if surface_format.is_srgb() {
-        EmbeddedColorSpace::Linear
-    } else {
-        EmbeddedColorSpace::EncodedUnorm
-    };
-    let mut config = surface
-        .get_default_config(&adapter, physical_width, physical_height)
-        .ok_or_else(|| {
-            CanvasError("the WebGPU surface rejected its default configuration".into())
-        })?;
-    config.format = surface_format;
+    // Clamped to the device's limits, as `CanvasApp::resize` does later.
+    let (physical_width, physical_height) = (config.width, config.height);
     surface.configure(&device, &config);
 
     canvas.set_width(physical_width);
@@ -8383,33 +8373,11 @@ pub async fn mount_with_render_mode(
     // a click actually focuses a `TextField`.
     canvas.set_tab_index(0);
 
-    let make_renderer = |format, color_space| {
-        let mut renderer = EmbeddedRenderer::new(&device, format, color_space);
-        renderer.set_slug_font(slug_font_id);
-        renderer.set_slug_font_bold(slug_font_id_bold);
-        renderer.set_slug_font_medium(slug_font_id_medium);
-        renderer
-    };
-    let renderer = make_renderer(surface_format, color_space);
-    let readable = (render_mode == CanvasRenderMode::ReadableSrgb
-        && supports_readable_srgb(
-            &config,
-            adapter.get_texture_format_features(OpaqueSrgbPresent::FORMAT),
-        ))
-    .then(|| ReadableCanvas {
-        renderer: make_renderer(OpaqueSrgbPresent::FORMAT, EmbeddedColorSpace::Linear),
-        present: OpaqueSrgbPresent::new(&device, surface_format),
-    });
-
-    let scrim_target_supported = adapter
-        .get_texture_format_features(surface_format)
-        .allowed_usages
-        .contains(OpaqueSrgbPresent::USAGE);
-
     let app = CanvasApp {
         canvas: canvas.clone(),
         inputs: text_input::CanvasTextInputs::default(),
         surface,
+        graphics,
         device,
         queue,
         config,
@@ -8493,6 +8461,7 @@ pub async fn mount_with_render_mode(
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);
+    app.borrow_mut().watch_device();
     CanvasApp::update(&app, CanvasApp::rebuild_and_render);
 
     // #423 review round 6: two invisible, keyboard-focusable sentinel
@@ -9073,6 +9042,7 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 /// Page scroll changes the canvas-local viewport without resizing its surface.
 fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
+        app.place_graphics_message();
         if !app.confirm_dialog.is_open() && app.overlay.top().is_none() && !app.has_raised_focus() {
             return;
         }

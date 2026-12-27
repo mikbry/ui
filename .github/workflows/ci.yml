@@ -1005,6 +1005,10 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
+      - name: Run the canvas device-loss tests
+        env:
+          WASM_BINDGEN_USE_BROWSER: '1'
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
       # The tests inside the library skip under Node unless asked for a browser.
       - name: Run the Switch tests inside the library in the browser
         env:

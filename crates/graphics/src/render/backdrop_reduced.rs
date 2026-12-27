@@ -2,9 +2,9 @@
 
 use super::{create_scratch_view, screen_panel_overlaps, BackdropBlur, BackdropCompositeTarget};
 use super::{BlurParams, CompositeVertex};
+use crate::render::buffer_init::BufferInit as _;
 use crate::Backdrop;
 use std::sync::OnceLock;
-use wgpu::util::DeviceExt;
 
 /// Only the first eligible radius in a snapshot call gets a reduced chain.
 /// Subsequent panels with that radius can reconstruct from the same texture.
