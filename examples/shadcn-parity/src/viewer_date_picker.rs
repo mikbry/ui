@@ -205,8 +205,8 @@ fn input() -> View {
     )
 }
 
-// The reference's row: its date field takes what the time field leaves, which
-// is narrower than the 128 px both author.
+// The reference's row: its date field takes what the browser's own time field
+// leaves. That one is 124 px wide with a 12-hour clock, less with 24 hours.
 fn time() -> View {
     View::new()
         .class("w-full max-w-80 flex gap-5")
@@ -221,7 +221,7 @@ fn time() -> View {
         ))
         .child(
             View::new()
-                .class("w-23 shrink-0 flex flex-col gap-2")
+                .class("w-31 shrink-0 flex flex-col gap-2")
                 .child(
                     Label::new("Time")
                         .class("text-sm leading-snug font-medium")

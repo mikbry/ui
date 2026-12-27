@@ -15,6 +15,8 @@ const track = {name: 'track', slot: 'slider-track', own: true};
 const separator = {name: 'separator', slot: 'separator', horizontal: true};
 // A Date Picker's trigger: ours by its class, the reference's as the button
 // that has its popup.
+// Not in the `time` row, where the browser's own time field, as wide as the
+// machine's clock format needs, decides what is left for it.
 const trigger = {name: 'trigger', slot: 'date-picker-example', reference: 'popover-trigger'};
 const examples = {
   spinner: {demo: [item], 'input-group': [inputGroup], rtl: [item]},
@@ -33,7 +35,7 @@ const examples = {
   'code-block': {demo: [], basic: [], tabs: []},
   collapsible: {demo: [], basic: [], settings: [], 'file-tree': [], rtl: []},
   combobox: {multiple: [], rtl: []},
-  'date-picker': {demo: [trigger], time: [trigger], 'natural-language': [], rtl: [trigger]},
+  'date-picker': {demo: [trigger], time: [], 'natural-language': [], rtl: [trigger]},
   'input-group': {rtl: [inputGroup]},
   select: {invalid: []},
 };
