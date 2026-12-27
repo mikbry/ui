@@ -5,11 +5,16 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui, View};
-use mikui_runtime::{AppTree, Direction, NodeKind};
+use mikui_core::application::Application;
+use mikui_core::components::{
+    combobox::{ComboboxAppearance, Snapshot},
+    Combobox, Mikui,
+};
+use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
-use wasm_bindgen::{closure::Closure, JsCast};
+use mikui_web::DomMount;
+use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::{
     Element, Event, HtmlDialogElement, HtmlElement, HtmlInputElement, KeyboardEvent,
@@ -623,6 +628,575 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
     host.remove();
 }
 
+// A view that runs again. The page runs no views by itself, so the host hands
+// the mounted Combobox what its view returns now.
+
+/// What a run of the view can differ in.
+#[derive(Clone, Copy)]
+struct View {
+    /// A label that starts with `-` is a disabled option.
+    options: &'static [&'static str],
+    placeholder: &'static str,
+    empty: &'static str,
+    class: &'static str,
+    disabled: bool,
+    form: Form,
+    value: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    Plain,
+    Nova,
+    Clearable,
+    Multiple,
+    Popup,
+}
+
+const FORMS: [Form; 4] = [Form::Plain, Form::Nova, Form::Multiple, Form::Popup];
+
+const VIEW: View = View {
+    options: &["Angular", "Astro", "Ember"],
+    placeholder: "Pick",
+    empty: "Nothing here",
+    class: "",
+    disabled: false,
+    form: Form::Plain,
+    value: None,
+};
+
+type Hits = Rc<RefCell<Vec<String>>>;
+
+impl View {
+    fn build(self, hits: &Hits) -> Combobox {
+        let log = Rc::clone(hits);
+        let options = self.options;
+        let combo = Combobox::new("Framework").appearance(ComboboxAppearance {
+            nova: self.form != Form::Plain,
+            clearable: self.form == Form::Clearable,
+            multiple: self.form == Form::Multiple,
+            popup: self.form == Form::Popup,
+            ..Default::default()
+        });
+        let combo = (options.iter()).fold(combo, |combo, label| match label.strip_prefix('-') {
+            Some(label) => combo.item_disabled(label),
+            None => combo.item(*label),
+        });
+        let combo = match self.value {
+            Some(value) => combo.value(value),
+            None => combo,
+        };
+        combo
+            .placeholder(self.placeholder)
+            .empty_message(self.empty)
+            .class(self.class)
+            .on_select(move |at| {
+                let label = options[at].trim_start_matches('-');
+                log.borrow_mut().push(label.to_owned());
+            })
+            .disabled(self.disabled)
+    }
+}
+
+struct Page {
+    mount: DomMount,
+    id: NodeId,
+    input: HtmlInputElement,
+    hits: Hits,
+}
+
+fn mount_view(view: View) -> Page {
+    let hits = Hits::default();
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app.child(view.build(&hits)).mount().unwrap();
+    let id = mount
+        .tree()
+        .nodes()
+        .find(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "combobox")
+        })
+        .unwrap()
+        .id;
+    let input = input(mount.root(), "Framework");
+    Page {
+        mount,
+        id,
+        input,
+        hits,
+    }
+}
+
+fn click(element: &Element) {
+    element.unchecked_ref::<HtmlElement>().click();
+}
+
+impl Page {
+    /// Focused, its list open and `text` typed.
+    fn typed(view: View, text: &str) -> Self {
+        let page = mount_view(view);
+        page.open();
+        set_query(&page.input, text);
+        page
+    }
+
+    fn open(&self) {
+        if self.one(".combobox-toggle").is_none() {
+            self.input.focus().unwrap();
+            self.input.click();
+        } else {
+            click(&self.one(".combobox-toggle").unwrap());
+        }
+        assert_focused(&self.input);
+    }
+
+    fn run(&self, view: View) {
+        self.mount
+            .update_combobox(self.id, view.build(&self.hits))
+            .unwrap();
+    }
+
+    fn one(&self, selector: &str) -> Option<Element> {
+        self.mount.root().query_selector(selector).unwrap()
+    }
+
+    fn count(&self, selector: &str) -> u32 {
+        self.mount
+            .root()
+            .query_selector_all(selector)
+            .unwrap()
+            .length()
+    }
+
+    fn option(&self, label: &str) -> Element {
+        let all = self
+            .mount
+            .root()
+            .query_selector_all("[role='option']")
+            .unwrap();
+        (0..all.length())
+            .map(|at| all.item(at).unwrap().dyn_into::<Element>().unwrap())
+            .find(|option| option.text_content().as_deref() == Some(label))
+            .expect("an option")
+    }
+
+    fn shown(&self) -> Vec<String> {
+        let all = self
+            .mount
+            .root()
+            .query_selector_all("[role='option']:not([hidden])")
+            .unwrap();
+        (0..all.length())
+            .filter_map(|at| all.item(at).unwrap().text_content())
+            .collect()
+    }
+
+    /// The model's list, as the page should show it.
+    fn model(&self) -> Snapshot {
+        let tree = self.mount.tree();
+        let NodeKind::Custom { props, .. } = &tree.get(self.id).unwrap().kind else {
+            panic!("a Combobox")
+        };
+        Snapshot::from_props(props).unwrap()
+    }
+
+    #[track_caller]
+    fn assert_agrees(&self) {
+        let state = self.model();
+        let model = &state.model;
+        let labels: Vec<_> = (0..model.len())
+            .filter(|&at| model.is_item_visible(at))
+            .map(|at| model.items()[at].label().to_owned())
+            .collect();
+        assert_eq!(self.shown(), labels);
+        let highlighted = model
+            .selected_index()
+            .filter(|&at| model.is_open() && !model.is_item_disabled(at))
+            .filter(|&at| model.is_item_visible(at))
+            .map(|at| model.items()[at].label().to_owned());
+        assert_eq!(active(&self.input), highlighted);
+        for at in (0..model.len()).filter(|&at| model.is_item_visible(at)) {
+            let label = model.items()[at].label();
+            let selected = if state.appearance.nova {
+                state.is_value(at)
+            } else if model.is_open() {
+                highlighted.as_deref() == Some(label)
+            } else {
+                model.is_value(at)
+            };
+            assert_eq!(
+                self.option(label).get_attribute("aria-selected").as_deref(),
+                Some(if selected { "true" } else { "false" }),
+                "{label}"
+            );
+        }
+        let expanded = if model.is_open() { "true" } else { "false" };
+        assert_eq!(
+            self.input.get_attribute("aria-expanded").as_deref(),
+            Some(expanded)
+        );
+    }
+
+    /// The same input, still being typed in, with its list open.
+    #[track_caller]
+    fn assert_editing(&self, text: &str) {
+        assert_eq!(self.count("input"), 1);
+        assert_eq!(self.one("input").as_ref(), Some(self.input.as_ref()));
+        assert_focused(&self.input);
+        assert_eq!(self.input.value(), text);
+        assert!(self.model().model.is_open());
+        self.assert_agrees();
+    }
+
+    #[track_caller]
+    fn assert_shut(&self) {
+        assert!(!self.model().model.is_open());
+        assert_closed(&self.input);
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_open_list_and_its_input_stay_when_the_view_runs_again() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            view,
+            View {
+                placeholder: "Choose",
+                ..view
+            },
+            View {
+                options: &["Angular", "Astro", "Elm"],
+                ..view
+            },
+        ] {
+            let page = Page::typed(view, "Ast");
+            key(&page.input, "ArrowDown");
+            page.input.set_selection_range(1, 2).unwrap();
+            let list = page.input.get_attribute("aria-controls");
+            assert_eq!(page.shown(), ["Astro"], "{form:?}");
+            for _ in 0..2 {
+                page.run(next);
+                page.assert_editing("Ast");
+                assert_eq!(page.shown(), ["Astro"], "{form:?}");
+                assert_eq!(active(&page.input).as_deref(), Some("Astro"), "{form:?}");
+                assert_eq!(page.input.selection_start().unwrap(), Some(1));
+                assert_eq!(page.input.selection_end().unwrap(), Some(2));
+                assert_eq!(page.input.placeholder(), next.placeholder);
+                assert_eq!(page.input.get_attribute("aria-controls"), list);
+            }
+            assert!(key(&page.input, "Escape"));
+            page.assert_shut();
+            assert!(page.hits.borrow().is_empty());
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_view_of_state_updates_the_message_of_an_empty_list() {
+    let app = Application::new();
+    let state = app.state("Nothing here");
+    let view = move || View {
+        empty: state.get(),
+        ..VIEW
+    };
+    let page = Page::typed(view(), "zz");
+    state.set("No match");
+    page.run(view());
+    page.assert_editing("zz");
+    let shown = page.one(".combobox-empty").unwrap();
+    assert_eq!(shown.text_content().as_deref(), Some("No match"));
+    let status = page.one("[role='status']").unwrap();
+    assert_eq!(status.text_content().as_deref(), Some("No match"));
+}
+
+#[wasm_bindgen_test]
+fn the_list_closes_after_a_run_on_escape_blur_disabled_and_hidden() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            View {
+                disabled: true,
+                ..view
+            },
+            View {
+                class: "hidden",
+                ..view
+            },
+        ] {
+            let page = Page::typed(view, "Ast");
+            page.run(next);
+            page.assert_shut();
+            assert_eq!(page.input.disabled(), next.disabled);
+            // Nothing opens it again, and it works when it is back.
+            page.run(view);
+            page.assert_shut();
+            assert!(!page.input.disabled());
+            page.input.blur().unwrap();
+            page.open();
+            set_query(&page.input, "Emb");
+            click(&page.option("Ember"));
+            assert_eq!(*page.hits.borrow(), ["Ember"], "{form:?}");
+        }
+        let page = Page::typed(view, "Ast");
+        page.run(view);
+        page.input.blur().unwrap();
+        page.assert_shut();
+        assert!(page.hits.borrow().is_empty());
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_combobox_that_starts_disabled_works_once_a_run_enables_it() {
+    let page = mount_view(View {
+        disabled: true,
+        ..VIEW
+    });
+    page.run(VIEW);
+    page.open();
+    click(&page.option("Astro"));
+    assert_eq!(*page.hits.borrow(), ["Astro"]);
+}
+
+#[wasm_bindgen_test]
+fn a_disposed_combobox_leaves_no_listener() {
+    let page = Page::typed(VIEW, "A");
+    page.run(View {
+        options: &["Astro", "Ash"],
+        ..VIEW
+    });
+    let (input, option) = (page.input.clone(), page.option("Ash"));
+    let hits = page.hits.clone();
+    drop(page);
+    click(&option);
+    assert!(hits.borrow().is_empty());
+    assert_eq!(Rc::strong_count(&hits), 1, "the handlers are freed");
+    drop(input);
+}
+
+#[wasm_bindgen_test]
+fn enter_after_the_options_changed_chooses_the_highlighted_one_or_none() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for (options, chosen) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Angular", "Ember"], None),
+            (&["Angular", "-Astro", "Ember"], None),
+        ] {
+            let page = Page::typed(view, "Ast");
+            key(&page.input, "ArrowDown");
+            page.run(View { options, ..view });
+            page.assert_editing("Ast");
+            key(&page.input, "Enter");
+            let expected: Vec<_> = chosen.into_iter().collect();
+            assert_eq!(*page.hits.borrow(), expected, "{form:?} {options:?}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_press_on_an_old_option_chooses_nothing() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for options in [
+            &["Aurelia", "Angular", "Astro", "Ember"][..],
+            &["Angular", "-Astro", "Ember"],
+            &["Astro", "Angular", "Ember"],
+            &["Angular", "Astro"],
+        ] {
+            let page = Page::typed(view, "A");
+            let old = page.option("Astro");
+            page.run(View { options, ..view });
+            // The browser sends the click of a press to the element it began on.
+            click(&old);
+            assert!(page.hits.borrow().is_empty(), "{form:?} {options:?}");
+            page.assert_editing("A");
+        }
+        let page = Page::typed(view, "Ast");
+        let row = page.option("Astro");
+        page.run(View {
+            placeholder: "Choose",
+            ..view
+        });
+        click(&row);
+        assert_eq!(*page.hits.borrow(), ["Astro"], "{form:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_press_on_a_chip_or_the_toggle_does_not_outlive_its_meaning() {
+    let other = &["Aurelia", "Angular", "Astro", "Ember"];
+    let view = View {
+        form: Form::Multiple,
+        ..VIEW
+    };
+    let page = Page::typed(view, "Ast");
+    click(&page.option("Astro"));
+    let chip = "[aria-label='Remove Astro']";
+    let old = page.one(chip).unwrap();
+    page.run(View {
+        options: other,
+        ..view
+    });
+    click(&old);
+    assert_eq!(page.model().values, [2]);
+    let kept = page.one(chip).unwrap();
+    page.run(View {
+        options: other,
+        placeholder: "Choose",
+        ..view
+    });
+    click(&kept);
+    assert!(page.model().values.is_empty());
+
+    let view = View {
+        form: Form::Clearable,
+        ..VIEW
+    };
+    let page = Page::typed(view, "Ast");
+    click(&page.option("Astro"));
+    let toggle = page.one(".combobox-toggle").unwrap();
+    assert_eq!(
+        toggle.get_attribute("data-action").as_deref(),
+        Some("clear")
+    );
+    toggle.unchecked_ref::<HtmlElement>().focus().unwrap();
+    mouse(&toggle, "mousedown");
+    // The chosen option is gone, so the same button would now open the list.
+    page.run(View {
+        options: &["Angular", "Ember"],
+        ..view
+    });
+    mouse(&toggle, "click");
+    page.assert_shut();
+    assert_eq!(page.one(".combobox-toggle").as_ref(), Some(&toggle));
+    assert_eq!(document().active_element().as_ref(), Some(&toggle));
+    assert_eq!(
+        toggle.get_attribute("data-action").as_deref(),
+        Some("toggle")
+    );
+    // The next press is for what the button does now.
+    mouse(&toggle, "mousedown");
+    mouse(&toggle, "click");
+    assert!(page.model().model.is_open());
+}
+
+/// The event of a pointer, which has a click count, unlike `click()`.
+fn mouse(element: &Element, name: &str) {
+    let init = web_sys::MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_detail(1);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict(name, &init).unwrap();
+    element.dispatch_event(&event).unwrap();
+}
+
+#[wasm_bindgen(inline_js = "
+    export function hide_move_before(hidden) {
+        if (hidden) {
+            window.moveBefore_ = Element.prototype.moveBefore;
+            Element.prototype.moveBefore = undefined;
+        } else {
+            Element.prototype.moveBefore = window.moveBefore_;
+        }
+    }
+")]
+extern "C" {
+    fn hide_move_before(hidden: bool);
+}
+
+#[wasm_bindgen_test]
+fn without_move_before_a_moved_input_loses_focus_and_the_list_closes() {
+    for (from, to) in [
+        (Form::Plain, Form::Nova),
+        (Form::Nova, Form::Popup),
+        (Form::Popup, Form::Plain),
+    ] {
+        let page = Page::typed(View { form: from, ..VIEW }, "Ast");
+        hide_move_before(true);
+        page.run(View { form: to, ..VIEW });
+        hide_move_before(false);
+        assert_eq!(page.one("input").as_ref(), Some(page.input.as_ref()));
+        assert_ne!(
+            document().active_element().as_ref(),
+            Some(page.input.as_ref())
+        );
+        page.assert_shut();
+        page.assert_agrees();
+        assert!(page.hits.borrow().is_empty());
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_run_for_another_part_of_the_view_keeps_a_press() {
+    // The page cannot write a sibling of a Combobox, so only the Combobox is
+    // run, with what it had.
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        let page = Page::typed(view, "Ast");
+        let row = page.option("Astro");
+        page.run(view);
+        page.assert_editing("Ast");
+        click(&row);
+        assert_eq!(*page.hits.borrow(), ["Astro"], "{form:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_change_of_appearance_keeps_the_focused_input() {
+    let forms = [
+        Form::Plain,
+        Form::Nova,
+        Form::Multiple,
+        Form::Popup,
+        Form::Plain,
+        Form::Popup,
+        Form::Nova,
+    ];
+    let page = Page::typed(
+        View {
+            form: forms[0],
+            ..VIEW
+        },
+        "Ast",
+    );
+    for (step, form) in forms.into_iter().enumerate() {
+        page.run(View { form, ..VIEW });
+        assert_eq!(
+            document().active_element().as_ref(),
+            Some(page.input.as_ref()),
+            "step {step} to {form:?}"
+        );
+        page.assert_editing("Ast");
+        // As a first render of this appearance has it.
+        let fresh = Page::typed(View { form, ..VIEW }, "Ast");
+        for selector in [
+            "input",
+            ".combobox-field",
+            ".combobox-toggle",
+            ".combobox-chip",
+            ".combobox-popup > input",
+            "[data-combobox-nova]",
+            "[data-combobox-button]",
+            "[data-combobox-multiple]",
+            "[aria-multiselectable]",
+        ] {
+            assert_eq!(
+                page.count(selector),
+                fresh.count(selector),
+                "{form:?} {selector}"
+            );
+        }
+        drop(fresh);
+        // The other page took the focus, which closed the list.
+        page.open();
+        set_query(&page.input, "Ast");
+    }
+}
+
 fn event(input: &HtmlInputElement, name: &str) {
     input.dispatch_event(&Event::new(name).unwrap()).unwrap();
 }
@@ -680,7 +1254,9 @@ fn a_composing_query_filters_without_rewriting_the_input() {
                 } else {
                     Direction::Rtl
                 };
-                let view = View::new().direction(direction).child(combo());
+                let view = mikui_core::components::View::new()
+                    .direction(direction)
+                    .child(combo());
                 let (root, _owner) = render_detached(Mikui::new().child(view));
                 let other = mount(Mikui::new().child(combo()));
                 document().body().unwrap().append_child(&root).unwrap();
@@ -765,7 +1341,7 @@ fn a_confirmed_query_is_not_filtered_again_at_the_end() {
 
     // Nor does the `input` that follows it open a list closed meanwhile.
     let combo = Combobox::new("Fruit").item("Apple").item("Pear");
-    let view = View::new().child(combo);
+    let view = mikui_core::components::View::new().child(combo);
     let (root, owner) = render_detached(Mikui::new().child(view));
     document().body().unwrap().append_child(&root).unwrap();
     let second = input(&root, "Fruit");
@@ -791,7 +1367,7 @@ fn a_program_change_during_a_cancelled_composition_shows() {
         for typed_after in [false, true] {
             let case = format!("{order:?} typed after: {typed_after}");
             let combo = Combobox::new("Fruit").item("Apple").item("Pear").value(0);
-            let view = View::new().child(combo);
+            let view = mikui_core::components::View::new().child(combo);
             let (root, owner) = render_detached(Mikui::new().child(view));
             document().body().unwrap().append_child(&root).unwrap();
             let input = input(&root, "Fruit");
@@ -959,7 +1535,7 @@ fn mount_fruit(
     let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
     let mount = app
         .child(
-            View::new()
+            mikui_core::components::View::new()
                 .direction(direction)
                 .child(Combobox::new("Fruit").item("Apple").item("Banana").value(1)),
         )
@@ -1151,4 +1727,566 @@ fn a_combobox_whose_close_fails_is_not_left_composing() {
         drop(mount);
         host.remove();
     }
+}
+
+// Compositions while the view runs again.
+
+impl Page {
+    /// Start a composition and let the input method put `text` in the input.
+    /// Returns the text it started from.
+    fn compose(&self, text: &str) -> String {
+        // The popup's input takes focus only while its list is open.
+        if self.one(".combobox-popup > input").is_some() && !self.model().model.is_open() {
+            self.open();
+        }
+        self.input.focus().unwrap();
+        let start = self.input.value();
+        event(&self.input, "compositionstart");
+        self.input.set_value(text);
+        self.input.set_selection_range(1, 1).unwrap();
+        event(&self.input, "input");
+        start
+    }
+
+    /// The same input, still composing `text`.
+    #[track_caller]
+    fn assert_composing(&self, text: &str) {
+        self.assert_editing(text);
+        assert!(self.mount.is_composing(self.id));
+        assert_eq!(self.input.selection_start().unwrap(), Some(1));
+        assert_eq!(self.input.selection_end().unwrap(), Some(1));
+    }
+
+    fn chosen(&self) -> Vec<String> {
+        let state = self.model();
+        (0..state.model.len())
+            .filter(|&at| state.is_value(at))
+            .map(|at| state.model.items()[at].label().to_owned())
+            .collect()
+    }
+
+    /// Choose `label` with the pointer and forget the report.
+    fn choose(&self, label: &str) {
+        self.open();
+        click(&self.option(label));
+        self.hits.borrow_mut().clear();
+        if self.model().model.is_open() {
+            key(&self.input, "Escape");
+        }
+    }
+}
+
+/// The input method leaves `text` and ends.
+fn finish(input: &HtmlInputElement, text: &str) {
+    end_composition(input, text, ENDS[0]);
+}
+
+#[wasm_bindgen_test]
+fn a_composition_goes_on_while_the_view_runs_again() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            view,
+            View {
+                placeholder: "Choose",
+                ..view
+            },
+            View {
+                options: &["Angular", "Astro", "Elm"],
+                ..view
+            },
+        ] {
+            for confirmed in [true, false] {
+                let case = format!("{form:?} confirmed: {confirmed}");
+                let page = Page::typed(view, "A");
+                page.compose("Ast");
+                for _ in 0..2 {
+                    page.run(next);
+                    page.assert_composing("Ast");
+                }
+                finish(&page.input, if confirmed { "Ast" } else { "A" });
+                let (text, shown): (_, &[&str]) = if confirmed {
+                    ("Ast", &["Astro"])
+                } else {
+                    ("A", &["Angular", "Astro"])
+                };
+                page.assert_editing(text);
+                assert_eq!(page.shown(), shown, "{case}");
+                assert!(!page.mount.is_composing(page.id), "{case}");
+                assert!(page.hits.borrow().is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_gives_back_the_chosen_option_wherever_the_run_put_it() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for (options, chosen) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Ember", "Astro", "Angular"], Some("Astro")),
+            (&["Angular", "Ember"], None),
+        ] {
+            let case = format!("{form:?} {options:?}");
+            let page = mount_view(view);
+            page.choose("Astro");
+            let start = page.compose("Em");
+            page.run(View { options, ..view });
+            page.assert_composing("Em");
+            finish(&page.input, &start);
+            // The popup had to be open to take the composition.
+            assert_eq!(page.model().model.is_open(), form == Form::Popup, "{case}");
+            page.assert_agrees();
+            assert_eq!(page.chosen(), Vec::from_iter(chosen), "{case}");
+            // An open input shows the query, which was empty.
+            let shown = if matches!(form, Form::Multiple | Form::Popup) {
+                ""
+            } else {
+                chosen.unwrap_or("")
+            };
+            assert_eq!(page.input.value(), shown, "{case}");
+            assert!(page.hits.borrow().is_empty(), "{case}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_gives_back_the_highlight_of_the_same_option() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for (options, highlighted) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Angular", "Ember"], None),
+        ] {
+            let page = Page::typed(view, "A");
+            while active(&page.input).as_deref() != Some("Astro") {
+                key(&page.input, "ArrowDown");
+            }
+            page.compose("Am");
+            page.run(View { options, ..view });
+            finish(&page.input, "A");
+            page.assert_editing("A");
+            assert_eq!(active(&page.input).as_deref(), highlighted, "{form:?}");
+            key(&page.input, "Enter");
+            assert_eq!(*page.hits.borrow(), Vec::from_iter(highlighted), "{form:?}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn enter_after_a_confirm_takes_the_highlighted_option_or_none() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for options in [
+            &["Aurelia", "Angular", "Astro", "Ember"][..],
+            &["Angular", "Ember"],
+        ] {
+            let page = mount_view(view);
+            page.choose("Ember");
+            page.compose("Ast");
+            page.run(View { options, ..view });
+            finish(&page.input, "Ast");
+            page.assert_editing("Ast");
+            let highlighted = active(&page.input);
+            if form == Form::Plain && options.contains(&"Astro") {
+                assert_eq!(highlighted.as_deref(), Some("Astro"));
+            }
+            assert!(page.hits.borrow().is_empty());
+            key(&page.input, "Enter");
+            assert_eq!(*page.hits.borrow(), Vec::from_iter(highlighted), "{form:?}");
+        }
+    }
+}
+
+/// A run decides the start value of a list that had no option.
+#[wasm_bindgen_test]
+fn a_value_decided_during_a_composition_shows_after_a_cancel() {
+    for form in [Form::Plain, Form::Nova, Form::Popup] {
+        let empty = View {
+            options: &[],
+            form,
+            ..VIEW
+        };
+        let decided = View {
+            value: Some(1),
+            form,
+            ..VIEW
+        };
+        for confirmed in [true, false] {
+            let case = format!("{form:?} confirmed: {confirmed}");
+            let page = mount_view(empty);
+            page.compose("Em");
+            page.run(decided);
+            assert_eq!(page.input.value(), "Em", "{case}");
+            assert!(page.mount.is_composing(page.id), "{case}");
+            assert_eq!(page.chosen(), ["Astro"], "{case}");
+            finish(&page.input, if confirmed { "Em" } else { "" });
+            assert_eq!(page.chosen(), ["Astro"], "{case}");
+            if confirmed {
+                page.assert_editing("Em");
+                assert_eq!(page.shown(), ["Ember"], "{case}");
+            } else {
+                // The popup was open to compose, and is again.
+                if form == Form::Popup {
+                    page.assert_editing("");
+                } else {
+                    assert_eq!(page.input.value(), "Astro", "{case}");
+                    page.assert_shut();
+                }
+            }
+            assert!(page.hits.borrow().is_empty(), "{case}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn disabling_or_hiding_a_composing_combobox_closes_it_for_good() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            View {
+                disabled: true,
+                ..view
+            },
+            View {
+                class: "hidden",
+                ..view
+            },
+        ] {
+            for confirmed in [true, false] {
+                let case = format!("{form:?} {} confirmed: {confirmed}", next.class);
+                let page = Page::typed(view, "A");
+                page.compose("Ast");
+                page.run(next);
+                page.assert_shut();
+                finish(&page.input, if confirmed { "Ast" } else { "A" });
+                assert!(!page.mount.is_composing(page.id), "{case}");
+                page.assert_shut();
+                page.run(view);
+                page.assert_shut();
+                assert!(page.hits.borrow().is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_composing_combobox_that_is_removed_leaves_nothing() {
+    let page = Page::typed(VIEW, "A");
+    page.compose("Ast");
+    let (input, hits) = (page.input.clone(), page.hits.clone());
+    drop(page);
+    finish(&input, "Ast");
+    finish(&input, "A");
+    assert!(hits.borrow().is_empty());
+    assert_eq!(Rc::strong_count(&hits), 1, "the handlers are freed");
+}
+
+/// A move with `Element.moveBefore` keeps focus, so the composition goes on.
+#[wasm_bindgen_test]
+fn a_change_of_appearance_keeps_a_composition() {
+    let page = Page::typed(VIEW, "A");
+    let blurs = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&blurs);
+    let on_blur = Closure::<dyn FnMut()>::new(move || seen.set(seen.get() + 1));
+    page.input
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    page.compose("Ast");
+    for form in [Form::Nova, Form::Popup, Form::Plain] {
+        page.run(View { form, ..VIEW });
+        page.assert_composing("Ast");
+        assert_eq!(blurs.get(), 0, "{form:?}");
+    }
+    finish(&page.input, "A");
+    page.assert_editing("A");
+}
+
+/// Without it the input loses focus, which ends the composition and closes.
+/// Not every browser says so with a `blur`.
+#[wasm_bindgen_test]
+fn without_move_before_a_change_of_appearance_ends_a_composition() {
+    for silent in [false, true] {
+        let page = Page::typed(VIEW, "A");
+        page.compose("Ast");
+        let swallow = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if silent {
+                event.stop_immediate_propagation();
+            }
+        });
+        let swallow = swallow.as_ref().unchecked_ref();
+        document()
+            .add_event_listener_with_callback_and_bool("blur", swallow, true)
+            .unwrap();
+        hide_move_before(true);
+        page.run(View {
+            form: Form::Nova,
+            ..VIEW
+        });
+        hide_move_before(false);
+        document()
+            .remove_event_listener_with_callback_and_bool("blur", swallow, true)
+            .unwrap();
+        for _ in 0..2 {
+            assert!(!page.mount.is_composing(page.id), "silent: {silent}");
+            page.assert_shut();
+            page.assert_agrees();
+            assert_eq!(page.input.value(), "", "silent: {silent}");
+            assert!(page.hits.borrow().is_empty());
+            // What the browser may still send changes nothing.
+            event(&page.input, "compositionend");
+            event(&page.input, "input");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_does_not_reopen_the_list_of_a_disabled_owner() {
+    let view = View {
+        form: Form::Nova,
+        ..VIEW
+    };
+    let page = Page::typed(view, "A");
+    page.compose("Ast");
+    // A press outside that leaves the focus where it is.
+    press(&document().body().unwrap());
+    page.assert_shut();
+    assert!(page.mount.is_composing(page.id));
+    page.run(View {
+        disabled: true,
+        ..view
+    });
+    finish(&page.input, "A");
+    page.assert_shut();
+}
+
+const MANY: &[&str] = &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9"];
+
+#[wasm_bindgen_test]
+fn an_update_reveals_a_highlight_that_it_moved_and_keeps_any_other_scroll() {
+    let view = View {
+        options: MANY,
+        ..VIEW
+    };
+    let page = Page::typed(view, "");
+    let list = page.one("[role='listbox']").unwrap();
+    list.set_attribute("style", "height:60px;overflow-y:auto")
+        .unwrap();
+    key(&page.input, "ArrowDown");
+    key(&page.input, "ArrowDown");
+    let highlighted = active(&page.input).unwrap();
+    // The user scrolls away from it.
+    list.set_scroll_top(1000);
+    let scrolled = list.scroll_top();
+    assert!(scrolled > 0);
+    for next in [
+        View {
+            placeholder: "Choose",
+            ..view
+        },
+        // Other rows are drawn again.
+        View {
+            options: &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "Last"],
+            ..view
+        },
+    ] {
+        page.run(next);
+        assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+        assert_eq!(list.scroll_top(), scrolled, "{}", next.placeholder);
+    }
+    // A row above the highlight gets taller.
+    let sheet = document().create_element("style").unwrap();
+    sheet.set_text_content(Some("[role='listbox'] small { display: block }"));
+    document().body().unwrap().append_child(&sheet).unwrap();
+    let taller = MANY.iter().skip(1).fold(
+        Combobox::new("Framework").described_item("O1", "first"),
+        |combo, &label| combo.item(label),
+    );
+    page.mount.update_combobox(page.id, taller).unwrap();
+    assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+    assert_eq!(list.scroll_top(), scrolled, "a description");
+    sheet.remove();
+    page.run(View {
+        options: &["O1", "O3", "O4", "O5", "O6", "O7", "O8", "O2", "O9"],
+        ..view
+    });
+    let row = page.option(&highlighted).get_bounding_client_rect();
+    let shown = list.get_bounding_client_rect();
+    assert!(row.top() >= shown.top() - 1.0 && row.bottom() <= shown.bottom() + 1.0);
+}
+
+#[wasm_bindgen_test]
+fn an_update_that_makes_other_rows_taller_keeps_a_shown_highlight_in_view() {
+    let page = Page::typed(
+        View {
+            options: MANY,
+            ..VIEW
+        },
+        "",
+    );
+    let list = page.one("[role='listbox']").unwrap();
+    list.set_attribute("style", "height:60px;overflow-y:auto")
+        .unwrap();
+    let sheet = document().create_element("style").unwrap();
+    sheet.set_text_content(Some("[role='listbox'] small { display: block }"));
+    document().body().unwrap().append_child(&sheet).unwrap();
+    for _ in 0..4 {
+        key(&page.input, "ArrowDown");
+    }
+    let highlighted = active(&page.input).unwrap();
+    let in_view = || {
+        let row = page.option(&highlighted).get_bounding_client_rect();
+        let shown = list.get_bounding_client_rect();
+        row.top() >= shown.top() - 1.0 && row.bottom() <= shown.bottom() + 1.0
+    };
+    assert!(in_view());
+    let before = list.scroll_top();
+    // The highlight keeps its place, but the rows above push it down.
+    let taller =
+        (MANY.iter().enumerate()).fold(Combobox::new("Framework"), |combo, (index, &label)| {
+            match index {
+                0..=2 => combo.described_item(label, "more"),
+                _ => combo.item(label),
+            }
+        });
+    page.mount.update_combobox(page.id, taller).unwrap();
+    assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+    assert!(list.scroll_top() > before);
+    assert!(in_view());
+    sheet.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_class_that_makes_the_rows_taller_keeps_a_shown_highlight_in_view() {
+    let view = View {
+        options: MANY,
+        ..VIEW
+    };
+    let page = Page::typed(view, "");
+    let list = page.one("[role='listbox']").unwrap();
+    list.set_attribute("style", "height:60px;overflow-y:auto")
+        .unwrap();
+    let sheet = document().create_element("style").unwrap();
+    sheet.set_text_content(Some(".tall [role='option'] { padding-top: 20px }"));
+    document().body().unwrap().append_child(&sheet).unwrap();
+    for _ in 0..4 {
+        key(&page.input, "ArrowDown");
+    }
+    let highlighted = active(&page.input).unwrap();
+    let in_view = || {
+        let row = page.option(&highlighted).get_bounding_client_rect();
+        let shown = list.get_bounding_client_rect();
+        row.top() >= shown.top() - 1.0 && row.bottom() <= shown.bottom() + 1.0
+    };
+    assert!(in_view());
+    let before = list.scroll_top();
+    page.run(View {
+        class: "tall",
+        ..view
+    });
+    assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+    assert!(list.scroll_top() > before);
+    assert!(in_view());
+    sheet.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_run_that_changes_the_selection_mode_replaces_the_rows() {
+    for (before, after) in [(Form::Nova, Form::Multiple), (Form::Multiple, Form::Nova)] {
+        let view = View {
+            form: before,
+            ..VIEW
+        };
+        let page = Page::typed(view, "");
+        let pressed = page.option("Astro");
+        page.run(View {
+            form: after,
+            ..view
+        });
+        click(&pressed);
+        assert!(page.hits.borrow().is_empty(), "{before:?} {after:?}");
+        assert!(page.model().values.is_empty());
+        assert_eq!(page.model().model.value(), None);
+    }
+}
+
+/// The width of the document that holds it decides, not that of the script.
+#[wasm_bindgen_test]
+fn a_combobox_in_a_frame_is_hidden_by_the_width_of_the_frame() {
+    for (width, hidden) in [(1000, false), (400, true)] {
+        let view = View {
+            class: "hidden md:block",
+            ..VIEW
+        };
+        let frame: web_sys::HtmlIFrameElement = document()
+            .create_element("iframe")
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        frame
+            .set_attribute("style", &format!("border:0;width:{width}px;height:300px"))
+            .unwrap();
+        document().body().unwrap().append_child(&frame).unwrap();
+        let page = mount_view(view);
+        let body = frame.content_document().unwrap().body().unwrap();
+        body.append_child(page.mount.root()).unwrap();
+        page.input.focus().unwrap();
+        page.input.click();
+        set_query(&page.input, "Ast");
+        assert_eq!(page.model().model.query() == "Ast", !hidden, "{width}");
+        page.run(View {
+            placeholder: "Choose",
+            ..view
+        });
+        assert_eq!(page.model().model.is_open(), !hidden, "{width}");
+        drop(page);
+        frame.remove();
+    }
+}
+
+/// Reads the tree when it is dropped, as a handler's captured value may.
+struct Probe {
+    page: Rc<RefCell<Option<Rc<DomMount>>>>,
+    dropped: Rc<Cell<usize>>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        if let Some(mount) = self.page.borrow().clone() {
+            let _ = mount.tree().root();
+            self.dropped.set(self.dropped.get() + 1);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_update_drops_captured_values_when_the_tree_is_free() {
+    let slot: Rc<RefCell<Option<Rc<DomMount>>>> = Rc::default();
+    let dropped = Rc::new(Cell::new(0));
+    let probed = |view: View| {
+        let probe = Probe {
+            page: Rc::clone(&slot),
+            dropped: Rc::clone(&dropped),
+        };
+        view.build(&Hits::default()).on_select(move |_| {
+            let _keep = &probe;
+        })
+    };
+    let page = mount_view(VIEW);
+    let (id, mount) = (page.id, Rc::new(page.mount));
+    *slot.borrow_mut() = Some(Rc::clone(&mount));
+    mount.update_combobox(id, probed(VIEW)).unwrap();
+    mount.update_combobox(id, probed(VIEW)).unwrap();
+    assert_eq!(dropped.get(), 1);
+    let gone = mount.tree().root();
+    assert!(mount.update_combobox(gone, probed(VIEW)).is_err());
+    assert_eq!(dropped.get(), 2);
+    let none = View {
+        options: &["-Angular"],
+        ..VIEW
+    };
+    mount.update_combobox(id, probed(none)).unwrap();
+    assert_eq!(dropped.get(), 4);
+    slot.borrow_mut().take();
 }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { trackMessagePaint } from './canvas-paint.mjs';
 import { CHECKS, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
@@ -111,6 +112,59 @@ test('CI replaces the browser variables; a local run keeps them', () => {
 
 test('the time limit is well above the listed time', () => {
   for (const entry of CHECKS) assert.ok(limitOf(entry) >= 2 * (entry.seconds ?? DEFAULT_SECONDS), entry.name);
+});
+
+// ---- the canvas reader ------------------------------------------------------
+
+/** `readMessagePaint` as a page gets it, over a device that maps with `mapAsync`. */
+function paintReader(mapAsync) {
+  // From its source alone, as the checks send it to the page.
+  const install = `${trackMessagePaint}`.replace(/import\('[^']+'\)/, '{debug_uses_readable_srgb: () => true}');
+  const buffer = {
+    mapAsync, destroyed: false,
+    destroy() { this.destroyed = true; },
+    getMappedRange: () => new Uint8Array([1, 2, 3, 255]).buffer,
+  };
+  class GPUDevice {
+    queue = { submit() {} };
+    createTexture({ format }) { return { format, width: 1, height: 1 }; }
+    createBuffer() { return buffer; }
+    createCommandEncoder() { return { copyTextureToBuffer() {}, finish() {} }; }
+  }
+  const canvas = { width: 1, height: 1, getBoundingClientRect: () => ({ x: 0, y: 0, width: 1, height: 1 }) };
+  const page = {
+    GPUDevice, GPUCanvasContext: class {}, GPUQueue: class {},
+    GPUTextureUsage: {}, GPUBufferUsage: {}, GPUMapMode: {},
+    ImageData: class { constructor(width, height) { this.data = new Uint8ClampedArray(width * height * 4); } },
+    document: { querySelector: () => canvas },
+    window: { compositeCanvasBackdrop() {} },
+  };
+  new Function(...Object.keys(page), `(${install})()`)(...Object.values(page));
+  new GPUDevice().createTexture({ label: 'mikui-web readable sRGB attachment', format: 'rgba8unorm-srgb' });
+  return { buffer, read: () => page.window.readMessagePaint(0, 0, 1, 1) };
+}
+
+/** Lets a read run up to its wait for the adapter. */
+const settle = () => new Promise(done => setImmediate(done));
+
+test('reading the canvas waits for a slow adapter as long as CI allows, and no longer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const wait = Number(ENVIRONMENTS.webgpu.browser.WEBGPU_SMOKE_REAL_WAIT_MS);
+
+  const slow = paintReader(() => new Promise(done => setTimeout(done, wait - 1)));
+  const image = slow.read();
+  image.catch(() => {}); // Awaited below.
+  await settle();
+  t.mock.timers.tick(wait - 1);
+  assert.deepEqual([...(await image).data], [1, 2, 3, 255]);
+  assert.ok(slow.buffer.destroyed);
+
+  const stuck = paintReader(() => new Promise(() => {}));
+  const failed = assert.rejects(stuck.read(), /Timed out reading the canvas texture/);
+  await settle();
+  t.mock.timers.tick(wait);
+  await failed;
+  assert.ok(stuck.buffer.destroyed);
 });
 
 // ---- the runner -------------------------------------------------------------

@@ -14,6 +14,10 @@
 //! have rules of their own: a `TextField` keeps its selection while its text is
 //! unchanged, and a composition on it or on a textarea is never interrupted.
 //!
+//! One kind of child is not the view's: a child that a renderer declares with
+//! [`AppTree::set_added_by_renderer`]. It lives exactly as long as its owner,
+//! is neither matched nor removed, and stays behind the view's children.
+//!
 //! A panic in a hook, or in the equality or `remap_ids` of an attachment, is
 //! caught. While ids are checked it is an error. Once the comparison writes, it
 //! writes the whole tree and lists the panics in [`Outcome::panics`].
@@ -617,7 +621,7 @@ fn apply(
     };
     match plan.top {
         Top::Children(spare_root) => {
-            live.reorder_children(plan.parent, &translate(spare_root));
+            set_view_children(live, plan.parent, translate(spare_root));
         }
         Top::Node { at, key } => {
             let id = ids.nodes[&plan.pairs[0].spare];
@@ -631,7 +635,7 @@ fn apply(
         }
     }
     for pair in &plan.pairs {
-        live.reorder_children(ids.nodes[&pair.spare], &translate(pair.spare));
+        set_view_children(live, ids.nodes[&pair.spare], translate(pair.spare));
     }
     // Taken now, since a hook may remove nodes.
     let above: Vec<_> = std::iter::successors(live.get(plan.parent), |node| {
@@ -651,6 +655,21 @@ fn apply(
     }
     let panics = with_nodes_above(panics, spare, &ids.nodes, &above);
     (ids.nodes, panics)
+}
+
+/// Put the children of `parent` in the view's order, with those that a
+/// renderer added behind them.
+fn set_view_children(live: &mut AppTree, parent: NodeId, mut order: Vec<NodeId>) {
+    let children = node(live, parent).children.iter().copied();
+    let added: Vec<_> = children
+        .filter(|&child| live.is_added_by_renderer(child))
+        .collect();
+    order.extend_from_slice(&added);
+    live.reorder_children(parent, &order);
+    // What they take from their owner may have been written just now.
+    if !added.is_empty() {
+        live.refresh_inherited_text(parent);
+    }
 }
 
 /// List each panic with its node and the nodes above it. They are read from the
@@ -697,10 +716,13 @@ fn match_children(
     spare_parent: NodeId,
     plan: &mut Plan,
 ) -> Result<(), ReconcileError> {
-    let old = live_parent.map_or(&[][..], |id| &node(live, id).children);
+    // What a renderer added is not the view's, so it is neither matched to a
+    // node of the view nor removed. It goes when its owner goes.
+    let children = live_parent.map_or(&[][..], |id| &node(live, id).children);
+    let old = (children.iter().copied()).filter(|&id| !live.is_added_by_renderer(id));
     let mut keyed = HashMap::new();
     let mut unkeyed: HashMap<Kind, VecDeque<NodeId>> = HashMap::new();
-    for &id in old {
+    for id in old.clone() {
         match &live.nodes[id.index() as usize].key {
             Some(key) => {
                 keyed.insert(key, id);
@@ -735,8 +757,7 @@ fn match_children(
         });
         match_children(live, found, spare, from, plan)?;
     }
-    plan.removed
-        .extend(old.iter().copied().filter(|id| !matched.contains(id)));
+    plan.removed.extend(old.filter(|id| !matched.contains(id)));
     Ok(())
 }
 

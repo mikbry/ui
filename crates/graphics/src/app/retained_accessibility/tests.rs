@@ -1112,3 +1112,44 @@ fn projected_bounds_follow_the_surface_and_the_zoom() {
     assert_eq!(bounds, [0., 60., 160., 150.]);
     assert_eq!(window, [0., 0., 800., 480.]);
 }
+
+#[test]
+fn a_combobox_stays_one_element_while_its_view_runs_again() {
+    use mikui_core::components::{Combobox, Text};
+    let view = |sibling| {
+        Mikui::new()
+            .child(Combobox::new("Framework").item("Astro"))
+            .child(Text::new(sibling))
+    };
+    let app = WgpuApp::with_app_tree(view("One"), WgpuRendererRegistry::with_defaults());
+    let mut owner = Owner::new(app).unwrap();
+    frame(&mut owner);
+    assert!(owner.app.borrow_mut().apply_tab_press(false));
+    let editors = |snapshot: &NativeSnapshot| -> Vec<_> {
+        let roles = [
+            mikui_runtime::AccessRole::ComboBox,
+            mikui_runtime::AccessRole::TextField,
+        ];
+        let found = snapshot.iter().filter(|node| roles.contains(&node.role));
+        found.map(|node| (node.id, node.source)).collect()
+    };
+    let before = frame(&mut owner);
+    let editor = editors(&before);
+    assert_eq!(editor.len(), 1);
+    assert_eq!(before.focus, editor[0].0);
+    let core = owner.app.borrow().core().unwrap().clone();
+    for sibling in ["Two", "Two"] {
+        let (next, _) = view(sibling).into_parts();
+        let mut retired = mikui_runtime::tree::Retired::default();
+        {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let (root, next_root) = (tree.root(), next.root());
+            mikui_runtime::reconcile::reconcile(tree, root, next, next_root, &mut retired).unwrap();
+        }
+        drop(retired);
+        let after = frame(&mut owner);
+        assert_eq!(editors(&after), editor);
+        assert_eq!(after.focus, editor[0].0);
+    }
+}

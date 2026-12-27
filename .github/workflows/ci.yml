@@ -994,6 +994,13 @@ jobs:
       # own capabilities file instead of an env var).
       - name: Run mikui-web browser tests (wasm-pack test --headless --chrome)
         run: wasm-pack test --headless --chrome crates/web --locked
+      # The canvas is behind `webgpu`, which the run above leaves off. These
+      # tests of its Combobox need no GPU. The crate's own tests ask for no
+      # browser, so the variable does; without it they are skipped.
+      - name: Run the canvas Combobox tests
+        env:
+          WASM_BINDGEN_USE_BROWSER: '1'
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
       # The tests inside the library skip under Node unless asked for a browser.
       - name: Run the Switch tests inside the library in the browser
         env:

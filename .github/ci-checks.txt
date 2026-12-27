@@ -221,6 +221,7 @@ run wasm32-browser-tests: exit 1
 run wasm32-browser-tests: fi
 run wasm32-browser-tests: "$bin" --version
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs

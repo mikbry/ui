@@ -7,12 +7,15 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
-use crate::render::{Composer, NativeCheckbox, NativeEditor, NativeTextField};
+use crate::render::{ComboboxProjection, Composer, NativeCheckbox, NativeEditor, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_core::components::{
+    combobox,
     view_input::{BlockText, EditorProjection, Passive, ViewInput},
     ViewUpdate,
 };
+use mikui_runtime::reconcile::reconcile_node;
+use mikui_runtime::tree::Retired;
 use mikui_runtime::view_geometry::{ContentInsets, ElementAttributes, ViewGeometry};
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
 use mikui_style::element::{CornerRadius, LineClamp};
@@ -36,6 +39,7 @@ pub(crate) struct DomTargets {
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
     toasts: HashMap<NodeId, Weak<OnceCell<WebToastStack>>>,
+    comboboxes: HashMap<NodeId, Weak<ComboboxProjection>>,
 }
 
 // Filled when the initial render becomes a mount. Listeners hold a weak
@@ -192,6 +196,21 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
         if let Some(capture) = targets {
             if Rc::ptr_eq(&capture.owner, owner) {
                 capture.targets.nodes.insert(id, element.clone());
+            }
+        }
+    });
+}
+
+pub(crate) fn record_combobox(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    projection: &Rc<ComboboxProjection>,
+) {
+    DOM_TARGETS.with_borrow_mut(|targets| {
+        if let Some(capture) = targets {
+            if Rc::ptr_eq(&capture.owner, owner) {
+                let projection = Rc::downgrade(projection);
+                capture.targets.comboboxes.insert(id, projection);
             }
         }
     });
@@ -1064,6 +1083,73 @@ impl DomMount {
         drop(tree);
         crate::render::fire_action_reports(&self.owner);
         Ok(changed)
+    }
+
+    /// Run the view of one mounted [`Combobox`] again: `next` is what it
+    /// returns now. The page runs no views by itself.
+    ///
+    /// The tree is compared as a view run compares it, so the typed text, the
+    /// choice and an open list stay, and the handlers are those of `next`. The
+    /// input stays in place with its focus and selection. Options that differ
+    /// are replaced, so a press that began on an old one chooses nothing. A
+    /// disabled or hidden Combobox closes its list. A composition goes on, and
+    /// a cancel gives back its start with each choice on the same option. A
+    /// change between the plain, nova and popup appearances moves the input; a
+    /// browser without `Element.moveBefore` then loses its focus, which ends a
+    /// composition and closes the list. A change to or from the popup
+    /// appearance also replaces its button.
+    /// Release any `tree()` guard before calling.
+    ///
+    /// [`Combobox`]: mikui_core::components::Combobox
+    pub fn update_combobox(
+        &self,
+        id: NodeId,
+        next: mikui_core::components::Combobox,
+    ) -> Result<(), DomUpdateError> {
+        let spare = mikui_core::components::Mikui::new()
+            .child(next)
+            .into_parts()
+            .0;
+        let spare_node = spare.get(spare.root()).unwrap().children[0];
+        // Declared before the borrow, so that old handlers are dropped after it.
+        let mut retired = Retired::default();
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let projection = (self.dom.targets.borrow().comboboxes.get(&id))
+            .and_then(Weak::upgrade)
+            .filter(|projection| self.root().contains(Some(projection.root())))
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        let old = combobox::options(&tree, id).ok_or(DomUpdateError::UnsupportedScope(id))?;
+        projection.before_run(&tree);
+        reconcile_node(&mut tree, id, spare, spare_node, &mut retired)
+            .map_err(|_| DomUpdateError::UnsupportedScope(id))?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        };
+        let mut snapshot =
+            combobox::Snapshot::from_props(props).ok_or(DomUpdateError::UnsupportedScope(id))?;
+        let hidden = projection.is_hidden(&tree);
+        if snapshot.model.is_open() && (snapshot.disabled || hidden) {
+            // Disabled nodes reject all interactions, including Dismiss.
+            let mut closed = props.clone();
+            closed["open"] = false.into();
+            tree.set_custom_props(id, &closed);
+            snapshot.model.close();
+        }
+        projection.follow_run(&old, &tree);
+        let class = tree.get(id).map_or("", |node| node.class.raw()).to_owned();
+        drop(tree);
+        projection
+            .update(&self.dom.document, &snapshot, &class)
+            .map_err(DomUpdateError::Dom)?;
+        let tree = self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?;
+        crate::render::project_common(&tree, id, projection.root()).map_err(DomUpdateError::Dom)?;
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
+        Ok(())
     }
 
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {

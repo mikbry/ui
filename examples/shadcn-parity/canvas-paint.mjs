@@ -99,8 +99,10 @@ export function trackMessagePaint() {
       device.queue.submit([encoder.finish()]);
       await Promise.race([
         buffer.mapAsync(GPUMapMode.READ),
+        // The copy waits for every frame submitted before it, and an animated
+        // page submits many: 60 s, as `checks.mjs` allows the software adapter.
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(Error('Timed out reading the canvas texture')), 15000);
+          timer = setTimeout(() => reject(Error('Timed out reading the canvas texture')), 60000);
         }),
       ]);
       const mapped = new Uint8Array(buffer.getMappedRange());

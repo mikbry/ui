@@ -1,0 +1,343 @@
+//! A view that runs again for a Combobox of a mounted canvas: real key and
+//! pointer events, and `CanvasHandle::update_combobox`.
+#![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+
+use mikui_core::components::{Combobox, Mikui, Text};
+use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
+use mikui_runtime::NodeId;
+use mikui_web::canvas::{mount, CanvasHandle};
+use serde_json::{json, Value};
+use std::{cell::RefCell, rc::Rc};
+use wasm_bindgen::{prelude::*, JsCast};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(inline_js = "export function combobox_pointer(canvas, type, x, y) {
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent(type, {bubbles:true, cancelable:true,
+        pointerId:1, isPrimary:true, button:0, buttons:type==='pointerdown'?1:0,
+        clientX:rect.left+x, clientY:rect.top+y}));
+}
+export function combobox_key(canvas, key) {
+    for (const type of ['keydown', 'keyup'])
+        canvas.dispatchEvent(new KeyboardEvent(type, {key, bubbles:true, cancelable:true}));
+}")]
+extern "C" {
+    fn combobox_pointer(canvas: &web_sys::HtmlCanvasElement, kind: &str, x: f64, y: f64);
+    fn combobox_key(canvas: &web_sys::HtmlCanvasElement, key: &str);
+}
+
+/// Which run of the view chose, and the option.
+type Hits = Rc<RefCell<Vec<(&'static str, usize)>>>;
+
+const OPTIONS: &[&str] = &["Angular", "Astro", "Ember"];
+
+/// A label that starts with `-` is a disabled option.
+fn view(run: &'static str, options: &[&str], hits: &Hits) -> Combobox {
+    let hits = Rc::clone(hits);
+    options
+        .iter()
+        .fold(Combobox::new("Framework"), |combo, option| {
+            match option.strip_prefix('-') {
+                Some(label) => combo.item_disabled(label),
+                None => combo.item(*option),
+            }
+        })
+        .placeholder(run)
+        .on_select(move |at| hits.borrow_mut().push((run, at)))
+}
+
+struct Screen {
+    canvas: web_sys::HtmlCanvasElement,
+    handle: CanvasHandle,
+    id: NodeId,
+    text: NodeId,
+    hits: Hits,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.canvas.remove();
+    }
+}
+
+impl Screen {
+    async fn mount(combo: Combobox, hits: Hits) -> Self {
+        let document = mikui_web::utils::document();
+        let canvas: web_sys::HtmlCanvasElement = document
+            .create_element("canvas")
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        canvas
+            .style()
+            .set_css_text("width:480px;height:400px;display:block");
+        document.body().unwrap().append_child(&canvas).unwrap();
+        let core = Mikui::new().child(combo).child(Text::new("Beside"));
+        let children = &core.tree().get(core.tree().root()).unwrap().children;
+        let (id, text) = (children[0], children[1]);
+        let handle = mount(
+            canvas.clone(),
+            core,
+            WgpuRendererRegistry::with_defaults(),
+            WgpuTheme::default(),
+            Box::new(mikui_text::BitmapTextSystem::new()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        Self {
+            canvas,
+            handle,
+            id,
+            text,
+            hits,
+        }
+    }
+
+    /// Focused, with `text` typed and the list open.
+    async fn typed(text: &str) -> Self {
+        let hits = Hits::default();
+        let screen = Self::mount(view("first", OPTIONS, &hits), hits).await;
+        screen.canvas.focus().unwrap();
+        for letter in text.chars() {
+            screen.key(&letter.to_string());
+        }
+        assert_eq!(screen.state()["open"], true);
+        screen
+    }
+
+    fn key(&self, key: &str) {
+        combobox_key(&self.canvas, key);
+    }
+
+    fn update(&self, next: Combobox) {
+        self.handle.update_combobox(self.id, next).unwrap();
+    }
+
+    fn state(&self) -> Value {
+        let all: Value = serde_json::from_str(&self.handle.debug_comboboxes()).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 1, "one editor");
+        all[0].clone()
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let state = self.state();
+        let rows = state["rows"].as_array().unwrap().iter();
+        rows.map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn row(&self, title: &str) -> (f64, f64) {
+        let state = self.state();
+        let mut rows = state["rows"].as_array().unwrap().iter();
+        let bounds = &rows.find(|row| row["title"] == title).unwrap()["bounds"];
+        let at = |start: &str, size: &str| {
+            bounds[start].as_f64().unwrap() + bounds[size].as_f64().unwrap() / 2.
+        };
+        (at("x", "width"), at("y", "height"))
+    }
+
+    fn pointer(&self, kind: &str, (x, y): (f64, f64)) {
+        combobox_pointer(&self.canvas, kind, x, y);
+    }
+
+    #[track_caller]
+    fn assert_editing(&self, text: &str, rows: &[&str]) {
+        let state = self.state();
+        assert_eq!(state["open"], true);
+        assert_eq!(state["input"], text);
+        assert_eq!(state["query"], text);
+        assert_eq!(self.rows(), rows);
+        assert!(self.handle.debug_focused_node_is_some());
+    }
+}
+
+#[wasm_bindgen_test]
+async fn an_open_list_stays_in_the_mounted_canvas_and_typing_goes_on() {
+    let screen = Screen::typed("As").await;
+    let focused = screen.handle.debug_focused_control();
+    for _ in 0..2 {
+        screen.update(view("second", OPTIONS, &screen.hits));
+        screen.assert_editing("As", &["Astro"]);
+    }
+    screen.update(view("third", &["Angular", "Astro", "Elm"], &screen.hits));
+    screen.assert_editing("As", &["Astro"]);
+    // The same text field: the caret is still behind the typed text.
+    screen.key("t");
+    screen.assert_editing("Ast", &["Astro"]);
+    screen.key("Escape");
+    assert_eq!(screen.state()["open"], false);
+    assert!(screen.rows().is_empty());
+    assert!(screen.handle.debug_focused_node_is_some(), "{focused}");
+    assert!(screen.hits.borrow().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn enter_chooses_the_highlighted_option_through_the_new_handler_or_none() {
+    for (options, chosen) in [
+        (&["Aurelia", "Angular", "Astro"][..], Some(2)),
+        (&["Angular", "Ember"], None),
+        (&["Angular", "-Astro", "Ember"], None),
+    ] {
+        let screen = Screen::typed("Ast").await;
+        assert_eq!(screen.state()["active"], 1);
+        screen.update(view("second", options, &screen.hits));
+        assert_eq!(screen.state()["active"], json!(chosen));
+        screen.key("Enter");
+        let expected: Vec<_> = chosen.map(|at| ("second", at)).into_iter().collect();
+        assert_eq!(*screen.hits.borrow(), expected, "{options:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_press_on_an_old_option_chooses_nothing() {
+    let screen = Screen::typed("A").await;
+    let row = screen.row("Astro");
+    screen.pointer("pointerdown", row);
+    screen.update(view("second", &["Astro", "Angular"], &screen.hits));
+    screen.pointer("pointerup", row);
+    assert!(screen.hits.borrow().is_empty());
+    screen.assert_editing("A", &["Astro", "Angular"]);
+    // A press on what is shown now chooses.
+    let row = screen.row("Astro");
+    screen.pointer("pointerdown", row);
+    screen.pointer("pointerup", row);
+    assert_eq!(*screen.hits.borrow(), [("second", 0)]);
+}
+
+#[wasm_bindgen_test]
+async fn a_press_goes_on_through_an_equal_run_and_chooses_once() {
+    let screen = Screen::typed("A").await;
+    let row = screen.row("Astro");
+    screen.pointer("pointerdown", row);
+    screen.update(view("first", OPTIONS, &screen.hits));
+    screen.pointer("pointerup", row);
+    assert_eq!(*screen.hits.borrow(), [("first", 1)]);
+}
+
+#[wasm_bindgen_test]
+async fn a_new_empty_message_keeps_the_empty_list_open() {
+    let screen = Screen::typed("zz").await;
+    screen.assert_editing("zz", &[]);
+    screen.update(view("first", OPTIONS, &screen.hits).empty_message("No match"));
+    screen.assert_editing("zz", &[]);
+}
+
+#[wasm_bindgen_test]
+async fn a_disabled_or_hidden_combobox_closes_its_list() {
+    let screen = Screen::typed("Ast").await;
+    screen.update(view("second", OPTIONS, &screen.hits).disabled(true));
+    assert_eq!(screen.state()["open"], false);
+    assert!(screen.rows().is_empty());
+    let screen = Screen::typed("Ast").await;
+    screen.update(view("second", OPTIONS, &screen.hits).class("hidden"));
+    assert_eq!(screen.handle.debug_comboboxes(), "[]");
+    assert!(!screen.handle.debug_focused_node_is_some());
+    // Nothing opens it again.
+    screen.update(view("third", OPTIONS, &screen.hits));
+    assert_eq!(screen.state()["open"], false);
+    assert!(screen.hits.borrow().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn another_node_and_a_busy_canvas_are_errors() {
+    let hits = Hits::default();
+    let slot: Rc<RefCell<Option<(CanvasHandle, NodeId)>>> = Rc::default();
+    let refused = Rc::new(RefCell::new(None));
+    let (from_handler, result) = (Rc::clone(&slot), Rc::clone(&refused));
+    let combo = Combobox::new("Framework")
+        .item("Astro")
+        .on_select(move |_| {
+            let slot = from_handler.borrow();
+            let (handle, id) = slot.as_ref().unwrap();
+            *result.borrow_mut() =
+                Some(handle.update_combobox(*id, Combobox::new("Other")).is_err());
+        });
+    let screen = Screen::mount(combo, hits).await;
+    let other = view("second", OPTIONS, &screen.hits);
+    assert!(screen.handle.update_combobox(screen.text, other).is_err());
+    *slot.borrow_mut() = Some((screen.handle.clone(), screen.id));
+    screen.canvas.focus().unwrap();
+    screen.key("A");
+    screen.key("Enter");
+    assert_eq!(*refused.borrow(), Some(true));
+    // The choice went through, and an update after the handler does too.
+    assert_eq!(screen.state()["selectedTitle"], "Astro");
+    screen.update(view("second", OPTIONS, &screen.hits));
+    assert_eq!(screen.state()["selectedTitle"], "Astro");
+    slot.borrow_mut().take();
+}
+
+#[wasm_bindgen_test]
+async fn an_update_that_disables_or_hides_takes_the_keyboard_focus() {
+    for hide in [false, true] {
+        let screen = Screen::typed("Ast").await;
+        let next = view("second", OPTIONS, &screen.hits);
+        screen.update(if hide {
+            next.class("hidden")
+        } else {
+            next.disabled(true)
+        });
+        assert!(!screen.handle.debug_focused_node_is_some(), "{hide}");
+        screen.update(view("third", OPTIONS, &screen.hits));
+        let before = screen.state();
+        assert_eq!(before["open"], false, "{hide}: {before}");
+        screen.key("z");
+        assert_eq!(screen.state(), before, "{hide}");
+        // Focused again, it is typed in as before.
+        screen.canvas.blur().unwrap();
+        screen.canvas.focus().unwrap();
+        screen.key("z");
+        assert_eq!(screen.state()["open"], true, "{hide}");
+    }
+}
+
+/// Reads the canvas when it is dropped, as a handler's captured value may.
+struct Probe {
+    handle: Rc<RefCell<Option<CanvasHandle>>>,
+    dropped: Rc<RefCell<usize>>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.debug_comboboxes();
+            *self.dropped.borrow_mut() += 1;
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn an_update_drops_captured_values_when_the_canvas_is_free() {
+    let handle = Rc::new(RefCell::new(None));
+    let dropped = Rc::new(RefCell::new(0));
+    let probed = |options: &[&str]| {
+        let probe = Probe {
+            handle: Rc::clone(&handle),
+            dropped: Rc::clone(&dropped),
+        };
+        view("probed", options, &Hits::default()).on_select(move |_| {
+            let _keep = &probe;
+        })
+    };
+    let screen = Screen::mount(probed(OPTIONS), Hits::default()).await;
+    let (id, text) = (screen.id, screen.text);
+    let shared = screen.handle.clone();
+    *handle.borrow_mut() = Some(shared.clone());
+    let count = || *dropped.borrow();
+    // The old handler, replaced.
+    shared.update_combobox(id, probed(OPTIONS)).unwrap();
+    assert_eq!(count(), 1);
+    assert!(shared.update_combobox(text, probed(OPTIONS)).is_err());
+    assert_eq!(count(), 2);
+    // With no option to choose, the handler has no use.
+    shared
+        .update_combobox(id, probed(&["-Angular", "-Astro"]))
+        .unwrap();
+    assert_eq!(count(), 4);
+    handle.borrow_mut().take();
+}

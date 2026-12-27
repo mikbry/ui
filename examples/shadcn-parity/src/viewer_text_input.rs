@@ -70,6 +70,7 @@ pub(super) fn examples() -> View {
     .child(
         row()
             .child(area("readonly-area", "locked").class("readonly w-64"))
+            .child(area("line-breaks", "a\r\nbc\r\nd"))
             // Last, so that its popup covers no field.
             .child(combo),
     )

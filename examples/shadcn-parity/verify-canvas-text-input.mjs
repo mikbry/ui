@@ -248,6 +248,56 @@ async function accessibility(cdp, page) {
       'written', 'the value in the accessibility tree');
   });
 
+  // The browser fires its own `selectionchange` later. The deletion shows what
+  // the tree took, so the field is focused only after that.
+  const select = async (id, from, to) => {
+    await page.enter('password');
+    await settles(async () => (await page.focused()).name, 'password', 'focus elsewhere');
+    await page.run(`${proxy(id)}.setSelectionRange(${from}, ${to})`);
+    await delay(200);
+    assert.equal((await page.focused()).name, 'password', 'focus stays');
+    await page.run(`${proxy(id)}.focus()`);
+    await settles(async () => (await page.focused()).name, id, 'focus');
+  };
+  const removes = async (id, from, to, left) => {
+    page.owed.set(id, [...(page.owed.get(id) ?? []), left]);
+    await select(id, from, to);
+    await page.key('Backspace');
+    await settles(() => page.text(id), left, 'the text of the field');
+    await settles(() => page.reports(id), page.owed.get(id), 'one report');
+  };
+
+  await check('canvas tool selection without focus', async () => {
+    await write('case-3-line', 'hello');
+    page.owed.set('case-3-line', [...page.owed.get('case-3-line'), 'hello']);
+    await removes('case-3-line', 1, 3, 'hlo');
+  });
+
+  await check('canvas tool selection inside a character', async () => {
+    const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}';
+    await write('case-4-line', `a${family}b`);
+    page.owed.set('case-4-line', [...page.owed.get('case-4-line'), `a${family}b`]);
+    await removes('case-4-line', 0, 3, 'b');
+  });
+
+  await check('canvas tool selection over other line breaks', () =>
+    // `c` and the break after it; the element counts that break once.
+    removes('line-breaks', 3, 5, 'a\r\nbd'));
+
+  await check('canvas tool write of the composing text', async () => {
+    const id = 'case-5-line';
+    await page.enter(id);
+    await settles(async () => (await page.focused()).name, id, 'focus');
+    const text = `${await page.text(id)}に`;
+    await page.compose('に');
+    await settles(async () => (await page.focused()).value, text, 'the text of the proxy');
+    page.owed.set(id, [...page.owed.get(id), text]);
+    await write(id, text);
+    await page.cancel();
+    await settles(() => page.text(id), text, 'the held text shows after a cancel');
+    await settles(() => page.reports(id), page.owed.get(id), 'one report');
+  });
+
   await check('canvas password', async () => {
     await page.enter('password');
     await settles(async () => (await page.focused()).name, 'password', 'focus');
