@@ -1,0 +1,94 @@
+//! A painted `Separator` is as long as its column is wide, or its row high.
+use std::collections::HashMap;
+
+use mikui_core::components::{Mikui, Separator, SeparatorOrientation, Text, View};
+use mikui_graphics::bridge::WgpuRendererRegistry;
+use mikui_graphics::theme::WgpuTheme;
+use mikui_graphics::types::{Primitive, Size};
+use mikui_graphics::walker::{walk_app_tree, WalkOptions};
+use mikui_graphics::BlendSpace;
+use mikui_text::BitmapTextSystem;
+
+/// The painted quads and the box of the view around them, as x, y, width and
+/// height from that box's corner.
+fn painted(view: View) -> (Vec<[f32; 4]>, [f32; 2]) {
+    let (tree, _) = Mikui::new().child(view).into_parts();
+    let offsets = HashMap::new();
+    let text = BitmapTextSystem;
+    let options = WalkOptions {
+        viewport: Size::new(800.0, 400.0),
+        theme: WgpuTheme::default(),
+        text_system: &text,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &offsets,
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    let walked = walk_app_tree(&tree, &WgpuRendererRegistry::with_defaults(), &options).unwrap();
+    let outer = tree.get(tree.root()).unwrap().children[0];
+    let outer = walked
+        .layouts
+        .iter()
+        .find(|layout| layout.node == outer)
+        .expect("laid out")
+        .rect;
+    let quads = walked
+        .scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::Quad(quad) => Some([
+                quad.rect.origin.x - outer.origin.x,
+                quad.rect.origin.y - outer.origin.y,
+                quad.rect.size.width,
+                quad.rect.size.height,
+            ]),
+            _ => None,
+        })
+        .collect();
+    (quads, [outer.size.width, outer.size.height])
+}
+
+fn upright() -> Separator {
+    Separator::new().orientation(SeparatorOrientation::Vertical)
+}
+
+#[test]
+fn a_horizontal_one_is_painted_across_its_column() {
+    let (quads, outer) = painted(
+        View::new()
+            .class("flex flex-col max-w-96")
+            .child(Text::new("above"))
+            .child(Separator::new())
+            .child(Text::new("below")),
+    );
+    assert_eq!(outer[0], 384.0);
+    let [x, _, width, height] = quads[0];
+    assert_eq!((quads.len(), x, width, height), (1, 0.0, 384.0, 1.0));
+}
+
+#[test]
+fn a_vertical_one_is_painted_over_the_height_of_its_row() {
+    for (class, height) in [("flex h-5 items-center", 20.0), ("flex items-center", 40.0)] {
+        let (quads, outer) = painted(
+            View::new()
+                .class(class)
+                .child(View::new().class(if height > 20.0 { "w-4 h-10" } else { "w-4 h-4" }))
+                .child(upright()),
+        );
+        assert_eq!(outer[1], height, "{class}");
+        let [_, y, width, painted] = quads[0];
+        assert_eq!(
+            (quads.len(), y, width, painted),
+            (1, 0.0, 1.0, height),
+            "{class}"
+        );
+    }
+}

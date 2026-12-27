@@ -1817,17 +1817,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         }
 
         if type_name == "separator" {
-            // Same `explicit_width_px`/`explicit_height_px`-wins-over-the-
-            // hardcoded-default treatment `"slider"` above gets (#580/#598
-            // review follow-up) — a `class("w-full")` separator should
-            // span its container, not the bare 100px placeholder below.
+            // Only the thickness and an authored size are known here. The
+            // layout gives the length, from the row or column.
             let vertical = props
                 .get("orientation")
                 .and_then(|v| v.as_str())
-                .map(|s| s == "vertical")
-                .unwrap_or(false);
-            let (default_width, default_height) =
-                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+                .is_some_and(|s| s == "vertical");
+            let (default_width, default_height) = if vertical { (1.0, 0.0) } else { (0.0, 1.0) };
             let width = mikui_layout::explicit_width_px(style)
                 .or_else(|| {
                     props

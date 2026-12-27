@@ -1730,12 +1730,11 @@ pub mod builtins {
     ///   either).
     /// - `x`, `y` (number, optional) — absolute origin; defaults to the
     ///   walker's current `(content_x, cursor_y)`
-    /// - `width`, `height` (number, optional) — defaults to a full-width
-    ///   1px line for `"horizontal"`, a full-height 1px line for
-    ///   `"vertical"` (see `crate::walker::WgpuLeafMeasure`'s
-    ///   [`LeafMeasure::measure_custom`](mikui_layout::measure::LeafMeasure::measure_custom)
-    ///   `"separator"` arm, which resolves the "full" dimension against
-    ///   `ctx.viewport_width`/the walker's layout-resolved size)
+    /// - `width`, `height` (number, optional) — the node's own size. The
+    ///   layout gives the box: without a size of its own, a horizontal line is
+    ///   as wide as its parent and a vertical one as high as its row or
+    ///   definite column. Only a call without a resolved size falls back to a
+    ///   100px line.
     pub struct SeparatorRenderer;
 
     impl WgpuRenderable for SeparatorRenderer {
