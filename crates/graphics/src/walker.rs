@@ -163,6 +163,8 @@ pub(crate) mod menubar;
 mod bidi_label_tests;
 #[cfg(test)]
 mod cache_probe;
+#[cfg(test)]
+mod composition_tests;
 mod conversation;
 #[cfg(test)]
 mod copy_cache_probe;
@@ -566,6 +568,9 @@ pub struct WalkOutput {
     /// rule as `scroll_offsets`/`scroll_content_lens`: one entry per live
     /// `ScrollArea`, written back wholesale on every rebuild.
     pub scroll_viewports: HashMap<NodeId, crate::components::ScrollAreaViewport>,
+    /// The focused editor's painted caret in window coordinates, also in its
+    /// blink-off phase. `None` when no caret is on screen.
+    pub caret_rect: Option<Rect>,
 }
 
 /// Per-call counters [`walk_app_tree_cached`] returns alongside its
@@ -606,6 +611,79 @@ struct FloatingPaint {
     hits: Vec<HitTestEntry>,
 }
 
+/// The mark of a text composition in the focused editor, whose tree text
+/// already holds the composing text. All offsets are bytes of that text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Composing {
+    pub node: NodeId,
+    pub range: (usize, usize),
+    /// The clause the input method has selected, inside `range`.
+    pub selection: Option<(usize, usize)>,
+}
+
+/// What the text editors of one walk read and give back, kept on the registry
+/// so that custom renderers reach it without a wider render context.
+#[derive(Default)]
+pub(crate) struct EditorPaint {
+    pub composing: Option<Composing>,
+    /// The focused editor and its painted caret, in window coordinates.
+    pub caret: Option<(NodeId, Rect)>,
+}
+
+/// Where `local` shows if painted next: under the transforms and clips still
+/// open in `scene`. `None` when nothing of it is on screen.
+#[doc(hidden)]
+pub fn painted_rect(scene: &Scene, local: Rect) -> Option<Rect> {
+    use crate::types::{ActiveTransform, Primitive};
+    let mut transforms = vec![ActiveTransform::IDENTITY];
+    let mut clips = vec![Rect::new(Point::new(0.0, 0.0), scene.viewport)];
+    let mut rounded: Vec<Option<(Rect, CornerRadii)>> = vec![None];
+    for primitive in &scene.primitives {
+        let active = *transforms.last()?;
+        match primitive {
+            Primitive::PushTransform(local) => transforms.push(active.compose_local(*local)),
+            Primitive::PopTransform => {
+                transforms.pop();
+            }
+            Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                let shown = active.affine.transform_rect_bounds(*rect);
+                clips.push(shown.intersect(*clips.last()?));
+                // As the renderer does, a rotated clip keeps only its bounds.
+                rounded.push(match primitive {
+                    Primitive::PushClipRounded(_, radii) if active.affine.b == 0.0 => {
+                        let scale = active.affine.a.abs();
+                        let radii = CornerRadii {
+                            top_left: radii.top_left * scale,
+                            top_right: radii.top_right * scale,
+                            bottom_right: radii.bottom_right * scale,
+                            bottom_left: radii.bottom_left * scale,
+                        };
+                        Some((shown, radii))
+                    }
+                    _ => None,
+                });
+            }
+            Primitive::PushSelectionPass(..) => {
+                clips.push(*clips.last()?);
+                rounded.push(None);
+            }
+            Primitive::PopClip => {
+                clips.pop();
+                rounded.pop();
+            }
+            _ => {}
+        }
+    }
+    let shown = transforms
+        .last()?
+        .affine
+        .transform_rect_bounds(local)
+        .intersect(*clips.last()?);
+    let open: Vec<_> = rounded.into_iter().flatten().collect();
+    (shown.size.width > 0.0 && shown.size.height > 0.0 && inside_rounded(&open, shown))
+        .then_some(shown)
+}
+
 pub(crate) struct PreeditPaint<'a> {
     pub node: NodeId,
     pub state: &'a crate::text_edit::TextEditState,
@@ -619,6 +697,7 @@ pub(crate) struct WalkPaint<'a> {
     pub modal_viewport: Option<Rect>,
     pub dismissed_tooltip: Option<NodeId>,
     pub preedit: Option<PreeditPaint<'a>>,
+    pub composing: Option<Composing>,
     /// The focus, where `WalkOptions::focused_node` holds only the node that
     /// gets a ring. `None` when the two are one.
     pub logical_focus: Option<Option<NodeId>>,
@@ -2604,6 +2683,7 @@ pub fn walk_app_tree_windowed_with_focus(
     popovers: Option<&mikui_core::components::popover::Popovers>,
     dismissed_tooltip: Option<NodeId>,
     text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
+    composing: Option<Composing>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_windowed_with_snapshot(
         tree,
@@ -2613,6 +2693,7 @@ pub fn walk_app_tree_windowed_with_focus(
         false,
         WalkPaint {
             text_offsets,
+            composing,
             modal_viewport: Some(modal.unwrap_or(visible)),
             anchor_viewport: Some(visible),
             popovers,
@@ -2691,6 +2772,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
             modal_viewport: None,
             dismissed_tooltip: None,
             preedit,
+            composing: None,
             logical_focus: None,
             scrim_in_alpha: false,
             anchor_viewport: None,
@@ -3720,6 +3802,7 @@ fn walk_app_tree_inner(
             modal_viewport: None,
             dismissed_tooltip: None,
             preedit,
+            composing: None,
             logical_focus: None,
             scrim_in_alpha: false,
             anchor_viewport: None,
@@ -3763,6 +3846,7 @@ fn walk_app_tree_inner_with_snapshot(
         modal_viewport,
         dismissed_tooltip,
         preedit,
+        composing,
         logical_focus,
         scrim_in_alpha,
         anchor_viewport,
@@ -4007,6 +4091,10 @@ fn walk_app_tree_inner_with_snapshot(
     });
     // A custom renderer can walk another tree with this registry.
     let _faces = registry.enter_text_faces(measure.text_faces());
+    let outer_editor = registry.editor.replace(EditorPaint {
+        composing,
+        caret: None,
+    });
     {
         let mut ctx = WgpuRenderCtx {
             tree,
@@ -4335,6 +4423,14 @@ fn walk_app_tree_inner_with_snapshot(
         );
     }
 
+    // A modal drops the hits of what it covers.
+    let caret_rect = registry
+        .editor
+        .replace(outer_editor)
+        .caret
+        .filter(|&(id, _)| hit_tests.iter().any(|hit| hit.node == id))
+        .map(|(_, rect)| rect);
+
     if let Some(selection) = selection {
         selection.take_texts(&mut hit_tests);
     }
@@ -4375,6 +4471,7 @@ fn walk_app_tree_inner_with_snapshot(
             scroll_offsets: clamped_scroll_offsets,
             scroll_content_lens,
             scroll_viewports,
+            caret_rect,
         },
         stats.counts,
     ))
@@ -8442,6 +8539,26 @@ pub(crate) fn resolve_text_field_placeholder_color(
     }
 }
 
+/// `range` moved onto the char boundaries of `text`, which may have changed
+/// since the mark was taken.
+pub(crate) fn clamped_range(text: &str, (start, end): (usize, usize)) -> (usize, usize) {
+    let floor = |offset: usize| {
+        let mut offset = offset.min(text.len());
+        while !text.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        offset
+    };
+    (floor(start), floor(end.max(start)))
+}
+
+/// Note where the focused editor's caret shows. Call with the editor's own
+/// clips closed and every outer scope still open.
+pub(crate) fn record_caret(ctx: &WgpuRenderCtx<'_>, editor: NodeId, caret: Rect) {
+    let shown = painted_rect(ctx.scene, caret);
+    ctx.registry.editor.borrow_mut().caret = shown.map(|rect| (editor, rect));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_text_field(
     tree: &AppTree,
@@ -8509,10 +8626,28 @@ fn render_text_field(
         // Committed text keeps its caret steady under reduced motion.
         (&committed, focused && (reduced_motion || ctx.caret_visible))
     };
+    // The canvas's mark is over the tree's own text; a preedit carries its own.
+    let mark = ctx
+        .registry
+        .editor
+        .borrow()
+        .composing
+        .filter(|mark| focused && mark.node == node.id);
+    let (mut composing, mut clause) = match mark {
+        Some(mark) => (
+            Some(clamped_range(state.text(), mark.range)),
+            mark.selection
+                .map(|range| clamped_range(state.text(), range)),
+        ),
+        None => (state.composing(), state.composing_selection()),
+    };
     let masked;
     let state = if field.kind == mikui_runtime::TextFieldKind::Password {
         let text = state.text();
         let mask_offset = |byte: usize| text[..byte].chars().count() * '•'.len_utf8();
+        let mask = |(start, end)| (mask_offset(start), mask_offset(end));
+        composing = composing.map(mask);
+        clause = clause.map(mask);
         masked = crate::text_edit::TextEditState::from_parts(
             "•".repeat(text.chars().count()),
             mask_offset(state.caret()),
@@ -8529,7 +8664,7 @@ fn render_text_field(
         ctx.scene.push_clip(rect);
     }
     let radii = edges.radii(paint_style.corner_radius);
-    let text_rect = crate::components::text_field_with_edges(
+    let (text_rect, caret) = crate::components::text_field_with_edges(
         ctx.scene,
         rect,
         state,
@@ -8538,7 +8673,12 @@ fn render_text_field(
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
         (edges.chrome(rect, paint_style.stroke_width), radii),
+        composing,
+        clause,
     );
+    if focused {
+        record_caret(ctx, node.id, caret.intersect(rect));
+    }
 
     // #480: a focused field additively halos its own edge, the same shape
     // `render_button` already draws via `emit_focus_ring` — matching

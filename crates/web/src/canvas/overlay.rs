@@ -777,7 +777,7 @@ impl CanvasApp {
                 if !anchor.matches(":focus").unwrap_or(false) {
                     let _ = anchor.focus();
                 }
-            } else if !canvas.matches(":focus").unwrap_or(false) {
+            } else if !owner.borrow().holds_focus() {
                 let _ = canvas.focus();
             }
         });

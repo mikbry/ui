@@ -373,9 +373,15 @@ pub fn text_field_editable(
         font_id,
         caret_visible,
         (rect, CornerRadii::all(style.corner_radius)),
+        state.composing(),
+        state.composing_selection(),
     )
+    .0
 }
 
+/// The paint of [`text_field_editable`], with the composing range and its
+/// selected clause given apart from `state`. Returns the text rect and where
+/// the caret is, painted or in its blink-off phase.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn text_field_with_edges(
     scene: &mut Scene,
@@ -386,7 +392,9 @@ pub(crate) fn text_field_with_edges(
     font_id: FontId,
     caret_visible: bool,
     (chrome, radii): (Rect, CornerRadii),
-) -> Rect {
+    composing: Option<(usize, usize)>,
+    clause: Option<(usize, usize)>,
+) -> (Rect, Rect) {
     if chrome != rect {
         scene.push_clip(rect);
     }
@@ -422,7 +430,7 @@ pub(crate) fn text_field_with_edges(
     // earlier round's approach, needed only to keep that round's own
     // `CLIP_MARGIN` arithmetic numerically exact) would both double-snap
     // and throw away the sub-pixel selection boundary entirely.
-    let selection = state.composing_selection().or_else(|| state.selection());
+    let selection = clause.or_else(|| state.selection());
     let highlight_rect = selection.map(|(start, end)| {
         let x0 = x_for(start);
         let x1 = x_for(end);
@@ -522,7 +530,7 @@ pub(crate) fn text_field_with_edges(
         None => label(scene, text_rect, text, text_style),
     }
 
-    if let Some((start, end)) = state.composing() {
+    if let Some((start, end)) = composing {
         let x0 = x_for(start);
         let x1 = x_for(end);
         // Minimum underline width for a zero-width composing run (e.g. a
@@ -542,20 +550,20 @@ pub(crate) fn text_field_with_edges(
         });
     }
 
+    let caret = Rect::new(
+        Point::new(x_for(state.caret()), text_rect.origin.y),
+        Size::new(1.0, text_rect.size.height),
+    );
     if caret_visible {
-        let x = x_for(state.caret());
         scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(x, text_rect.origin.y),
-                Size::new(1.0, text_rect.size.height),
-            ),
+            rect: caret,
             fill: style.caret_color,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
         });
     }
 
-    text_rect
+    (text_rect, caret)
 }
 
 #[cfg(test)]

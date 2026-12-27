@@ -5309,7 +5309,7 @@ fn render_textarea(
     Ok(textarea.into())
 }
 
-fn read_textarea_selection(
+pub(crate) fn read_textarea_selection(
     textarea: &web_sys::HtmlTextAreaElement,
 ) -> Result<InputSelection, JsValue> {
     let start = textarea.selection_start()?.unwrap_or(0);
@@ -7421,13 +7421,14 @@ fn end_projected_composition(
 }
 
 /// Focus without moving what the user looks at.
-fn in_place() -> web_sys::FocusOptions {
+pub(crate) fn in_place() -> web_sys::FocusOptions {
     let options = web_sys::FocusOptions::new();
     options.set_prevent_scroll(true);
     options
 }
 
 /// A native editor that must show what the tree holds after a composition.
+#[derive(Clone)]
 pub(crate) enum NativeEditor {
     Input(HtmlInputElement, Rc<NativeTextField>),
     Area(web_sys::HtmlTextAreaElement),
@@ -7533,7 +7534,7 @@ fn raw_offset(raw: &str, at: usize) -> usize {
 
 /// The user's edit of a textarea, as the element reports it. `start` is the
 /// text that the composition began with.
-fn edit_native_textarea(
+pub(crate) fn edit_native_textarea(
     tree: &mut AppTree,
     id: NodeId,
     value: String,
@@ -7770,7 +7771,7 @@ pub(crate) struct NativeTextField {
 }
 
 impl NativeTextField {
-    fn new(document: &Document) -> Result<Self, JsValue> {
+    pub(crate) fn new(document: &Document) -> Result<Self, JsValue> {
         let missing = || JsValue::from_str("Native TextField operations unavailable");
         // Documents without a browsing context can use the current window's
         // prototype. Web IDL receiver checks accept inputs across realms.

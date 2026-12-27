@@ -128,6 +128,12 @@
 //! first field instead of where you left off, same as a fresh Tab-in
 //! would.
 //!
+//! ## Text input
+//!
+//! Each editor has a transparent native `<input>` or `<textarea>`, and the
+//! focused one holds DOM focus, so input methods, dictation and tools that
+//! write a value work as in a page. The `text_input` module has the rules.
+//!
 //! ## Fonts (#374)
 //!
 //! [`mount`] takes the [`TextSystem`] and (optionally) a registered
@@ -170,13 +176,13 @@ use web_sys::HtmlCanvasElement;
 mod attachment;
 mod calendar;
 mod combobox;
-mod editor_semantics;
 mod element_presentation;
 mod file_input;
 #[path = "canvas_links.rs"]
 mod links;
 mod overlay;
 mod scrim_backdrop;
+mod text_input;
 mod view_input;
 use mikui_graphics::dropdowns;
 pub use mikui_graphics::dropdowns::{CanvasDropdown, CanvasDropdownItem};
@@ -483,7 +489,7 @@ type AnimationFrameClosureCell = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 /// through a [`CanvasHandle`].
 struct CanvasApp {
     canvas: HtmlCanvasElement,
-    editor_semantics: editor_semantics::EditorSemantics,
+    inputs: text_input::CanvasTextInputs,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -825,6 +831,10 @@ struct CanvasApp {
     context_long_press: Option<crate::long_press::LongPress>,
     context_touch_pointer: Option<i32>,
     comboboxes: combobox::Comboboxes,
+    /// The composition in the focused editor, which the walk underlines.
+    composing: Option<mikui_graphics::Composing>,
+    /// The focused editor's painted caret, where a candidate window opens.
+    caret_rect: Option<Rect>,
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
     input_views: Vec<NodeId>,
@@ -912,6 +922,7 @@ impl CanvasApp {
         for notify in notifications {
             notify();
         }
+        Self::follow_focus(owner);
         result
     }
 
@@ -1169,6 +1180,7 @@ impl CanvasApp {
         for &root in &self.live_views {
             mikui_core::components::ViewUpdate::refresh(self.core.tree_mut(), root);
         }
+        self.retain_composing();
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
             return None;
         }
@@ -1375,6 +1387,7 @@ impl CanvasApp {
                 Some(&self.popovers),
                 self.dismissed_tooltip,
                 Some(&self.interaction.text_offsets),
+                self.composing,
             ) {
                 Ok((output, _)) => {
                     // Linear group opacity is native-only. Walk again in the
@@ -1603,11 +1616,22 @@ impl CanvasApp {
         } else {
             Rect::new(Point::new(0.0, 0.0), viewport)
         };
-        let combo_caret = editor.filter(|_| caret_visible).and_then(|id| {
+        // `editor` is `None` under a dialog; chrome still covers that caret.
+        let combo_caret = self.core.tree().focused_text_field().and_then(|id| {
             let NodeKind::TextField(field) = &self.core.tree().get(id)?.kind else {
                 return None;
             };
-            Some((id, field.caret))
+            Some(combobox::EditorCaret {
+                node: id,
+                text: field.value.clone(),
+                position: field.caret,
+                visible: caret_visible && editor == Some(id),
+                composing: self
+                    .composing
+                    .filter(|mark| mark.node == id)
+                    .map(|mark| mark.range),
+                rect: output.caret_rect,
+            })
         });
         use mikui_core::components::alert_dialog;
         let legacy_modal = alert_dialog::open_trigger_ids(self.core.tree())
@@ -1644,6 +1668,12 @@ impl CanvasApp {
             combo_viewport,
             |id, bounds| self.overlay.allows_anchor(self.core.tree(), id, bounds),
         );
+        // A textarea has no combobox text: the walk's answer stands.
+        self.caret_rect = match combo_paint.caret {
+            _ if self.confirm_dialog.is_open() => None,
+            Some(caret) => caret.rect,
+            None => output.caret_rect,
+        };
         if self.confirm_dialog.is_open()
             || legacy_modal.is_some()
             || self.overlay_modal_open()
@@ -1666,7 +1696,7 @@ impl CanvasApp {
             return self.rebuild_scene();
         }
         self.sync_native_files(viewport);
-        self.sync_editor_semantics();
+        self.sync_text_inputs(viewport);
         let drawer_open = self.overlay.top().is_some_and(|layer| {
             self.core
                 .tree()
@@ -2418,7 +2448,7 @@ impl CanvasApp {
             self.handle_text_field_focus_click(None);
             self.set_focused_node(Some(hit.node));
             self.dropdowns.open_context(hit.node, cursor);
-            let _ = self.canvas.focus();
+            self.inputs.focus_canvas = true;
             self.rebuild_and_render();
             return true;
         }
@@ -2430,7 +2460,7 @@ impl CanvasApp {
         }
         self.handle_text_field_focus_click(None);
         self.set_focused_node(Some(hit.node));
-        let _ = self.canvas.focus();
+        self.inputs.focus_canvas = true;
         self.rebuild_and_render();
         true
     }
@@ -3152,7 +3182,7 @@ impl CanvasApp {
         self.restart_caret_blink_if_newly_focused(changed);
         self.sync_focus_ring_fade_anchor(changed);
         if self.core.tree().focused_text_field().is_some() {
-            let _ = self.canvas.focus();
+            self.inputs.focus_canvas = true;
         }
         changed
     }
@@ -3489,6 +3519,9 @@ impl CanvasApp {
     /// independent access to the app, so the listener dispatches them after
     /// this borrow ends.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> Option<PendingKeyOp> {
+        if belongs_to_input_method(event) {
+            return None;
+        }
         if shows_focus_ring(&event.key()) && !event.ctrl_key() && !event.meta_key() {
             let before = self.interaction.ring_focus(self.core.tree());
             self.interaction.keyboard_input();
@@ -4320,6 +4353,9 @@ impl CanvasApp {
     /// Close out modal key ownership and activate a shared release target on
     /// the matching Enter/Space release if the button still has focus.
     fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        if belongs_to_input_method(event) {
+            return;
+        }
         let activation_key = button_activation_key(event);
         let overlay_consumed = activation_key
             .as_deref()
@@ -4429,7 +4465,6 @@ impl CanvasApp {
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
         self.finish_view_drag(true);
-        self.editor_semantics.clear();
         // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
         // arm — cancels any gesture `confirm_dialog` has armed against its
         // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
@@ -6292,10 +6327,9 @@ fn button_activation_key(event: &web_sys::KeyboardEvent) -> Option<String> {
 /// through [`copy_focused_text_field_selection`]/
 /// [`delete_focused_text_field_selection`]/[`paste_into_focused_text_field`]
 /// and `self.platform_host` instead — so this function's own guard is a
-/// defense-in-depth backstop, not the real dispatch path for them. IME
-/// composition stays deliberately out of scope, same as natively —
-/// `TextEditState::set_composing` remains exactly as shipped, just not
-/// yet wired to an `Ime`-shaped DOM event from this entry point.
+/// defense-in-depth backstop, not the real dispatch path for them. Keys of
+/// an input method never get here: its composition happens in the focused
+/// editor's native proxy, see `text_input`.
 fn apply_focused_text_field_key(
     tree: &mut AppTree,
     key: &Key,
@@ -8321,7 +8355,7 @@ pub async fn mount_with_render_mode(
 
     let app = CanvasApp {
         canvas: canvas.clone(),
-        editor_semantics: editor_semantics::EditorSemantics::default(),
+        inputs: text_input::CanvasTextInputs::default(),
         surface,
         device,
         queue,
@@ -8390,6 +8424,8 @@ pub async fn mount_with_render_mode(
         context_long_press: None,
         context_touch_pointer: None,
         comboboxes: combobox::Comboboxes::default(),
+        composing: None,
+        caret_rect: None,
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
         input_views: Vec::new(),
@@ -8437,6 +8473,11 @@ pub async fn mount_with_render_mode(
             ))
         })?;
 
+    let _ = app
+        .borrow()
+        .inputs
+        .sentinels
+        .set([sentinel_before.clone(), sentinel_after.clone()]);
     wire_listeners(&canvas, &sentinel_before, &sentinel_after, &app);
     let read = Rc::downgrade(&app);
     let write = read.clone();
@@ -8520,6 +8561,34 @@ fn make_focus_sentinel(
     Ok(element)
 }
 
+/// Whether an input method takes this key: during a composition, and the Enter
+/// with which Safari confirms one, sent after `compositionend`.
+fn belongs_to_input_method(event: &web_sys::KeyboardEvent) -> bool {
+    event.is_composing() || event.key_code() == 229
+}
+
+/// A `keydown` on the canvas or on one of its text proxies.
+fn key_down(app: &Rc<RefCell<CanvasApp>>, event: &web_sys::KeyboardEvent) {
+    match CanvasApp::update(app, |app| app.on_key_down(event)) {
+        Some(PendingKeyOp::Tab) => {
+            let (current, trapped) = {
+                let app = app.borrow();
+                (app.interaction.focused_node, app.overlay_modal_open())
+            };
+            let moved = CanvasApp::tab_target(app, current, event.shift_key())
+                .is_some_and(|target| CanvasApp::tab_to(app, target));
+            if moved || trapped {
+                event.prevent_default();
+            }
+        }
+        Some(PendingKeyOp::Paste { snapshot }) => spawn_clipboard_paste(Rc::clone(app), snapshot),
+        Some(PendingKeyOp::Cut { snapshot, text }) => {
+            spawn_clipboard_cut(Rc::clone(app), snapshot, text)
+        }
+        None => {}
+    }
+}
+
 /// Register the DOM listeners `mount` needs: pointer move/down/up/leave,
 /// keydown and blur (#372, canvas text editing — keydown only reaches this
 /// listener while the canvas itself holds DOM focus, see `mount`'s
@@ -8576,6 +8645,7 @@ fn wire_listeners(
             if event.button() != 0 {
                 return;
             }
+            CanvasApp::end_compositions(&app);
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
@@ -8672,27 +8742,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            let pending = CanvasApp::update(&app, |app| app.on_key_down(&event));
-            match pending {
-                Some(PendingKeyOp::Tab) => {
-                    let (current, trapped) = {
-                        let app = app.borrow();
-                        (app.interaction.focused_node, app.overlay_modal_open())
-                    };
-                    let moved = CanvasApp::tab_target(&app, current, event.shift_key())
-                        .is_some_and(|target| CanvasApp::tab_to(&app, target));
-                    if moved || trapped {
-                        event.prevent_default();
-                    }
-                }
-                Some(PendingKeyOp::Paste { snapshot }) => {
-                    spawn_clipboard_paste(Rc::clone(&app), snapshot)
-                }
-                Some(PendingKeyOp::Cut { snapshot, text }) => {
-                    spawn_clipboard_cut(Rc::clone(&app), snapshot, text)
-                }
-                None => {}
-            }
+            key_down(&app, &event);
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
@@ -8720,6 +8770,9 @@ fn wire_listeners(
                     target.has_attribute("data-mikui-canvas-link")
                         || target.has_attribute("data-mikui-canvas-file-input")
                 })
+                || event.related_target().is_some_and(|target| {
+                    app.try_borrow().is_ok_and(|app| app.inputs.owns(&target))
+                })
             {
                 return;
             }
@@ -8736,7 +8789,18 @@ fn wire_listeners(
             // That path owns the clicked target and already holds a mutable borrow.
             let reverse = {
                 let Ok(state) = app.try_borrow() else { return };
-                if state.pointer_press_active || state.interaction.focused_node.is_some() {
+                if state.inputs.is_moving_focus() {
+                    return;
+                }
+                // Focus that comes back from a proxy is no Tab into the canvas.
+                if state.pointer_press_active
+                    || state.interaction.focused_node.is_some()
+                    || event
+                        .related_target()
+                        .is_some_and(|target| state.inputs.owns(&target))
+                {
+                    drop(state);
+                    CanvasApp::follow_focus(&app);
                     return;
                 }
                 event

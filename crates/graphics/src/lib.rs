@@ -233,9 +233,9 @@ pub use tooltip::TooltipState;
 pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 pub use walker::{
-    preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
+    painted_rect, preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
     walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,
-    walk_app_tree_windowed_with_presentation, windowed_tab_gaps, TextViewport,
+    walk_app_tree_windowed_with_presentation, windowed_tab_gaps, Composing, TextViewport,
 };
 
 pub use walker::{

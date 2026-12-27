@@ -159,6 +159,16 @@ impl super::CanvasHandle {
         read(app.core.tree(), &app.layouts)
     }
 
+    /// Test/debug: change the tree as a view or a host of the program does.
+    #[doc(hidden)]
+    pub fn debug_edit_tree(&self, edit: impl FnOnce(&mut AppTree)) {
+        CanvasApp::update(&self.inner, |app| {
+            edit(app.core.tree_mut());
+            super::fire_action_reports(app.core.tree_mut());
+            app.rebuild_and_render();
+        });
+    }
+
     /// The current offset of a preformatted Text element.
     pub fn text_scroll_offset(&self, id: NodeId) -> [f32; 2] {
         self.inner

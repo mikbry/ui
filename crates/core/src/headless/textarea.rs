@@ -20,12 +20,15 @@
 //!
 //! See [`super::text_edit`]'s own module doc for the shared design: pure
 //! logic, no host dependency, byte-offset positions always on a UTF-8 char
-//! boundary, grapheme-cluster-aware movement out of scope.
+//! boundary, movement and deletion by whole grapheme clusters.
 
-use super::text_edit::line_range;
+use super::text_edit::{
+    backspace_range, delete_range, line_range, next_cluster_boundary, prev_cluster_boundary,
+};
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::ComponentState;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Cursor/selection/composition state for a multi-line editable text area.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,7 +42,7 @@ pub struct TextareaEditState {
     /// Byte range `[start, end)` of IME preedit text currently inlined into
     /// `text`, while a composition is in progress.
     composing: Option<(usize, usize)>,
-    /// The char-count column [`Self::move_up`]/[`Self::move_down`] are
+    /// The column, counted in clusters, [`Self::move_up`]/[`Self::move_down`] are
     /// trying to land on, across a *chain* of vertical moves — set to the
     /// intended (possibly clamped-away-from) column after every vertical
     /// move, so a short line in between doesn't permanently narrow the
@@ -199,22 +202,24 @@ impl TextareaEditState {
         line_range(&self.text, pos).end
     }
 
-    /// Char count from the start of `pos`'s line up to `pos` — the
+    /// Cluster count from the start of `pos`'s line up to `pos` — the
     /// "visual column" [`Self::move_up`]/[`Self::move_down`] try to
     /// preserve across lines.
     fn column_of(&self, pos: usize) -> usize {
-        self.text[self.line_start(pos)..pos].chars().count()
+        self.text[self.line_start(pos)..pos].graphemes(true).count()
     }
 
-    /// Byte offset `column` chars into the line starting at `line_start`,
-    /// clamped to that line's own end (landing on a char boundary).
+    /// Byte offset `column` clusters into the line starting at `line_start`,
+    /// clamped to that line's own end, never inside a cluster.
     fn byte_at_column(&self, line_start: usize, column: usize) -> usize {
-        let line_end = self.line_end(line_start);
-        self.text[line_start..line_end]
-            .char_indices()
+        let mut line = &self.text[line_start..self.line_end(line_start)];
+        // A carriage return and the line feed after it are one cluster.
+        if self.text[line_start + line.len()..].starts_with('\n') {
+            line = line.strip_suffix('\r').unwrap_or(line);
+        }
+        line.grapheme_indices(true)
             .nth(column)
-            .map(|(i, _)| line_start + i)
-            .unwrap_or(line_end)
+            .map_or(line_start + line.len(), |(i, _)| line_start + i)
     }
 
     pub fn move_left(&mut self, extend_selection: bool) {
@@ -227,7 +232,7 @@ impl TextareaEditState {
                 return;
             }
         }
-        let pos = prev_char_boundary(&self.text, self.caret);
+        let pos = prev_cluster_boundary(&self.text, self.caret);
         self.set_caret(pos, extend_selection);
     }
 
@@ -241,7 +246,7 @@ impl TextareaEditState {
                 return;
             }
         }
-        let pos = next_char_boundary(&self.text, self.caret);
+        let pos = next_cluster_boundary(&self.text, self.caret);
         self.set_caret(pos, extend_selection);
     }
 
@@ -289,7 +294,11 @@ impl TextareaEditState {
 
     /// Move to the end of the current line (see [`Self::move_home`]).
     pub fn move_end(&mut self, extend_selection: bool) {
-        let pos = self.line_end(self.caret);
+        let mut pos = self.line_end(self.caret);
+        // Before the carriage return of a CRLF, which is one cluster.
+        if self.text[..pos].ends_with('\r') && self.text[pos..].starts_with('\n') {
+            pos -= 1;
+        }
         self.set_caret(pos, extend_selection);
     }
 
@@ -349,9 +358,9 @@ impl TextareaEditState {
     pub fn backspace(&mut self) {
         if self.delete_selection().is_none() && self.caret != 0 {
             self.resolve_composing_before_edit();
-            let start = prev_char_boundary(&self.text, self.caret);
-            self.text.replace_range(start..self.caret, "");
-            self.caret = start;
+            let range = backspace_range(&self.text, self.caret);
+            self.caret = range.start;
+            self.text.replace_range(range, "");
         }
         self.normalize();
     }
@@ -359,8 +368,9 @@ impl TextareaEditState {
     pub fn delete(&mut self) {
         if self.delete_selection().is_none() && self.caret != self.text.len() {
             self.resolve_composing_before_edit();
-            let end = next_char_boundary(&self.text, self.caret);
-            self.text.replace_range(self.caret..end, "");
+            let range = delete_range(&self.text, self.caret);
+            self.caret = range.start;
+            self.text.replace_range(range, "");
         }
         self.normalize();
     }
@@ -520,25 +530,6 @@ fn clamp_to_char_boundary(s: &str, pos: usize) -> usize {
     pos
 }
 
-fn prev_char_boundary(s: &str, byte_idx: usize) -> usize {
-    if byte_idx == 0 {
-        return 0;
-    }
-    s[..byte_idx]
-        .char_indices()
-        .next_back()
-        .map(|(i, _)| i)
-        .unwrap_or(0)
-}
-
-fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
-    s[byte_idx..]
-        .char_indices()
-        .nth(1)
-        .map(|(i, _)| byte_idx + i)
-        .unwrap_or(s.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,6 +597,46 @@ mod tests {
 
         state.move_up(false);
         assert_eq!(state.caret(), 3, "back to the original column 3 of line 1");
+    }
+
+    #[test]
+    fn deletion_and_vertical_moves_keep_clusters_whole() {
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let mut state = TextareaEditState::new(format!("ab\n{family}e\u{301}"));
+        state.backspace();
+        assert_eq!(state.text(), format!("ab\n{family}"));
+        state.backspace();
+        assert_eq!(state.text(), "ab\n");
+
+        // Column one of the first line is after the whole family below it.
+        let text = format!("ab\n{family}x");
+        let mut state = TextareaEditState::from_parts(text, 1, None);
+        state.move_down(false);
+        assert_eq!(state.caret(), 3 + family.len());
+        state.move_up(false);
+        assert_eq!(state.caret(), 1);
+
+        // Backspace and Delete from inside a flag take all of it.
+        let flag = "\u{1f1eb}\u{1f1f7}";
+        for delete in [false, true] {
+            let mut state = TextareaEditState::from_parts(format!("a{flag}b"), 5, None);
+            if delete {
+                state.delete();
+            } else {
+                state.backspace();
+            }
+            assert_eq!((state.text(), state.caret()), ("ab", 1));
+        }
+
+        let mut state = TextareaEditState::from_parts("x\r\ny", 0, None);
+        state.move_end(false);
+        state.backspace();
+        assert_eq!(state.text(), "\r\ny");
+
+        // The end of a line with a carriage return is not inside the break.
+        let mut state = TextareaEditState::from_parts("abc\nx\r\ny", 3, None);
+        state.move_down(false);
+        assert_eq!(state.caret(), 5);
     }
 
     #[test]

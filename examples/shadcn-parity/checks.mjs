@@ -71,6 +71,8 @@ export const CHECKS = [
   check('breadcrumb', 11),
   check('bubble', 9),
   check('button-canvas', 16),
+  // Measured on a developer machine: real input methods and keys through DevTools.
+  check('canvas-text-input', 18),
   check('calendar', 27),
   check('card', 11),
   check('carousel', 27),

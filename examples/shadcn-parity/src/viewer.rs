@@ -88,6 +88,8 @@ pub(super) fn content(id: &str) -> View {
         "skeleton" => return super::viewer_skeleton::examples(),
         "slider" => return super::viewer_slider::examples(),
         "switch" => return super::viewer_switch::examples(),
+        #[cfg(target_arch = "wasm32")]
+        "text-input" => return super::viewer_text_input::examples(),
         "switch-specimens" => return super::viewer_switch_specimens::examples(),
         "spinner" => return super::viewer_spinner::examples(),
         "button" => return super::viewer_button::buttons(),

@@ -2323,6 +2323,7 @@ impl WgpuApp {
                         WalkPaint {
                             text_offsets: None,
                             preedit,
+                            composing: None,
                             menubars,
                             popovers: Some(&self.popovers),
                             modal_viewport: None,

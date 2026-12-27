@@ -17,6 +17,8 @@ pub struct HeldText {
     /// The `preferred_column` prop of a multi-line editor.
     column: Value,
     by_view: bool,
+    /// A tool wrote it for the user, so showing it is a change to report.
+    by_user: bool,
 }
 
 impl HeldText {
@@ -83,6 +85,7 @@ impl AppTree {
             selection: Some(selection),
             column,
             by_view: false,
+            by_user: false,
         })
     }
 
@@ -205,6 +208,7 @@ impl AppTree {
             selection: Some((caret, anchor)),
             column: Value::Null,
             by_view: false,
+            by_user: false,
         });
         true
     }
@@ -260,6 +264,7 @@ impl AppTree {
             selection: Some((caret, anchor)),
             column: Value::Null,
             by_view: false,
+            by_user: false,
         });
     }
 
@@ -291,9 +296,75 @@ impl AppTree {
                 selection: offset("caret").map(|caret| (caret, offset("anchor"))),
                 column: props["preferred_column"].clone(),
                 by_view: false,
+                by_user: false,
             });
         }
         Some(now.into())
+    }
+
+    /// The `(text, caret, anchor)` that a composing editor started with, so
+    /// that the composing text can be put in place of its selection.
+    pub fn text_composition_start(&self, id: NodeId) -> Option<(&str, usize, Option<usize>)> {
+        let before = &self.compositions.get(&id)?.before;
+        let (caret, anchor) = before.selection.unwrap_or_default();
+        Some((&before.text, caret, anchor))
+    }
+
+    /// The `(text, caret, anchor)` that a write during a composition changes:
+    /// the held one, or else the one at the start. A held text without a
+    /// selection, a view's, has the one of the start, as far as it reaches.
+    pub fn pending_text(&self, id: NodeId) -> Option<(String, usize, Option<usize>)> {
+        let composition = self.compositions.get(&id)?;
+        let write = composition.held.as_ref().unwrap_or(&composition.before);
+        let selection = write.selection.or(composition.before.selection);
+        let (caret, anchor) = selection.unwrap_or_default();
+        let clamp = |at| clamp_to_char_boundary(&write.text, at);
+        let caret = clamp(caret);
+        let anchor = anchor.map(clamp).filter(|&anchor| anchor != caret);
+        Some((write.text.clone(), caret, anchor))
+    }
+
+    /// Hold a write that a tool makes for the user during a composition. It
+    /// ends as a program's write does, but if it is shown and differs from the
+    /// text at the start, it is reported once. A change of the selection alone
+    /// leaves a held text whose it was. Returns `false` when the node is not
+    /// composing.
+    pub fn hold_user_text(
+        &mut self,
+        id: NodeId,
+        text: &str,
+        caret: usize,
+        anchor: Option<usize>,
+    ) -> bool {
+        let textarea = self.is_textarea(id);
+        let Some((pending, ..)) = self.pending_text(id) else {
+            return false;
+        };
+        let Some(composition) = self.compositions.get_mut(&id) else {
+            return false;
+        };
+        let text = if textarea {
+            text.into()
+        } else {
+            strip_line_breaks(text)
+        };
+        let kept = composition.held.as_ref().filter(|_| *text == pending);
+        let (by_view, by_user) = match kept {
+            Some(held) => (held.by_view, held.by_user),
+            None => (false, *text != pending),
+        };
+        let caret = clamp_to_char_boundary(&text, caret);
+        let anchor = anchor
+            .map(|anchor| clamp_to_char_boundary(&text, anchor))
+            .filter(|&anchor| anchor != caret);
+        composition.held = Some(HeldText {
+            text: text.into_owned(),
+            selection: Some((caret, anchor)),
+            column: Value::Null,
+            by_view,
+            by_user,
+        });
+        true
     }
 
     /// Keep the text that a view gives a composing editor until the
@@ -310,6 +381,7 @@ impl AppTree {
                     selection: None,
                     column: Value::Null,
                     by_view: true,
+                    by_user: false,
                 });
             }
             None => composition.held = composition.held.take().filter(|held| !held.by_view),
@@ -319,7 +391,8 @@ impl AppTree {
     /// The input method has finished. If the text differs from the one at the
     /// start, queue one report with it and drop the held text: the handler, or
     /// the next view run, decides then. Otherwise show the held text, without
-    /// a report. Does nothing when no composition is open. A component that
+    /// a report unless a tool wrote it
+    /// ([`hold_user_text`](Self::hold_user_text)). Does nothing when no composition is open. A component that
     /// normalises its text can still ask for a dropped one with
     /// [`show_dropped_held_text`](Self::show_dropped_held_text).
     pub fn end_text_composition(&mut self, id: NodeId) {
@@ -338,7 +411,7 @@ impl AppTree {
                 self.dropped_held.insert(id, dropped);
             }
         } else if let Some(held) = held {
-            self.show_held(id, &held);
+            self.show_held(id, &held, &before.text);
         }
     }
 
@@ -365,14 +438,22 @@ impl AppTree {
         if !untouched || !unchanged(&start, &ended) {
             return false;
         }
-        self.show_held(id, &held);
+        self.show_held(id, &held, &start);
         true
     }
 
-    fn show_held(&mut self, id: NodeId, held: &HeldText) {
+    /// `start` is the text at the start of the composition.
+    fn show_held(&mut self, id: NodeId, held: &HeldText, start: &str) {
         self.write_editor(id, held);
-        if let Some(shown) = self.editor_text(id) {
+        let Some(shown) = self.editor_text(id) else {
+            return;
+        };
+        if !held.by_user {
             self.shown_held.insert(id, shown.text);
+        } else if shown.text != start {
+            // A component must see this as the user's change, so it is not
+            // among the shown ones.
+            self.push_text_report(id);
         }
     }
 
@@ -414,8 +495,28 @@ impl AppTree {
         };
         self.write_editor(id, &before);
         if let Some(held) = held {
-            self.show_held(id, &held);
+            self.show_held(id, &held, &before.text);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_in_a_views_held_text_leaves_it_the_views() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let id = tree
+            .push_text_field(root, "a", "", "", false, false, None)
+            .unwrap();
+        tree.begin_text_composition(id);
+        tree.hold_text(id, Some("view".into()));
+        assert!(tree.hold_user_text(id, "view", 1, None));
+        // The view no longer decides the text.
+        tree.hold_text(id, None);
+        assert!(tree.held_text(id).is_none());
     }
 }
