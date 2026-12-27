@@ -1177,3 +1177,97 @@ async fn a_hidden_date_field_that_composes_still_updates_its_picker() {
     settle().await;
     assert_eq!(*values.borrow(), ["2030"]);
 }
+
+/// A clipboard of the test's own, which records what is asked of it, until dropped.
+struct Clipboard(js_sys::Array);
+
+impl Clipboard {
+    fn new() -> Self {
+        let asked = js_sys::Array::new();
+        script(
+            "Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+                writeText: text => { el.push(text); return Promise.resolve(); },
+                readText: () => { el.push('read'); return Promise.resolve('bye'); },
+            }})",
+            &asked,
+            &JsValue::NULL,
+            &JsValue::NULL,
+        );
+        Self(asked)
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.0.iter().filter_map(|text| text.as_string()).collect()
+    }
+}
+
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        script(
+            "delete navigator.clipboard",
+            &JsValue::NULL,
+            &JsValue::NULL,
+            &JsValue::NULL,
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn cut_and_paste_leave_a_read_only_editor_and_the_clipboard_alone() {
+    let page = mount(
+        Mikui::new()
+            .child(
+                TextField::new("secret")
+                    .accessible_name("Name")
+                    .class("readonly"),
+            )
+            .child(
+                Textarea::new("secret")
+                    .accessible_name("Message")
+                    .class("readonly"),
+            )
+            .child(TextField::new("secret").accessible_name("Late")),
+    )
+    .await;
+    let clipboard = Clipboard::new();
+    let editors = page.editors();
+    let shortcut = |element: &Element, key: &str| {
+        script(
+            "el.dispatchEvent(new KeyboardEvent('keydown',
+                {key: a, ctrlKey: true, bubbles: true, cancelable: true}))",
+            element,
+            &key.into(),
+            &JsValue::NULL,
+        );
+    };
+    for (name, &id) in ["Name", "Message"].into_iter().zip(&editors) {
+        page.press(id);
+        let element = page.proxy_named(name);
+        assert_eq!(*proxy(), element);
+        select(&element, 0, 6).await;
+        let before = clipboard.asked().len();
+        shortcut(&element, "x");
+        shortcut(&element, "v");
+        settle().await;
+        assert_eq!(clipboard.asked()[before..], [""; 0], "{name}");
+        assert_eq!(page.text(id), "secret", "{name}");
+        // Copy still works.
+        shortcut(&element, "c");
+        settle().await;
+        assert_eq!(clipboard.asked()[before..], ["secret"], "{name}");
+    }
+
+    // Made read-only while the clipboard is written: the text stays.
+    let late = editors[2];
+    page.press(late);
+    let element = page.proxy_named("Late");
+    select(&element, 0, 6).await;
+    let before = clipboard.asked().len();
+    shortcut(&element, "x");
+    assert_eq!(clipboard.asked()[before..], ["secret"]);
+    page.handle.debug_edit_tree(|tree| {
+        tree.set_class(late, "readonly").unwrap();
+    });
+    settle().await;
+    assert_eq!(page.text(late), "secret");
+}

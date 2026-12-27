@@ -4055,6 +4055,10 @@ impl CanvasApp {
                 }
                 Key::Char('x') | Key::Char('X') => {
                     event.prevent_default();
+                    // Before the clipboard is touched.
+                    if focused_editor_is_read_only(self.core.tree()) {
+                        return None;
+                    }
                     // Nothing for a password or without a selection.
                     copy_focused_text_field_selection(self.core.tree())?;
                     // #447 review regression: the snapshot here is what
@@ -4067,6 +4071,9 @@ impl CanvasApp {
                 }
                 Key::Char('v') | Key::Char('V') => {
                     event.prevent_default();
+                    if focused_editor_is_read_only(self.core.tree()) {
+                        return None;
+                    }
                     // #447 review regression: the snapshot here is what
                     // `paste_into_focused_text_field_if_unchanged`
                     // re-checks once the deferred read resolves — see
@@ -6810,6 +6817,13 @@ fn focused_text_field_snapshot(tree: &AppTree) -> Option<FocusedTextFieldSnapsho
     }
 }
 
+/// A read-only editor is copied from, never cut or pasted into.
+fn focused_editor_is_read_only(tree: &AppTree) -> bool {
+    tree.focused_text_field()
+        .and_then(|id| mikui_core::text_access::editor_state(tree, id))
+        .is_some_and(|editor| editor.read_only)
+}
+
 /// Ctrl/Cmd+C's and +X's shared read-only half (#447): extract the
 /// focused `TextField`'s selection via `TextEditState::copy`, same
 /// `from_parts`-on-the-node's-current-value shape as
@@ -6879,8 +6893,12 @@ fn is_focused_textarea(tree: &AppTree, field: NodeId) -> bool {
 /// matters: deleting a selection the OS clipboard never actually received
 /// would be silent data loss, a regression #447 must not introduce.
 /// Returns `false` in the same cases [`copy_focused_text_field_selection`]
-/// returns `None` in.
+/// returns `None` in, and for a read-only editor.
 fn delete_focused_text_field_selection(tree: &mut AppTree) -> bool {
+    // Asked again: it can turn read-only while the clipboard is written.
+    if focused_editor_is_read_only(tree) {
+        return false;
+    }
     let Some(id) = tree.focused_text_field() else {
         return false;
     };
@@ -6991,7 +7009,7 @@ fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
 ///
 /// Returns whether anything was applied — `false` (same cases as
 /// [`copy_focused_text_field_selection`]) when nothing is focused or the
-/// focused node is disabled or has gone stale; unlike that function,
+/// focused node is disabled, read-only or has gone stale; unlike that function,
 /// there's no selection-less no-op case here, since pasting with no
 /// selection is still a valid insertion at the caret. An **empty**
 /// `text` is a no-op too (review follow-up on #447) — `navigator.
@@ -7006,7 +7024,7 @@ fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
 ///
 /// [`PlatformHost::paste_from_clipboard`]: mikui_core::platform::PlatformHost::paste_from_clipboard
 fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
-    if text.is_empty() {
+    if text.is_empty() || focused_editor_is_read_only(tree) {
         return false;
     }
     let Some(id) = tree.focused_text_field() else {

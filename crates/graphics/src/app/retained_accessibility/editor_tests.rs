@@ -1069,3 +1069,88 @@ fn a_change_of_the_text_or_the_selection_of_an_editor_is_seen() {
         assert!(written.text, "{name}");
     }
 }
+
+#[test]
+fn the_keyboard_follows_a_textarea_that_the_program_focuses() {
+    let pressed = Seen::default();
+    let send = log(&pressed);
+    let mut owner = owner(
+        Mikui::new()
+            .child(Textarea::new("text"))
+            .child(Button::new("Send").on_press(move || send("sent".into()))),
+    );
+    let area = find(
+        &owner,
+        |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"),
+    );
+    let button = find(&owner, |kind| matches!(kind, NodeKind::Button(_)));
+    owner.change(|app| {
+        app.focus_node(button);
+    });
+    frame(&mut owner);
+    core(&owner).borrow_mut().tree_mut().focus_text_field(area);
+    frame(&mut owner);
+    assert_eq!(owner.app.borrow().interaction.focused_node, Some(area));
+    owner.change(|app| {
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        app.route_activation_key(enter, true, false, false);
+        app.route_activation_key(enter, false, false, false);
+    });
+    assert!(pressed.borrow().is_empty());
+
+    core(&owner).borrow_mut().tree_mut().blur_text_field();
+    frame(&mut owner);
+    assert_eq!(owner.app.borrow().interaction.focused_node, None);
+}
+
+#[test]
+fn enter_in_a_window_leaves_a_button_once_the_program_focuses_an_editor() {
+    let editors = [
+        || Mikui::new().child(TextField::new("text")),
+        || Mikui::new().child(Textarea::new("text")),
+    ];
+    for editor in editors {
+        let pressed = Seen::default();
+        let send = log(&pressed);
+        let core = editor().child(Button::new("Send").on_press(move || send("sent".into())));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let core = app.core().unwrap().clone();
+        let (editor, button) = {
+            let core = core.borrow();
+            let children = &core.tree().get(core.tree().root()).unwrap().children;
+            (children[0], children[1])
+        };
+        app.focus_node(button);
+        core.borrow_mut().tree_mut().focus_text_field(editor);
+        app.update_frame();
+        // The window asks this first of every Enter.
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert_eq!(app.route_activation_key(enter, true, false, false), None);
+        app.route_activation_key(enter, false, false, false);
+        assert!(pressed.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_dialog_that_opens_on_a_textarea_gives_it_the_text_focus() {
+    let mut owner =
+        owner(Mikui::new().child(
+            Dialog::new("Open", "Note").child(Textarea::new("").accessible_name("Note text")),
+        ));
+    let trigger = find(&owner, |kind| {
+        matches!(kind, NodeKind::Custom { type_name, .. }
+            if type_name == "alert_dialog_trigger")
+    });
+    let area = find(
+        &owner,
+        |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"),
+    );
+    assert!(owner.app.borrow_mut().open_alert_dialog_if_trigger(trigger));
+    frame(&mut owner);
+    assert_eq!(owner.app.borrow().interaction.focused_node, Some(area));
+    assert_eq!(
+        core(&owner).borrow().tree().focused_text_field(),
+        Some(area)
+    );
+}

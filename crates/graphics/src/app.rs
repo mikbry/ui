@@ -4477,12 +4477,8 @@ impl WgpuApp {
             };
             self.restore_modal_focus(cancel_id.or(Some(node_id)));
             if let Some(id) = cancel_id {
-                if matches!(
-                    core.borrow().tree().get(id).map(|node| &node.kind),
-                    Some(NodeKind::TextField(_))
-                ) {
-                    core.borrow_mut().tree_mut().focus_text_field(id);
-                }
+                // A field or a textarea takes the text focus too.
+                self.handle_text_field_focus_click(Some(id));
             }
         }
         opened
@@ -4808,7 +4804,7 @@ impl WgpuApp {
         self.set_focused_node(None) || armed != self.armed_node
     }
 
-    // A host can focus or blur a built-in editor through AppTree alone.
+    // A program can focus or blur a built-in editor through AppTree alone.
     // Align keyboard focus before painting so the walk, caret and IME agree.
     #[cfg(not(target_arch = "wasm32"))]
     fn reconcile_owner_text_field_focus(&mut self) {
@@ -4816,17 +4812,19 @@ impl WgpuApp {
         let focus = {
             let core = core.borrow();
             let tree = core.tree();
-            let editor = tree.focused_text_field().filter(|&id| {
-                matches!(
-                    tree.get(id).map(|node| &node.kind),
-                    Some(NodeKind::TextField(_))
-                )
-            });
-            editor.or_else(|| {
-                self.interaction.focused_node.filter(|&id| {
-                    tree.get(id)
-                        .is_some_and(|node| !matches!(node.kind, NodeKind::TextField(_)))
+            // What `focused_text_field` can name: a field or a textarea.
+            let is_editor = |id| {
+                tree.get(id).is_some_and(|node| match &node.kind {
+                    NodeKind::TextField(_) => true,
+                    NodeKind::Custom { type_name, .. } => type_name == "textarea",
+                    _ => false,
                 })
+            };
+            let editor = tree.focused_text_field().filter(|&id| is_editor(id));
+            editor.or_else(|| {
+                self.interaction
+                    .focused_node
+                    .filter(|&id| tree.get(id).is_some() && !is_editor(id))
             })
         };
         if focus != self.interaction.focused_node {
@@ -5004,6 +5002,11 @@ impl WgpuApp {
                 .get(id)
                 .is_some_and(crate::components::navigation_menu::retained::enabled)
         {
+            return None;
+        }
+        // An editor that the program focused takes the key. Only an owner's
+        // frame moves the keyboard focus there.
+        if tree.focused_text_field().is_some_and(|editor| editor != id) {
             return None;
         }
         (self.overlay_allows(tree, id)
