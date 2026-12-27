@@ -2433,15 +2433,14 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                 }
                 if wraps_label {
                     element.set_attribute("for", &input.id())?;
-                    if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
-                        let id = format!("mikui-field-label-{}", input.id());
-                        caption.set_id(&id);
-                        input.set_attribute("aria-labelledby", &id)?;
-                    }
                 }
-                // A radiogroup has no native label target. Keep its own
-                // option labels intact and name the group by its caption.
-                if input.get_attribute("role").as_deref() == Some("radiogroup") {
+                // The caption alone names the control. A `<label>` around it,
+                // the card or the control's own, would add its text to the
+                // name. A radiogroup has no native label target, and its
+                // option labels stay as they are.
+                if input.closest("label")?.is_some()
+                    || input.get_attribute("role").as_deref() == Some("radiogroup")
+                {
                     if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
                         let id = format!("mikui-field-label-{}", input.id());
                         caption.set_id(&id);

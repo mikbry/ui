@@ -172,11 +172,23 @@ const ENDS = [
   { name: 'SIGKILL to the process group', signal: 'SIGKILL', group: true },
   // As run-checks.mjs stops a check: every process that descends from it.
   { name: 'SIGKILL to the process tree', signal: 'SIGKILL', tree: true },
+  // Frozen helpers cannot notice that their browser is gone.
+  { name: 'SIGKILL, helpers outlive the browser', signal: 'SIGKILL', orphans: true },
   // The stand-in never opens its port and ignores SIGTERM.
   { name: 'SIGKILL during startup', signal: 'SIGKILL', fake: true },
 ];
 
-async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, tree, fake: standIn }) {
+// `pid` and everything that descends from it.
+function processTree(pid) {
+  const rows = execFileSync('ps', ['-A', '-ww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1 << 26 })
+    .split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean)
+    .map(row => ({ pid: Number(row[1]), parent: Number(row[2]), command: row[3] }));
+  const found = rows.filter(row => row.pid === pid);
+  for (let i = 0; i < found.length; i++) found.push(...rows.filter(row => row.parent === found[i].pid));
+  return found;
+}
+
+async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, tree, orphans, fake: standIn }) {
   const start = performance.now();
   const dir = join(root, `end-${ENDS.findIndex(end => end.name === name)}`);
   await mkdir(dir);
@@ -193,7 +205,7 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
   `], { detached: Boolean(group), stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CHROME_BIN: standIn ? fake : chrome, REAL_CHROME: realChrome, TMPDIR: dir,
       PARITY_PORT: '', LAUNCH_MODE: 'timeout', LAUNCH_MARKER: join(dir, 'launch-stand-in') } });
-  let output = '', ended = null;
+  let output = '', ended = null, helpers = [];
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
   child.once('exit', (...args) => { ended = args; });
@@ -212,10 +224,24 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
       assert(alive(launch.pid) && existsSync(launch.profile), 'the browser runs before the script ends');
       const targets = [group ? -child.pid : child.pid];
       if (tree) {
-        const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
-          .map(line => line.trim().split(/\s+/).map(Number));
-        for (let i = 0; i < targets.length; i++) targets.push(...rows.filter(row => row[1] === targets[i]).map(row => row[0]));
+        targets.push(...processTree(child.pid).slice(1).map(row => row.pid));
         assert(targets.includes(launch.pid), 'the browser descends from the script');
+      }
+      if (!standIn) {
+        helpers = processTree(launch.pid).slice(1).map(row => row.pid);
+        assert(helpers.length > 0, 'the browser has helper processes');
+      }
+      if (orphans) {
+        // Not those that only end with a pipe, such as a launcher's `cat`.
+        const frozen = processTree(launch.pid).slice(1).filter(row => row.command.includes(launch.profile));
+        assert(frozen.length > 0, 'the browser has helper processes of this profile');
+        for (const { pid } of frozen) process.kill(pid, 'SIGSTOP');
+        process.kill(launch.pid, 'SIGKILL');
+        await until(() => !alive(launch.pid), 5000);
+        await new Promise(done => setTimeout(done, 500));
+        // The system may end some of them with their parent.
+        assert(frozen.some(({ pid }) => alive(pid)), 'helpers outlive their browser');
+        helpers = [...new Set([...helpers, ...frozen.map(row => row.pid)])];
       }
       for (const pid of targets) try { process.kill(pid, signal); } catch { /* Already gone. */ }
     }
@@ -224,12 +250,14 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
     const started = await launches();
     assert.equal(started.length, browsers, output);
     // Below the 20 s after which the stand-in ends itself.
-    const left = () => started.flatMap(({ pid, profile }) =>
-      [alive(pid) && 'process', existsSync(profile) && 'profile folder'].filter(Boolean));
+    const left = () => [...started.flatMap(({ pid, profile }) =>
+      [alive(pid) && 'process', existsSync(profile) && 'profile folder'].filter(Boolean)),
+    ...helpers.filter(alive).map(() => 'helper process')];
     await until(() => left().length === 0, 10000);
     assert.deepEqual(left(), [], 'left behind');
   } finally {
     if (!ended) child.kill('SIGKILL');
+    for (const pid of helpers) if (alive(pid)) process.kill(pid, 'SIGKILL');
     for (const { pid, profile } of await launches()) {
       if (alive(pid)) process.kill(pid, 'SIGKILL');
       await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
