@@ -2308,7 +2308,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     use mikui_runtime::view_geometry::{
         AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
         FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
-        ReverseRow, ShownAt, Square, TextContentHeight,
+        ReverseRow, ShownAt, Square, TextContentHeight, Unbordered,
     };
     use mikui_style::element::{
         BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
@@ -2333,6 +2333,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<CornerAdornment>(source, id, target, new_id);
     copy::<Square>(source, id, target, new_id);
     copy::<Frameless>(source, id, target, new_id);
+    copy::<Unbordered>(source, id, target, new_id);
     copy::<ResponsiveRow>(source, id, target, new_id);
     copy::<TextContentHeight>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);

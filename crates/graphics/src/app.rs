@@ -137,6 +137,8 @@ mod overlay_accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlays;
 #[cfg(not(target_arch = "wasm32"))]
+mod select_lists;
+#[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
@@ -702,6 +704,11 @@ pub struct WgpuApp {
     /// itself is read from the current frame on every move.
     #[cfg(not(target_arch = "wasm32"))]
     slider_drag: Option<(NodeId, f32)>,
+    /// What an open Select list remembers between events.
+    #[cfg(not(target_arch = "wasm32"))]
+    lists: crate::select_host::ListHost,
+    #[cfg(not(target_arch = "wasm32"))]
+    list_epoch: std::time::Instant,
     /// `(node, cursor, instant, click_count)` from the most recent
     /// `MouseInput::Pressed` that resolved to a live, enabled `TextField`
     /// — a plain single click via [`WgpuApp::begin_text_field_drag`], a
@@ -938,7 +945,6 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::is_keyboard_focusable_custom;
 
-/// Maps the shared pointer cursor onto the corresponding Winit icon.
 #[cfg(not(target_arch = "wasm32"))]
 fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
     match cursor {
@@ -1194,6 +1200,10 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             slider_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
+            lists: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            list_epoch: std::time::Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
             last_press: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
@@ -1248,8 +1258,6 @@ impl WgpuApp {
         registry: WgpuRendererRegistry,
     ) -> Self {
         let mut app = Self::new(Scene::new(Size::new(1280.0, 720.0)));
-        let mut core = core;
-        mikui_core::components::overlay::keep_select_inline(core.tree_mut());
         app.core = Some(Rc::new(RefCell::new(core)));
         app.registry = Some(registry);
         app
@@ -2453,6 +2461,7 @@ impl WgpuApp {
             // The walk painted the ring; keys go to the focused divider.
             registry.resizable.set_focus(self.interaction.focused_node);
             self.record_overlay_extents(&output.layouts);
+            crate::select_host::keep_places(core.borrow_mut().tree_mut(), &output.select_lists);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
@@ -2875,6 +2884,7 @@ impl WgpuApp {
                 if self.open_rich_trigger().is_some() {
                     self.hover_context_row(cursor);
                 }
+                self.list_moved(cursor);
                 self.hover_menubar(cursor);
                 self.update_scroll_thumb_drag(cursor);
                 self.update_slider_drag(cursor);
@@ -3130,6 +3140,9 @@ impl WgpuApp {
         self.menubars.cancel_press();
         self.cancel_context_press();
         self.toasts.cancel();
+        if self.scene.viewport != new_viewport {
+            self.list_resized();
+        }
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
             if let Some(core) = self.core.as_ref() {
@@ -3637,6 +3650,7 @@ impl WgpuApp {
         self.interaction
             .scroll_offsets
             .insert(scroll_id, new_offset);
+        self.list_wheeled();
         true
     }
 
@@ -3764,7 +3778,11 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
-            if !self.overlay_allows_scroll_at(scroll_id, cursor) {
+            if !self.overlay_allows_scroll_at(scroll_id, cursor)
+                || self.core.as_ref().is_some_and(|core| {
+                    crate::select_host::hides_scrollbar(core.borrow().tree(), scroll_id)
+                })
+            {
                 continue;
             }
             // #513 review round 8: `viewport` is the walk's *one*
@@ -4191,7 +4209,9 @@ impl WgpuApp {
             let interactive_view = matches!(node.kind, NodeKind::View(_))
                 && mikui_core::components::view_input::ViewInput::focus_target(tree, id)
                     == Some(id);
-            if walked.contains(&id) && (interactive_view || crate::walker::is_tab_stop(tree, node))
+            if walked.contains(&id)
+                && (interactive_view || crate::walker::is_tab_stop(tree, node))
+                && !crate::select_host::is_list_viewport(tree, id)
             {
                 out.push(id);
             }
@@ -4244,6 +4264,7 @@ impl WgpuApp {
     /// Both native hosts must retire open popups and held input on window blur.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_window_input(&mut self) -> bool {
+        self.lists.cancel();
         self.cancel_pending_gestures()
             | self.blur_navigation_menus()
             | self.blur_combobox()
@@ -4292,6 +4313,10 @@ impl WgpuApp {
         self.menubars.cancel_press();
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
+            return true;
+        }
+        if self.close_list_on_escape() {
+            self.cancel_pending_gestures();
             return true;
         }
         if self.escape_rich_submenu()
@@ -4599,6 +4624,7 @@ impl WgpuApp {
             core_ref.tree().get(node).map(|n| &n.kind),
             Some(NodeKind::Custom { type_name, props })
                 if type_name == "select"
+                    && !mikui_core::components::select::is_list(props)
                     && props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
         )
     }
@@ -4673,6 +4699,12 @@ impl WgpuApp {
             Some(leaving) => self.close_select_if_open(leaving),
             None => false,
         };
+        let closed_a_list = match (self.interaction.focused_node, &self.core) {
+            (Some(leaving), Some(core)) => {
+                crate::select_host::focus_left(core.borrow_mut().tree_mut(), leaving, new_focus)
+            }
+            _ => false,
+        };
         let closed_a_menu =
             self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
         self.interaction.focused_node = new_focus;
@@ -4688,6 +4720,7 @@ impl WgpuApp {
         navigation_closed
             || combo_closed
             || closed_a_select
+            || closed_a_list
             || closed_a_menu
             || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
     }
@@ -5127,7 +5160,13 @@ impl WgpuApp {
     ))]
     fn begin_native_press(&mut self, id: NodeId) -> Option<std::sync::Weak<()>> {
         self.bind_interaction();
-        if self.interaction.focused_node != Some(id) {
+        // A press inside a Select's list leaves the focus in it: moving it
+        // away would close the list before the press lands.
+        let in_list = self.core.as_ref().is_some_and(|core| {
+            mikui_core::components::select::list_trigger(core.borrow().tree(), id)
+                .is_some_and(|trigger| trigger != id)
+        });
+        if self.interaction.focused_node != Some(id) && !in_list {
             self.sync_focused_node_on_click(Some(id));
             self.handle_text_field_focus_click(Some(id));
         }
@@ -5978,16 +6017,17 @@ impl WgpuApp {
             let core_ref = core.borrow();
             match core_ref.tree().get(focused).map(|node| &node.kind) {
                 Some(NodeKind::Custom { type_name, props })
-                    if matches!(
-                        type_name.as_str(),
-                        "chart"
-                            | "menu_list"
-                            | "toggle_button"
-                            | "checkbox"
-                            | "radio_group"
-                            | "select"
-                            | "tabs"
-                    ) =>
+                    if !mikui_core::components::select::is_list(props)
+                        && matches!(
+                            type_name.as_str(),
+                            "chart"
+                                | "menu_list"
+                                | "toggle_button"
+                                | "checkbox"
+                                | "radio_group"
+                                | "select"
+                                | "tabs"
+                        ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
                     (type_name.clone(), is_open)
@@ -6640,7 +6680,14 @@ impl WgpuApp {
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
         // below, since those aren't exempt from the modal either (see
         // `mouse_input_allowed_given_open_alert_dialog`'s own doc).
-        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
+        // An open list may reach past the dialog that holds it.
+        if !self.over_open_list(cursor) && !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        {
+            // A list closes on its own, before the dialog around it.
+            if self.close_list_on_escape() {
+                self.left_press = LeftPress::Cancelled;
+                return true;
+            }
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
             return self.cancel_pending_gestures() || key_cancelled || had_preedit;
@@ -6693,6 +6740,10 @@ impl WgpuApp {
         };
         if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
+        }
+        if let Some(changed) = self.list_press(cursor) {
+            self.left_press = LeftPress::Active;
+            return changed || needs_redraw;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
@@ -6846,6 +6897,12 @@ impl WgpuApp {
         // Retire both owners before any early return or dispatch. A release
         // can itself toggle the Sidebar or dismiss a dialog and cancel input.
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
+        // Before the cancelled check: a highlight that follows a drag cancels
+        // other gestures.
+        if let Some(changed) = self.list_release(cursor) {
+            self.left_press = LeftPress::default();
+            return changed;
+        }
         if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
         }
@@ -7101,6 +7158,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_cursor_left(&mut self) -> bool {
         self.bind_interaction();
+        let list_changed = self.list_moved(crate::types::Point::new(-1., -1.));
         if self.comboboxes.press.take().is_some() {
             self.left_press = LeftPress::Cancelled;
         }
@@ -7118,7 +7176,7 @@ impl WgpuApp {
         // showing an I-beam/pointer the OS is no longer actually painting
         // over this window at all.
         self.update_cursor_icon();
-        self.update_navigation_hover() || hover_changed || armed_changed
+        self.update_navigation_hover() || hover_changed || armed_changed || list_changed
     }
 
     /// Blur whichever `TextField` is focused, if any (#312). Returns
@@ -9056,7 +9114,8 @@ impl WgpuApp {
                 // every move — unlike the M2 redraw bridge just below,
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
-                    if self.hover_context_row(cursor)
+                    if self.list_moved(cursor)
+                        || self.hover_context_row(cursor)
                         || self.hover_menubar(cursor)
                         || self.update_scroll_thumb_drag(cursor)
                     {
@@ -9493,7 +9552,8 @@ impl WgpuApp {
         self.bind_interaction();
         let now = self.clock.now();
         let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
-        let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
+        let list_stepped = self.list_tick();
+        let mut due = list_stepped || hover_changed || std::mem::take(&mut self.redraw_requested);
         due |= !self.surface_occluded && self.skipped_frames.take_due(now);
         // An expired retry is consumed here, as in the winit tick, so a frame
         // that keeps skipping re-arms it with a fresh delay instead of
@@ -9505,6 +9565,7 @@ impl WgpuApp {
         let mut deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
+            .chain(self.list_deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
                 self.animations
@@ -9584,7 +9645,8 @@ impl WgpuApp {
         // nothing to do with whether a text field happens to be focused,
         // so it must never be skipped by that return.
         let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
-        if self.refresh_toasts(now) || hover_changed {
+        let list_stepped = self.list_tick();
+        if self.refresh_toasts(now) || hover_changed || list_stepped {
             self.rebuild_scene_from_tree();
             self.redraw_window();
         }
@@ -9596,6 +9658,7 @@ impl WgpuApp {
         let next_deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
+            .chain(self.list_deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
                 self.animations
@@ -11347,7 +11410,7 @@ mod tests {
             FieldControl::from(TextField::new("")),
             Checkbox::new().into(),
             Textarea::default().into(),
-            Select::new().option("One").into(),
+            Select::native("Fruit").option("One").into(),
             RadioGroup::new().option("One").into(),
         ] {
             let field = Field::new("Choice", control)
@@ -11534,12 +11597,15 @@ mod tests {
                 .child(Field::new("Bio", Textarea::new("").placeholder("About")))
                 .child(Field::new(
                     "Locked",
-                    Select::new().option("EN").disabled(true),
+                    Select::native("Fruit").option("EN").disabled(true),
                 ))
                 .child(
-                    Field::new("Language", Select::new().option("EN").option("FR"))
-                        .description("For mail")
-                        .errors(["Required"]),
+                    Field::new(
+                        "Language",
+                        Select::native("Fruit").option("EN").option("FR"),
+                    )
+                    .description("For mail")
+                    .errors(["Required"]),
                 )
                 .child(
                     Field::new(
@@ -11664,8 +11730,8 @@ mod tests {
             .child(Checkbox::new().disabled(true))
             .child(RadioGroup::new().option("x").option("y"))
             .child(RadioGroup::new().option("x").disabled(true))
-            .child(Select::new().option("x").option("y"))
-            .child(Select::new().option("x").disabled(true))
+            .child(Select::native("Fruit").option("x").option("y"))
+            .child(Select::native("Fruit").option("x").disabled(true))
             .child(Tabs::new().tab("A", mikui_core::components::View::new()))
             .child(
                 Tabs::new()
@@ -11720,7 +11786,7 @@ mod tests {
         let core = CoreMikui::new()
             .child(Checkbox::new())
             .child(RadioGroup::new().option("x").option("y"))
-            .child(Select::new().option("x").option("y"))
+            .child(Select::native("Fruit").option("x").option("y"))
             .child(Tabs::new().tab("A", mikui_core::components::View::new()));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
@@ -12168,7 +12234,8 @@ mod tests {
         use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
-        let core = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
+        let core =
+            CoreMikui::new().child(Select::native("Fruit").option("x").option("y").option("z"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -12243,8 +12310,8 @@ mod tests {
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
         let core = CoreMikui::new()
-            .child(Select::new().option("x").option("y").option("z"))
-            .child(Select::new().option("p").option("q").option("r"));
+            .child(Select::native("Fruit").option("x").option("y").option("z"))
+            .child(Select::native("Fruit").option("p").option("q").option("r"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -12861,616 +12928,6 @@ mod tests {
              {:?} vs box {:?}",
             hit.rect,
             scroll_rect
-        );
-    }
-
-    /// #581 review round 8: "Tabbing away from an open Select can leave
-    /// the next focused control offscreen. I reproduced this in native
-    /// WGPU with two Selects inside a 128 px ScrollArea. Closing the
-    /// first Select moves the second upward, but `scroll_into_view`
-    /// uses the layout from before the list collapsed." `apply_tab_press`
-    /// (round 7) closes the select focus is leaving via
-    /// [`WgpuApp::set_focused_node`] *before* calling
-    /// [`WgpuApp::scroll_into_view`] on the newly focused node — but
-    /// closing the select changes the open select's own measured
-    /// height ([`crate::components::SELECT_OPTION_ROW_HEIGHT_PX`]
-    /// per option), which shifts every later sibling's layout position.
-    /// Without recomputing layout first, `scroll_into_view` read
-    /// `self.layouts` as it stood *while the list was still open* —
-    /// computing a scroll target for where the next control used to be,
-    /// not where it actually ends up once the list collapses.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout() {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-
-        // `h-32` (128px) matches the review's own repro exactly. Two
-        // closed selects (36px trigger each, 72px total) comfortably fit
-        // inside it with no scrolling needed at all; the first select
-        // open with 3 options grows to 36 + 3*32 = 132px, pushing the
-        // second select's trigger down to 132..168 -- past the 128px
-        // viewport, needing a scroll. Once the first select closes again
-        // (back to 36px), the second select's *real* position is back at
-        // 36..72, which needs no scroll at all.
-        let core = CoreMikui::new().child(
-            ScrollArea::new()
-                .class("h-32")
-                .child(Select::new().option("a").option("b").option("c"))
-                .child(Select::new().option("x").option("y").option("z")),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        assert_eq!(
-            order.len(),
-            3,
-            "the ScrollArea itself, plus both selects, are all Tab stops: {order:?}"
-        );
-        let (select1_id, select2_id) = (order[1], order[2]);
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select1_id));
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "fixture precondition: both closed selects fit without scrolling"
-        );
-
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
-        app.rebuild_scene_from_tree();
-        let props_of = |app: &WgpuApp, id: NodeId| -> serde_json::Value {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            match &core_ref.tree().get(id).unwrap().kind {
-                NodeKind::Custom { props, .. } => props.clone(),
-                _ => panic!("expected a Custom select node"),
-            }
-        };
-        assert_eq!(
-            props_of(&app, select1_id)
-                .get("open")
-                .and_then(|v| v.as_bool()),
-            Some(true),
-            "fixture precondition: the first select is open"
-        );
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select2_id));
-        assert_eq!(
-            props_of(&app, select1_id)
-                .get("open")
-                .and_then(|v| v.as_bool()),
-            Some(false),
-            "fixture precondition: leaving the first select via Tab closed it"
-        );
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "the second select's *real*, post-close position (36..72) already fits the \
-             128px viewport -- scrolling against the stale, still-open layout (where it \
-             sat at 132..168) would wrongly scroll down by 40px"
-        );
-
-        app.rebuild_scene_from_tree();
-        let hit = app
-            .hit_tests
-            .iter()
-            .find(|h| h.node == select2_id)
-            .expect("the second select must be hit-testable -- not scrolled out of view")
-            .clone();
-        assert!(
-            hit.rect.origin.y >= scroll_rect.origin.y - 0.01
-                && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
-            "the newly focused second select must land fully inside the ScrollArea's own \
-             box: {:?} vs box {:?}",
-            hit.rect,
-            scroll_rect
-        );
-    }
-
-    /// #581 review round 9: "In a 128 px ScrollArea, opening a three-
-    /// option Select and pressing Down twice moves the highlight to a
-    /// row spanning 100–132 px even when the trigger starts at the
-    /// top... The key handlers update the highlight and redraw without
-    /// scrolling it into view, so Enter can commit an option the user
-    /// cannot see." Matches the review's own exact numbers: a 36px
-    /// trigger plus three 32px option rows means row 0 is 36..68, row 1
-    /// is 68..100, row 2 is 100..132 — opening the select (highlight
-    /// defaults to the selected option, 0) then pressing `ArrowDown`
-    /// twice lands the highlight on row 2, which overruns the 128px
-    /// viewport by exactly 4px.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view() {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new()
-                .class("h-32")
-                .child(Select::new().option("a").option("b").option("c")),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        assert_eq!(
-            order.len(),
-            2,
-            "the ScrollArea itself, plus the one select, are the only Tab stops: {order:?}"
-        );
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-
-        // Open the select -- `Enter` on a closed select opens it,
-        // defaulting the highlight to the selected option (0, "a").
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
-        app.rebuild_scene_from_tree();
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "fixture precondition: opening the select (highlight on row 0, 36..68) \
-             needs no scroll at all"
-        );
-
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
-        app.rebuild_scene_from_tree();
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "fixture precondition: moving the highlight to row 1 (68..100) still needs \
-             no scroll"
-        );
-
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
-        app.rebuild_scene_from_tree();
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            6.0,
-            "row 2 (100..132 in the ScrollArea's own outer box) overruns its real, \
-             border-inset content viewport by 6px (4px of raw overrun plus the \
-             ScrollArea's own border inset on each edge, same discrepancy the sibling \
-             tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout \
-             test above already documents) -- the second ArrowDown must scroll the \
-             ScrollArea down by that much so the newly highlighted row is fully \
-             visible, not just the rest of the open list"
-        );
-    }
-
-    /// #581 review round 10: "Select can open with its highlighted
-    /// option clipped in both native wgpu and WebGPU canvas. Put a
-    /// three-option Select with the last option selected inside a
-    /// ScrollArea with class h-32. Enter and Space open the list
-    /// without attempting to scroll. Arrow Up and Arrow Down attempt to
-    /// scroll before the layout rebuild, so the closed list's content
-    /// height still caps the scroll offset." Unlike the round 9 test
-    /// above, this one does *not* call `rebuild_scene_from_tree` itself
-    /// between key presses -- the real caller
-    /// (`WgpuApp::window_event`'s keyboard handler) only ever rebuilds
-    /// *after* `apply_custom_control_key_down` returns, so a fix that
-    /// only works when the test's own extra rebuild papers over the
-    /// stale geometry would still regress in the field. With "c" (index
-    /// 2) selected, opening the select alone -- with no ArrowDown/
-    /// ArrowUp at all -- must land the highlighted row 2 (100..132) on
-    /// screen inside the 128px viewport, matching the round 9 test's
-    /// own geometry.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn opening_a_select_with_its_last_option_selected_scrolls_the_highlight_into_view() {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                Select::new()
-                    .option("a")
-                    .option("b")
-                    .option("c")
-                    .selected(2),
-            ),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "fixture precondition: Tabbing onto the still-closed select needs no scroll"
-        );
-
-        // Space on a closed select opens it, defaulting the highlight to
-        // the already-selected option (2, "c") -- no ArrowDown/ArrowUp
-        // at all, and deliberately no manual `rebuild_scene_from_tree`
-        // call here, matching what the real keyboard handler does.
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), false));
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            6.0,
-            "opening the select must scroll row 2 (100..132) into the 128px viewport \
-             by the same 6px the round 9 ArrowDown test needs for the identical row -- \
-             even though nothing here ever pressed ArrowDown/ArrowUp, and even though \
-             the list's content height only grows to its real, open size as part of \
-             this very same key press"
-        );
-    }
-
-    /// #581 review round 11: "Closing a keyboard-opened Select can leave
-    /// its focused trigger entirely offscreen... an eight-option Select
-    /// at the top of an h-32 ScrollArea and tall content below it.
-    /// Opening the last option scrolls the list into view, but Enter...
-    /// leave[s] the trigger above the viewport while it still owns
-    /// keyboard focus." Matches the review's own repro shape: the
-    /// select sits at the very top of the `ScrollArea`'s content, with
-    /// eight lines of text below it giving the area real room to
-    /// scroll. Opening the select with its last option pre-selected
-    /// scrolls deep into the list (round 10's own fix, still correct);
-    /// confirming (`Enter`) then closes it without moving focus away —
-    /// nothing scrolled the now-collapsed trigger, sitting at the very
-    /// top of content the `ScrollArea` is still scrolled far past, back
-    /// into view.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn confirming_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{
-            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
-        };
-
-        let mut select = Select::new();
-        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
-            select = select.option(label);
-        }
-        select = select.selected(7);
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                View::new()
-                    .child(select)
-                    .child(CoreText::new("line 1"))
-                    .child(CoreText::new("line 2"))
-                    .child(CoreText::new("line 3"))
-                    .child(CoreText::new("line 4"))
-                    .child(CoreText::new("line 5"))
-                    .child(CoreText::new("line 6"))
-                    .child(CoreText::new("line 7"))
-                    .child(CoreText::new("line 8")),
-            ),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-
-        // Opening seeds the highlight at the pre-selected last option and
-        // scrolls deep into the list (round 10's own fix) -- fixture
-        // precondition.
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), false));
-        let opened_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        assert!(
-            opened_offset > 100.0,
-            "fixture precondition: opening on the last of 8 options must scroll deep \
-             into the list: {opened_offset}"
-        );
-
-        // Enter on the open select confirms the highlight and closes it
-        // -- focus stays on the very same, now-closed select. The
-        // trigger sits at content y 0..36, so the only way it's fully
-        // back inside the viewport (`scroll_into_view` only adjusts
-        // `self.scroll_offsets`, not `self.layouts` -- that needs
-        // another rebuild to reflect the new offset, which is why this
-        // checks the offset directly rather than re-deriving a rect
-        // from the now-stale `self.layouts`) is a scroll offset back
-        // down to exactly 0.
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "confirming must scroll the now-collapsed trigger (content y 0..36) back \
-             to the very top of the ScrollArea's viewport"
-        );
-    }
-
-    /// #581 review round 11 (see the sibling `confirming_a_select_...`
-    /// test above for the full repro and rationale) — the Escape half:
-    /// `WgpuApp::apply_escape_press` closes a focused, open select
-    /// through an entirely separate code path
-    /// (`close_focused_open_select`) from Enter/Space's own
-    /// `apply_custom_control_key_down`, so it needed its own,
-    /// independent fix and its own, independent regression test.
-    #[cfg(winit_shell)]
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn escaping_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
-        use crate::platform::PhysicalKey;
-        use mikui_core::components::{
-            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
-        };
-
-        let mut select = Select::new();
-        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
-            select = select.option(label);
-        }
-        select = select.selected(7);
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                View::new()
-                    .child(select)
-                    .child(CoreText::new("line 1"))
-                    .child(CoreText::new("line 2"))
-                    .child(CoreText::new("line 3"))
-                    .child(CoreText::new("line 4"))
-                    .child(CoreText::new("line 5"))
-                    .child(CoreText::new("line 6"))
-                    .child(CoreText::new("line 7"))
-                    .child(CoreText::new("line 8")),
-            ),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-
-        assert!(app.apply_custom_control_key_down(
-            PhysicalKey::Code(winit::keyboard::KeyCode::Space),
-            false
-        ));
-        let opened_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        assert!(
-            opened_offset > 100.0,
-            "fixture precondition: opening on the last of 8 options must scroll deep \
-             into the list: {opened_offset}"
-        );
-
-        // Escape closes the select without committing the highlight --
-        // focus also stays on the very same, now-closed select. Same
-        // "check the offset directly" reasoning as the sibling Enter
-        // test above.
-        assert!(app.apply_escape_press());
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "Escape must scroll the now-collapsed trigger (content y 0..36) back to \
-             the very top of the ScrollArea's viewport"
-        );
-    }
-
-    /// #581 review round 11 follow-up (adversarial self-review of the
-    /// same finding): a *pointer* click closes an open Select exactly
-    /// the same two ways a key does — clicking an option row
-    /// (`mikui_core::components::select::select`, via
-    /// `crate::pointer::dispatch_custom_click`'s own `"select"` arm) or
-    /// re-clicking its own trigger while open (`select::toggle`) — and
-    /// `WgpuApp::sync_focused_node_on_click` leaves focus on it
-    /// afterward exactly like a keyboard close does, so it needed the
-    /// identical fix in `WgpuApp::fire_action`, independent of the
-    /// Enter/Escape fixes above (an entirely different call path).
-    /// Drives a real click through `WgpuApp::handle_mouse_press`/
-    /// `handle_mouse_release` — not `fire_action` directly — so this
-    /// also proves the press-to-arm/`sync_focused_node_on_click`
-    /// wiring actually reaches the fix, the same way the native Enter/
-    /// Escape tests above drive their own public entry points rather
-    /// than a bare helper call.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn clicking_a_select_option_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view()
-    {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{
-            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
-        };
-
-        let mut select = Select::new();
-        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
-            select = select.option(label);
-        }
-        select = select.selected(7);
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                View::new()
-                    .child(select)
-                    .child(CoreText::new("line 1"))
-                    .child(CoreText::new("line 2"))
-                    .child(CoreText::new("line 3"))
-                    .child(CoreText::new("line 4"))
-                    .child(CoreText::new("line 5"))
-                    .child(CoreText::new("line 6"))
-                    .child(CoreText::new("line 7"))
-                    .child(CoreText::new("line 8")),
-            ),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), false));
-        let opened_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        assert!(
-            opened_offset > 100.0,
-            "fixture precondition: opening on the last of 8 options must scroll deep \
-             into the list: {opened_offset}"
-        );
-
-        // Click somewhere inside the ScrollArea's own visible window --
-        // the trigger itself is scrolled far out of view at this point
-        // (that's the whole bug), so any point inside the clip rect
-        // lands on an option row, not the trigger band
-        // `dispatch_custom_click`'s own "select" arm checks first.
-        let entry = app
-            .hit_tests
-            .iter()
-            .find(|e| e.node == select_id)
-            .expect("the open select must have a hit-test entry");
-        let clip = entry
-            .clip_rect
-            .expect("a select inside a scrolled ScrollArea must carry a clip rect");
-        let cursor = crate::types::Point::new(
-            entry.rect.origin.x + entry.rect.size.width / 2.0,
-            clip.origin.y + clip.size.height / 2.0,
-        );
-        let now = std::time::Instant::now();
-        app.handle_mouse_press(cursor, now);
-        app.handle_mouse_release(cursor);
-
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "clicking an option row must scroll the now-collapsed trigger (content y \
-             0..36) back to the very top of the ScrollArea's viewport, exactly like \
-             Enter/Escape already do"
-        );
-    }
-
-    /// #581 review round 11 adversarial self-review (behavior-change
-    /// note, not a finding): `WgpuApp::fire_action`'s own round 11 fix
-    /// branches on the select's *post-click* open state, same as the
-    /// keyboard path — which means clicking a *closed* trigger to open
-    /// it (`select::toggle`, the opposite half of the same `fire_action`
-    /// branch the sibling `clicking_a_select_option_...` test above
-    /// exercises) now also scrolls the newly-open highlight into view,
-    /// exactly like opening via Space/Enter already does. This was
-    /// never reachable before this round at all — the "select" branch
-    /// in `fire_action` is new this round — so it is a new capability,
-    /// not a regression fix, but still worth pinning down with its own
-    /// test.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn clicking_a_closed_selects_trigger_to_open_it_scrolls_its_highlight_into_view() {
-        use mikui_core::components::{
-            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
-        };
-
-        let mut select = Select::new();
-        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
-            select = select.option(label);
-        }
-        select = select.selected(7);
-
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                View::new()
-                    .child(select)
-                    .child(CoreText::new("line 1"))
-                    .child(CoreText::new("line 2"))
-                    .child(CoreText::new("line 3"))
-                    .child(CoreText::new("line 4"))
-                    .child(CoreText::new("line 5"))
-                    .child(CoreText::new("line 6"))
-                    .child(CoreText::new("line 7"))
-                    .child(CoreText::new("line 8")),
-            ),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-
-        let (scroll_id, _scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let order = app.focus_order();
-        let select_id = order[1];
-
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(scroll_id));
-        assert!(app.apply_tab_press(false));
-        assert_eq!(app.focused_node, Some(select_id));
-        assert_eq!(
-            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
-            0.0,
-            "fixture precondition: Tabbing onto the still-closed select needs no scroll"
-        );
-
-        // Click the trigger band itself -- the select is still closed,
-        // so its hit-test rect is just the ~36px trigger, already
-        // fully on screen at the top of the (not-yet-scrolled)
-        // ScrollArea.
-        let entry = app
-            .hit_tests
-            .iter()
-            .find(|e| e.node == select_id)
-            .expect("the closed select must have a hit-test entry");
-        let cursor = crate::types::Point::new(
-            entry.rect.origin.x + entry.rect.size.width / 2.0,
-            entry.rect.origin.y + entry.rect.size.height / 2.0,
-        );
-        let now = std::time::Instant::now();
-        app.handle_mouse_press(cursor, now);
-        app.handle_mouse_release(cursor);
-
-        assert!(
-            app.select_is_open(select_id),
-            "clicking the closed trigger must open it"
-        );
-        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        assert!(
-            offset > 100.0,
-            "opening via a trigger click, same as opening via Space, must scroll deep \
-             toward the pre-selected last option's highlight: {offset}"
         );
     }
 
@@ -17575,7 +17032,7 @@ mod tests {
         // below — so asserting the hit-test rect's width here *is*
         // asserting the painted box width too.
         let core = mikui_core::components::Mikui::new().child(
-            mikui_core::components::Select::new()
+            mikui_core::components::Select::native("Fruit")
                 .option("A")
                 .class("w-96"),
         );

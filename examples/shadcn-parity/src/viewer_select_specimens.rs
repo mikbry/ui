@@ -121,7 +121,18 @@ fn query(_: &str) -> Option<String> {
     None
 }
 
+/// The Select whose position is compared, or the list of the specimens that
+/// `specimen` names.
 fn placed() -> Specimen {
+    if let Some(wanted) = query("specimen") {
+        let found = lists().into_iter().find(|(data, _)| {
+            let values: Vec<_> = data.iter().map(|(_, value)| value.as_str()).collect();
+            values.join("-") == wanted
+        });
+        if let Some(found) = found {
+            return found;
+        }
+    }
     let long = query("list").as_deref() == Some("long");
     let mut select = entries(long)
         .align_item_with_trigger(query("align").as_deref() == Some("true"))
@@ -165,7 +176,31 @@ pub(super) fn examples() -> View {
 }
 
 pub(super) fn placed_example() -> View {
-    page(View::new().child(View::new().class("flex").child(placed().1)))
+    // The canvas cannot move a node, so it takes the trigger's corner here, in
+    // steps of the spacing scale.
+    let step = |name| {
+        query(name)
+            .and_then(|at| at.parse::<u32>().ok())
+            .map(|at| at / 4)
+    };
+    match (step("x"), step("y")) {
+        (Some(x), Some(y)) => {
+            let right_to_left = query("lang").is_some_and(|lang| lang != "en");
+            let direction = if right_to_left {
+                mikui_core::layout::Direction::Rtl
+            } else {
+                mikui_core::layout::Direction::Ltr
+            };
+            let select = View::new().class("flex").child(placed().1);
+            View::new().class(format!("pt-{y}")).child(
+                View::new()
+                    .class("flex")
+                    .child(View::new().class(format!("w-{x} h-8")))
+                    .child(select.direction(direction)),
+            )
+        }
+        _ => page(View::new().child(View::new().class("flex").child(placed().1))),
+    }
 }
 
 /// Names each specimen's wrapper, list and items as the reference does, in the

@@ -1171,7 +1171,7 @@ fn a_control_in_a_panel_keeps_its_own_bounds() {
     type Find = fn(&WgpuApp) -> NodeId;
     type Open = fn(&App, NodeId);
     fn select() -> Select {
-        Select::new().option("Apple").option("Plum")
+        Select::native("Fruit").option("Apple").option("Plum")
     }
     fn field(app: &WgpuApp) -> NodeId {
         nodes_where(app, |k| matches!(k, NodeKind::TextField(_)))[0]

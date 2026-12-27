@@ -1583,8 +1583,29 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     // The specimens compare drawing under the reference's tokens, whose
     // destructive colour is opaque.
     #[cfg(target_arch = "wasm32")]
-    if viewer::selected().as_deref() == Some("switch-specimens") {
+    if matches!(
+        viewer::selected().as_deref(),
+        Some("switch-specimens" | "select-specimens" | "select-placed")
+    ) {
         theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
+    }
+    // The reference's popover and border tokens, from the catalog: this
+    // fixture's own dark ones only approximate them.
+    #[cfg(target_arch = "wasm32")]
+    if matches!(
+        viewer::selected().as_deref(),
+        Some("select-specimens" | "select-placed")
+    ) {
+        let catalog = match value {
+            Some("dark") => mikui_style::ColorTokens::dark(),
+            _ => mikui_style::ColorTokens::light(),
+        };
+        // A popover has the card's colours.
+        theme.tokens.popover_colors = Some((
+            catalog.card.to_srgb().into(),
+            catalog.card_foreground.to_srgb().into(),
+        ));
+        theme.tokens.border = catalog.border.to_srgb().into();
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
     // and its children, and normalize only the page clear color.
@@ -2098,6 +2119,24 @@ mod canvas_demo {
             let painted = canvas.debug_painted_views(class);
             let nodes: Vec<_> = painted.into_iter().map(|(_, node)| node).collect();
             serde_json::Value::Array(nodes).to_string()
+        })
+    }
+
+    /// Each Select list's state, as the canvas holds it.
+    #[wasm_bindgen]
+    pub fn debug_select_lists() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "null".into(), |canvas| canvas.debug_select_lists())
+        })
+    }
+
+    /// Test/debug introspection only.
+    #[wasm_bindgen]
+    pub fn debug_select_paint() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "null".into(), |canvas| canvas.debug_select_paint())
         })
     }
 

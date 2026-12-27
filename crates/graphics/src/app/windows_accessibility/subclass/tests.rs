@@ -786,7 +786,7 @@ fn button_labelled(app: &WgpuApp, label: &str) -> UiNodeId {
 }
 
 fn two_options() -> Select {
-    Select::new().option("One").option("Two")
+    Select::native("Fruit").option("One").option("Two")
 }
 
 #[test]

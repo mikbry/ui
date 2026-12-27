@@ -1,6 +1,16 @@
 {
   "page": "select-specimens",
-  "verify": {"renderers": ["dom"], "panel": true},
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "panel": true,
+    "unhovered": {"disabled": "true"},
+    "node": "{size}-{value}-{disabled}-{invalid}",
+    "shapes": {"select-trigger/root": 0, "select-trigger/value": "content", "select-trigger/icon": "content"},
+    "points": {"inside the start edge": [0, 0.5, 4, 0], "inside the end edge": [1, 0.5, -4, 0], "the ring": [0, 0.5, -1.5, 0], "the background": [0, 0.5, -8, 0]},
+    "content": {
+      "select-trigger/value": {"reference": "{specimen} [data-slot=select-value]", "text": {"axis": "value", "chosen": "Banana", "placeholder": "Choose one"}}
+    }
+  },
   "specimen": "[data-trigger-size={size}][data-trigger-value={value}][data-trigger-disabled={disabled}][data-trigger-invalid={invalid}]",
   "axes": {
     "size": [

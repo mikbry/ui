@@ -695,9 +695,13 @@ impl CanvasApp {
                 .viewport
                 .unwrap_or_else(|| self.visible_viewport()),
         );
+        let by_key = matches!(event, overlay::Input::Key(_));
         let Some(focus) = overlay::route(self.core.tree_mut(), control, event, viewport) else {
             return false;
         };
+        if by_key {
+            self.reveal_list_item_after_layout(focus);
+        }
         self.focus_overlay_target(focus);
         true
     }
@@ -955,6 +959,12 @@ impl CanvasApp {
         let blocked = !self.overlay.permits_position(point);
         let hit = hit_test(&self.hit_tests, point).map(|hit| hit.node);
         let outside = self.overlay.is_outside(self.core.tree(), point, hit);
+        // As in the native window, a press beside an open list only closes it,
+        // and the focus stays on the trigger.
+        let beside_list = outside
+            && mikui_core::components::select::is_list_panel(self.core.tree(), layer.panel)
+            && hit != Some(layer.trigger);
+        let blocked = blocked || beside_list;
         if outside && layer.dismiss_outside {
             if overlay::hover_anchor(self.core.tree(), layer.trigger) {
                 overlay::dismiss_hover_anchor(self.core.tree_mut(), layer.trigger);
@@ -965,17 +975,22 @@ impl CanvasApp {
             }
         }
         if blocked {
-            self.overlay.gesture = Some(Gesture {
-                pointer,
-                press: Press::Backdrop,
-            });
-            self.pointer.cancel();
-            self.armed_pointer_id = Some(pointer);
-            self.pointer_press_active = true;
-            self.key_pressed_button = None;
-            let _ = self.canvas.set_pointer_capture(pointer);
+            self.swallow_gesture(pointer);
         }
         blocked
+    }
+
+    /// Own this press so that its release does nothing.
+    pub(super) fn swallow_gesture(&mut self, pointer: i32) {
+        self.overlay.gesture = Some(Gesture {
+            pointer,
+            press: Press::Backdrop,
+        });
+        self.pointer.cancel();
+        self.armed_pointer_id = Some(pointer);
+        self.pointer_press_active = true;
+        self.key_pressed_button = None;
+        let _ = self.canvas.set_pointer_capture(pointer);
     }
 
     pub(super) fn begin_overlay_gesture(

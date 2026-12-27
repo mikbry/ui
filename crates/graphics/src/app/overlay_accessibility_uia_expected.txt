@@ -128,9 +128,14 @@ Button "After" invoke
 Text "Text before"
 Group
   ComboBox invoke expanded value="One" controls=List:-
-    List one required
+  List one required
+    Group
       ListItem "One" invoke selected
+        Group
+          Text "One"
       ListItem "Two" invoke unselected
+        Group
+          Text "Two"
 Button "After" invoke
 == combobox
 Text "Text before"

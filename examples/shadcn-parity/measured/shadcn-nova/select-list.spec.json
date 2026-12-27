@@ -1,6 +1,16 @@
 {
   "page": "select-specimens",
-  "verify": {"renderers": ["dom"], "panel": true, "positions": {
+  "verify": {"renderers": ["dom", "webgpu"], "panel": true, "canvas": {
+    "lists": "debug_select_lists",
+    "paint": "debug_select_paint",
+    "parts": {
+      "group": "select-group",
+      "heading": "select-label",
+      "item-text": "select-item-text",
+      "item-check": "select-item-check",
+      "separator": "select-separator"
+    }
+  }, "positions": {
     "cases": "select-positions",
     "page": "select-placed",
     "query": ["list", "chosen", "align"],

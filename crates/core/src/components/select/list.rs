@@ -2,14 +2,16 @@
 //! the trigger's props, and the reference's rules for its keys and pointer.
 
 use mikui_runtime::reconcile::{Facts, Ids, RemapIds};
-use mikui_runtime::view_geometry::{ElementAttributes, Frameless, InlinePadding, ViewGeometry};
+use mikui_runtime::view_geometry::{
+    Contents, ElementAttributes, Frameless, InlinePadding, OutOfFlow, Unbordered, ViewGeometry,
+};
 use mikui_runtime::FieldSlot;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, Direction, NodeId, NodeKind, TextVariant};
-use mikui_style::element::LabelBox;
+use mikui_style::element::{Foreground, LabelBox, PaintMotion, Surface};
 use mikui_style::measured::shadcn_nova::{select_list, select_trigger};
 use serde_json::{json, Value};
 
-use super::position::{place_list, ListInput, ListPlacement};
+use super::position::{place_list, ListInput, ListPlacement, ListSide};
 use super::{is_list, rows, selected_index, trigger_label, Row};
 use crate::components::overlay::{self, AnchorSpec, Bounds, CloseOnFocusExit, Input};
 use crate::components::{Icon, IconLabel, LowerToTree, LoweringRegistry};
@@ -65,6 +67,19 @@ pub struct ListMetrics {
     /// A list opened by touch is not aligned with its item.
     pub touch: bool,
 }
+
+/// Where an open list is, for a renderer that lays it out itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListState {
+    pub input: ListInput,
+    pub placement: ListPlacement,
+    /// The list could not be aligned, and stays so until it closes.
+    pub plain: bool,
+}
+
+/// [`ListState`], until the list closes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Kept(Option<ListState>);
 
 /// The typed text of a running search.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -166,6 +181,7 @@ pub(crate) fn shown(tree: &mut AppTree, id: NodeId, visible: bool) {
         index_of(&props["selected"])
     };
     tree.set_binding(id, Search::default());
+    forget_place(tree, id);
     write(
         tree,
         id,
@@ -204,6 +220,7 @@ fn commit(
     });
     if (props["open"] == true) != open {
         tree.set_binding(id, Search::default());
+        forget_place(tree, id);
     }
     write(
         tree,
@@ -459,6 +476,108 @@ pub fn list_placement(
     }))
 }
 
+fn forget_place(tree: &mut AppTree, id: NodeId) {
+    if tree.binding::<Kept>(id).is_some() {
+        tree.set_binding(id, Kept::default());
+        if let Some(metrics) = tree.binding::<ListMetrics>(id).copied() {
+            let metrics = ListMetrics {
+                touch: false,
+                ..metrics
+            };
+            tree.set_binding(id, metrics);
+        }
+    }
+}
+
+/// The trigger of the Select whose list `node` is the trigger, the panel or
+/// part of.
+pub fn list_trigger(tree: &AppTree, node: NodeId) -> Option<NodeId> {
+    if tree.binding::<ListParts>(node).is_some() {
+        return Some(node);
+    }
+    std::iter::successors(Some(node), |&at| tree.get(at).and_then(|node| node.parent))
+        .find_map(|at| tree.binding::<ListPanel>(at).map(|panel| panel.0))
+}
+
+/// The panel of the list of the Select `id`.
+pub fn list_panel(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    tree.binding::<ListParts>(id).map(|parts| parts.panel)
+}
+
+/// The item of each option of the Select `id`, with its check mark.
+pub fn list_items(tree: &AppTree, id: NodeId) -> &[(NodeId, NodeId)] {
+    tree.binding::<ListParts>(id)
+        .map_or(&[], |parts| &parts.rows)
+}
+
+/// The place kept of an open list.
+pub fn list_state(tree: &AppTree, id: NodeId) -> Option<ListState> {
+    tree.binding::<Kept>(id)?.0
+}
+
+/// Keep the place of the open list of the Select `id`.
+pub fn set_list_state(tree: &mut AppTree, id: NodeId, state: ListState) {
+    if flag(tree, id, "open") {
+        tree.set_binding(id, Kept(Some(state)));
+    }
+}
+
+/// Whether the list of `id` was opened by touch.
+pub fn list_touched(tree: &AppTree, id: NodeId) -> bool {
+    tree.binding::<ListMetrics>(id).is_some_and(|m| m.touch)
+}
+
+/// Say that the list of `id` opens by touch, which does not align it.
+pub fn set_list_touch(tree: &mut AppTree, id: NodeId, touch: bool) {
+    let metrics = tree.binding::<ListMetrics>(id).copied().unwrap_or_default();
+    tree.set_binding(id, ListMetrics { touch, ..metrics });
+}
+
+/// Where the open list in `panel` goes now: its kept place while nothing it
+/// was made from changed, else a new one. The second value says it is new.
+pub fn resolve_list(
+    tree: &AppTree,
+    panel: NodeId,
+    viewport: Bounds,
+    trigger: Bounds,
+    metrics: ListMetrics,
+) -> Option<(ListState, bool)> {
+    let id = tree.binding::<ListPanel>(panel)?.0;
+    let kept = list_state(tree, id);
+    let rtl = tree.direction(id) == Direction::Rtl;
+    if let Some(state) = kept {
+        let aligned = matches!(state.placement.side, ListSide::Aligned(_));
+        // A grown list is shorter than its content by more than a rounding.
+        if (metrics.content_height - state.input.content_height).abs() < 1.
+            && rtl == state.input.rtl
+            && viewport == state.input.viewport
+            && (aligned || trigger == state.input.trigger)
+        {
+            return Some((state, false));
+        }
+    }
+    let props = props(tree, id)?;
+    let touch = tree.binding::<ListMetrics>(id).is_some_and(|m| m.touch);
+    let plain = touch || kept.is_some_and(|state| state.plain);
+    let input = ListInput {
+        viewport,
+        trigger,
+        value: metrics.value,
+        text: metrics.text,
+        width: trigger.width.max(select_list::PANEL_MIN_WIDTH),
+        content_height: metrics.content_height,
+        rtl,
+        align_item: props["align_item"] == true && !plain,
+    };
+    let placement = place_list(&input);
+    let state = ListState {
+        input,
+        placement,
+        plain: plain || !matches!(placement.side, ListSide::Aligned(_)),
+    };
+    Some((state, true))
+}
+
 /// A Field keeps `required` to itself; its control's props do not have it.
 fn in_required_field(tree: &AppTree, id: NodeId) -> bool {
     let above = |id: &NodeId| tree.get(*id).and_then(|node| node.parent);
@@ -588,6 +707,40 @@ pub(crate) fn project(tree: &mut AppTree, id: NodeId) {
             attributes.push(("data-disabled", "".into()));
         }
         tree.set_presentation(control, ElementAttributes(attributes));
+        let padding = select_list::item_padding(rtl);
+        let (start, end) = if rtl {
+            (padding.right, padding.left)
+        } else {
+            (padding.left, padding.right)
+        };
+        tree.set_presentation(
+            control,
+            InlinePadding {
+                start: pixels(start),
+                end: pixels(end),
+            },
+        );
+        tree.set_presentation(
+            control,
+            Surface {
+                fill: select_list::item_fill(current),
+                radius: radius(select_list::ITEM_RADIUS),
+                stroke: None,
+            },
+        );
+        tree.set_presentation(control, Foreground(select_list::item_text_color(current)));
+        let opacity = select_list::item_opacity(match () {
+            () if disabled => select_list::Item::Disabled,
+            () if selected == Some(index) => select_list::Item::Chosen,
+            () => select_list::Item::Other,
+        });
+        tree.set_presentation(
+            control,
+            PaintMotion {
+                opacity,
+                ..Default::default()
+            },
+        );
         crate::components::view::set_visible(tree, mark, selected == Some(index));
     }
     overlay::set_anchor_focus(tree, parts.panel, Some(focus));
@@ -612,12 +765,26 @@ fn route(
         Input::Activate => actions.extend(select(tree, trigger, index?)),
         Input::Hover if target == trigger => return None,
         Input::Hover => hover(tree, trigger, index),
+        // A closed list leaves the keys it has no use for to what holds it.
+        Input::Key(pressed)
+            if !flag(tree, trigger, "open")
+                && !matches!(pressed, "Enter" | " " | "ArrowDown" | "ArrowUp") =>
+        {
+            return None;
+        }
         Input::Key(pressed) => actions.extend(key(tree, trigger, pressed)),
     }
     if flag(tree, trigger, "open") {
         tree.binding::<AnchorSpec>(panel)?.focus
     } else {
         Some(trigger)
+    }
+}
+
+fn radius(radius: mikui_style::element::Radius) -> f32 {
+    match radius {
+        mikui_style::element::Radius::Px(radius) => radius,
+        mikui_style::element::Radius::Full => f32::MAX,
     }
 }
 
@@ -635,9 +802,11 @@ pub(super) fn lower(
     let Some(props) = props(tree, id).cloned() else {
         return Ok(());
     };
+    tree.set_presentation(root, Contents);
     let panel = tree.push_view(root, "hidden select-content")?;
     let viewport = tree.push_scroll_area(panel, "select-viewport")?;
     tree.set_presentation(viewport, Frameless);
+    tree.set_presentation(viewport, Unbordered);
     let mut body = viewport;
     let mut rows_at = Vec::new();
     for index in 0..count(&props) {
@@ -680,7 +849,9 @@ pub(super) fn lower(
                     label,
                     ElementAttributes(vec![("data-slot", "select-label".into())]),
                 );
-                tree.push_text(label, heading, TextVariant::Body, "")?;
+                tree.set_presentation(label, Foreground(select_list::HEADING_TEXT_COLOR));
+                // 12 on 16, the heading's measured size.
+                tree.push_text(label, heading, TextVariant::Body, "text-xs")?;
             }
         } else if meta["group"].is_null() {
             body = viewport;
@@ -714,8 +885,10 @@ pub(super) fn lower(
             },
         );
         let label = props["options"][index].as_str().unwrap_or_default();
-        tree.push_text(text, label, TextVariant::Body, "")?;
+        // 14 on 20, the item's measured size.
+        tree.push_text(text, label, TextVariant::Body, "text-sm")?;
         let mark = tree.push_view(control, "select-item-check")?;
+        tree.set_presentation(mark, OutOfFlow);
         tree.set_presentation(
             mark,
             ElementAttributes(vec![
@@ -747,10 +920,7 @@ pub(super) fn lower(
         height: f32::INFINITY,
         gap: 0.,
         inset: 0.,
-        radius: match select_list::PANEL_RADIUS {
-            mikui_style::element::Radius::Px(radius) => radius,
-            _ => 0.,
-        },
+        radius: radius(select_list::PANEL_RADIUS),
         outputs,
         focus: None,
     };
@@ -775,7 +945,17 @@ pub(super) fn lower(
 }
 
 fn separator(tree: &mut AppTree, parent: NodeId) -> Result<(), ClassParseError> {
-    let line = tree.push_view(parent, "select-separator")?;
+    // The class's unit is 4 pixels.
+    let margin = pixels(select_list::SEPARATOR_MARGIN.top / 4.);
+    let line = tree.push_view(parent, format!("my-{margin} select-separator"))?;
+    tree.set_presentation(
+        line,
+        Surface {
+            fill: select_list::SEPARATOR_FILL,
+            radius: 0.,
+            stroke: None,
+        },
+    );
     tree.set_presentation(
         line,
         ViewGeometry {
@@ -805,6 +985,7 @@ pub(super) fn keep_state(tree: &mut AppTree, id: NodeId) {
         return;
     }
     tree.declare_own::<ElementAttributes>(id);
+    tree.declare_own::<Kept>(id);
     tree.declare_own::<LabelBox>(id);
     tree.declare_own::<Search>(id);
     tree.declare_own::<ListMetrics>(id);
@@ -813,6 +994,10 @@ pub(super) fn keep_state(tree: &mut AppTree, id: NodeId) {
     tree.set_facts(parts.panel, &SHOWN);
     for &(control, mark) in &parts.rows {
         tree.declare_own::<ElementAttributes>(control);
+        tree.declare_own::<InlinePadding>(control);
+        tree.declare_own::<Surface>(control);
+        tree.declare_own::<Foreground>(control);
+        tree.declare_own::<PaintMotion>(control);
         tree.set_facts(mark, &SHOWN);
     }
 }

@@ -187,6 +187,7 @@ mod file_input;
 mod links;
 mod overlay;
 mod scrim_backdrop;
+mod select_list;
 mod text_input;
 mod view_input;
 use mikui_graphics::dropdowns;
@@ -537,6 +538,7 @@ struct CanvasApp {
     theme: WgpuTheme,
     pointer: PointerState,
     overlay: overlay::Input,
+    lists: select_list::Lists,
     /// The [`PointerCursor`] last written to [`CanvasApp::canvas`]'s own
     /// CSS `cursor` style (#445), or `None` before the first write —
     /// tracked so [`CanvasApp::rebuild_and_render`] only calls `web_sys`'s
@@ -1425,6 +1427,7 @@ impl CanvasApp {
             }
         };
         let blend_space = options.blend_space;
+        mikui_graphics::select_host::keep_places(self.core.tree_mut(), &output.select_lists);
         if self.project_overlay_panel_bounds(&output.layouts) {
             return self.layout_scene(remaining);
         }
@@ -1521,6 +1524,9 @@ impl CanvasApp {
         // source (not `hit_tests`) and same reasoning as the native
         // `WgpuApp::focus_order`'s own doc comment.
         self.layouts = output.layouts.clone();
+        if self.reveal_list_item() {
+            return self.layout_scene(remaining);
+        }
         self.schedule_windowed_ticks();
         if let Some(top) = self.popovers.top() {
             use mikui_core::geometry as geo;
@@ -2143,6 +2149,11 @@ impl CanvasApp {
             self.dropdowns.pointer_move(point);
             if buttons != 0 {
                 self.move_overlay_scroll(point, pointer_id);
+                self.list_scrolled();
+            }
+            self.list_moved(point);
+            if self.list_holds(pointer_id) && !self.overlay.owns(pointer_id) {
+                self.hover_overlay_control(point);
             }
             if buttons == 0 && self.mouse_input_allowed_given_open_alert_dialog(point) {
                 self.hover_overlay_control(point);
@@ -2289,7 +2300,19 @@ impl CanvasApp {
         {
             return;
         }
-        if !self.mouse_input_allowed_given_open_alert_dialog(precheck_cursor) {
+        // An open list may reach past the dialog that holds it.
+        let over_list = mikui_graphics::select_host::over_list(
+            self.core.tree(),
+            &self.layouts,
+            precheck_cursor,
+        );
+        if !over_list && !self.mouse_input_allowed_given_open_alert_dialog(precheck_cursor) {
+            // A list closes on its own, before the dialog around it.
+            if self.close_list_on_escape() {
+                self.pointer.cancel();
+                self.rebuild_and_render();
+                return;
+            }
             if let Some((_, panel)) = self.generic_dialog_bounds() {
                 if !rect_contains(panel, precheck_cursor) {
                     close_all_open_alert_dialogs(
@@ -2312,6 +2335,7 @@ impl CanvasApp {
             let _ = self.canvas.set_pointer_capture(pointer_id);
             return;
         }
+        let list_was_open = self.open_list().is_some();
         // A floating menu owned by the modal can extend beyond its panel.
         // Its rows must arm a menu press before considering the backdrop.
         if !self.pointer_press_active
@@ -2331,9 +2355,24 @@ impl CanvasApp {
                 .map(|hit| hit.node);
             let popover_point =
                 mikui_core::geometry::Point::new(precheck_cursor.x, precheck_cursor.y);
+            // A press that closes a list leaves the popover around it.
             if self.popovers.outside(popover_point, hit_node) {
+                if list_was_open {
+                    // The release must not reach the popover either.
+                    self.pointer.update_cursor_raw(x, y);
+                    self.swallow_gesture(pointer_id);
+                    self.rebuild_and_render();
+                    return;
+                }
                 self.popovers.close();
                 self.rebuild_and_render();
+            }
+            if self.list_press(precheck_cursor, pointer_id, touch) {
+                self.key_pressed_button = None;
+                self.pointer.update_cursor_raw(x, y);
+                self.rebuild_and_render();
+                self.list_drawn();
+                return;
             }
             if self
                 .dropdowns
@@ -2605,6 +2644,12 @@ impl CanvasApp {
         // now-cleared pressed visual.
         let scale = self.device_pixel_ratio.max(f64::EPSILON);
         let precheck_cursor = Point::new((x / scale) as f32, (y / scale) as f32);
+        if self.list_holds(pointer_id) {
+            self.pointer.update_cursor_raw(x, y);
+            self.list_release(precheck_cursor, pointer_id);
+            self.rebuild_and_render();
+            return None;
+        }
         if self.overlay.release_backdrop(pointer_id) {
             self.clear_overlay_press();
             self.pointer.update_cursor_raw(x, y);
@@ -3081,6 +3126,10 @@ impl CanvasApp {
     /// border width — the same #513 review round 8 bug the native walker
     /// fixed, never ported to this consumer.
     fn scroll_into_view(&mut self, target: NodeId) -> bool {
+        // A list scrolls itself, and only for keys.
+        if self.in_list(target) {
+            return false;
+        }
         let horizontally_revealed = self.reveal_attachment_child(target);
         let areas = self.ancestor_scroll_areas(target);
         if areas.is_empty() {
@@ -3650,6 +3699,16 @@ impl CanvasApp {
             event.prevent_default();
             return None;
         }
+        if !event.alt_key() && !event.ctrl_key() && !event.meta_key() && !event.is_composing() {
+            if let Some(node) = self.interaction.focused_node {
+                let repeat = event.repeat();
+                if self.list_key(node, &dom_key, repeat, event.shift_key()) == Some(true) {
+                    event.prevent_default();
+                    self.rebuild_and_render();
+                    return None;
+                }
+            }
+        }
         if !event.alt_key()
             && !event.ctrl_key()
             && !event.meta_key()
@@ -3822,6 +3881,13 @@ impl CanvasApp {
             })
         {
             event.prevent_default();
+            return None;
+        }
+
+        if key == Key::Escape && !event.repeat() && self.close_list_on_escape() {
+            self.list_cancel();
+            event.prevent_default();
+            self.rebuild_and_render();
             return None;
         }
 
@@ -4500,6 +4566,7 @@ impl CanvasApp {
         // any) owned the gesture this just cancelled no longer does.
         self.confirm_dialog_pointer_id = None;
         self.key_pressed_button = None;
+        self.list_cancel();
         if let Some(pointer) = self.overlay.reset() {
             self.clear_overlay_press();
             let _ = self.canvas.release_pointer_capture(pointer);
@@ -4637,6 +4704,9 @@ impl CanvasApp {
         // element is actually under the cursor), leaving the drag state
         // preserved here with no event left to ever complete it.
         self.pointer.on_cursor_left();
+        if !self.list_holds(pointer_id) {
+            self.list_moved(Point::new(-1., -1.));
+        }
         self.overlay.clear_hovered_control();
         self.rebuild_and_render();
     }
@@ -4727,6 +4797,9 @@ impl CanvasApp {
         if self.dropdowns.cancel_press(pointer_id) {
             self.rebuild_and_render();
         }
+        if self.list_holds(pointer_id) {
+            self.list_cancel();
+        }
         if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
             self.confirm_dialog.route_focus_lost();
             self.confirm_dialog_pointer_id = None;
@@ -4772,6 +4845,9 @@ impl CanvasApp {
             self.rebuild_and_render();
         }
         self.comboboxes.cancel(pointer_id);
+        if self.list_holds(pointer_id) {
+            self.list_cancel();
+        }
         if self.swipe_start.is_some_and(|(_, _, id)| id == pointer_id) {
             self.swipe_start = None;
         }
@@ -4836,7 +4912,14 @@ impl CanvasApp {
         if !self.overlay.permits_position(cursor) {
             return true;
         }
-        if modal.is_some_and(|(_, panel)| !rect_contains(panel, cursor)) {
+        let list = self.open_list().map(|(_, panel)| panel);
+        let over_list =
+            mikui_graphics::select_host::over_list(self.core.tree(), &self.layouts, cursor);
+        // The page stays where it is under an open list.
+        if list.is_some() && !over_list {
+            return true;
+        }
+        if !over_list && modal.is_some_and(|(_, panel)| !rect_contains(panel, cursor)) {
             return true;
         }
         if let Some(popup) =
@@ -4869,7 +4952,7 @@ impl CanvasApp {
                 (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
             })
         else {
-            return modal.is_some() || self.overlay_modal_open();
+            return modal.is_some() || list.is_some() || self.overlay_modal_open();
         };
         let before = self
             .interaction
@@ -4912,6 +4995,7 @@ impl CanvasApp {
         self.interaction
             .scroll_offsets
             .insert(scroll_id, state.offset());
+        self.list_wheeled();
         self.rebuild_and_render();
         let after = self
             .interaction
@@ -4919,7 +5003,7 @@ impl CanvasApp {
             .get(&scroll_id)
             .copied()
             .unwrap_or(0.0);
-        modal.is_some() || self.overlay_modal_open() || after != before
+        modal.is_some() || list.is_some() || self.overlay_modal_open() || after != before
     }
 
     /// Converts a raw `WheelEvent` delta + its `deltaMode` into a
@@ -5363,6 +5447,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
 
     let mut order = Vec::new();
     visit(tree, tree.root(), &walked, &mut order);
+    order.retain(|&id| !mikui_graphics::select_host::is_list_viewport(tree, id));
     order
 }
 
@@ -6535,7 +6620,8 @@ fn close_focused_open_select(tree: &mut AppTree, focused: Option<NodeId>) -> boo
     };
     let is_open_select = match tree.get(focused).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-            props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
+            !mikui_core::components::select::is_list(props)
+                && props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
         }
         _ => false,
     };
@@ -6581,7 +6667,10 @@ fn set_focused_node(
     }
     let mut popup_closed = close_focused_open_select(tree, *focused_node);
     if let Some(previous) = *focused_node {
-        if !popup_closed {
+        // A list closes when the focus leaves it, not as it moves inside.
+        if mikui_core::components::select::list_trigger(tree, previous).is_some() {
+            popup_closed |= mikui_graphics::select_host::focus_left(tree, previous, new_focus);
+        } else if !popup_closed {
             mikui_core::components::select::clear_typeahead(tree, previous);
         }
         popup_closed |= mikui_core::components::close_context_menu(tree, previous);
@@ -6703,6 +6792,12 @@ fn apply_focused_custom_control_key(
         }
         _ => return false,
     };
+    // A list has its keys from the overlay route.
+    if matches!(tree.get(focused).map(|node| &node.kind),
+        Some(NodeKind::Custom { props, .. }) if mikui_core::components::select::is_list(props))
+    {
+        return false;
+    }
     let action_id = match type_name.as_str() {
         "checkbox" => match key {
             Key::Space if !repeat => mikui_core::components::checkbox::activate(tree, focused),
@@ -8326,9 +8421,6 @@ pub async fn mount_with_render_mode(
     slug_font_id_medium: Option<FontId>,
     render_mode: CanvasRenderMode,
 ) -> Result<CanvasHandle, CanvasError> {
-    // The canvas draws a Select's options from its props.
-    let mut core = core;
-    mikui_core::components::overlay::keep_select_inline(core.tree_mut());
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -8400,6 +8492,7 @@ pub async fn mount_with_render_mode(
         theme,
         pointer: PointerState::new(),
         overlay: overlay::Input::default(),
+        lists: Default::default(),
         current_cursor: None,
         modal_paint: Vec::new(),
         keep_paint: false,
@@ -8637,7 +8730,11 @@ fn wire_listeners(
         // claim that gesture, leaving page pans elsewhere to the browser.
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            if app.borrow().overlay.scrolling_choices() {
+            let owns = {
+                let app = app.borrow();
+                app.overlay.scrolling_choices() || app.lists.touching
+            };
+            if owns {
                 event.prevent_default();
             }
         }) as Box<dyn FnMut(web_sys::Event)>);
@@ -8881,6 +8978,10 @@ fn wire_listeners(
     if let Some(window) = web_sys::window() {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            CanvasApp::update(&app, |app| {
+                app.list_resized();
+                app.rebuild_and_render();
+            });
             resize_from_current_layout(&app);
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = window.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
@@ -10134,7 +10235,8 @@ mod tests {
     fn apply_focused_custom_control_key_opens_highlights_and_confirms_a_select() {
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
-        let mut app = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
+        let mut app =
+            CoreMikui::new().child(Select::native("Fruit").option("x").option("y").option("z"));
         let select_id = app.tree().get(app.tree().root()).unwrap().children[0];
 
         let props_of = |app: &mikui_core::components::Mikui| -> serde_json::Value {
@@ -10229,7 +10331,8 @@ mod tests {
     fn close_focused_open_select_closes_an_open_select_without_changing_its_selection() {
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
-        let mut app = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
+        let mut app =
+            CoreMikui::new().child(Select::native("Fruit").option("x").option("y").option("z"));
         let select_id = app.tree().get(app.tree().root()).unwrap().children[0];
 
         let props_of = |app: &mikui_core::components::Mikui| -> serde_json::Value {
@@ -10349,8 +10452,8 @@ mod tests {
         use mikui_core::components::{Mikui as CoreMikui, Select};
 
         let mut app = CoreMikui::new()
-            .child(Select::new().option("x").option("y").option("z"))
-            .child(Select::new().option("p").option("q").option("r"));
+            .child(Select::native("Fruit").option("x").option("y").option("z"))
+            .child(Select::native("Fruit").option("p").option("q").option("r"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let (first_id, second_id) = (root.children[0], root.children[1]);
 
@@ -10453,7 +10556,7 @@ mod tests {
         let mut app = CoreMikui::new().child(
             View::new()
                 .class("hidden sm:block")
-                .child(Select::new().option("x").option("y").option("z")),
+                .child(Select::native("Fruit").option("x").option("y").option("z")),
         );
         let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
         let select_id = app.tree().get(view_id).unwrap().children[0];
@@ -12533,6 +12636,35 @@ mod tests {
         );
     }
 
+    /// Add the popup inside the layout that Calendar's caption menus draw,
+    /// which `Select` has no public builder for.
+    fn push_inline_select(
+        tree: &mut AppTree,
+        parent: NodeId,
+        options: &[&str],
+        selected: Option<usize>,
+    ) -> NodeId {
+        let mut select = mikui_core::components::Select::new();
+        for option in options {
+            select = select.option(*option);
+        }
+        if let Some(selected) = selected {
+            select = select.selected(selected);
+        }
+        let built = mikui_core::components::Mikui::new().child(select);
+        let mut props = built
+            .tree()
+            .nodes()
+            .find_map(|node| match &node.kind {
+                NodeKind::Custom { props, .. } => Some(props.clone()),
+                _ => None,
+            })
+            .expect("a Select");
+        props["kind"] = serde_json::Value::Null;
+        tree.push_custom(parent, "select", props, "")
+            .expect("a parent")
+    }
+
     /// #581 review round 8: "Tabbing away from an open Select can leave
     /// the next focused control offscreen... Closing the first Select
     /// moves the second upward, but `scroll_into_view` uses the layout
@@ -12552,24 +12684,19 @@ mod tests {
     /// at all.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn stale_pre_close_select_layout_would_over_scroll_but_a_fresh_post_close_walk_does_not() {
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea};
 
-        let mut core = CoreMikui::new().child(
-            ScrollArea::new()
-                .class("h-32")
-                .child(Select::new().option("a").option("b").option("c"))
-                .child(Select::new().option("x").option("y").option("z")),
-        );
+        let mut core = CoreMikui::new().child(ScrollArea::new().class("h-32"));
         let scroll_area_id = core
             .tree()
             .nodes()
             .find(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
             .expect("fixture must contain the ScrollArea")
             .id;
-        let (select1_id, select2_id) = {
-            let node = core.tree().get(scroll_area_id).unwrap();
-            (node.children[0], node.children[1])
-        };
+        let select1_id =
+            push_inline_select(core.tree_mut(), scroll_area_id, &["a", "b", "c"], None);
+        let select2_id =
+            push_inline_select(core.tree_mut(), scroll_area_id, &["x", "y", "z"], None);
 
         let closed_output = walk_output_for(&core, &HashMap::new());
         let closed_scroll_areas = scroll_areas_from(&core, &closed_output.layouts);
@@ -12684,21 +12811,16 @@ mod tests {
     /// sequence `CanvasApp::scroll_select_highlight_into_view` drives.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn open_select_highlight_geometry_scrolls_the_highlighted_row_into_view() {
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea};
 
-        let mut app = CoreMikui::new().child(
-            ScrollArea::new()
-                .class("h-32")
-                .child(Select::new().option("a").option("b").option("c")),
-        );
-        let select_id = app
+        let mut app = CoreMikui::new().child(ScrollArea::new().class("h-32"));
+        let area = app
             .tree()
             .nodes()
-            .find(
-                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
-            )
-            .expect("fixture must contain a select")
+            .find(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
+            .expect("fixture must contain the ScrollArea")
             .id;
+        let select_id = push_inline_select(app.tree_mut(), area, &["a", "b", "c"], None);
 
         // Open the select (highlight defaults to selected, 0), then move
         // the highlight down twice -- 0 -> 1 -> 2, landing on row 2.
@@ -12781,25 +12903,16 @@ mod tests {
     /// test above both already expect for the identical row.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn scrolling_a_select_highlight_against_stale_closed_list_geometry_falls_short() {
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea};
 
-        let mut app = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                Select::new()
-                    .option("a")
-                    .option("b")
-                    .option("c")
-                    .selected(2),
-            ),
-        );
-        let select_id = app
+        let mut app = CoreMikui::new().child(ScrollArea::new().class("h-32"));
+        let area = app
             .tree()
             .nodes()
-            .find(
-                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
-            )
-            .expect("fixture must contain a select")
+            .find(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
+            .expect("fixture must contain the ScrollArea")
             .id;
+        let select_id = push_inline_select(app.tree_mut(), area, &["a", "b", "c"], Some(2));
 
         // Snapshot the tree's layout *before* the select ever opens --
         // what `self.layouts`/`self.scroll_content_lens` would still hold
@@ -12900,20 +13013,12 @@ mod tests {
     /// paths.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn closing_a_select_scrolled_deep_into_a_long_list_must_scroll_its_trigger_back_to_the_top() {
-        use mikui_core::components::{
-            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
-        };
-
-        let mut select = Select::new();
-        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
-            select = select.option(label);
-        }
-        select = select.selected(7);
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
         let mut app = CoreMikui::new().child(
             ScrollArea::new().class("h-32").child(
                 View::new()
-                    .child(select)
+                    .child(View::new().class("select-holder"))
                     .child(CoreText::new("line 1"))
                     .child(CoreText::new("line 2"))
                     .child(CoreText::new("line 3"))
@@ -12924,14 +13029,14 @@ mod tests {
                     .child(CoreText::new("line 8")),
             ),
         );
-        let select_id = app
+        let holder = app
             .tree()
             .nodes()
-            .find(
-                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
-            )
-            .expect("fixture must contain a select")
+            .find(|n| n.class.raw() == "select-holder")
+            .expect("fixture must contain the holder")
             .id;
+        let letters = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        let select_id = push_inline_select(app.tree_mut(), holder, &letters, Some(7));
 
         // Open it -- highlight seeds at the pre-selected last option.
         assert!(apply_focused_custom_control_key(

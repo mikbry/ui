@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { evaluate, withPage } from '../measure-input-text.mjs';
+import { canvasCells, canvasPositions } from './verify-panel-canvas.mjs';
 import { act, boxes, close, drive, expand, fill, matches, open, pages, STATES } from './measure.mjs';
 
 // How far a box of a panel or of its trigger may be from the reference's.
@@ -252,6 +253,9 @@ export async function verifyPanel(tools, data, list, folder, pooled) {
   const { system, spec } = tools;
   let compared = 0;
   const tally = { ...tools, count: () => compared++ };
+  const webgpu = spec.verify.renderers.includes('webgpu');
+  const first = list.some(page => page.theme === Object.keys(system.themes)[0]
+    && page.dir === Object.keys(system.directions)[0]);
   await Promise.all([
     // A browser for each state of each theme and direction.
     ...list.map(async page => {
@@ -269,10 +273,31 @@ export async function verifyPanel(tools, data, list, folder, pooled) {
       }
     }),
     // Positions do not depend on the theme: once, with the first page.
-    ...(spec.verify.positions && list.some(page => page.theme === Object.keys(system.themes)[0]
-      && page.dir === Object.keys(system.directions)[0]) ? [pooled(() => positions(tools, data.component, spec.verify.positions, folder))] : []),
+    ...(spec.verify.positions && first ? [pooled(() => positions(tools, data.component, spec.verify.positions, folder))] : []),
+    ...(webgpu && spec.verify.positions && first
+      ? [pooled(() => canvasPositions(tools, data.component, spec.verify.positions, spec.verify.canvas, folder))] : []),
   ]);
+  // The cells of a list, whose parts are no controls, are compared apart.
+  if (webgpu && !spec.verify.shapes && spec.parts[`${data.component}/panel`]) {
+    const read = await Promise.all(list.map(page => pooled(() => canvasCells(tools, data, page))));
+    const visited = new Set(read.flatMap(one => [...one.visited]));
+    for (const id of Object.keys(spec.parts)) {
+      for (const key of new Map(expand(data.parts[id])).keys()) {
+        const values = Object.fromEntries(key.split(',').map(pair => pair.split('=')));
+        if (list.some(page => page.theme === values.theme && page.dir === values.dir) && !visited.has(`${id} ${key}`)) {
+          tools.differ({ component: data.component, part: id, cell: key }, 'webgpu', 'comparisons', 'some', 'none');
+        }
+      }
+    }
+    const largest = {};
+    for (const { tally } of read) {
+      for (const [name, value] of Object.entries(tally.largest)) largest[name] = Math.max(largest[name] ?? 0, value);
+    }
+    const sum = what => read.reduce((total, { tally }) => total + tally[what], 0);
+    console.log(`${data.component}: compared ${visited.size} part states in WebGPU, in ${sum('reads')} reads with ${sum('pixels')} pixels; `
+      + `largest pixel difference of 255: ${Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', ')}`);
+  }
   console.log(`${data.component}: compared ${compared} part states in DOM`
     + `${spec.verify.skip ? `; not on the page: ${JSON.stringify(spec.verify.skip)}` : ''}`);
-  console.log(`not verified: ${data.component} in WebGPU`);
+  if (!webgpu) console.log(`not verified: ${data.component} in WebGPU`);
 }

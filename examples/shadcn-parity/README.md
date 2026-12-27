@@ -427,8 +427,8 @@ is compared under the reference's colour.
 
 ### Select
 
-The DOM renderer draws Select from the measured values; Graphics, the canvas
-and the console do not yet. It has three specs, `select-trigger`, `select-list`
+The DOM, Graphics and canvas renderers draw Select from the measured values;
+the console draws its own popup. It has three specs, `select-trigger`, `select-list`
 and `select-motion`, and the positions of the open list in
 `select-positions.json`.
 
@@ -438,9 +438,16 @@ state, the opening and closing, and each measured position, with
 `measured/verify-panel.mjs`. Of the sides of `select-motion`, only `bottom` is
 on the page: our list cannot be asked for another.
 
+`select-trigger` and `select-list` also name the WebGPU renderer. The canvas is
+read from what it was given to draw and from the pixels of its texture
+(`measured/verify-panel-canvas.mjs`); the run names what it cannot compare
+there. `select-motion` is compared in the DOM only.
+
 `node verify-select-behaviour.mjs` runs the same keys and pointer input on the
 reference's Select and on ours and compares the state after every step: open,
-highlight, choice, text shown, focus, form value and where the list is.
+highlight, choice, text shown, focus, form value and where the list is. With
+`webgpu` as argument it runs the same steps on the canvas, without the outline
+of forced colours and without motion.
 
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the

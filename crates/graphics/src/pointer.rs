@@ -1306,8 +1306,8 @@ mod tests {
     use mikui_runtime::ActionId as RtActionId;
     use mikui_runtime::NodeId;
 
-    /// The trigger of the only Select, in a tree set up as this crate's hosts
-    /// set theirs up: they draw its options from its props.
+    /// The trigger of the only Select, drawing its options from its props, in
+    /// flow, as the caption selects of a Calendar do.
     fn the_select(core: &mut mikui_core::components::Mikui) -> mikui_runtime::NodeId {
         mikui_core::components::overlay::keep_select_inline(core.tree_mut());
         core.tree()

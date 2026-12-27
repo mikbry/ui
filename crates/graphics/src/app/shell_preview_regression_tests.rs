@@ -105,7 +105,7 @@ fn escape_in_card(
 }
 
 fn select_closed(app: &WgpuApp) -> bool {
-    !app.select_is_open(custom(app, "select"))
+    app.open_list().is_none()
 }
 
 #[test]

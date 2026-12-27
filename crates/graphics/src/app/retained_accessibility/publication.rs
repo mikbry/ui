@@ -86,6 +86,7 @@ fn identity(tree: &AppTree, target: AccessTarget, route: Option<PressRoute>) -> 
             if let Some(NodeKind::Button(button)) = tree.get(id).map(|node| &node.kind) {
                 actions.extend(button.on_press);
             }
+            actions.extend(option_action(tree, id));
             actions
         }
         AccessTarget::Part(part) => overlay_accessibility::part_action(tree, part)
@@ -108,6 +109,19 @@ fn identity(tree: &AppTree, target: AccessTarget, route: Option<PressRoute>) -> 
             .map(|id| (id, registry.get(id).map(Rc::downgrade)))
             .collect(),
     }
+}
+
+/// What choosing the list item `id` runs, which its Select keeps.
+fn option_action(tree: &AppTree, id: NodeId) -> Option<ActionId> {
+    use mikui_core::components::select;
+    let trigger = select::list_trigger(tree, id)?;
+    let index = select::list_items(tree, trigger)
+        .iter()
+        .position(|&(control, _)| control == id)?;
+    let NodeKind::Custom { props, .. } = &tree.get(trigger)?.kind else {
+        return None;
+    };
+    serde_json::from_value(props["option_actions"].get(index)?.clone()).ok()
 }
 
 /// A button whose handler was removed from the registry is offered nothing.

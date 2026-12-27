@@ -1,8 +1,10 @@
 // Every stored cell of a spec with "webgpu" in "verify.renderers", on the
 // WebGPU page of its specimens, reached with real pointer and keyboard input.
 // "node" is a specimen's id there, and "shapes" says what paints each part: the
-// n-th shape of its node, or "hit" for its hit rect. The first part is the
-// node's box; a shadow of it is one more shape.
+// n-th shape of its node, "hit" for its hit rect, or "content" for one that is
+// no shape and is compared as content. The first part is the node's box; a
+// shadow of it is one more shape. An instance that "open" opens is compared by
+// its shapes only: its panel may lie over it.
 //
 // The node is a control. With "views", a class, it may sit in a view with that
 // class, all of which is one more hit rect of it: "surface" then says that the
@@ -30,7 +32,7 @@ const PAINTED_OPACITY = 0.005;
 // How far, in 8 bits, a colour may be from what CSS shows.
 const PAINTED = 1;
 const PIXEL = 1;
-const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
+export const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
 
 // The canvas is either blended in linear light or drawn directly. Only the
 // direct one has layers. What was drawn is read, not the screen: a headless
@@ -43,18 +45,18 @@ const MODES = [
 const decode = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 const encode = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
 // `[r, g, b, a]`, each from 0 to 1, over an opaque colour.
-const over = ([r, g, b, a], under, linear = false) => [r, g, b].map((v, i) => linear
+export const over = ([r, g, b, a], under, linear = false) => [r, g, b].map((v, i) => linear
   ? encode(a * decode(v) + (1 - a) * decode(under[i]))
   : a * v + (1 - a) * under[i]);
-const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v * 255) - Math.round(b[i] * 255))));
+export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v * 255) - Math.round(b[i] * 255))));
 // A software adapter blends in 8 bits of linear light. One step there is six
 // of the 255 near black, so half a step is what rounding can add.
-const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
-const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
+export const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
+export const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
 
 // Runs in the page: colours as the browser converts them. The alpha is read
 // from the text, which 8 bits of premultiplied colour would lose.
-function parse(colors) {
+export function parse(colors) {
   const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   return colors.map(color => {
     const match = /^(.*?)(?: \/ |, )([\d.]+)\)$/.exec(color);
@@ -68,8 +70,8 @@ function parse(colors) {
   });
 }
 
-const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
-const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
+export const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+export const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
   .filter(l => [l.x, l.y, l.blur, l.spread].some(length => parseFloat(length) !== 0));
 
 // Where pixels are compared, relative to the control's box: none near an edge.
@@ -128,7 +130,7 @@ async function readReference(url, spec, instances, page, pointers, passes, state
     [read.backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
     read.height = await evaluate(cdp, 'document.documentElement.scrollHeight');
     for (let pass = 0; pass < passes(state); pass++) {
-      const list = instances.filter(i => !i.unreachable(state)).map(instance => ({
+      const list = instances.filter(i => !i.unreachable(state) && !i.opens).map(instance => ({
         ...instance,
         pointer: fill(pointers[pass].reference ?? spec.drive.pointer, { specimen: instance.specimen }),
         focus: fill(spec.drive.focus, { specimen: instance.specimen }),
@@ -231,7 +233,21 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
       }
       if (!hover) {
         const now = await nodes();
-        for (const instance of reachable) await read(state, pass, instance, now.get(instance.id), origin);
+        for (const instance of reachable.filter(i => !i.opens)) await read(state, pass, instance, now.get(instance.id), origin);
+        for (const instance of reachable.filter(i => i.opens)) {
+          const point = centre(rest.get(instance.id), pass);
+          await mouse(cdp, 'mouseMoved', point);
+          await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
+          await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+          await mouse(cdp, 'mouseMoved', away);
+          const open = (await nodes()).get(instance.id);
+          if (open.props.open !== true) missing(instance, 'never opened');
+          await read(state, pass, instance, open, origin);
+          for (const type of ['keyDown', 'keyUp']) {
+            await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+          }
+          if ((await nodes()).get(instance.id).props.open === true) missing(instance, 'never closed');
+        }
         continue;
       }
       for (const instance of reachable) {
@@ -269,7 +285,7 @@ function compareReport(differ, spec, cells, node, { backdrop, mode, colors }) {
   }
   const [ring, ...more] = shadows(style['box-shadow']);
   if (more.length) differ(ids[0], 'shadows', 1, 1 + more.length);
-  const painted = ids.filter(id => spec.verify.shapes[id] !== 'hit');
+  const painted = ids.filter(id => !['hit', 'content'].includes(spec.verify.shapes[id]));
   const count = painted.length + (ring ? 1 : 0);
   if (node.shapes.length !== count) return differ(ids[0], 'painted shapes', count, node.shapes.length);
   const first = node.shapes[spec.verify.shapes[ids[0]]];
@@ -310,6 +326,7 @@ function compareReport(differ, spec, cells, node, { backdrop, mode, colors }) {
   let under = backdrop, painting = backdrop;
   for (const [i, id] of ids.entries()) {
     const { style, box: measured } = cells[id];
+    if (spec.verify.shapes[id] === 'content') continue;
     if (spec.verify.shapes[id] === 'hit') {
       if (node.hits.length !== 1) differ(id, 'hit rects of the control alone', 1, node.hits.length);
       else {
@@ -368,14 +385,16 @@ function compareReport(differ, spec, cells, node, { backdrop, mode, colors }) {
 }
 
 // The painted texts and control of one view against the reference's.
-function compareContent(differ, spec, want, node, texts, mirrored) {
+function compareContent(differ, spec, want, node, texts, mirrored, axis, under) {
   const [left, top, width, height] = node.view?.box ?? node.box;
   const inside = ({ x, y }) => x >= left && x < left + width && y >= top && y < top + height;
   let compared = 0;
   for (const [part, item] of Object.entries(spec.verify.content)) {
     const theirs = want?.[part];
+    // A text may differ along an axis of the specimens.
+    const shows = typeof item.text === 'object' ? item.text[axis[item.text.axis]] : item.text;
     const found = item.text
-      ? texts.filter(text => text.text === item.text && inside(text))
+      ? texts.filter(text => text.text === shows && inside(text))
       : node.control.shapes.slice(0, 1).map(({ rect: [x, y, width, height] }) => ({ x, y, width, height }));
     if (theirs?.count !== 1 || found.length !== 1) {
       differ(part, 'painted', 1, `${found.length} for ${theirs?.count ?? 0} on the reference`);
@@ -398,10 +417,16 @@ function compareContent(differ, spec, want, node, texts, mirrored) {
       if (ours[name] !== theirs[name]) differ(part, name, theirs[name], ours[name]);
     }
     const ink = ours.color.slice(0, 3).map(v => Math.round(v * 255));
-    if (ink.some((v, i) => Math.abs(theirs.color[i] - v) > PAINTED)) differ(part, 'colour', theirs.color, ink);
-    // A faded text may carry its opacity in its colour's alpha.
+    // A faded text may carry its opacity in its colour's alpha, or be blended
+    // beforehand with what lies under it: its colour then says both.
     const [wanted, seen] = [theirs.opacity * theirs.color[3] / 255, ours.opacity * ours.color[3]];
-    if (!(Math.abs(wanted - seen) <= PAINTED_OPACITY)) differ(part, 'opacity', wanted, seen);
+    const blended = wanted < 1 && seen === 1 && under;
+    const expected = blended
+      ? over([...over(theirs.color.map((v, i) => i < 3 ? v / 255 : theirs.color[3] / 255), under.fill), theirs.opacity], under.page)
+        .map(v => Math.round(v * 255))
+      : theirs.color;
+    if (ink.some((v, i) => Math.abs(expected[i] - v) > PAINTED)) differ(part, 'colour', expected, ink);
+    if (!blended && !(Math.abs(wanted - seen) <= PAINTED_OPACITY)) differ(part, 'opacity', wanted, seen);
   }
   return compared;
 }
@@ -449,6 +474,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
     const through = await driveCanvas(cdp, states, instances, report, (instance, what) =>
       differ(Object.keys(spec.parts)[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
     await through(async (state, pass, instance, node, origin) => {
+      if (!instance.opens) tally.plain++;
       const key = instance.key(state);
       const at = (part, property, expected, found) =>
         differ(part, `${key} ${mode.name}`, property, expected, found);
@@ -472,10 +498,12 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       }
       compareReport(at, spec, cells, painted, { backdrop, mode, colors });
       tally.cells[mode.name].add(`${key} ${pass}`);
+      if (instance.opens) return;
       if (spec.verify.content) {
         const texts = await run('return JSON.parse(api.debug_texts());');
         tally.content += compareContent(at, spec, reference.content.get(`${state} ${pass} ${instance.id}`), node,
-          texts, page.dir !== 'ltr');
+          texts, page.dir !== 'ltr', instance.axis,
+          { page: backdrop, fill: over(colors.get(wanted(cells[root].style['background-color'])), backdrop) });
       }
       const first = spec.verify.surface ? node.box : node.shapes[0]?.rect;
       if (!first) return at(root, 'shape', 'one', 'none');
@@ -504,18 +532,23 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
   const pointers = spec.verify.pointers ?? [{}];
   const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
   const skipped = values => Object.entries(spec.verify.skip ?? {}).some(([axis, value]) => values[axis] === value);
+  // A disabled node is not hovered on the canvas, where a page's still is.
+  const unhovered = values => spec.verify.unhovered !== undefined && values.state.includes('hover')
+    && Object.entries(spec.verify.unhovered).every(([name, value]) => values[name] === value);
   const parts = Object.fromEntries(Object.keys(spec.parts).map(id => [id, new Map(expand(data.parts[id]))]));
   const ids = Object.keys(spec.parts);
   const tally = {
     cells: Object.fromEntries(MODES.map(mode => [mode.name, new Set()])),
-    reads: 0, pixels: 0, content: 0, largest: {},
+    reads: 0, plain: 0, pixels: 0, content: 0, largest: {},
   };
   const differ = (part, cell, property, expected, found) => report({ component: data.component, part, cell }, 'webgpu', property, expected, found);
-  const instances = page.axes.filter(axis => !skipped(axis)).map(axis => {
+  const reachable = axis => page.cells.some(cell => cell.axis === axis && !cell.unreachable);
+  const instances = page.axes.filter(axis => !skipped(axis) && reachable(axis)).map(axis => {
     const cellOf = state => page.cells.find(c => c.state === state && c.axis === axis);
     const key = state => cellOf(state).key;
     const stored = state => state === 'pressed' && data.pressed ? key(state).replace('state=pressed', 'state=hover') : key(state);
-    const rest = ids.map(id => parts[id].get(key(page.states[0])));
+    // An instance may be unreachable in the first state.
+    const rest = ids.map(id => parts[id].get(key(page.states.find(state => !cellOf(state).unreachable))));
     // The other part's cell with this instance's axes: it has none for "when".
     const under = beneath && Object.entries(spec.verify.under.when).every(([name, value]) => axis[name] === value)
       ? state => {
@@ -527,9 +560,10 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     return {
       under,
       axis,
+      opens: Object.entries(spec.open?.when ?? { never: true }).every(([name, value]) => axis[name] === value),
       id: fill(spec.verify.node, axis),
       specimen: fill(spec.specimen, axis),
-      unreachable: state => cellOf(state).unreachable,
+      unreachable: state => cellOf(state).unreachable || unhovered({ ...axis, state }),
       key,
       cell: (id, state) => parts[id].get(stored(state)),
       spots: spec.verify.points
@@ -546,7 +580,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
   const readers = page.states.map(state => () =>
     readReference(`${origin}/${address}`, spec, instances, page, pointers, passes, state, reference));
   const parseColors = async () => {
-    const painted = ids.filter(id => spec.verify.shapes[id] !== 'hit');
+    const painted = ids.filter(id => !['hit', 'content'].includes(spec.verify.shapes[id]));
     const used = [...new Set([
       ...painted.flatMap(id => [...parts[id].values()].flatMap(({ style }) => [
         wanted(style['background-color']), wanted(style['border-top-color']),
@@ -568,7 +602,8 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     for (const mode of MODES) {
       for (const key of parts[ids[0]].keys()) {
         const values = cellValues(key);
-        if (values.theme !== page.theme || values.dir !== page.dir || skipped(values) || !(mode.only?.(values) ?? true)) continue;
+        if (values.theme !== page.theme || values.dir !== page.dir || skipped(values) || unhovered(values)
+          || !(mode.only?.(values) ?? true)) continue;
         const asDriven = data.pressed && values.state === 'hover' ? [key, key.replace('state=hover', 'state=pressed')] : [key];
         for (const cell of asDriven) {
           for (let pass = 0; pass < passes(cellValues(cell).state); pass++) {
@@ -579,9 +614,9 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
         }
       }
     }
-    const expected = tally.reads * Object.keys(instances[0].spots).length;
+    const expected = tally.plain * Object.keys(instances[0].spots).length;
     if (tally.pixels !== expected) differ(ids[0], `${page.theme} ${page.dir}`, 'pixels', expected, tally.pixels);
-    const elements = tally.reads * Object.keys(spec.verify.content ?? {}).length;
+    const elements = tally.plain * Object.keys(spec.verify.content ?? {}).length;
     if (tally.content !== elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', elements, tally.content);
     return tally;
   };

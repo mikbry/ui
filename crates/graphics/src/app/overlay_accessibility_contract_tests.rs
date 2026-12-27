@@ -534,7 +534,7 @@ fn painted_rows_follow_a_scrolled_page() {
 
 #[test]
 fn select_options_near_the_bottom_of_a_scrolled_area() {
-    let two = || Select::new().option("Row 0").option("Row 1");
+    let two = || Select::native("Fruit").option("Row 0").option("Row 1");
     let native = || {
         Select::native("Fruit")
             .item(SelectOption::new("0", "Row 0"))
@@ -962,91 +962,6 @@ fn popups_of_scaled_owners_are_reported_where_they_are_painted() {
         let access = read(&app);
         assert_painted(&app, &access, AccessRole::Menu);
         assert_rows_on_labels(&app, &menu_rows(&access), 40.);
-    }
-}
-
-/// A list painted in the flow, clipped by a scroll area that is itself scaled.
-#[test]
-fn an_inline_select_clipped_inside_a_scaled_view_is_reported_where_it_is_painted() {
-    let select = (0..30).fold(Select::new(), |select, index| {
-        select.option(format!("Row {index}"))
-    });
-    let app = scaled(ScrollArea::new().class("h-48").child(select));
-    let id = custom(&app.borrow(), "select");
-    let point = on_screen_center(&app, id);
-    click_at(&mut app.borrow_mut(), point);
-    let access = read(&app);
-    let rows = context_rows(&access);
-    assert_rows_on_labels(&app, &rows, 20.);
-    let list = rect(role(&access, AccessRole::ListBox)[0].1.bounds);
-    // The scaled scroll area ends where its clip is painted.
-    let clip = app
-        .borrow()
-        .scene()
-        .primitives
-        .iter()
-        .find_map(|primitive| match primitive {
-            Primitive::PushClipRounded(rect, _) | Primitive::PushClip(rect) => Some(*rect),
-            _ => None,
-        })
-        .unwrap();
-    let hit = app
-        .borrow()
-        .hit_test_entries()
-        .iter()
-        .find(|h| h.node == id)
-        .cloned();
-    let end = hit
-        .and_then(|hit| hit.transform)
-        .unwrap()
-        .transform_rect_bounds(clip)
-        .height_end();
-    for (_, row) in &rows {
-        assert!(
-            rect(row.bounds).height_end() <= end + 0.01,
-            "{:?} ends after {end}",
-            row.bounds
-        );
-    }
-    assert!((list.height_end() - end).abs() < 0.01, "{list:?} {end}");
-}
-
-/// The other nesting: the scale is inside the clip.
-#[test]
-fn an_inline_select_scaled_inside_a_scroll_area_is_clipped_as_painted() {
-    let select = (0..6).fold(Select::new(), |select, index| {
-        select.option(format!("Row {index}"))
-    });
-    let area = ScrollArea::new()
-        .class("h-24")
-        .child(View::new().child(select));
-    let app = shared_app(page(area), WIDE);
-    // The view around the select, inside the scroll area.
-    let id = custom(&app.borrow(), "select");
-    scale(&app, parent(&app, id));
-    let point = on_screen_center(&app, id);
-    click_at(&mut app.borrow_mut(), point);
-    let access = read(&app);
-    let rows = context_rows(&access);
-    // The first row is whole; a later one may show only a sliver.
-    assert_rows_on_labels(&app, &rows[..1], 20.);
-    let clip = app
-        .borrow()
-        .scene()
-        .primitives
-        .iter()
-        .find_map(|primitive| match primitive {
-            Primitive::PushClipRounded(rect, _) | Primitive::PushClip(rect) => Some(*rect),
-            _ => None,
-        })
-        .unwrap();
-    let list = rect(role(&access, AccessRole::ListBox)[0].1.bounds);
-    assert!(
-        (list.height_end() - clip.height_end()).abs() < 0.01,
-        "{list:?} {clip:?}"
-    );
-    for (_, row) in &rows {
-        assert!(rect(row.bounds).height_end() <= clip.height_end() + 0.01);
     }
 }
 

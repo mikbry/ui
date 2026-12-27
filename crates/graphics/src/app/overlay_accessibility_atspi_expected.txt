@@ -128,9 +128,14 @@ Button "After" [action]
 Label "Text before"
 Panel
   ComboBox expandable expanded has-popup [action] valuetext="One" controller-for=ListBox:-
-    ListBox [selection]
+  ListBox [selection]
+    Panel
       ListItem "One" selectable selected [action] focused
+        Panel
+          Label "One"
       ListItem "Two" selectable [action]
+        Panel
+          Label "Two"
 Button "After" [action]
 == combobox
 Label "Text before"

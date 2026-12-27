@@ -480,6 +480,63 @@ fn native_select() -> App {
     app
 }
 
+#[test]
+fn an_open_select_list_says_its_names_and_states() {
+    let app = rest(
+        Select::new()
+            .aria_label("Fruit")
+            .item(SelectOption::new("a", "Apple"))
+            .group("Stone", [SelectOption::new("p", "Plum")])
+            .disabled_group("Gone", [SelectOption::new("m", "Mango")])
+            .selected(0),
+    );
+    click_on(&app, |app| custom(app, "select"));
+    let (_, _, snapshot) = check("an open Select list", app);
+    let said: Vec<_> = snapshot
+        .iter()
+        .filter_map(|node| {
+            let name = node.name.as_deref()?;
+            Some((format!("{:?} {name}", node.role), node.disabled))
+        })
+        .collect();
+    for (line, disabled) in [
+        ("ComboBox Fruit", false),
+        ("ListBox Fruit", false),
+        ("Group Stone", false),
+        ("Group Gone", false),
+        ("ListBoxOption(true) Apple", false),
+        ("ListBoxOption(false) Plum", false),
+        ("ListBoxOption(false) Mango", true),
+    ] {
+        assert!(
+            said.contains(&(line.to_owned(), disabled)),
+            "{line}: {said:?}"
+        );
+    }
+    let trigger = named_nodes(&snapshot, "Fruit")
+        .into_iter()
+        .find(|node| node.role == AccessRole::ComboBox)
+        .unwrap();
+    assert_eq!(snapshot.expanded(trigger.id), Some(true));
+    assert_eq!(snapshot.value(trigger.id), Some("Apple"));
+}
+
+#[test]
+fn a_select_in_a_field_is_named_and_described_by_it() {
+    let app = rest(
+        mikui_core::components::Field::new("Fruit", Select::new().option("Apple").selected(0))
+            .description("One a day"),
+    );
+    let (_, _, snapshot) = check("a Select in a Field", app);
+    let trigger = snapshot
+        .iter()
+        .find(|node| node.role == AccessRole::ComboBox)
+        .unwrap();
+    assert_eq!(trigger.name.as_deref(), Some("Fruit"));
+    assert_eq!(trigger.description.as_deref(), Some("One a day"));
+    assert_eq!(snapshot.value(trigger.id), Some("Apple"));
+}
+
 fn sidebar(open: bool) -> App {
     let content = View::new().child(Button::new("After").on_press(|| {}));
     let navigation = View::new().child(Button::new("Home").on_press(|| {}));
@@ -1085,7 +1142,10 @@ fn parts_are_published_where_they_are_painted() {
             let (_, _, snapshot) = check_at(name, make(), scale);
             assert!(
                 snapshot.iter().any(|node| snapshot.part(node.id).is_some()
-                    || matches!(node.role, AccessRole::MenuItem | AccessRole::Menu)),
+                    || matches!(
+                        node.role,
+                        AccessRole::MenuItem | AccessRole::Menu | AccessRole::ListBox
+                    )),
                 "{name}"
             );
         }

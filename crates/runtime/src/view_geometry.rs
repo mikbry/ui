@@ -103,6 +103,11 @@ pub struct ContentInsets {
     pub bottom: f32,
 }
 
+/// A View without a box of its own in layout: its children are placed as its
+/// parent's, as with CSS `display: contents`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contents;
+
 /// A View whose bounds are supplied by a separate layout pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutOfFlow;
@@ -110,6 +115,10 @@ pub struct OutOfFlow;
 /// Omit the Graphics frame of a scrolling View while retaining its viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frameless;
+
+/// A scrolling View that keeps no room for a border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unbordered;
 
 /// A single-child structural wrapper occupies space only when its child does.
 /// Read the child's current style at layout time so a class change or a new

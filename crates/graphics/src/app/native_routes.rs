@@ -113,7 +113,8 @@ pub(super) fn dispatch_of(
         let row = current
             .node(target)
             .is_some_and(|node| overlay_accessibility::is_menu_item(node.role))
-            && in_menu(current, target);
+            && in_menu(current, target)
+            || is_list_item(tree, source);
         return Some(if row {
             Dispatch::RowFocus(source)
         } else if overlay_accessibility::is_bar_trigger(current, target) {
@@ -140,6 +141,16 @@ pub(super) fn dispatch_of(
         PressRoute::DialogTrigger => Some(Dispatch::DialogPress(source)),
         PressRoute::Part(..) => None,
     }
+}
+
+/// Whether `node` is an item of a Select's own list.
+fn is_list_item(tree: &AppTree, node: NodeId) -> bool {
+    use mikui_core::components::select;
+    select::list_trigger(tree, node).is_some_and(|trigger| {
+        select::list_items(tree, trigger)
+            .iter()
+            .any(|&(control, _)| control == node)
+    })
 }
 
 /// Whether a menu is above this element (a menu bar is not a menu).
@@ -192,7 +203,8 @@ pub(super) fn routes(
         return (focus, press);
     }
     let live_hit = || hits.of(source).any(|hit| !hit.disabled);
-    if overlay_accessibility::is_menu_item(node.role) {
+    let list = mikui_core::components::select::list_trigger(tree, source);
+    if overlay_accessibility::is_menu_item(node.role) || is_list_item(tree, source) {
         let live =
             !node.disabled && mikui_core::components::overlay::routed(tree, source) && live_hit();
         return (live, live.then_some(PressRoute::Overlay));
@@ -202,7 +214,13 @@ pub(super) fn routes(
         .is_some_and(|node| props(node, "select").is_some())
     {
         let live = routed && !node.disabled && access.node(target).is_some();
-        return (live, live.then_some(PressRoute::Select));
+        // A list of its own opens and closes as a menu does.
+        let press = if list.is_some() {
+            PressRoute::Overlay
+        } else {
+            PressRoute::Select
+        };
+        return (live, live.then_some(press));
     }
     // The trigger or link of a Navigation Menu, which its menu routes.
     if matches!(node.role, AccessRole::Button | AccessRole::Link)
@@ -284,8 +302,18 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
         Some(Dispatch::RowFocus(node)) => {
             let mut app = app.borrow_mut();
             app.blur_focused_text_field();
+            let list_item = app
+                .core()
+                .is_some_and(|core| is_list_item(core.borrow().tree(), node));
             // Already highlighted rows report no change.
-            app.route_anchored_input(node, mikui_core::components::overlay::Input::Key(""));
+            app.route_anchored_input(
+                node,
+                if list_item {
+                    mikui_core::components::overlay::Input::Hover
+                } else {
+                    mikui_core::components::overlay::Input::Key("")
+                },
+            );
         }
         Some(Dispatch::BarFocus(node)) => {
             let mut app = app.borrow_mut();

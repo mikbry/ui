@@ -492,7 +492,7 @@ impl Other {
             Self::Plain => app.context_popup.is_some() && !rich_open(app),
             Self::Bar => app.menubars.is_open(focused(app)),
             Self::Combo => app.comboboxes.overlay.escape_target().is_some(),
-            Self::List => app.select_is_open(custom_trigger(app, "select")),
+            Self::List => app.open_list().is_some(),
         }
     }
 }

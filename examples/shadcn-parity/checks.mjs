@@ -129,6 +129,7 @@ export const CHECKS = [
   check('scroll-area', 63),
   check('select', 67),
   check('select-behaviour', 60),
+  check('select-behaviour-canvas', 90, 'webgpu', 'verify-select-behaviour.mjs', ['webgpu']),
   check('separator', 25),
   check('sheet', 51),
   check('sidebar', 52),

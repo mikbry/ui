@@ -107,6 +107,9 @@ impl WgpuApp {
         let Some(target) = self.interaction.focused_node else {
             return false;
         };
+        if let Some(handled) = self.list_key(target, code, text, repeat) {
+            return handled;
+        }
         let key = match code {
             PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
             PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
@@ -203,7 +206,9 @@ impl WgpuApp {
         // New panel descendants need real layout before scrolling can reveal
         // the selected item or first editor.
         self.rebuild_scene_from_tree();
-        if self.interaction.focused_node == Some(focus) && self.scroll_into_view(focus) {
+        if self.interaction.focused_node == Some(focus)
+            && (self.list_reveal(focus) || self.scroll_into_view(focus))
+        {
             self.rebuild_scene_from_tree();
         }
         true
@@ -403,6 +408,12 @@ impl WgpuApp {
         if !self.overlay_allows(tree, id) {
             return false;
         }
+        // The page does not scroll under an open list.
+        if crate::select_host::open_list(tree, &self.layouts)
+            .is_some_and(|(_, panel)| !overlay::contains(tree, panel, id))
+        {
+            return false;
+        }
         let layers = self.overlay_layers(tree);
         let visible = layers.iter().rfind(|layer| contains_point(layer, cursor));
         visible.is_none_or(|layer| overlay::contains(tree, layer.panel, id))
@@ -480,7 +491,9 @@ impl WgpuApp {
                     .rfind(|layer| contains_point(layer, cursor))
                 {
                     if !overlay::anchored(tree, at.panel) {
-                        press.continue_after_dismiss = true;
+                        // A press beside an open list only closes it.
+                        press.continue_after_dismiss =
+                            !mikui_core::components::select::is_list_panel(tree, top.panel);
                     } else if hit.is_some_and(|hit| overlay::contains(tree, at.panel, hit.node)) {
                         return Continue(false);
                     } else {
@@ -489,7 +502,11 @@ impl WgpuApp {
                         press.block = true;
                     }
                 } else if hit.is_some_and(|hit| {
-                    overlay::routed(tree, hit.node) && overlay::is_trigger(tree, hit.node)
+                    // An open list takes a press on another trigger to close.
+                    (hit.node == top.trigger
+                        || !mikui_core::components::select::is_list_panel(tree, top.panel))
+                        && overlay::routed(tree, hit.node)
+                        && overlay::is_trigger(tree, hit.node)
                 }) {
                     return Continue(false);
                 }
