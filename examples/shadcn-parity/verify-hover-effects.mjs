@@ -51,8 +51,8 @@ const listed = new Map([
     ['over fill']]]),
   ...[
     'code-block/destructive/Copy/canvas/dark',
-  ].map(key => [key, ['the canvas tints the destructive block more strongly than the reference at rest',
-    ['hover ink', 'rest bg']]]),
+  ].map(key => [key, ['the canvas tints the destructive block more strongly than the reference',
+    ['over bg', 'rest bg']]]),
   ...[
     'code-block/floating-actions/Copy/canvas/light',
   ].map(key => [key, ['the reference floats the actions over the code and fades them in; Mik/ui keeps them in a header row, always shown',

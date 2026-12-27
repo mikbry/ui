@@ -4641,7 +4641,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/dark/input-disabled/text — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/dark/input-disabled/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/dark/input-invalid/text
-  FAIL  wgpu/dark/input-invalid/border — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 255 }
+  PASS  wgpu/dark/input-invalid/border
   PASS  wgpu/dark/input-invalid/font-size
   FAIL  wgpu/dark/input-invalid/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   UNSUPPORTED  wgpu/dark/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
@@ -4667,7 +4667,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   FAIL  wgpu/dark/badge-secondary/fill — conformance_snapshot Rgba { r: 38, g: 38, b: 38, a: 245 } vs shadcn/ui oracle Rgba { r: 38, g: 38, b: 38, a: 255 }
   PASS  wgpu/dark/badge-secondary/label
   PASS  wgpu/dark/badge-secondary/border
-  FAIL  wgpu/dark/badge-destructive/fill — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 153 }
+  FAIL  wgpu/dark/badge-destructive/fill — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 255 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 153 }
   PASS  wgpu/dark/badge-destructive/label
   PASS  wgpu/dark/badge-destructive/border
   PASS  wgpu/dark/badge-outline/fill

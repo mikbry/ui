@@ -41,7 +41,6 @@ const inputs = 'the label and the input have their own heights here (input field
   + 'so the body, and what follows it, differ by that much';
 const inset = "the reference's buttons clip their fill inside a transparent 1 px border; the canvas fills "
   + 'the whole button';
-const ring = "the canvas mixes a button's half-transparent focus ring in linear light, a browser on sRGB values";
 const moved = (host, key, fields) => listed(host, [key], inputs, fields);
 const differences = [
   // Demo and the right-to-left example have two footer buttons, Share one.
@@ -50,8 +49,6 @@ const differences = [
   ...at(1).flatMap(key => moved('dom', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
   ...['light', 'dark'].flatMap(theme => [
     ...listed(`gpu ${theme}`, painted, inset, ['close hover border']),
-    ...listed(`gpu ${theme}`, painted, ring, ['close focus ring', 'close focus corner at 1',
-      'close focus far corner at 1']),
   ]),
 ];
 
@@ -386,10 +383,6 @@ function comparePaint(host, theme, key, actual, reference) {
     const near = (what, ours, theirs, tolerance) => same(`${what}, bounded`, ours, theirs, tolerance);
     // The unclipped fill is what a hovered button's border shows.
     near('close hover border', actual.hover.colors.border, reference.hover.colors.fill, 2);
-    // Linear and sRGB mixing of the half-transparent ring are this far apart.
-    for (const name of ['ring', 'corner at 1', 'far corner at 1']) {
-      near(`close focus ${name}`, actual.focus.colors[name], reference.focus.colors[name], 18);
-    }
   }
   // The three states are told apart, or the comparisons above prove little.
   const colors = state => JSON.stringify(reference[state].colors);

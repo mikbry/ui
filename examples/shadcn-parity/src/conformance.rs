@@ -984,21 +984,13 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
     (
         "wgpu/dark/badge-destructive/fill",
         "#407: shadcn's dark Badge is `dark:bg-destructive/60` (alpha 153/255); \
-         WgpuTheme::dark's `destructive` token is alpha 235/255 (RGB matches) — the \
+         WgpuTheme::dark's `destructive` token is opaque (RGB matches) — the \
          badge reuses the token verbatim instead of applying the /60 recipe",
     ),
     (
         "wgpu/dark/card/fill",
         "card_fill's dark-mode alpha (0.92) is WgpuTheme::dark's own HUD-panel \
          translucency choice, not shadcn's opaque 1.0 — see theme.rs's doc comment",
-    ),
-    (
-        "wgpu/dark/input-invalid/border",
-        "destructive's dark-mode alpha (0.92) is WgpuTheme::dark's own deliberate choice \
-         (theme.rs: \"--destructive: alpha kept at this backend's own 0.92\"), not shadcn's \
-         opaque 1.0 — same RGB, different alpha (255,100,103,235 vs 255,100,103,255); #589 \
-         is the first case to make TextField's invalid border comparable at all, surfacing \
-         a pre-existing WgpuTheme::dark choice, not a new regression",
     ),
     (
         "wgpu/light/button-outline/fill",
