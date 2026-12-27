@@ -24,13 +24,9 @@ const wanted = key => !only.length || only.some(arg => key === arg || key.starts
 // longer differs fails the run.
 const shrunk = 'the reference shrinks a centred description of one line to its text; '
   + 'here the box spans the column, with the same text position';
-const inset = "the reference's buttons clip their fill inside a transparent 1 px border; the canvas fills "
-  + 'the whole button';
 const listed = (key, cause, fields) => fields.map(field => ({host: 'gpu', key, field, cause}));
 const differences = [
   ...['420/7', '700/7'].flatMap(key => listed(key, shrunk, ['description.x', 'description.width'])),
-  ...Object.entries(painted).flatMap(([theme, keys]) => keys.map(key =>
-    ({host: `canvas ${theme}`, key, field: 'action edge', cause: inset}))),
 ];
 
 // The open panel of a DOM page, in window coordinates, its parts relative to it.

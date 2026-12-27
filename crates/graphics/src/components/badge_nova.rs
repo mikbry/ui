@@ -12,7 +12,7 @@ use crate::walker::{icon, HitTestEntry};
 use mikui_style::badge::{badge, BadgePalette};
 use mikui_style::element::Underline;
 
-use super::{composite_over, emit_focus_ring, BlendSpace};
+use super::{composite_over, emit_focus_ring, halo_color, BlendSpace};
 
 pub(crate) fn details(props: &Value) -> ButtonDetails {
     props
@@ -125,7 +125,12 @@ pub(crate) fn paint(
         }
     }
     if focus {
-        emit_focus_ring(ctx.scene, rect, radius, recipe_color(paint.ring, tokens));
+        let ring = halo_color(
+            recipe_color(paint.ring, tokens),
+            ctx.current_background,
+            ctx.blend_space,
+        );
+        emit_focus_ring(ctx.scene, rect, radius, ring);
     }
     if link {
         ctx.hits.push(HitTestEntry {

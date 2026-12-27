@@ -2,7 +2,7 @@
 
 use mikui_core::headless::{Resizable, ResizableOrientation};
 
-use super::button::emit_focus_ring;
+use super::button::{emit_focus_ring, halo_color};
 use crate::{rect_contains, Color, CornerRadii, Point, Quad, Rect, Scene, Size, WgpuTheme};
 
 #[cfg(native_shell)]
@@ -293,7 +293,10 @@ impl<P: Eq> WgpuResizable<P> {
             });
             quad(scene, line, line_color, 0.0);
             if self.focused || self.drag.is_some() {
-                emit_focus_ring(scene, grip, 3.0, theme.tokens.primary_ring);
+                let ring = theme.tokens.primary_ring.multiply_alpha(0.5);
+                let ring =
+                    target.map_or(ring, |(space, backdrop)| halo_color(ring, backdrop, space));
+                emit_focus_ring(scene, grip, 3.0, ring);
             }
             quad(scene, grip, theme.body_style().color, 3.0);
             scene.pop_clip();
