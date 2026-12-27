@@ -135,7 +135,7 @@ async function readReference(url, spec, instances, page, pointers, passes, state
         pointer: fill(pointers[pass].reference ?? spec.drive.pointer, { specimen: instance.specimen }),
         focus: fill(spec.drive.focus, { specimen: instance.specimen }),
       }));
-      const missed = await drive(cdp, evaluate, state, list, async instance => {
+      const missed = await drive(cdp, evaluate, state, list, async (instance, holds) => {
         const key = `${state} ${pass} ${instance.id}`;
         const measured = spec.verify.surface ? fill(root.selector, { specimen: instance.specimen }) : instance.focus;
         const box = await evaluate(cdp, `(() => {
@@ -143,7 +143,17 @@ async function readReference(url, spec, instances, page, pointers, passes, state
           const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
           return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
         })()`);
-        read.pixels.set(key, await screenshot(cdp, box, instance.spots));
+        // A busy browser may not have drawn the state yet, or have lost it.
+        await evaluate(cdp, settle, { awaitPromise: true });
+        const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected]) => {
+          if (document.querySelector(selector).matches(state) !== expected) {
+            throw new Error('the reference: ' + selector + ' is' + (expected ? ' not ' : ' ') + state);
+          }
+        })`);
+        await held();
+        const pixels = await screenshot(cdp, box, instance.spots);
+        await held();
+        read.pixels.set(key, pixels);
         if (spec.verify.content) {
           read.content.set(key, await contentOf(cdp, evaluate, fill(root.selector, { specimen: instance.specimen }),
             targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));

@@ -141,7 +141,17 @@ function tools(cdp, side) {
     await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', ...event, ...(text && {text})});
     await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', ...event});
   }
-  return {read, canvas, root, state, settled, move, press, key};
+  // On a busy machine the list before may still be leaving, and its backdrop
+  // would take the press; and the reference opens its list in a later frame.
+  // One that never opens is compared as closed.
+  async function pressOpen(id, box) {
+    const [x, y] = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+    const free = () => canvas || read(`!!document.elementFromPoint(${x}, ${y})?.closest('[data-slot=select-trigger]')`);
+    for (let attempt = 0; attempt < 50 && !await free(); attempt++) await delay(100);
+    await press(box);
+    for (let attempt = 0; attempt < 50 && !(await state(id)).open; attempt++) await delay(100);
+  }
+  return {read, canvas, root, state, settled, move, press, pressOpen, key};
 }
 
 // The accessible name the browser computes for a DOM trigger, and the one the
@@ -182,7 +192,7 @@ async function exercise(page, id, record) {
     await step('ArrowDown', () => page.key('ArrowDown'));
     return;
   }
-  let open = await step('press the trigger', () => page.press(trigger));
+  let open = await step('press the trigger', () => page.pressOpen(id, trigger));
   assert.ok(open.open, `${id} did not open: ${JSON.stringify({trigger, open})}`);
   const options = open.entries.filter(e => e !== '---' && !e.startsWith('# '));
   // The last option's first letter, so that every language has one to type.
@@ -194,11 +204,11 @@ async function exercise(page, id, record) {
   await step('closed, ArrowDown', () => page.key('ArrowDown'));
   await step('ArrowDown', () => page.key('ArrowDown'));
   await step('Enter', () => page.key('Enter'));
-  open = await step('press again', () => page.press(trigger));
+  open = await step('press again', () => page.pressOpen(id, trigger));
   // The second option, which every list has in view.
   await step('pointer to an option', () => page.move(option(open, options[1])));
   await step('press the option', () => page.press(option(open, options[1])));
-  await step('press once more', () => page.press(trigger));
+  await step('press once more', () => page.pressOpen(id, trigger));
   await step('press outside', () => page.press(OUTSIDE));
 }
 
@@ -224,7 +234,7 @@ async function alignSwitch(page, record) {
     const {checked} = await toggle();
     assert.equal(checked, aligned, 'the Align Item switch did not change');
     const name = aligned ? 'aligned again' : 'not aligned';
-    await page.press(trigger);
+    await page.pressOpen(id, trigger);
     const open = await page.settled(id);
     record(`${id}: ${name}, open`, open);
     assert.equal(open.shown, shown, 'the Align Item switch lost the choice');
@@ -239,7 +249,7 @@ async function alignSwitch(page, record) {
 async function language(cdp, page, record) {
   const id = 'rtl';
   const press = async () => {
-    await page.press((await page.state(id)).trigger);
+    await page.pressOpen(id, (await page.state(id)).trigger);
     return page.settled(id);
   };
   await press();
