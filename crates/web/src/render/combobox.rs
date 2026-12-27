@@ -756,6 +756,11 @@ impl Projection {
         snapshot: &Snapshot,
         class: &str,
     ) -> Result<(), JsValue> {
+        // Where the user scrolled the list to. It stays there, unless the
+        // highlight moves to another place or was in view and no longer is.
+        // Read before anything changes: a new class can change the rows' height.
+        let (scroll, place) = (self.list.scroll_top(), self.highlight_place());
+        let shown = self.shows_highlight();
         let appearance = &snapshot.appearance;
         self.root.set_class_name(&format!("combobox {class}"));
         for (name, on) in [
@@ -774,10 +779,6 @@ impl Projection {
             self.input.remove_attribute("aria-invalid")?;
         }
         let focused = self.input.matches(":focus")?;
-        // Where the user scrolled the list to. It stays there, unless the
-        // highlight moves to another place or was in view and no longer is.
-        let (scroll, place) = (self.list.scroll_top(), self.highlight_place());
-        let shown = self.shows_highlight();
         let rows = self.parts.borrow().rows.clone();
         self.draw(document, snapshot)?;
         // A move without `Element.moveBefore` loses the focus, and the list

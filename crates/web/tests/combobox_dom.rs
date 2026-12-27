@@ -2158,6 +2158,40 @@ fn an_update_that_makes_other_rows_taller_keeps_a_shown_highlight_in_view() {
 }
 
 #[wasm_bindgen_test]
+fn a_class_that_makes_the_rows_taller_keeps_a_shown_highlight_in_view() {
+    let view = View {
+        options: MANY,
+        ..VIEW
+    };
+    let page = Page::typed(view, "");
+    let list = page.one("[role='listbox']").unwrap();
+    list.set_attribute("style", "height:60px;overflow-y:auto")
+        .unwrap();
+    let sheet = document().create_element("style").unwrap();
+    sheet.set_text_content(Some(".tall [role='option'] { padding-top: 20px }"));
+    document().body().unwrap().append_child(&sheet).unwrap();
+    for _ in 0..4 {
+        key(&page.input, "ArrowDown");
+    }
+    let highlighted = active(&page.input).unwrap();
+    let in_view = || {
+        let row = page.option(&highlighted).get_bounding_client_rect();
+        let shown = list.get_bounding_client_rect();
+        row.top() >= shown.top() - 1.0 && row.bottom() <= shown.bottom() + 1.0
+    };
+    assert!(in_view());
+    let before = list.scroll_top();
+    page.run(View {
+        class: "tall",
+        ..view
+    });
+    assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+    assert!(list.scroll_top() > before);
+    assert!(in_view());
+    sheet.remove();
+}
+
+#[wasm_bindgen_test]
 fn a_run_that_changes_the_selection_mode_replaces_the_rows() {
     for (before, after) in [(Form::Nova, Form::Multiple), (Form::Multiple, Form::Nova)] {
         let view = View {
