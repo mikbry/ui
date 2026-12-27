@@ -384,3 +384,19 @@ fn a_button_takes_the_width_its_classes_author() {
     button(&mut tree, hugging, "w-53");
     assert_eq!(widths(&tree, 800.0, &[hugging]), [212.0]);
 }
+
+/// A Calendar's buttons author the next step of the scale beside their exact
+/// side, 38 px.
+#[test]
+fn a_square_button_keeps_its_side() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let button = tree
+        .push_button(root, "", ButtonVariant::Ghost, "w-10 h-10", None)
+        .unwrap();
+    tree.set_presentation(button, mikui_runtime::view_geometry::Square(38));
+    let [(_, width, ..)] = rects(&tree, 800.0, &[button])[..] else {
+        panic!("one box");
+    };
+    assert_eq!(width, 38.0);
+}

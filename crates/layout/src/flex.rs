@@ -1252,8 +1252,12 @@ fn asked_width(
 }
 
 /// A `Button`'s `w-*`, within its `max-w-*`, as a browser sizes it. `None`
-/// leaves it as wide as its content.
-fn authored_button_width(style: &ResolvedStyle) -> Option<f32> {
+/// leaves it as wide as its content, or as the side of a square one.
+fn authored_button_width(tree: &AppTree, node: &Node, viewport_width: f32) -> Option<f32> {
+    if square_side(tree, node).is_some() {
+        return None;
+    }
+    let style = &node.resolved.at_viewport(viewport_width);
     explicit_width_px(style).map(|width| max_width_px(style).map_or(width, |max| width.min(max)))
 }
 
@@ -1645,10 +1649,11 @@ fn natural_width(
                 .width
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => authored_button_width(&node.resolved.at_viewport(viewport_width))
-            .unwrap_or_else(|| {
+        NodeKind::Button(b) => {
+            authored_button_width(tree, node, viewport_width).unwrap_or_else(|| {
                 button_layout_size(tree, node, b, measure, viewport_width, None).width
-            }),
+            })
+        }
         NodeKind::TextField(f) => {
             measure
                 .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
@@ -1903,10 +1908,11 @@ fn min_content_width(
                 .fold(0.0_f32, f32::max)
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => authored_button_width(&node.resolved.at_viewport(viewport_width))
-            .unwrap_or_else(|| {
+        NodeKind::Button(b) => {
+            authored_button_width(tree, node, viewport_width).unwrap_or_else(|| {
                 button_layout_size(tree, node, b, measure, viewport_width, None).width
-            }),
+            })
+        }
         // See `TEXT_FIELD_MIN_WIDTH_PX`'s doc comment: a text field fills
         // whatever width it's given, so its floor is a small fixed
         // minimum, not its (potentially much wider) value/placeholder
@@ -2229,7 +2235,7 @@ fn layout_subtree_inner(
                 Some(avail_width.max(0.0)),
             );
             let mut size = intrinsic;
-            if let Some(width) = authored_button_width(&node.resolved.at_viewport(viewport_width)) {
+            if let Some(width) = authored_button_width(tree, node, viewport_width) {
                 size.width = width;
             }
             if node.class.conversation().is_some() {
