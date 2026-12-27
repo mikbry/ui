@@ -415,13 +415,13 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
         // Not those that only end with a pipe, such as a launcher's `cat`.
         const frozen = processTree(launch.pid).slice(1).filter(row => row.command.includes(launch.profile));
         assert(frozen.length > 0, 'the browser has helper processes of this profile');
+        helpers = [...new Set([...helpers, ...frozen.map(row => row.pid)])];
         for (const { pid } of frozen) process.kill(pid, 'SIGSTOP');
         process.kill(launch.pid, 'SIGKILL');
         await until(() => !alive(launch.pid), 5000);
         await new Promise(done => setTimeout(done, 500));
         // The system may end some of them with their parent.
         assert(frozen.some(({ pid }) => alive(pid)), 'helpers outlive their browser');
-        helpers = [...new Set([...helpers, ...frozen.map(row => row.pid)])];
       }
       for (const pid of targets) try { process.kill(pid, signal); } catch { /* Already gone. */ }
     }
