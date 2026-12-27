@@ -1177,3 +1177,35 @@ async fn a_hidden_date_field_that_composes_still_updates_its_picker() {
     settle().await;
     assert_eq!(*values.borrow(), ["2030"]);
 }
+
+/// A filled Button writes on its own ground, where the page's text colour
+/// would not be read.
+#[wasm_bindgen_test]
+async fn a_chosen_date_takes_the_colours_of_its_button() {
+    use mikui_style::element::{Foreground, HoverForeground, Paint};
+    let page =
+        mount(Mikui::new().child(Button::new("Pick a date").placeholder(true).on_press(|| {})))
+            .await;
+    let button = page.handle.inspect(|tree, _| {
+        tree.nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id
+    });
+    let tones = || {
+        page.handle.inspect(|tree, _| {
+            (
+                tree.presentation::<Foreground>(button).map(|tone| tone.0),
+                tree.presentation::<HoverForeground>(button)
+                    .map(|tone| tone.0),
+            )
+        })
+    };
+    let muted = Some(Paint::MutedForeground);
+    let write = page.handle.date_picker_binding(button, None, None);
+    assert_eq!(tones(), (muted, muted));
+    write(Some("1 December"), None);
+    assert_eq!(tones(), (None, None));
+    write(Some("Pick a date"), None);
+    assert_eq!(tones(), (muted, muted));
+}
