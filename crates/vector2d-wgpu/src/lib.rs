@@ -68,10 +68,11 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod buffer_init;
 mod quadratic_stroke;
 
+use buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 pub use mikui_vector::{
     BandRange, Bounds, DashPattern, FillRule, GlyphBounds, LineCap, LineJoin, PathCommand,
@@ -994,33 +995,23 @@ impl SlugAdapter {
             })
         });
 
-        let glyph_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Slug Instances and Paint"),
-            size: layout.bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: true,
-        });
-        {
-            // Write directly to the new allocation without concatenating
-            // glyphs and gradient words into a second CPU vector.
-            let mut mapped = glyph_buffer
-                .get_mapped_range_mut(..)
-                .expect("mapped at creation");
-            if separate_viewport.is_none() {
-                mapped
-                    .slice(..layout.glyphs.start)
-                    .copy_from_slice(bytemuck::bytes_of(&viewport));
-            }
-            mapped
-                .slice(layout.glyphs)
-                .copy_from_slice(bytemuck::cast_slice(&glyphs));
-            if !paint.is_empty() {
-                mapped
-                    .slice(layout.paint)
-                    .copy_from_slice(bytemuck::cast_slice(&paint));
-            }
-        }
-        glyph_buffer.unmap();
+        // Written straight into the new allocation, without concatenating
+        // glyphs and gradient words into a second CPU vector.
+        let header: &[u8] = match separate_viewport {
+            None => bytemuck::bytes_of(&viewport),
+            Some(_) => &[],
+        };
+        let glyph_buffer = buffer_init::create_buffer_with(
+            device,
+            "Slug Instances and Paint",
+            layout.bytes,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
+            &[
+                (0, header),
+                (layout.glyphs.start, bytemuck::cast_slice(&glyphs)),
+                (layout.paint.start, bytemuck::cast_slice(&paint)),
+            ],
+        );
         let [curves, bands, indices] = geometry;
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {

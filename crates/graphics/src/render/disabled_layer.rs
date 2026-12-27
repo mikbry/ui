@@ -9,8 +9,8 @@
 //! the exact same shape [`super::backdrop::BackdropBlur`] follows for its
 //! own pass 2 (composite only; pass 1's blur has no analog here).
 
+use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 /// A scissor rect's own top-left corner, uploaded as a tiny per-call uniform
 /// — see `disabled_layer_msaa.wgsl`'s own `ScissorOrigin` doc for why both the

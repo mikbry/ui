@@ -14,8 +14,8 @@
 //! same shape `render::image`'s rounded-rect SDF clip uses for its own
 //! `rect_size`/`corner_radius`.
 
+use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, Point, Primitive, Rect, Shadow};
