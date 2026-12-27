@@ -49,6 +49,8 @@ pub(super) enum Role {
     StatusBar,
     Heading,
     Image,
+    Entry,
+    PasswordText,
 }
 
 /// States and interfaces that only some objects have, as the bits `bridge.c`
@@ -144,6 +146,7 @@ fn role(control: Control) -> Role {
         Control::List => Role::ListBox,
         Control::ListItem => Role::ListItem,
         Control::ComboBox => Role::ComboBox,
+        Control::Edit => Role::Entry,
         Control::Dialog => Role::Dialog,
         // Core-AAM: an alert dialog is an alert, and an alert a notification.
         Control::AlertDialog => Role::Alert,
@@ -171,7 +174,12 @@ pub(super) fn nodes(
         .iter()
         .map(|node| {
             let element = elements::element(snapshot, details, node);
-            let role = role(element.control);
+            let role = match &element.editor {
+                Some(editor) if editor.password && element.control == Control::Edit => {
+                    Role::PasswordText
+                }
+                _ => role(element.control),
+            };
             let disabled = node.disabled;
             let mut flags = 0;
             let mut set = |on: bool, bit: u32| {

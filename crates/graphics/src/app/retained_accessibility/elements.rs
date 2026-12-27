@@ -9,10 +9,14 @@ use mikui_a11y::native::{NativeAction, NativeNode, NativeNodeId, NativeSnapshot}
 use mikui_a11y::{AccessTarget, AccessTree};
 use mikui_core::components::{combobox, overlay, select};
 use mikui_core::headless::NavigationTarget;
+use mikui_core::text_access::editor_state;
 use mikui_runtime::{view_geometry::ElementAttributes, AccessRole, AppTree, NodeKind};
 
 use crate::app::overlay_accessibility::{modal_root, paint_order, PartKind};
 use crate::app::{WalkSnapshot, WgpuApp};
+
+mod editor;
+pub(in crate::app) use editor::EditorText;
 
 /// One committed choice of a Select or a Combobox, or the option that a row
 /// is. There is no `==`: within one frame a row is an option by its index
@@ -141,6 +145,8 @@ pub(in crate::app) struct Details {
     modal: HashSet<NativeNodeId>,
     /// Of two elements under a point, the higher number is painted on top.
     pub(in crate::app) paint: HashMap<NativeNodeId, u32>,
+    /// What each published text editor holds.
+    pub(in crate::app) editors: HashMap<NativeNodeId, EditorText>,
 }
 
 /// The `data-slot` of the panel that the trigger `source` is bound to.
@@ -289,6 +295,10 @@ impl Details {
             if part.is_some() {
                 continue;
             }
+            if let Some(state) = editor_state(tree, source) {
+                let text = EditorText::new(tree, source, state);
+                details.editors.insert(node.id, text);
+            }
             if modal == Some(source)
                 && matches!(node.role, AccessRole::Dialog | AccessRole::AlertDialog)
             {
@@ -366,6 +376,8 @@ pub(in crate::app) enum Control {
     List,
     ListItem,
     ComboBox,
+    /// A text editor that is no Combobox's.
+    Edit,
     Dialog,
     AlertDialog,
     ToolTip,
@@ -464,8 +476,10 @@ pub(in crate::app) struct Element {
     /// Whether an option or a radio row is chosen, not merely highlighted.
     pub(in crate::app) selected: Option<bool>,
     pub(in crate::app) selection: Option<Selection>,
-    /// Read only: nothing on these hosts changes the text of an editor.
+    /// The value of a combo box, which its pattern only reads.
     pub(in crate::app) value: Option<String>,
+    /// The text of an editor, a Combobox's included.
+    pub(in crate::app) editor: Option<EditorText>,
     pub(in crate::app) controls: Option<NativeNodeId>,
     pub(in crate::app) described_by: Vec<NativeNodeId>,
     pub(in crate::app) labelled_by: Option<NativeNodeId>,
@@ -481,8 +495,15 @@ pub(in crate::app) fn element(
 ) -> Element {
     let id = node.id;
     let published = |id: &NativeNodeId| snapshot.get(*id).is_some();
-    let control = control(node.role);
-    let value = snapshot.value(id).map(str::to_owned);
+    let editor = details.editors.get(&id);
+    let control = match control(node.role) {
+        control if editor.is_none() || control == Control::ComboBox => control,
+        _ => Control::Edit,
+    };
+    // What an input method composes is no part of an editor's value.
+    let value = snapshot
+        .value(id)
+        .map(|value| editor.map_or(value, |editor| &editor.text).to_owned());
     // A Combobox editor, the element with a value of its own, keeps the focus
     // while its list has a highlighted option.
     let active = snapshot
@@ -530,6 +551,7 @@ pub(in crate::app) fn element(
         },
         selection,
         value: value.filter(|_| control == Control::ComboBox),
+        editor: editor.cloned(),
         controls: snapshot.controls(id).filter(published),
         described_by,
         labelled_by: fields.and_then(|field| field.labelled_by).filter(published),

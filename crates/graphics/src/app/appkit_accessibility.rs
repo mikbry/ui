@@ -577,24 +577,11 @@ fn write_text(app: &mut WgpuApp, node: NodeId, request: &AccessibilityTextReques
     let write = match request {
         AccessibilityTextRequest::SetValue(text) => TextWrite::SetValue(text),
         AccessibilityTextRequest::ReplaceSelection(text) => TextWrite::ReplaceSelection(text),
-        &AccessibilityTextRequest::SetSelection { location, length } => {
-            let password = app.core().is_some_and(|core| {
-                matches!(
-                    editor_state(core.borrow().tree(), node).map(|state| state.value),
-                    Some(ShownText::Password { .. })
-                )
-            });
-            TextWrite::Select {
-                location,
-                length,
-                // A password's client counts its bullets.
-                unit: if password {
-                    TextUnit::Chars
-                } else {
-                    TextUnit::Utf16
-                },
-            }
-        }
+        &AccessibilityTextRequest::SetSelection { location, length } => TextWrite::Select {
+            location,
+            length,
+            unit: TextUnit::Utf16,
+        },
         _ => return,
     };
     app.write_editor_text(node, write);

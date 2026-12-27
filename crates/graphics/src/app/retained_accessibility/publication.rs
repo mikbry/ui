@@ -8,8 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mikui_a11y::{AccessNode, AccessTarget, AccessTree};
-use mikui_core::components::{combobox, popover};
-use mikui_runtime::{AccessAction, AccessRole, ActionId, AppTree, NodeId, NodeKind, RuntimeCtx};
+use mikui_core::components::popover;
+use mikui_runtime::{
+    AccessAction, AccessRole, ActionId, AppTree, NodeId, NodeKind, RuntimeCtx, TextFieldKind,
+};
 
 use crate::app::native_routes::{dispatch_of, routes, Dispatch, PressRoute};
 use crate::app::overlay_accessibility::{self, Hits};
@@ -101,6 +103,12 @@ fn identity(tree: &AppTree, target: AccessTarget, route: Option<PressRoute>) -> 
     {
         actions.push(action);
     }
+    // An editor's change handler is no action of the element, and a view that
+    // the change runs again gives a new one: a client keeps its element.
+    if let AccessTarget::Node(id) = target {
+        let change = tree.text_change_action(id);
+        actions.retain(|&action| Some(action) != change);
+    }
     Identity {
         route,
         handlers: actions
@@ -147,14 +155,12 @@ fn mapped(tree: &AppTree, placed: &HashSet<NodeId>, id: NodeId) -> bool {
         // A named icon only: `mikui-a11y` already omitted every decorative one.
         | NodeKind::Icon(_)
         | NodeKind::Button(_) => true,
-        // A Combobox editor.
-        NodeKind::TextField(_) => matches!(
-            node.parent.and_then(|parent| tree.get(parent)).map(|node| &node.kind),
-            Some(NodeKind::Custom { type_name, .. }) if type_name == combobox::TYPE_NAME
-        ),
+        // A platform picker owns a file input.
+        NodeKind::TextField(field) => field.kind != TextFieldKind::File,
         // Triggers and panels of overlays, where the shared tree placed them.
         NodeKind::Custom { type_name, .. } => {
             type_name == "progress"
+                || type_name == "textarea"
                 || placed.contains(&id)
                     && (type_name == popover::TYPE_NAME
                         || matches!(

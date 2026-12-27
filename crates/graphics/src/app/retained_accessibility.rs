@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(test)]
+mod editor_tests;
 #[cfg(any(
     test,
     all(target_os = "windows", feature = "windows-accessibility"),
@@ -28,6 +30,9 @@ pub(in crate::app) mod elements;
 mod publication;
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+pub(in crate::app) mod text_ranges;
+pub(in crate::app) mod writes;
 
 #[cfg(test)]
 impl Published {
@@ -56,6 +61,8 @@ pub(super) struct Providers {
         all(target_os = "linux", feature = "linux-accessibility")
     ))]
     pub(super) details: elements::Details,
+    /// The editors a write can name.
+    pub(super) editors: Arc<writes::Editors>,
 }
 
 impl Providers {
@@ -104,6 +111,7 @@ impl Providers {
                 all(target_os = "linux", feature = "linux-accessibility")
             ))]
             details: Default::default(),
+            editors: Default::default(),
         })
     }
 }
@@ -126,12 +134,14 @@ pub(super) struct Inbox {
     closed: bool,
     admissions: Option<Arc<Admissions>>,
     pub(super) pending: Option<Request>,
+    writes: writes::Writes,
 }
 
 impl Inbox {
     pub(super) fn publish(&mut self, providers: &Providers) {
         if !self.closed {
             self.admissions = Some(providers.admissions.clone());
+            self.writes.editors = Some(providers.editors.clone());
         }
     }
 
@@ -154,17 +164,20 @@ impl Inbox {
             return false;
         }
         self.pending = Some((*target, action));
+        self.writes.before_action = self.writes.len();
         true
     }
 
     pub(super) fn invalidate(&mut self) -> Option<Request> {
         self.admissions = None;
+        self.writes.editors = None;
         self.pending.take()
     }
 
     pub(super) fn close(&mut self) {
         self.closed = true;
         self.invalidate();
+        self.writes.clear();
     }
 }
 
@@ -301,6 +314,22 @@ impl Published {
         if self.surface != surface || !self.current(tree) {
             return None;
         }
+        self.offered(app, tree, request)
+    }
+
+    /// `request`, resolved before this turn's writes changed the tree, asked
+    /// again: their handlers can have disabled the element, given it another
+    /// action or put a modal above it.
+    fn resolve_written(&self, app: &WgpuApp, request: Request) -> Option<Dispatch> {
+        let core = app.core()?.try_borrow().ok()?;
+        let tree = core.tree();
+        if !self.identity.ptr_eq(&tree.identity()) {
+            return None;
+        }
+        self.offered(app, tree, request)
+    }
+
+    fn offered(&self, app: &WgpuApp, tree: &AppTree, request: Request) -> Option<Dispatch> {
         let mut live = offers(app, tree, &self.walk);
         let target = self.resolve_route(&live, request)?;
         let offer = live.by_target.remove(&target)?;
@@ -336,6 +365,8 @@ impl Owner {
     ))]
     pub(super) fn change(&self, change: impl FnOnce(&mut WgpuApp)) {
         self.inbox.lock().unwrap().invalidate();
+        // A key that `change` types must not overtake an earlier write.
+        writes::apply(&self.app, &self.inbox, usize::MAX);
         change(&mut self.app.borrow_mut());
     }
 
@@ -394,32 +425,47 @@ impl Owner {
         present: impl FnOnce(&WgpuApp) -> bool,
         map: impl FnOnce(&NativeSnapshot, &WalkSnapshot, &Weak<()>, &Providers) -> T,
     ) -> Option<T> {
-        let pending = {
+        let (pending, before_action) = {
             let mut inbox = self.inbox.lock().unwrap();
             if inbox.closed {
                 return None;
             }
-            inbox.invalidate()
+            let before_action = inbox.writes.before_action;
+            (inbox.invalidate(), before_action)
         };
         if surface.width == 0 || surface.height == 0 {
+            // A minimised window still takes writes.
+            writes::apply(&self.app, &self.inbox, usize::MAX);
             return None;
         }
         let dispatch = pending.and_then(|request| {
             let published = self.published.as_ref()?;
             let dispatch = published.resolve(&self.app.borrow(), surface, request)?;
-            Some((dispatch, request.1 == NativeAction::Focus))
+            Some((dispatch, request))
         });
         let (_, walk) = WgpuApp::update_owner_frame(
             &self.app,
             || {},
             || {
+                // The writes and the action run in the order they came in,
+                // and all of them before the host's change.
+                let dispatch = dispatch.and_then(|(dispatch, request)| {
+                    if before_action == 0 {
+                        return Some((dispatch, request));
+                    }
+                    writes::apply(&self.app, &self.inbox, before_action);
+                    let published = self.published.as_ref()?;
+                    let dispatch = published.resolve_written(&self.app.borrow(), request)?;
+                    Some((dispatch, request))
+                });
                 // No app, tree, provider or inbox borrow spans the call.
-                if let Some((dispatch, focus)) = dispatch {
+                if let Some((dispatch, (_, action))) = dispatch {
                     dispatch_action(&self.app, Some(dispatch));
-                    if focus {
+                    if action == NativeAction::Focus {
                         focus_window();
                     }
                 }
+                writes::apply(&self.app, &self.inbox, usize::MAX);
                 let mut app = self.app.borrow_mut();
                 change(&mut app);
                 let Some(core) = app.core() else { return };
@@ -477,6 +523,8 @@ impl Owner {
         ))]
         {
             providers.details = elements::Details::of(&app, tree, snapshot, &order);
+            let editors = writes::Editors::of(tree.identity(), snapshot, &providers);
+            providers.editors = Arc::new(editors);
         }
         let update = map(snapshot, &walk, &self.identity, &providers);
         let candidate = Published {

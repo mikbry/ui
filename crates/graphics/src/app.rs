@@ -140,9 +140,10 @@ mod overlays;
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
-// Windows and Linux take no writes yet; the module is theirs to use too.
 #[cfg(any(
     all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
 ))]
 mod text_requests;

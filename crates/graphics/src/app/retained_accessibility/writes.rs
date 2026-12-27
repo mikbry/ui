@@ -1,0 +1,187 @@
+//! Writes of a client into an editor. A provider admits one against the frame
+//! it read, from any thread; the owner makes them in order, through
+//! [`WgpuApp::write_editor_text`].
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, Weak};
+
+use mikui_a11y::native::NativeSnapshot;
+use mikui_core::text_access::TextUnit;
+use mikui_runtime::NodeId;
+
+use super::{Admissions, Inbox, Providers, WgpuApp};
+use crate::app::text_requests::TextWrite;
+
+pub(in crate::app) const MAX_WRITES: usize = 64;
+/// In bytes of UTF-8.
+pub(in crate::app) const MAX_TEXT: usize = 64 * 1024;
+
+/// What a client asks of an editor. No `Debug`, as it holds a text.
+#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+pub(in crate::app) enum Write {
+    SetValue(String),
+    ReplaceSelection(String),
+    /// Counted in the shown text, so in bullets for a password.
+    Select {
+        location: usize,
+        length: usize,
+        unit: TextUnit,
+    },
+}
+
+impl Write {
+    fn request(&self) -> TextWrite<'_> {
+        match self {
+            Self::SetValue(text) => TextWrite::SetValue(text),
+            Self::ReplaceSelection(text) => TextWrite::ReplaceSelection(text),
+            &Self::Select {
+                location,
+                length,
+                unit,
+            } => TextWrite::Select {
+                location,
+                length,
+                unit,
+            },
+        }
+    }
+}
+
+/// Why a write was not queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+pub(in crate::app) enum WriteRefusal {
+    /// The element is not an editor of the frame in place.
+    Stale,
+    Disabled,
+    ReadOnly,
+    TooLong,
+    Full,
+    Closed,
+    WakeFailed,
+}
+
+struct Editor {
+    tree: Weak<()>,
+    node: NodeId,
+    disabled: bool,
+    writable: bool,
+}
+
+/// The editors of one frame, by the ID a host gives each element.
+#[derive(Default)]
+pub(in crate::app) struct Editors(HashMap<u64, Editor>);
+
+impl Editors {
+    pub(super) fn of(tree: Weak<()>, snapshot: &NativeSnapshot, providers: &Providers) -> Self {
+        let editors = snapshot.iter().filter_map(|node| {
+            let text = providers.details.editors.get(&node.id)?;
+            let editor = Editor {
+                tree: tree.clone(),
+                node: node.source?,
+                disabled: node.disabled,
+                writable: text.writable,
+            };
+            Some((providers.ids[&node.id], editor))
+        });
+        Self(editors.collect())
+    }
+}
+
+struct Queued {
+    tree: Weak<()>,
+    node: NodeId,
+    write: Write,
+}
+
+/// Unlike a pending action, a queued write outlives its frame: the client was
+/// told that it will be made.
+#[derive(Default)]
+pub(super) struct Writes {
+    pub(super) editors: Option<Arc<Editors>>,
+    queue: VecDeque<Queued>,
+    /// How many writes came before the pending action.
+    pub(super) before_action: usize,
+}
+
+impl Writes {
+    pub(super) fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.editors = None;
+        self.queue.clear();
+    }
+}
+
+impl Inbox {
+    /// Queue `write` for the editor `id` of the frame `generation`, and wake
+    /// the owner. Nothing stays queued when this refuses.
+    #[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+    pub(in crate::app) fn write(
+        &mut self,
+        generation: &Arc<Admissions>,
+        id: u64,
+        write: Write,
+        wake: impl FnOnce() -> bool,
+    ) -> Result<(), WriteRefusal> {
+        if self.closed {
+            return Err(WriteRefusal::Closed);
+        }
+        let current = self.admissions.as_ref();
+        if !current.is_some_and(|current| Arc::ptr_eq(current, generation)) {
+            return Err(WriteRefusal::Stale);
+        }
+        let editors = self.writes.editors.as_ref();
+        let editor = editors
+            .and_then(|editors| editors.0.get(&id))
+            .ok_or(WriteRefusal::Stale)?;
+        if editor.disabled {
+            return Err(WriteRefusal::Disabled);
+        }
+        match &write {
+            Write::Select { .. } => {}
+            _ if !editor.writable => return Err(WriteRefusal::ReadOnly),
+            Write::SetValue(text) | Write::ReplaceSelection(text) if text.len() > MAX_TEXT => {
+                return Err(WriteRefusal::TooLong)
+            }
+            _ => {}
+        }
+        if self.writes.len() >= MAX_WRITES {
+            return Err(WriteRefusal::Full);
+        }
+        let queued = Queued {
+            tree: editor.tree.clone(),
+            node: editor.node,
+            write,
+        };
+        self.writes.queue.push_back(queued);
+        if !wake() {
+            self.writes.queue.pop_back();
+            return Err(WriteRefusal::WakeFailed);
+        }
+        Ok(())
+    }
+}
+
+/// Make up to `limit` waiting writes, oldest first. The inbox is not locked
+/// while one runs, and each asks for its tree again: the handler of an earlier
+/// one can have replaced it.
+pub(super) fn apply(app: &Rc<RefCell<WgpuApp>>, inbox: &Mutex<Inbox>, limit: usize) {
+    for _ in 0..limit {
+        let Some(next) = inbox.lock().unwrap().writes.queue.pop_front() else {
+            return;
+        };
+        let mut app = app.borrow_mut();
+        let current = app
+            .core()
+            .is_some_and(|core| next.tree.ptr_eq(&core.borrow().tree().identity()));
+        if current {
+            // What the editor refuses by now changes nothing.
+            app.write_editor_text(next.node, next.write.request());
+        }
+    }
+}
