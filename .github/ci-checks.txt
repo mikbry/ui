@@ -223,6 +223,7 @@ run wasm32-browser-tests: "$bin" --version
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs
@@ -409,6 +410,7 @@ check breadcrumb: node verify-breadcrumb.mjs [webgpu]
 check bubble: node verify-bubble.mjs [webgpu]
 check button-canvas: node verify-button-canvas.mjs [webgpu]
 check canvas-text-input: node verify-canvas-text-input.mjs [webgpu]
+check device-loss: node verify-device-loss.mjs [webgpu]
 check calendar: node verify-calendar.mjs [webgpu]
 check card: node verify-card.mjs [webgpu]
 check carousel: node verify-carousel.mjs [webgpu]

@@ -56,8 +56,8 @@
 
 use std::sync::{Arc, OnceLock};
 
+use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 use crate::tessellation::{clamp_corner_radii, rounded_rect_boundary, CORNER_ARC_SEGMENTS};
 use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};

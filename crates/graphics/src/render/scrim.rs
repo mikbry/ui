@@ -7,7 +7,7 @@
 //! render pass on it is open across the call. A renderer creates this on the
 //! first scrim it meets; a frame without one costs nothing.
 
-use wgpu::util::DeviceExt;
+use super::buffer_init::BufferInit as _;
 
 use super::{snap_to_pixel_center, ActiveClip, ClipBox, PhysEdges};
 use crate::types::{Color, Rect};

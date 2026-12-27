@@ -42,6 +42,8 @@ web-sys = { workspace = true, features = [
     "Window",
     "VisualViewport",
     "Event",
+    "CustomEvent",
+    "CustomEventInit",
     "MouseEvent",
     "KeyboardEvent",
     "CompositionEvent",
