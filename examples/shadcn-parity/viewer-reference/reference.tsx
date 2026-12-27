@@ -106,6 +106,7 @@ import { separatorExamples } from "./separator-examples"
 import separatorRows from "../viewer-separator-rows.json"
 import { selectExamples } from "./select-examples"
 import selectRows from "../viewer-select-rows.json"
+import { SelectPlaced, SelectSpecimens } from "./select-specimens"
 import { scrollAreaExamples } from "./scroll-area-examples"
 import scrollAreaRows from "../viewer-scroll-area-rows.json"
 import { resizableExamples } from "./resizable-examples"
@@ -359,6 +360,8 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["table", <TablePreview />],
   // Measured by ../measured, and listed nowhere.
   ["switch-specimens", <SwitchSpecimens />],
+  ["select-specimens", <SelectSpecimens />],
+  ["select-placed", <SelectPlaced />],
 ])
 
 function Reference({ children }: { children: ReactNode }) {

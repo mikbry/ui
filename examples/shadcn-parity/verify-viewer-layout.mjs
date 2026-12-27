@@ -585,7 +585,7 @@ async function verifyStale(cdp, server, copy) {
     const origin = await evaluate(cdp, 'performance.timeOrigin');
     server.requests.length = 0;
     await cdp.send('Page.reload', { ignoreCache: false });
-    await until(() => evaluate(cdp, `performance.timeOrigin !== ${origin} && document.documentElement.dataset.smoke === 'pass'`), 'stale: reload did not finish', 30000);
+    await until(() => evaluate(cdp, `performance.timeOrigin !== ${origin} && document.documentElement?.dataset.smoke === 'pass'`), 'stale: reload did not finish', 30000);
     await panesReady(cdp, 'marker');
     await delay(500);
   };
@@ -624,7 +624,7 @@ async function verifyStale(cdp, server, copy) {
     server.overrides.set(name, null);
     stampBuild(copy);
     await cdp.send('Page.reload', { ignoreCache: false });
-    await until(() => evaluate(cdp, `document.documentElement.dataset.smoke === 'fail'`), `stale: no failure reported without ${name}`, 10000);
+    await until(() => evaluate(cdp, `document.documentElement?.dataset.smoke === 'fail'`), `stale: no failure reported without ${name}`, 10000);
     check(await evaluate(cdp, `!document.querySelector('.comparison')?.getClientRects().length &&
       document.querySelector('.viewer-error').getClientRects().length > 0 && document.querySelector('.viewer-error').textContent.includes('viewer') `),
     `stale: the error without ${name} is not shown on its own`);

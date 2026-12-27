@@ -887,7 +887,7 @@ fn expand_windows(
 ) -> Result<(), mikui_runtime::ClassParseError> {
     if let Some(spec) = source.tree().windowed_rows(id) {
         let node = source.tree().get(id).expect("live layout node");
-        let inset = scroll_area_inset_px(node, measure);
+        let inset = scroll_area_inset_px(source.tree(), node, measure);
         let x = inset + padding_x_px(&node.resolved);
         let padding_y = padding_y_px(&node.resolved);
         let viewport_height = (computed.size.height - 2.0 * inset).max(0.0);
@@ -953,6 +953,20 @@ fn flatten(
         .map_or(inherited_rtl, |dir| dir == mikui_runtime::Direction::Rtl);
     if rtl {
         out.rtl.insert(id);
+    }
+    // A wrapper without a box takes its child's, so that a renderer still
+    // reaches the child through it.
+    let mut wrappers = Vec::new();
+    let mut above = tree.get(id).and_then(|node| node.parent);
+    while let Some(wrapper) = above.filter(|&at| is_contents(tree, at)) {
+        wrappers.push(wrapper);
+        above = tree.get(wrapper).and_then(|node| node.parent);
+    }
+    for wrapper in wrappers.into_iter().rev() {
+        if let std::collections::hash_map::Entry::Vacant(slot) = out.rects.entry(wrapper) {
+            slot.insert(Rect::new(origin, computed.size));
+            out.order.push(wrapper);
+        }
     }
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
@@ -1142,8 +1156,11 @@ pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
 /// `min_content_width`'s own ScrollArea arms (#513 review round 11) stay
 /// byte-for-byte consistent with it instead of risking a third, slightly
 /// different inline copy.
-fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
-    if matches!(node.kind, NodeKind::ScrollArea(_)) {
+fn scroll_area_inset_px(tree: &AppTree, node: &Node, measure: &dyn LeafMeasure) -> f32 {
+    let bordered = tree
+        .presentation::<mikui_runtime::view_geometry::Unbordered>(node.id)
+        .is_none();
+    if bordered && matches!(node.kind, NodeKind::ScrollArea(_)) {
         measure.scroll_area_inset()
     } else {
         0.0
@@ -1175,7 +1192,7 @@ fn intrinsic_horizontal_padding_px(
         };
         (padding, padding)
     };
-    let border = scroll_area_inset_px(node, measure);
+    let border = scroll_area_inset_px(tree, node, measure);
     let insets = custom_insets.unwrap_or_default();
     let extra = tree
         .presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id)
@@ -1432,11 +1449,24 @@ fn visible_children(
     if tree.windowed_rows(node.id).is_some() {
         return Vec::new();
     }
-    node.children
-        .iter()
-        .copied()
-        .filter(|id| is_visible(tree, measure, viewport_width, *id))
-        .collect()
+    let mut children = Vec::with_capacity(node.children.len());
+    for &id in &node.children {
+        if !is_visible(tree, measure, viewport_width, id) {
+            continue;
+        }
+        match tree.get(id).filter(|_| is_contents(tree, id)) {
+            Some(wrapper) => {
+                children.extend(visible_children(tree, measure, viewport_width, wrapper));
+            }
+            None => children.push(id),
+        }
+    }
+    children
+}
+
+fn is_contents(tree: &AppTree, id: NodeId) -> bool {
+    tree.presentation::<mikui_runtime::view_geometry::Contents>(id)
+        .is_some()
 }
 
 fn measure_node_text(
@@ -2503,7 +2533,7 @@ fn layout_container(
     }
     let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
     let geometry = view_geometry::for_node(tree, node.id);
-    let scroll_area_inset = scroll_area_inset_px(node, measure);
+    let scroll_area_inset = scroll_area_inset_px(tree, node, measure);
     let mut pad_x = geometry
         .padding_inline
         .or(geometry.padding)

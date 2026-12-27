@@ -240,6 +240,7 @@ pub fn refresh_windowed_collections(owner: &Rc<RefCell<AppTree>>) -> Result<(), 
     for window in windows {
         Retired::with_borrow(&window, Window::update)?;
     }
+    super::select_list::refresh(owner);
     Ok(())
 }
 

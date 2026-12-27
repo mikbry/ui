@@ -1,0 +1,88 @@
+{
+  "page": "select-placed",
+  "theme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "query": [
+    "list",
+    "chosen",
+    "align"
+  ],
+  "inputs": {
+    "list": [
+      "groups",
+      "long"
+    ],
+    "chosen": [
+      "first",
+      "middle",
+      "last",
+      "none"
+    ],
+    "align": [
+      "false",
+      "true"
+    ],
+    "place": [
+      "middle",
+      "top-under-20",
+      "bottom-under-20",
+      "top-near",
+      "bottom-near",
+      "left-near",
+      "right-near"
+    ]
+  },
+  "placed": "[data-placed]",
+  "places": {
+    "middle": {
+      "top": "50%",
+      "left": "50%",
+      "translate": "-50% -50%"
+    },
+    "top-under-20": {
+      "top": "8px",
+      "left": "50%",
+      "translate": "-50% 0"
+    },
+    "bottom-under-20": {
+      "bottom": "8px",
+      "left": "50%",
+      "translate": "-50% 0"
+    },
+    "top-near": {
+      "top": "40px",
+      "left": "50%",
+      "translate": "-50% 0"
+    },
+    "bottom-near": {
+      "bottom": "40px",
+      "left": "50%",
+      "translate": "-50% 0"
+    },
+    "left-near": {
+      "top": "50%",
+      "left": "40px",
+      "translate": "0 -50%"
+    },
+    "right-near": {
+      "top": "50%",
+      "right": "40px",
+      "translate": "0 -50%"
+    }
+  },
+  "press": "trigger",
+  "panel": "panel",
+  "parts": {
+    "trigger": "[data-placed] [data-slot=select-trigger]",
+    "value": "[data-placed] [data-slot=select-value]",
+    "panel": "[data-slot=select-content][data-placed-list][data-open]",
+    "text": "[data-slot=select-content][data-placed-list] [aria-selected=true] > :first-child"
+  },
+  "scrolled": {
+    "panel": "[data-slot=select-content][data-placed-list]",
+    "list": "[data-slot=select-content][data-placed-list] [role=listbox]"
+  }
+}

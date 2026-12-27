@@ -1,5 +1,5 @@
 //! Generated from the measured skeleton of shadcn-nova; do not edit.
-//! Source: shadcn-nova/skeleton.json, sha256 baea5106358bdcf32fa5b51693ca5ce251685b847e997cd64aa54be40beb87bf
+//! Source: shadcn-nova/skeleton.json, sha256 6b35f05b000c1d6ecea6bb334ad20b99fb9dabcad6c436f21974f6d5b2282b73
 
 use crate::element::{Paint, Surface};
 use crate::motion::{Animation, Iterations, Keyframe};

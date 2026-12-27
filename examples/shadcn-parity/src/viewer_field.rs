@@ -94,16 +94,18 @@ fn input_control(id: impl Into<String>, placeholder: &str) -> TextField {
     TextField::new("").id(id).placeholder(placeholder)
 }
 
+/// The listed item without a value, then `items`, in one group without a
+/// heading. The `Field`'s label names the Select.
 fn options(
-    label: &str,
     placeholder: &str,
     items: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
 ) -> Select {
-    items.into_iter().fold(
-        Select::native(label)
-            .item(SelectOption::new("", placeholder))
-            .selected(0),
-        |select, (value, label)| select.item(SelectOption::new(value, label)),
+    let items = items
+        .into_iter()
+        .map(|(value, label)| SelectOption::new(value, label));
+    Select::new().group(
+        "",
+        std::iter::once(SelectOption::without_value(placeholder)).chain(items),
     )
 }
 
@@ -123,13 +125,11 @@ fn checkbox_row(label: &str, control: Checkbox) -> Field {
 fn checkout(copy: &CheckoutCopy, suffix: &str) -> FieldGroup {
     let id = |pinned: &str| format!("{pinned}{suffix}");
     let month = options(
-        copy.month,
         copy.month_placeholder,
         MONTHS.into_iter().zip(copy.month_names),
     )
     .id(id("checkout-exp-month-ts6"));
     let year = options(
-        copy.year,
         "YYYY",
         (2024..=2029).map(|year| (year.to_string(), year.to_string())),
     )
@@ -230,7 +230,6 @@ fn select() -> Field {
     Field::new(
         "Department",
         options(
-            "Department",
             "Choose department",
             [
                 ("engineering", "Engineering"),

@@ -189,6 +189,11 @@ fn collect_leaves<'a>(
         if node.id != id || node.parent != Some(parent.id) || !seen.insert(id) {
             return false;
         }
+        // The console draws a Select's options from its trigger's props, and
+        // never shows the list's nodes.
+        if mikui_core::components::select::is_list_panel(tree, id) {
+            return true;
+        }
         // Conversation rows depend on their enclosing alignment and file
         // state, which the ordinary leaf cache does not include.
         if node.class.conversation().is_some() {

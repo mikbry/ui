@@ -34,6 +34,8 @@ pub struct FieldRecipe {
     pub option_padding: u32,
     pub content: &'static str,
     pub content_gap: u32,
+    /// The gap of `field_vertical`, in pixels.
+    pub stacked_gap: u32,
     pub responsive_min_width: u32,
     pub responsive_label_grow: u16,
     pub label_row: &'static str,
@@ -81,6 +83,7 @@ pub fn field() -> FieldRecipe {
         option_padding: choice_card::ROOT_PADDING.left as u32,
         content: "flex flex-col flex-1",
         content_gap: 2,
+        stacked_gap: 8,
         responsive_min_width: 448,
         responsive_label_grow: 2,
         label_row: "flex items-center gap-1",

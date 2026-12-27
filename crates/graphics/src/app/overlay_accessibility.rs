@@ -1026,6 +1026,26 @@ fn selects(
             };
         });
         access.set_expanded(control, false);
+        // A list of its own is made of nodes, which the tree walk published.
+        // Only the trigger's side of the relation is left to say.
+        if select::is_list(props) {
+            access.set_value(control, select::trigger_label(props));
+            if let Some(hit) = hits.of(source).next() {
+                let shown = painted(app, walk, hit, hit.rect);
+                access.set_bounds(control, shown.map_or_else(unpainted, layout_rect));
+            }
+            placed.insert(source);
+            let panel = select::list_panel(tree, source).map(AccessTarget::Node);
+            if let Some(panel) =
+                panel.filter(|&panel| props["open"] == true && access.node(panel).is_some())
+            {
+                let name = access.node(control).and_then(|node| node.name.clone());
+                access.amend(panel, |node| node.name = node.name.take().or(name));
+                access.set_controls(control, panel);
+                access.set_expanded(control, true);
+            }
+            continue;
+        }
         let trigger_hit = hits.of(source).find(|hit| hit.value_rect.is_none());
         let list_hit = hits.of(source).find(|hit| hit.value_rect.is_some());
         let floating = tree

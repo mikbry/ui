@@ -1,0 +1,50 @@
+{
+  "axes": {
+    "way": [
+      "down",
+      "up"
+    ],
+    "row": [
+      "one",
+      "two"
+    ]
+  },
+  "open": {
+    "press": ".opener[data-way={way}]",
+    "panel": ".sheet[data-way={way}][data-open]"
+  },
+  "layout": [
+    "--opener-width"
+  ],
+  "excluded": {
+    "animation-name": "the opening of the panel, measured on its own",
+    "animation-duration": "the opening of the panel, measured on its own",
+    "animation-timing-function": "the opening of the panel, measured on its own"
+  },
+  "states": [
+    "rest",
+    "left",
+    "hover",
+    "focus"
+  ],
+  "highlighted": "[data-lit]",
+  "drive": {
+    "pointer": ".sheet[data-way={way}] [data-row={row}]",
+    "focus": ".sheet[data-way={way}] [data-row={row}]"
+  },
+  "parts": {
+    "sheet/panel": {
+      "selector": ".sheet[data-way={way}]",
+      "web": ".sheet"
+    },
+    "sheet/row": {
+      "selector": ".sheet[data-way={way}] [data-row={row}]",
+      "web": ".sheet-row"
+    }
+  },
+  "on": {
+    "highlighted": {
+      "true": "[data-lit]"
+    }
+  }
+}

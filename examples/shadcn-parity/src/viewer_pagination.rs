@@ -29,13 +29,11 @@ const DEFAULT_SIZE: usize = 1;
 fn icons_only(selected: &Rc<Cell<usize>>) -> View {
     let label = "Rows per page";
     let size = Rc::clone(selected);
-    let select = SIZES.into_iter().fold(
-        Select::native(label)
-            .id("select-rows-per-page")
-            .selected(size.get())
-            .on_change(move |index| size.set(index)),
-        |control, value| control.item(SelectOption::new(value, value)),
-    );
+    let select = Select::new()
+        .id("select-rows-per-page")
+        .group("", SIZES.map(|value| SelectOption::new(value, value)))
+        .selected(size.get())
+        .on_change(move |index| size.set(index));
     PaginationLinks::new()
         .previous("#", "Previous")
         .next("#", "Next")

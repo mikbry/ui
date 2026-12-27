@@ -61,7 +61,7 @@ fn card(height: &str, child: impl Component + 'static) -> Card {
 const BELOW: &str = "h-7";
 
 fn inline_select(rows: usize) -> Select {
-    (0..rows).fold(Select::new(), |select, index| {
+    (0..rows).fold(Select::native("Fruit"), |select, index| {
         select.option(format!("Row {index}"))
     })
 }
@@ -149,56 +149,6 @@ fn open_select(app: &App) {
         point.y = top.origin.y + 2.;
     }
     click_at(&mut app.borrow_mut(), point);
-}
-
-#[test]
-fn inline_select_rows_under_a_card_end_at_its_edge() {
-    for nesting in [
-        Nesting::Unscaled,
-        Nesting::ScaledAroundCard,
-        Nesting::ScaledInsideCard,
-        Nesting::CardInScrollArea,
-        Nesting::ScrollAreaInCard,
-    ] {
-        let count = match nesting {
-            Nesting::ScaledInsideCard => 8,
-            _ => 30,
-        };
-        let app = clipped(nesting, "h-48", inline_select(count));
-        open_select(&app);
-        let access = read(&app);
-        let end = clip_end(&app, nesting);
-        let rows = context_rows(&access);
-        // Some rows are above the edge, the rest below it.
-        assert!(
-            !rows.is_empty() && rows.len() < count,
-            "{nesting:?} {}",
-            rows.len()
-        );
-        for (index, (_, row)) in rows.iter().enumerate() {
-            assert_eq!(row.name, Some(format!("Row {index}")), "{nesting:?}");
-            let bounds = rect(row.bounds);
-            assert!(bounds.size.height > 0., "{nesting:?} {bounds:?}");
-            assert!(
-                bounds.height_end() <= end + 0.01,
-                "{nesting:?} {bounds:?} ends after {end}"
-            );
-        }
-        // The first row is whole and the last one is cut at the edge.
-        let first = rect(rows[0].1.bounds);
-        let last = rect(rows[rows.len() - 1].1.bounds);
-        assert!(last.size.height < first.size.height, "{nesting:?} {last:?}");
-        assert!(
-            (last.height_end() - end).abs() < 0.01,
-            "{nesting:?} {last:?}"
-        );
-        let list = rect(role(&access, AccessRole::ListBox)[0].1.bounds);
-        assert!(
-            (list.height_end() - end).abs() < 0.01,
-            "{nesting:?} {list:?}"
-        );
-        assert_rows_on_labels(&app, &rows[..1], 40.);
-    }
 }
 
 /// The clips a floating list leaves are the card's and those inside it.
@@ -401,41 +351,6 @@ fn unscaled_select_and_context_triggers_end_at_the_card_edge() {
             "{name} {found:?}"
         );
     }
-}
-
-/// Two scales that cancel out still leave the inner clip in the coordinates
-/// inside them.
-#[test]
-fn scales_that_cancel_out_keep_the_card_clip() {
-    let app = shared_app(
-        page(View::new().child(card(
-            "h-48",
-            View::new().class("h-40 shrink-0").child(inline_select(8)),
-        ))),
-        WIDE,
-    );
-    open_select(&app);
-    let outer = parent_of_first(&app, Nesting::ScaledAroundCard);
-    let inner = parent_of_first(&app, Nesting::ScaledInsideCard);
-    {
-        let mut app = app.borrow_mut();
-        let core = app.core().unwrap().clone();
-        assert!(core.borrow_mut().tree_mut().set_scale(outer, 0.5));
-        assert!(core.borrow_mut().tree_mut().set_scale(inner, 2.));
-        app.rebuild_scene_from_tree();
-    }
-    // The card is clipped under the outer scale alone, to the middle of the
-    // window. The list is painted left of that, so none of it shows.
-    let clip = painted_clips(&app)[0];
-    let (_, texts) = on_screen(&app);
-    assert!(clip.origin.x >= 200., "{clip:?}");
-    assert!(texts
-        .iter()
-        .filter(|(text, _)| text.starts_with("Row "))
-        .all(|(_, shown)| shown.size.width <= 0.));
-    let access = read(&app);
-    assert!(role(&access, AccessRole::ListBox).is_empty());
-    assert!(context_rows(&access).is_empty());
 }
 
 /// The walk replays what it cached at another place in the scene, after

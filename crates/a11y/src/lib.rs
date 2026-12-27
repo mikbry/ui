@@ -671,6 +671,15 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
         match tree.field_slot(id) {
             Some(FieldSlot::Legend { .. } | FieldSlot::Label) => label = Some(id),
             Some(FieldSlot::Control) => control = Some(id),
+            // A Select's trigger is inside the wrapper that holds its list.
+            None => {
+                let trigger = part.children.iter().copied().find(|&id| {
+                    tree.field_slot(id) == Some(FieldSlot::Control)
+                        && matches!(tree.get(id).map(|node| &node.kind),
+                            Some(NodeKind::Custom { type_name, .. }) if type_name == "select")
+                });
+                control = trigger.or(control);
+            }
             Some(FieldSlot::Description) => {
                 described_by.push(id);
                 description.extend(part.name.as_deref());

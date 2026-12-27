@@ -79,7 +79,10 @@ pub(super) fn capture_subtree(
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         if let Some(node) = tree.get(id) {
-            parts.extend(overlay::parts(tree, id));
+            // A Select's list has a host of its own.
+            parts.extend(
+                overlay::parts(tree, id).filter(|_| super::select_list::parts(tree, id).is_none()),
+            );
             pending.extend(&node.children);
         }
     }
@@ -160,7 +163,7 @@ fn record_media_width(tree: &mut AppTree, document: &Document) {
     overlay::set_media_width(tree, width);
 }
 
-fn viewport(document: &Document) -> Bounds {
+pub(super) fn viewport(document: &Document) -> Bounds {
     let size = document.document_element().map_or((0.0, 0.0), |root| {
         (
             f64::from(root.client_width()),
@@ -1711,10 +1714,17 @@ impl Router {
             record_media_width(&mut tree, &self.document);
             let reconciled = overlay::reconcile(&mut tree, frame);
             let before = overlay::layers(&tree, frame);
+            let lists: Vec<_> = before
+                .iter()
+                .map(|layer| layer.panel)
+                .filter(|&id| mikui_core::components::select::is_list_panel(&tree, id))
+                .collect();
             let clipped = overlay::reconcile_anchors(&mut tree, |id| {
-                panel(id).is_some_and(|p| {
-                    p.element.is_connected() && visible_anchor(&p.trigger, frame).is_some()
-                })
+                // An open list stays when its trigger scrolls out of sight.
+                lists.contains(&id)
+                    || panel(id).is_some_and(|p| {
+                        p.element.is_connected() && visible_anchor(&p.trigger, frame).is_some()
+                    })
             });
             let (desired, focus_lost) = if clipped {
                 let desired = overlay::layers(&tree, frame);
@@ -1737,6 +1747,7 @@ impl Router {
         for mount in &mounts {
             mount.refresh(&desired, initialize)?;
         }
+        super::select_list::refresh(owner);
         // A content-sized panel is measured once it is shown. A new height
         // moves it, and whatever is stacked on it.
         let resized = owner.try_borrow_mut().ok().and_then(|mut tree| {

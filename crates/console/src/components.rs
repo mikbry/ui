@@ -428,7 +428,8 @@ pub struct ConsoleTabs {
 }
 
 /// Select keeps one cursor position. Left/Right cycle immediately.
-/// Native Select can also expand grouped rows from the shared tree state.
+/// A Select built by a view can also expand grouped rows from the shared tree
+/// state.
 #[derive(Clone, Debug)]
 pub struct ConsoleSelect {
     pub node: NodeId,
@@ -2626,8 +2627,10 @@ fn walk_children(
             }
             NodeKind::Custom { type_name, props } if type_name == "select" => {
                 use mikui_core::components::select::{self, Row};
-                let native = props["option_meta"].is_array();
-                if native && props["disabled"] == true {
+                // Both kinds a view builds open here and show their rows. Only
+                // the native one gives up its row while disabled.
+                let opens = select::is_native(props) || select::is_list(props);
+                if select::is_native(props) && props["disabled"] == true {
                     layout.push(Line::Muted(format!(
                         "  {} (disabled)",
                         select::trigger_label(props)
@@ -2651,7 +2654,7 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Select(index));
-                if native && props["open"] == true {
+                if opens && props["open"] == true {
                     for row in select::rows(props) {
                         layout.push(match row {
                             Row::Group(label) => Line::Heading(format!("  {label}")),
@@ -3939,7 +3942,10 @@ mod tests {
         let group = || {
             FieldGroup::new()
                 .child(Field::new("Bio", Textarea::new("About").rows(2)))
-                .child(Field::new("Language", Select::new().option("French")))
+                .child(Field::new(
+                    "Language",
+                    Select::new().option("French").selected(0),
+                ))
                 .child(Field::new(
                     "Visibility",
                     RadioGroup::new().option("Private").selected(0),

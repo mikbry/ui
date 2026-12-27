@@ -11,7 +11,10 @@
 // cell driven on the pages of its specimens: "renderers" says which are
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
-// "webgpu" also needs. Every difference is printed, then the exit code is 1.
+// "webgpu" also needs, among it "unhovered": the axis values of the instances
+// the canvas cannot hover. For an open panel, "verify.canvas" names what
+// verify-panel-canvas.mjs reads. Every difference is printed, then the exit
+// code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +27,7 @@ import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } 
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
+import { verifyPanel } from './verify-panel.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -322,6 +326,8 @@ const matches = (want, found, property) => found !== undefined && (property === 
   // Layout snaps a declared length to its own grid.
   : PIXELS.test(want) && PIXELS.test(found) ? Math.abs(parseFloat(want) - parseFloat(found)) < SNAP
   // The generated keyframes have a name of their own: only that there are some.
+  // `ease` and its curve are one timing.
+  : property === 'animation-timing-function' ? String(easing(found)) === String(easing(want))
   : property === 'animation-name' ? (want === 'none') === (found === 'none')
     : round(found) === want);
 
@@ -587,7 +593,7 @@ function readParts(parts, holds) {
 function readBare(parts) {
   return parts.map(({ selector, pseudo }) => {
     const element = document.querySelector(selector);
-    const empty = document.createElement(element.localName);
+    const empty = document.createElementNS(element.namespaceURI, element.localName);
     if (element.hasAttribute('type')) empty.setAttribute('type', element.getAttribute('type'));
     element.replaceWith(empty);
     const computed = getComputedStyle(empty, pseudo);
@@ -795,7 +801,7 @@ async function verifySpecimens(system, spec, data, list, beneath) {
       console.log(`${data.component}: compared ${contents.get(data.component) ?? 0} elements of the content in DOM `
         + `(${Object.keys(spec.verify.content).join(', ')}) with the reference`);
     }
-  } else console.log(`not verified: ${data.component} in DOM`);
+  } else if (!spec.canvasOnly) console.log(`not verified: ${data.component} in DOM`);
   if (!renderers.has('webgpu')) return console.log(`not verified: ${data.component} in WebGPU`);
   const sum = read => tallies.reduce((total, tally) => total + read(tally), 0);
   const largest = {};
@@ -806,6 +812,10 @@ async function verifySpecimens(system, spec, data, list, beneath) {
   console.log(`${data.component}: compared ${cells('linear')} cells of each part in WebGPU, `
     + `${cells('direct')} of them also drawn directly, in ${sum(t => t.reads)} reads with ${sum(t => t.pixels)} pixels`
     + `${spec.verify.content ? ` and ${sum(t => t.content)} elements of the content` : ''}; ${offPage}`);
+  if (spec.verify.unhovered) {
+    console.log(`not compared in WebGPU: ${data.component} hovered where ${JSON.stringify(spec.verify.unhovered)}: `
+      + 'the canvas hovers nothing disabled');
+  }
   console.log(`${data.component}: largest pixel difference from the reference, of 255: `
     + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
 }
@@ -840,7 +850,18 @@ async function main(args) {
       }
       found.add(component);
       const data = json(join(folder, `${component}.json`));
-      if (spec.verify) {
+      if (spec.verify?.panel) {
+        const list = pages(system, spec).filter(mine);
+        const tools = {
+          spec, system, origin, inPage, readParts, readBare, compareStyle, compareTiming, differ, progress,
+        };
+        if (list.length) specimens.push(() => verifyPanel(tools, data, list, folder, pooled));
+        // A closed part that paints shapes is also a control of the canvas.
+        if (list.length && spec.verify.renderers.includes('webgpu') && spec.verify.shapes) {
+          const controls = { ...spec, canvasOnly: true, verify: { ...spec.verify, renderers: ['webgpu'] } };
+          specimens.push(() => verifySpecimens(system, controls, data, list));
+        }
+      } else if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
         const list = pages(system, spec).filter(mine);

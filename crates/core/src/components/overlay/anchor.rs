@@ -232,7 +232,8 @@ pub fn anchor_auto_height(tree: &AppTree, panel: NodeId) -> bool {
     })
 }
 pub fn routed(tree: &AppTree, target: NodeId) -> bool {
-    tree.binding::<Route>(target).is_some()
+    tree.binding::<Route>(target)
+        .is_some_and(|route| !super::inline_select(tree, route.owner))
 }
 
 /// Close anchored surfaces that the host could not place in the latest layout,
@@ -321,6 +322,9 @@ pub fn route_deferred(
     viewport: Bounds,
     actions: &mut Vec<ActionId>,
 ) -> Option<NodeId> {
+    if !routed(tree, target) {
+        return None;
+    }
     let route = *tree.binding::<Route>(target)?;
     super::reconcile(tree, viewport);
     if tree.is_hidden_at_viewport(target, viewport.width)
@@ -337,6 +341,12 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     let Some(s) = tree.binding::<AnchorSpec>(layer.panel) else {
         return;
     };
+    if let Some(list) =
+        crate::components::select::list_placement(tree, layer.panel, viewport, trigger)
+    {
+        layer.rect = list.rect;
+        return;
+    }
     let frame = super::inset_bounds(viewport, s.inset);
     if let Some(placement) = s.placement {
         let rtl = tree.direction(layer.trigger) == Direction::Rtl;
@@ -457,6 +467,30 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     };
     rect.x = x.clamp(frame.x, frame.x + (frame.width - rect.width).max(0.));
     rect.y = y.clamp(frame.y, frame.y + (frame.height - rect.height).max(0.));
+}
+
+/// Put `rect` below the trigger, or above it with `above`, turning to the other
+/// side when it has more room.
+pub(crate) fn aligned_to_trigger(
+    rect: &mut Bounds,
+    frame: Bounds,
+    trigger: Bounds,
+    above: bool,
+    align: AnchorAlign,
+    gap: f32,
+    rtl: bool,
+) {
+    let placement = AnchorPlacement {
+        side: if above {
+            AnchorSide::Top
+        } else {
+            AnchorSide::Bottom
+        },
+        align_offset: 0.,
+        auto_height: false,
+        auto_width: false,
+    };
+    place_aligned(rect, frame, trigger, placement, align, gap, rtl);
 }
 
 fn resolve_side(

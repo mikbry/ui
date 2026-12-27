@@ -343,8 +343,9 @@ test('Pagination maps each row to its production links, field and upstream templ
     assert.match(sources[ref.Component].code, /aria-current/);
     if (id === 'icons-only') {
       assert.match(sources[rust['Page size field']].code, /Field::new/);
-      assert.match(sources[rust['WebGPU placement']].code, /add_hit\(list, list_style.corner_radius, Some\(list\)\)/);
       assert.match(sources[rust['Select API and parts']].code, /pub struct Select/);
+      assert.match(sources[rust['Select list']].code, /pub fn list_placement/);
+      assert.equal(sources[rust['Generated list values']].path, 'crates/style/src/measured/shadcn_nova/select_list.rs');
       assert.ok(sources[ref.Select].path.endsWith('/ui/select.tsx'));
     }
     if (id === 'rtl') {
@@ -767,17 +768,25 @@ test('Select shows the public API, headless selection and pinned examples', () =
     const {rust, ref} = examples['select/' + id];
     assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
     assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
-    // The canvas paints its own popup, which the DOM's native picker does not explain.
-    assert.equal(sources[rust['WebGPU select']].path, 'crates/graphics/src/components/select.rs');
-    assert.match(sources[rust['WebGPU placement']].code, /impl WgpuRenderable for SelectRenderer/);
-    assert.match(sources[rust['WebGPU pointer']].code, /fn select_target/);
-    assert.match(sources[rust['Option scrolling']].code, /struct ChoiceScroll/);
-    assert.match(sources[rust['Touch selection']].code, /fn begin_overlay_gesture/);
-    assert.match(sources[rust['WebGPU keyboard']].code, /fn apply_focused_custom_control_key/);
+    // The list is the component's own, so both renderers' hosts are shown, with
+    // the values generated for it.
+    assert.equal(sources[rust['Select list']].path, 'crates/core/src/components/select/list.rs');
+    assert.match(sources[rust['List placement']].code, /pub fn place_list/);
+    for (const [tab, part] of [['Generated trigger values', 'trigger'], ['Generated list values', 'list'], ['Generated motion values', 'motion']]) {
+      assert.equal(sources[rust[tab]].path, `crates/style/src/measured/shadcn_nova/select_${part}.rs`);
+    }
+    for (const part of ['trigger', 'list', 'motion']) {
+      assert.match(sources[rust[`DOM ${part} rules`]].code, new RegExp(`generated: select-${part}, start[\\s\\S]*end \\*/$`));
+    }
+    assert.equal(sources[rust['DOM list']].path, 'crates/web/src/render/select_list.rs');
+    assert.equal(sources[rust['WebGPU painting']].path, 'crates/graphics/src/walker/select_list.rs');
+    assert.equal(sources[rust['Canvas list input']].path, 'crates/web/src/canvas/select_list.rs');
+    assert.equal(rust['Select recipe'], undefined, 'the native recipe is not the Select shown');
     assert.ok(sources[ref.Example].path.endsWith('/examples/select-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/select.tsx'));
   }
   assert.match(sources[examples['select/demo'].rust.options].code, /SelectOption::new/);
+  assert.match(sources[examples['select/align-item'].rust['Align Item switch']].code, /set_select_align_item/);
 });
 
 test('Separator shows the public element and pinned examples', () => {

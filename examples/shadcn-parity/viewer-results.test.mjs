@@ -218,7 +218,10 @@ test('a damaged list of stand-ins is refused, so none can show as a match', () =
     { examples: { 'a/x': [{ ...entry, renderers: [] }] } }, { examples: { 'a/x': [{ ...entry, renderers: ['console'] }] } }];
   for (const file of bad) assert.throws(() => standInsData(file), /expected shape/, JSON.stringify(file));
   const stored = standInsData(JSON.parse(readFileSync(new URL('./viewer-stand-ins.json', import.meta.url), 'utf8')));
-  assert.equal(standInsOf(stored, 'dom', 'select', 'demo')[0].part, 'Select');
+  assert.equal(standInsOf(stored, 'dom', 'message-scroller', 'animation')[0].part, 'Select');
+  // The Select examples are the real Select; only their language picker is not.
+  assert.deepEqual(standInsOf(stored, 'dom', 'select', 'demo'), []);
+  assert.deepEqual(standInsOf(stored, 'dom', 'select', 'rtl').map(one => one.part), ['Select, as language picker']);
   assert.deepEqual(standInsOf(stored, 'dom', 'native-select', 'demo'), []);
 });
 

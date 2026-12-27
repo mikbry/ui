@@ -303,12 +303,14 @@ impl Told {
                 }
                 // Told on the list that holds the row.
                 Notice::Selected(row) | Notice::Added(row) | Notice::Removed(row) => {
-                    let holder = found(row).map(|at| nodes[at].parent);
-                    if let Some(list) = nodes
-                        .iter_mut()
-                        .find(|node| Some(node.id) == holder && node.flags & flag::LIST != 0)
-                    {
-                        list.flags |= flag::SELECTION_CHANGED;
+                    let mut holder = found(row).map(|at| nodes[at].parent);
+                    // A group may stand between the row and its list.
+                    while let Some(at) = nodes.iter().position(|node| Some(node.id) == holder) {
+                        if nodes[at].flags & flag::LIST != 0 {
+                            nodes[at].flags |= flag::SELECTION_CHANGED;
+                            break;
+                        }
+                        holder = Some(nodes[at].parent);
                     }
                 }
                 // On its list while one is published, else on the control.

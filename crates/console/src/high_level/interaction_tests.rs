@@ -184,8 +184,12 @@ fn a_replaced_tree_keeps_its_own_open_select() {
         let mut core = mikui_core::components::Mikui::new()
             .child(Button::new("first"))
             .child(Select::new().option("a").option("b"));
+        // As the console's own constructors do.
+        mikui_core::components::overlay::keep_select_inline(core.tree_mut());
         let tree = core.tree_mut();
-        let node = tree.get(tree.root()).unwrap().children[1];
+        // A real Select's trigger is inside its wrapper.
+        let wrapper = tree.get(tree.root()).unwrap().children[1];
+        let node = tree.get(wrapper).unwrap().children[0];
         mikui_core::components::select::open(tree, node);
         core
     };

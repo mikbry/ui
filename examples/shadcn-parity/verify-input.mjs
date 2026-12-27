@@ -48,9 +48,9 @@ async function verify(cdp, host, picture) {
     assert.ok(rect, `${host} missing click target`);
     const origin = gpu ? await read("document.querySelector('canvas').getBoundingClientRect().toJSON()") : {x:0,y:0};
     const x=origin.x+rect.x+rect.width/2, y=origin.y+rect.y+rect.height/2;
-    for (const type of ['mousePressed','mouseReleased']) {
-      await cdp.send('Input.dispatchMouseEvent',{type,x,y,clickCount:1,button:'left'});
-    }
+    // Both at once: a late release is a long press, which chooses in a list.
+    await Promise.all(['mousePressed','mouseReleased'].map(type =>
+      cdp.send('Input.dispatchMouseEvent',{type,x,y,clickCount:1,button:'left'})));
   }
   async function key(key, windowsVirtualKeyCode) {
     for (const type of ['keyDown','keyUp']) {
@@ -139,31 +139,24 @@ async function verify(cdp, host, picture) {
   await click(await control('input-demo-disabled'));
   assert.equal((await control('input-demo-disabled')).focused,false,`${host} disabled input cannot take focus`);
 
-  if (host==='dom') {
-    await read("document.getElementById('form-country').focus({preventScroll:true})");
-    await key('c',67);
-    assert.equal(await read("document.getElementById('form-country').value"),'ca');
+  const country=gpu ? await control('form-country')
+    : await read("document.getElementById('form-country').getBoundingClientRect().toJSON()");
+  await click(country);
+  if (gpu) {
+    await key('ArrowDown',40);
+    await key('ArrowDown',40);
+    await key('Enter',13);
+    await waitFor(()=>control('form-country'),e=>e?.value==='ca','selects Canada');
   } else {
-    const country=gpu ? await control('form-country') : await read(`
-      document.getElementById('form-country')?.getBoundingClientRect().toJSON()
-      ?? document.querySelector('[data-example=form] [role=combobox]')?.getBoundingClientRect().toJSON()`);
-    await click(country);
-    if (gpu) {
-      await key('ArrowDown',40);
-      await key('ArrowDown',40);
-      await key('Enter',13);
-      await waitFor(()=>control('form-country'),e=>e?.selected===2,'selects Canada');
-    } else {
-      const option=await waitFor(
-        ()=>read("[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()==='Canada')?.getBoundingClientRect().toJSON()"),
-        e=>!!e?.width,'opens the country choices',
-      );
-      await click(option);
-      await waitFor(
-        ()=>read("document.querySelector('[data-example=form] [data-slot=select-value]')?.textContent.trim()"),
-        text=>text==='Canada','selects Canada',
-      );
-    }
+    const option=await waitFor(
+      ()=>read("[...document.querySelectorAll('[data-slot=select-content][data-open] [role=option]')].find(e=>e.textContent.trim()==='Canada')?.getBoundingClientRect().toJSON()"),
+      e=>!!e?.width,'opens the country choices',
+    );
+    await click(option);
+    await waitFor(
+      ()=>read("document.querySelector('#form-country [data-slot=select-value]')?.textContent.trim()"),
+      text=>text==='Canada','selects Canada',
+    );
   }
 
   await cdp.send('Page.enable');

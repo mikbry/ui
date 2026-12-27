@@ -22,6 +22,18 @@
       .dial:focus-visible { outline: none; box-shadow: 0 0 0 4px color-mix(in oklab, var(--ink) 40%, transparent); }
       .dial::before { content: ""; display: block; width: 10px; height: 10px; background: var(--paper); }
       .dial:checked::before { translate: calc(100% - 1px); }
+      .opener { width: 160px; height: 24px; }
+      .holder { position: fixed; top: 40px; left: 500px; }
+      .sheet { width: var(--opener-width); background: var(--paper); padding: 4px; }
+      .sheet[data-open] { animation: rise 100ms linear; }
+      .sheet[data-closed] { animation: sink 80ms linear; }
+      .row { height: 20px; }
+      .row[data-lit] { background: var(--wash); outline: none; }
+      .row:focus-visible { outline: none; }
+      @keyframes rise { from { opacity: 0; transform: translate3d(0px, var(--from), 0px) scale3d(0.5, 0.5, 0.5) rotate(0deg); } }
+      @keyframes sink { to { opacity: 0; } }
+      .sheet[data-way=down] { --from: -6px; }
+      .sheet[data-way=up] { --from: 6px; }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -29,6 +41,40 @@
       document.documentElement.className = query.get("mode") === "night" ? "night" : ""
       document.documentElement.dir = query.get("flow")
       addEventListener("load", () => { document.documentElement.dataset.smoke = "pass" })
+      // A panel drawn at the end of the page, opened on a press and one at a
+      // time. The first row is highlighted by the opening itself.
+      addEventListener("mousedown", ({ target }) => {
+        if (!target.matches(".opener") || document.querySelector(".sheet")) return
+        const holder = document.body.appendChild(document.createElement("div"))
+        holder.className = "holder"
+        holder.style.setProperty("--opener-width", `${target.offsetWidth}px`)
+        holder.innerHTML = `<div class="sheet" data-open tabindex="-1" data-way="${target.dataset.way}">`
+          + `<div class="row" data-row="one" tabindex="-1"></div><div class="row" data-row="two" tabindex="-1"></div></div>`
+        const sheet = holder.firstChild
+        const rows = [...sheet.children]
+        const light = row => {
+          for (const other of rows) other.toggleAttribute("data-lit", other === row)
+          ;(row ?? sheet).focus()
+        }
+        for (const row of rows) {
+          row.addEventListener("pointermove", () => light(row))
+          row.addEventListener("pointerleave", () => light(null))
+        }
+        // On the window: the focus can leave the panel.
+        const keys = event => {
+          event.preventDefault()
+          if (event.key === "Home") light(rows[0])
+          if (event.key === "ArrowDown") light(rows[rows.findIndex(row => row.hasAttribute("data-lit")) + 1] ?? rows[0])
+          if (event.key !== "Escape") return
+          removeEventListener("keydown", keys)
+          sheet.removeAttribute("data-open")
+          sheet.setAttribute("data-closed", "")
+          Promise.all(sheet.getAnimations().map(a => a.finished)).then(() => holder.remove())
+        }
+        addEventListener("keydown", keys)
+        // After the press has moved the focus.
+        setTimeout(() => light(rows[0]))
+      })
     </script>
   </head>
   <body>
@@ -36,6 +82,7 @@
     <div data-size="large" style="width: 300px"><div class="block"></div><div class="block pill"></div></div>
     <div class="glow"></div>
     <div class="lamp"></div>
+    <div><button class="opener" data-way="down">Down</button><button class="opener" data-way="up">Up</button></div>
     <div>
       <input class="dial" type="checkbox" id="dial-small-false">
       <input class="dial" type="checkbox" id="dial-small-true" checked>

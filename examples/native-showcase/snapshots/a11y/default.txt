@@ -127,8 +127,10 @@ Generic -
               Generic -
                 StaticText "Make changes to your account here."
           Generic -
-            ComboBox - focus=17
-            ComboBox - disabled
+            Generic -
+              ComboBox - focus=17
+            Generic -
+              ComboBox - disabled
           Generic -
             Generic -
               Generic -

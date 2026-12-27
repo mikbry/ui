@@ -17,6 +17,7 @@ fn main() -> std::io::Result<()> {
             Select::new()
                 .option("Select A")
                 .option("Select B")
+                .selected(0)
                 .on_change(move |_| a.set(a.get() + 1)),
         )
         .child(

@@ -18,7 +18,9 @@ fn bounds(rect: Rect) -> Bounds {
     }
 }
 
-/// Resolve against post-scroll geometry, including earlier fixed layers.
+/// Resolve against post-scroll geometry, including earlier fixed layers. An
+/// open list of a Select also adds where it was put to `lists`.
+#[allow(clippy::too_many_arguments)] // Each one is walk state the panels share.
 pub(super) fn place(
     tree: &AppTree,
     layer: &mut Layer,
@@ -27,6 +29,7 @@ pub(super) fn place(
     scroll: &HashMap<NodeId, ScrollAreaViewport>,
     measure: &dyn mikui_layout::LeafMeasure,
     viewport_width: f32,
+    lists: &mut Vec<(NodeId, mikui_core::components::select::ListState)>,
 ) -> bool {
     use mikui_runtime::view_geometry::OutOfFlow;
 
@@ -53,6 +56,25 @@ pub(super) fn place(
     }
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
+    }
+    if select_list::is_panel(tree, layer.panel) {
+        let Some(metrics) =
+            select_list::metrics(tree, measure, viewport_width, layer.panel, anchor)
+        else {
+            return false;
+        };
+        let Some((state, _)) = mikui_core::components::select::resolve_list(
+            tree,
+            layer.panel,
+            bounds(viewport),
+            bounds(anchor),
+            metrics,
+        ) else {
+            return false;
+        };
+        layer.rect = state.placement.rect;
+        lists.push((layer.panel, state));
+        return layer.rect.width > 0.0 && layer.rect.height > 0.0;
     }
     if overlay::anchor_auto_width(tree, layer.panel) {
         let measured =
@@ -259,9 +281,22 @@ pub(super) fn paint(
         if layer.modal {
             ctx.hits.clear();
         }
+        let list = stats
+            .select_lists
+            .iter()
+            .find(|(panel, _)| *panel == layer.panel)
+            .map(|&(_, state)| state);
         emit_scrim(ctx.scene, visible, layer.scrim, backdrop, ctx.blend_space);
         let radii = CornerRadii::all(layer.radius.max(0.0));
-        if let Some(&frame) = tree.presentation::<mikui_style::element::PanelFrame>(layer.panel) {
+        let (fill, text) = match list {
+            Some(_) => select_list::colors(ctx.theme, backdrop.with_alpha(1.)),
+            None => (background, foreground),
+        };
+        if list.is_some() {
+            select_list::frame(ctx, rect, visible);
+        } else if let Some(&frame) =
+            tree.presentation::<mikui_style::element::PanelFrame>(layer.panel)
+        {
             paint_panel_frame(
                 ctx,
                 layer,
@@ -315,10 +350,10 @@ pub(super) fn paint(
             .presentation::<mikui_style::element::PanelFrame>(layer.panel)
             .is_some()
             && layer.swipe.is_some();
-        if !framed {
+        if !framed && list.is_none() {
             ctx.scene.quad(Quad {
                 rect,
-                fill: background,
+                fill,
                 corner_radii: radii,
                 stroke: None,
             });
@@ -332,12 +367,16 @@ pub(super) fn paint(
             ctx.hits.push(background_hit);
         }
         let hit_start = ctx.hits.len();
-        ctx.current_foreground = foreground;
-        ctx.current_background = background;
+        ctx.current_foreground = text;
+        ctx.current_background = fill;
         ctx.content_x = rect.origin.x;
         ctx.cursor_y = rect.origin.y;
         ctx.resolved_size = Some(rect.size);
         let result = walk_node_or_cached(tree, node, ctx, layout, Some(rect), layouts, None, stats);
+        ctx.current_background = backdrop;
+        if let Some(state) = list.filter(|_| result.is_ok()) {
+            select_list::scroll_arrows(tree, ctx, layer.panel, &state, rect);
+        }
         ctx.scene.pop_clip();
         ctx.scene.pop_clip();
         result?;

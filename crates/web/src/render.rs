@@ -68,6 +68,7 @@ mod progress;
 mod recipe;
 mod rich_context_menu;
 mod scroll_projection;
+mod select_list;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
@@ -75,6 +76,7 @@ mod toggle_group;
 mod view_geometry;
 mod view_input;
 mod windowed;
+pub(crate) use select_list::refresh as refresh_selects;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
 /// `window().inner_width()` fallback for #274 review round 8's Table
@@ -508,6 +510,10 @@ fn render_node(
                 InlineElement::Span => "span",
             })
     };
+    // A real Select draws its trigger and list itself.
+    if select_list::parts(tree, id).is_some() {
+        return select_list::render(tree, id, document, owner);
+    }
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(_) if avatar::is_avatar(node) => avatar::render(tree, node, document)?,
@@ -2445,7 +2451,10 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                 // the card or the control's own, would add its text to the
                 // name. A radiogroup has no native label target, and its
                 // option labels stay as they are.
+                // A button, such as a Select's trigger, is named by its value
+                // unless it is told otherwise.
                 if input.closest("label")?.is_some()
+                    || input.get_attribute("data-slot").as_deref() == Some("select-trigger")
                     || input.get_attribute("role").as_deref() == Some("radiogroup")
                 {
                     if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
@@ -4893,7 +4902,7 @@ fn render_select(
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
     use mikui_core::components::select::{self, Row};
-    let native = props["option_meta"].is_array();
+    let native = select::is_native(props);
     let selected = select::selected_index(props);
     let default = if native {
         props["default_selected"].as_u64().map(|i| i as usize)
@@ -5025,6 +5034,9 @@ fn render_select(
         windowed::listen_for_element(&select, &select, "change", false, onchange)?;
     }
 
+    if select::is_invalid(&owner.borrow(), id) {
+        select.set_attribute("aria-invalid", "true")?;
+    }
     if !native {
         return Ok(select.into());
     }
@@ -5047,9 +5059,6 @@ fn render_select(
             "default"
         },
     )?;
-    if select::is_invalid(&owner.borrow(), id) {
-        select.set_attribute("aria-invalid", "true")?;
-    }
     if let Some(recipe) = owner
         .borrow()
         .presentation::<mikui_style::element::ChoiceField>(id)

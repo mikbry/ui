@@ -108,11 +108,19 @@ pub struct Mikui {
     toast: toast::ToastOverlay,
 }
 
+/// The console draws a Select's options from its props.
+fn inline_selects(mut core: mikui_core::components::Mikui) -> mikui_core::components::Mikui {
+    mikui_core::components::overlay::keep_select_inline(core.tree_mut());
+    core
+}
+
 impl Mikui {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
-            core: mikui_core::components::Mikui::new().register::<ConsoleResizable>(),
+            core: inline_selects(
+                mikui_core::components::Mikui::new().register::<ConsoleResizable>(),
+            ),
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
@@ -136,7 +144,7 @@ impl Mikui {
     pub fn from_core(core: mikui_core::components::Mikui) -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
-            core: core.register::<ConsoleResizable>(),
+            core: inline_selects(core.register::<ConsoleResizable>()),
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
@@ -1107,7 +1115,8 @@ impl Mikui {
         else {
             return false;
         };
-        if !props["option_meta"].is_array() || select.disabled {
+        use mikui_core::components::select::{is_list, is_native};
+        if !(is_native(props) || is_list(props)) || select.disabled {
             return false;
         }
         let open = props["open"] == true;
@@ -5570,8 +5579,7 @@ mod tests {
 
     #[test]
     fn right_on_select_commits_the_next_option_directly() {
-        // #581: this backend never opens a disclosure list (see
-        // `ConsoleSelect`'s own doc) — Right just cycles straight to the
+        // #581: Right opens no list — it cycles straight to the
         // next option and commits it, same as `RadioGroup`/
         // `SegmentedSelect`'s own Left/Right handling.
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -5582,6 +5590,7 @@ mod tests {
                 .option("Light")
                 .option("Dark")
                 .option("System")
+                .selected(0)
                 .on_change(move |index| seen_in.borrow_mut().push(index)),
         );
         app.build_layout();

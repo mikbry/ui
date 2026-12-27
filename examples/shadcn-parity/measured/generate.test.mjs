@@ -81,12 +81,16 @@ test('the tool, the generator and the check name nothing of a measured reference
     const { module, colors, radius } = json('system.json');
     for (const name of [system, ...system.split('-'), module, radius, ...colors]) names.add(name);
     for (const file of readdirSync(join(here, system)).filter(name => name.endsWith('.spec.json'))) {
-      names.add(file.slice(0, -'.spec.json'.length));
+      const component = file.slice(0, -'.spec.json'.length);
+      names.add(component);
+      names.add(component.split('-')[0]);
       for (const [, id] of read(join(here, system, file)).matchAll(/data-example=([\w-]+)/g)) names.add(id);
     }
   }
-  for (const source of ['measure.mjs', 'generate.mjs', 'verify.mjs', 'verify-canvas.mjs', 'content.mjs']) {
+  // As whole words: a name can lie inside another word, as in "selector".
+  const word = name => new RegExp(`(?<![a-z0-9])${name.toLowerCase()}(?![a-z0-9])`);
+  for (const source of readdirSync(here).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
     const text = read(join(here, source)).toLowerCase();
-    assert.deepEqual([...names].filter(name => text.includes(name.toLowerCase())), [], source);
+    assert.deepEqual([...names].filter(name => word(name).test(text)), [], source);
   }
 });
