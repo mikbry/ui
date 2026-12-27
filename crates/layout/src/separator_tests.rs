@@ -171,6 +171,50 @@ fn a_vertical_one_outside_a_row_needs_a_definite_height() {
 }
 
 #[test]
+fn a_vertical_one_follows_the_final_height_of_its_row() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let outer = view(&mut tree, root, "flex h-10 w-80");
+    let nested = view(&mut tree, outer, "flex");
+    let stretched = upright(&mut tree, nested, "");
+    let capped_row = view(&mut tree, root, "flex h-40 max-h-10 w-80");
+    let in_row = upright(&mut tree, capped_row, "");
+    let capped_column = view(&mut tree, root, "flex flex-col h-40 max-h-10 w-80");
+    let in_column = upright(&mut tree, capped_column, "");
+    assert_eq!(
+        spans(&tree, &[stretched, in_row, in_column]),
+        [(0.0, 40.0); 3]
+    );
+}
+
+#[test]
+fn a_vertical_one_is_as_high_as_a_row_of_equal_columns() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, "flex w-80");
+    tree.set_presentation(
+        row,
+        mikui_runtime::view_geometry::ViewGeometry {
+            equal_children: true,
+            ..Default::default()
+        },
+    );
+    let between = upright(&mut tree, row, "");
+    view(&mut tree, row, "h-10");
+    assert_eq!(spans(&tree, &[row, between]), [(0.0, 40.0); 2]);
+}
+
+#[test]
+fn a_growing_vertical_one_leaves_room_in_its_column() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let column = view(&mut tree, root, "flex flex-col h-20 w-80");
+    let growing = upright(&mut tree, column, "flex-1");
+    let below = view(&mut tree, column, "h-5");
+    assert_eq!(spans(&tree, &[growing, below]), [(0.0, 60.0), (60.0, 20.0)]);
+}
+
+#[test]
 fn a_button_group_keeps_its_boxes() {
     let mut tree = AppTree::new();
     let root = tree.root();

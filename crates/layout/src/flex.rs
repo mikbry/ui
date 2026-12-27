@@ -2798,6 +2798,23 @@ fn layout_container(
             .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX))
     };
 
+    // A row is only as high as its content until a parent stretches it or
+    // `max-h-*` caps it: its vertical separators follow the final height. The
+    // lines of a wrapping row and a button group have set theirs.
+    let inner_height = (own_height - vertical_padding).max(0.0);
+    let in_group = matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some());
+    for (id, _, computed) in &mut children {
+        let child = tree.get(*id).expect("visible child must exist");
+        if in_group || !fills_line(child, &child.resolved.at_viewport(viewport_width), measure) {
+            continue;
+        }
+        if dir == Direction::Column {
+            computed.size.height = computed.size.height.min(inner_height);
+        } else if !style.flex_wrap {
+            computed.size.height = inner_height;
+        }
+    }
+
     // A whole-file trigger is out of flow but needs a real layout frame
     // for focus, hit testing and accessibility, including inside scroll areas.
     if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
@@ -3846,7 +3863,10 @@ fn layout_column_children(
             // The synthetic root is the DOM's mount element: its height is
             // automatic, whatever the viewport offers.
             let height = budget.filter(|_| {
-                !matches!(node.kind, NodeKind::Root) && fills_line(child, &resolved, measure)
+                // A growing one starts from nothing and shares the free space.
+                p.grow == 0
+                    && !matches!(node.kind, NodeKind::Root)
+                    && fills_line(child, &resolved, measure)
             });
             layout_child(p.id, width, height)
         })
