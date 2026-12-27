@@ -3307,7 +3307,7 @@
 }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 baea5106358bdcf32fa5b51693ca5ce251685b847e997cd64aa54be40beb87bf. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 6b35f05b000c1d6ecea6bb334ad20b99fb9dabcad6c436f21974f6d5b2282b73. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3328,7 +3328,7 @@
 /* generated: skeleton, end */
 
 /* generated: choice-card, start */
-/* From shadcn-nova/choice-card.json, sha256 97c45b26b162403431efff71e7e20eefe2f9d203d74d50df901269db7b0b862e. Do not edit. */
+/* From shadcn-nova/choice-card.json, sha256 24e551e4b0346cfca03c667dc235e47a6db25b8b4fceec6305808fc8030cbcbc. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled))) {
     background-color: transparent;
@@ -3438,7 +3438,7 @@
 }
 
 /* generated: switch, start */
-/* From shadcn-nova/switch.json, sha256 ce11b6dd299e39a7c4a389dd15294b829ca5bcf99551fc49e89c6e471ad9d20a. Do not edit. */
+/* From shadcn-nova/switch.json, sha256 f2812a05183dc43e0f369ff491464f780f2a79b05f9ade81e9e7a922104b460d. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] input.switch[role=switch])::after {
     border-bottom-style: solid;
@@ -3639,6 +3639,355 @@
   }
 }
 /* generated: switch, end */
+
+/* generated: select-trigger, start */
+/* From shadcn-nova/select-trigger.json, sha256 ac8868b24fe2b5439652eceaf13b1e1d8cdf5c94d9e58b359074ba5d0af7a930. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] button.select-trigger > .select-icon) {
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    flex-shrink: 0;
+    height: 16px;
+    pointer-events: none;
+    width: 16px;
+  }
+
+  :where([data-mikui-root] button.select-trigger) {
+    align-items: center;
+    appearance: button;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    column-gap: 6px;
+    display: flex;
+    font-size: 14px;
+    justify-content: space-between;
+    line-height: 20px;
+    padding-bottom: 8px;
+    padding-top: 8px;
+    row-gap: 6px;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    unicode-bidi: isolate;
+    user-select: none;
+  }
+  :where([data-mikui-root] button.select-trigger:is(.dark *)) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:not(.dark *)) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] button.select-trigger:is(.dark *):not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: none;
+  }
+  :where([data-mikui-root] button.select-trigger:is(.dark *):not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:is(.dark *)[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:is(.dark *)[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:not(.dark *):not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: none;
+  }
+  :where([data-mikui-root] button.select-trigger:not(.dark *):not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:not(.dark *)[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:not(.dark *)[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where([data-mikui-root] button.select-trigger:not([data-size=sm])) {
+    border-radius: var(--radius, 10px);
+    height: 32px;
+  }
+  :where([data-mikui-root] button.select-trigger[data-size=sm]) {
+    border-radius: min(calc(var(--radius, 10px) * 0.8), 10px);
+    height: 28px;
+  }
+  :where([data-mikui-root] button.select-trigger:not([data-placeholder])) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where([data-mikui-root] button.select-trigger[data-placeholder]) {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] button.select-trigger:not(:disabled)) {
+    cursor: default;
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+  }
+  :where([data-mikui-root] button.select-trigger:disabled) {
+    cursor: not-allowed;
+    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
+  }
+  :where([data-mikui-root] button.select-trigger:dir(ltr)) {
+    padding-left: 10px;
+    padding-right: 8px;
+  }
+  :where([data-mikui-root] button.select-trigger:dir(rtl)) {
+    padding-left: 8px;
+    padding-right: 10px;
+  }
+  @media (hover: hover) {
+    :where([data-mikui-root] button.select-trigger:is(.dark *):hover) {
+      background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent);
+    }
+    :where([data-mikui-root] button.select-trigger:not(.dark *):hover) {
+      background-color: transparent;
+    }
+  }
+
+  :where([data-mikui-root] button.select-trigger > .select-value) {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    align-items: center;
+    box-sizing: border-box;
+    column-gap: 6px;
+    display: flex;
+    flex-basis: 0%;
+    flex-grow: 1;
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    row-gap: 6px;
+    text-align: start;
+  }
+}
+/* generated: select-trigger, end */
+
+/* generated: select-list, start */
+/* From shadcn-nova/select-list.json, sha256 117b99956d211da6026c626a800c7cb655a0a03bbb8f020a16b1be8095f82929. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .select-group) {
+    box-sizing: border-box;
+    padding: 4px;
+    scroll-margin-bottom: 4px;
+    scroll-margin-top: 4px;
+  }
+
+  :where([data-mikui-root] .select-label) {
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 12px;
+    line-height: 16px;
+    padding-bottom: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+    padding-top: 4px;
+  }
+
+  :where([data-mikui-root] .select-item) {
+    align-items: center;
+    border-radius: calc(var(--radius, 10px) * 0.8);
+    box-sizing: border-box;
+    column-gap: 6px;
+    cursor: default;
+    display: flex;
+    font-size: 14px;
+    line-height: 20px;
+    padding-bottom: 4px;
+    padding-top: 4px;
+    position: relative;
+    row-gap: 6px;
+    user-select: none;
+  }
+  :where([data-mikui-root] .select-item:not([data-highlighted])) {
+    background-color: transparent;
+    color: var(--popover-foreground, oklch(0.145 0 0));
+  }
+  :where([data-mikui-root] .select-item[data-highlighted]) {
+    background-color: var(--accent, oklch(0.97 0 0));
+    color: var(--accent-foreground, oklch(0.205 0 0));
+  }
+  :where([data-mikui-root] .select-item[aria-selected=true]:not([aria-disabled=true])) {
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+    pointer-events: auto;
+  }
+  :where([data-mikui-root] .select-item[aria-disabled=true]) {
+    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: none;
+  }
+  :where([data-mikui-root] .select-item:not([aria-selected=true]:not([aria-disabled=true]), [aria-disabled=true])) {
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+    pointer-events: auto;
+  }
+  :where([data-mikui-root] .select-item:dir(ltr)) {
+    padding-left: 6px;
+    padding-right: 32px;
+  }
+  :where([data-mikui-root] .select-item:dir(rtl)) {
+    padding-left: 32px;
+    padding-right: 6px;
+  }
+
+  :where([data-mikui-root] .select-item-check) {
+    align-items: center;
+    box-sizing: border-box;
+    column-gap: 8px;
+    display: flex;
+    height: 16px;
+    justify-content: center;
+    min-height: auto;
+    min-width: auto;
+    pointer-events: none;
+    position: absolute;
+    row-gap: 8px;
+    width: 16px;
+  }
+  :where([data-mikui-root] .select-item-check:dir(ltr)) {
+    left: auto;
+    right: 8px;
+  }
+  :where([data-mikui-root] .select-item-check:dir(rtl)) {
+    left: 8px;
+    right: auto;
+  }
+
+  :where([data-mikui-root] .select-item-text) {
+    box-sizing: border-box;
+    column-gap: 8px;
+    display: flex;
+    flex-basis: 0%;
+    flex-grow: 1;
+    flex-shrink: 0;
+    row-gap: 8px;
+    text-wrap-mode: nowrap;
+  }
+
+  :where([data-mikui-root] .select-content) {
+    background-color: var(--popover, oklch(1 0 0));
+    border-radius: var(--radius, 10px);
+    box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent), 0px 4px 6px -1px rgba(0, 0, 0, 0.1), 0px 2px 4px -2px rgba(0, 0, 0, 0.1);
+    box-sizing: border-box;
+    color: var(--popover-foreground, oklch(0.145 0 0));
+    isolation: isolate;
+    min-width: 144px;
+    overflow-block: auto;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    position: relative;
+    transition-duration: 0.1s;
+    z-index: 50;
+  }
+
+  :where([data-mikui-root] .select-scroll-down) {
+    align-items: center;
+    background-color: var(--popover, oklch(1 0 0));
+    bottom: 0px;
+    box-sizing: border-box;
+    cursor: default;
+    display: flex;
+    justify-content: center;
+    padding-bottom: 4px;
+    padding-top: 4px;
+    position: absolute;
+    z-index: 10;
+  }
+
+  :where([data-mikui-root] .select-scroll-up) {
+    align-items: center;
+    background-color: var(--popover, oklch(1 0 0));
+    box-sizing: border-box;
+    cursor: default;
+    display: flex;
+    justify-content: center;
+    padding-bottom: 4px;
+    padding-top: 4px;
+    position: absolute;
+    top: 0px;
+    z-index: 10;
+  }
+
+  :where([data-mikui-root] .select-separator) {
+    background-color: var(--border, oklch(0.922 0 0));
+    box-sizing: border-box;
+    height: 1px;
+    margin-bottom: 4px;
+    margin-left: -4px;
+    margin-right: -4px;
+    margin-top: 4px;
+    pointer-events: none;
+  }
+}
+/* generated: select-list, end */
+
+/* generated: select-motion, start */
+/* From shadcn-nova/select-motion.json, sha256 48d2abcbfc67178b0fdd40731af206236ee97e562d2acdc332bbc15e290adc46. Do not edit. */
+@layer mikui-defaults {
+  @keyframes mikui-select-motion-panel-enter {
+    0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(0px, -8px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
+  }
+
+  @keyframes mikui-select-motion-panel-enter-2 {
+    0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(-8px, 0px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
+  }
+
+  @keyframes mikui-select-motion-panel-enter-3 {
+    0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(8px, 0px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
+  }
+
+  @keyframes mikui-select-motion-panel-enter-4 {
+    0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(0px, 8px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
+  }
+
+  @keyframes mikui-select-motion-panel-leave {
+    100% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(0px, 0px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=bottom][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=inline-end][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter-2 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=inline-start][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter-3 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=left][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter-3 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=right][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter-2 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-side=top][data-open]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-enter-4 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .select-content:not([data-align-trigger=true])[data-closed]) {
+      --mikui-node-opacity: 1;
+      animation: mikui-select-motion-panel-leave 100ms cubic-bezier(0.25, 0.1, 0.25, 1) 1;
+    }
+  }
+}
+/* generated: select-motion, end */
 
 /* As for the other controls: removing the transition properties also cancels
    transitions already running. After the generated rules, which name the

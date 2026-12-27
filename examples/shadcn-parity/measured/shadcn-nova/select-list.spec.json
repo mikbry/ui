@@ -1,0 +1,233 @@
+{
+  "page": "select-specimens",
+  "rendered": false,
+  "specimen": "[data-list={list}][data-list-align={align}]",
+  "axes": {
+    "list": [
+      "groups",
+      "long"
+    ],
+    "align": [
+      "false",
+      "true"
+    ],
+    "item": [
+      "chosen",
+      "other",
+      "disabled"
+    ]
+  },
+  "states": [
+    "rest",
+    "left",
+    "hover",
+    "focus"
+  ],
+  "highlighted": "[data-highlighted]",
+  "unreachable": [
+    {
+      "list": "long",
+      "item": "other"
+    },
+    {
+      "list": "long",
+      "item": "disabled"
+    },
+    {
+      "list": "long",
+      "state": "left"
+    },
+    {
+      "list": "long",
+      "state": "hover"
+    },
+    {
+      "list": "long",
+      "state": "focus"
+    },
+    {
+      "item": "disabled",
+      "state": "left"
+    },
+    {
+      "item": "disabled",
+      "state": "hover"
+    }
+  ],
+  "drive": {
+    "pointer": "[data-slot=select-content]{specimen} [data-item={item}]",
+    "focus": "[data-slot=select-content]{specimen} [data-item={item}]"
+  },
+  "open": {
+    "press": "div{specimen} [data-slot=select-trigger]",
+    "panel": "[data-slot=select-content]{specimen}[data-open]"
+  },
+  "layout": [
+    "--anchor-width",
+    "--available-height",
+    "--transform-origin"
+  ],
+  "parts": {
+    "select-list/panel": {
+      "selector": "[data-slot=select-content]{specimen}",
+      "web": ".select-content",
+      "target": {
+        "tag": "div"
+      },
+      "keep": {
+        "color": "the panel sets its text colour; the page around the reference resolves to the same one"
+      }
+    },
+    "select-list/group": {
+      "selector": "[data-slot=select-content]{specimen} [data-group=first]",
+      "web": ".select-group",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "groups"
+      }
+    },
+    "select-list/heading": {
+      "selector": "[data-slot=select-content]{specimen} [data-heading=first]",
+      "web": ".select-label",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "groups"
+      }
+    },
+    "select-list/item": {
+      "selector": "[data-slot=select-content]{specimen} [data-item={item}]",
+      "web": ".select-item",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "groups"
+      },
+      "keep": {
+        "font-size": "the row sets the text size; the page around the reference has the same one"
+      }
+    },
+    "select-list/item-text": {
+      "selector": "[data-slot=select-content]{specimen} [data-item={item}] > :first-child",
+      "web": ".select-item-text",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "groups"
+      },
+      "inherited": [
+        "color",
+        "pointer-events"
+      ],
+      "unmarked": [
+        "item",
+        "highlighted"
+      ]
+    },
+    "select-list/item-check": {
+      "selector": "[data-slot=select-content]{specimen} [data-item=chosen] > span",
+      "web": ".select-item-check",
+      "target": {
+        "tag": "span"
+      },
+      "when": {
+        "list": "groups"
+      },
+      "inherited": [
+        "color"
+      ],
+      "unmarked": [
+        "item",
+        "highlighted"
+      ]
+    },
+    "select-list/separator": {
+      "selector": "[data-slot=select-content]{specimen} [data-slot=select-separator]",
+      "web": ".select-separator",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "groups"
+      }
+    },
+    "select-list/scroll-up": {
+      "selector": "[data-slot=select-content]{specimen} [data-slot=select-scroll-up-button]",
+      "web": ".select-scroll-up",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "long",
+        "align": "true"
+      }
+    },
+    "select-list/scroll-down": {
+      "selector": "[data-slot=select-content]{specimen} [data-slot=select-scroll-down-button]",
+      "web": ".select-scroll-down",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "list": "long",
+        "align": "true"
+      }
+    }
+  },
+  "on": {
+    "align": {
+      "true": "[data-align-trigger=true]"
+    },
+    "item": {
+      "chosen": "[aria-selected=true]:not([aria-disabled=true])",
+      "disabled": "[aria-disabled=true]"
+    },
+    "highlighted": {
+      "true": "[data-highlighted]"
+    }
+  },
+  "webOnly": {
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "cursor": "the pointer shape belongs to the host element",
+    "display": "box type in the document, which the other renderers have no use for",
+    "pointer-events": "hit testing of the DOM; the other renderers hit test what they draw",
+    "position": "places the box in the document; the other renderers place it themselves",
+    "user-select": "text selection in the document; the other renderers select no text here",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "min-height": "initial value of a flex child, no size of the part",
+    "min-width": "initial value of a flex child, no size of the part",
+    "flex-basis": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-grow": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it its size",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "isolation": "stacking in the document; the other renderers draw a panel in a layer of its own",
+    "overflow-block": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-inline": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-x": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-y": "clipping and scrolling, which each renderer does for its own panel",
+    "z-index": "stacking in the document; the other renderers draw a panel in a layer of its own"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "outline-color": "the browser's own focus ring: whether the panel shows it depends on the input before it, and no rule of the reference says it for the panel; the reference hides an item's, which is not stored either",
+    "outline-style": "the browser's own focus ring: whether the panel shows it depends on the input before it, and no rule of the reference says it for the panel; the reference hides an item's, which is not stored either",
+    "outline-width": "the browser's own focus ring: whether the panel shows it depends on the input before it, and no rule of the reference says it for the panel; the reference hides an item's, which is not stored either",
+    "outline-offset": "the browser's own focus ring: whether the panel shows it depends on the input before it, and no rule of the reference says it for the panel; the reference hides an item's, which is not stored either",
+    "animation-name": "the panel's opening and closing, measured on their own with every side",
+    "animation-duration": "the panel's opening and closing, measured on their own with every side",
+    "direction": "the host sets it with the dir attribute"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}

@@ -467,6 +467,71 @@ together('a state that is not reached, or is wrongly called unreachable, fails',
     /focus reaches #dial-big-false, which "unreachable" lists/);
 });
 
+const open = async component => {
+  const { specs, tool, editSpec } = invented();
+  const measured = await tool(component);
+  assert.equal(measured.status, 0, measured.stderr);
+  const again = await tool(component, '--check');
+  assert.equal(again.status, 0, again.stderr);
+  return { specs, tool, editSpec, data: read(join(specs, `acme/${component}.json`)) };
+};
+
+together('a panel drawn elsewhere is opened by real input and its parts are read', async () => {
+  const { specs, data } = await open('sheet');
+  const rows = new Map(expand(data.parts['sheet/row']));
+  const row = (state, name) => rows.get(`theme=light,dir=ltr,state=${state},way=down,row=${name}`);
+  // What is highlighted is read on the element: by the opening, the pointer or
+  // the keyboard.
+  assert.deepEqual([row('rest', 'one'), row('left', 'one'), row('rest', 'two'), row('hover', 'two'), row('focus', 'two')]
+    .map(cell => cell.highlighted), [true, false, false, true, true]);
+  // The width is the opener's, which the layout decides.
+  const panel = new Map(expand(data.parts['sheet/panel'])).get('theme=light,dir=ltr,state=rest,way=down,row=one');
+  assert.deepEqual(panel.style.width, { result: '160px' });
+  assert.deepEqual(panel.animations, []);
+
+  const root = stylesheetFor('sheet');
+  // Only the excluded list may be needed for what the panel is placed with.
+  const files = generate(specs, root);
+  const rust = files.get('crates/style/src/measured/acme/sheet.rs');
+  assert.match(rust, /pub const fn row_fill\(highlighted: bool\) -> Paint/);
+  assert.match(files.get('crates/web/styles.css'), /\.sheet-row\[data-lit\]\)/);
+});
+
+together('an opening and a closing are read, and differ by an axis', async () => {
+  const { specs, data } = await open('flap');
+  const cells = new Map(expand(data.parts['flap/panel']));
+  const cell = way => cells.get(`theme=light,dir=ltr,state=rest,way=${way}`);
+  const from = way => cell(way).enter[0].keyframes[0].properties.transform;
+  assert.match(from('down'), /^translate3d\(0px, -6px, 0px\) scale3d\(0\.5/);
+  assert.match(from('up'), /^translate3d\(0px, 6px, 0px\)/);
+  assert.equal(cell('down').enter[0].duration, 100);
+  assert.equal(cell('down').leave[0].duration, 80);
+
+  const files = generate(specs, stylesheetFor('flap'));
+  const rust = files.get('crates/style/src/measured/acme/flap.rs');
+  assert.match(rust, /pub const fn panel_enter_translate_y\(way: Way\) -> Animation/);
+  assert.match(rust, /pub const PANEL_ENTER_SCALE: Animation/);
+  assert.match(rust, /pub const PANEL_LEAVE_OPACITY: Animation/);
+  // Nothing moves it sideways.
+  assert.doesNotMatch(rust, /TRANSLATE_X|translate_x/);
+  const css = files.get('crates/web/styles.css');
+  assert.match(css, /\.flap\[data-way=up\]\[data-open\]\) \{/);
+  assert.match(css, /\.flap\[data-closed\]\) \{/);
+  assert.equal(css.match(/@keyframes/g).length, 3);
+});
+
+together('a panel that never opens, or a press that would not open one, is an error', async () => {
+  const { tool, editSpec } = invented();
+  editSpec('sheet', spec => { spec.open.press = '.lamp'; });
+  const failed = await tool('sheet');
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /\.lamp opened no panel \.sheet/);
+
+  // "impossible" must be true: the press has to open the panel while held.
+  editSpec('sheet', spec => { spec.open.press = '.opener[data-way={way}]'; spec.impossible = { pressed: 'it opens' }; });
+  assert.equal((await tool('sheet')).status, 0);
+});
+
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
 });

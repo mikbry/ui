@@ -41,6 +41,14 @@ pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeToke
         Token::Input => tokens.input,
         Token::Destructive => tokens.destructive,
         Token::Ring => tokens.primary_ring,
+        Token::Accent => tokens.accent,
+        Token::AccentForeground => tokens.accent_foreground,
+        Token::Popover => tokens
+            .popover_colors
+            .map_or(tokens.card_fill, |pair| pair.0),
+        Token::PopoverForeground => tokens
+            .popover_colors
+            .map_or(tokens.surface_foreground, |pair| pair.1),
     };
     match paint {
         Paint::Transparent => Color::TRANSPARENT,
@@ -52,6 +60,12 @@ pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeToke
             f32::from(g) / 255.0,
             f32::from(b) / 255.0,
         ),
+        Paint::Srgba([r, g, b], alpha) => Color::from_srgb(
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+        )
+        .multiply_alpha(alpha),
     }
 }
 

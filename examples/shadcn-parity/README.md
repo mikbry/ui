@@ -425,6 +425,33 @@ colour of Graphics has alpha 0.92 where the reference's is opaque, so a dark
 invalid Switch differs from the reference by about 8 of 255. The specimens page
 is compared under the reference's colour.
 
+### Select
+
+Select is measured, and no renderer draws it from those values yet. It has
+three specs, `select-trigger`, `select-list` and `select-motion`, and the
+positions of the open list in `select-positions.json`.
+
+- A panel drawn in a portal: `open` names what to press and the panel that
+  appears, and `when` the combinations that have it open (`park` moves the
+  pointer away). Each instance and state is opened afresh with the pointer and
+  closed with Escape.
+- `highlighted` is read on each element: the item the panel marks by itself,
+  by the pointer (`hover`), by the keyboard (`focus`) or none any more
+  (`left`). `unmarked` names the axes a part's own element says nothing about.
+- `layout` lists variables that layout writes. What follows one is a `result`.
+- A part with `motion` has its `enter` and `leave` animations stored, and the
+  generator writes one item for each number that moves.
+- `when` on a part limits it to some specimens. `keep` adds a property the
+  reference's surroundings happen to have too. `unpainted` leaves out borders
+  and outlines that draw nothing. `impossible` gives the reason a state does
+  not exist, and the tool checks that the press opens the panel.
+- `node measured/positions.mjs <system> <name> [--check]` reads
+  `<name>.cases.json` and writes the rectangles, scroll offsets, side and
+  viewport of each case to `<name>.json`.
+
+With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
+itself scrolls.
+
 ## Capture fixture
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM

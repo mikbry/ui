@@ -1,0 +1,188 @@
+{
+  "page": "select-specimens",
+  "rendered": false,
+  "specimen": "[data-trigger-size={size}][data-trigger-value={value}][data-trigger-disabled={disabled}][data-trigger-invalid={invalid}]",
+  "axes": {
+    "size": [
+      "default",
+      "sm"
+    ],
+    "value": [
+      "chosen",
+      "placeholder"
+    ],
+    "disabled": [
+      "false",
+      "true"
+    ],
+    "invalid": [
+      "false",
+      "true"
+    ],
+    "expanded": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus"
+  ],
+  "impossible": {
+    "pressed": "the list opens on the press, so a held trigger is an open one: its own style then is the expanded one"
+  },
+  "unreachable": [
+    {
+      "state": "focus",
+      "disabled": "true"
+    },
+    {
+      "state": "focus-hover",
+      "disabled": "true"
+    },
+    {
+      "disabled": "true",
+      "expanded": "true"
+    },
+    {
+      "state": "hover",
+      "expanded": "true"
+    },
+    {
+      "state": "focus",
+      "expanded": "true"
+    },
+    {
+      "state": "focus-hover",
+      "expanded": "true"
+    }
+  ],
+  "drive": {
+    "pointer": "{specimen} [data-slot=select-trigger]",
+    "focus": "{specimen} [data-slot=select-trigger]"
+  },
+  "open": {
+    "when": {
+      "expanded": "true"
+    },
+    "press": "{specimen} [data-slot=select-trigger]",
+    "panel": "[data-slot=select-content]{specimen}[data-open]",
+    "park": true
+  },
+  "layout": [
+    "--anchor-width",
+    "--available-height",
+    "--transform-origin"
+  ],
+  "parts": {
+    "select-trigger/root": {
+      "selector": "{specimen} [data-slot=select-trigger]",
+      "web": "button.select-trigger",
+      "target": {
+        "tag": "button",
+        "type": "button"
+      },
+      "inherited": [
+        "font-family"
+      ]
+    },
+    "select-trigger/value": {
+      "selector": "{specimen} [data-slot=select-value]",
+      "web": "button.select-trigger > .select-value",
+      "target": {
+        "tag": "span"
+      },
+      "inherited": [
+        "color",
+        "cursor"
+      ],
+      "unmarked": [
+        "size",
+        "value",
+        "disabled",
+        "invalid",
+        "expanded",
+        "focus",
+        "hover"
+      ]
+    },
+    "select-trigger/icon": {
+      "selector": "{specimen} [data-slot=select-trigger] > svg",
+      "web": "button.select-trigger > .select-icon",
+      "target": {
+        "tag": "svg"
+      },
+      "unmarked": [
+        "size",
+        "value",
+        "disabled",
+        "invalid",
+        "expanded",
+        "focus",
+        "hover"
+      ],
+      "inherited": [
+        "cursor"
+      ]
+    }
+  },
+  "on": {
+    "size": {
+      "sm": "[data-size=sm]"
+    },
+    "value": {
+      "placeholder": "[data-placeholder]"
+    },
+    "disabled": {
+      "true": ":disabled"
+    },
+    "invalid": {
+      "true": "[aria-invalid=true]"
+    },
+    "expanded": {
+      "true": "[aria-expanded=true]"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    }
+  },
+  "webOnly": {
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "cursor": "the pointer shape belongs to the host element",
+    "display": "box type in the document, which the other renderers have no use for",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "unicode-bidi": "set by the dir attribute of the host element",
+    "user-select": "text selection in the document; the other renderers select no text here",
+    "-webkit-box-orient": "clips the text to one line, which each renderer does itself",
+    "-webkit-line-clamp": "clips the text to one line, which each renderer does itself",
+    "flex-basis": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-grow": "sharing of a flex row; the other renderers lay the row out themselves",
+    "overflow-block": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-inline": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-x": "clipping and scrolling, which each renderer does for its own panel",
+    "overflow-y": "clipping and scrolling, which each renderer does for its own panel",
+    "text-align": "the other renderers align the text they draw from their own direction"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "fill": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour",
+    "stroke": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour",
+    "stroke-width": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour",
+    "stroke-linecap": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour",
+    "stroke-linejoin": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour",
+    "vertical-align": "how the icon's artwork is drawn; each renderer draws its own icon in the icon's text colour"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}

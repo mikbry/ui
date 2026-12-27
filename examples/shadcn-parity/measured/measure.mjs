@@ -17,11 +17,16 @@ const root = resolve(here, '..');
 
 // Values no page uses: a variable set to one of these shows where it ends up.
 const sentinel = i => `oklab(0.5 ${(i + 1) / 100} 0)`;
-const radiusProbes = [100, 200];
-// A value no page sets: a keyframe that follows it has the element's own value.
+// The first two give the factor; a small one gives it where a cap holds them.
+const radiusProbes = [100, 200, 2];
+// Values no page sets: a keyframe that follows one has the element's own value.
 const ownProbe = '0.123';
+const ownProbes = { filter: 'blur(0.123px)', transform: 'matrix(1, 0, 0, 1, 0.123, 0)' };
+// What a variable that layout writes is set to: what follows it is not style.
+const layoutProbes = ['123px', '321px'];
 // A larger length only says that the corner is fully round.
 const FULL = 1e6;
+const INSETS = /^(top|right|bottom|left|inset-.+)$/;
 // The control points the CSS specification gives its easing keywords.
 const EASINGS = {
   linear: [0, 0, 1, 1], ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1],
@@ -112,7 +117,7 @@ function find(selector) {
 
 // Each keyframe is read twice, the second time with `probe` as the element's
 // own value of what it animates.
-function readAnimations(targets, probe) {
+function readAnimations(targets, probe, probes) {
   return targets.map(({ selector, pseudo }) => {
     const element = find(selector);
     return document.getAnimations()
@@ -125,7 +130,7 @@ function readAnimations(targets, probe) {
         const keyframes = a.effect.getKeyframes();
         const before = element.getAttribute('style');
         for (const name of keyframes.flatMap(Object.keys)) {
-          if (!['offset', 'computedOffset', 'easing', 'composite'].includes(name)) element.style[name] = probe;
+          if (!['offset', 'computedOffset', 'easing', 'composite'].includes(name)) element.style[name] = probes[name] ?? probe;
         }
         const probed = a.effect.getKeyframes();
         before === null ? element.removeAttribute('style') : element.setAttribute('style', before);
@@ -161,11 +166,14 @@ function readStyles(targets, overrides, bare, holds, declare) {
     }
   };
   assert();
+  // A value set here can change what fits, and so how far a box is scrolled.
+  const scrolled = [...document.querySelectorAll('*')].filter(node => node.scrollTop)
+    .map(node => [node, node.scrollTop]);
   const styles = targets.map(({ selector, pseudo, from }) => {
     const found = find(selector);
     let element = found;
     if (bare) {
-      element = document.createElement(found.localName);
+      element = document.createElementNS(found.namespaceURI, found.localName);
       if (found.getAttribute('type')) element.setAttribute('type', found.getAttribute('type'));
       found.replaceWith(element);
     }
@@ -211,6 +219,7 @@ function readStyles(targets, overrides, bare, holds, declare) {
     for (const animation of [...animations, ...finish()]) animation.play();
     return values;
   });
+  for (const [node, top] of scrolled) node.scrollTop = top;
   if (!declare) assert();
   return styles;
 }
@@ -234,7 +243,11 @@ function barePage(targets, dir) {
     const holder = document.body.appendChild(document.createElement('div'));
     holder.style.cssText = context;
     holder.style.setProperty('padding', '20px');
-    const element = holder.appendChild(document.createElement(tag));
+    // Only what is inherited matters: a fixed height would let one target lie
+    // over the next.
+    holder.style.setProperty('height', 'auto');
+    const element = holder.appendChild(tag === 'svg'
+      ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag));
     for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
     element.setAttribute('data-bare', i);
     // Something to point at: an empty inline element has no box.
@@ -280,13 +293,16 @@ function tokenColor(value, recolored, colors) {
 }
 
 // Says where one computed value comes from, or throws.
-function explain(property, [value, declared], recolored, resized, { colors, radius, base, instance, inherited }) {
+function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited }) {
   const unexplained = reason => new Error(`unexplained property ${property}: ${value} (${reason}). List it in "excluded" with a reason`);
   const colorMoves = recolored !== value;
   const radiusMoves = resized.some(other => other !== value);
   if (value.includes('://')) throw unexplained('holds an address');
   if (instance.includes(property)) return { instance: round(value) };
   if (inherited.includes(property)) return { inherited: round(value) };
+  // An inset left at `auto` is also a style: that side is not held.
+  const left = result => ({ result, ...(declared === 'auto' && INSETS.test(property) && { auto: true }) });
+  if (laidOut.some(other => other !== value)) return left(round(value));
   if (colorMoves && radiusMoves) throw unexplained('follows a colour and the radius');
   if (property === 'box-shadow') {
     if (radiusMoves) throw unexplained('follows the radius');
@@ -306,8 +322,13 @@ function explain(property, [value, declared], recolored, resized, { colors, radi
     return source;
   }
   if (radiusMoves) {
-    const [low, high] = resized.map(pixels);
-    const factor = (high - low) / (radiusProbes[1] - radiusProbes[0]);
+    const [low, high, small] = resized.map(pixels);
+    const capped = low === high && small < low;
+    const factor = capped ? small / radiusProbes[2] : (high - low) / (radiusProbes[1] - radiusProbes[0]);
+    if (capped) {
+      if (!(Math.abs(pixels(value) - Math.min(factor * base, low)) < 0.01)) throw unexplained(`is not a factor of ${radius}`);
+      return { factor: Number(factor.toFixed(4)), max: round(resized[0]), value: round(value) };
+    }
     if (!(Math.abs(low - factor * radiusProbes[0]) < 0.01 && Math.abs(pixels(value) - factor * base) < 0.01))
       throw unexplained(`is not a factor of ${radius}`);
     return { factor: Number(factor.toFixed(4)), value: round(value) };
@@ -318,7 +339,7 @@ function explain(property, [value, declared], recolored, resized, { colors, radi
   // A computed value that still holds a percentage is relative to the part
   // itself and is style. One that layout resolved to a length follows the
   // container or the content.
-  if (/\d(px)/.test(value) && !value.includes('%') && /auto|%/.test(declared)) return { result: round(value) };
+  if (/\d(px)/.test(value) && !value.includes('%') && /auto|%|-content/.test(declared)) return left(round(value));
   // Layout snaps a declared length to its own grid.
   if (Math.abs(pixels(declared) - pixels(value)) < 0.02) return round(declared);
   return round(value);
@@ -328,6 +349,8 @@ function explain(property, [value, declared], recolored, resized, { colors, radi
 // the pointer and held down.
 export const STATES = {
   rest: { focus: false, hover: false, pressed: false },
+  // In an open panel: the pointer was on the part and has left.
+  left: { focus: false, hover: false, pressed: false },
   hover: { focus: false, hover: true, pressed: false },
   focus: { focus: true, hover: false, pressed: false },
   'focus-hover': { focus: true, hover: true, pressed: false },
@@ -357,6 +380,8 @@ export function expand(part, cells = part.cells) {
       target: list('target'),
       animations: cell.animations ?? base.animations,
       box: cell.box ?? base.box,
+      ...(['highlighted', 'enter', 'leave'].reduce((all, name) => name in base
+        ? { ...all, [name]: cell[name] ?? base[name] } : all, {})),
     }];
   });
 }
@@ -368,7 +393,8 @@ export function pages(system, spec) {
     axes = axes.flatMap(cell => values.map(value => ({ ...cell, [axis]: value })));
   }
   // Focus and hover together are their own state.
-  const states = spec.states.includes('focus') && spec.states.includes('hover')
+  // With a highlight, the pointer and the keyboard mark one item between them.
+  const states = spec.states.includes('focus') && spec.states.includes('hover') && !spec.highlighted
     ? [...spec.states, 'focus-hover'] : spec.states;
   const unreachable = (state, axis) => (spec.unreachable ?? []).some(entry =>
     Object.entries(entry).every(([name, value]) => ({ state, ...axis })[name] === value));
@@ -387,6 +413,9 @@ export function pages(system, spec) {
       }))),
     })));
 }
+
+// Whether `axis` has every value `when` names.
+const matches = (when = {}, axis) => Object.entries(when).every(([name, value]) => axis[name] === value);
 
 export const fill = (template, values) => template.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
 
@@ -469,6 +498,112 @@ export async function drive(cdp, evaluate, state, instances, read) {
   return [];
 }
 
+const KEYS = { ArrowDown: 40, Escape: 27, Home: 36 };
+async function press(cdp, key) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key] });
+  }
+}
+
+async function until(cdp, evaluate, expression, failure) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (await evaluate(cdp, expression)) return;
+    await new Promise(done => setTimeout(done, 25));
+  }
+  throw new Error(failure);
+}
+const frames = (cdp, evaluate) => evaluate(cdp,
+  'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', { awaitPromise: true });
+const count = selector => inPage(selector => document.querySelectorAll(selector).length, selector);
+// Nothing that ends is still running.
+const still = () => inPage(() => !document.getAnimations().some(a => !(a instanceof CSSTransition)
+  && a.playState === 'running' && a.effect.getTiming().iterations !== Infinity));
+
+// Opens a panel with the pointer on `opening.press`. The panel is the one
+// element `opening.panel` matches, once it is open.
+export async function open(cdp, evaluate, opening) {
+  await park(cdp);
+  await evaluate(cdp, 'document.activeElement?.blur(); window.scrollTo(0, 0)');
+  const point = await pointAt(cdp, evaluate, opening.press);
+  await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+  await until(cdp, evaluate, `${count(opening.panel)} === 1`, `${opening.press} opened no panel ${opening.panel}`);
+  // The pointer is left on what opened the panel unless the spec says not.
+  if (opening.park) await park(cdp);
+  await frames(cdp, evaluate);
+}
+
+async function close(cdp, evaluate, opening) {
+  await press(cdp, 'Escape');
+  await until(cdp, evaluate, `${count(opening.panel)} === 0`, `${opening.panel} did not close`);
+  await until(cdp, evaluate, still(), `${opening.panel} did not stop closing`);
+  await frames(cdp, evaluate);
+  await park(cdp);
+  await evaluate(cdp, 'document.activeElement?.blur()');
+}
+
+// Puts an open panel into `state`. Nothing is scrolled: that could resize or
+// close the panel.
+async function act(cdp, evaluate, state, pointer, highlighted) {
+  const { focus, hover } = STATES[state];
+  const point = () => evaluate(cdp, inPage(selector => {
+    const element = find(selector);
+    const box = element.getBoundingClientRect();
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    if (!element.contains(document.elementFromPoint(at.x, at.y))) throw new Error(`the pointer cannot reach ${selector}`);
+    return at;
+  }, pointer));
+  if (hover || state === 'left') {
+    await mouse(cdp, 'mouseMoved', await point());
+    // The panel moves the focus a moment later. Leaving before it has would
+    // leave the focus to chance.
+    await until(cdp, evaluate, inPage((selector, mark) => find(selector).matches(mark)
+      && find(selector).contains(document.activeElement), pointer, highlighted), `the pointer does not highlight ${pointer}`);
+    await frames(cdp, evaluate);
+  }
+  if (state === 'left') {
+    await park(cdp);
+    await until(cdp, evaluate, inPage((selector, mark) => !find(selector).matches(mark), pointer, highlighted),
+      `${pointer} stays highlighted without the pointer`);
+  }
+  if (focus) {
+    const there = inPage((selector, mark) => find(selector).matches(mark), pointer, highlighted);
+    await press(cdp, 'Home');
+    for (let step = 0; step < 100 && !await evaluate(cdp, there); step++) await press(cdp, 'ArrowDown');
+  }
+  await frames(cdp, evaluate);
+}
+
+// While held, an animation waits at its start, so that a short one can be
+// read. Removing the hold does not start a finished one again.
+const hold = () => inPage(() => {
+  const sheet = document.head.appendChild(document.createElement('style'));
+  sheet.setAttribute('data-hold', '');
+  sheet.textContent = '*, *::before, *::after { animation-play-state: paused !important; }';
+});
+
+// The held animations of each motion target, which are then run to their end. A
+// target that names an animation and shows none is an error.
+async function phase(cdp, evaluate, targets) {
+  await frames(cdp, evaluate);
+  const found = [];
+  for (const target of targets) {
+    const named = await evaluate(cdp, inPage(selector => {
+      const element = document.querySelector(selector);
+      return element && getComputedStyle(element).animationName !== 'none';
+    }, target.selector));
+    const [list] = named === null ? [[]] : await evaluate(cdp, inPage(readAnimations, [target], ownProbe, ownProbes));
+    if (named && !list.length) throw new Error(`${target.selector} has an animation that was not caught`);
+    found.push(list);
+  }
+  await evaluate(cdp, inPage(() => {
+    for (const a of document.getAnimations()) if (!(a instanceof CSSTransition)
+      && a.effect.getTiming().iterations !== Infinity) a.finish();
+    document.querySelector('style[data-hold]')?.remove();
+  }));
+  return found;
+}
+
 // The border box of each target, as laid out and transformed.
 export async function boxes(cdp, targets) {
   const found = [];
@@ -516,16 +651,23 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       evaluate(cdp, inPage(readStyles, list, overrides, bare, holds, declare));
     const variants = async (list, holds) => {
       // First: every read of a style cancels the animations.
-      const animations = await evaluate(cdp, inPage(readAnimations, list, ownProbe));
+      const animations = await evaluate(cdp, inPage(readAnimations, list, ownProbe, ownProbes));
       const plain = await read(list, {}, false, holds);
       const recolored = await read(list, Object.fromEntries(colors.map((name, i) => [name, sentinel(i)])), false, holds);
       const resized = [];
       for (const probe of radiusProbes) resized.push(await read(list, { [system.radius]: `${probe}px` }, false, holds));
+      const laidOut = [];
+      for (const probe of spec.layout ? layoutProbes : []) {
+        laidOut.push(await read(list, Object.fromEntries(spec.layout.map(name => [name, probe])), false, holds));
+      }
+      const marks = spec.highlighted && await evaluate(cdp, inPage((list, mark) =>
+        list.map(({ selector }) => find(selector).closest(mark) !== null), list, spec.highlighted));
       const rects = await boxes(cdp, list);
       const declared = await read(list, {}, false, holds, true);
       return list.map((target, i) => ({
-        plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
-        animations: animations[i], rect: rects[i],
+        target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
+        laidOut: laidOut.map(r => r[i]), animations: animations[i], rect: rects[i],
+        ...(marks && { highlighted: marks[i] }),
       }));
     };
 
@@ -535,12 +677,50 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       pointer: fill(spec.drive?.pointer ?? '', axis),
       focus: fill(spec.drive?.focus ?? '', axis),
       list: instanceTargets(axis),
+      opening: spec.open && matches(spec.open.when, axis)
+        ? { press: fill(spec.open.press, axis), panel: fill(spec.open.panel, axis), park: spec.open.park } : null,
     }));
-    const found = new Map(), bare = new Map();
-    for (const instance of instances) bare.set(instance.axis, await read(instance.list, {}, true));
+    const moving = instance => instance.list.filter(target => spec.parts[target.part].motion);
+    // Runs `job` with the instance's panel open, and returns what the panel's
+    // motion targets did on the way in and out.
+    const opened = async (instance, job) => {
+      const targets = moving(instance);
+      if (targets.length) await evaluate(cdp, hold());
+      await open(cdp, evaluate, instance.opening);
+      const enter = await phase(cdp, evaluate, targets);
+      await until(cdp, evaluate, still(), `${instance.opening.panel} did not stop opening`);
+      await job();
+      if (!targets.length) {
+        await close(cdp, evaluate, instance.opening);
+        return new Map();
+      }
+      await evaluate(cdp, hold());
+      await press(cdp, 'Escape');
+      const leave = await phase(cdp, evaluate, targets);
+      await close(cdp, evaluate, instance.opening);
+      return new Map(targets.map((target, i) => [target.part, { enter: enter[i], leave: leave[i] }]));
+    };
+    const found = new Map(), bare = new Map(), contexts = new Map(), motion = new Map();
+    for (const instance of instances) {
+      if (page.cells.every(c => c.axis !== instance.axis || c.unreachable)) continue;
+      const job = async () => {
+        bare.set(instance.axis, await read(instance.list, {}, true));
+      };
+      instance.opening ? await opened(instance, job) : await job();
+    }
     for (const state of page.states) {
-      const wanted = instances.filter(({ axis }) => !page.cells.find(c => c.state === state && c.axis === axis).unreachable);
+      const reachable = instances.filter(({ axis }) => !page.cells.find(c => c.state === state && c.axis === axis).unreachable);
+      const wanted = reachable.filter(instance => !instance.opening);
       const store = async (instance, holds) => found.set(`${state}\n${JSON.stringify(instance.axis)}`, await variants(instance.list, holds));
+      for (const instance of reachable.filter(instance => instance.opening)) {
+        const { pointer, opening: { panel } } = instance;
+        const marked = state === 'left' ? false : STATES[state].hover || STATES[state].focus ? true : null;
+        const phases = await opened(instance, async () => {
+          await act(cdp, evaluate, state, pointer, spec.highlighted);
+          await store(instance, [[panel, '*', true], ...marked === null ? [] : [[pointer, spec.highlighted, marked]]]);
+        });
+        for (const [part, value] of phases) motion.set(`${part}\n${state}\n${JSON.stringify(instance.axis)}`, value);
+      }
       if (state === 'rest') {
         // Nothing may be under the pointer or focused while it is read.
         await park(cdp);
@@ -549,11 +729,11 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           [[pointer, ':hover', false], [pointer, ':active', false], [focus, ':focus-visible', false]]);
         const all = await variants(wanted.flatMap(instance => instance.list), still);
         for (const instance of wanted) found.set(`rest\n${JSON.stringify(instance.axis)}`, all.splice(0, instance.list.length));
-      } else {
+      } else if (wanted.length) {
         const missed = await drive(cdp, evaluate, state, wanted, store);
         if (missed.length) throw new Error(`${state} never reached ${missed[0].focus}. List it in "unreachable"`);
         // What is called unreachable must be.
-        const claimed = instances.filter(instance => !wanted.includes(instance));
+        const claimed = instances.filter(instance => !instance.opening && !reachable.includes(instance));
         if (claimed.length && STATES[state].focus) {
           await drive(cdp, evaluate, state, claimed, instance => {
             throw new Error(`${state} reaches ${instance.focus}, which "unreachable" lists`);
@@ -562,19 +742,47 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       }
     }
 
+    // A press is said to have no state of its own because it opens the panel.
+    if (spec.impossible?.pressed) {
+      const [instance] = instances.filter(instance => instance.opening
+        && !page.cells.find(c => c.state === 'rest' && c.axis === instance.axis).unreachable);
+      if (!instance) throw new Error('"impossible" needs a specimen to open');
+      await park(cdp);
+      const point = await pointAt(cdp, evaluate, instance.opening.press);
+      await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
+      await until(cdp, evaluate, `${count(instance.opening.panel)} === 1`,
+        `${instance.opening.press} opens nothing while it is held: its pressed state can be measured`);
+      await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+      await close(cdp, evaluate, instance.opening);
+    }
+
     // What each DOM target shows with no rule at all, in each state: a value
     // it does not show by itself has to be said.
-    const tags = targets.flatMap(({ selector, webPseudo, target }, i) => {
+    const tags = targets.flatMap(({ webPseudo, target, part, name }) => {
       if (!target) return [];
       const { tag, ...attributes } = target;
-      return [{ i, pseudo: webPseudo, selector: fill(selector, page.axes[0]), tag, attributes }];
+      return [{ part, name, pseudo: webPseudo, tag, attributes }];
     });
     const unstyled = new Map();
     if (tags.length) {
-      const contexts = await evaluate(cdp, inPage(readContexts, tags.map(t => t.selector)));
-      await evaluate(cdp, inPage(barePage, tags.map((t, n) => ({ ...t, context: contexts[n] })), page.dir));
+      // Each context is read where its part first is.
+      for (const instance of instances) {
+        const missing = instance.list.filter(target => !contexts.has(target.selectorTemplate));
+        if (!missing.length || !bare.has(instance.axis)) continue;
+        const job = async () => {
+          const read = await evaluate(cdp, inPage(readContexts, missing.map(target => target.selector)));
+          missing.forEach((target, n) => contexts.set(target.selectorTemplate, read[n]));
+        };
+        instance.opening ? await opened(instance, job) : await job();
+      }
+      const context = tag => {
+        const target = targets.find(t => t.part === tag.part && t.name === tag.name);
+        if (!contexts.has(target.selector)) throw new Error(`no specimen has ${target.selector}`);
+        return contexts.get(target.selector);
+      };
+      await evaluate(cdp, inPage(barePage, tags.map(t => ({ ...t, context: context(t) })), page.dir));
       const each = tags.map((_, n) => ({ n, pointer: `[data-bare="${n}"]`, focus: `[data-bare="${n}"]` }));
-      for (const state of page.states) {
+      for (const state of page.states.filter(state => state !== 'left')) {
         const read = async (instance, holds) => unstyled.set(`${state}\n${instance.n}`,
           (await evaluate(cdp, inPage(readStyles, [{ selector: instance.pointer, pseudo: tags[instance.n].pseudo }], {}, false, holds, false)))[0]);
         if ((await drive(cdp, evaluate, state, each, read)).length) throw new Error(`${state} never reached a bare element`);
@@ -588,23 +796,41 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       const reads = found.get(`${cell.state}\n${JSON.stringify(cell.axis)}`);
       const roots = new Map();
       reads.forEach((read, i) => {
-        const target = targets[i];
+        const { target } = read;
         const style = read.plain;
-        if (style.direction !== page.dir) throw new Error(`${instance.list[i].selector} is not ${page.dir}`);
+        if (style.direction !== page.dir) throw new Error(`${target.selector} is not ${page.dir}`);
         if (!roots.has(target.name)) roots.set(target.name, read.rect);
         const explained = {}, differs = new Set(), unsaid = new Set();
         const { instance: own = [], inherited = [] } = spec.parts[target.part];
-        const n = tags.findIndex(t => t.i === i);
+        const n = tags.findIndex(t => t.part === target.part && t.name === target.name);
         for (const [property, value] of Object.entries(style)) {
           result.seen.add(property);
           if (property in spec.excluded) continue;
-          explained[property] = explain(property, [value, read.declared[property] ?? ''], read.recolored[property], read.resized.map(r => r[property]),
+          explained[property] = explain(property, [value, read.declared[property] ?? ''], read.recolored[property],
+            read.resized.map(r => r[property]), read.laidOut.map(r => r[property]),
             { colors, radius: system.radius, base, instance: own, inherited });
           if (value !== bare.get(cell.axis)[i][property]) differs.add(property);
-          if (n >= 0 && unstyled.get(`${cell.state}\n${n}`)[property] !== value) unsaid.add(property);
+          const unstyledState = cell.state === 'left' ? 'rest' : cell.state;
+          if (n >= 0 && unstyled.get(`${unstyledState}\n${n}`)[property] !== value) unsaid.add(property);
         }
         const id = `${target.part}\n${target.name ?? ''}`;
         if (!result.measured.has(id)) result.measured.set(id, new Map());
+        // A border without a width and an outline without a style draw nothing:
+        // their values are stored, and do not set the part apart.
+        const unpainted = property => {
+          const border = /^(border-.+)-(color|style)$/.exec(property);
+          return !!spec.unpainted && (border ? style[`${border[1]}-width`] === '0px'
+            : /^outline-/.test(property) && style['outline-style'] === 'none');
+        };
+        for (const set of [differs, unsaid]) for (const property of [...set]) if (unpainted(property)) set.delete(property);
+        // What the surroundings of the reference happen to have too, and a
+        // page of ours may not.
+        for (const property of Object.keys(spec.parts[target.part].keep ?? {})) {
+          if (!(property in explained)) throw new Error(`${target.part} keeps ${property}, which is never read`);
+          differs.add(property);
+          unsaid.delete(property);
+        }
+        const phases = motion.get(`${target.part}\n${cell.state}\n${JSON.stringify(cell.axis)}`);
         result.measured.get(id).set(cell.key, {
           style: explained,
           differs: [...differs].sort(),
@@ -612,6 +838,8 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           ...(n >= 0 && { target: [...unsaid].filter(property => !differs.has(property)).sort() }),
           animations: read.animations.map(animation),
           box: relative(read.rect, roots.get(target.name)),
+          ...(read.highlighted !== undefined && { highlighted: read.highlighted }),
+          ...(phases && { enter: phases.enter.map(animation), leave: phases.leave.map(animation) }),
         });
       });
     }
@@ -626,7 +854,7 @@ function difference(cell, first) {
     ...(Object.keys(style).length && { style }),
     ...Object.fromEntries(['differs', 'target'].filter(name => !isDeepStrictEqual(cell[name], first[name]))
       .map(name => [name, changed(cell[name], first[name])])),
-    ...Object.fromEntries(['animations', 'box']
+    ...Object.fromEntries(['animations', 'box', 'highlighted', 'enter', 'leave']
       .filter(name => !isDeepStrictEqual(cell[name], first[name])).map(name => [name, cell[name]])),
   };
 }
@@ -640,19 +868,24 @@ async function measure(systemName, component, directory = here) {
 
   const { closeServer, evaluate, port, served, withPage } = await import('../measure-input-text.mjs');
   // A part's pseudo element on the reference, and on its DOM target.
+  // `{specimen}` stands for the spec's selector of one specimen.
+  const placed = template => fill(template, { specimen: spec.specimen });
   const targets = [
-    ...Object.entries(spec.parts).map(([part, { selector, pseudo, from, target, web }]) =>
-      ({ part, selector, pseudo, from, target, webPseudo: /::[\w-]+$/.exec(web)?.[0] })),
+    ...Object.entries(spec.parts).map(([part, { selector, pseudo, from, target, web, when }]) =>
+      ({ part, selector, pseudo, from, target, when, webPseudo: /::[\w-]+$/.exec(web)?.[0] })),
     ...Object.entries(spec.overrides ?? {}).map(([name, { part, selector }]) => ({ part, name, selector })),
-  ].map(target => ({ ...target, selector: fill(target.selector, { specimen: spec.specimen }) }));
+  ].map(target => ({ ...target, selector: placed(target.selector) }));
   const drivers = spec.drive && Object.fromEntries(Object.entries(spec.drive)
-    .map(([name, selector]) => [name, fill(selector, { specimen: spec.specimen })]));
-  const instanceTargets = axis => targets.map(({ selector, pseudo, from }) => ({ selector: fill(selector, axis), pseudo, from }));
+    .map(([name, selector]) => [name, placed(selector)]));
+  const opener = spec.open && { ...spec.open, press: placed(spec.open.press), panel: placed(spec.open.panel) };
+  // A part can be on some specimens only.
+  const instanceTargets = axis => targets.filter(({ when }) => matches(when, axis)).map(target =>
+    ({ ...target, selectorTemplate: target.selector, selector: fill(target.selector, axis) }));
   const list = pages(system, spec);
   let results;
   try {
     results = await Promise.all(list.map(page => measurePage({ evaluate, withPage }, page, system,
-      { ...spec, drive: drivers }, `http://127.0.0.1:${port}/${fill(system.url, { component: spec.page ?? component, ...page.query })}`,
+      { ...spec, drive: drivers, open: opener }, `http://127.0.0.1:${port}/${fill(system.url, { component: spec.page ?? component, ...page.query })}`,
       targets, instanceTargets)));
   } finally {
     closeServer();
@@ -676,13 +909,16 @@ async function measure(systemName, component, directory = here) {
   if (pressed) for (const cells of measured.values()) for (const key of cells.keys()) if (key.includes('state=pressed')) cells.delete(key);
 
   const parts = {};
-  for (const [part, { web }] of Object.entries(spec.parts)) {
+  for (const [part, { web, motion, unmarked }] of Object.entries(spec.parts)) {
     const cells = measured.get(`${part}\n`);
+    if (!cells) throw new Error(`no specimen has ${part}`);
     const base = {};
     for (const key of cells.keys()) base[cellValues(key).theme] ??= key;
     const first = key => cells.get(base[cellValues(key).theme]);
     parts[part] = {
       web,
+      ...(motion && { motion }),
+      ...(unmarked && { unmarked }),
       base,
       cells: Object.fromEntries([...cells].map(([key, cell]) =>
         [key, Object.values(base).includes(key) ? cell : difference(cell, first(key))])),
@@ -700,6 +936,8 @@ async function measure(systemName, component, directory = here) {
     excluded: spec.excluded,
     ...(spec.webOnly && { webOnly: spec.webOnly }),
     ...(spec.on && { on: spec.on }),
+    ...(spec.highlighted && { highlighted: spec.highlighted }),
+    ...(spec.impossible && { impossible: spec.impossible }),
     ...(pressed && { pressed: 'the same as hover' }),
     variables,
     parts,

@@ -1,0 +1,69 @@
+{
+  "page": "select-specimens",
+  "rendered": false,
+  "specimen": "[data-side-wanted={side}][data-side-align={align}]",
+  "axes": {
+    "align": [
+      "false",
+      "true"
+    ],
+    "side": [
+      "bottom",
+      "top",
+      "left",
+      "right",
+      "inline-start",
+      "inline-end"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "open": {
+    "press": "div{specimen} [data-slot=select-trigger]",
+    "panel": "[data-slot=select-content]{specimen}[data-open]"
+  },
+  "layout": [
+    "--anchor-width",
+    "--available-height",
+    "--transform-origin"
+  ],
+  "parts": {
+    "select-motion/panel": {
+      "selector": "[data-slot=select-content]{specimen}",
+      "web": ".select-content",
+      "target": {
+        "tag": "div"
+      },
+      "motion": {
+        "enter": "[data-open]",
+        "leave": "[data-closed]"
+      }
+    }
+  },
+  "on": {
+    "align": {
+      "true": "[data-align-trigger=true]"
+    },
+    "side": {
+      "bottom": "[data-side=bottom]",
+      "top": "[data-side=top]",
+      "left": "[data-side=left]",
+      "right": "[data-side=right]",
+      "inline-start": "[data-side=inline-start]",
+      "inline-end": "[data-side=inline-end]"
+    }
+  },
+  "webOnly": {},
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}
