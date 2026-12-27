@@ -106,7 +106,13 @@ async function verify(cdp, path, width, theme) {
   }
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 760, deviceScaleFactor: 1, mobile: false});
+  await read('void (window.beforeReload = true)');
   await cdp.send('Page.reload');
+  // As long as the first load may take. A read fails while the page changes.
+  const ready = `!window.beforeReload && document.documentElement?.dataset.smoke === 'pass'`;
+  for (const end = Date.now() + 30000; !await read(ready).catch(() => false); await delay(50)) {
+    assert(Date.now() < end, `${context} page is ready again`);
+  }
   await delay(900);
   assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   if (width >= 768) {

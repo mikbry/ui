@@ -14,14 +14,53 @@ use mikui_web::{
     toast::{ToastPlacement, ToastTarget, ToastVariant, ToastViewport, WebToastViewport},
     Button, DomMount, Mikui, Text, View,
 };
-use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::{
     Element, HtmlElement, KeyboardEvent, KeyboardEventInit, ShadowRootInit, ShadowRootMode,
 };
 
 wasm_bindgen_test_configure!(run_in_browser);
+
+// The viewport reads `performance.now` and arms `setTimeout`. While a `Host`
+// exists both follow a clock that only `advance` moves: a busy machine that
+// ran one real timer late moved every timer armed after it, too.
+#[wasm_bindgen(inline_js = "
+const real = [performance.now, window.setTimeout, window.clearTimeout];
+let holders = 0, now = 0, last = 0, timers = new Map();
+export function hold_clock() {
+    if (holders++) return;
+    // Whole milliseconds, so that sums of delays are exact.
+    now = 1000;
+    timers.clear();
+    performance.now = () => now;
+    window.setTimeout = (callback, delay = 0, ...args) => {
+        timers.set(--last, { due: now + Math.max(0, delay), run: () => callback(...args) });
+        return last;
+    };
+    window.clearTimeout = id => { if (!timers.delete(id)) real[2].call(window, id); };
+}
+export function release_clock() {
+    if (--holders) return;
+    delete performance.now;
+    [, window.setTimeout, window.clearTimeout] = real;
+}
+export function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+        const [id, next] = [...timers].sort((a, b) => a[1].due - b[1].due)[0] ?? [];
+        if (!next || next.due > end) break;
+        timers.delete(id);
+        now = next.due;
+        next.run();
+    }
+    now = end;
+}")]
+extern "C" {
+    fn hold_clock();
+    fn release_clock();
+    fn advance(ms: f64);
+}
 
 struct Host {
     surface: Element,
@@ -30,6 +69,7 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
+        hold_clock();
         let doc = document();
         let body = doc.body().unwrap();
         let surface = doc.create_element("div").unwrap();
@@ -73,6 +113,7 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.button.remove();
         self.surface.remove();
+        release_clock();
     }
 }
 
@@ -181,19 +222,8 @@ fn same_ids_are_isolated_across_mounts_and_replacement_disposes_old_handles() {
     assert!(second.push(ToastVariant::Info, "Other", None).is_ok());
 }
 
-async fn wait(ms: i32) {
-    JsFuture::from(js_sys::Promise::new(&mut |resolve, _| {
-        web_sys::window()
-            .unwrap()
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
-            .unwrap();
-    }))
-    .await
-    .unwrap();
-}
-
 #[wasm_bindgen_test]
-async fn timed_rows_expire_by_id_and_recover_focus_without_polling() -> Result<(), JsValue> {
+fn timed_rows_expire_by_id_and_recover_focus_without_polling() -> Result<(), JsValue> {
     let host = Host::new();
     let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
     let long = viewport.push(ToastVariant::Info, "Long", Some(Duration::from_secs(60)))?;
@@ -202,7 +232,7 @@ async fn timed_rows_expire_by_id_and_recover_focus_without_polling() -> Result<(
     host.find("li button:last-child")
         .unchecked_into::<HtmlElement>()
         .focus()?;
-    wait(150).await;
+    advance(150.);
     assert_eq!(
         document().active_element().unwrap(),
         host.find("li button:last-child")
@@ -304,7 +334,7 @@ fn two_viewports_in_one_mount_use_exact_nodes_and_independent_clocks() -> Result
 }
 
 #[wasm_bindgen_test]
-async fn blur_can_read_and_push_during_dismissal_and_expiry() -> Result<(), JsValue> {
+fn blur_can_read_and_push_during_dismissal_and_expiry() -> Result<(), JsValue> {
     for expire in [false, true] {
         let host = Host::new();
         let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
@@ -335,14 +365,14 @@ async fn blur_can_read_and_push_during_dismissal_and_expiry() -> Result<(), JsVa
         focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
         focused.focus()?;
         if expire {
-            wait(150).await;
+            advance(150.);
         } else {
             focused.click();
             assert_eq!(host.find("li p").text_content().unwrap(), "From blur");
             assert_eq!(host.find("[role=log]").child_element_count(), 2);
         }
         let pushed = pushed.get().expect("blur pushed a new toast");
-        wait(150).await;
+        advance(150.);
         let stack = viewport.stack()?;
         assert_eq!(stack.history().len(), 2);
         assert_eq!(stack.history()[0].id, pushed);
@@ -422,7 +452,7 @@ fn replacing_a_mount_disposes_a_viewport_created_during_focus_return() -> Result
 }
 
 #[wasm_bindgen_test]
-async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
+fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
     for (at_root, drop_owner) in [(false, false), (true, false), (false, true)] {
         let outer = Rc::new(Host::new());
         let child = Rc::new(Host::new());
@@ -460,7 +490,7 @@ async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
         assert!(!child.surface.is_connected());
         assert_eq!(list.is_connected(), at_root);
         assert_eq!(log.is_connected(), at_root);
-        wait(150).await;
+        advance(150.);
         if at_root {
             assert_eq!(viewport.stack()?.history().len(), 1);
             viewport.push(ToastVariant::Success, "Live", None)?;
@@ -523,7 +553,7 @@ fn clear_retires_a_later_child_detached_by_blur() -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen_test]
-async fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue> {
+fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue> {
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
         let outer = Host::new();
         outer.surface.set_id("shadow-outer");
@@ -549,7 +579,7 @@ async fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue>
         assert_eq!(shadow.active_element().unwrap(), *dismiss);
         assert_eq!(viewport.stack()?.active().len(), 2);
 
-        wait(150).await;
+        advance(150.);
         assert_eq!(viewport.stack()?.history()[0].id, timed);
         assert_eq!(list.child_element_count(), 1);
         assert_eq!(log.child_element_count(), 1);
@@ -585,7 +615,7 @@ enum BlurSource {
     OwnDisposal,
 }
 
-async fn check_reparented_toast(mode: ShadowRootMode, source: BlurSource) -> Result<(), JsValue> {
+fn check_reparented_toast(mode: ShadowRootMode, source: BlurSource) -> Result<(), JsValue> {
     let outer = Host::new();
     outer.surface.set_id("clear-host");
     let renderer = mikui_web::WebRenderer::new("clear-host")?;
@@ -647,7 +677,7 @@ async fn check_reparented_toast(mode: ShadowRootMode, source: BlurSource) -> Res
         .find("li button:last-child")
         .unchecked_into::<HtmlElement>()
         .focus()?;
-    wait(150).await;
+    advance(150.);
     assert_eq!(viewport.stack()?.history()[0].id, timed);
     assert_eq!(log.child_element_count(), 1);
     assert_eq!(shadow.active_element().unwrap(), *dismiss);
@@ -667,23 +697,23 @@ async fn check_reparented_toast(mode: ShadowRootMode, source: BlurSource) -> Res
 }
 
 #[wasm_bindgen_test]
-async fn clear_preserves_toasts_moved_by_removal_blur() -> Result<(), JsValue> {
+fn clear_preserves_toasts_moved_by_removal_blur() -> Result<(), JsValue> {
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
-        check_reparented_toast(mode, BlurSource::EarlierRemoval).await?;
+        check_reparented_toast(mode, BlurSource::EarlierRemoval)?;
     }
     Ok(())
 }
 
 #[wasm_bindgen_test]
-async fn clear_preserves_toasts_moved_by_disposal_blur() -> Result<(), JsValue> {
+fn clear_preserves_toasts_moved_by_disposal_blur() -> Result<(), JsValue> {
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
-        check_reparented_toast(mode, BlurSource::EarlierDisposal).await?;
-        check_reparented_toast(mode, BlurSource::OwnDisposal).await?;
+        check_reparented_toast(mode, BlurSource::EarlierDisposal)?;
+        check_reparented_toast(mode, BlurSource::OwnDisposal)?;
     }
     Ok(())
 }
 
-async fn check_shadow_retirement(
+fn check_shadow_retirement(
     modes: &[ShadowRootMode],
     during_blur: bool,
     drop_owner: bool,
@@ -756,7 +786,7 @@ async fn check_shadow_retirement(
         saved
     };
     assert!(!container.is_connected());
-    wait(150).await;
+    advance(150.);
     assert_eq!(list.child_element_count(), 1, "detached timer fired");
     assert!(list.parent_element().is_none() && log.parent_element().is_none());
 
@@ -781,21 +811,21 @@ async fn check_shadow_retirement(
 }
 
 #[wasm_bindgen_test]
-async fn shadow_host_removal_retires_existing_toast_scopes() -> Result<(), JsValue> {
+fn shadow_host_removal_retires_existing_toast_scopes() -> Result<(), JsValue> {
     use ShadowRootMode::{Closed, Open};
-    check_shadow_retirement(&[Open], false, false).await?;
-    check_shadow_retirement(&[Closed, Open], false, true).await
+    check_shadow_retirement(&[Open], false, false)?;
+    check_shadow_retirement(&[Closed, Open], false, true)
 }
 
 #[wasm_bindgen_test]
-async fn shadow_host_removal_retires_toast_scopes_created_by_blur() -> Result<(), JsValue> {
+fn shadow_host_removal_retires_toast_scopes_created_by_blur() -> Result<(), JsValue> {
     use ShadowRootMode::{Closed, Open};
-    check_shadow_retirement(&[Closed], true, false).await?;
-    check_shadow_retirement(&[Open, Closed], true, true).await
+    check_shadow_retirement(&[Closed], true, false)?;
+    check_shadow_retirement(&[Open, Closed], true, true)
 }
 
 #[wasm_bindgen_test]
-async fn shadow_blur_reenters_dismissal_and_expiry_and_recovers_focus() -> Result<(), JsValue> {
+fn shadow_blur_reenters_dismissal_and_expiry_and_recovers_focus() -> Result<(), JsValue> {
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
         let host = Host::new();
         let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
@@ -826,10 +856,19 @@ async fn shadow_blur_reenters_dismissal_and_expiry_and_recovers_focus() -> Resul
         focused.focus()?;
         assert_eq!(document().active_element().unwrap(), container);
         assert_eq!(shadow.active_element().unwrap(), *focused);
-        if !expire {
+        if expire {
+            advance(49.);
+            assert!(viewport.stack()?.history().is_empty());
+            advance(1.);
+        } else {
             focused.click();
         }
-        wait(200).await;
+        // The blur of the removed row pushed one that expires 50 ms later.
+        assert_eq!(viewport.stack()?.history().len(), 1);
+        assert_eq!(viewport.stack()?.active().len(), 2);
+        advance(49.);
+        assert_eq!(viewport.stack()?.history().len(), 1);
+        advance(1.);
         assert_eq!(viewport.stack()?.history().len(), 2);
         assert_eq!(shadow.active_element().unwrap(), *dismiss);
         assert!(!focused.is_connected());

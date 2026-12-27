@@ -1,11 +1,11 @@
 // Bounded #204 default-DOM keyboard/Chrome AX coverage; Node 22+, no dependencies.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startBrowser } from '../shadcn-parity/start-browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const output = resolve(root, 'target/dom-a11y-probe');
@@ -60,9 +60,8 @@ const ratio = (a, b) => {
   return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 };
 
-let child, ws, stderr = '', nextId = 0;
+let browser, ws, nextId = 0;
 const pending = new Map();
-const profile = await mkdtemp(resolve(output, 'chrome-'));
 const send = (method, params = {}) => new Promise((resolve, reject) => {
   const id = ++nextId;
   const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
@@ -83,28 +82,15 @@ const space = () => key(' ', 'Space', 32, 0, ' ');
 const evidence = { fixture: 'examples/web-recipe-smoke/contrast.html', backend: 'default DOM',
   scale: 'host CSS zoom (not native #179 UI scale)', cases: [], negativeControls: [] };
 try {
-  child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
-    '--window-size=1280,1050', '--disable-gpu', ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean),
-    '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank']);
-  child.stderr.on('data', data => { stderr += data; });
-  let launchError, port;
-  child.on('error', error => { launchError = error; });
-  const deadline = Date.now() + 15000;
-  while (!port && Date.now() < deadline) {
-    if (launchError) throw launchError;
-    assert(child.exitCode === null && child.signalCode === null, `Chrome exited: ${stderr}`);
-    try { port = Number((await readFile(resolve(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (!port) await delay(50);
-  }
-  assert(port, `Chrome startup timed out: ${stderr}`);
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
-  ws = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('CDP connection timed out')), 10000);
-    ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
-    ws.addEventListener('error', () => { clearTimeout(timer); reject(Error('CDP connection failed')); }, { once: true });
+  browser = await startBrowser({
+    chrome,
+    args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
+      '--window-size=1280,1050', '--disable-gpu', ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean),
+      '--remote-debugging-port=0'],
+    portMs: 15000,
+    prefix: resolve(output, 'chrome-'),
   });
+  ws = browser.ws;
   ws.addEventListener('message', event => {
     const message = JSON.parse(event.data), call = pending.get(message.id);
     if (!call) return;
@@ -282,7 +268,8 @@ try {
   await writeFile(resolve(output, 'measurements.json'), JSON.stringify(evidence, null, 2) + '\n');
   console.log(`PASS: default DOM AX roles/names/states/identity, trusted keyboard focus/actions, 1x/2x standard/high contrast, live semantic negative controls (${evidence.browser.product})`);
 } catch (error) {
-  const blocked = stderr.includes('file system sandbox blocked');
+  // A start that failed has its stderr in the error.
+  const blocked = `${browser?.stderr()}${error.message}`.includes('file system sandbox blocked');
   evidence.status = blocked ? 'blocked' : 'failed';
   // Keep diagnostics public and small; Chrome stderr can contain host paths.
   evidence.failure = { name: error.name, code: error.code,
@@ -291,15 +278,12 @@ try {
   await writeFile(resolve(output, 'measurements.json'), JSON.stringify(evidence, null, 2) + '\n');
   throw error;
 } finally {
-  if (ws?.readyState === WebSocket.OPEN) await send('Browser.close').catch(() => {});
-  ws?.close();
-  for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('browser closed')); }
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise(resolve => child.once('exit', resolve));
-    child.kill(); await Promise.race([exited, delay(1500)]);
-    if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; }
+  try {
+    await browser?.stop(async () => {
+      if (ws.readyState === WebSocket.OPEN) await send('Browser.close');
+    });
+  } finally {
+    for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('browser closed')); }
   }
-  // Chrome helper processes can still write to the profile after the browser exits.
-  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   server.close();
 }
