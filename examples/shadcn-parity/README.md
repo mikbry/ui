@@ -1383,10 +1383,10 @@ the committed screenshot set. `PARITY_CAPTURE_CDP=1` uses real compositor
 screenshots and the same in-page self-checks through the shared CDP
 harness, for hosts where CLI screenshot capture cannot produce frames.
 
-Checks that use `withPage` leave no browser behind: `browser-watcher.mjs`, one
-small process per browser, ends it with its helper processes and removes its
-profile folder when the script that launched it is gone, also after a `SIGKILL`
-of that script.
+Checks that start Chrome through `start-browser.mjs` leave no browser behind:
+`browser-watcher.mjs`, one small process per browser, ends it with its helper
+processes and removes its profile folder when the script that launched it is
+gone, also after a `SIGKILL` of that script.
 `verify-browser-startup.mjs` proves it in real Chrome (`CHROME_BIN`) for a
 normal end, an error, `process.exit`, `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGKILL`,
 and for helper processes that outlive their browser.
@@ -1394,21 +1394,24 @@ and for helper processes that outlive their browser.
 After building, `node examples/shadcn-parity/verify-browser-startup.mjs`
 checks the shared CDP launcher's spawn error, early exit/signal, retained
 descendant stderr, port timeout, and stalled HTTP/WebSocket connection paths
-using fake executables. It checks bounded stderr, process reaping and
-temporary-profile cleanup; the retained-stderr control also verifies that the
-self-expiring descendant stays alive after the launcher reports. It requires OS
-permission to signal its children. CI also runs the separate
-`verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
-and missing, throwing, unresolved and blank reference modules. The first
-real Chrome launch (late mount) allows 20 seconds for a cold browser to
-publish its DevTools port. Other launches and CDP connections retain their
-10-second limits. The page deadline still starts at launch. No launch or
-fixture is retried. Failures
-include the binary/arguments, elapsed time, PID, exit code/signal and at most
-the final 16 KiB of stderr. The final stream drain has a 1-second bound before
-releasing stderr; profile cleanup runs even if signal cleanup times out.
-Page readiness and visual checks remain separate
-gates.
+using fake executables, and the second start in real Chrome. It checks bounded
+stderr, process reaping and temporary-profile cleanup; the retained-stderr
+control also verifies that the self-expiring descendant stays alive after the
+launcher reports. It requires OS permission to signal its children. CI also runs
+the separate `verify-checkbox-readiness.mjs` gate in real Chrome, including late
+mounting and missing, throwing, unresolved and blank reference modules. Its
+first real Chrome launch (late mount) allows 20 seconds for a cold browser to
+publish its DevTools port; other `withPage` launches allow 10 seconds, and every
+CDP connection 10 seconds.
+
+A browser that runs out of one of these limits before DevTools is usable is
+stopped completely and started once more, with the same limits and a line on
+stderr; every other failure ends the check at once, and no fixture is retried.
+The page deadline starts with the start that succeeded. Failures include the
+binary/arguments, elapsed time, PID, exit code/signal and at most the final
+16 KiB of stderr (7 KiB for each start when both failed). The final stream drain
+has a 1-second bound before releasing stderr; profile cleanup runs even if signal
+cleanup times out. Page readiness and visual checks remain separate gates.
 
 ## Run
 

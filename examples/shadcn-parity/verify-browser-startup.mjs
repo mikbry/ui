@@ -24,18 +24,58 @@ await writeFile(descendantScript, `
     process.send('ready'); process.disconnect();
   });
 `);
+// Stands before the browser: records every launch, and what is left of the one
+// before it. It is then the stand-in, or real Chrome if REAL_CHROME is set; with
+// FIRST_HANGS the first launch is a stand-in that hangs.
+const recording = join(root, 'recording-chrome.sh');
+await writeFile(recording, `#!/bin/sh
+set -e
+for arg; do case "$arg" in --user-data-dir=*) profile="\${arg#*=}" ;; esac; done
+count=0 before=
+for file in "$TMPDIR"/launch-*; do
+  [ -e "$file" ] || continue
+  count=$((count + 1))
+  read -r pid folder < "$file"
+  if kill -0 "$pid" 2>/dev/null; then before="$before process"; fi
+  if [ -e "$folder" ]; then before="$before folder"; fi
+done
+printf '%s %s\\n%s\\n' "$$" "$profile" "$before" > "$TMPDIR/launch-$count"
+if [ -n "$FIRST_HANGS" ] && [ "$count" = 0 ]; then LAUNCH_MODE=first-hang exec "$STAND_IN" "$@"; fi
+if [ -z "$REAL_CHROME" ]; then exec "$STAND_IN" "$@"; fi
+exec "$REAL_CHROME" ${process.platform === 'linux' ? '--no-sandbox ' : ''}"$@"
+`, { mode: 0o755 });
+
+async function launchesIn(dir) {
+  const files = (await readdir(dir)).filter(file => /^launch-\d+$/.test(file)).sort();
+  const read = await Promise.all(files.map(async file => {
+    const [first, before] = (await readFile(join(dir, file), 'utf8')).split('\n');
+    const [pid, ...profile] = first.split(' ');
+    // Half written: not a launch yet.
+    return before === undefined ? null : { pid: Number(pid), profile: profile.join(' '), before: before.trim() };
+  }));
+  return read.filter(Boolean);
+}
+
+async function assertGone(launches) {
+  const left = () => launches.flatMap(({ pid, profile }) =>
+    [alive(pid) && 'process', existsSync(profile) && 'profile folder'].filter(Boolean));
+  await until(() => left().length === 0, 10000);
+  assert.deepEqual(left(), [], 'left behind');
+}
+
 await writeFile(fake, `#!${process.execPath}
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 const mode = process.env.LAUNCH_MODE;
 // Before the marker: whoever reads it may send the signal at once.
-if (mode === 'timeout') process.on('SIGTERM', () => {});
+if (mode === 'timeout' || mode === 'first-hang') process.on('SIGTERM', () => {});
 const profile = process.argv.find(arg => arg.startsWith('--user-data-dir=')).split('=')[1];
 writeFileSync(process.env.LAUNCH_MARKER, JSON.stringify({pid:process.pid, profile, args:process.argv.slice(2)}));
 // Even a host that denies the harness's cleanup signals must eventually
 // release these test-only processes.
-setTimeout(() => process.exit(99), 20000).unref();
+// Longer than two starts that hang.
+setTimeout(() => process.exit(99), 60000).unref();
 if (mode === 'retained-stderr') {
   const descendant = spawn(process.execPath, [process.env.LAUNCH_DESCENDANT],
     { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
@@ -68,22 +108,24 @@ else {
 }
 `, { mode: 0o755 });
 
-async function run(mode, expected, maxMs) {
+// `launches` is how often the browser is started: twice only when the first
+// start ran out of time.
+async function run(mode, expected, maxMs, { launches = 1, deadline = 0 } = {}) {
   const dir = join(root, mode), marker = markerOf(mode);
   await mkdir(dir);
   const start = performance.now();
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { withPage, closeServer } from ${JSON.stringify(measure)};
-    setTimeout(() => process.exit(98), 20000).unref();
+    setTimeout(() => process.exit(98), 60000).unref();
     try {
       await withPage('http://127.0.0.1:1/unreachable', () => { throw Error('callback must not run'); },
         { coldStart: process.env.LAUNCH_MODE === 'late-port' });
     }
     catch (error) { console.error(error.message); process.exitCode = 1; }
     finally { closeServer(); }
-  `], { env: { ...process.env, CHROME_BIN: mode === 'spawn' ? join(root, 'missing-chrome') : fake,
-    CHROME_EXTRA_ARGS: '', PARITY_PORT: '', TMPDIR: dir, LAUNCH_MODE: mode, LAUNCH_MARKER: marker,
-    LAUNCH_DESCENDANT: descendantScript },
+  `], { env: { ...process.env, CHROME_BIN: mode === 'spawn' ? join(root, 'missing-chrome') : recording,
+    STAND_IN: fake, FIRST_HANGS: '', REAL_CHROME: '', CHROME_EXTRA_ARGS: '', PARITY_PORT: '', TMPDIR: dir,
+    LAUNCH_MODE: mode, LAUNCH_MARKER: marker, LAUNCH_DESCENDANT: descendantScript },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.on('error', error => { output += error.message; });
@@ -97,24 +139,110 @@ async function run(mode, expected, maxMs) {
   assert(elapsed < maxMs, `${mode} took ${Math.round(elapsed)}ms (limit ${maxMs}ms): ${output}`);
   assert.equal(signal, null, `${mode} hung: ${output}`);
   assert.equal(code, 1, output);
-  if (['timeout', 'late-port', 'cdp-hang', 'ws-hang'].includes(mode)) {
-    assert(performance.now() - start >= 10000, 'do not fail before the real startup deadline');
-  }
+  assert(elapsed >= deadline, 'do not fail before the real startup deadline');
   for (const pattern of expected) assert.match(output, pattern);
   assert.match(output, /elapsed=\d+ms pid=.*exitCode=.*signal=/);
-  assert(output.length < 19000, 'diagnostics must be bounded');
+  assert(output.length < 19000, `diagnostics must be bounded: ${output.length}`);
   assert(!output.includes('callback must not run'), 'failed launch must not enter the fixture callback');
+  if (launches === 1) assert.doesNotMatch(output, /starting once more|failed to start twice/);
+  else {
+    assert.match(output, /^browser start: no .* within 10s; stopped, starting once more$/m);
+    assert.match(output, /Chrome failed to start twice\nFirst start: [\s\S]*\nSecond start: /);
+    assert.equal(output.match(/startup tail sentinel/g).length, 2, 'the stderr of both starts');
+  }
   assert.deepEqual((await readdir(dir)).filter(name => name.startsWith('mikui-measure-')), [], 'profile cleaned up');
-  if (mode !== 'spawn') {
-    const launch = JSON.parse(await readFile(marker, 'utf8'));
-    assert.throws(() => process.kill(launch.pid, 0), { code: 'ESRCH' }, 'browser process reaped');
-    await assert.rejects(readFile(join(launch.profile, 'DevToolsActivePort')), { code: 'ENOENT' });
-    if (mode === 'retained-stderr') {
-      assert.doesNotThrow(() => process.kill(launch.descendantPid, 0), 'release stderr without killing descendants');
-      await assert.rejects(readFile(marker + '.expired'), { code: 'ENOENT' }, 'return before descendant self-expires');
-    }
+  const started = await launchesIn(dir);
+  assert.equal(started.length, mode === 'spawn' ? 0 : launches, output);
+  // At once: later the watcher would have ended what the script left.
+  assert.deepEqual(started.filter(({ pid }) => alive(pid)), [], 'browser process reaped');
+  assert.deepEqual(started.map(launch => launch.before), started.map(() => ''),
+    'the first start is over before the second');
+  await assertGone(started);
+  if (mode === 'retained-stderr') {
+    const { descendantPid } = JSON.parse(await readFile(marker, 'utf8'));
+    assert.doesNotThrow(() => process.kill(descendantPid, 0), 'release stderr without killing descendants');
+    await assert.rejects(readFile(marker + '.expired'), { code: 'ENOENT' }, 'return before descendant self-expires');
   }
   console.log(`PASS browser startup ${mode} (${Math.round(performance.now() - start)}ms)`);
+}
+
+// One script against real Chrome, whose first launch never opens its port when
+// `firstHangs` is set.
+async function runScript(name, source, { firstHangs = true, env = {} } = {}) {
+  const dir = join(root, name);
+  await mkdir(dir);
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
+    env: { ...process.env, CHROME_BIN: recording, STAND_IN: fake, REAL_CHROME: realChrome,
+      FIRST_HANGS: firstHangs ? '1' : '', CHROME_EXTRA_ARGS: '', PARITY_PORT: '', TMPDIR: dir,
+      LAUNCH_MARKER: markerOf(name), ...env },
+    stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const timer = setTimeout(() => child.kill('SIGKILL'), 90000);
+  let ended;
+  try { ended = await new Promise(done => child.once('close', (...args) => done(args))); }
+  finally { clearTimeout(timer); }
+  const launches = await launchesIn(dir);
+  await assertGone(launches);
+  return { ended, output, launches };
+}
+
+async function checkSecondStart() {
+  const start = performance.now();
+  const { ended, output, launches } = await runScript('second-start', `
+    import { withPage, evaluate, closeServer } from ${JSON.stringify(measure)};
+    try {
+      await withPage('data:text/html,<html data-smoke=pass>', async cdp => {
+        console.log('callback ' + await evaluate(cdp, '6 * 7'));
+      });
+    } finally { closeServer(); }
+  `);
+  assert.deepEqual(ended, [0, null], output);
+  assert.deepEqual(output.match(/^callback .*$/gm), ['callback 42'], output);
+  assert.match(output, /^browser start: no DevTools port within 10s; stopped, starting once more$/m);
+  assert.match(output, /^browser start: the second start took \d+ms$/m);
+  assert.equal(launches.length, 2, output);
+  assert.equal(launches[1].before, '', 'the first start is over before the second');
+  console.log(`PASS browser startup second start (${Math.round(performance.now() - start)}ms)`);
+}
+
+// The page's deadline begins with the start that succeeded: the first one
+// alone takes longer than the whole of it.
+async function checkPageDeadline() {
+  const start = performance.now();
+  const { ended, output, launches } = await runScript('page-deadline', `
+    import { withPage, closeServer } from ${JSON.stringify(measure)};
+    const late = 'data:text/html,<html><script>setTimeout(() => ' +
+      'document.documentElement.dataset.smoke = "pass", 1000)</script>';
+    try { await withPage(late, () => console.log('callback')); }
+    finally { closeServer(); }
+  `, { env: { WEBGPU_SMOKE_REAL_WAIT_MS: '8000' } });
+  assert.deepEqual(ended, [0, null], output);
+  assert.match(output, /^callback$/m);
+  assert.equal(launches.length, 2, output);
+  console.log(`PASS browser startup page deadline (${Math.round(performance.now() - start)}ms)`);
+}
+
+// What comes after the start is never a reason for another one.
+async function checkPageFaults() {
+  const faults = [
+    { name: 'smoke-fail', smoke: 'fail', body: '', expected: /data-smoke never reached "pass" \(got fail\)/ },
+    { name: 'callback-error', smoke: 'pass', body: `throw Error('from the page callback');`,
+      expected: /from the page callback/ },
+  ];
+  for (const { name, smoke, body, expected } of faults) {
+    const { ended, output, launches } = await runScript(name, `
+      import { withPage, closeServer } from ${JSON.stringify(measure)};
+      try { await withPage('data:text/html,<html data-smoke=${smoke}>', () => { ${body} }); }
+      finally { closeServer(); }
+    `, { firstHangs: false });
+    assert.deepEqual(ended, [1, null], output);
+    assert.match(output, expected);
+    assert.doesNotMatch(output, /starting once more/);
+    assert.equal(launches.length, 1, output);
+    console.log(`PASS browser startup ${name}`);
+  }
 }
 
 // The measured comparison starts several browsers at once, so a port that comes
@@ -138,7 +266,7 @@ async function checkMeasuredColdStart() {
   const profiles = async () => (await readdir(dir)).filter(name => name.startsWith('mikui-measure-'));
   await until(async () => (await profiles()).length === 0, 10000);
   assert.deepEqual(ended, [1, null], output);
-  assert.doesNotMatch(output, /never wrote DevToolsActivePort/);
+  assert.doesNotMatch(output, /never wrote DevToolsActivePort|starting once more/);
   assert.match(output, /no page target: \[\]/);
   assert.deepEqual(await profiles(), [], 'profiles cleaned up');
   console.log(`PASS measured comparison awaits a cold start (${Math.round(performance.now() - start)}ms)`);
@@ -204,6 +332,8 @@ const ENDS = [
   { name: 'SIGKILL, helpers outlive the browser', signal: 'SIGKILL', orphans: true },
   // The stand-in never opens its port and ignores SIGTERM.
   { name: 'SIGKILL during startup', signal: 'SIGKILL', fake: true },
+  // Both launches hang, so the signal arrives while the second one does.
+  { name: 'SIGKILL during the second start', signal: 'SIGKILL', fake: true, starts: 2 },
 ];
 
 // `pid` and everything that descends from it.
@@ -216,7 +346,7 @@ function processTree(pid) {
   return found;
 }
 
-async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, tree, orphans, fake: standIn }) {
+async function runEnd({ name, body = 'await forever;', browsers = 1, code = null, signal = null, group, tree, orphans, fake: standIn, starts }) {
   const start = performance.now();
   const dir = join(root, `end-${ENDS.findIndex(end => end.name === name)}`);
   await mkdir(dir);
@@ -231,13 +361,16 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
         withPage(page, async () => { console.log('open'); ${body} }, { coldStart: true })));
     } finally { closeServer(); }
   `], { detached: Boolean(group), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, CHROME_BIN: standIn ? fake : chrome, REAL_CHROME: realChrome, TMPDIR: dir,
-      PARITY_PORT: '', LAUNCH_MODE: 'timeout', LAUNCH_MARKER: join(dir, 'launch-stand-in') } });
+    env: { ...process.env, CHROME_BIN: starts ? recording : standIn ? fake : chrome,
+      REAL_CHROME: starts ? '' : realChrome, STAND_IN: fake, FIRST_HANGS: '', TMPDIR: dir,
+      PARITY_PORT: '', LAUNCH_MODE: 'timeout',
+      LAUNCH_MARKER: join(dir, starts ? 'marker' : 'launch-stand-in') } });
   let output = '', ended = null, helpers = [];
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
   child.once('exit', (...args) => { ended = args; });
   const launches = async () => {
+    if (starts) return launchesIn(dir);
     const files = (await readdir(dir)).filter(file => file.startsWith('launch-'));
     const read = await Promise.all(files.map(async file => {
       try { return JSON.parse(await readFile(join(dir, file), 'utf8')); } catch { return null; }
@@ -246,10 +379,10 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
   };
   try {
     if (signal) {
-      await until(async () => ended || (standIn ? (await launches()).length : output.includes('open')), 45000);
+      await until(async () => ended || (standIn ? (await launches()).length >= (starts ?? 1) : output.includes('open')), 45000);
       assert.equal(ended, null, `ended by itself: ${output}`);
-      const [launch] = await launches();
-      assert(alive(launch.pid) && existsSync(launch.profile), 'the browser runs before the script ends');
+      const launch = (await launches()).find(({ pid }) => alive(pid));
+      assert(launch && existsSync(launch.profile), 'the browser runs before the script ends');
       const targets = [group ? -child.pid : child.pid];
       if (tree) {
         targets.push(...processTree(child.pid).slice(1).map(row => row.pid));
@@ -276,8 +409,8 @@ async function runEnd({ name, body = 'await forever;', browsers = 1, code = null
     await until(() => ended, 45000);
     assert.deepEqual(ended, [code, signal], output);
     const started = await launches();
-    assert.equal(started.length, browsers, output);
-    // Below the 20 s after which the stand-in ends itself.
+    assert.equal(started.length, starts ?? browsers, output);
+    // Below the 60 s after which the stand-in ends itself.
     const left = () => [...started.flatMap(({ pid, profile }) =>
       [alive(pid) && 'process', existsSync(profile) && 'profile folder'].filter(Boolean)),
     ...helpers.filter(alive).map(() => 'helper process')];
@@ -314,14 +447,18 @@ try {
   await run('exit', [/Chrome exited before CDP was ready/, /exitCode=23/, /early exit sentinel/], 5000);
   await run('signal', [/Chrome exited before CDP was ready/, /signal=SIGTERM/, /signal sentinel/], 5000);
   await run('cdp-exit', [/Chrome exited before CDP was ready/, /exitCode=24/, /startup tail sentinel/], 5000);
-  // These five mostly wait for a deadline, so they wait together.
+  await checkPageFaults();
+  // These mostly wait for a deadline, so they wait together.
+  const twice = { launches: 2, deadline: 20000 };
   const slow = await Promise.allSettled([
     run('timeout', [/DevToolsActivePort within 10s/, /exitCode=null signal=null/,
-      /stderr \(last 16384 of \d+ bytes\)/, /startup tail sentinel/], 18000),
+      /stderr \(last 7168 of \d+ bytes\)/, /startup tail sentinel/], 45000, twice),
     // Reach CDP on the original cold launch, then reject the empty target list.
-    run('late-port', [/no page target: \[\]/, /startup tail sentinel/], 18000),
-    run('cdp-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000),
-    run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000),
+    run('late-port', [/no page target: \[\]/, /stderr \(last 16384 of \d+ bytes\)/, /startup tail sentinel/], 25000, { deadline: 10000 }),
+    run('cdp-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 40000, twice),
+    run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 40000, twice),
+    checkSecondStart(),
+    checkPageDeadline(),
     checkMeasuredColdStart(),
   ]);
   for (const { reason } of slow) if (reason) throw reason;
