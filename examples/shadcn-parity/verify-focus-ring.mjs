@@ -31,7 +31,8 @@ const EXCEPTIONS = {};
 // Channel levels out of 255: of a computed colour, and of a canvas pixel.
 const COLOUR_TOLERANCE = 3;
 const PIXEL_TOLERANCE = 6;
-const OFFSETS = {ring: -2, line: 0, page: -5};
+// `inner` is read for the mix in `lineOf` only, and is not compared.
+const OFFSETS = {ring: -2, line: 0, page: -5, inner: 2};
 const viewport = {width: 900, height: 900, deviceScaleFactor: 1, mobile: false};
 const still = {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]};
 
@@ -102,13 +103,12 @@ async function focusRing(row, selector) {
 }
 
 // The pixels at the three offsets from the top edge of `box`, in its middle.
-const sample = box => ({x: Math.floor(box[0] + box[2] / 2) - 2, y: Math.round(box[1]) - 5, width: 5, height: 6});
+const sample = box => ({x: Math.floor(box[0] + box[2] / 2) - 2, y: Math.round(box[1]) - 5, width: 5, height: 8});
 const rowsOf = (data, width) => Object.fromEntries(Object.entries(OFFSETS).map(([name, offset]) => {
   const row = offset - OFFSETS.page;
-  const found = Array.from({length: width}, (_, x) => [0, 1, 2].map(c => data[(row * width + x) * 4 + c]).join());
-  // The commonest, so that one odd pixel does not decide.
-  const most = found.sort((a, b) => found.filter(v => v === b).length - found.filter(v => v === a).length)[0];
-  return [name, most.split(',').map(Number)];
+  // The middle column: further out a circle already curves away.
+  const at = (row * width + (width >> 1)) * 4;
+  return [name, data.slice(at, at + 3)];
 }));
 
 async function referencePixels(cdp, box) {
@@ -164,10 +164,10 @@ async function canvasPixels(cdp, {row}, size) {
       const walk = node => { if (node.box) boxes.push(node.box); node.children.forEach(walk); };
       JSON.parse(api.debug_example_boxes()).forEach(e => walk(e.example));
       const holding = boxes.filter(box => inside(box, centre)).sort((a, b) => a[2] * a[3] - b[2] * b[3]);
-      const [x, y, w, h] = holding[0] ?? [0, 0, 0, 0];
-      // A part of the focused control can carry the ring, as a radio's circle does.
-      const parts = boxes.filter(box => inside([x, y, w, h], [box[0], box[1]])
-        && inside([x, y, w, h], [box[0] + box[2], box[1] + box[3]]));
+      // A part of the focused control can carry the ring, as a radio's circle
+      // does: it stands on the control's own line.
+      const parts = boxes.filter(box => Math.abs(box[1] + box[3] / 2 - centre[1]) <= 2
+        && inside([own.x, own.y, own.width, own.height], [box[0], box[1]]));
       const off = box => Math.abs(box[2] - ${size[0]}) + Math.abs(box[3] - ${size[1]});
       const best = [...holding, ...parts].sort((a, b) => off(a) - off(b))[0];
       return best && [best[0] + at.x, best[1] + at.y, best[2], best[3]];`));
@@ -184,7 +184,7 @@ async function canvasPixels(cdp, {row}, size) {
     if (!same) await delay(80);
     return same && now;
   }, `${row} canvas paint`);
-  return rowsOf(pixels, width);
+  return {...rowsOf(pixels, width), top: found[1]};
 }
 
 // One browser for a pane in a theme, over the cases `mine`. `reference` holds a
@@ -230,10 +230,22 @@ const shown = value => value ? `rgb ${value.slice(0, 3)} on white, ${value.slice
 const ringText = ring => ring.map(r => `${r.spread}px ${shown(r.colour)}`).join(' + ') || 'none';
 const outlineText = outline => outline ? `${outline.style} ${shown(outline.colour)}` : 'none';
 
+// The browser moves a line to whole pixels. The canvas paints it where the
+// layout puts it, so at a fractional position it covers a part of its row and
+// the ring or the inside shows through the rest, mixed in linear light.
+const toLinear = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const toLevel = v => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
+function lineOf(expected, got) {
+  const off = got.top - Math.round(got.top);
+  const beside = off < 0 ? got.inner : expected.ring;
+  return expected.line.map((v, i) => toLevel(toLinear(v) * (1 - Math.abs(off)) + toLinear(beside[i]) * Math.abs(off)));
+}
+
 function differences(pane, expected, got) {
   if (pane === 'canvas') {
-    return Object.keys(OFFSETS).filter(name => !close(expected.pixels[name], got[name], PIXEL_TOLERANCE))
-      .map(name => [name, `${got[name]}, reference ${expected.pixels[name]}`]);
+    const wanted = {...expected.pixels, line: lineOf(expected.pixels, got)};
+    return ['ring', 'line', 'page'].filter(name => !close(wanted[name], got[name], PIXEL_TOLERANCE))
+      .map(name => [name, `${got[name]}, expected ${wanted[name]}, reference ${expected.pixels[name]}`]);
   }
   const found = [];
   if (expected.ring.length !== got.ring.length || expected.ring.some((r, i) => r.spread !== got.ring[i].spread

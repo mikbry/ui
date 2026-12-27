@@ -6,8 +6,9 @@ use crate::theme::WgpuTheme;
 use crate::types::{Color, Primitive, Quad, Rect, Scene, Size};
 use crate::{walk_app_tree, WalkOptions, WgpuRendererRegistry};
 use mikui_core::components::{
-    Accordion, AccordionItem, AlertDialog, AlertDialogSize, Button, Checkbox, Item, Mikui,
-    ScrollArea, TextField, ToggleGroup, ToggleGroupItem, View,
+    Accordion, AccordionItem, AlertDialog, AlertDialogSize, Breadcrumb, Button, Checkbox, Item,
+    Mikui, PaginationLink, PaginationLinks, RadioGroup, RadioItem, ScrollArea, TextField,
+    ToggleGroup, ToggleGroupItem, View,
 };
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ButtonSize, ButtonVariant, NodeId, NodeKind};
@@ -302,7 +303,7 @@ fn a_resizable_handle_is_ringed_at_half_strength() {
 }
 
 #[test]
-fn a_link_in_a_text_takes_the_one_pixel_outline_of_a_browser() {
+fn a_link_in_a_text_takes_the_outline_of_a_browser() {
     let mut core = Mikui::new().child(
         AlertDialog::new("Delete chat")
             .size(AlertDialogSize::Sm)
@@ -329,10 +330,10 @@ fn a_link_in_a_text_takes_the_one_pixel_outline_of_a_browser() {
                 .find(|h| h.node == link)
                 .unwrap()
                 .rect;
-            let ring = strokes(&output.scene, 1.0)
+            let ring = strokes(&output.scene, 2.0)
                 .into_iter()
                 .find(|quad| quad.rect == rect.expand(2.0))
-                .expect("an outline 1 px outside the link")
+                .expect("a 2 px outline round the link")
                 .stroke
                 .unwrap()
                 .color;
@@ -349,8 +350,8 @@ fn a_link_in_a_text_takes_the_one_pixel_outline_of_a_browser() {
     }
 }
 
-/// The linked Item of `core`, focused: its rect and the scene.
-fn focus_item(core: &Mikui, theme: WgpuTheme, space: BlendSpace) -> (Rect, Scene) {
+/// The first part of `core` with the slot `slot`, focused: its rect and the scene.
+fn focus_slot(core: &Mikui, slot: &str, theme: WgpuTheme, space: BlendSpace) -> (Rect, Scene) {
     let item = core
         .tree()
         .nodes()
@@ -361,18 +362,14 @@ fn focus_item(core: &Mikui, theme: WgpuTheme, space: BlendSpace) -> (Rect, Scene
                     attributes
                         .0
                         .iter()
-                        .any(|(key, value)| *key == "data-slot" && value == "item")
+                        .any(|(key, value)| *key == "data-slot" && value == slot)
                 })
         })
-        .expect("an item")
+        .expect("a part with that slot")
         .id;
     let output = walk(core, theme, space, Some(item));
-    let rect = output
-        .layouts
-        .iter()
-        .find(|layout| layout.node == item)
-        .unwrap()
-        .rect;
+    let layouts = &output.layouts;
+    let rect = layouts.iter().find(|l| l.node == item).unwrap().rect;
     (rect, output.scene)
 }
 
@@ -382,7 +379,7 @@ fn a_linked_item_takes_a_ring_border_and_an_outer_halo() {
     for theme in themes() {
         for space in SPACES {
             let page = theme.tokens.surface.with_alpha(1.0);
-            let (rect, scene) = focus_item(&core, theme, space);
+            let (rect, scene) = focus_slot(&core, "item", theme, space);
             assert_eq!(border(&scene, rect).0, theme.tokens.primary_ring);
             assert_pixel(
                 shown(halo(&scene, rect), page, space),
@@ -399,7 +396,7 @@ fn a_linked_item_that_fills_a_scroll_area_keeps_an_inset_line() {
     for theme in themes() {
         for space in SPACES {
             let page = theme.tokens.surface.with_alpha(1.0);
-            let scene = focus_item(&core, theme, space).1;
+            let scene = focus_slot(&core, "item", theme, space).1;
             assert!(strokes(&scene, 3.0).is_empty(), "the halo would be cut");
             let line = strokes(&scene, 2.0)[0].stroke.unwrap().color;
             assert_pixel(
@@ -420,7 +417,7 @@ fn a_linked_item_with_room_in_a_scroll_area_keeps_the_outer_halo() {
         ),
     );
     for theme in themes() {
-        let (rect, scene) = focus_item(&core, theme, BlendSpace::Linear);
+        let (rect, scene) = focus_slot(&core, "item", theme, BlendSpace::Linear);
         halo(&scene, rect);
         assert!(strokes(&scene, 2.0).is_empty(), "no inset line");
     }
@@ -457,6 +454,100 @@ fn a_scroll_area_s_inset_ring_is_mixed_as_css_mixes_it() {
             assert_pixel(
                 shown(line, under, space),
                 css(theme.tokens.primary_ring, 0.5, under),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_destructive_button_s_focus_border_lies_over_the_page() {
+    for (theme, alpha) in [(WgpuTheme::light(), 0.2), (WgpuTheme::dark(), 0.4)] {
+        let page = theme.tokens.surface.with_alpha(1.0);
+        for space in SPACES {
+            let core = Mikui::new().child(
+                Button::new("Delete")
+                    .variant(ButtonVariant::Destructive)
+                    .size(ButtonSize::Default),
+            );
+            let (rect, scene) = focus_first(&core, theme, space);
+            let destructive = theme.tokens.destructive;
+            // Opaque, so that the button's fill does not show through it.
+            let line = border(&scene, rect).0;
+            assert_eq!(line.a, 1.0);
+            assert_pixel(shown(line, page, space), css(destructive, 0.4, page));
+            assert_pixel(
+                shown(halo(&scene, rect), page, space),
+                css(destructive, alpha, page),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pagination_link_takes_a_ring_border_and_an_outer_halo() {
+    let core = Mikui::new().child(PaginationLinks::new().link(PaginationLink::new("2", "#2")));
+    for theme in themes() {
+        let page = theme.tokens.surface.with_alpha(1.0);
+        for space in SPACES {
+            let (rect, scene) = focus_slot(&core, "pagination-link", theme, space);
+            assert_eq!(border(&scene, rect).0, theme.tokens.primary_ring);
+            assert_pixel(
+                shown(halo(&scene, rect), page, space),
+                css(theme.tokens.primary_ring, 0.5, page),
+            );
+            assert!(strokes(&scene, 2.0).is_empty(), "no inset line");
+        }
+    }
+}
+
+#[test]
+fn a_radio_item_is_ringed_round_its_circle() {
+    for invalid in [false, true] {
+        let core = Mikui::new().child(
+            RadioGroup::fields("Plan")
+                .item(RadioItem::new("a", "Monthly"))
+                .invalid(invalid),
+        );
+        for theme in themes() {
+            let page = theme.tokens.surface.with_alpha(1.0);
+            let tokens = theme.tokens;
+            let (colour, alpha) = if invalid {
+                (tokens.destructive, tokens.input_invalid_focus_ring_alpha)
+            } else {
+                (tokens.primary_ring, 0.5)
+            };
+            for space in SPACES {
+                let scene = focus_first(&core, theme, space).1;
+                let [ring] = strokes(&scene, 3.0)[..] else {
+                    panic!("one halo")
+                };
+                // A circle of 16 px and 3 px on each side.
+                assert_eq!(ring.rect.size, Size::new(22.0, 22.0));
+                assert_eq!(ring.corner_radii.top_left, 11.0);
+                assert_eq!(border(&scene, ring.rect.expand(-3.0)).0, colour);
+                assert_pixel(
+                    shown(ring.stroke.unwrap().color, page, space),
+                    css(colour, alpha, page),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_breadcrumb_link_takes_the_outline_of_a_browser() {
+    let core = Mikui::new().child(Breadcrumb::list().link("Home", "#").page("Now"));
+    for theme in themes() {
+        let page = theme.tokens.surface.with_alpha(1.0);
+        for space in SPACES {
+            let (_, scene) = focus_first(&core, theme, space);
+            assert!(strokes(&scene, 3.0).is_empty(), "no Button halo");
+            let [ring] = strokes(&scene, 2.0)[..] else {
+                panic!("one outline")
+            };
+            assert_pixel(
+                shown(ring.stroke.unwrap().color, page, space),
+                css(theme.tokens.primary_ring, 0.5, page),
             );
         }
     }

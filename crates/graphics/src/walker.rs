@@ -3489,8 +3489,6 @@ fn paint_alert_dialog_link(
     }
     let Some(rect) = link_rect else { return };
     if ctx.focused_node == Some(link) {
-        // The browser's default link outline: a 1 px line of ring/50, 1 px
-        // outside the box.
         let color = crate::components::halo_color(
             ctx.theme
                 .tokens
@@ -3499,13 +3497,7 @@ fn paint_alert_dialog_link(
             ctx.current_background,
             ctx.blend_space,
         );
-        crate::components::emit_ring(
-            ctx.scene,
-            rect.expand(1.0),
-            CornerRadii::all(3.0),
-            1.0,
-            color,
-        );
+        emit_link_outline(ctx.scene, rect, color);
     }
     layout.insert_leaf_children(
         panel.id,
@@ -5663,10 +5655,19 @@ fn render_view(
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
         let radius = surface.map_or(0.0, |surface| surface.radius);
-        if is_item(tree, node.id) {
-            item_focus_ring(ctx, rect, radius, saved_background);
-        } else {
-            emit_inset_focus_ring(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring);
+        match data_slot(tree, node.id) {
+            Some("item" | "pagination-link" | "questionnaire-choice") => {
+                control_focus_ring(ctx, tree, node.id, rect, radius, saved_background);
+            }
+            // The ring goes round the circle, not the whole row.
+            Some("radio-group-item") => {
+                let circle = slot_below(tree, node.id, "radio-group-indicator");
+                let circle = layouts.iter().find(|layout| Some(layout.node) == circle);
+                let rect = circle.map_or(rect, |layout| layout.rect);
+                let radius = circle.map_or(radius, |layout| layout.rect.size.height * 0.5);
+                control_focus_ring(ctx, tree, node.id, rect, radius, saved_background);
+            }
+            _ => emit_inset_focus_ring(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring),
         }
     }
 
@@ -5681,22 +5682,48 @@ fn render_view(
     Ok(())
 }
 
-fn is_item(tree: &AppTree, node: NodeId) -> bool {
-    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(node)
-        .is_some_and(|attributes| {
-            attributes
-                .0
-                .iter()
-                .any(|(key, value)| *key == "data-slot" && value == "item")
-        })
+/// An authored attribute of `node`.
+fn attribute<'t>(tree: &'t AppTree, node: NodeId, name: &str) -> Option<&'t str> {
+    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(node)?
+        .0
+        .iter()
+        .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
 }
 
-/// The ring of an Item that is a link: a border in the ring colour and the
-/// halo outside it, over `outside`. Where an ancestor's clip would cut the
-/// halo, a line of the halo colour inside the box takes the place of both.
-fn item_focus_ring(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, radius: f32, outside: Color) {
-    let ring = ctx.theme.tokens.primary_ring;
-    let halo = ring.multiply_alpha(FOCUS_RING_HALO_ALPHA);
+fn data_slot(tree: &AppTree, node: NodeId) -> Option<&str> {
+    attribute(tree, node, "data-slot")
+}
+
+/// The descendant of `node` with the slot `slot`.
+fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
+    tree.get(node)?.children.iter().find_map(|&child| {
+        if data_slot(tree, child) == Some(slot) {
+            Some(child)
+        } else {
+            slot_below(tree, child, slot)
+        }
+    })
+}
+
+/// The ring of a control made of views: a border in the ring colour and the
+/// halo outside it, over `outside`; an invalid one takes the destructive
+/// colour. Where an ancestor's clip would cut the halo, a line of the halo
+/// colour inside the box takes the place of both.
+fn control_focus_ring(
+    ctx: &mut WgpuRenderCtx<'_>,
+    tree: &AppTree,
+    node: NodeId,
+    rect: Rect,
+    radius: f32,
+    outside: Color,
+) {
+    let tokens = &ctx.theme.tokens;
+    let (ring, alpha) = if attribute(tree, node, "aria-invalid") == Some("true") {
+        (tokens.destructive, tokens.input_invalid_focus_ring_alpha)
+    } else {
+        (tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
+    };
+    let halo = ring.multiply_alpha(alpha);
     let outer = rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
     let mut clips = Vec::new();
     for primitive in &ctx.scene.primitives {
@@ -7357,6 +7384,12 @@ pub(crate) struct ButtonColorInput<'a> {
 #[path = "translucent_theme_gpu.rs"]
 mod translucent_theme_gpu;
 
+/// The outline a browser draws round a focused plain link (`outline-style:
+/// auto`): 2 px, flush with the box, slightly rounded.
+fn emit_link_outline(scene: &mut Scene, rect: Rect, color: Color) {
+    crate::components::emit_ring(scene, rect, CornerRadii::all(1.0), 2.0, color);
+}
+
 /// The halo of a sized button, at its CSS alpha. `focus_ring_color` of the
 /// resolved style is its focus border, which is not the ring colour for every
 /// variant.
@@ -7474,6 +7507,13 @@ pub(crate) fn button_colors(
         style.focus_ring_color = if variant == "outline" {
             // In dark this is the idle border, so it is resolved like one.
             border(light.focus_border, dark.focus_border)
+        } else if variant == "destructive" && input.backdrop.a >= 1.0 {
+            // The reference clips the fill to the padding box, so this
+            // translucent border lies over the page, not over the fill.
+            crate::theme::srgb_over(
+                resolve(light.focus_border, dark.focus_border),
+                input.backdrop,
+            )
         } else {
             resolve(light.focus_border, dark.focus_border)
         };
@@ -7884,7 +7924,11 @@ fn render_button(
         style.label_style.weight = FontWeight::Regular;
     }
     let focused = !button.disabled && ctx.focused_node == Some(node.id);
-    if focused && sized.is_some() {
+    // A Breadcrumb link is a plain link: it takes the browser's own outline.
+    let plain_link = node
+        .parent
+        .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
+    if focused && sized.is_some() && !plain_link {
         stroke_color = style.focus_ring_color;
     }
     let hit_rect = rect;
@@ -8104,12 +8148,12 @@ fn render_button(
         } else {
             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
         };
-        crate::components::emit_focus_ring_with_radii(
-            ctx.scene,
-            rect,
-            corner_radii,
-            crate::components::halo_color(ring, ctx.current_background, ctx.blend_space),
-        );
+        let ring = crate::components::halo_color(ring, ctx.current_background, ctx.blend_space);
+        if plain_link {
+            emit_link_outline(ctx.scene, rect, ring);
+        } else {
+            crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
+        }
     }
 
     if use_label_layer {
