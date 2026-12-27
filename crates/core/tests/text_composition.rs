@@ -460,6 +460,48 @@ fn a_view_run_before_the_sync_keeps_a_held_one_time_code() {
 }
 
 #[test]
+fn a_write_of_the_ended_one_time_code_wins_over_the_held_one() {
+    let log = Log::default();
+    let view = || {
+        let log = log.clone();
+        InputOtp::new(4)
+            .value("12")
+            .display_slots()
+            .on_change(move |code| log.borrow_mut().push(code.to_owned()))
+    };
+    // The write repeats the text on screen, with its caret or another one,
+    // through either setter, and with or without a view run before the sync.
+    for case in 0..8 {
+        let (caret, state, run) = (3 - (case & 1), case & 2 != 0, case & 4 != 0);
+        let screen = Screen::new(view());
+        let editor = editors(&screen.live.borrow())[0];
+        let root = {
+            let tree = screen.live.borrow();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        refresh_code(&mut screen.live.borrow_mut(), root);
+        {
+            let mut tree = screen.live.borrow_mut();
+            tree.begin_text_composition(editor);
+            tree.edit_text_field(editor, "12-", 3, None);
+            tree.set_text_field_value(editor, "5678", 4, None);
+            assert!(tree.confirm_text_composition(editor));
+            if state {
+                tree.set_text_field_state(editor, "12-", caret, None, "", false);
+            } else {
+                tree.set_text_field_value(editor, "12-", caret, None);
+            }
+        }
+        if run {
+            screen.run(view()).unwrap();
+        }
+        refresh_code(&mut screen.live.borrow_mut(), root);
+        assert_eq!(text(&screen.live.borrow(), editor), "12", "case {case}");
+        assert!(log.borrow().is_empty(), "case {case}");
+    }
+}
+
+#[test]
 fn a_dropped_one_time_code_write_compares_with_the_start_of_its_composition() {
     // The code that the first, cancelled composition shows, the user's text
     // of the second, and the code and reports that are then expected.

@@ -2540,6 +2540,8 @@ impl AppTree {
             self.hold_field_write(id, value, caret, anchor);
             return false;
         }
+        // The last write wins, also when it repeats the text on screen.
+        self.dropped_held.remove(&id);
         self.update_text_field(id, value, caret, anchor, None).0
     }
 
@@ -2683,6 +2685,7 @@ impl AppTree {
             self.hold_field_write(id, value, caret, anchor);
             return self.set_text_field_presentation(id, placeholder, disabled);
         }
+        self.dropped_held.remove(&id);
         self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)))
             .0
     }
