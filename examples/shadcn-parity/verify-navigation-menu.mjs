@@ -420,6 +420,32 @@ async function verify(cdp, host, width, scenario = 'menu') {
     assert.fail(`${context} swiping exposes the final Components link`);
   }
 
+  // A key can follow the one that moved the focus before the page draws again.
+  // With no frame between them, each must reach the control focused last.
+  async function keysBetweenFrames() {
+    const [first, second] = copy.en.triggers;
+    const holds = selector => read(`document.activeElement?.matches(${JSON.stringify(selector)})`);
+    await resize(width);
+    await key('Tab');
+    await focused('demo', first);
+    await read('window.requestAnimationFrame = () => 0');
+    await key('ArrowDown');
+    await focusedLink(copy.en.intro[0]);
+    assert.equal(await holds('a[href="/docs"]'), true, `${context} opening a panel focuses its first link at once`);
+    await key('ArrowDown');
+    await focusedLink(copy.en.intro[1]);
+    await key('Escape');
+    await closed();
+    assert.equal(await holds('canvas'), true, `${context} closing a panel returns the page's focus at once`);
+    await key('ArrowRight');
+    await focused('demo', second);
+    await key('ArrowLeft');
+    await focused('demo', first);
+    await key('ArrowDown');
+    await key('Enter');
+    await until(() => read('location.pathname'), path => path === targets.intro[0], 'Enter follows the link that the panel opened on');
+  }
+
   if (scenario === 'pinch-link' || scenario === 'pinch-gap') {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: true});
     await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 2});
@@ -450,6 +476,10 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await touchScrollFromLink();
     return;
   }
+  if (scenario === 'held-frames') {
+    await keysBetweenFrames();
+    return;
+  }
   await resize(width);
   await assertBar('demo', 'en');
   await assertBar('rtl', 'ar');
@@ -475,9 +505,8 @@ async function verify(cdp, host, width, scenario = 'menu') {
     const before = await read('location.href');
     await key(activation, 0, reference ? undefined : async () => {
       await focusedLink(copy.en.intro[0]);
-      // WebGPU schedules native anchor focus on the next animation frame.
-      await until(() => read('document.activeElement?.matches(\'a[href="/docs"]\')'),
-        active => active === true, 'repeat dispatch targets the actual Introduction anchor');
+      assert.equal(await read('document.activeElement?.matches(\'a[href="/docs"]\')'), true,
+        'repeat dispatch targets the actual Introduction anchor');
     });
     assert.equal(await read('location.href'), before, 'holding the disclosure key does not activate a link');
     await panel('intro', 'en', 'demo');
@@ -582,7 +611,7 @@ try {
     }
     if (host === 'gpu') {
       const params = new URLSearchParams({component, theme: 'light'});
-      for (const [width, scenario] of [[840, 'swipe'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
+      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
         await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width, scenario));
       }
     }

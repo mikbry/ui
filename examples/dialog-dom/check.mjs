@@ -21,12 +21,12 @@ import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { checkContextMenu } from '../web-showcase/check-context-menu.mjs';
 import { checkPopover, checkPopupOwners } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startBrowser } from '../shadcn-parity/start-browser.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'avatar', label: 'Avatar', check: checkAvatar },
@@ -82,8 +82,7 @@ const server = createServer(async (request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 async function run() {
-  const dir = await mkdtemp(resolve(target, 'chrome-'));
-  let stderr = '', ws, child;
+  let ws, launched;
   const browserErrors = [];
   const pending = new Map();
   let nextId = 0;
@@ -99,29 +98,15 @@ async function run() {
     return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
-      '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
-      ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
-    child.stderr.on('data', data => { stderr += data; });
-    let launchError;
-    child.on('error', error => { launchError = error; });
-    let port;
-    const deadline = Date.now() + 15000;
-    while (!port && Date.now() < deadline) {
-      if (launchError) throw launchError;
-      assert(child.exitCode === null && child.signalCode === null, `Chrome exited: ${stderr}`);
-      try { port = Number((await readFile(resolve(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-      if (!port) await delay(50);
-    }
-    assert(port, `Chrome startup timed out: ${stderr}`);
-    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
-    ws = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error('CDP connection timed out')), 10000);
-      ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
-      ws.addEventListener('error', () => { clearTimeout(timer); reject(Error('CDP connection failed')); }, { once: true });
+    launched = await startBrowser({
+      chrome,
+      args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
+        '--disable-gpu', '--remote-debugging-port=0',
+        ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)],
+      portMs: 15000,
+      prefix: resolve(target, 'chrome-'),
     });
+    ws = launched.ws;
     ws.addEventListener('message', event => {
       const message = JSON.parse(event.data), call = pending.get(message.id);
       if (message.method === 'Runtime.exceptionThrown' || (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')) browserErrors.push(message.params);
@@ -753,22 +738,9 @@ async function run() {
     throw error;
   } finally {
     for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise(resolve => child.once('exit', resolve));
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
-      await Promise.race([exited, delay(2000)]);
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-        await Promise.race([exited, delay(2000)]);
-      }
-    }
-    ws?.close();
-    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
-    } else {
-      child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
-      console.error('Chrome did not exit; its temporary profile was retained.');
-    }
+    await launched?.stop(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
+    });
   }
 }
 

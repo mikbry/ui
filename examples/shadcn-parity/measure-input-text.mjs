@@ -34,11 +34,12 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { raceTimeout, startBrowser } from './start-browser.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 const INPUT_TEXT = 'disabled@example.com';
@@ -87,8 +88,7 @@ await new Promise((done) => server.listen(Number(process.env.PARITY_PORT ?? 0), 
 export const port = server.address().port;
 export function closeServer() { server.close(); }
 
-// Minimal CDP client — same shape as webgpu-smoke.mjs's own (duplicated
-// rather than shared: both files are intentionally standalone/zero-dep).
+// Minimal CDP client, the same shape as webgpu-smoke.mjs's own.
 class CdpClient {
   #ws; #nextId = 1; #pending = new Map();
   constructor(ws) {
@@ -120,27 +120,6 @@ class CdpClient {
   close() { this.#ws.close(); }
 }
 
-async function connectCdp(cdpPort, signal) {
-  const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal })).json();
-  const page = list.find((target) => target.type === 'page');
-  if (!page) throw new Error(`no page target: ${JSON.stringify(list)}`);
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  const abort = () => ws.close();
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    signal.throwIfAborted();
-    await new Promise((resolve_, reject) => {
-      ws.addEventListener('open', resolve_, { once: true });
-      ws.addEventListener('error', () => reject(new Error('CDP WebSocket error')), { once: true });
-      ws.addEventListener('close', () => reject(new Error('CDP WebSocket closed before opening')), { once: true });
-    });
-  } catch (error) {
-    ws.close();
-    throw error;
-  } finally { signal.removeEventListener('abort', abort); }
-  return new CdpClient(ws);
-}
-
 export async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
   const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise,
@@ -150,33 +129,6 @@ export async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
     throw new Error(detail ? `${exceptionDetails.text}: ${detail}` : exceptionDetails.text);
   }
   return result.value;
-}
-
-function readDevToolsPort(userDataDir) {
-  const file = join(userDataDir, 'DevToolsActivePort');
-  if (!existsSync(file)) return null;
-  const parsed = Number(readFileSync(file, 'utf8').split('\n', 1)[0]);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function raceTimeout(promise, ms, message) {
-  let timer;
-  const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
-async function waitForDevToolsPort(userDataDir, started, timeoutMs, checkChild) {
-  const deadline = started + timeoutMs;
-  while (Date.now() < deadline) {
-    checkChild();
-    const found = readDevToolsPort(userDataDir);
-    if (found !== null) return found;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  checkChild();
-  throw new Error(`Chrome never wrote DevToolsActivePort within ${timeoutMs / 1000}s`);
 }
 
 const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
@@ -214,73 +166,25 @@ export async function waitForPaneReload(cdp, previousOrigin, language) {
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
 export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false } = {}) {
-  const chrome = chromeBinary();
-  const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-measure-'));
-  const args = [
-    '--headless=new', '--no-first-run', '--no-default-browser-check',
-    `--user-data-dir=${userDataDir}`, '--window-size=1280,800',
-    '--force-device-scale-factor=1', ...(scrollbars ? [] : ['--hide-scrollbars']),
-    '--remote-debugging-port=0', '--remote-allow-origins=*',
-    ...EXTRA_CHROME_ARGS,
-    url,
-  ];
-  const started = Date.now();
-  // Ends the browser and removes the folder if this script goes first. It must
-  // outlive us, so it has its own process group and, as the shell ends at once,
-  // is no descendant of ours. The pipe is not its stdin here: Node closes that
-  // one when the shell ends.
-  const watcher = spawn('/bin/sh', ['-c', '"$0" "$1" "$2" <&3 3<&- &',
-    process.execPath, join(here, 'browser-watcher.mjs'), userDataDir],
-    { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
-  const lifeline = watcher.stdio[3];
-  watcher.on('error', error => { console.error(`browser watcher: ${error.message}`); });
-  lifeline.on('error', () => {});
-  watcher.unref();
-  lifeline.unref();
-  // Drain stderr, retaining only a bounded tail. Ignore unused stdout so a
-  // noisy browser cannot block on a full pipe before opening DevTools.
-  const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  if (child.pid) lifeline.write(String(child.pid));
-  const stderrLimit = 16 * 1024;
-  let stderr = Buffer.alloc(0), stderrBytes = 0, launchError;
-  child.stderr.on('data', chunk => {
-    stderrBytes += chunk.length;
-    stderr = Buffer.concat([stderr, chunk]).subarray(-stderrLimit);
+  const browser = await startBrowser({
+    chrome: chromeBinary(),
+    args: [
+      '--headless=new', '--no-first-run', '--no-default-browser-check',
+      '--window-size=1280,800',
+      '--force-device-scale-factor=1', ...(scrollbars ? [] : ['--hide-scrollbars']),
+      '--remote-debugging-port=0', '--remote-allow-origins=*',
+      ...EXTRA_CHROME_ARGS,
+    ],
+    // A cold Linux launch can take over 10s to publish the port.
+    portMs: coldStart ? 20000 : 10000,
+    prefix: join(tmpdir(), 'mikui-measure-'),
   });
-  child.on('error', error => { launchError = error; });
-  // close also fires after a failed spawn (which has no exit event).
-  const closed = new Promise(done => child.once('close', done));
-  const stopped = new Promise(done => {
-    child.once('exit', done);
-    child.once('error', done);
-  });
-  const checkChild = () => {
-    if (launchError) throw new Error(`Chrome spawn failed: ${launchError.message}`);
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error('Chrome exited before CDP was ready');
-  };
-  const diagnostics = () => `Chrome ${JSON.stringify(chrome)} ${JSON.stringify(args)}\n` +
-    `elapsed=${Date.now() - started}ms pid=${child.pid ?? '(none)'} exitCode=${child.exitCode} signal=${child.signalCode}\n` +
-    `stderr${stderrBytes > stderrLimit ? ` (last ${stderrLimit} of ${stderrBytes} bytes)` : ''}:\n${stderr.toString('utf8') || '(empty)'}`;
+  // A slow start takes no time from the page.
   const deadline = Date.now() + REAL_WAIT_MS;
-  let cdp;
+  const cdp = new CdpClient(browser.ws);
   try {
-    const connection = new AbortController();
-    try {
-      // A cold Linux launch can take over 10s to publish the port. Keep
-      // waiting on the same child without resetting the page deadline.
-      const cdpPort = await waitForDevToolsPort(userDataDir, started, coldStart ? 20000 : 10000, checkChild);
-      cdp = await raceTimeout(Promise.race([
-        connectCdp(cdpPort, connection.signal),
-        stopped.then(() => { checkChild(); throw new Error('Chrome stopped before CDP was ready'); }),
-      ]), 10000, 'could not open a CDP WebSocket within 10s');
-    } catch (error) {
-      connection.abort();
-      // A broken CDP socket can precede Node's exit/close events. Allow a
-      // bounded drain of process status and stderr before taking the snapshot.
-      await raceTimeout(closed, 100, 'diagnostic drain timed out').catch(() => {});
-      try { checkChild(); } catch (childError) { error = childError; }
-      throw new Error(`${error.message}\n${diagnostics()}`, { cause: error });
-    } finally { connection.abort(); }
+    const { errorText } = await raceTimeout(cdp.send('Page.navigate', { url }), REAL_WAIT_MS, `${url}: navigation timed out`);
+    if (errorText) throw new Error(`${url}: ${errorText}`);
     let state = null;
     while (Date.now() < deadline) {
       try {
@@ -293,51 +197,12 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
       await new Promise((r) => setTimeout(r, 150));
     }
     if (state !== 'pass') {
-      throw new Error(`${url}: data-smoke never reached "pass" (got ${state ?? '(none)'})\n${diagnostics()}`);
+      throw new Error(`${url}: data-smoke never reached "pass" (got ${state ?? '(none)'})\n${browser.diagnostics()}`);
     }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     return await withPageFn(cdp);
   } finally {
-    try {
-      // Let Chrome release its GPU/profile through CDP before falling back
-      // to OS signals (which some restricted local runners disallow).
-      if (cdp) {
-        try { await raceTimeout(cdp.send('Browser.close'), 5000, 'browser close timed out'); } catch { /* signal fallback below */ }
-        if (child.exitCode === null && child.signalCode === null) {
-          await new Promise(resolveExit => {
-            const timer = setTimeout(resolveExit, 5000);
-            child.once('exit', () => { clearTimeout(timer); resolveExit(); });
-          });
-        }
-      }
-      cdp?.close();
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
-        child.kill();
-        const forceKill = setTimeout(() => child.kill('SIGKILL'), 3000);
-        try { await raceTimeout(stopped, 5000, `Chrome did not exit after signals\n${diagnostics()}`); }
-        finally { clearTimeout(forceKill); }
-      }
-    } finally {
-      // exit does not imply close: a descendant can retain Chrome's stderr.
-      // Bound the final drain, then release our pipe without signalling any
-      // descendant or process group. Cleanup also runs after a signal timeout.
-      try { await raceTimeout(closed, 1000, 'Chrome stderr drain timed out'); }
-      catch {
-        child.stderr.destroy();
-        child.unref();
-      }
-      finally {
-        for (let attempt = 1; ; attempt++) {
-          try { rmSync(userDataDir, { recursive: true, force: true }); break; } catch (err) {
-            if ((err.code !== 'ENOTEMPTY' && err.code !== 'EBUSY') || attempt >= 10) throw err;
-            await new Promise((r) => setTimeout(r, 200));
-          }
-        }
-        // Not reached if the clean-up above failed: the watcher then finishes
-        // it when this script ends.
-        lifeline.end();
-      }
-    }
+    await browser.stop(() => cdp.send('Browser.close'));
   }
 }
 
