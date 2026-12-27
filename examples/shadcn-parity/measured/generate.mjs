@@ -63,7 +63,7 @@ function physical(property, dir) {
 function meaning(value) {
   if (Array.isArray(value)) return value.map(layer => ({ ...layer, color: meaning(layer.color) }));
   if (value?.token) return { token: value.token, alpha: value.alpha };
-  if (value?.factor !== undefined) return { factor: value.factor };
+  if (value?.factor !== undefined) return { factor: value.factor, max: value.max };
   return value;
 }
 
@@ -71,6 +71,8 @@ function meaning(value) {
 function measured(part) {
   return expand(part).map(([key, cell]) => {
     const { state, ...values } = cellValues(key);
+    // Read on the element, and before the states that bring it about.
+    if (cell.highlighted !== undefined) values.highlighted = String(cell.highlighted);
     const flags = Object.fromEntries(Object.entries(STATES[state]).map(([name, on]) => [name, String(on)]));
     return { key, at: { ...values, ...flags }, ...cell };
   });
@@ -118,7 +120,7 @@ function decide(cells, axes, value) {
           // focus, has the value it has with that state off.
           let near = at;
           const id = values => chosen.map(axis => values[axis]).join();
-          for (const state of ['pressed', 'focus', 'hover']) {
+          for (const state of ['pressed', 'focus', 'hover', 'highlighted']) {
             if (found.has(id(near))) break;
             if (state in near) near = { ...near, [state]: 'false' };
           }
@@ -142,7 +144,8 @@ function properties(where, cells, lists) {
     if (animated.includes(property) && cells.every(cell => cell.animations.length)) continue;
     const names = cells.map(cell => physical(property, cell.at.dir));
     cells.forEach((cell, i) => {
-      if (!isDeepStrictEqual(meaning(cell.style[property]), meaning(cell.style[names[i]]))) {
+      const [logical, side] = [cell.style[property], cell.style[names[i]]].map(value => value?.auto ? 'auto' : value);
+      if (!isDeepStrictEqual(meaning(logical), meaning(side))) {
         fail(where, `the property ${property}, which differs from ${names[i]},`);
       }
     });
@@ -150,6 +153,10 @@ function properties(where, cells, lists) {
     for (const name of new Set(names)) found.add(name);
   }
   return [...found].sort().filter(property => {
+    // An inset that is held in some cells only is `auto` in the others.
+    if (cells.some(cell => cell.style[property]?.auto) && cells.some(cell => cell.style[property]?.result === undefined)) {
+      for (const cell of cells) if (cell.style[property].auto) cell.style = { ...cell.style, [property]: 'auto' };
+    }
     const marked = cells.filter(cell => marks.some(mark => cell.style[property]?.[mark] !== undefined));
     if (marked.length && marked.length < cells.length) fail(where, `the property ${property}, a ${Object.keys(marked[0].style[property])[0]} in some cells only,`);
     return !marked.length;
@@ -177,7 +184,8 @@ function cssValue(where, property, value, variables, radius) {
   if (value?.token) return cssColor(value, variables);
   if (value?.factor !== undefined) {
     const length = `var(${radius}, ${variables[radius]})`;
-    return value.factor === 1 ? length : `calc(${length} * ${value.factor})`;
+    const scaled = value.factor === 1 ? length : `calc(${length} * ${value.factor})`;
+    return value.max ? `min(${scaled}, ${value.max})` : scaled;
   }
   if (value === 'full') return 'calc(infinity * 1px)';
   if (typeof value !== 'string') fail(where, `the property ${property}`);
@@ -213,6 +221,10 @@ function declarations(where, data, part, cells, axes) {
       for (const name of longhands) found.delete(name);
       found.set(shorthand, all[0]);
     }
+  }
+  for (const [property, { axes: chosen }] of found) {
+    const unmarked = chosen.find(axis => part.unmarked?.includes(axis));
+    if (unmarked) fail(where, `the property ${property}, which follows ${unmarked}, not marked on this element,`);
   }
   const pseudo = /::[\w-]+$/.exec(part.web)?.[0] ?? '';
   const rules = new Map(), hovered = new Map();
@@ -250,17 +262,160 @@ function track(where, animation) {
   return { property, duration, iterations, keyframes };
 }
 
+// One number of a frame of an opening or a closing: what it animates, and what
+// it is when a frame does not move it.
+const moving = { opacity: null, scale: 1, translate_x: 0, translate_y: 0 };
+
+function frameNumbers(where, { filter, transform, opacity, ...others }) {
+  if (Object.keys(others).length) fail(where, `an animation of ${Object.keys(others).join(', ')}`);
+  if (filter !== undefined && filter.own === undefined && filter !== 'blur(0px)') fail(where, `the filter ${filter}`);
+  const own = read => read === undefined || read.own !== undefined;
+  const numbers = { opacity: own(opacity) ? null : Number(opacity) };
+  if (own(transform)) return { ...numbers, scale: null, translate_x: null, translate_y: null };
+  const found = /^translate3d\((-?[\d.]+)(?:px)?, (-?[\d.]+)(?:px)?, 0px\) scale3d\(([\d.]+), \3, \3\) rotate\(0deg\)$/.exec(transform);
+  if (!found) fail(where, `the transform ${transform}`);
+  const [, x, y, scale] = found.map(Number);
+  return { ...numbers, scale, translate_x: x, translate_y: y };
+}
+
+// The animations of one phase of a cell: none, or one that runs once.
+function once(where, list) {
+  if (list.length > 1) fail(where, 'more than one animation');
+  if (!list.length) return null;
+  const { delay, direction, duration, fill, iterations, keyframes } = list[0];
+  if (delay !== 0 || direction !== 'normal' || fill !== 'none' || iterations !== 1) {
+    fail(where, 'an opening or closing with a delay, direction, fill or repetition');
+  }
+  if (!Number.isInteger(duration)) fail(where, `a duration of ${duration} ms`);
+  return { duration, keyframes };
+}
+
+// One number of an animation, or null where no frame moves it.
+function single(where, animation, name) {
+  if (!animation) return null;
+  const frames = animation.keyframes.map(({ offset, easing, properties }) =>
+    ({ offset, easing, value: frameNumbers(where, properties)[name] }));
+  if (frames.every(({ value }) => value === null || value === moving[name])) return null;
+  return { duration: animation.duration, frames };
+}
+
+function rustAnimation({ duration, iterations, frames }) {
+  const value = number => number === null ? 'None' : `Some(${float(number)})`;
+  const written = frames.map(frame => `        Keyframe {
+            offset: ${float(frame.offset)},
+            value: ${value(frame.value)},
+            easing: [${frame.easing.map(float).join(', ')}],
+        },
+`).join('');
+  return `Animation {
+    duration: Duration::from_millis(${duration}),
+    iterations: Iterations::${iterations},
+    keyframes: &[
+${written}    ],
+}`;
+}
+
+// A constant, or a function of the axes that decide it. `arms` have a value and
+// the values of those axes.
+function item(constant, label, type, chosen, axes, arms, enums) {
+  const parameters = chosen.map(axis => parameter(axis, axes.get(axis)));
+  for (const one of parameters) if (one.values) enums.set(one.type, one.values);
+  if (!chosen.length) return `pub const ${constant}_${label}: ${type} = ${arms[0].value};\n`;
+  const signature = parameters.map(one => `${one.name}: ${one.type}`).join(', ');
+  const subject = parameters.length > 1 ? `(${parameters.map(one => one.name).join(', ')})` : parameters[0].name;
+  const returns = type.startsWith('&') ? type.replace('&', "&'static ") : type;
+  const body = arms.map(({ at, value }) => {
+    const pattern = chosen.map((axis, i) => parameters[i].say(at[axis]));
+    return `        ${pattern.length > 1 ? `(${pattern.join(', ')})` : pattern[0]} => ${indent(value, 2)},\n`;
+  }).join('');
+  return `pub const fn ${constant.toLowerCase()}_${label.toLowerCase()}(${signature}) -> ${returns} {
+    match ${subject} {
+${body}    }
+}
+`;
+}
+
+// Opening and closing: one item for each number that moves.
+function phaseItems(where, constant, cells, axes, phases, enums) {
+  return Object.keys(phases).flatMap(phase => Object.keys(moving).flatMap(name => {
+    const { axes: chosen, cases } = decide(cells, axes, cell => single(where, once(where, cell[phase]), name));
+    if (cases.every(({ value }) => !value)) return [];
+    const some = cases.some(({ value }) => !value);
+    const arms = cases.map(({ at, value }) => {
+      const text = value && rustAnimation({ ...value, iterations: 'Count(1.0)' });
+      return { at, value: !some ? text : value ? `Some(${text})` : 'None' };
+    });
+    return [item(constant, `${phase.toUpperCase()}_${name.toUpperCase()}`, some ? 'Option<Animation>' : 'Animation',
+      chosen, axes, arms, enums)];
+  }));
+}
+
+// The rules and keyframes of opening and closing.
+function phaseRules(where, name, data, part, cells, axes) {
+  const bezier = easing => `cubic-bezier(${easing.join(', ')})`;
+  let keyframes = '', rules = '';
+  for (const [phase, selector] of Object.entries(part.motion)) {
+    const { axes: chosen, cases } = decide(cells, axes, cell => once(where, cell[phase]));
+    const written = new Map();
+    for (const { at, value } of cases) {
+      if (!value) continue;
+      const id = JSON.stringify(value);
+      if (!written.has(id)) {
+        const animation = `${name}-${phase}${written.size ? `-${written.size + 1}` : ''}`;
+        written.set(id, animation);
+        const frames = value.keyframes.map(({ offset, easing, properties }) => {
+          // Refuses what the other renderers could not be told.
+          frameNumbers(where, properties);
+          const said = Object.entries(properties).filter(([property, read]) => property !== 'filter' && read.own === undefined)
+            .map(([property, read]) => `${property}: ${property === 'opacity'
+              ? `calc(var(--mikui-node-opacity, 1) * ${read})` : read};`);
+          return said.length ? `    ${percent(offset)} { ${said.join(' ')} animation-timing-function: ${bezier(easing)}; }\n` : '';
+        }).join('');
+        keyframes += `  @keyframes ${animation} {\n${frames}  }\n\n`;
+      }
+      const conditions = chosen.map(axis => condition(where, data.on, axes, axis, at[axis])).join('');
+      rules += `    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] ${part.web}${conditions}${selector}) {
+      --mikui-node-opacity: 1;
+      animation: ${written.get(id)} ${value.duration}ms ${bezier(value.keyframes[0].easing)} 1;
+    }
+`;
+    }
+  }
+  return `${keyframes}  @media (prefers-reduced-motion: no-preference) {\n${rules}  }\n`;
+}
+
+// A part that only opens and closes here has its look measured elsewhere: what
+// shows that no axis of this data changes that look.
+function unchanged(where, cells, axes) {
+  for (const property of properties(where, cells, ['differs'])) {
+    // The phases say these.
+    if (animated.includes(property)) continue;
+    const { axes: chosen } = decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property]);
+    const other = chosen.find(axis => axis !== 'theme' && axis !== 'dir');
+    if (other) fail(where, `the property ${property}, which follows ${other} beside the animation,`);
+  }
+}
+
 function rustColor(where, color) {
   if (color.token) {
     const token = `Token::${pascal(color.token)}`;
     return color.alpha === 1 ? `Color::Token(${token})` : `Color::Tint(${token}, ${float(color.alpha)})`;
   }
-  return transparent(color) ? 'Color::Transparent' : fail(where, `the colour ${color}`);
+  if (transparent(color)) return 'Color::Transparent';
+  const literal = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color) ?? fail(where, `the colour ${color}`);
+  const [red, green, blue, alpha] = literal.slice(1).map(Number);
+  return `Color::Srgba([${red}, ${green}, ${blue}], ${float(alpha)})`;
 }
 
 const indent = (text, depth = 1) => text.replaceAll('\n', `\n${'    '.repeat(depth)}`);
 const literal = (name, fields) => `${name} {\n${fields.map(([field, value]) => `    ${field}: ${indent(value)},\n`).join('')}}`;
 const themed = (where, light, dark) => literal('Paint::Themed', [['light', rustColor(where, light)], ['dark', rustColor(where, dark)]]);
+
+// A slice on one line where it fits, as the Rust formatter writes it.
+function list(items) {
+  const line = `&[${items.join(', ')}]`;
+  return line.length <= 60 ? line : `&[\n${items.map(item => `    ${item},\n`).join('')}]`;
+}
 
 function number(where, value) {
   const found = /^(-?[\d.]+)(px)?$/.exec(value?.value ?? value);
@@ -288,16 +443,27 @@ function seconds(where, text) {
   return `Duration::from_millis(${Math.round(Number(found[1]) * 1000)})`;
 }
 
+const edges = from => ({ from, type: 'Edges', say: (w, list) => literal('Edges', sides.map((side, i) => [side, number(w, list[i])])) });
+const length = (from, rest) => ({ from, type: 'f32', say: (w, [v]) => number(w, v), ...rest });
+const color = from => ({ from, type: 'Paint', themes: true, say: (w, [light], [dark]) => themed(w, light, dark) });
+
 // What the renderers can be told about a part, with the properties each takes.
 const concepts = {
-  WIDTH: { from: ['width'], type: 'f32', say: (w, [v]) => number(w, v) },
-  HEIGHT: { from: ['height'], type: 'f32', say: (w, [v]) => number(w, v) },
-  INSET: { from: sides, type: 'Edges', say: (w, list) => literal('Edges', sides.map((side, i) => [side, number(w, list[i])])) },
-  PADDING: { from: shorthands.padding, type: 'Edges', say: (w, list) => literal('Edges', sides.map((side, i) => [side, number(w, list[i])])) },
+  WIDTH: length(['width']),
+  HEIGHT: length(['height']),
+  MIN_WIDTH: length(['min-width']),
+  INSET: edges(sides),
+  PADDING: edges(shorthands.padding),
+  MARGIN: edges(shorthands.margin),
+  SCROLL_MARGIN: edges(sides.map(side => `scroll-margin-${side}`)),
+  GAP: length(['column-gap', 'row-gap'], { equal: true }),
+  FONT_SIZE: length(['font-size']),
+  LINE_HEIGHT: length(['line-height']),
+  TEXT_COLOR: color(['color']),
   BORDER_WIDTH: { from: shorthands['border-width'], type: 'f32', equal: true, say: (w, [v]) => number(w, v) },
   BORDER_COLOR: { from: shorthands['border-color'], type: 'Paint', equal: true, themes: true, say: (w, [light], [dark]) => themed(w, light, dark) },
   RADIUS: { from: corners, type: 'Radius', equal: true, say: (w, [v]) => v === 'full' ? 'Radius::Full' : `Radius::Px(${number(w, v)})` },
-  FILL: { from: ['background-color'], type: 'Paint', themes: true, say: (w, [light], [dark]) => themed(w, light, dark) },
+  FILL: color(['background-color']),
   SHADOWS: {
     from: ['box-shadow'], type: "&[Shadow]", themes: true,
     say: (w, [light], [dark]) => {
@@ -319,7 +485,7 @@ const concepts = {
     // The properties named are not always set: "all" is the bare value.
     wants: 'transition-duration',
     say: (w, [names, duration, curve, delay]) => literal('Transition', [
-      ['properties', `&[${names.split(', ').map(name => `"${name}"`).join(', ')}]`],
+      ['properties', list(names.split(', ').map(name => `"${name}"`))],
       ['duration', seconds(w, duration)],
       ['delay', seconds(w, delay)],
       ['easing', `[${easing(curve).map(float).join(', ')}]`],
@@ -342,11 +508,18 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
   const found = [];
   for (const [name, concept] of Object.entries(concepts)) {
     if (!(concept.wants ? [concept.wants] : concept.from).some(property => wanted.includes(property))) continue;
+    // `auto` is left to layout: nothing to say but in the DOM rules.
+    if (cells.every(cell => concept.from.every(property => cell.style[property] === 'auto'))) continue;
+    const marked = property => marks.some(mark => cells.some(cell => cell.style[property]?.[mark] !== undefined));
+    // Insets with a side that layout decides are said side by side.
+    const partly = name === 'INSET' && concept.from.some(property => marked(property)
+      || cells.some(cell => cell.style[property] === 'auto'));
     for (const property of concept.from) said.add(property);
     // The part's own value, beside an animation of the same name.
     const label = animation?.property.toUpperCase() === name ? `OWN_${name}` : name;
     const value = cell => concept.from.map(property => {
       const read = cell.style[property] ?? fail(where, `${name.toLowerCase()} without ${property}`);
+      if (partly && (read === 'auto' || read.result !== undefined)) return 'auto';
       return property === 'box-shadow' ? drawn(read) : read;
     });
     if (concept.equal) {
@@ -357,27 +530,13 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
     const { axes: chosen, cases } = decide(cells, axes, value);
     // A colour takes both themes at once.
     const rest = concept.themes ? chosen.filter(axis => axis !== 'theme') : chosen;
-    const parameters = rest.map(axis => parameter(axis, axes.get(axis)));
-    for (const one of parameters) if (one.values) enums.set(one.type, one.values);
     const arms = cases.filter(({ at }) => !concept.themes || at.theme !== 'dark').map(({ at, value: light }) => {
       const dark = cases.find(other => isDeepStrictEqual(other.at, { ...at, ...(chosen.includes('theme') && { theme: 'dark' }) })).value;
-      const pattern = rest.map((axis, i) => parameters[i].say(at[axis]));
-      return { pattern: pattern.length > 1 ? `(${pattern.join(', ')})` : pattern[0], value: concept.say(where, light, dark) };
+      const value = partly ? literal('PartialEdges', sides.map((side, i) =>
+        [side, light[i] === 'auto' ? 'None' : `Some(${number(where, light[i])})`])) : concept.say(where, light, dark);
+      return { at, value };
     });
-    const type = concept.type;
-    if (!rest.length) {
-      found.push(`pub const ${constant}_${label}: ${type} = ${arms[0].value};\n`);
-      continue;
-    }
-    const signature = parameters.map(one => `${one.name}: ${one.type}`).join(', ');
-    const subject = parameters.length > 1 ? `(${parameters.map(one => one.name).join(', ')})` : parameters[0].name;
-    const returns = type.startsWith('&') ? type.replace('&', "&'static ") : type;
-    const body = arms.map(({ pattern, value }) => `        ${pattern} => ${indent(value, 2)},\n`).join('');
-    found.push(`pub const fn ${constant.toLowerCase()}_${label.toLowerCase()}(${signature}) -> ${returns} {
-    match ${subject} {
-${body}    }
-}
-`);
+    found.push(item(constant, label, partly ? 'PartialEdges' : concept.type, rest, axes, arms, enums));
   }
   for (const property of wanted) {
     if (!said.has(property) && !(property in webOnly)) fail(where, `the property ${property}`);
@@ -413,7 +572,11 @@ function animations(where, cells) {
 
 function rust(data, source, parts) {
   const enums = new Map();
-  const found = parts.flatMap(({ constant, where, cells, axes, animation }) => {
+  const found = parts.flatMap(({ constant, where, cells, axes, animation, motion }) => {
+    if (motion) {
+      unchanged(where, cells, axes);
+      return phaseItems(where, constant, cells, axes, motion, enums);
+    }
     const wanted = properties(where, cells, ['differs']);
     // Properties of the DOM element alone, each listed with its reason: the
     // rules say them and the values do not.
@@ -451,14 +614,15 @@ ${values.map(value => `    ${pascal(value)},\n`).join('')}}
   return `//! Generated from the measured ${data.component} of ${data.system}; do not edit.
 //! Source: ${source}
 
-${use('crate::element', ['Edges', 'Offset', 'Paint', 'Radius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
+${use('crate::element', ['Edges', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
 ${body}`;
 }
 
 function css(data, source, parts) {
   const { light } = data.variables;
   const sheets = parts.map(part => {
-    const { suffix, web, cells, axes, animation, where } = part;
+    const { suffix, web, cells, axes, animation, motion, where } = part;
+    if (motion) return phaseRules(where, `mikui-${data.component}${suffix}`, data, part, cells, axes);
     const { rules, hovered, pseudo } = declarations(where, data, part, cells, axes);
     const element = web.slice(0, web.length - pseudo.length);
     const scope = conditions => `:where([data-mikui-root] ${element}${conditions})${pseudo}`;
@@ -517,7 +681,8 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
     if (!existsSync(join(directory, system, 'system.json'))) continue;
     const { module, radius } = json(join(directory, system, 'system.json'));
     for (const name of readdirSync(join(directory, system)).sort()) {
-      if (name === 'system.json' || !name.endsWith('.json') || name.endsWith('.spec.json')) continue;
+      // Data is what a spec says how to measure.
+      if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
       // The digest makes a change to any value of the data show in the output.
@@ -535,6 +700,8 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           animation: animations(where, cells),
           where,
           web: part.web,
+          unmarked: part.unmarked,
+          motion: part.motion,
           constant: short.toUpperCase().replaceAll('-', '_'),
           suffix: short === 'root' ? '' : `-${short}`,
         };

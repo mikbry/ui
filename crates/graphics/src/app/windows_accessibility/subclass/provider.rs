@@ -960,7 +960,10 @@ impl ISelectionItemProvider_Impl for Provider_Impl {
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
         self.resolve(|live, node| {
             chosen(&node).ok_or_else(unavailable)?;
-            let list = node.parent().filter(is_list).ok_or_else(Error::empty)?;
+            // The list may hold the option through a group.
+            let list = std::iter::successors(node.parent(), |node| node.parent())
+                .find(is_list)
+                .ok_or_else(Error::empty)?;
             let provider = live.providers.get(&list.id()).ok_or_else(unavailable)?;
             Ok(provider.to_interface::<nullable::Simple>().0)
         })
@@ -975,11 +978,14 @@ impl ISelectionProvider_Impl for Provider_Impl {
             if !is_list(&node) {
                 return Err(unavailable());
             }
-            let selected: Vec<_> = node
-                .children()
-                .filter(|option| chosen(option) == Some(true))
-                .filter_map(|option| live.unknown(option.id()))
-                .collect();
+            let mut selected = Vec::new();
+            let mut pending: Vec<_> = node.children().rev().collect();
+            while let Some(element) = pending.pop() {
+                if chosen(&element) == Some(true) {
+                    selected.extend(live.unknown(element.id()));
+                }
+                pending.extend(element.children().rev());
+            }
             unknowns(&selected)
         })
     }

@@ -357,8 +357,9 @@ fn select_write_back_is_host_runnable_without_a_browser() {
     // above exercises for `radio_group::select`.
     let mut core =
         mikui_core::components::Mikui::new().child(SelectComponent::new().option("A").option("B"));
+    // A real Select's trigger is inside its wrapper.
     let root = core.tree().get(core.tree().root()).unwrap();
-    let id = root.children[0];
+    let id = core.tree().get(root.children[0]).unwrap().children[0];
 
     mikui_core::components::select::select(core.tree_mut(), id, 1);
 

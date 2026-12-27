@@ -52,5 +52,6 @@ pub(super) fn css_color(color: Color, dark: bool) -> String {
             )
         }
         Color::Srgb([red, green, blue]) => format!("rgb({red} {green} {blue})"),
+        Color::Srgba([red, green, blue], alpha) => format!("rgb({red} {green} {blue} / {alpha})"),
     }
 }

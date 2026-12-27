@@ -1,5 +1,4 @@
-//! The seven Select examples. Both hosts use the public `Select` with option
-//! values and groups.
+//! The seven Select examples, composed as the reference composes them.
 use std::{cell::Cell, rc::Rc};
 
 use mikui_core::components::{
@@ -23,42 +22,117 @@ fn options(items: &[(&str, &str)]) -> Vec<SelectOption> {
         .collect()
 }
 
-/// The empty choice followed by `items`.
-fn choices(label: &str, placeholder: &str, items: &[(&str, &str)]) -> Select {
-    options(items).into_iter().fold(
-        Select::native(label).item(SelectOption::new("", placeholder)),
-        Select::item,
+/// The listed item without a value, then `items`, in one group without a
+/// heading, as the reference has them.
+fn choices(label: &str, placeholder: &str, items: Vec<SelectOption>) -> Select {
+    Select::new().aria_label(label).group(
+        "",
+        std::iter::once(SelectOption::without_value(placeholder)).chain(items),
     )
 }
 
-/// Upstream has `w-full max-w-48`. The DOM `Select` does not follow those two, so
-/// the example gives it a width.
 fn demo() -> Select {
-    Select::native("Fruit")
-        .item(SelectOption::new("", "Select a fruit"))
-        .group("Fruits", options(&FRUITS))
-        .class("w-48")
+    let items = std::iter::once(SelectOption::without_value("Select a fruit"));
+    Select::new()
+        .aria_label("Fruit")
+        .group("Fruits", items.chain(options(&FRUITS)))
+        .class("w-full max-w-48")
 }
 
-/// The second `Field` gives the Select its width. Its empty label leaves a gap.
+/// The id by which the host finds the Select that the Switch changes.
+const ALIGN_SELECT: &str = "align-item-select";
+
+/// The second `Field` gives the Select its width.
 fn align_item() -> FieldGroup {
     FieldGroup::new()
         .width(FieldWidth::Xs)
         .child(
-            Field::new("Align Item", Switch::new().id("align-item").checked(true))
-                .description("Toggle to align the item with the trigger.")
-                .orientation(FieldOrientation::Horizontal),
+            Field::new(
+                "Align Item",
+                Switch::new()
+                    .id("align-item")
+                    .checked(true)
+                    .on_change(set_align_item),
+            )
+            .description("Toggle to align the item with the trigger.")
+            .orientation(FieldOrientation::Horizontal),
         )
         .child(Field::new(
             "",
-            choices("Fruit", "Select a fruit", &FRUITS).selected(2),
+            choices("Fruit", "Select a fruit", options(&FRUITS))
+                .id(ALIGN_SELECT)
+                .selected(2),
         ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn set_align_item(_: bool) {}
+
+/// The page runs no view again, so the host changes the mounted Select, after
+/// the Switch's handler has returned.
+#[cfg(target_arch = "wasm32")]
+fn set_align_item(align: bool) {
+    use wasm_bindgen::{closure::Closure, JsCast};
+    let apply = Closure::once_into_js(move || host::set_align_item(align));
+    if let Some(window) = web_sys::window() {
+        let _ = window.set_timeout_with_callback(apply.unchecked_ref());
+    }
+}
+
+/// The Select of the `align-item` example in a mounted tree.
+#[cfg(target_arch = "wasm32")]
+fn align_select(tree: &mikui_runtime::AppTree) -> Option<mikui_runtime::NodeId> {
+    tree.nodes()
+        .find(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, props }
+                if type_name == "select" && props["id"] == ALIGN_SELECT)
+        })
+        .map(|node| node.id)
+}
+
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
+pub(super) mod host {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static MOUNT: RefCell<Option<mikui_web::DomMount>> = const { RefCell::new(None) };
+    }
+
+    /// Keeps the page's mount for the Switch.
+    pub(crate) fn keep(mount: mikui_web::DomMount) {
+        MOUNT.set(Some(mount));
+    }
+
+    pub(super) fn set_align_item(align: bool) {
+        MOUNT.with_borrow(|mount| {
+            let Some(mount) = mount else { return };
+            let id = super::align_select(&mount.tree());
+            if let Some(Err(error)) = id.map(|id| mount.set_select_align_item(id, align)) {
+                web_sys::console::error_1(&error.to_string().into());
+            }
+        });
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+mod host {
+    pub(super) fn set_align_item(align: bool) {
+        crate::canvas_demo::with_canvas(|canvas| {
+            let mut id = None;
+            canvas.inspect(|tree, _| id = super::align_select(tree));
+            if let Some(Err(error)) = id.map(|id| canvas.set_select_align_item(id, align)) {
+                web_sys::console::error_1(&error.to_string().into());
+            }
+        });
+    }
+}
+
 fn groups() -> Select {
-    Select::native("Produce")
+    Select::new()
+        .aria_label("Produce")
         .placeholder("Select a fruit")
         .group("Fruits", options(&FRUITS[..3]))
+        .separator()
         .group(
             "Vegetables",
             options(&[
@@ -67,7 +141,7 @@ fn groups() -> Select {
                 ("spinach", "Spinach"),
             ]),
         )
-        .class("w-48")
+        .class("w-full max-w-48")
 }
 
 const ZONES: [(&str, &[(&str, &str)]); 5] = [
@@ -129,27 +203,26 @@ fn scrollable() -> Select {
     ZONES
         .into_iter()
         .fold(
-            Select::native("Timezone").placeholder("Select a timezone"),
+            Select::new()
+                .aria_label("Timezone")
+                .placeholder("Select a timezone"),
             |select, (region, zones)| select.group(region, options(zones)),
         )
-        .class("w-64")
+        .class("w-full max-w-64")
 }
 
 fn disabled() -> Select {
     let items = FRUITS
         .into_iter()
         .map(|(value, label)| SelectOption::new(value, label).disabled(value == "grapes"));
-    items
-        .fold(
-            Select::native("Fruit").item(SelectOption::new("", "Select a fruit")),
-            Select::item,
-        )
+    choices("Fruit", "Select a fruit", items.collect())
         .disabled(true)
-        .class("w-48")
+        .class("w-full max-w-48")
 }
 
+/// The `Field`'s label names the Select.
 fn invalid() -> View {
-    let select = choices("Fruit", "Select a fruit", &FRUITS[..3]).invalid(true);
+    let select = choices("Fruit", "Select a fruit", options(&FRUITS[..3])).invalid(true);
     let field = Field::new("Fruit", select).errors(["Please select a fruit."]);
     View::new().class("w-full max-w-48").child(field)
 }
@@ -252,9 +325,11 @@ fn rtl() -> View {
             };
             // The placeholder is not an option, so indices start at Apple.
             let index = VALUES[1..].iter().position(|&value| value == change.get());
-            let select = Select::native(text[0])
+            let select = Select::new()
+                .aria_label(text[0])
                 .placeholder(text[0])
                 .group(text[1], produce(1, 6))
+                .separator()
                 .group(text[2], produce(6, 9));
             let select = match index {
                 Some(index) => select.selected(index),

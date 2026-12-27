@@ -36,7 +36,8 @@ pub fn field_example() -> View {
                 Select::new()
                     .id("profile-language")
                     .option("English")
-                    .option("French"),
+                    .option("French")
+                    .selected(0),
             )
             .description("Used for notifications."),
         )

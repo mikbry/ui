@@ -134,7 +134,7 @@ fn an_open_list_keeps_its_highlight_and_choice() {
 }
 
 #[test]
-fn equal_labels_are_told_apart_by_their_order_and_a_gone_option_keeps_the_position() {
+fn equal_labels_are_told_apart_by_their_order() {
     for form in [Form::Custom, Form::NativeLabels] {
         let log = Log::default();
         let screen = Screen::new(fruit(form, &["Pear", "Apple", "Pear"], &log));
@@ -147,13 +147,20 @@ fn equal_labels_are_told_apart_by_their_order_and_a_gone_option_keeps_the_positi
         // Fewer of them than before: the last one.
         screen.run(fruit(form, &["Pear", "Apple"], &log)).unwrap();
         assert_eq!(props(&screen, "select").1["selected"], 0, "{form:?}");
-        // Gone: the position stays, or the last one of a shorter list.
+        // As many as before, so the same choices under other names: the
+        // position stays.
         screen.run(fruit(form, &["Fig", "Plum"], &log)).unwrap();
         assert_eq!(chosen(&screen), "Fig", "{form:?}");
         pick(&screen, 1);
         log.borrow_mut().clear();
         screen.run(fruit(form, &["Kiwi"], &log)).unwrap();
-        assert_eq!(chosen(&screen), "Kiwi", "{form:?}");
+        // Gone: a native menu takes the last one of a shorter list. A real
+        // Select has no choice left, as in the reference.
+        let after = match form {
+            Form::Custom => "",
+            _ => "Kiwi",
+        };
+        assert_eq!(chosen(&screen), after, "{form:?}");
         assert!(log.borrow().is_empty());
     }
 }

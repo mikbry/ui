@@ -188,6 +188,7 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
                 scroll_offsets: HashMap::new(),
                 scroll_content_lens: HashMap::new(),
                 scroll_viewports: HashMap::new(),
+                select_lists: Vec::new(),
             };
             let header = &cache.entries[&heading];
             replay.scene.primitives.extend(header.primitives.clone());

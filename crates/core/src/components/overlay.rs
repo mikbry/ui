@@ -20,13 +20,13 @@ pub(crate) struct PreferAbove;
 
 mod anchor;
 mod hover;
+pub(crate) use anchor::{
+    aligned_to_trigger, bind_anchor, bind_route, close_anchor, routed_focus, set_anchor_focus,
+    AnchorPlacement, AnchorSpec, PerpendicularFallback,
+};
 pub use anchor::{
     anchor_auto_height, anchor_auto_width, anchored, fit_anchor_width, fit_trigger_width, outputs,
     place, reconcile_anchors, route, route_deferred, routed, AnchorAlign, AnchorSide, Input,
-};
-pub(crate) use anchor::{
-    bind_anchor, bind_route, close_anchor, routed_focus, set_anchor_focus, AnchorPlacement,
-    AnchorSpec, PerpendicularFallback,
 };
 pub(crate) use hover::{bind_hover_anchor, hover_anchor_pinned, pin_hover_anchor};
 pub use hover::{
@@ -126,8 +126,26 @@ pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: P
     tree.declare_ids::<Binding>(root);
 }
 
+/// A renderer that draws the options of a Select from its props says so, and
+/// no list of nodes is opened for it.
+#[doc(hidden)]
+pub fn keep_select_inline(tree: &mut AppTree) {
+    tree.keep_selects_inline();
+}
+
+fn inline_select(tree: &AppTree, root: NodeId) -> bool {
+    tree.selects_are_inline()
+        && tree.binding::<Binding>(root).is_some_and(|b| {
+            tree.binding::<crate::components::select::ListPanel>(b.panel)
+                .is_some()
+        })
+}
+
 pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
     let b = tree.binding::<Binding>(root)?;
+    if inline_select(tree, root) {
+        return None;
+    }
     if tree.get(b.trigger)?.parent != Some(root) || tree.get(b.panel)?.parent != Some(root) {
         return None;
     }
@@ -152,7 +170,10 @@ pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
 
 /// Whether `id` opens or closes an overlay.
 pub(crate) fn is_control(tree: &AppTree, id: NodeId) -> bool {
-    tree.binding::<Control>(id).is_some()
+    match tree.binding::<Control>(id) {
+        Some(Control::Open(root) | Control::Close(root)) => !inline_select(tree, *root),
+        None => false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -217,7 +238,7 @@ pub fn peer_triggers(tree: &AppTree, first: NodeId, second: NodeId) -> bool {
 }
 
 pub fn is_trigger(tree: &AppTree, id: NodeId) -> bool {
-    matches!(tree.binding::<Control>(id), Some(Control::Open(_)))
+    matches!(tree.binding::<Control>(id), Some(Control::Open(root)) if !inline_select(tree, *root))
 }
 pub fn contains(tree: &AppTree, ancestor: NodeId, node: NodeId) -> bool {
     tree.get(node).is_some()
@@ -397,6 +418,10 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
 fn visible(tree: &AppTree, root: NodeId, viewport: Bounds) -> bool {
     parts(tree, root).is_some_and(|(trigger, panel)| {
         contains(tree, tree.root(), root)
+            && !(tree
+                .binding::<crate::components::select::ListPanel>(panel)
+                .is_some()
+                && tree.inherits_disabled(trigger))
             && !tree.is_hidden_at_viewport(trigger, media_width(tree, viewport.width))
             && !tree.is_hidden_at_viewport(panel, media_width(tree, viewport.width))
     })
@@ -610,6 +635,12 @@ pub(crate) fn bind_indicators(tree: &mut AppTree, panel: NodeId, pair: Indicator
 
 fn set_panel_visible(tree: &mut AppTree, panel: NodeId, visible: bool) {
     super::view::set_visible(tree, panel, visible);
+    if let Some(list) = tree
+        .binding::<crate::components::select::ListPanel>(panel)
+        .copied()
+    {
+        crate::components::select::shown(tree, list.0, visible);
+    }
     if let Some(pair) = tree.binding::<Indicators>(panel).copied() {
         super::view::set_visible(tree, pair.collapsed, !visible);
         super::view::set_visible(tree, pair.expanded, visible);
@@ -677,6 +708,9 @@ fn transition(
     // Press, keyboard entry and pointer dwell must all replace unrelated
     // previews, including ones from a different group of controls.
     hover::dismiss_unrelated(tree, control, passive);
+    if !passive {
+        close_lists(tree, control);
+    }
     stack = self::stack(tree);
     let r = entry.rect;
     stack.push(OverlayEntry {
@@ -695,6 +729,65 @@ fn transition(
     tree.set_binding(root, Position::default());
     set_panel_visible(tree, entry.panel, true);
     Some(entry.focus.unwrap_or(entry.panel))
+}
+
+/// Close the open lists of Selects that `control` is not in.
+fn close_lists(tree: &mut AppTree, control: NodeId) {
+    let others: Vec<_> = stack(tree)
+        .entries()
+        .filter_map(|entry| Some((entry.node, parts(tree, entry.node)?.1)))
+        .filter(|&(_, panel)| {
+            tree.binding::<crate::components::select::ListPanel>(panel)
+                .is_some()
+                && !contains(tree, panel, control)
+        })
+        .collect();
+    for (root, _) in others {
+        close_anchor(tree, root);
+    }
+}
+
+/// Put an anchored panel on the stack for a change that came from the
+/// component's state, so there is no viewport to lay it out in yet. Returns
+/// whether it shows.
+pub(crate) fn show_anchor(tree: &mut AppTree, root: NodeId) -> bool {
+    let Some((trigger, panel)) = parts(tree, root) else {
+        return false;
+    };
+    if stack(tree).get(root).is_some() {
+        return true;
+    }
+    if !contains(tree, tree.root(), root)
+        || modal_panel(tree).is_some_and(|modal| !contains(tree, modal, trigger))
+    {
+        return false;
+    }
+    hover::dismiss_unrelated(tree, trigger, false);
+    close_lists(tree, trigger);
+    while stack(tree).top_node().is_some_and(|top| {
+        parts(tree, top)
+            .is_some_and(|(_, open)| anchored(tree, open) && !contains(tree, open, trigger))
+    }) {
+        if dismiss(tree, true).is_none() {
+            break;
+        }
+    }
+    let mut stack = stack(tree);
+    stack.push(OverlayEntry {
+        node: root,
+        rect: Rect::new(Point::new(0., 0.), Size::new(0., 0.)),
+        owned: owned(tree, panel, media_width(tree, f32::MAX)),
+        dismiss: DismissOn {
+            escape: true,
+            outside_press: true,
+            focus_loss: false,
+        },
+        modal: false,
+        trigger: Some(trigger),
+    });
+    tree.set_binding(tree.root(), stack);
+    set_panel_visible(tree, panel, true);
+    true
 }
 
 pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {

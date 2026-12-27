@@ -546,7 +546,11 @@ impl DomMount {
             return Err(DomUpdateError::StaleBinding(id));
         }
         write_attributes(element, &[("dir", direction.map(|dir| dir.as_str()))])?;
-        Ok(tree.set_direction(id, direction))
+        let changed = tree.set_direction(id, direction);
+        drop(targets);
+        drop(tree);
+        crate::render::refresh_selects(&self.owner);
+        Ok(changed)
     }
 
     /// Change plain leaf Text content in the tree and its existing DOM element.
@@ -1152,6 +1156,22 @@ impl DomMount {
         Ok(())
     }
 
+    /// Change [`Select::align_item_with_trigger`] of one mounted Select, which
+    /// keeps its choice. The next time its list opens it is placed accordingly.
+    /// Returns `false` for an equal value. Release any `tree()` guard before
+    /// calling.
+    ///
+    /// [`Select::align_item_with_trigger`]: mikui_core::components::Select::align_item_with_trigger
+    pub fn set_select_align_item(&self, id: NodeId, align: bool) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        self.dom.check_surface(tree.root())?;
+        mikui_core::components::select::set_align_item_with_trigger(&mut tree, id, align)
+            .ok_or(DomUpdateError::UnsupportedScope(id))
+    }
+
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
         self.dom.check_surface(tree.root())?;
         let targets = self.dom.targets.borrow();
@@ -1534,6 +1554,7 @@ impl DomMount {
         for element in &removed {
             crate::render::dispose_windowed_collections(element);
         }
+        crate::render::refresh_selects(&self.owner);
         Ok(true)
     }
 
@@ -2066,8 +2087,9 @@ fn write_field_update(
     }
     crate::render::sync_field_messages(field, update.invalid).map_err(DomUpdateError::Dom)?;
     if let Some(label) = label {
-        let class = tree
-            .get(update.label)
+        let class = update
+            .label
+            .and_then(|id| tree.get(id))
             .map(|node| node.class.raw().to_owned())
             .unwrap_or_default();
         write_attributes(
@@ -2302,7 +2324,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     use mikui_runtime::view_geometry::{
         AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
         FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
-        ReverseRow, ShownAt, Square, TextContentHeight,
+        ReverseRow, ShownAt, Square, TextContentHeight, Unbordered,
     };
     use mikui_style::element::{
         BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
@@ -2327,6 +2349,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<CornerAdornment>(source, id, target, new_id);
     copy::<Square>(source, id, target, new_id);
     copy::<Frameless>(source, id, target, new_id);
+    copy::<Unbordered>(source, id, target, new_id);
     copy::<ResponsiveRow>(source, id, target, new_id);
     copy::<TextContentHeight>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);

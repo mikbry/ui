@@ -397,7 +397,8 @@ fn press_key(owner: &mut Owner, surface: Surface, code: KeyCode) -> NativeSnapsh
             || {},
             |app| {
                 let key = PhysicalKey::Code(code);
-                if !app.combobox_key(key, false, false) {
+                if !app.route_anchored_key(key, None, false) && !app.combobox_key(key, false, false)
+                {
                     app.apply_custom_control_key_down(key, false);
                 }
             },
@@ -1028,7 +1029,7 @@ fn a_change_between_options_that_share_a_value_is_told() {
 
 #[test]
 fn a_choice_without_a_value_is_told_by_its_index_and_label() {
-    let (mut owner, surface) = owner_of(rest(Select::new().option("One").option("Two")));
+    let (mut owner, surface) = owner_of(rest(Select::native("Fruit").option("One").option("Two")));
     let mut heard = Heard::default();
     tells(&mut owner, surface, &mut heard);
     change_select(&mut owner, surface, |props| props["selected"] = 1.into());

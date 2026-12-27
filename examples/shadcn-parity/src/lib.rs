@@ -132,6 +132,8 @@ mod viewer_scroll_area;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_select;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_select_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_separator;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sheet;
@@ -1420,9 +1422,13 @@ mod web {
                     .ok_or_else(|| JsValue::from_str("Missing viewer mount"))?
                     .set_attribute("data-mikui-accent", "blue")?;
             }
-            mikui_web::Mikui::new()?
-                .child(super::viewer::scene(&id))
-                .run()?;
+            let app = mikui_web::Mikui::new()?.child(super::viewer::scene(&id));
+            if id == "select" {
+                // The Align Item switch changes a mounted Select.
+                super::viewer_select::host::keep(app.mount()?);
+            } else {
+                app.run()?;
+            }
             if matches!(
                 id.as_str(),
                 "bubble" | "drawer" | "marker" | "questionnaire"
@@ -1446,6 +1452,10 @@ mod web {
                 super::viewer_sheet::mount_sheets()?;
             } else if id == "sidebar" {
                 super::viewer_sidebar::mount_sidebar()?;
+            } else if id == "select-specimens" {
+                super::viewer_select_specimens::mount(false)?;
+            } else if id == "select-placed" {
+                super::viewer_select_specimens::mount(true)?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
@@ -1577,8 +1587,29 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     // The specimens compare drawing under the reference's tokens, whose
     // destructive colour is opaque.
     #[cfg(target_arch = "wasm32")]
-    if viewer::selected().as_deref() == Some("switch-specimens") {
+    if matches!(
+        viewer::selected().as_deref(),
+        Some("switch-specimens" | "select-specimens" | "select-placed")
+    ) {
         theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
+    }
+    // The reference's popover and border tokens, from the catalog: this
+    // fixture's own dark ones only approximate them.
+    #[cfg(target_arch = "wasm32")]
+    if matches!(
+        viewer::selected().as_deref(),
+        Some("select-specimens" | "select-placed")
+    ) {
+        let catalog = match value {
+            Some("dark") => mikui_style::ColorTokens::dark(),
+            _ => mikui_style::ColorTokens::light(),
+        };
+        // A popover has the card's colours.
+        theme.tokens.popover_colors = Some((
+            catalog.card.to_srgb().into(),
+            catalog.card_foreground.to_srgb().into(),
+        ));
+        theme.tokens.border = catalog.border.to_srgb().into();
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
     // and its children, and normalize only the page clear color.
@@ -1649,6 +1680,15 @@ mod canvas_demo {
         static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
             const { RefCell::new(None) };
         static CONTEXT_MENU_SELECTIONS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Runs `act` with the mounted pane, once it is there.
+    pub(crate) fn with_canvas(act: impl FnOnce(&mikui_web::canvas::CanvasHandle)) {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            if let Some(canvas) = slot.as_ref() {
+                act(canvas);
+            }
+        });
     }
 
     /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
@@ -1875,6 +1915,7 @@ mod canvas_demo {
                             ("select",json!({"id":props["id"],"open":props["open"],"label":props["label"],
                                 "selected":select::selected_index(props),"value":select::selected_value(props),
                                 "highlighted":props["highlighted"],"disabled":props["disabled"],"options":options,"rows":rows,
+                                "name":mikui_runtime::tree_access_semantics(tree,node).name,
                                 "invalid":select::is_invalid(tree,node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}}))
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
@@ -2092,6 +2133,24 @@ mod canvas_demo {
             let painted = canvas.debug_painted_views(class);
             let nodes: Vec<_> = painted.into_iter().map(|(_, node)| node).collect();
             serde_json::Value::Array(nodes).to_string()
+        })
+    }
+
+    /// Each Select list's state, as the canvas holds it.
+    #[wasm_bindgen]
+    pub fn debug_select_lists() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "null".into(), |canvas| canvas.debug_select_lists())
+        })
+    }
+
+    /// Test/debug introspection only.
+    #[wasm_bindgen]
+    pub fn debug_select_paint() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "null".into(), |canvas| canvas.debug_select_paint())
         })
     }
 
@@ -3736,6 +3795,8 @@ mod tests {
             .tree()
             .nodes()
             .filter(|node| matches!(&node.kind, NodeKind::ScrollArea(_)))
+            // Each Select's closed list scrolls on its own.
+            .filter(|node| !node.class.raw().contains("select-viewport"))
             .count();
         assert_eq!(scroll_areas, 1, "exactly one ScrollArea node");
 
@@ -4569,15 +4630,15 @@ mod tests {
             // `slider-row` above, not a DOM-parity claim.
             ("table-row", RowParity::KnownGap(100.0)),
             // #581 added seven new rows total (checkbox/radio-group/
-            // separator/label/textarea/tabs/select). Six of those seven
-            // (every one except separator, which gets its own `DomMatch`
-            // entry a few lines below) are pinned here as `KnownGap` (the
+            // separator/label/textarea/tabs/select). Five of those seven
+            // (every one except separator and select, which get their own
+            // `DomMatch` entries below) are pinned here as `KnownGap` (the
             // walker's own current value, a regression guard only)
             // rather than `DomMatch` — unlike the #580 batch above, no
             // one has run `compare-computed-styles.mjs` against
             // `shadcn.html`'s real `checkbox.tsx`/`radio-group.tsx`/
-            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`/
-            // `select.tsx` markup yet to confirm these numbers actually
+            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`
+            // markup yet to confirm these numbers actually
             // equal that CSS recipe — see `mikui.css`'s own
             // `.parity-checkbox-row` etc. doc comment for why this is a
             // plain row-layout recipe, not a proven pixel-parity claim.
@@ -4590,11 +4651,12 @@ mod tests {
             ("label-row", RowParity::KnownGap(48.0)),
             ("textarea-row", RowParity::KnownGap(260.0)),
             // #581: same "no one has run compare-computed-styles.mjs
-            // against shadcn.html's real tabs.tsx/select.tsx markup yet"
+            // against shadcn.html's real tabs.tsx markup yet"
             // reasoning as the checkbox/radio-group/label/textarea rows
             // above — pinned as a regression guard only.
             ("tabs-row", RowParity::KnownGap(136.0)),
-            ("select-row", RowParity::KnownGap(36.0)),
+            // The measured height of the reference's trigger (#1367).
+            ("select-row", RowParity::DomMatch(32.0)),
             ("alert-row", RowParity::KnownGap(136.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
@@ -4645,7 +4707,7 @@ mod tests {
         // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2891.0).abs() < 0.5,
+            (natural_height - 2887.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

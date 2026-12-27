@@ -37,11 +37,16 @@ async function running() {
 }
 async function end(signal, ms, chosen) {
   const deadline = Date.now() + ms;
-  let left = (await running()).filter(chosen);
-  for (const each of left) try { process.kill(each, signal); } catch { /* already gone */ }
-  while (left.length && Date.now() < deadline) {
+  const told = new Set();
+  for (;;) {
+    const left = (await running()).filter(chosen);
+    // Also one that has started since.
+    for (const each of left.filter(each => !told.has(each))) {
+      told.add(each);
+      try { process.kill(each, signal); } catch { /* already gone */ }
+    }
+    if (!left.length || Date.now() >= deadline) return;
     await pause(100);
-    left = (await running()).filter(chosen);
   }
 }
 // The browser ends its helpers itself when it can.

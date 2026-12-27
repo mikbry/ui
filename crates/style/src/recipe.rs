@@ -35,6 +35,11 @@ recipe_tokens! {
     Input => (input, "--input"),
     Destructive => (destructive, "--destructive"),
     Ring => (ring, "--ring"),
+    Accent => (accent, "--accent"),
+    AccentForeground => (accent_foreground, "--accent-foreground"),
+    // The palette holds no popover pair of its own: the card's is the same.
+    Popover => (card, "--popover"),
+    PopoverForeground => (card_foreground, "--popover-foreground"),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,10 +51,33 @@ pub enum Color {
     /// Mix in the second token at the given fraction.
     Mix(Token, Token, f32),
     Srgb([u8; 3]),
+    /// A literal colour with an alpha, the same in every theme.
+    Srgba([u8; 3], f32),
 }
 
 impl From<Token> for Color {
     fn from(token: Token) -> Self {
         Self::Token(token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The popover tokens fall back on the card's: the pinned palette must
+    /// keep the two pairs equal.
+    #[test]
+    fn the_popover_pair_is_the_card_pair_in_the_pinned_palette() {
+        let css = include_str!("../../../examples/shadcn-parity/tokens.css");
+        let values = |name: &str| {
+            css.lines()
+                .filter_map(|line| line.trim().strip_prefix(name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values("--popover:").len(), 2);
+        assert_eq!(values("--popover:"), values("--card:"));
+        assert_eq!(
+            values("--popover-foreground:"),
+            values("--card-foreground:")
+        );
     }
 }

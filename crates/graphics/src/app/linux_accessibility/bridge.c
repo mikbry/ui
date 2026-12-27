@@ -446,13 +446,19 @@ void mikui_atspi_commit(Bus *bus) {
     }
 }
 
-// The index-th selected child of a list, or NULL.
-static Node *selected_child(Node *node, int index) {
-    for (guint i = 0; index >= 0 && i < node->children->len; i++) {
+static Node *next_selected(Node *node, int *index) {
+    for (guint i = 0; i < node->children->len; i++) {
         Node *child = g_ptr_array_index(node->children, i);
-        if ((child->flags & SELECTED) && !index--) return child;
+        if ((child->flags & SELECTED) && !(*index)--) return child;
+        Node *below = next_selected(child, index);
+        if (below) return below;
     }
     return NULL;
+}
+
+// The index-th selected element of a list, which a group may hold, or NULL.
+static Node *selected_child(Node *node, int index) {
+    return index < 0 ? NULL : next_selected(node, &index);
 }
 
 static GVariant *property(GDBusConnection *connection, const char *sender, const char *path,

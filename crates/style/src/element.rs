@@ -67,6 +67,15 @@ pub struct Edges {
     pub left: f32,
 }
 
+/// As [`Edges`], where a side can be left to layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartialEdges {
+    pub top: Option<f32>,
+    pub right: Option<f32>,
+    pub bottom: Option<f32>,
+    pub left: Option<f32>,
+}
+
 /// A share of a box's own size along one axis, and logical pixels added to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Offset {

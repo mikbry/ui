@@ -5,7 +5,7 @@ use crate::WgpuRendererRegistry;
 use accesskit::{Action, Node, NodeId, Rect, Role};
 use mikui_core::components::{
     dropdown_menu::{DropdownMenu, MenuEntry},
-    Button, Component, Dialog, Mikui, Progress, Select, Text, Tooltip,
+    Button, Component, Dialog, Mikui, Progress, Select, SelectOption, Text, Tooltip,
 };
 use mikui_runtime::{NodeId as UiNodeId, NodeKind};
 use std::cell::OnceCell;
@@ -788,13 +788,13 @@ fn button_labelled(app: &WgpuApp, label: &str) -> UiNodeId {
 }
 
 fn two_options() -> Select {
-    Select::new().option("One").option("Two")
+    Select::native("Fruit").option("One").option("Two")
 }
 
 #[test]
 fn expand_collapse_reads_and_runs_the_press_only_on_a_change() {
     let mut app = Hosted::new(two_options());
-    let select = app.get(UIA_ComboBoxControlTypeId, "");
+    let select = app.get(UIA_ComboBoxControlTypeId, "Fruit");
     assert!(flag(
         &select,
         UIA_IsExpandCollapsePatternAvailablePropertyId
@@ -870,8 +870,16 @@ fn a_checkbox_row_toggles() {
 
 #[test]
 fn an_option_is_selected_in_its_list() {
-    let mut app = Hosted::new(two_options());
-    app.invoke(UIA_ComboBoxControlTypeId, "");
+    option_is_selected_in_its_list(two_options());
+    // The list of a real Select holds its options through a group.
+    let options = ["One", "Two"].map(|label| SelectOption::new(label, label));
+    let grouped = Select::new().aria_label("Fruit").group("", options);
+    option_is_selected_in_its_list(grouped.selected(0));
+}
+
+fn option_is_selected_in_its_list(select: Select) {
+    let mut app = Hosted::new(select);
+    app.invoke(UIA_ComboBoxControlTypeId, "Fruit");
     let two = app.get(UIA_ListItemControlTypeId, "Two");
     let item: ISelectionItemProvider = pattern(&two, UIA_SelectionItemPatternId);
     // SAFETY: retained patterns of the live window, on its thread.
@@ -896,7 +904,7 @@ fn an_option_is_selected_in_its_list() {
         assert_eq!(code(item.IsSelected()), UIA_E_ELEMENTNOTAVAILABLE);
         assert_eq!(code(held.GetSelection()), UIA_E_ELEMENTNOTAVAILABLE);
     }
-    app.invoke(UIA_ComboBoxControlTypeId, "");
+    app.invoke(UIA_ComboBoxControlTypeId, "Fruit");
     let two = app.get(UIA_ListItemControlTypeId, "Two");
     assert!(flag(&two, UIA_SelectionItemIsSelectedPropertyId));
     app.close();
@@ -905,14 +913,14 @@ fn an_option_is_selected_in_its_list() {
 #[test]
 fn a_select_trigger_has_its_choice_as_a_read_only_value() {
     let mut app = Hosted::new(two_options());
-    let select = app.get(UIA_ComboBoxControlTypeId, "");
+    let select = app.get(UIA_ComboBoxControlTypeId, "Fruit");
     let value: IValueProvider = pattern(&select, UIA_ValuePatternId);
     let chosen = |value: &IValueProvider| {
         // SAFETY: a retained pattern; the string is owned by the caller.
         unsafe { value.Value() }.unwrap().to_string()
     };
     assert_eq!(chosen(&value), "One");
-    app.invoke(UIA_ComboBoxControlTypeId, "");
+    app.invoke(UIA_ComboBoxControlTypeId, "Fruit");
     let two = app.get(UIA_ListItemControlTypeId, "Two");
     let item: ISelectionItemProvider = pattern(&two, UIA_SelectionItemPatternId);
     // SAFETY: retained patterns of the live window, on its thread.
@@ -949,9 +957,9 @@ fn an_open_dialog_says_it_is_one() {
 #[test]
 fn controller_for_and_described_by_name_live_elements() {
     let mut app = Hosted::new(two_options());
-    let select = app.get(UIA_ComboBoxControlTypeId, "");
+    let select = app.get(UIA_ComboBoxControlTypeId, "Fruit");
     assert!(related(&select, UIA_ControllerForPropertyId).is_empty());
-    app.invoke(UIA_ComboBoxControlTypeId, "");
+    app.invoke(UIA_ComboBoxControlTypeId, "Fruit");
     let lists = related(&select, UIA_ControllerForPropertyId);
     assert_eq!(lists.len(), 1);
     assert_eq!(

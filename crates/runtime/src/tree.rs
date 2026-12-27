@@ -721,6 +721,8 @@ pub struct AppTree {
     /// records the counter's new value as its `subtree_revision` — see
     /// [`AppTree::subtree_revision`] for what a caller does with that.
     next_revision: u64,
+    /// The host draws the options of a Select from its props.
+    inline_selects: bool,
     /// Bumped only by the coarse [`AppTree::mark_dirty`] escape hatch (the
     /// path an action closure uses to request a redraw after mutating state
     /// `touch` never sees — e.g. data a custom renderer reads from outside
@@ -1031,6 +1033,7 @@ impl AppTree {
             root: self.root,
             dirty: self.dirty,
             next_revision: self.next_revision,
+            inline_selects: self.inline_selects,
             epoch: self.epoch,
             actions: self.actions.stage_allocations(),
             temporary_rows: self.temporary_rows.clone(),
@@ -1074,6 +1077,7 @@ impl AppTree {
             root: NodeId::from_raw(0, 0),
             dirty: false,
             next_revision: 0,
+            inline_selects: false,
             epoch: 0,
             actions: ActionRegistry::new(),
             temporary_rows: Vec::new(),
@@ -1123,6 +1127,17 @@ impl AppTree {
 
     pub fn clear_dirty(&mut self) {
         self.dirty = false;
+    }
+
+    /// Say that this host draws the options of a Select itself.
+    #[doc(hidden)]
+    pub fn keep_selects_inline(&mut self) {
+        self.inline_selects = true;
+    }
+
+    #[doc(hidden)]
+    pub fn selects_are_inline(&self) -> bool {
+        self.inline_selects
     }
 
     /// Bumped by [`AppTree::mark_dirty`] only (#229). A per-subtree render

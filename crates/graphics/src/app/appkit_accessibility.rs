@@ -783,8 +783,13 @@ fn native_nodes(
             {
                 AccessibilityRole::Group
             }
+            // The box of a Select's list that scrolls holds its options.
             (NodeKind::ScrollArea(_), AccessRole::ScrollView)
-                if region || panel.is_some() && runtime.parent == panel =>
+                if region
+                    || panel.is_some() && runtime.parent == panel
+                    || runtime.parent.is_some_and(|parent| {
+                        mikui_core::components::select::is_list_panel(tree, parent)
+                    }) =>
             {
                 AccessibilityRole::Group
             }

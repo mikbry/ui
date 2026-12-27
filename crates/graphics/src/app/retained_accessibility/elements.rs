@@ -138,6 +138,8 @@ pub(in crate::app) struct Details {
     /// Triggers whose press neither opens nor closes their panel.
     pub(in crate::app) press_apart: HashSet<NativeNodeId>,
     pub(in crate::app) choices: Choices<NativeNodeId>,
+    /// The control of each list made of nodes, which does not hang from it.
+    lists: HashMap<NativeNodeId, NativeNodeId>,
     /// Triggers that open a preview or navigation links, which is no popup:
     /// no menu, list or dialog.
     plain: HashSet<NativeNodeId>,
@@ -298,6 +300,29 @@ impl Details {
             if let Some(state) = editor_state(tree, source) {
                 let text = EditorText::new(tree, source, state);
                 details.editors.insert(node.id, text);
+            }
+            // The list of a Select and its items are nodes of their own.
+            if matches!(
+                node.role,
+                AccessRole::ListBox | AccessRole::ListBoxOption(_)
+            ) {
+                let found = select::list_trigger(tree, source)
+                    .and_then(|trigger| Some((trigger, controls.get(&trigger)?)));
+                if let Some((trigger, (control, values))) = found {
+                    if node.role == AccessRole::ListBox {
+                        details.lists.insert(node.id, *control);
+                    } else if let Some(index) = select::list_items(tree, trigger)
+                        .iter()
+                        .position(|&(item, _)| item == source)
+                    {
+                        let key = Key {
+                            index,
+                            label: node.name.clone().unwrap_or_default(),
+                            value: values.get(index).cloned().flatten(),
+                        };
+                        details.choices.rows.insert(node.id, (*control, key));
+                    }
+                }
             }
             if modal == Some(source)
                 && matches!(node.role, AccessRole::Dialog | AccessRole::AlertDialog)
@@ -526,7 +551,8 @@ pub(in crate::app) fn element(
     described_by.retain(published);
     // A list hangs from its control, which holds the choice.
     let selection = (control == Control::List).then(|| {
-        let held = node.parent.and_then(|id| details.choices.control(id));
+        let holder = details.lists.get(&node.id).copied().or(node.parent);
+        let held = holder.and_then(|id| details.choices.control(id));
         let (multiple, chosen) = held.unwrap_or_default();
         Selection {
             multiple,
