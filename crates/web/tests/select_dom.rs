@@ -288,6 +288,51 @@ fn a_press_on_the_open_trigger_and_outside_the_list_close_it() {
     assert!(!backdrop.matches(":popover-open").unwrap());
 }
 
+/// Such a browser does not know the `popover` attribute, so it hides nothing.
+#[wasm_bindgen_test]
+fn a_closed_list_does_not_cover_the_page_without_the_popover_api() {
+    let page = Page::new(fruit());
+    let trigger = page.trigger();
+    let popups = [".select-backdrop", ".select-positioner"].map(|popup| page.find(popup));
+    let at = |element: &Element| {
+        let rect = element.get_bounding_client_rect();
+        document()
+            .element_from_point(
+                (rect.left() + rect.width() / 2.) as f32,
+                (rect.top() + rect.height() / 2.) as f32,
+            )
+            .expect("an element on the screen")
+    };
+    for popup in &popups {
+        // Shadow the platform method on this one instance only.
+        assert!(js_sys::Reflect::set(popup, &"showPopover".into(), &JsValue::UNDEFINED).unwrap());
+    }
+    for _ in 0..2 {
+        for popup in &popups {
+            popup.remove_attribute("popover").unwrap();
+        }
+        assert!(
+            trigger.contains(Some(&at(&trigger))),
+            "a closed list covers the page"
+        );
+        for popup in &popups {
+            assert_eq!(popup.get_bounding_client_rect().width(), 0.);
+        }
+
+        press(&trigger);
+        for popup in &popups {
+            assert!(popup.get_bounding_client_rect().width() > 0.);
+        }
+        let cherry = page.item("Cherry");
+        assert!(
+            cherry.contains(Some(&at(&cherry))),
+            "the backdrop covers the open list"
+        );
+        press(&cherry);
+        assert_eq!(page.shown_value(), "Cherry");
+    }
+}
+
 #[wasm_bindgen_test]
 fn keys_open_move_choose_and_dismiss_each_once() {
     let page = Page::new(fruit());

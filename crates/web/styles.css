@@ -3663,9 +3663,16 @@
     border: 0;
     background: transparent;
     overflow: visible;
+    /* A browser without popovers does not hide a closed one. */
+    display: none;
   }
   :where(.select-positioner:popover-open, .select-backdrop:popover-open) { display: block; }
-  :where(.select-positioner[data-mikui-fixed-popup], .select-backdrop[data-mikui-fixed-popup]) { z-index: 50; }
+  :where(.select-positioner[data-mikui-fixed-popup], .select-backdrop[data-mikui-fixed-popup]) {
+    display: block;
+    z-index: 50;
+  }
+  /* The backdrop comes later in the document and must stay under the list. */
+  :where(.select-positioner[data-mikui-fixed-popup]) { z-index: 51; }
   :where(.select-backdrop) {
     inset: 0;
     width: 100%;
