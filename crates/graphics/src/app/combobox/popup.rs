@@ -132,15 +132,18 @@ impl Popup {
         // #1240: `WgpuApp`-only, after the walk; its own `Linear` blend over
         // its walk root backdrop.
         let backdrop = app.chrome_backdrop();
+        let highlight = visible
+            .iter()
+            .position(|&i| model.is_selected(i) && !model.is_item_disabled(i));
+        // A run of the view can move the highlight too.
+        let moved = highlight.is_some() && highlight != app.comboboxes.highlight;
+        app.comboboxes.highlight = highlight;
         let scroll = &mut app.comboboxes.scroll;
         let extent = row_height * count as f32;
         let resized = scroll.viewport_len() != extent;
         scroll.set_extent(visible.len() as f32 * row_height, extent);
-        if reveal || resized {
-            if let Some(position) = visible
-                .iter()
-                .position(|&i| model.is_selected(i) && !model.is_item_disabled(i))
-            {
+        if reveal || resized || moved {
+            if let Some(position) = highlight {
                 scroll.ensure_visible(position as f32 * row_height, row_height);
             } else {
                 scroll.scroll_to_start();
