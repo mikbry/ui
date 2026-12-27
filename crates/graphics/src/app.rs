@@ -83,6 +83,8 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 pub(crate) mod animation;
 #[cfg(winit_shell)]
 mod effects;
+#[cfg(all(test, winit_shell))]
+mod renderer_added_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
