@@ -149,7 +149,7 @@ async function readReference(url, spec, instances, page, pointers, passes, state
       });
       if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].id}`);
     }
-  });
+  }, { coldStart: true });
 }
 
 const mouse = (cdp, type, { x, y }, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
@@ -495,7 +495,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
-  });
+  }, { coldStart: true });
 }
 
 // The tasks that check one theme and direction, and what to add up after them.
@@ -557,7 +557,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     await withPage(`${origin}/${address}`, async cdp => {
       const found = await evaluate(cdp, `(${parse})(${JSON.stringify(used)})`);
       used.forEach((color, i) => colors.set(color, found[i]));
-    });
+    }, { coldStart: true });
   };
   const tasks = MODES.flatMap(mode => page.states.map(state => () => readCanvas(
     `${origin}/webgpu.html${query}${mode.query}`, mode, spec,
