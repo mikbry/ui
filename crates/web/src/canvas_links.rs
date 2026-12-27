@@ -263,24 +263,13 @@ impl CanvasApp {
                 self.core.tree(),
                 trigger,
             ) == Some(id);
-            if let Some(anchor) = self
-                .links
-                .anchor(id)
-                .filter(|anchor| is_modal_link && !anchor.matches(":focus").unwrap_or(false))
-                .cloned()
+            if is_modal_link
+                && self
+                    .links
+                    .anchor(id)
+                    .is_some_and(|anchor| !anchor.matches(":focus").unwrap_or(false))
             {
-                let owner = self.self_weak.clone();
-                let callback = Closure::once_into_js(move || {
-                    if owner.upgrade().is_some_and(|app| {
-                        app.try_borrow()
-                            .is_ok_and(|state| state.interaction.focused_node == Some(id))
-                    }) {
-                        let _ = anchor.focus();
-                    }
-                });
-                if let Some(window) = web_sys::window() {
-                    let _ = window.request_animation_frame(callback.unchecked_ref());
-                }
+                self.request_page_focus(id);
             }
         }
         false

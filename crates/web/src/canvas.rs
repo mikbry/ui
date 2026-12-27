@@ -909,6 +909,7 @@ impl CanvasApp {
             }));
             (result, notifications)
         });
+        Self::settle_page_focus(owner);
         for notify in notifications {
             notify();
         }

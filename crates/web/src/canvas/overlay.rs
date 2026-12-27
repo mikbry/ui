@@ -20,6 +20,8 @@ pub(super) struct Input {
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
     clock: Option<Wakeup>,
+    /// Where the page's focus goes at the end of [`CanvasApp::update`].
+    page_focus: Option<NodeId>,
 }
 
 /// One cancellable browser wakeup per canvas. The transition and its
@@ -756,29 +758,22 @@ impl CanvasApp {
         let changed = sync_text_field_focus_for_tab(self.core.tree_mut(), target);
         self.restart_caret_blink_if_newly_focused(changed);
         self.sync_focus_ring_fade_anchor(changed);
-        // Link proxies do not exist until the new scene and its hit boxes
-        // have been installed. Focus after the enclosing borrow is dropped.
+        self.request_page_focus(target);
+    }
+
+    /// Moves the page's focus to `target`, a link's anchor or else the canvas,
+    /// once the scene that holds it is there and the borrow of `self` is over:
+    /// at the end of [`Self::update`], so that the next key finds it. Closing a
+    /// panel removes a focused anchor, and until then keys go to the body.
+    ///
+    /// The next frame does it again: the browser focuses what was pressed after
+    /// the handlers of that press.
+    pub(super) fn request_page_focus(&mut self, target: NodeId) {
+        self.overlay.page_focus = Some(target);
         let owner = self.self_weak.clone();
         let callback = Closure::once_into_js(move || {
-            let Some(owner) = owner.upgrade() else { return };
-            let focus = Self::update(&owner, |app| {
-                if app.interaction.focused_node != Some(target) {
-                    return None;
-                }
-                if app.scroll_into_view(target) {
-                    app.rebuild_and_render();
-                }
-                Some((app.links.anchor(target).cloned(), app.canvas.clone()))
-            });
-            let Some((anchor, canvas)) = focus else {
-                return;
-            };
-            if let Some(anchor) = anchor {
-                if !anchor.matches(":focus").unwrap_or(false) {
-                    let _ = anchor.focus();
-                }
-            } else if !canvas.matches(":focus").unwrap_or(false) {
-                let _ = canvas.focus();
+            if let Some(owner) = owner.upgrade() {
+                Self::move_page_focus(&owner, target);
             }
         });
         if let Some(window) = self
@@ -787,6 +782,39 @@ impl CanvasApp {
             .and_then(|doc| doc.default_view())
         {
             let _ = window.request_animation_frame(callback.unchecked_ref());
+        }
+    }
+
+    pub(super) fn settle_page_focus(owner: &RefCell<Self>) {
+        // Taken first: moving focus runs listeners that update again.
+        let target = match owner.try_borrow_mut() {
+            Ok(mut app) => app.overlay.page_focus.take(),
+            Err(_) => return,
+        };
+        if let Some(target) = target {
+            Self::move_page_focus(owner, target);
+        }
+    }
+
+    fn move_page_focus(owner: &RefCell<Self>, target: NodeId) {
+        let focus = Self::update(owner, |app| {
+            if app.interaction.focused_node != Some(target) {
+                return None;
+            }
+            if app.scroll_into_view(target) {
+                app.rebuild_and_render();
+            }
+            Some((app.links.anchor(target).cloned(), app.canvas.clone()))
+        });
+        let Some((anchor, canvas)) = focus else {
+            return;
+        };
+        if let Some(anchor) = anchor {
+            if !anchor.matches(":focus").unwrap_or(false) {
+                let _ = anchor.focus();
+            }
+        } else if !canvas.matches(":focus").unwrap_or(false) {
+            let _ = canvas.focus();
         }
     }
 
