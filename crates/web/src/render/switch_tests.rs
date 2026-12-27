@@ -411,6 +411,35 @@ fn the_caption_of_a_field_names_a_switch_that_has_a_name_of_its_own() {
     assert_eq!(alone.get_attribute("aria-label").as_deref(), Some("Own"));
 }
 
+/// Two `<label>`s would name it "Caption Own".
+#[wasm_bindgen_test]
+fn the_caption_of_a_field_alone_names_a_switch_with_a_label_of_its_own() {
+    if web_sys::window().is_none() {
+        return;
+    }
+    let labelled = || Switch::new().label("Own");
+    let page = Page::new(
+        Mikui::new()
+            .child(Field::new("Caption", labelled()))
+            .child(labelled()),
+        "",
+    );
+    let field = page.element(0);
+    let input = find(&field, "input");
+    let caption = find(&field, "label[data-slot=field-label]");
+    assert_eq!(caption.text_content().as_deref(), Some("Caption"));
+    assert_eq!(input.get_attribute("aria-labelledby"), Some(caption.id()));
+    let own = find(&field, ".toggle-label");
+    assert_eq!(own.text_content().as_deref(), Some("Own"));
+    let input: HtmlInputElement = input.unchecked_into();
+    for (label, checked) in [(caption, true), (own, false)] {
+        label.click();
+        assert_eq!(input.checked(), checked);
+    }
+    let alone = find(&page.element(1), "input");
+    assert_eq!(alone.get_attribute("aria-labelledby"), None);
+}
+
 #[wasm_bindgen_test]
 fn a_press_anywhere_on_a_choice_card_toggles_once() {
     if web_sys::window().is_none() {

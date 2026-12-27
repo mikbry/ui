@@ -1384,10 +1384,12 @@ screenshots and the same in-page self-checks through the shared CDP
 harness, for hosts where CLI screenshot capture cannot produce frames.
 
 Checks that use `withPage` leave no browser behind: `browser-watcher.mjs`, one
-small process per browser, ends it and removes its profile folder when the
-script that launched it is gone, also after a `SIGKILL` of that script.
+small process per browser, ends it with its helper processes and removes its
+profile folder when the script that launched it is gone, also after a `SIGKILL`
+of that script.
 `verify-browser-startup.mjs` proves it in real Chrome (`CHROME_BIN`) for a
-normal end, an error, `process.exit`, `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGKILL`.
+normal end, an error, `process.exit`, `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGKILL`,
+and for helper processes that outlive their browser.
 
 After building, `node examples/shadcn-parity/verify-browser-startup.mjs`
 checks the shared CDP launcher's spawn error, early exit/signal, retained
