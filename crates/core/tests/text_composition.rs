@@ -8,9 +8,10 @@ use std::rc::Rc;
 use common::*;
 use mikui_core::components::input_otp::InputOtp;
 use mikui_core::components::{
-    textarea, view_input::EditorInput, view_input::EditorProjection, Field, Mikui, TextField,
-    Textarea, ViewUpdate,
+    textarea, view_input::EditorInput, view_input::EditorProjection, Field, Mikui, Text, TextField,
+    Textarea, View, ViewUpdate,
 };
+use mikui_core::interaction::InteractionState;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 type Log = Rc<RefCell<Vec<String>>>;
@@ -499,6 +500,31 @@ fn a_write_of_the_ended_one_time_code_wins_over_the_held_one() {
         assert_eq!(text(&screen.live.borrow(), editor), "12", "case {case}");
         assert!(log.borrow().is_empty(), "case {case}");
     }
+}
+
+#[test]
+fn selecting_text_elsewhere_keeps_a_held_one_time_code() {
+    let mut app = Mikui::new()
+        .child(InputOtp::new(4).value("12").display_slots())
+        .child(View::new().selectable(true).child(Text::new("elsewhere")));
+    let tree = app.tree_mut();
+    let children = tree.get(tree.root()).unwrap().children.clone();
+    let (root, container) = (children[0], children[1]);
+    let editor = editors(tree)[0];
+    tree.focus_text_field(editor);
+    refresh_code(tree, root);
+    tree.begin_text_composition(editor);
+    tree.edit_text_field(editor, "12-", 3, Some(0));
+    tree.set_text_field_value(editor, "5678", 4, None);
+    tree.end_text_composition(editor);
+    // It clears the range in the field, and writes no text.
+    let mut state = InteractionState::default();
+    state.bind(tree);
+    assert!(state.select_all(tree, container));
+    assert!(matches!(&tree.get(editor).unwrap().kind,
+        NodeKind::TextField(field) if field.anchor.is_none()));
+    refresh_code(tree, root);
+    assert_eq!(text(tree, editor), "5678");
 }
 
 #[test]

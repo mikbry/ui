@@ -1449,7 +1449,8 @@ fn clear_field_range(tree: &mut AppTree, focused: Option<NodeId>) {
             // A composing editor keeps what it shows.
             if field.anchor.is_some() && !tree.is_composing(id) {
                 let (value, caret) = (field.value.clone(), field.caret);
-                tree.set_text_field_value(id, &value, caret, None);
+                // The user's change: no program write that wins over a held one.
+                tree.edit_text_field(id, &value, caret, None);
             }
         }
     }
