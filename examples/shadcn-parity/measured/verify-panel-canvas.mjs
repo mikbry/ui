@@ -75,9 +75,7 @@ export async function canvasPositions(tools, component, placed, canvas, folder) 
           continue;
         }
         const point = { x: one.trigger.x + one.trigger.width / 2, y: one.trigger.y + one.trigger.height / 2 };
-        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-          await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
-        }
+        await pressAt(cdp, point);
         await evaluate(cdp, frames, { awaitPromise: true });
         const [open] = await lists(cdp);
         if (!open?.open) {
@@ -196,6 +194,15 @@ async function referencePixels(cdp, spec, instance, state, spots) {
 const api = body => `(async () => { const api = ${CANVAS_API}; ${body} })()`;
 const read = (cdp, body) => evaluate(cdp, api(body), { awaitPromise: true });
 const mouse = (cdp, type, point, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, ...point, ...extra });
+// The press and the release are sent together: a press held for long is another
+// gesture, and a busy machine can take that long between two calls.
+async function pressAt(cdp, point) {
+  await mouse(cdp, 'mouseMoved', point);
+  await Promise.all([
+    mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 }),
+    mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 }),
+  ]);
+}
 async function key(cdp, name, code) {
   for (const type of ['keyDown', 'keyUp']) {
     await cdp.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
@@ -209,9 +216,7 @@ const away = { x: 1, y: 1 };
 async function openOnCanvas(cdp, lists, state, item, differ) {
   const [closed] = await lists(cdp);
   const point = middle(closed.trigger);
-  await mouse(cdp, 'mouseMoved', point);
-  await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
-  await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+  await pressAt(cdp, point);
   await evaluate(cdp, frames, { awaitPromise: true });
   let [now] = await lists(cdp);
   if (!now.open) return differ('open', true, false);

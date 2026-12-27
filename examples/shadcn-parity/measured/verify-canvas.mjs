@@ -239,8 +239,12 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
         for (const instance of reachable.filter(i => i.opens)) {
           const point = centre(rest.get(instance.id), pass);
           await mouse(cdp, 'mouseMoved', point);
-          await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
-          await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+          // Together: a press held for long is another gesture, and a busy
+          // machine can take that long between two calls.
+          await Promise.all([
+            mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 }),
+            mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 }),
+          ]);
           await mouse(cdp, 'mouseMoved', away);
           const open = (await nodes()).get(instance.id);
           if (open.props.open !== true) missing(instance, 'never opened');
