@@ -202,3 +202,51 @@ fn radio_fields_deliver_reentrant_changes_in_order_and_protect_focus() {
         .unwrap();
     wrapper.remove();
 }
+
+/// An invalid radio's circle looks the same with and without focus, so its row
+/// has to show the focus.
+#[wasm_bindgen_test]
+fn an_invalid_radio_shows_a_line_round_its_row_on_focus() {
+    use mikui_core::components::RadioItem;
+    let doc = document();
+    let body = doc.body().unwrap();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(include_str!("../styles.css")));
+    body.append_child(&style).unwrap();
+    for selected in [None, Some("a")] {
+        let mut group = RadioGroup::fields("Choices")
+            .invalid(true)
+            .item(RadioItem::new("a", "A"));
+        if let Some(value) = selected {
+            group = group.default_value(value);
+        }
+        let (tree, _) = CoreMikui::new().child(group).into_parts();
+        let tree = Rc::new(RefCell::new(tree));
+        let registry = WebRendererRegistry::with_defaults();
+        let wrapper = render_tree(&tree.borrow(), &doc, &registry, "", &tree).unwrap();
+        body.append_child(&wrapper).unwrap();
+        let find = |selector: &str| wrapper.query_selector(selector).unwrap().unwrap();
+        let row = find("[data-slot='radio-group-item']")
+            .dyn_into::<web_sys::HtmlElement>()
+            .unwrap();
+        let circle = find("[data-slot='radio-group-indicator']");
+        let read = |element: &web_sys::Element, name: &str| {
+            let style = web_sys::window().unwrap().get_computed_style(element);
+            style.unwrap().unwrap().get_property_value(name).unwrap()
+        };
+        let halo = read(&circle, "outline");
+        assert_eq!(read(&row, "outline-style"), "none", "{selected:?}");
+
+        let options = js_sys::Object::new();
+        js_sys::Reflect::set(&options, &"focusVisible".into(), &true.into()).unwrap();
+        row.focus_with_options(options.unchecked_ref()).unwrap();
+        assert!(row.matches(":focus-visible").unwrap());
+        let line = ["outline-style", "outline-width", "outline-offset"];
+        assert_eq!(line.map(|name| read(&row, name)), ["solid", "2px", "3px"]);
+        assert_eq!(read(&row, "outline-color"), "oklch(0.708 0 0)");
+        // The error halo stays the only one round the circle.
+        assert_eq!(read(&circle, "outline"), halo);
+        wrapper.remove();
+    }
+    style.remove();
+}

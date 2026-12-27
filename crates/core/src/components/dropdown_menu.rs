@@ -34,6 +34,7 @@ pub struct DropdownMenu {
     trigger: Button,
     prefer_above: bool,
     reflect_choice: bool,
+    ring_border: bool,
     content: MenuContent,
     recipe: MenuRecipe,
     origin: crate::origin::Origin,
@@ -50,6 +51,7 @@ impl DropdownMenu {
             trigger,
             prefer_above: false,
             reflect_choice: false,
+            ring_border: false,
             content: MenuContent::default(),
             recipe: mikui_style::dropdown_menu::menu(),
         }
@@ -57,6 +59,12 @@ impl DropdownMenu {
     /// Reflect a single radio group's checked label on the trigger.
     pub(crate) fn reflect_choice(mut self) -> Self {
         self.reflect_choice = true;
+        self
+    }
+    /// The trigger takes a border in the ring colour on focus in dark too, where
+    /// an outline button keeps its own.
+    pub(crate) fn ring_border(mut self) -> Self {
+        self.ring_border = true;
         self
     }
     pub(crate) fn selected_index(tree: &AppTree, root: NodeId) -> Option<usize> {
@@ -364,13 +372,14 @@ impl LowerToTree for DropdownMenu {
         let mut reflected = None;
         let result = tree.with_owned_actions(root, |tree| {
             let trigger = self.trigger.lower_to_tree(tree, root, registry)?;
-            tree.set_presentation(
-                trigger,
-                ElementAttributes(vec![
-                    ("data-slot", "dropdown-menu-trigger".into()),
-                    ("aria-haspopup", "menu".into()),
-                ]),
-            );
+            let mut attributes = vec![
+                ("data-slot", "dropdown-menu-trigger".into()),
+                ("aria-haspopup", "menu".into()),
+            ];
+            if self.ring_border {
+                attributes.push(("data-focus-border", "ring".into()));
+            }
+            tree.set_presentation(trigger, ElementAttributes(attributes));
             if self.reflect_choice {
                 tree.set_presentation(trigger, ChoiceLabel);
                 if let Some(mikui_runtime::NodeKind::Button(button)) =
