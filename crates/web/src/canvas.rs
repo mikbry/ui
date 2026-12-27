@@ -9289,20 +9289,21 @@ fn painted_lines(app: &CanvasApp, id: Option<NodeId>) -> Option<Vec<serde_json::
     )
 }
 
-/// The corner radius of what the last frame painted over a modal node's box.
+/// The corner radius of what the last frame painted over a modal node's box. A
+/// button's fill stops inside its transparent border, 1 px in from the box.
 fn painted_radius(app: &CanvasApp, id: NodeId) -> Option<f32> {
     let rect = app.layouts.iter().find(|layout| layout.node == id)?.rect;
     app.modal_paint
         .iter()
         .find_map(|primitive| match primitive {
-            Primitive::Quad(quad)
-                if (quad.rect.origin.y - rect.origin.y).abs() < 1.5
+            Primitive::Quad(quad) => [0.0, 1.0].into_iter().find_map(|border: f32| {
+                let rect = rect.expand(-border);
+                ((quad.rect.origin.y - rect.origin.y).abs() < 1.5
                     && (quad.rect.origin.x - rect.origin.x).abs() < 0.5
                     && (quad.rect.size.width - rect.size.width).abs() < 0.5
-                    && (quad.rect.size.height - rect.size.height).abs() < 0.5 =>
-            {
-                Some(quad.corner_radii.top_left)
-            }
+                    && (quad.rect.size.height - rect.size.height).abs() < 0.5)
+                    .then_some(quad.corner_radii.top_left + border)
+            }),
             _ => None,
         })
 }

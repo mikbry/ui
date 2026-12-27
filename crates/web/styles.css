@@ -12,6 +12,13 @@
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
+  /* The reference gives every element ring/50 as its outline colour, so an
+     outline the browser draws itself is themed too. Colour only. It comes first:
+     every outline a component sets below wins. Forced colours replace it. */
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content), :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) *) {
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
   :where([data-mikui-accent="blue"]) {
     --primary: oklch(0.488 0.243 264.376);
     --primary-foreground: oklch(0.97 0.014 254.604);
@@ -270,6 +277,8 @@
     outline: 2px solid var(--ring, oklch(0.708 0 0));
     outline-offset: -2px;
   }
+  /* The reference shows no ring on a Menubar trigger; keyboard users need one. */
+  :where(.mikui-menubar-trigger:focus-visible) { outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent); }
 
   :where(.mikui-menubar [aria-disabled="true"], .mikui-context-popup > :disabled) {
     opacity: 0.5;
@@ -604,8 +613,9 @@
   /* #387: Chrome makes an `overflow-y: auto` container natively keyboard-
      focusable (so arrow keys can scroll it) with no explicit `tabindex`,
      but without a `:focus-visible` rule of its own it paints the browser's
-     native blue outline instead of the themed ring every other focusable
-     component gets. Same recipe as `.text-field:focus-visible` below.
+     outline instead of the themed ring every other focusable component gets.
+     The ring of `.text-field:focus-visible` below, without its border colour:
+     the reference only adds the ring here.
      `outline: 2px solid transparent` (not `none`) is a required
      `forced-colors` fallback, not dead code — Windows High Contrast /
      `forced-colors: active` strips `box-shadow` entirely, so a keyboard
@@ -616,7 +626,6 @@
      (`focus-visible:outline-1`, see examples/shadcn-parity/shadcn.html)
      rely on. */
   :where(.scroll-area:focus-visible) {
-    border-color: var(--ring, oklch(0.708 0 0));
     outline: 2px solid transparent;
     outline-offset: 2px;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
@@ -977,7 +986,12 @@
     background: var(--accent, oklch(0.97 0 0));
     color: var(--accent-foreground, oklch(0.205 0 0));
   }
-  :where(.mikui-toggle:focus-visible) { z-index: 1; outline: 2px solid var(--ring, oklch(0.708 0 0)); }
+  :where(.mikui-toggle:focus-visible) {
+    z-index: 1;
+    outline: 2px solid transparent;
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
   :where(.mikui-toggle:disabled) { opacity: .5; }
   @media (forced-colors: active) {
     :where(.mikui-toggle[data-state="on"]) { outline: 2px solid Highlight; outline-offset: -4px; }
@@ -1035,6 +1049,13 @@
     font-weight: 500;
     cursor: pointer;
     transition: color 0.15s, background-color 0.15s;
+  }
+
+  :where(.segmented-select-option:focus-visible) {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
 
   :where(.segmented-select-option:first-child) {
@@ -2215,6 +2236,7 @@
     border-color: var(--button-focus-border);
     box-shadow: 0 0 0 var(--button-focus-width) var(--button-focus-ring);
   }
+  :where(.btn[data-size][data-focus-border="ring"]:focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
   :where(.btn[data-size]:not(:disabled, [aria-disabled="true"]):hover) {
     background-color: var(--button-hover-fill);
     color: var(--button-hover-text);
@@ -2848,8 +2870,10 @@
       padding-inline: .5rem .25rem;
       border: 1px solid var(--input);
       border-radius: var(--radius-lg, .625rem);
-      &:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 30%, transparent); }
+      &:focus-within { border-color: var(--ring); outline: 2px solid transparent; box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
       &:has(input[aria-invalid="true"]) { border-color: var(--destructive); }
+      &:has(input[aria-invalid="true"]):focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 20%, transparent); }
+      &:where(.dark *):has(input[aria-invalid="true"]):focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 40%, transparent); }
       &:has(input:disabled) { opacity: .5; }
     }
     & .combobox-input {
@@ -3155,6 +3179,85 @@
     box-shadow:
       0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent),
       0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+  }
+}
+
+@property --mikui-focus-shadow { syntax: "*"; inherits: false; }
+
+/* The reference's focus ring on the controls that have no rule of their own
+   above: a 3px ring at ring/50 and the border in --ring. The transparent outline
+   shows in forced colours, which drop shadows. After the Button recipe, so that
+   the Breadcrumb rule wins. */
+@layer mikui-defaults {
+  /* These draw their 1px line as an inline shadow, which reads this variable, so
+     a rule here or in the application can replace it without `!important`. */
+  :where(.mikui-item:is(a, button):focus-visible) {
+    outline: 2px solid transparent;
+    border-color: var(--ring, oklch(0.708 0 0));
+    --mikui-focus-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow: var(--mikui-focus-shadow);
+  }
+  :where([data-slot="navigation-menu-trigger"]:focus-visible, [data-slot="navigation-menu-link"]:focus-visible) {
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  /* The field of a button Combobox shows the ring; beside an input the toggle is
+     a Tab stop of its own and keeps the default outline. */
+  :where(.combobox[data-combobox-button] .combobox-toggle:focus-visible) { outline: 2px solid transparent; }
+  /* An invalid choice keeps its destructive ring, and a checked invalid radio
+     its primary line, as in the reference. */
+  :where([data-slot="radio-group-item"], [data-slot="questionnaire-choice"], .radio-group-option input[type="radio"]):where([aria-invalid="true"]) {
+    --mikui-focus-line: var(--destructive, oklch(0.577 0.245 27.325));
+    --mikui-focus-halo: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(.dark [data-slot="radio-group-item"], .dark [data-slot="questionnaire-choice"], .dark .radio-group-option input[type="radio"]):where([aria-invalid="true"]) {
+    --mikui-focus-halo: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  /* Its circle shows the halo as an outline already, with or without focus. */
+  :where([data-slot="radio-group-item"][aria-invalid="true"]) { --mikui-focus-halo: transparent; }
+  :where([data-slot="radio-group-item"][aria-invalid="true"][aria-checked="true"]) { --mikui-focus-line: var(--primary, oklch(0.205 0 0)); }
+  /* A native radio draws its own circle; the ring follows it. */
+  :where(.radio-group-option input[type="radio"]:focus-visible) {
+    border-radius: 50%;
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
+  }
+  /* A radio item rings its circle. */
+  :where([data-slot="pagination-link"]:focus-visible) {
+    outline: 2px solid transparent;
+    --mikui-focus-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow: var(--mikui-focus-shadow);
+  }
+  :where([data-slot="questionnaire-choice"]:focus-visible) {
+    outline: 2px solid transparent;
+    --mikui-focus-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
+    box-shadow: var(--mikui-focus-shadow);
+  }
+  :where([data-slot="radio-group-item"]:focus-visible) { outline: 2px solid transparent; }
+  :where([data-slot="radio-group-item"]:focus-visible > [data-slot="radio-group-indicator"]) {
+    --mikui-focus-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
+    box-shadow: var(--mikui-focus-shadow);
+  }
+  /* An invalid one looks the same without focus, so its row takes a line of its
+     own, clear of the 3px error halo. The reference shows nothing here. */
+  :where([data-slot="radio-group-item"][aria-invalid="true"]:focus-visible) {
+    outline: 2px solid var(--ring, oklch(0.708 0 0));
+    outline-offset: 3px;
+  }
+  /* The reference's tab also has a solid 1px outline. */
+  :where(.tabs-trigger:focus-visible) {
+    outline: 1px solid var(--ring, oklch(0.708 0 0));
+    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(.tabs-trigger-active:focus-visible) {
+    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent), 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  }
+  /* A Breadcrumb link is a plain link in the reference: the browser's own
+     outline, in the default colour, and no Button ring. */
+  :where([data-slot="breadcrumb-item"] > a.btn-link:focus-visible) {
+    outline: 1px auto color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    border-color: var(--button-border);
+    box-shadow: none;
   }
 }
 

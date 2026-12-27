@@ -39,20 +39,12 @@ const at = (...indices) => widths.flatMap(width => indices.map(index => `${width
 // Dialog's own spacing around the body is compared as gaps, which hold.
 const inputs = 'the label and the input have their own heights here (input fields are not part of Dialog), '
   + 'so the body, and what follows it, differ by that much';
-const inset = "the reference's buttons clip their fill inside a transparent 1 px border; the canvas fills "
-  + 'the whole button';
-const ring = "the canvas mixes a button's half-transparent focus ring in linear light, a browser on sRGB values";
 const moved = (host, key, fields) => listed(host, [key], inputs, fields);
 const differences = [
   // Demo and the right-to-left example have two footer buttons, Share one.
   ...at(0, 5).flatMap(key => moved('gpu', key, ['button 1.y'])),
   ...at(0, 1, 5).flatMap(key => moved('gpu', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
   ...at(1).flatMap(key => moved('dom', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
-  ...['light', 'dark'].flatMap(theme => [
-    ...listed(`gpu ${theme}`, painted, inset, ['close hover border']),
-    ...listed(`gpu ${theme}`, painted, ring, ['close focus ring', 'close focus corner at 1',
-      'close focus far corner at 1']),
-  ]),
 ];
 
 // The open panel of a DOM page, in window coordinates, its parts relative to it.
@@ -380,16 +372,6 @@ function comparePaint(host, theme, key, actual, reference) {
       actual[state].icon.box[i], reference[state].icon.box[i]));
     // Two rasterizers cover a thin slanted stroke's pixels a little differently.
     same(`icon ${state} colour`, actual[state].icon.stroke, reference[state].icon.stroke, 16);
-  }
-  // A listed colour differs by its cause and no further: these bound it.
-  if (host === 'gpu') {
-    const near = (what, ours, theirs, tolerance) => same(`${what}, bounded`, ours, theirs, tolerance);
-    // The unclipped fill is what a hovered button's border shows.
-    near('close hover border', actual.hover.colors.border, reference.hover.colors.fill, 2);
-    // Linear and sRGB mixing of the half-transparent ring are this far apart.
-    for (const name of ['ring', 'corner at 1', 'far corner at 1']) {
-      near(`close focus ${name}`, actual.focus.colors[name], reference.focus.colors[name], 18);
-    }
   }
   // The three states are told apart, or the comparisons above prove little.
   const colors = state => JSON.stringify(reference[state].colors);

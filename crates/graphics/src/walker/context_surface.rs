@@ -29,7 +29,11 @@ pub(super) fn paint(
             ctx.scene,
             rect,
             CornerRadii::all(radius),
-            theme.tokens.primary_ring.multiply_alpha(0.5),
+            crate::components::halo_color(
+                theme.tokens.primary_ring.multiply_alpha(0.5),
+                ctx.current_background,
+                ctx.blend_space,
+            ),
         );
     }
     let label = props["label"].as_str().unwrap_or_default();

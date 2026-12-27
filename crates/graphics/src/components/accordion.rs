@@ -10,7 +10,7 @@ use crate::types::{
 };
 use crate::walker::HitTestEntry;
 
-use super::button::{disabled_dim, emit_focus_ring, FOCUS_RING_HALO_ALPHA};
+use super::button::{disabled_dim, emit_focus_ring, halo_color, FOCUS_RING_HALO_ALPHA};
 
 use mikui_style::accordion::accordion;
 
@@ -164,14 +164,27 @@ pub(crate) fn trigger(ctx: &mut WgpuRenderCtx<'_>, node: &Node, props: &Value, l
         divider(ctx, rect);
     }
     if ctx.focused_node == Some(node.id) {
+        // A border in the ring colour inside the halo.
+        let ring = ctx.theme.tokens.primary_ring;
+        let focus_radius = ctx.theme.tokens.spacing.radius_relaxed;
+        ctx.scene.quad(Quad {
+            rect,
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(focus_radius),
+            stroke: Some(Stroke {
+                color: ring,
+                width: accordion(false).border,
+            }),
+        });
         emit_focus_ring(
             ctx.scene,
             rect,
-            radius,
-            ctx.theme
-                .tokens
-                .primary_ring
-                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            focus_radius,
+            halo_color(
+                ring.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                ctx.current_background,
+                ctx.blend_space,
+            ),
         );
     }
     ctx.hits.push(HitTestEntry {

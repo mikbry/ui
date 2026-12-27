@@ -197,12 +197,15 @@ fn native_frames(theme: WgpuTheme, mut check: impl FnMut(&str, &Scene, &Scene)) 
             quads[2].rect.origin.x = 19.0 + 138.0 * fraction;
             let mut expected = legacy_scene(scene.viewport, quads);
             if app.focused_node == Some(hit.node) {
-                crate::widgets::emit_focus_ring(
-                    &mut expected,
-                    quads[2].rect,
-                    8.0,
-                    theme.tokens.primary_ring,
+                // The thumb ring is `ring/50`, which CSS mixes in sRGB over
+                // the page: half the ring plus half the page per channel. A
+                // linear target takes the alpha that shows the same pixel.
+                let ring = crate::components::halo_color(
+                    theme.tokens.primary_ring.multiply_alpha(0.5),
+                    crate::walker::seed_ambient_background(&theme, None),
+                    crate::components::BlendSpace::Linear,
                 );
+                crate::widgets::emit_focus_ring(&mut expected, quads[2].rect, 8.0, ring);
             }
             assert_eq!(scene.primitives[3..], expected.primitives[3..]);
             let mut chrome = scene.clone();

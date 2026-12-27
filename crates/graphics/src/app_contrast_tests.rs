@@ -395,7 +395,11 @@ fn metal_readback_for_font(sfnt: bool) {
             display(&page_pixel)
         );
         assert!(ratio >= 3.0);
-        assert_eq!(display(&ring_pixel), [188, 188, 0]);
+        // CSS mixes `ring/50` with the page in sRGB: 0.5 * 255 + 0.5 * 0.
+        assert!(display(&ring_pixel)
+            .iter()
+            .zip([128, 128, 0])
+            .all(|(&a, b)| a.abs_diff(b) <= 1));
         // Real hover and armed press retain input routing and paint active fill.
         let center = button.center();
         app.pointer.update_cursor_raw(

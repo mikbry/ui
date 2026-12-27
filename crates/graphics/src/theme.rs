@@ -247,7 +247,7 @@ mod oklch_to_color_tests {
             (
                 "destructive",
                 t.destructive,
-                crate::types::Color::rgba(1.0, 0.3912, 0.4039, 0.92),
+                crate::types::Color::rgba(1.0, 0.3912, 0.4039, 1.0),
             ),
             (
                 "secondary",
@@ -1617,8 +1617,7 @@ impl WgpuTheme {
             // alpha in here, because the web canvas draws on
             // `BlendSpace::SrgbDirect` and needs the CSS value (#1240).
             border: oklch_to_color(colors.border),
-            // --destructive: alpha kept at this backend's own 0.92.
-            destructive: oklch_to_color(colors.destructive).with_alpha(0.92),
+            destructive: oklch_to_color(colors.destructive), // --destructive
             // shadcn's Button destructive variant hardcodes its label to
             // `text-white` (no `--destructive-foreground` CSS variable in
             // the pinned theme) — matched literally here, same on `light()`.

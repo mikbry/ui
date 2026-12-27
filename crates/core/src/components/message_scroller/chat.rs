@@ -305,6 +305,7 @@ impl Mount<'_> {
                     .rounded(true)
                     .icon(ButtonIconPosition::Start, glyph(Glyph::Plus));
                 let menu = DropdownMenu::new(trigger)
+                    .ring_border()
                     .entries(entries)
                     .prefer_above(true)
                     .width(MenuWidth::Wide);
