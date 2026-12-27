@@ -90,10 +90,11 @@ pub(super) fn listing(name: &str) -> Option<&'static str> {
         }
         "Select (Select::new().option)" => {
             r#"  StaticText "Text before" <- Text(Text before)
-  ComboBox - focus=0 actions=[Press] <- Custom(select) <panel>
-    ListBox - <- Custom(select) <panel>
-    ListBoxOption(true) "One" actions=[Press] <- Custom(select) <panel>
-    ListBoxOption(false) "Two" actions=[Press] <- Custom(select) <panel>
+  Generic - <- View
+    ComboBox - focus=0 actions=[Press] <- Custom(select) <panel>
+      ListBox - <- Custom(select) <panel>
+      ListBoxOption(true) "One" actions=[Press] <- Custom(select) <panel>
+      ListBoxOption(false) "Two" actions=[Press] <- Custom(select) <panel>
   Button "After" focus=1 actions=[Press] <- Button(After)
 "#
         }

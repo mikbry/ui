@@ -836,8 +836,8 @@ uses `Select::native("Fruit")`, with `SelectOption::new(value, label)` and
 `group`. Option indices count real choices, including disabled ones.
 A prompt has no committed index. Group headings never receive focus.
 `on_change` receives the original index and `on_value_change` receives the
-form value when a different choice is committed. Existing `Select::new().option(...)`
-controls keep their index values and appearance.
+form value when a different choice is committed. `Select::new()` is another
+control, a Select with a list of its own.
 
 - In the [web showcase](../web-showcase/README.md#native-select), the browser owns
   the popup, typeahead, validation and form submission.

@@ -2066,8 +2066,9 @@ fn write_field_update(
     }
     crate::render::sync_field_messages(field, update.invalid).map_err(DomUpdateError::Dom)?;
     if let Some(label) = label {
-        let class = tree
-            .get(update.label)
+        let class = update
+            .label
+            .and_then(|id| tree.get(id))
             .map(|node| node.class.raw().to_owned())
             .unwrap_or_default();
         write_attributes(

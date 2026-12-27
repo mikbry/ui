@@ -126,10 +126,11 @@ MenuBar "Commands"
 Button "After" invoke
 == select
 Text "Text before"
-ComboBox invoke expanded value="One" controls=List:-
-  List one required
-    ListItem "One" invoke selected
-    ListItem "Two" invoke unselected
+Group
+  ComboBox invoke expanded value="One" controls=List:-
+    List one required
+      ListItem "One" invoke selected
+      ListItem "Two" invoke unselected
 Button "After" invoke
 == combobox
 Text "Text before"

@@ -1248,6 +1248,8 @@ impl WgpuApp {
         registry: WgpuRendererRegistry,
     ) -> Self {
         let mut app = Self::new(Scene::new(Size::new(1280.0, 720.0)));
+        let mut core = core;
+        mikui_core::components::overlay::keep_select_inline(core.tree_mut());
         app.core = Some(Rc::new(RefCell::new(core)));
         app.registry = Some(registry);
         app

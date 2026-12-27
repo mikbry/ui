@@ -270,6 +270,7 @@ fn select_open(run: impl Fn() + 'static) -> App {
         Select::new()
             .option("One")
             .option("Two")
+            .selected(0)
             .on_change(move |_| run()),
     );
     click_on(&app, |app| custom(app, "select"));

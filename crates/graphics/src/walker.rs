@@ -1497,7 +1497,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let Some(metrics) = tree.presentation::<mikui_style::element::LabelBox>(id) else {
+        let Some(metrics) = label_box(tree, id, props) else {
             return self.measure_custom(type_name, props, style, max_width_px);
         };
         let width = mikui_layout::explicit_width_px(style).unwrap_or_else(|| {
@@ -2337,10 +2337,7 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        if tree
-            .presentation::<mikui_style::element::LabelBox>(id)
-            .is_some()
-        {
+        if label_box(tree, id, props).is_some() {
             return self
                 .leaf
                 .measure_custom_leaf(tree, id, type_name, props, style, max_width_px);
@@ -2433,6 +2430,17 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             bottom: insets.bottom,
         })
     }
+}
+
+/// The size a custom control's label gives it. A real Select's popup is still
+/// drawn from its props, as wide as the trigger, so its label does not size it.
+fn label_box<'a>(
+    tree: &'a AppTree,
+    id: NodeId,
+    props: &serde_json::Value,
+) -> Option<&'a mikui_style::element::LabelBox> {
+    tree.presentation(id)
+        .filter(|_| !mikui_core::components::select::is_list(props))
 }
 
 /// Whether a `Custom` node type floats over the flow entirely rather than
@@ -9378,6 +9386,17 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
+    /// The trigger of the only Select, in a tree set up as this crate's hosts
+    /// set theirs up: they draw its options from its props.
+    fn the_select(core: &mut mikui_core::components::Mikui) -> mikui_runtime::NodeId {
+        mikui_core::components::overlay::keep_select_inline(core.tree_mut());
+        core.tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "select"))
+            .expect("a select")
+            .id
+    }
+
     pub(crate) fn walk(core: &CoreMikui) -> WalkOutput {
         walk_with_viewport(core, Size::new(800.0, 600.0))
     }
@@ -10384,7 +10403,8 @@ mod tests {
             Select::new()
                 .option("Light")
                 .option("Dark")
-                .option("System"),
+                .option("System")
+                .selected(0),
         );
 
         let before = walk(&core);
@@ -10401,8 +10421,7 @@ mod tests {
             "a closed select must not paint any option row"
         );
 
-        let root = core.tree().get(core.tree().root()).unwrap();
-        let select = root.children[0];
+        let select = the_select(&mut core);
         let hit_rect = before
             .hit_tests
             .iter()
@@ -10607,7 +10626,7 @@ mod tests {
 
         // Group headings in a native popup also leave the trigger in place.
         let mut core = CoreMikui::new().child(
-            Select::new()
+            Select::native("Food")
                 .group(
                     "Fruits",
                     [SelectOption::new("a", "A"), SelectOption::new("b", "B")],
@@ -10631,7 +10650,7 @@ mod tests {
 
         // Embedded controls retain their small in-flow geometry.
         let mut core = CoreMikui::new().child(
-            Select::new()
+            Select::native("Size")
                 .option("A")
                 .option("B")
                 .small(true)
@@ -10677,8 +10696,7 @@ mod tests {
             .origin
             .y;
 
-        let root = core.tree().get(core.tree().root()).unwrap();
-        let select = root.children[0];
+        let select = the_select(&mut core);
         let hit_rect = before
             .hit_tests
             .iter()

@@ -3736,6 +3736,8 @@ mod tests {
             .tree()
             .nodes()
             .filter(|node| matches!(&node.kind, NodeKind::ScrollArea(_)))
+            // Each Select's closed list scrolls on its own.
+            .filter(|node| !node.class.raw().contains("select-viewport"))
             .count();
         assert_eq!(scroll_areas, 1, "exactly one ScrollArea node");
 

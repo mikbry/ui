@@ -32,7 +32,7 @@ pub enum FieldControl {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct FieldTarget(pub NodeId);
+pub(crate) struct FieldTarget(pub NodeId);
 
 impl mikui_runtime::reconcile::RemapIds for FieldTarget {
     fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
@@ -545,10 +545,14 @@ impl LowerToTree for Field {
         let id = supplied
             .map(str::to_owned)
             .unwrap_or_else(|| field_id(field));
-        let accessible_name = externally_named.then(|| self.label.clone());
+        // With no label text there is no label node, and the control keeps its name.
+        let named = !self.label.trim().is_empty();
+        // A badge still needs its place.
+        let labelled = named || matches!(self.label_adornment, Some(LabelAdornment::Badge(_)));
+        let accessible_name = (externally_named && named).then(|| self.label.clone());
         let mut text = std::mem::take(&mut self.label);
         // The card is its control's label, so its title is plain text.
-        let mut label = (!card).then(|| {
+        let mut label = (!card && named).then(|| {
             let label = Label::new(std::mem::take(&mut text));
             if grouped {
                 label
@@ -557,7 +561,18 @@ impl LowerToTree for Field {
             }
         });
         let mut adornment = self.label_adornment.take();
-        let mut lower_label = |tree: &mut AppTree, parent| -> Result<NodeId, ClassParseError> {
+        let mut lower_label = |tree: &mut AppTree,
+                               parent|
+         -> Result<Option<NodeId>, ClassParseError> {
+            if !labelled {
+                return Ok(None);
+            }
+            if !named {
+                if let Some(LabelAdornment::Badge(badge)) = &mut adornment {
+                    badge.lower_to_tree(tree, parent, registry)?;
+                }
+                return Ok(None);
+            }
             let parent = match self.label_column {
                 Some(column) => tree.push_view(parent, column)?,
                 None => parent,
@@ -567,7 +582,7 @@ impl LowerToTree for Field {
                 None => tree.push_text(parent, std::mem::take(&mut text), TextVariant::Body, ""),
             };
             let Some(adornment) = &mut adornment else {
-                return caption(tree, parent);
+                return caption(tree, parent).map(Some);
             };
             let class = match adornment {
                 LabelAdornment::Required => style.label_row,
@@ -589,7 +604,7 @@ impl LowerToTree for Field {
                 }
                 LabelAdornment::Required => {}
             }
-            Ok(label)
+            Ok(Some(label))
         };
         let content_view = |tree: &mut AppTree| -> Result<NodeId, ClassParseError> {
             let content = view(tree, field, style.content, FieldSlot::Content)?;
@@ -604,15 +619,19 @@ impl LowerToTree for Field {
             );
             Ok(content)
         };
-        let (content, caption, control_root) = if leading {
+        // With nothing beside the control, it goes inside the content, so that
+        // no empty box is left to take a gap.
+        let beside = labelled || !self.description.is_empty();
+        let (content, caption, control_root) = if leading && beside {
             let target = control.lower_to_tree(tree, field, registry)?;
             let content = content_view(tree)?;
             let caption = lower_label(tree, content)?;
             self.description.lower(tree, content, registry)?;
             (content, caption, target)
-        } else if card
-            || orientation == FieldOrientation::Responsive
-            || (orientation == FieldOrientation::Horizontal && !self.description.is_empty())
+        } else if beside
+            && (card
+                || orientation == FieldOrientation::Responsive
+                || (orientation == FieldOrientation::Horizontal && !self.description.is_empty()))
         {
             let content = content_view(tree)?;
             let caption = lower_label(tree, content)?;
@@ -622,7 +641,10 @@ impl LowerToTree for Field {
                 caption,
                 control.lower_to_tree(tree, field, registry)?,
             )
-        } else if orientation == FieldOrientation::Vertical && self.description_before_control {
+        } else if beside
+            && orientation == FieldOrientation::Vertical
+            && self.description_before_control
+        {
             let caption = lower_label(tree, field)?;
             self.description.lower(tree, field, registry)?;
             let content = content_view(tree)?;
@@ -638,9 +660,14 @@ impl LowerToTree for Field {
             self.description.lower(tree, content, registry)?;
             (content, caption, target)
         };
-        if stretches
-            && !has_width_override(tree.get(control_root).expect("just lowered").class.raw())
-        {
+        let target = tree
+            .binding::<FieldTarget>(control_root)
+            .map_or(control_root, |target| target.0);
+        // A real Select's classes are on its trigger, inside its wrapper.
+        let list = matches!(&tree.get(target).expect("just lowered").kind,
+            NodeKind::Custom { props, .. } if super::select::is_list(props));
+        let sized = if list { target } else { control_root };
+        if stretches && !has_width_override(tree.get(sized).expect("just lowered").class.raw()) {
             let mut geometry = tree
                 .presentation::<ViewGeometry>(control_root)
                 .copied()
@@ -648,10 +675,16 @@ impl LowerToTree for Field {
             geometry.full_width = true;
             geometry.fill |= responsive_columns;
             tree.set_presentation(control_root, geometry);
+            if list {
+                tree.set_presentation(
+                    target,
+                    ViewGeometry {
+                        full_width: true,
+                        ..Default::default()
+                    },
+                );
+            }
         }
-        let target = tree
-            .binding::<FieldTarget>(control_root)
-            .map_or(control_root, |target| target.0);
         if self.disabled && target != control_root {
             disable_content(tree, control_root);
         }
@@ -702,16 +735,21 @@ impl LowerToTree for Field {
                 required,
             },
         );
-        mark(tree, caption, FieldSlot::Label);
+        if list {
+            super::select::project(tree, target);
+        }
         let label_style = LabelStyle {
             normal: self.normal_label,
             title,
             classes: std::mem::take(&mut self.label_classes),
         };
-        label_style.apply(tree, caption, invalid)?;
-        tree.set_binding(caption, label_style);
-        if disabled {
-            tree.declare_opacity(caption, style.disabled_opacity);
+        if let Some(caption) = caption {
+            mark(tree, caption, FieldSlot::Label);
+            label_style.apply(tree, caption, invalid)?;
+            tree.set_binding(caption, label_style);
+            if disabled {
+                tree.declare_opacity(caption, style.disabled_opacity);
+            }
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, style.error, FieldSlot::Error)?;
@@ -1183,13 +1221,15 @@ impl std::fmt::Display for NotAField {
 impl std::error::Error for NotAField {}
 
 /// What a validation update changed, for hosts that project the tree
-/// elsewhere. The control, label, Field and Content nodes always survive.
+/// elsewhere. The control, Field and Content nodes always survive, and so does
+/// the label of a Field that has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldValidationUpdate {
     pub field: NodeId,
     pub content: NodeId,
     pub control: NodeId,
-    pub label: NodeId,
+    /// None for a Field with an empty label.
+    pub label: Option<NodeId>,
     /// The Error container after the update. It is reused while messages exist.
     pub error: Option<NodeId>,
     /// Effective invalid state of the Field and its control.
@@ -1364,7 +1404,7 @@ pub fn set_field_errors(
         field_part(tree, field, FieldSlot::Control),
         field_part(tree, field, FieldSlot::Label),
     );
-    let (Some(content), Some(control), Some(label)) = parts else {
+    let (Some(content), Some(control), label) = parts else {
         return Err(NotAField(field));
     };
     let error = field_part(tree, field, FieldSlot::Error);
@@ -1453,14 +1493,17 @@ pub fn set_field_errors(
             next["invalid"] = invalid.into();
             textarea::leave_text(tree, control, &mut next);
             tree.set_custom_props(control, &next);
+            super::select::project(tree, control);
         }
         _ => {}
     }
-    tree.binding::<LabelStyle>(label)
-        .cloned()
-        .unwrap_or_default()
-        .apply(tree, label, invalid)
-        .expect("static class");
+    if let Some(label) = label {
+        tree.binding::<LabelStyle>(label)
+            .cloned()
+            .unwrap_or_default()
+            .apply(tree, label, invalid)
+            .expect("static class");
+    }
     tree.set_field_slot(
         field,
         FieldSlot::Field {

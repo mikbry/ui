@@ -70,6 +70,7 @@ impl Shell {
     /// Run `run` on the host while it holds `window`'s tree and state. Every
     /// call on the host goes through here.
     fn lend<R>(&mut self, window: &mut RunningWindow, run: impl FnOnce(&mut WgpuApp) -> R) -> R {
+        mikui_core::components::overlay::keep_select_inline(&mut window.tree);
         let tree = window.tree.identity();
         // The application may have replaced the tree and bound the state to
         // it, which the host's own check of the state cannot see.

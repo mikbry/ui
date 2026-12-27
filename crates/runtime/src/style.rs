@@ -707,6 +707,15 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
             | "input-group-start"
             | "input-group-end"
             | "input-group-disabled"
+            | "select-trigger"
+            | "select-content"
+            | "select-viewport"
+            | "select-group"
+            | "select-label"
+            | "select-item"
+            | "select-item-text"
+            | "select-item-check"
+            | "select-separator"
     ) {
         out.tier2_count += 1;
         return;

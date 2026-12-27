@@ -2973,7 +2973,7 @@ pub mod builtins {
                 selected,
                 &trigger_style,
                 &list_style,
-                props["option_meta"].is_array(),
+                select::is_native(props),
                 icon,
                 recipe.is_some() && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
                 list_top,

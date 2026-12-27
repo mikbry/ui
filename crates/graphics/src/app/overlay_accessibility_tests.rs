@@ -890,7 +890,7 @@ fn choose(name: &str, select: Select) {
 fn select_options() {
     choose(
         "Select (Select::new().option)",
-        Select::new().option("One").option("Two"),
+        Select::new().option("One").option("Two").selected(0),
     );
 }
 

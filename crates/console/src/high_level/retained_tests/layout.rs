@@ -28,6 +28,14 @@ pub(super) fn ansi_matches(
     app.selectables = old_selectables;
 }
 
+/// The control of a row: a real Select's trigger is inside its wrapper.
+fn control(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> mikui_runtime::NodeId {
+    match &tree.get(id).unwrap().kind {
+        NodeKind::View(_) => tree.get(id).unwrap().children[0],
+        _ => id,
+    }
+}
+
 #[test]
 fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
     let calls = Rc::new(Cell::new(0));
@@ -40,6 +48,7 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
             Select::new()
                 .option("aé界")
                 .option("second")
+                .selected(0)
                 .on_change(move |i| a.set(a.get() + i + 1)),
         )
         .child(
@@ -61,7 +70,8 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
     work(&app, 5, 0, 0);
     let root = app.core.tree().root();
     let ids = app.core.tree().get(root).unwrap().children.clone();
-    let nodes: Vec<_> = ids
+    let controls: Vec<_> = ids.iter().map(|&id| control(app.core.tree(), id)).collect();
+    let nodes: Vec<_> = controls
         .iter()
         .map(|id| app.core.tree().get(*id).unwrap().clone())
         .collect();
@@ -74,7 +84,10 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
         app.app.set_selected_index(
             app.selectables
                 .iter()
-                .position(|s| s.id() == crate::components::SelectableId::Node(*selected))
+                .position(|s| {
+                    let selected = control(app.core.tree(), *selected);
+                    s.id() == crate::components::SelectableId::Node(selected)
+                })
                 .unwrap(),
         );
         let identity = app.selectables[app.app.selected_index()].id();
@@ -103,7 +116,7 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
                         work(&app, 0, 5, 0);
                         assert_eq!(app.selectables[app.app.selected_index()].id(), identity);
                         assert_eq!(app.core.tree().actions().len(), registrations);
-                        for (id, node) in ids[..3].iter().zip(&nodes) {
+                        for (id, node) in controls[..3].iter().zip(&nodes) {
                             assert_eq!(app.core.tree().get(*id).unwrap(), node);
                             if let NodeKind::Custom { props, .. } = &node.kind {
                                 for action in props["option_actions"].as_array().unwrap() {
@@ -131,7 +144,7 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
     }
     // Actions still resolve by stable node and live option registrations,
     // after their row indices have moved many times.
-    for id in &ids[..3] {
+    for id in &controls[..3] {
         app.app.set_selected_index(
             app.selectables
                 .iter()
@@ -150,7 +163,7 @@ fn picker_keyed_permutations_preserve_selection_nodes_and_registered_actions() {
 fn picker_props_registration_visibility_and_invalid_orders_do_not_reuse_stale_rows() {
     let mut app = retained_app()
         .unwrap()
-        .child(Select::new().option("first").option("second"))
+        .child(Select::new().option("first").option("second").selected(0))
         .child(RadioGroup::new().option("radio"))
         .child(SegmentedSelect::new().option("segment"))
         .child(Text::new("stationary"));
@@ -179,12 +192,13 @@ fn picker_props_registration_visibility_and_invalid_orders_do_not_reuse_stale_ro
         .tree_mut()
         .actions_mut()
         .register_local(move |_| callback.set(callback.get() + 1));
-    let mut props = match &app.core.tree().get(ids[0]).unwrap().kind {
+    let trigger = control(app.core.tree(), ids[0]);
+    let mut props = match &app.core.tree().get(trigger).unwrap().kind {
         NodeKind::Custom { props, .. } => props.clone(),
         _ => unreachable!(),
     };
     props["option_actions"] = serde_json::json!([null, action]);
-    app.core.tree_mut().set_custom_props(ids[0], &props);
+    app.core.tree_mut().set_custom_props(trigger, &props);
     app.core.tree_mut().clear_dirty();
     app.build_layout();
     work(&app, 1, 3, 0);
@@ -193,7 +207,7 @@ fn picker_props_registration_visibility_and_invalid_orders_do_not_reuse_stale_ro
     assert_eq!(cached.get_ref().bytes.len(), bytes);
     props["options"] = serde_json::json!(["changed\u{1b}界", "e\u{301}second"]);
     props["disabled"] = true.into();
-    app.core.tree_mut().set_custom_props(ids[0], &props);
+    app.core.tree_mut().set_custom_props(trigger, &props);
     app.core.tree_mut().set_class(ids[1], "hidden").unwrap();
     app.core.tree_mut().set_opacity(ids[2], 0.5);
     app.core.tree_mut().clear_dirty();
@@ -203,7 +217,7 @@ fn picker_props_registration_visibility_and_invalid_orders_do_not_reuse_stale_ro
     assert_eq!(fired.get(), 0);
     ansi_matches(&mut app, &mut cached, &mut fresh);
     props["disabled"] = false.into();
-    app.core.tree_mut().set_custom_props(ids[0], &props);
+    app.core.tree_mut().set_custom_props(trigger, &props);
     app.build_layout();
     app.adjust_selected(true);
     assert_eq!(fired.get(), 1);

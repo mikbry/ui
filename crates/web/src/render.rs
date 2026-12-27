@@ -4893,9 +4893,11 @@ fn render_select(
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
     use mikui_core::components::select::{self, Row};
-    let native = props["option_meta"].is_array();
+    let native = select::is_native(props);
     let selected = select::selected_index(props);
-    let default = if native {
+    // Both kinds a view builds say what a form reset goes back to.
+    let built = native || select::is_list(props);
+    let default = if built {
         props["default_selected"].as_u64().map(|i| i as usize)
     } else {
         selected
@@ -4906,11 +4908,16 @@ fn render_select(
     let select = document
         .create_element("select")?
         .dyn_into::<web_sys::HtmlSelectElement>()?;
-    let class = if node.class.raw().is_empty() {
-        "select".to_string()
-    } else {
-        format!("select {}", node.class.raw())
-    };
+    // `select-trigger` is the class of a trigger button, not of this control.
+    let class = std::iter::once("select")
+        .chain(
+            node.class
+                .raw()
+                .split_whitespace()
+                .filter(|&token| token != "select-trigger"),
+        )
+        .collect::<Vec<_>>()
+        .join(" ");
     select.set_class_name(&class);
     select.set_disabled(disabled);
 
@@ -4921,7 +4928,9 @@ fn render_select(
     if let Some(label) = props["label"].as_str() {
         select.set_attribute("aria-label", label)?;
     }
-    if let Some(prompt) = placeholder {
+    // A real Select with no choice needs an entry the browser can show.
+    let prompt = placeholder.or((select::is_list(props) && selected.is_none()).then_some(""));
+    if let Some(prompt) = prompt {
         let option = document
             .create_element("option")?
             .dyn_into::<web_sys::HtmlOptionElement>()?;
@@ -4983,8 +4992,8 @@ fn render_select(
 
     if !disabled {
         let owner = Rc::clone(owner);
-        let offset = i32::from(placeholder.is_some());
-        if native {
+        let offset = i32::from(prompt.is_some());
+        if built {
             listen_for_select_reset(&owner, id, document, &select)?;
         }
         let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -5025,6 +5034,9 @@ fn render_select(
         windowed::listen_for_element(&select, &select, "change", false, onchange)?;
     }
 
+    if select::is_invalid(&owner.borrow(), id) {
+        select.set_attribute("aria-invalid", "true")?;
+    }
     if !native {
         return Ok(select.into());
     }
@@ -5047,9 +5059,6 @@ fn render_select(
             "default"
         },
     )?;
-    if select::is_invalid(&owner.borrow(), id) {
-        select.set_attribute("aria-invalid", "true")?;
-    }
     if let Some(recipe) = owner
         .borrow()
         .presentation::<mikui_style::element::ChoiceField>(id)

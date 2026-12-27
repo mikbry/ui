@@ -126,10 +126,11 @@ MenuBar "Commands"
 Button "After" [action]
 == select
 Label "Text before"
-ComboBox expandable expanded has-popup [action] valuetext="One" controller-for=ListBox:-
-  ListBox [selection]
-    ListItem "One" selectable selected [action] focused
-    ListItem "Two" selectable [action]
+Panel
+  ComboBox expandable expanded has-popup [action] valuetext="One" controller-for=ListBox:-
+    ListBox [selection]
+      ListItem "One" selectable selected [action] focused
+      ListItem "Two" selectable [action]
 Button "After" [action]
 == combobox
 Label "Text before"

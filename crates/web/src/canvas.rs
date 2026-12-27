@@ -8326,6 +8326,9 @@ pub async fn mount_with_render_mode(
     slug_font_id_medium: Option<FontId>,
     render_mode: CanvasRenderMode,
 ) -> Result<CanvasHandle, CanvasError> {
+    // The canvas draws a Select's options from its props.
+    let mut core = core;
+    mikui_core::components::overlay::keep_select_inline(core.tree_mut());
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
