@@ -4616,15 +4616,15 @@ mod tests {
             // `slider-row` above, not a DOM-parity claim.
             ("table-row", RowParity::KnownGap(100.0)),
             // #581 added seven new rows total (checkbox/radio-group/
-            // separator/label/textarea/tabs/select). Six of those seven
-            // (every one except separator, which gets its own `DomMatch`
-            // entry a few lines below) are pinned here as `KnownGap` (the
+            // separator/label/textarea/tabs/select). Five of those seven
+            // (every one except separator and select, which get their own
+            // `DomMatch` entries below) are pinned here as `KnownGap` (the
             // walker's own current value, a regression guard only)
             // rather than `DomMatch` — unlike the #580 batch above, no
             // one has run `compare-computed-styles.mjs` against
             // `shadcn.html`'s real `checkbox.tsx`/`radio-group.tsx`/
-            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`/
-            // `select.tsx` markup yet to confirm these numbers actually
+            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`
+            // markup yet to confirm these numbers actually
             // equal that CSS recipe — see `mikui.css`'s own
             // `.parity-checkbox-row` etc. doc comment for why this is a
             // plain row-layout recipe, not a proven pixel-parity claim.
@@ -4637,11 +4637,12 @@ mod tests {
             ("label-row", RowParity::KnownGap(48.0)),
             ("textarea-row", RowParity::KnownGap(260.0)),
             // #581: same "no one has run compare-computed-styles.mjs
-            // against shadcn.html's real tabs.tsx/select.tsx markup yet"
+            // against shadcn.html's real tabs.tsx markup yet"
             // reasoning as the checkbox/radio-group/label/textarea rows
             // above — pinned as a regression guard only.
             ("tabs-row", RowParity::KnownGap(136.0)),
-            ("select-row", RowParity::KnownGap(36.0)),
+            // The measured height of the reference's trigger (#1367).
+            ("select-row", RowParity::DomMatch(32.0)),
             ("alert-row", RowParity::KnownGap(136.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
@@ -4692,7 +4693,7 @@ mod tests {
         // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2891.0).abs() < 0.5,
+            (natural_height - 2887.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"
