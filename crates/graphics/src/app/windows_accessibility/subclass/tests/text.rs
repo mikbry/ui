@@ -58,7 +58,7 @@ fn editors(seen: &Seen) -> Hosted {
                     .accessible_name("Off")
                     .on_change(log(seen)),
             )
-            .child(two_options()),
+            .child(Select::native("Choice").option("One").option("Two")),
     )
 }
 
@@ -219,7 +219,7 @@ fn each_editor_has_its_type_patterns_and_value() {
         }
     }
     // A Select is a combo box too, and no editor.
-    let select = app.get(UIA_ComboBoxControlTypeId, "");
+    let select = app.get(UIA_ComboBoxControlTypeId, "Choice");
     assert!(!flag(&select, UIA_IsTextPatternAvailablePropertyId));
     assert!(flag(&select, UIA_ValueIsReadOnlyPropertyId));
     for id in [UIA_TextPatternId, UIA_TextPattern2Id] {
