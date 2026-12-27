@@ -199,7 +199,11 @@ pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {
         if let Some(ring) = ring {
             shadow = format!("{shadow}, {ring}");
         }
-        css.set_property("box-shadow", &shadow)?;
+        // A focus rule of the stylesheet sets the variable to replace the border.
+        css.set_property(
+            "box-shadow",
+            &format!("var(--mikui-focus-shadow, {shadow})"),
+        )?;
     } else if let Some(ring) = ring {
         css.set_property("box-shadow", ring)?;
     } else {

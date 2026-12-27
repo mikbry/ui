@@ -124,10 +124,16 @@ pub(super) fn editor_ring(
     } else {
         (tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
     };
+    // The fade is applied to the resolved colour.
+    let color = crate::components::halo_color(
+        color.multiply_alpha(alpha),
+        ctx.current_background,
+        ctx.blend_space,
+    );
     crate::components::emit_focus_ring_with_radii(
         ctx.scene,
         rect,
         radii,
-        color.multiply_alpha(alpha).multiply_alpha(delta),
+        color.multiply_alpha(delta),
     );
 }

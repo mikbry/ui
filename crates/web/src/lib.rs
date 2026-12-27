@@ -240,19 +240,20 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let shared_prefix = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
+        let field_prefix = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
+        // The reference's Scroll Area only adds the ring; its border colour stays.
+        let scroll_prefix = "{\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
         let scroll_area_rule = format!(
-            ":where(.scroll-area:focus-visible) {shared_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
+            ":where(.scroll-area:focus-visible) {scroll_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
         );
         // #647: `.text-field:focus-visible` additionally layers input.tsx's
         // own `shadow-xs` behind the ring (`--tw-ring-shadow` before
         // `--tw-shadow` in Tailwind's own composite, confirmed via
         // dist/shadcn.css) — `.scroll-area` has no `shadow-xs` equivalent in
-        // real shadcn/ui, so the two rules' otherwise-shared border-color/
-        // outline/outline-offset convention intentionally diverges on
-        // `box-shadow` alone.
+        // real shadcn/ui, so the two rules' otherwise-shared
+        // outline/outline-offset convention diverges on `box-shadow` as well.
         let text_field_rule = format!(
-            ":where(.text-field:focus-visible) {shared_prefix}    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }}"
+            ":where(.text-field:focus-visible) {field_prefix}    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }}"
         );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
