@@ -10,13 +10,16 @@ use mikui_core::components::{
     combobox::{ComboboxAppearance, Snapshot},
     Combobox, Mikui,
 };
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use mikui_web::DomMount;
 use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen, JsCast};
 use wasm_bindgen_test::*;
-use web_sys::{Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit};
+use web_sys::{
+    Element, Event, HtmlDialogElement, HtmlElement, HtmlInputElement, KeyboardEvent,
+    KeyboardEventInit,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -638,6 +641,7 @@ struct View {
     class: &'static str,
     disabled: bool,
     form: Form,
+    value: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -658,6 +662,7 @@ const VIEW: View = View {
     class: "",
     disabled: false,
     form: Form::Plain,
+    value: None,
 };
 
 type Hits = Rc<RefCell<Vec<String>>>;
@@ -677,6 +682,10 @@ impl View {
             Some(label) => combo.item_disabled(label),
             None => combo.item(*label),
         });
+        let combo = match self.value {
+            Some(value) => combo.value(value),
+            None => combo,
+        };
         combo
             .placeholder(self.placeholder)
             .empty_message(self.empty)
@@ -1186,4 +1195,868 @@ fn a_change_of_appearance_keeps_the_focused_input() {
         page.open();
         set_query(&page.input, "Ast");
     }
+}
+
+fn event(input: &HtmlInputElement, name: &str) {
+    input.dispatch_event(&Event::new(name).unwrap()).unwrap();
+}
+
+/// Pick an item as the program does, while nothing is interacting.
+fn choose_in_the_model(owner: &Weak<RefCell<AppTree>>, index: usize) {
+    use mikui_core::components::combobox::{self, Interaction};
+    let owner = owner.upgrade().unwrap();
+    let mut tree = owner.borrow_mut();
+    let view = tree.get(tree.root()).unwrap().children[0];
+    let id = tree.get(view).unwrap().children[0];
+    for interaction in [Interaction::Open, Interaction::Choose(index)] {
+        combobox::interact(&mut tree, id, interaction).unwrap();
+    }
+}
+
+fn visible(input: &HtmlInputElement) -> Vec<String> {
+    let list = document()
+        .get_element_by_id(&input.get_attribute("aria-controls").unwrap())
+        .unwrap();
+    let options = list.query_selector_all("[role='option']:not([hidden])");
+    let options = options.unwrap();
+    (0..options.length())
+        .map(|at| options.item(at).unwrap().text_content().unwrap())
+        .collect()
+}
+
+/// Write the input as the input method leaves it, then end the composition.
+fn end_composition(input: &HtmlInputElement, text: &str, order: &[&str]) {
+    input.set_value(text);
+    for &name in order {
+        if name == "blur" {
+            input.blur().unwrap();
+        } else {
+            event(input, name);
+        }
+    }
+}
+
+const ENDS: [&[&str]; 3] = [
+    &["input", "compositionend"],
+    &["compositionend", "input"],
+    &["blur"],
+];
+
+#[wasm_bindgen_test]
+fn a_composing_query_filters_without_rewriting_the_input() {
+    for [first, second, composing] in [["Apple", "Pear", "Pe"], ["תפוח", "אגס", "אג"]] {
+        for order in ENDS {
+            for confirmed in [false, true] {
+                let case = format!("{order:?} confirmed: {confirmed}, {first}");
+                let combo = || Combobox::new("Fruit").item(first).item(second).value(0);
+                let direction = if first == "Apple" {
+                    Direction::Ltr
+                } else {
+                    Direction::Rtl
+                };
+                let view = mikui_core::components::View::new()
+                    .direction(direction)
+                    .child(combo());
+                let (root, _owner) = render_detached(Mikui::new().child(view));
+                let other = mount(Mikui::new().child(combo()));
+                document().body().unwrap().append_child(&root).unwrap();
+                let input = input(&root, "Fruit");
+                input.focus().unwrap();
+                event(&input, "compositionstart");
+                input.set_value(composing);
+                input.set_selection_range(1, 1).unwrap();
+                event(&input, "input");
+                assert_eq!(visible(&input), [second], "{case}");
+                assert_eq!(input.value(), composing, "{case}");
+                assert_eq!(input.selection_start().unwrap(), Some(1), "{case}");
+                assert_eq!(input.selection_end().unwrap(), Some(1), "{case}");
+
+                let text = if confirmed { composing } else { first };
+                end_composition(&input, text, order);
+                if !confirmed || order == ["blur"] {
+                    assert_eq!(input.value(), first, "{case}");
+                    assert_closed(&input);
+                } else {
+                    assert_eq!(input.value(), composing, "{case}");
+                    assert_eq!(visible(&input), [second], "{case}");
+                    assert_eq!(active(&input).as_deref(), Some(second), "{case}");
+                }
+                assert_eq!(
+                    find(&other, "input")
+                        .unchecked_into::<HtmlInputElement>()
+                        .value(),
+                    first
+                );
+                dispose(root);
+                dispose(other.clone());
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancelled_composition_gives_back_an_open_list() {
+    for order in &ENDS[..2] {
+        let combo = Combobox::new("Fruit")
+            .item("Apple")
+            .item("Banana")
+            .item("Cherry");
+        let root = mount(Mikui::new().child(combo));
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        set_query(&input, "an");
+        set_query(&input, "a");
+        key(&input, "ArrowDown");
+        assert_eq!(active(&input).as_deref(), Some("Banana"));
+        event(&input, "compositionstart");
+        set_query(&input, "ach");
+        assert_eq!(visible(&input), Vec::<String>::new());
+        end_composition(&input, "a", order);
+        assert_eq!(input.value(), "a", "{order:?}");
+        assert_eq!(visible(&input), ["Apple", "Banana"], "{order:?}");
+        assert_eq!(active(&input).as_deref(), Some("Banana"), "{order:?}");
+        dispose(root);
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_confirmed_query_is_not_filtered_again_at_the_end() {
+    // A highlight that filtering would clear survives `compositionend`.
+    let combo = Combobox::new("Fruit")
+        .item("Apple")
+        .item("Banana")
+        .appearance(ComboboxAppearance {
+            nova: true,
+            ..Default::default()
+        });
+    let root = mount(Mikui::new().child(combo));
+    let first = input(&root, "Fruit");
+    first.focus().unwrap();
+    event(&first, "compositionstart");
+    set_query(&first, "a");
+    key(&first, "ArrowDown");
+    event(&first, "compositionend");
+    assert_eq!(active(&first).as_deref(), Some("Apple"));
+    dispose(root);
+
+    // Nor does the `input` that follows it open a list closed meanwhile.
+    let combo = Combobox::new("Fruit").item("Apple").item("Pear");
+    let view = mikui_core::components::View::new().child(combo);
+    let (root, owner) = render_detached(Mikui::new().child(view));
+    document().body().unwrap().append_child(&root).unwrap();
+    let second = input(&root, "Fruit");
+    second.focus().unwrap();
+    event(&second, "compositionstart");
+    set_query(&second, "Pe");
+    event(&second, "compositionend");
+    // Only "Pear" matches the query.
+    choose_in_the_model(&owner, 1);
+    event(&second, "input");
+    let owner = owner.upgrade().unwrap();
+    let open = owner
+        .borrow()
+        .nodes()
+        .any(|node| matches!(&node.kind, NodeKind::Custom { props, .. } if props["open"] == true));
+    assert!(!open);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn a_program_change_during_a_cancelled_composition_shows() {
+    for order in ENDS {
+        for typed_after in [false, true] {
+            let case = format!("{order:?} typed after: {typed_after}");
+            let combo = Combobox::new("Fruit").item("Apple").item("Pear").value(0);
+            let view = mikui_core::components::View::new().child(combo);
+            let (root, owner) = render_detached(Mikui::new().child(view));
+            document().body().unwrap().append_child(&root).unwrap();
+            let input = input(&root, "Fruit");
+            input.focus().unwrap();
+            event(&input, "compositionstart");
+            set_query(&input, "Pe");
+            choose_in_the_model(&owner, 1);
+            if typed_after {
+                set_query(&input, "Pea");
+                assert_eq!(visible(&input), ["Pear"], "{case}");
+            }
+            assert_eq!(input.value(), if typed_after { "Pea" } else { "Pe" });
+            end_composition(&input, "Apple", order);
+            assert_eq!(input.value(), "Pear", "{case}");
+            assert_closed(&input);
+            dispose(root);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancelled_composition_keeps_the_query_left_by_a_backdrop_press() {
+    let combo = Combobox::new("Fruit").item("Apple").item("Pear");
+    let (root, _owner) = render_detached(Mikui::new().child(combo));
+    let dialog: HtmlDialogElement = document()
+        .create_element("dialog")
+        .unwrap()
+        .unchecked_into();
+    dialog.append_child(&root).unwrap();
+    document().body().unwrap().append_child(&dialog).unwrap();
+    dialog.show_modal().unwrap();
+    let input = input(&root, "Fruit");
+    input.focus().unwrap();
+    set_query(&input, "Pe");
+    let press: Event = js_sys::eval(
+        "new PointerEvent('pointerdown', {isPrimary: true, button: 0, bubbles: true,
+            cancelable: true, clientX: -1, clientY: -1})",
+    )
+    .unwrap()
+    .unchecked_into();
+    dialog.dispatch_event(&press).unwrap();
+    assert_closed(&input);
+    assert_eq!(input.value(), "Pe");
+
+    event(&input, "compositionstart");
+    set_query(&input, "Pea");
+    end_composition(&input, "Pe", &ENDS[0]);
+    assert_eq!(input.value(), "Pe");
+    assert_closed(&input);
+    dispose(root);
+    dialog.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_clear_made_during_a_composition_stays() {
+    for order in &ENDS[..2] {
+        let combo = Combobox::new("Fruit")
+            .item("Apple")
+            .item("Pear")
+            .value(0)
+            .appearance(ComboboxAppearance {
+                nova: true,
+                clearable: true,
+                ..Default::default()
+            });
+        let root = mount(Mikui::new().child(combo));
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        event(&input, "compositionstart");
+        set_query(&input, "Pe");
+        let clear: HtmlElement = find(&root, "button[data-action='clear']").unchecked_into();
+        clear.click();
+        assert_eq!(input.value(), "", "{order:?}");
+        for &name in *order {
+            event(&input, name);
+        }
+        assert_eq!(input.value(), "", "{order:?}");
+        assert_closed(&input);
+        assert!(root.query_selector("[data-committed]").unwrap().is_none());
+        dispose(root);
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_chip_removed_during_a_cancelled_composition_stays_removed() {
+    let combo = Combobox::new("Fruit")
+        .item("Apple")
+        .item("Pear")
+        .values([0, 1])
+        .appearance(ComboboxAppearance {
+            nova: true,
+            multiple: true,
+            ..Default::default()
+        });
+    let root = mount(Mikui::new().child(combo));
+    let input = input(&root, "Fruit");
+    input.focus().unwrap();
+    event(&input, "compositionstart");
+    set_query(&input, "Pe");
+    let remove: HtmlElement = find(&root, "button[aria-label='Remove Apple']").unchecked_into();
+    remove.click();
+    end_composition(&input, "", &ENDS[0]);
+    let chip = |label: &str| {
+        let remove = find(&root, &format!("button[aria-label='Remove {label}']"));
+        remove.parent_element().unwrap().has_attribute("hidden")
+    };
+    assert!(chip("Apple") && !chip("Pear"));
+    assert_closed(&input);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn a_choice_made_during_a_composition_stays() {
+    for order in [
+        &["input", "compositionend"][..],
+        &["compositionend", "input"],
+    ] {
+        let chosen = Rc::new(Cell::new(0));
+        let seen = chosen.clone();
+        let root = mount(
+            Mikui::new().child(
+                Combobox::new("Fruit")
+                    .item("Apple")
+                    .item("Pear")
+                    .on_select(move |_| seen.set(seen.get() + 1)),
+            ),
+        );
+        let input = input(&root, "Fruit");
+        input.focus().unwrap();
+        input.click();
+        event(&input, "compositionstart");
+        set_query(&input, "Pe");
+        let option: HtmlElement = root
+            .query_selector_all("[role='option']")
+            .unwrap()
+            .item(1)
+            .unwrap()
+            .unchecked_into();
+        option.click();
+        assert_eq!(input.value(), "Pear", "{order:?}");
+        for &name in order {
+            event(&input, name);
+        }
+        assert_eq!(input.value(), "Pear", "{order:?}");
+        assert_closed(&input);
+        assert_eq!(chosen.get(), 1, "{order:?}");
+        dispose(root);
+    }
+}
+
+/// A mounted Combobox that shows "Banana", its input and its node.
+fn mount_fruit(
+    rtl: bool,
+) -> (
+    Element,
+    mikui_web::DomMount,
+    HtmlInputElement,
+    mikui_runtime::NodeId,
+) {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let mount = app
+        .child(
+            mikui_core::components::View::new()
+                .direction(direction)
+                .child(Combobox::new("Fruit").item("Apple").item("Banana").value(1)),
+        )
+        .mount()
+        .unwrap();
+    let id = {
+        let tree = mount.tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        tree.get(view).unwrap().children[0]
+    };
+    let input = input(mount.root(), "Fruit");
+    (host, mount, input, id)
+}
+
+fn query(mount: &mikui_web::DomMount, id: mikui_runtime::NodeId) -> String {
+    match &mount.tree().get(id).unwrap().kind {
+        NodeKind::Custom { props, .. } => props["query"].as_str().unwrap_or("").to_owned(),
+        _ => panic!("a Combobox"),
+    }
+}
+
+fn compose_query(input: &HtmlInputElement, text: &str) {
+    input.focus().unwrap();
+    input
+        .dispatch_event(&Event::new("compositionstart").unwrap())
+        .unwrap();
+    set_query(input, text);
+}
+
+#[wasm_bindgen_test]
+fn the_mount_confirms_and_cancels_a_combobox() {
+    for rtl in [false, true] {
+        for confirm in [true, false] {
+            let case = format!("rtl: {rtl}, confirm: {confirm}");
+            let (host, mount, input, id) = mount_fruit(rtl);
+            let close = || {
+                if confirm {
+                    mount.confirm_text_composition(id).unwrap()
+                } else {
+                    mount.cancel_text_composition(id).unwrap()
+                }
+            };
+            assert!(!close(), "{case}");
+            assert!(!mount.is_composing(id), "{case}");
+            compose_query(&input, "Ap");
+            assert!(mount.is_composing(id), "{case}");
+            input.set_selection_range(1, 1).unwrap();
+            // The input method commits when the element loses focus.
+            let live = Rc::new(Cell::new(true));
+            let (session, target) = (live.clone(), input.clone());
+            let on_blur = Closure::<dyn FnMut()>::new(move || {
+                if session.replace(false) {
+                    set_query(&target, "late");
+                    target
+                        .dispatch_event(&Event::new("compositionend").unwrap())
+                        .unwrap();
+                }
+            });
+            input
+                .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+                .unwrap();
+            assert!(close(), "{case}");
+            assert!(!close(), "{case}");
+            assert!(!mount.is_composing(id), "{case}");
+            assert!(!live.get(), "the browser's composition ends: {case}");
+            assert_focused(&input);
+            if confirm {
+                assert_eq!(input.value(), "Ap", "{case}");
+                assert_eq!(query(&mount, id), "Ap", "{case}");
+                assert_eq!(input.selection_start().unwrap(), Some(1), "{case}");
+                assert_eq!(input.selection_end().unwrap(), Some(1), "{case}");
+                assert_eq!(
+                    input.get_attribute("aria-expanded").as_deref(),
+                    Some("true"),
+                    "{case}"
+                );
+            } else {
+                assert_eq!(input.value(), "Banana", "{case}");
+                assert_eq!(query(&mount, id), "", "{case}");
+                assert_closed(&input);
+            }
+            drop(mount);
+            host.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_combobox_that_loses_focus_on_the_way_closes() {
+    for confirm in [true, false] {
+        let (host, mount, input, id) = mount_fruit(false);
+        let other: HtmlInputElement = document()
+            .create_element("input")
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        host.append_child(&other).unwrap();
+        compose_query(&input, "Ap");
+        let target = other.clone();
+        let on_blur = Closure::<dyn FnMut()>::new(move || target.focus().unwrap());
+        input
+            .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        assert!(if confirm {
+            mount.confirm_text_composition(id).unwrap()
+        } else {
+            mount.cancel_text_composition(id).unwrap()
+        });
+        assert_focused(&other);
+        assert_closed(&input);
+        drop(mount);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn closing_a_combobox_again_from_blur_does_nothing() {
+    for (confirm, again) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("confirm: {confirm}, again: {again}");
+        let (host, mount, input, id) = mount_fruit(false);
+        let mount = Rc::new(mount);
+        compose_query(&input, "Ap");
+        let nested = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (inner, seen) = (Rc::clone(&mount), Rc::clone(&nested));
+        let on_blur = Closure::<dyn FnMut()>::new(move || {
+            let composing = inner.is_composing(id);
+            let closed = if again {
+                inner.confirm_text_composition(id)
+            } else {
+                inner.cancel_text_composition(id)
+            };
+            seen.borrow_mut().push((closed.ok(), composing));
+        });
+        input
+            .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        input
+            .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+            .unwrap();
+        assert!(closed.unwrap(), "{case}");
+        assert_eq!(*nested.borrow(), [(Some(false), false)], "{case}");
+        assert!(!mount.is_composing(id), "{case}");
+        let (shown, asked) = if confirm {
+            ("Ap", "Ap")
+        } else {
+            ("Banana", "")
+        };
+        assert_eq!(input.value(), shown, "{case}");
+        assert_eq!(query(&mount, id), asked, "{case}");
+        drop(mount);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_combobox_whose_close_fails_is_not_left_composing() {
+    for confirm in [true, false] {
+        // The native `blur` is taken at mount.
+        let restore: js_sys::Function = js_sys::Function::new_no_args(
+            "const prototype = HTMLElement.prototype, blur = prototype.blur;
+             prototype.blur = function () {
+                 if (this.dataset.failBlur) throw new Error('blur');
+                 return blur.call(this);
+             };
+             return () => { prototype.blur = blur; };",
+        )
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .unwrap()
+        .unchecked_into();
+        let (host, mount, input, id) = mount_fruit(false);
+        restore.call0(&wasm_bindgen::JsValue::NULL).unwrap();
+        compose_query(&input, "Ap");
+        input.set_attribute("data-fail-blur", "true").unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.is_err(), "confirm: {confirm}");
+        assert!(!mount.is_composing(id), "confirm: {confirm}");
+        assert_eq!(input.value(), if confirm { "Ap" } else { "Banana" });
+        set_query(&input, "Ban");
+        assert_eq!(query(&mount, id), "Ban", "confirm: {confirm}");
+        drop(mount);
+        host.remove();
+    }
+}
+
+// Compositions while the view runs again.
+
+impl Page {
+    /// Start a composition and let the input method put `text` in the input.
+    /// Returns the text it started from.
+    fn compose(&self, text: &str) -> String {
+        // The popup's input takes focus only while its list is open.
+        if self.one(".combobox-popup > input").is_some() && !self.model().model.is_open() {
+            self.open();
+        }
+        self.input.focus().unwrap();
+        let start = self.input.value();
+        event(&self.input, "compositionstart");
+        self.input.set_value(text);
+        self.input.set_selection_range(1, 1).unwrap();
+        event(&self.input, "input");
+        start
+    }
+
+    /// The same input, still composing `text`.
+    #[track_caller]
+    fn assert_composing(&self, text: &str) {
+        self.assert_editing(text);
+        assert!(self.mount.is_composing(self.id));
+        assert_eq!(self.input.selection_start().unwrap(), Some(1));
+        assert_eq!(self.input.selection_end().unwrap(), Some(1));
+    }
+
+    fn chosen(&self) -> Vec<String> {
+        let state = self.model();
+        (0..state.model.len())
+            .filter(|&at| state.is_value(at))
+            .map(|at| state.model.items()[at].label().to_owned())
+            .collect()
+    }
+
+    /// Choose `label` with the pointer and forget the report.
+    fn choose(&self, label: &str) {
+        self.open();
+        click(&self.option(label));
+        self.hits.borrow_mut().clear();
+        if self.model().model.is_open() {
+            key(&self.input, "Escape");
+        }
+    }
+}
+
+/// The input method leaves `text` and ends.
+fn finish(input: &HtmlInputElement, text: &str) {
+    end_composition(input, text, ENDS[0]);
+}
+
+#[wasm_bindgen_test]
+fn a_composition_goes_on_while_the_view_runs_again() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            view,
+            View {
+                placeholder: "Choose",
+                ..view
+            },
+            View {
+                options: &["Angular", "Astro", "Elm"],
+                ..view
+            },
+        ] {
+            for confirmed in [true, false] {
+                let case = format!("{form:?} confirmed: {confirmed}");
+                let page = Page::typed(view, "A");
+                page.compose("Ast");
+                for _ in 0..2 {
+                    page.run(next);
+                    page.assert_composing("Ast");
+                }
+                finish(&page.input, if confirmed { "Ast" } else { "A" });
+                let (text, shown): (_, &[&str]) = if confirmed {
+                    ("Ast", &["Astro"])
+                } else {
+                    ("A", &["Angular", "Astro"])
+                };
+                page.assert_editing(text);
+                assert_eq!(page.shown(), shown, "{case}");
+                assert!(!page.mount.is_composing(page.id), "{case}");
+                assert!(page.hits.borrow().is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_gives_back_the_chosen_option_wherever_the_run_put_it() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for (options, chosen) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Ember", "Astro", "Angular"], Some("Astro")),
+            (&["Angular", "Ember"], None),
+        ] {
+            let case = format!("{form:?} {options:?}");
+            let page = mount_view(view);
+            page.choose("Astro");
+            let start = page.compose("Em");
+            page.run(View { options, ..view });
+            page.assert_composing("Em");
+            finish(&page.input, &start);
+            // The popup had to be open to take the composition.
+            assert_eq!(page.model().model.is_open(), form == Form::Popup, "{case}");
+            page.assert_agrees();
+            assert_eq!(page.chosen(), Vec::from_iter(chosen), "{case}");
+            // An open input shows the query, which was empty.
+            let shown = if matches!(form, Form::Multiple | Form::Popup) {
+                ""
+            } else {
+                chosen.unwrap_or("")
+            };
+            assert_eq!(page.input.value(), shown, "{case}");
+            assert!(page.hits.borrow().is_empty(), "{case}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_gives_back_the_highlight_of_the_same_option() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for (options, highlighted) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Angular", "Ember"], None),
+        ] {
+            let page = Page::typed(view, "A");
+            while active(&page.input).as_deref() != Some("Astro") {
+                key(&page.input, "ArrowDown");
+            }
+            page.compose("Am");
+            page.run(View { options, ..view });
+            finish(&page.input, "A");
+            page.assert_editing("A");
+            assert_eq!(active(&page.input).as_deref(), highlighted, "{form:?}");
+            key(&page.input, "Enter");
+            assert_eq!(*page.hits.borrow(), Vec::from_iter(highlighted), "{form:?}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn enter_after_a_confirm_takes_the_highlighted_option_or_none() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for options in [
+            &["Aurelia", "Angular", "Astro", "Ember"][..],
+            &["Angular", "Ember"],
+        ] {
+            let page = mount_view(view);
+            page.choose("Ember");
+            page.compose("Ast");
+            page.run(View { options, ..view });
+            finish(&page.input, "Ast");
+            page.assert_editing("Ast");
+            let highlighted = active(&page.input);
+            if form == Form::Plain && options.contains(&"Astro") {
+                assert_eq!(highlighted.as_deref(), Some("Astro"));
+            }
+            assert!(page.hits.borrow().is_empty());
+            key(&page.input, "Enter");
+            assert_eq!(*page.hits.borrow(), Vec::from_iter(highlighted), "{form:?}");
+        }
+    }
+}
+
+/// A run decides the start value of a list that had no option.
+#[wasm_bindgen_test]
+fn a_value_decided_during_a_composition_shows_after_a_cancel() {
+    for form in [Form::Plain, Form::Nova, Form::Popup] {
+        let empty = View {
+            options: &[],
+            form,
+            ..VIEW
+        };
+        let decided = View {
+            value: Some(1),
+            form,
+            ..VIEW
+        };
+        for confirmed in [true, false] {
+            let case = format!("{form:?} confirmed: {confirmed}");
+            let page = mount_view(empty);
+            page.compose("Em");
+            page.run(decided);
+            assert_eq!(page.input.value(), "Em", "{case}");
+            assert!(page.mount.is_composing(page.id), "{case}");
+            assert_eq!(page.chosen(), ["Astro"], "{case}");
+            finish(&page.input, if confirmed { "Em" } else { "" });
+            assert_eq!(page.chosen(), ["Astro"], "{case}");
+            if confirmed {
+                page.assert_editing("Em");
+                assert_eq!(page.shown(), ["Ember"], "{case}");
+            } else {
+                // The popup was open to compose, and is again.
+                if form == Form::Popup {
+                    page.assert_editing("");
+                } else {
+                    assert_eq!(page.input.value(), "Astro", "{case}");
+                    page.assert_shut();
+                }
+            }
+            assert!(page.hits.borrow().is_empty(), "{case}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn disabling_or_hiding_a_composing_combobox_closes_it_for_good() {
+    for form in FORMS {
+        let view = View { form, ..VIEW };
+        for next in [
+            View {
+                disabled: true,
+                ..view
+            },
+            View {
+                class: "hidden",
+                ..view
+            },
+        ] {
+            for confirmed in [true, false] {
+                let case = format!("{form:?} {} confirmed: {confirmed}", next.class);
+                let page = Page::typed(view, "A");
+                page.compose("Ast");
+                page.run(next);
+                page.assert_shut();
+                finish(&page.input, if confirmed { "Ast" } else { "A" });
+                assert!(!page.mount.is_composing(page.id), "{case}");
+                page.assert_shut();
+                page.run(view);
+                page.assert_shut();
+                assert!(page.hits.borrow().is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_composing_combobox_that_is_removed_leaves_nothing() {
+    let page = Page::typed(VIEW, "A");
+    page.compose("Ast");
+    let (input, hits) = (page.input.clone(), page.hits.clone());
+    drop(page);
+    finish(&input, "Ast");
+    finish(&input, "A");
+    assert!(hits.borrow().is_empty());
+    assert_eq!(Rc::strong_count(&hits), 1, "the handlers are freed");
+}
+
+/// A move with `Element.moveBefore` keeps focus, so the composition goes on.
+#[wasm_bindgen_test]
+fn a_change_of_appearance_keeps_a_composition() {
+    let page = Page::typed(VIEW, "A");
+    let blurs = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&blurs);
+    let on_blur = Closure::<dyn FnMut()>::new(move || seen.set(seen.get() + 1));
+    page.input
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    page.compose("Ast");
+    for form in [Form::Nova, Form::Popup, Form::Plain] {
+        page.run(View { form, ..VIEW });
+        page.assert_composing("Ast");
+        assert_eq!(blurs.get(), 0, "{form:?}");
+    }
+    finish(&page.input, "A");
+    page.assert_editing("A");
+}
+
+/// Without it the input loses focus, which ends the composition and closes.
+/// Not every browser says so with a `blur`.
+#[wasm_bindgen_test]
+fn without_move_before_a_change_of_appearance_ends_a_composition() {
+    for silent in [false, true] {
+        let page = Page::typed(VIEW, "A");
+        page.compose("Ast");
+        let swallow = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if silent {
+                event.stop_immediate_propagation();
+            }
+        });
+        let swallow = swallow.as_ref().unchecked_ref();
+        document()
+            .add_event_listener_with_callback_and_bool("blur", swallow, true)
+            .unwrap();
+        hide_move_before(true);
+        page.run(View {
+            form: Form::Nova,
+            ..VIEW
+        });
+        hide_move_before(false);
+        document()
+            .remove_event_listener_with_callback_and_bool("blur", swallow, true)
+            .unwrap();
+        for _ in 0..2 {
+            assert!(!page.mount.is_composing(page.id), "silent: {silent}");
+            page.assert_shut();
+            page.assert_agrees();
+            assert_eq!(page.input.value(), "", "silent: {silent}");
+            assert!(page.hits.borrow().is_empty());
+            // What the browser may still send changes nothing.
+            event(&page.input, "compositionend");
+            event(&page.input, "input");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_cancel_does_not_reopen_the_list_of_a_disabled_owner() {
+    let view = View {
+        form: Form::Nova,
+        ..VIEW
+    };
+    let page = Page::typed(view, "A");
+    page.compose("Ast");
+    // A press outside that leaves the focus where it is.
+    press(&document().body().unwrap());
+    page.assert_shut();
+    assert!(page.mount.is_composing(page.id));
+    page.run(View {
+        disabled: true,
+        ..view
+    });
+    finish(&page.input, "A");
+    page.assert_shut();
 }

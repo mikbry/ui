@@ -126,6 +126,7 @@ fn components() -> Vec<(&'static str, Make)> {
         Skeleton: Skeleton::new(),
         Slider: Slider::new(),
         Spinner: Spinner::new(),
+        Switch: Switch::new(),
         Table: Table::new().row(TableRow::new().cell(TableCell::text("a"))),
         Tabs: Tabs::new().tab("a", Text::new("b")),
         Text: Text::new("a"),

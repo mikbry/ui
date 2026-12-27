@@ -18,6 +18,12 @@ use crate::views;
 /// neither does a write by the program. An input method composition reports
 /// once, when it ends, if it changed the text.
 ///
+/// A program's write during a composition
+/// ([`AppTree::set_text_field_value`] or a decided [`value`](Self::value)) is
+/// held: it shows when the composition ends with the text it started with, and
+/// is dropped when the text changed. See
+/// [`AppTree::begin_text_composition`].
+///
 /// [`new`](Self::new) gives the start value. With [`value`](Self::value) the
 /// application decides the text instead.
 ///
@@ -145,7 +151,8 @@ impl TextField {
     /// [`on_change`](Self::on_change) took it over, and otherwise the text
     /// from before. The caret and the selection stay where the new text allows
     /// it. A text that arrives during an input method composition shows when
-    /// the composition ends.
+    /// the composition ends without changing the text; otherwise the change is
+    /// reported and the next run decides.
     ///
     /// Outside a view there is no run that could put a text back, so what the
     /// user types stays.

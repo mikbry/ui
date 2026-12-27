@@ -1,7 +1,9 @@
 use super::*;
 use crate::platform::{Ime, MouseScrollDelta};
 use crate::{Size, WgpuRendererRegistry};
-use mikui_core::components::{Combobox, Mikui, Select, Text, TextField};
+use mikui_core::components::{
+    combobox::ComboboxAppearance, Combobox, Mikui, Select, Text, TextField,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -672,6 +674,8 @@ struct View {
     disabled: bool,
     sibling: &'static str,
     owner: Owner,
+    value: Option<usize>,
+    multiple: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -689,6 +693,8 @@ const VIEW: View = View {
     disabled: false,
     sibling: "One",
     owner: Owner::Combobox,
+    value: None,
+    multiple: false,
 };
 
 impl View {
@@ -703,6 +709,15 @@ impl View {
                             None => combo.item(*label),
                         }
                     });
+                let combo = match self.value {
+                    Some(value) => combo.value(value),
+                    None => combo,
+                };
+                let combo = combo.appearance(ComboboxAppearance {
+                    nova: self.multiple,
+                    multiple: self.multiple,
+                    ..Default::default()
+                });
                 Mikui::new().child(
                     combo
                         .placeholder(self.placeholder)
@@ -998,4 +1013,341 @@ fn a_press_on_an_option_chooses_only_while_its_list_is_the_same() {
     screen.app.handle_mouse_release(row);
     screen.app.rebuild_scene_from_tree();
     assert_eq!(*screen.hits.borrow(), [1]);
+}
+
+#[test]
+fn a_composing_combobox_filters_once_at_the_end() {
+    for confirmed in [true, false] {
+        let mut f = Fixture::new();
+        f.tab();
+        f.key(KeyCode::ArrowDown);
+        f.compose();
+        let held = |f: &Fixture| {
+            let core = f.app.core().unwrap().borrow();
+            core.tree().held_text(f.editor).is_some()
+        };
+        for _ in 0..3 {
+            f.app.rebuild_scene_from_tree();
+        }
+        assert!(!held(&f), "no old query waits for the end");
+        assert!(f.app.preedit.is_some());
+        assert_eq!(f.state().model.query(), "");
+        if confirmed {
+            assert!(f.app.apply_text_field_ime(Ime::Commit("桃".into())));
+        } else {
+            assert!(f.app.apply_text_field_ime(Ime::Commit(String::new())));
+        }
+        f.app.rebuild_scene_from_tree();
+        let query = if confirmed { "桃" } else { "" };
+        assert_eq!(f.state().model.query(), query);
+        // The open list's editor shows the query.
+        assert_eq!(f.field().value, query);
+    }
+}
+
+#[test]
+fn a_held_text_shown_by_a_cancel_is_not_taken_for_typing() {
+    for drawn_before_typing in [true, false] {
+        let mut f = Fixture::new();
+        f.tab();
+        f.compose();
+        f.app
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(f.editor, "Zed", 3, None);
+        assert!(f.app.apply_text_field_ime(Ime::Commit(String::new())));
+        if drawn_before_typing {
+            for _ in 0..2 {
+                f.app.rebuild_scene_from_tree();
+                assert!(!f.state().model.is_open());
+                assert_eq!(f.state().model.query(), "");
+                assert_eq!(f.field().value, "Banana");
+            }
+        }
+        f.input("A");
+        assert!(f.state().model.is_open());
+        assert!(f.state().model.query().ends_with('A'));
+    }
+}
+
+#[test]
+fn focus_leaving_a_composing_combobox_shows_its_value_in_the_same_frame() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.input("A");
+    f.compose();
+    f.tab();
+    assert!(f.app.preedit.is_none());
+    assert_eq!(f.field().value, "Banana");
+    assert!(!f.state().model.is_open());
+}
+
+#[test]
+fn a_composing_combobox_that_loses_its_editor_closes_in_the_same_frame() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.compose();
+    {
+        let mut core = f.app.core().unwrap().borrow_mut();
+        let tree = core.tree_mut();
+        let NodeKind::Custom { props, .. } = &tree.get(f.id).unwrap().kind else {
+            panic!()
+        };
+        let mut props = props.clone();
+        props["disabled"] = true.into();
+        tree.set_custom_props(f.id, &props);
+    }
+    f.app.rebuild_scene_from_tree();
+    assert!(f.app.preedit.is_none());
+    assert!(!f.state().model.is_open());
+    assert_eq!(f.field().value, "Banana");
+}
+
+// Compositions while the view runs again.
+
+impl Screen {
+    fn compose(&mut self, text: &str) {
+        self.app.ime_target = Some(self.editor);
+        self.app.apply_text_field_ime(Ime::Enabled);
+        let preedit = Ime::Preedit(text.into(), Some((text.len(), text.len())));
+        assert!(self.app.apply_text_field_ime(preedit));
+        self.app.rebuild_scene_from_tree();
+    }
+
+    /// Commit `text`, or nothing to cancel.
+    fn finish(&mut self, text: &str) {
+        assert!(self.app.apply_text_field_ime(Ime::Commit(text.into())));
+        self.app.rebuild_scene_from_tree();
+    }
+
+    /// The text on screen with its caret and anchor, and that of the field.
+    fn composing(&self) -> (String, usize, Option<usize>, String) {
+        let preedit = self.app.preedit.as_ref().expect("a composition");
+        assert_eq!(preedit.node, self.editor);
+        let core = self.app.core().unwrap().borrow();
+        assert!(core.tree().is_composing(self.editor));
+        let NodeKind::TextField(field) = &core.tree().get(self.editor).unwrap().kind else {
+            panic!("an editor");
+        };
+        (
+            preedit.state.text().to_owned(),
+            preedit.state.caret(),
+            preedit.state.anchor(),
+            field.value.clone(),
+        )
+    }
+
+    fn text(&self) -> String {
+        match &self.app.core().unwrap().borrow().tree().get(self.editor) {
+            Some(node) => match &node.kind {
+                NodeKind::TextField(field) => field.value.clone(),
+                _ => panic!("an editor"),
+            },
+            None => panic!("the same editor"),
+        }
+    }
+
+    fn chosen(&self) -> Vec<String> {
+        let state = self.state();
+        (0..state.model.len())
+            .filter(|&at| state.is_value(at))
+            .map(|at| state.model.items()[at].label().to_owned())
+            .collect()
+    }
+
+    fn highlighted(&self) -> Option<String> {
+        let model = self.state().model;
+        let at = model.selected_index()?;
+        model
+            .is_item_visible(at)
+            .then(|| model.items()[at].label().to_owned())
+    }
+
+    /// Choose the second option, `Astro`, and forget the report.
+    fn choose_astro(&mut self) {
+        for code in [KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Enter] {
+            let key = PhysicalKey::Code(code);
+            assert!(self.app.combobox_key(key, false, false));
+            self.app.rebuild_scene_from_tree();
+        }
+        if self.state().model.is_open() {
+            assert!(self.app.apply_escape_press());
+            self.app.rebuild_scene_from_tree();
+        }
+        assert_eq!(self.chosen(), ["Astro"]);
+        self.hits.borrow_mut().clear();
+    }
+}
+
+#[test]
+fn a_composition_goes_on_while_the_view_runs_again() {
+    for next in [
+        VIEW,
+        View {
+            placeholder: "Pick",
+            ..VIEW
+        },
+        View {
+            sibling: "Two",
+            ..VIEW
+        },
+        View {
+            options: &["Angular", "Astro", "Elm"],
+            ..VIEW
+        },
+    ] {
+        for confirmed in [true, false] {
+            let mut screen = Screen::typed(VIEW, "A");
+            screen.compose("s");
+            let composing = screen.composing();
+            assert_eq!(composing.0, "As");
+            for _ in 0..2 {
+                screen.run(next);
+                screen.kept();
+                assert_eq!(screen.composing(), composing);
+            }
+            screen.finish(if confirmed { "s" } else { "" });
+            let (text, rows): (_, &[&str]) = if confirmed {
+                ("As", &["Astro"])
+            } else {
+                ("A", &["Angular", "Astro"])
+            };
+            assert_eq!(screen.kept().0, text);
+            assert_eq!(screen.kept().3, rows);
+            assert!(screen.app.preedit.is_none());
+            assert!(screen.hits.borrow().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_cancel_gives_back_the_chosen_option_wherever_the_run_put_it() {
+    for multiple in [false, true] {
+        let view = View { multiple, ..VIEW };
+        for (options, chosen) in [
+            (&["Aurelia", "Angular", "Astro", "Ember"][..], Some("Astro")),
+            (&["Ember", "Astro", "Angular"], Some("Astro")),
+            (&["Angular", "Ember"], None),
+        ] {
+            let mut screen = Screen::new(view);
+            screen.choose_astro();
+            screen.compose("m");
+            screen.run(View { options, ..view });
+            screen.composing();
+            screen.finish("");
+            assert_eq!(screen.chosen(), Vec::from_iter(chosen), "{options:?}");
+            assert!(!screen.state().model.is_open(), "{options:?}");
+            let shown = if multiple { "" } else { chosen.unwrap_or("") };
+            assert_eq!(screen.text(), shown, "{multiple} {options:?}");
+            assert!(screen.hits.borrow().is_empty());
+        }
+    }
+}
+
+#[test]
+fn enter_after_a_confirm_takes_the_highlighted_option_or_none() {
+    for options in [
+        &["Aurelia", "Angular", "Astro", "Ember"][..],
+        &["Angular", "Ember"],
+    ] {
+        let mut screen = Screen::typed(VIEW, "A");
+        screen.compose("s");
+        screen.run(View { options, ..VIEW });
+        screen.finish("s");
+        let highlighted = screen.highlighted();
+        if options.contains(&"Astro") {
+            assert_eq!(highlighted.as_deref(), Some("Astro"));
+        }
+        assert!(screen.hits.borrow().is_empty());
+        screen.enter();
+        let chosen: Vec<_> = (screen.hits.borrow().iter())
+            .map(|&at| options[at].to_owned())
+            .collect();
+        assert_eq!(chosen, Vec::from_iter(highlighted), "{options:?}");
+    }
+}
+
+/// A run decides the start value of a list that had no option.
+#[test]
+fn a_value_decided_during_a_composition_shows_after_a_cancel() {
+    let empty = View {
+        options: &[],
+        ..VIEW
+    };
+    for confirmed in [true, false] {
+        let mut screen = Screen::new(empty);
+        screen.compose("Em");
+        screen.run(View {
+            value: Some(1),
+            ..VIEW
+        });
+        assert_eq!(screen.composing().0, "Em");
+        assert_eq!(screen.composing().3, "");
+        assert_eq!(screen.chosen(), ["Astro"]);
+        screen.finish(if confirmed { "Em" } else { "" });
+        assert_eq!(screen.chosen(), ["Astro"]);
+        assert_eq!(screen.text(), if confirmed { "Em" } else { "Astro" });
+        assert_eq!(screen.state().model.is_open(), confirmed);
+        assert!(screen.hits.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_composing_combobox_still_closes_when_it_should() {
+    for change in [
+        View {
+            class: "hidden",
+            ..VIEW
+        },
+        View {
+            disabled: true,
+            ..VIEW
+        },
+        View {
+            owner: Owner::Gone,
+            ..VIEW
+        },
+        View {
+            owner: Owner::Select,
+            ..VIEW
+        },
+    ] {
+        let mut screen = Screen::typed(VIEW, "A");
+        screen.compose("s");
+        screen.run(change);
+        screen.app.rebuild_scene_from_tree();
+        screen.closed();
+        assert!(screen.app.preedit.is_none());
+        assert!(screen.hits.borrow().is_empty());
+        let core = screen.app.core().unwrap().borrow();
+        assert!(!core.tree().is_composing(screen.editor));
+        if change.owner == Owner::Combobox {
+            assert!(!snapshot(core.tree().get(screen.owner).unwrap())
+                .unwrap()
+                .model
+                .is_open());
+        } else {
+            assert!(core.tree().get(screen.editor).is_none());
+        }
+    }
+}
+
+/// A program composes through the tree, with no marked text to drop.
+#[test]
+fn a_disabled_combobox_closes_while_the_tree_composes() {
+    let mut screen = Screen::typed(VIEW, "A");
+    let editor = screen.editor;
+    let core = Rc::clone(screen.app.core().unwrap());
+    core.borrow_mut().tree_mut().begin_text_composition(editor);
+    screen.run(View {
+        disabled: true,
+        ..VIEW
+    });
+    screen.app.rebuild_scene_from_tree();
+    screen.closed();
+    assert!(!screen.state().model.is_open());
+    assert!(screen.hits.borrow().is_empty());
 }

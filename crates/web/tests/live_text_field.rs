@@ -1344,3 +1344,30 @@ pub fn issue_296_text_field_state() -> String {
         .to_string()
     })
 }
+
+#[wasm_bindgen_test]
+fn a_composing_field_takes_only_its_placeholder_and_disabled_state_at_once() {
+    let (host, app) = host_app();
+    let mount = app.child(TextField::new("ab")).mount().unwrap();
+    let editor = input(&mount);
+    let id = field_id(&mount);
+    editor.focus().unwrap();
+    editor
+        .dispatch_event(&Event::new("compositionstart").unwrap())
+        .unwrap();
+    editor.set_value("abに");
+    dispatch_input(&editor);
+    editor.set_selection_range(1, 1).unwrap();
+
+    // Only held: nothing on screen changes.
+    assert!(!mount.set_text_field_state(id, "host", "", false).unwrap());
+    assert!(mount
+        .set_text_field_state(id, "host", "Hint", false)
+        .unwrap());
+    assert_eq!(editor.value(), "abに");
+    assert_eq!(editor.selection_start().unwrap(), Some(1));
+    assert_eq!(editor.placeholder(), "Hint");
+    assert_eq!(props(&mount, id).value, "abに");
+    assert!(mount.tree().is_composing(id));
+    host.remove();
+}

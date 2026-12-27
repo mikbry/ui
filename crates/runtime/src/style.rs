@@ -14,7 +14,7 @@
 //! and any typo, with a hard panic at `Mikui::child`. #269 replaces that with:
 //!
 //! - **Scale-based matching** — a numeric utility (`gap-*`, `p-*`, `px-*`,
-//!   `py-*`, `mb-*`, `mt-*`, `h-*`, `w-*`, `max-w-*` (#380), `space-x-*`,
+//!   `py-*`, `mb-*`, `mt-*`, `my-*`, `h-*`, `w-*`, `max-w-*` (#380), `space-x-*`,
 //!   `space-y-*`) is valid for *any* non-negative integer suffix, not just
 //!   the handful of literals the showcase happened to use. `justify-*` is
 //!   valid for any value in a
@@ -220,9 +220,19 @@ impl StyleClass {
     /// component type).
     pub fn parse(&self) -> Result<ResolvedStyle, ClassParseError> {
         let mut resolved = ResolvedStyle::default();
+        let mut margin_y = None;
         for token in self.raw.split_whitespace() {
-            apply_token(token, &mut resolved);
+            match scale_suffix(token, "my-") {
+                Some(n) => margin_y = Some(n),
+                None => apply_token(token, &mut resolved),
+            }
         }
+        // As in Tailwind's stylesheet, `mt-*` and `mb-*` win over `my-*` in
+        // either order.
+        if !resolved.mt_auto {
+            resolved.margin_top = resolved.margin_top.or(margin_y);
+        }
+        resolved.margin_bottom = resolved.margin_bottom.or(margin_y);
         Ok(resolved)
     }
 }
@@ -386,7 +396,7 @@ pub struct ResolvedStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_x_negative: bool,
     pub space_y: Option<u32>,
-    /// mb-* / mt-* / mt-N — vertical margin in tailwind half-rem units.
+    /// mb-* / mt-* / my-* — vertical margin in tailwind half-rem units.
     pub margin_bottom: Option<u32>,
     pub margin_top: Option<u32>,
     /// Padding in Tailwind quarter-rem units.
@@ -486,11 +496,11 @@ impl ResolvedStyle {
 
     /// Fill in what the node's own class leaves open, as CSS inheritance does.
     /// A size brings its paired line, so it also stops an inherited leading.
-    pub(crate) fn inherit_text(&mut self, size: TextSize, leading: Option<Leading>) {
+    pub(crate) fn inherit_text(&mut self, size: Option<TextSize>, leading: Option<Leading>) {
         if self.text_size.is_some() {
             return;
         }
-        self.text_size = Some(size);
+        self.text_size = size;
         if let (None, Some(leading)) = (self.leading_variant(), leading) {
             set_leading(self, leading);
         }
@@ -1221,6 +1231,26 @@ mod tests {
         assert_eq!(r.space_x, Some(9));
         assert_eq!(r.space_y, Some(3));
         assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn my_sets_both_vertical_margins_and_yields_to_mt_and_mb() {
+        let margins = |class: &str| {
+            let r = StyleClass::from_str(class).parse().unwrap();
+            assert_eq!(r.unknown_count, 0, "{class}");
+            (r.margin_top, r.margin_bottom)
+        };
+        assert_eq!(margins("my-2"), (Some(2), Some(2)));
+        assert_eq!(margins("my-2 my-3"), (Some(3), Some(3)));
+        for class in ["my-2 mt-4", "mt-4 my-2"] {
+            assert_eq!(margins(class), (Some(4), Some(2)), "{class}");
+        }
+        for class in ["my-2 mb-0", "mb-0 my-2"] {
+            assert_eq!(margins(class), (Some(2), Some(0)), "{class}");
+        }
+        for class in ["my-2 mt-auto", "mt-auto my-2"] {
+            assert_eq!(margins(class), (None, Some(2)), "{class}");
+        }
     }
 
     #[test]

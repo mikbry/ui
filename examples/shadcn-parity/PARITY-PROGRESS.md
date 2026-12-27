@@ -122,7 +122,6 @@ All four [rows](viewer-resizable-rows.json) are registered. The DOM pane project
 All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](verify-scroll-area.mjs) cover wheel and keyboard scrolling, focus, 320 and 840 px, both themes and RTL.
 
 - WebGPU scrolls a `ScrollArea` on one axis only. The horizontal gallery is clipped and cannot be scrolled there.
-- WebGPU does not apply the authored separator margin or stretch the separator across the list, so tag rows are denser than upstream. The caption has no top padding.
 - The DOM pane does not apply the authored border, radius, text size, weight or muted color utilities. It uses the browser scrollbar instead of the themed thumb, and `ScrollBar` has no Mik/ui part.
 - The 12 Scroll Area differences reported by the standalone computed-style gate stay open. These registrations do not touch that fixture or its gate.
 
@@ -131,7 +130,7 @@ All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](v
 All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify-select.mjs) cover keyboard and pointer input, focus, disabled and invalid states, the long list, the live language change, 320 and 840 px and both themes. The canvas theme is exercised without a pixel assertion.
 
 - The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
-- `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
+- `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing.
 - `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
 - WebGPU `Select` follows `w-full max-w-*`, but the DOM pane's `Select` does not. The examples still give it `w-48` and `w-64`, so it does not shrink in a narrower column.
 - `Field` always has a label. Align Item puts its Select in a Field with an empty one, which gives it the full width and leaves a gap above it that the reference does not have.
@@ -140,11 +139,9 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 
 ### Separator
 
-All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL.
+All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL, and compare the box of every separator with the reference, the Scroll Area lists included. [The line height check](verify-text-line-height.mjs) compares the size and line height of the texts on the canvas and in the DOM pane, in Arabic and Hebrew for the RTL row.
 
-- WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
-- The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
-- WebGPU draws the RTL description at 16 px for the reference's 14 px, so it wraps at another place.
+- WebGPU does not apply `md:gap-4`, so from 768 px the menu columns stay 8 px apart instead of 16 px.
 
 ### Sheet
 
@@ -193,12 +190,12 @@ The debug probe now reports a native slider's value and disabled state.
 
 ### Switch
 
-All seven [rows](viewer-switch-rows.json) are registered with `Toggle`, named through `Field` where the example has a description. [Chrome checks](verify-switch.mjs) cover initial states, pointer and Space input, disabled input, the RTL side, 320 and 840 px and both themes in all three panes, plus DOM label presses and state across a language change.
+All seven [rows](viewer-switch-rows.json) are registered with `Switch`, composed as the reference composes them: `Field` where the text comes first, `Field::choice_card` for the cards, and a `Label` after the switch in the other three. [Chrome checks](verify-switch.mjs) compare places, sizes, names and states with the reference in the DOM and WebGPU panes at 320 and 840 px in both themes, press each switch, its text and its card, and cover Space, the RTL side and state across a language change. [The measured check](measured/verify.mjs) compares every state of the switch and its choice card.
 
-- **The DOM pane draws a native checkbox.** It has `role="switch"`, but the web renderer has no switch recipe.
-- `Toggle` has one size, so both Size rows look alike.
-- There is no switch choice card: `Field::checkbox_card` applies to a Checkbox only.
-- An invalid row colors its label and marks the DOM control, but neither pane draws an invalid ring on the switch.
+- A choice card names its Switch by the title; the reference uses all of the card's text.
+- The DOM label of a row in a `Field` is as wide as its column, so a press beside its text toggles too. The reference's is as wide as its text.
+- A `Label` beside a Switch gives it no name on Graphics, so those three rows also set `aria_label`.
+- In WebGPU the thumb does not slide and the ring does not fade (#1353).
 
 ### Spinner
 

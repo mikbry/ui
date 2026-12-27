@@ -1,7 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{input_otp::InputOtpPattern, InputOtp};
-use mikui_runtime::NodeKind;
+use mikui_core::components::{input_otp::InputOtpPattern, InputOtp, View};
+use mikui_runtime::{AppTree, Direction, NodeKind};
+use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::{utils::document, Mikui};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::JsCast;
@@ -303,4 +304,524 @@ fn host_class_can_size_the_projected_container() {
     style.remove();
     drop(mount);
     host.remove();
+}
+
+/// Two one-time-code fields, with the tree that the test writes to.
+fn render_codes(
+    slots: bool,
+    events: &Rc<RefCell<Vec<String>>>,
+    rtl: bool,
+) -> (
+    web_sys::Element,
+    Rc<RefCell<AppTree>>,
+    [HtmlInputElement; 2],
+) {
+    let code = |name: &'static str| {
+        let (changes, completions) = (events.clone(), events.clone());
+        let code = InputOtp::new(4)
+            .on_complete(move || completions.borrow_mut().push(format!("complete {name}")));
+        if slots {
+            code.display_slots()
+                .on_change(move |value| changes.borrow_mut().push(format!("{name} {value}")))
+        } else {
+            code
+        }
+    };
+    let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let app = mikui_core::components::Mikui::new().child(
+        View::new()
+            .direction(direction)
+            .child(code("first"))
+            .child(code("second")),
+    );
+    let (tree, _) = app.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let root = render_tree(
+        &owner.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    document().body().unwrap().append_child(&root).unwrap();
+    let found = root.query_selector_all("input").unwrap();
+    let inputs = [0, 1].map(|i| found.item(i).unwrap().dyn_into().unwrap());
+    (root, owner, inputs)
+}
+
+fn dispatch(input: &HtmlInputElement, name: &str) {
+    input.dispatch_event(&Event::new(name).unwrap()).unwrap();
+}
+
+const ENDS: [&[&str]; 3] = [
+    &["input", "compositionend"],
+    &["compositionend", "input"],
+    &["blur"],
+];
+
+/// End a composition with `text` in the input.
+fn end(input: &HtmlInputElement, text: &str, order: &[&str]) {
+    input.set_value(text);
+    for &name in order {
+        if name == "blur" {
+            input.blur().unwrap();
+        } else {
+            dispatch(input, name);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_composing_one_time_code_is_filtered_only_after_the_end() {
+    for (slots, rtl) in [(false, false), (false, true), (true, false), (true, true)] {
+        for order in ENDS {
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let (root, _owner, [input, other]) = render_codes(slots, &events, rtl);
+            let elsewhere = Rc::new(RefCell::new(Vec::new()));
+            let (second_root, _second, [untouched, _]) = render_codes(slots, &elsewhere, rtl);
+            input.focus().unwrap();
+            dispatch(&input, "compositionstart");
+            native_edit(&input, "1a2", 3);
+            assert_eq!(input.value(), "1a2", "slots: {slots}, {order:?}");
+            assert!(events.borrow().is_empty());
+
+            end(&input, "12a34", order);
+            dispatch(&input, "compositionend");
+            dispatch(&input, "input");
+            assert_eq!(input.value(), if slots { "" } else { "1234" });
+            assert_eq!(other.value(), "");
+            // The view's slots reject a code that does not match its pattern.
+            if slots {
+                assert!(events.borrow().is_empty());
+                input.focus().unwrap();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, "1234", 4);
+                assert!(events.borrow().is_empty());
+                end(&input, "1234", order);
+                dispatch(&input, "input");
+                assert_eq!(input.value(), "1234");
+                assert_eq!(*events.borrow(), ["first 1234", "complete first"]);
+            } else {
+                assert_eq!(*events.borrow(), ["complete first"]);
+            }
+            assert_eq!(untouched.value(), "");
+            assert!(elsewhere.borrow().is_empty());
+            root.remove();
+            second_root.remove();
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_program_code_during_a_composition_waits_for_a_cancelled_end() {
+    for slots in [false, true] {
+        for order in ENDS {
+            for confirmed in [false, true] {
+                let case = format!("slots: {slots}, {order:?}, confirmed: {confirmed}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (root, owner, [input, other]) = render_codes(slots, &events, confirmed);
+                input.focus().unwrap();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, "1", 1);
+                {
+                    let mut tree = owner.borrow_mut();
+                    let view = tree.get(tree.root()).unwrap().children[0];
+                    let code = tree.get(view).unwrap().children[0];
+                    if slots {
+                        let field = tree
+                            .nodes()
+                            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                            .unwrap()
+                            .id;
+                        tree.set_text_field_value(field, "99", 2, None);
+                    } else {
+                        let NodeKind::Custom { props, .. } = &tree.get(code).unwrap().kind else {
+                            panic!("expected a code");
+                        };
+                        let mut props = props.clone();
+                        props["value"] = "99".into();
+                        tree.set_custom_props(code, &props);
+                    }
+                }
+                assert_eq!(input.value(), "1", "{case}");
+                end(&input, if confirmed { "12" } else { "" }, order);
+                dispatch(&input, "input");
+                let expected = if confirmed { "12" } else { "99" };
+                assert_eq!(input.value(), expected, "{case}");
+                assert_eq!(other.value(), "");
+                // A cancelled end shows the program's code without a report.
+                let reports: &[&str] = match (slots, confirmed) {
+                    (true, true) => &["first 12"],
+                    _ => &[],
+                };
+                assert_eq!(*events.borrow(), reports, "{case}");
+                if slots {
+                    let shown = root.query_selector("[data-slot=input-otp-container]");
+                    let shown = shown.unwrap().unwrap().text_content();
+                    // Without the caret of the active slot.
+                    let shown = shown.map(|shown| shown.replace('│', ""));
+                    assert_eq!(shown.as_deref(), Some(expected), "{case}");
+                    // The next edit is the user's.
+                    input.focus().unwrap();
+                    native_edit(&input, "1234", 4);
+                    assert_eq!(events.borrow()[reports.len()], "first 1234", "{case}");
+                }
+                root.remove();
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_one_time_code_completes_against_the_start_of_its_composition() {
+    // The code at the start, the program's during the composition, the
+    // confirmed one, and whether that completes it.
+    let cases = [
+        ("1", "1234", "1234", true),
+        ("1", "99", "1234", true),
+        ("1234", "12", "1234", false),
+        ("1234", "12", "5678", false),
+    ];
+    for slots in [false, true] {
+        for order in ENDS {
+            for (rtl, (start, program, confirmed, completes)) in cases
+                .into_iter()
+                .flat_map(|case| [(false, case), (true, case)])
+            {
+                let case = format!("slots: {slots}, {order:?}, {start} {program} {confirmed}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (root, owner, [input, _]) = render_codes(slots, &events, rtl);
+                input.focus().unwrap();
+                native_edit(&input, start, start.len() as u32);
+                events.borrow_mut().clear();
+                dispatch(&input, "compositionstart");
+                {
+                    let mut tree = owner.borrow_mut();
+                    let view = tree.get(tree.root()).unwrap().children[0];
+                    let code = tree.get(view).unwrap().children[0];
+                    if slots {
+                        let field = tree
+                            .nodes()
+                            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                            .unwrap()
+                            .id;
+                        tree.set_text_field_value(field, program, program.len(), None);
+                    } else {
+                        let NodeKind::Custom { props, .. } = &tree.get(code).unwrap().kind else {
+                            panic!("expected a code");
+                        };
+                        let mut props = props.clone();
+                        props["value"] = program.into();
+                        tree.set_custom_props(code, &props);
+                    }
+                }
+                end(&input, confirmed, order);
+                dispatch(&input, "input");
+                // The start text again is a cancelled composition.
+                let cancelled = confirmed == start;
+                let expected = if cancelled { program } else { confirmed };
+                assert_eq!(input.value(), expected, "{case}");
+                let mut reports = Vec::new();
+                if slots && !cancelled {
+                    reports.push(format!("first {confirmed}"));
+                }
+                if completes {
+                    reports.push("complete first".to_owned());
+                }
+                assert_eq!(*events.borrow(), reports, "{case}");
+                root.remove();
+            }
+        }
+    }
+}
+
+/// A mounted one-time code, its input, and the ids a caller can have.
+fn mount_code(
+    slots: bool,
+    rtl: bool,
+    events: &Rc<RefCell<Vec<String>>>,
+) -> (
+    web_sys::Element,
+    mikui_web::DomMount,
+    HtmlInputElement,
+    Vec<mikui_runtime::NodeId>,
+) {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let (changes, completions) = (events.clone(), events.clone());
+    let code =
+        InputOtp::new(4).on_complete(move || completions.borrow_mut().push("complete".to_owned()));
+    let code = if slots {
+        code.display_slots()
+            .on_change(move |value| changes.borrow_mut().push(format!("change {value}")))
+    } else {
+        code
+    };
+    let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let mount = app
+        .child(View::new().direction(direction).child(code))
+        .mount()
+        .unwrap();
+    let ids = {
+        let tree = mount.tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let mut ids = vec![tree.get(view).unwrap().children[0]];
+        ids.extend(
+            tree.nodes()
+                .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                .map(|node| node.id),
+        );
+        ids
+    };
+    let input = mount.root().query_selector("input").unwrap().unwrap();
+    (host, mount, input.dyn_into().unwrap(), ids)
+}
+
+#[wasm_bindgen_test]
+fn the_mount_confirms_and_cancels_a_one_time_code() {
+    for (slots, rtl) in [(false, false), (false, true), (true, false), (true, true)] {
+        for confirm in [true, false] {
+            for which in 0..if slots { 2 } else { 1 } {
+                let case = format!("slots: {slots}, rtl: {rtl}, confirm: {confirm}, id {which}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (host, mount, input, ids) = mount_code(slots, rtl, &events);
+                let id = ids[which];
+                let close = || {
+                    if confirm {
+                        mount.confirm_text_composition(id).unwrap()
+                    } else {
+                        mount.cancel_text_composition(id).unwrap()
+                    }
+                };
+                input.focus().unwrap();
+                native_edit(&input, "1", 1);
+                assert!(!close(), "{case}");
+                events.borrow_mut().clear();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, "1234", 4);
+                assert!(ids.iter().all(|&id| mount.is_composing(id)), "{case}");
+                // The input method commits when the element loses focus.
+                let live = Rc::new(std::cell::Cell::new(true));
+                let (session, target) = (live.clone(), input.clone());
+                let on_blur = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                    if session.replace(false) {
+                        native_edit(&target, "9999", 4);
+                        dispatch(&target, "compositionend");
+                    }
+                });
+                input
+                    .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+                    .unwrap();
+                assert!(close(), "{case}");
+                assert!(!close(), "{case}");
+                assert!(!ids.iter().any(|&id| mount.is_composing(id)), "{case}");
+                assert!(!live.get(), "the browser's composition ends: {case}");
+                let shown = if confirm { "1234" } else { "1" };
+                let mut reports = Vec::new();
+                if confirm {
+                    if slots {
+                        reports.push("change 1234".to_owned());
+                    }
+                    reports.push("complete".to_owned());
+                }
+                assert_eq!(input.value(), shown, "{case}");
+                assert_eq!(*events.borrow(), reports, "{case}");
+                assert_eq!(
+                    document().active_element().as_ref(),
+                    Some(input.as_ref()),
+                    "{case}"
+                );
+                // Late events of the same composition change nothing.
+                dispatch(&input, "compositionend");
+                dispatch(&input, "input");
+                assert_eq!(input.value(), shown, "{case}");
+                assert_eq!(*events.borrow(), reports, "{case}");
+                drop(mount);
+                host.remove();
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_held_one_time_code_shows_when_the_users_text_is_the_start_again() {
+    for slots in [false, true] {
+        for order in ENDS {
+            for (ended, held) in [("12-", true), ("12あ", true), ("12-", false)] {
+                let case = format!("slots: {slots}, {order:?}, {ended}, held: {held}");
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let (root, owner, [input, _]) = render_codes(slots, &events, false);
+                input.focus().unwrap();
+                native_edit(&input, "12", 2);
+                events.borrow_mut().clear();
+                dispatch(&input, "compositionstart");
+                native_edit(&input, ended, ended.len() as u32);
+                if held {
+                    let mut tree = owner.borrow_mut();
+                    let view = tree.get(tree.root()).unwrap().children[0];
+                    let code = tree.get(view).unwrap().children[0];
+                    if slots {
+                        let field = tree
+                            .nodes()
+                            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+                            .unwrap()
+                            .id;
+                        tree.set_text_field_value(field, "5678", 4, None);
+                    } else {
+                        let NodeKind::Custom { props, .. } = &tree.get(code).unwrap().kind else {
+                            panic!("expected a code");
+                        };
+                        let mut props = props.clone();
+                        props["value"] = "5678".into();
+                        tree.set_custom_props(code, &props);
+                    }
+                }
+                end(&input, ended, order);
+                dispatch(&input, "input");
+                let expected = if held { "5678" } else { "12" };
+                assert_eq!(input.value(), expected, "{case}");
+                assert!(events.borrow().is_empty(), "{case}");
+                root.remove();
+            }
+        }
+    }
+}
+
+/// Call the mount again from the `blur` that ends a composition, and keep
+/// what it answered and whether it said that the control composes.
+type Nested = Rc<RefCell<Vec<(Result<bool, mikui_web::DomUpdateError>, bool)>>>;
+
+fn close_from_blur(
+    mount: &Rc<mikui_web::DomMount>,
+    input: &HtmlInputElement,
+    id: mikui_runtime::NodeId,
+    confirm: bool,
+) -> Nested {
+    let nested = Nested::default();
+    let (inner, seen) = (Rc::clone(mount), Rc::clone(&nested));
+    let on_blur = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        let composing = inner.is_composing(id);
+        let closed = if confirm {
+            inner.confirm_text_composition(id)
+        } else {
+            inner.cancel_text_composition(id)
+        };
+        seen.borrow_mut().push((closed, composing));
+    });
+    input
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    on_blur.forget();
+    nested
+}
+
+#[wasm_bindgen_test]
+fn closing_a_one_time_code_again_from_blur_does_nothing() {
+    for (slots, confirm, again) in [false, true].into_iter().flat_map(|slots| {
+        [(true, true), (true, false), (false, true), (false, false)]
+            .map(|(confirm, again)| (slots, confirm, again))
+    }) {
+        let case = format!("slots: {slots}, confirm: {confirm}, again: {again}");
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (host, mount, input, ids) = mount_code(slots, false, &events);
+        let (mount, id) = (Rc::new(mount), ids[0]);
+        input.focus().unwrap();
+        native_edit(&input, "1", 1);
+        events.borrow_mut().clear();
+        dispatch(&input, "compositionstart");
+        native_edit(&input, "1234", 4);
+        let nested = close_from_blur(&mount, &input, id, again);
+        let closed = if confirm {
+            mount.confirm_text_composition(id)
+        } else {
+            mount.cancel_text_composition(id)
+        };
+        assert!(closed.unwrap(), "{case}");
+        {
+            let nested = nested.borrow();
+            let [(answer, composing)] = nested.as_slice() else {
+                panic!("one blur: {case}");
+            };
+            assert!(!composing, "{case}");
+            // The projected editor's tree is borrowed while it closes.
+            if slots {
+                assert!(
+                    matches!(answer, Err(mikui_web::DomUpdateError::Busy)),
+                    "{case}: {answer:?}"
+                );
+            } else {
+                assert!(matches!(answer, Ok(false)), "{case}: {answer:?}");
+            }
+        }
+        let shown = if confirm { "1234" } else { "1" };
+        let mut reports = Vec::new();
+        if confirm {
+            if slots {
+                reports.push("change 1234".to_owned());
+            }
+            reports.push("complete".to_owned());
+        }
+        assert_eq!(input.value(), shown, "{case}");
+        assert_eq!(*events.borrow(), reports, "{case}");
+        let tree = mount.tree();
+        let model = tree.nodes().find_map(|node| match &node.kind {
+            NodeKind::TextField(field) => Some(field.value.clone()),
+            NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
+                props["value"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        });
+        assert_eq!(model.as_deref(), Some(shown), "{case}");
+        host.remove();
+    }
+}
+
+/// Make the native `blur` throw for elements marked `data-fail-blur`, for
+/// controls that are mounted afterwards. Returns what undoes it.
+fn fail_marked_blurs() -> js_sys::Function {
+    js_sys::Function::new_no_args(
+        "const prototype = HTMLElement.prototype, blur = prototype.blur;
+         prototype.blur = function () {
+             if (this.dataset.failBlur) throw new Error('blur');
+             return blur.call(this);
+         };
+         return () => { prototype.blur = blur; };",
+    )
+    .call0(&wasm_bindgen::JsValue::NULL)
+    .unwrap()
+    .unchecked_into()
+}
+
+#[wasm_bindgen_test]
+fn a_one_time_code_whose_close_fails_is_not_left_composing() {
+    for confirm in [true, false] {
+        let restore = fail_marked_blurs();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (host, mount, input, ids) = mount_code(false, false, &events);
+        restore.call0(&wasm_bindgen::JsValue::NULL).unwrap();
+        input.focus().unwrap();
+        native_edit(&input, "1", 1);
+        events.borrow_mut().clear();
+        dispatch(&input, "compositionstart");
+        native_edit(&input, "1234", 4);
+        input.set_attribute("data-fail-blur", "true").unwrap();
+        let closed = if confirm {
+            mount.confirm_text_composition(ids[0])
+        } else {
+            mount.cancel_text_composition(ids[0])
+        };
+        assert!(closed.is_err(), "confirm: {confirm}");
+        assert!(!mount.is_composing(ids[0]), "confirm: {confirm}");
+        assert_eq!(input.value(), if confirm { "1234" } else { "1" });
+        let reports: &[&str] = if confirm { &["complete"] } else { &[] };
+        assert_eq!(*events.borrow(), reports);
+        // The next edit reaches the model.
+        native_edit(&input, "12a", 3);
+        assert_eq!(input.value(), "12", "confirm: {confirm}");
+        host.remove();
+    }
 }

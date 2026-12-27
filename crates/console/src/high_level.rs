@@ -1510,6 +1510,7 @@ impl Mikui {
         }
         let node = field.node;
         mikui_core::components::textarea::edit(self.core.tree_mut(), node, edit);
+        self.fire_action_reports();
         self.build_layout();
     }
 
@@ -5051,6 +5052,22 @@ mod tests {
         };
         assert_eq!(field.value, "ab\n");
         assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    fn edit_selected_textarea_reaches_the_change_handler() {
+        let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Textarea::new("ab")
+                .on_change(move |text| log.borrow_mut().push(text)),
+        );
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_newline());
+
+        assert_eq!(*seen.borrow(), ["ab\n"]);
     }
 
     #[test]

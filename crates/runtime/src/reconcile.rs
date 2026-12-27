@@ -10,9 +10,9 @@
 //! ids, is declared as data ([`Facts`], [`RemapIds`]); nothing here knows a
 //! component. What data cannot express, a component does in a hook: before a
 //! node's values are compared ([`AppTree::set_before_compare`]), or after the
-//! whole comparison ([`AppTree::set_after_run`]), children first. One node kind
-//! has a rule of its own: a `TextField` keeps its selection while its text is
-//! unchanged, and a composition is never interrupted.
+//! whole comparison ([`AppTree::set_after_run`]), children first. Text editors
+//! have rules of their own: a `TextField` keeps its selection while its text is
+//! unchanged, and a composition on it or on a textarea is never interrupted.
 //!
 //! One kind of child is not the view's: a child that a renderer declares with
 //! [`AppTree::set_added_by_renderer`]. It lives exactly as long as its owner,
@@ -666,9 +666,9 @@ fn set_view_children(live: &mut AppTree, parent: NodeId, mut order: Vec<NodeId>)
         .collect();
     order.extend_from_slice(&added);
     live.reorder_children(parent, &order);
-    // What such a child takes from its owner may have been written just now.
-    for child in added {
-        live.refresh_inherited_text(child);
+    // What they take from their owner may have been written just now.
+    if !added.is_empty() {
+        live.refresh_inherited_text(parent);
     }
 }
 
@@ -1209,6 +1209,22 @@ fn keep_text(live: &AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts) {
                     .filter(|&anchor| anchor != new.caret);
             }
         }
+        (
+            NodeKind::Custom { type_name, props },
+            Some(NodeKind::Custom {
+                type_name: old_name,
+                props: old,
+            }),
+        ) if type_name == "textarea" && old_name == type_name && live.is_composing(id) => {
+            if let Some(props) = props.as_object_mut() {
+                for key in ["value", "caret", "anchor", "preferred_column"] {
+                    match old.get(key) {
+                        Some(value) => props.insert(key.to_owned(), value.clone()),
+                        None => props.remove(key),
+                    };
+                }
+            }
+        }
         (NodeKind::Text(new), Some(NodeKind::Text(old))) if facts.own_text => {
             new.content.clone_from(&old.content);
         }
@@ -1246,9 +1262,18 @@ fn write_values(
         keep_leading_tokens(&mut class, &old.class, facts.own_leading_classes);
     }
     if !inserted {
-        if let NodeKind::TextField(field) = &new.kind {
-            let decided = (!facts.own_text).then(|| field.value.clone());
-            live.hold_text(id, decided);
+        match &new.kind {
+            NodeKind::TextField(field) => {
+                let decided = (!facts.own_text).then(|| field.value.clone());
+                live.hold_text(id, decided);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                let decided = (!facts.own_props.contains(&"value"))
+                    .then(|| props["value"].as_str().map(str::to_owned))
+                    .flatten();
+                live.hold_text(id, decided);
+            }
+            _ => {}
         }
     }
     let shown = |live: &AppTree| {

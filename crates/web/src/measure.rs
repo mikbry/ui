@@ -29,7 +29,8 @@ use mikui_layout::{
     compute_layout_with_viewport, table_column_widths, LeafMeasure, Measured, Size,
 };
 use mikui_runtime::style::TextSize;
-use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
+use mikui_runtime::{AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant};
+use mikui_style::measured::shadcn_nova::switch;
 
 pub(crate) const DEFAULT_ROOT_FONT_SIZE_PX: f32 = 16.0;
 
@@ -76,12 +77,40 @@ fn estimate_width_px(content: &str, font_size_px: f32) -> f32 {
 
 struct WebMeasure {
     root_font_size: f32,
+    /// The least size assumed for text without one: the DOM gives it the size
+    /// of a container around it, which only plain text has in its style.
+    container_font_size: f32,
 }
 
 impl WebMeasure {
     fn font_size_px(&self, style: &ResolvedStyle) -> f32 {
         font_size_px(style) * (self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX)
     }
+
+    fn inherited_font_size_px(&self, style: &ResolvedStyle) -> f32 {
+        let own = self.font_size_px(style);
+        if style.text_size.is_some() {
+            return own;
+        }
+        own.max(self.container_font_size * (self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX))
+    }
+}
+
+/// The largest size that a container at or below `id` gives to what is in it.
+fn container_font_size(tree: &AppTree, id: NodeId) -> f32 {
+    let Some(node) = tree.get(id) else { return 0.0 };
+    let own = match node.kind {
+        NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_)
+            if node.resolved.text_size.is_some() =>
+        {
+            font_size_px(&node.resolved)
+        }
+        _ => 0.0,
+    };
+    let below = node.children.iter();
+    below.fold(own, |most, &child| {
+        most.max(container_font_size(tree, child))
+    })
 }
 
 impl LeafMeasure for WebMeasure {
@@ -96,7 +125,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = self.font_size_px(style);
+        let fs = self.inherited_font_size_px(style);
         Measured::new(estimate_width_px(content, fs), fs * 1.2)
     }
 
@@ -160,7 +189,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = self.font_size_px(style);
+        let fs = self.inherited_font_size_px(style);
         match type_name {
             "kbd" | "kbd_group" => {
                 use mikui_core::components::kbd;
@@ -197,11 +226,6 @@ impl LeafMeasure for WebMeasure {
                     .unwrap_or("badge");
                 Measured::new(estimate_width_px(label, fs) + 16.0, fs * 1.4 + 4.0)
             }
-            // Mirrors `render_toggle`'s `<input type="checkbox"
-            // role="switch">` + optional `label` text. shadcn's own
-            // switch track is a fixed `2.25rem` (36px) regardless of
-            // content — not text-driven at all, unlike everything
-            // else this measurer estimates.
             "toggle_button" => {
                 let scale = self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX;
                 let label = props["label"].as_str().unwrap_or_default();
@@ -210,15 +234,23 @@ impl LeafMeasure for WebMeasure {
                     36.0 * scale,
                 )
             }
+            // Mirrors `render_toggle`'s control, whose size the stylesheet
+            // gives in pixels, with the `label` text after it.
             "toggle" => {
-                const SWITCH_WIDTH_PX: f32 = 36.0;
-                let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-                let label_width = if label.is_empty() {
-                    0.0
+                let size = if props["size"] == "sm" {
+                    switch::Size::Sm
                 } else {
-                    estimate_width_px(label, fs) + 8.0
+                    switch::Size::Default
                 };
-                Measured::new(SWITCH_WIDTH_PX + label_width, fs * 1.4 + 4.0)
+                let (width, height) = (switch::root_width(size), switch::root_height(size));
+                match props["label"].as_str().filter(|label| !label.is_empty()) {
+                    // The gap of the `.toggle` wrapper is 8px.
+                    Some(label) => Measured::new(
+                        width + 8.0 + estimate_width_px(label, fs),
+                        (fs * 1.4 + 4.0).max(height),
+                    ),
+                    None => Measured::new(width, height),
+                }
             }
             // Mirrors `render_slider`'s track. A slider's width is
             // conventionally container-driven (stretches to fill its
@@ -347,7 +379,10 @@ pub(crate) fn table_column_pixel_widths_for_document(
     root_width: f32,
     root_font_size: f32,
 ) -> Vec<f32> {
-    let measure = WebMeasure { root_font_size };
+    let measure = WebMeasure {
+        root_font_size,
+        container_font_size: container_font_size(tree, table_id),
+    };
     let layout = compute_layout_with_viewport(
         tree,
         Size::new(root_width, UNCONSTRAINED_HEIGHT_PX),
@@ -376,6 +411,7 @@ mod tests {
     fn kbd_measures_caps_gaps_and_unboxed_separators() {
         let measure = WebMeasure {
             root_font_size: 16.0,
+            container_font_size: 0.0,
         };
         let style = ResolvedStyle::default();
         let chord = |props| measure.measure_custom("kbd_group", &props, &style, None);
@@ -424,6 +460,7 @@ mod tests {
             Size::new(viewport_width, UNCONSTRAINED_HEIGHT_PX),
             &WebMeasure {
                 root_font_size: DEFAULT_ROOT_FONT_SIZE_PX,
+                container_font_size: 0.0,
             },
         );
         let table_node = tree.get(table_id).expect("table must exist");
@@ -590,6 +627,27 @@ mod tests {
                 "column {i} (badge/toggle/slider/segmented_select) must get \
                  a real non-zero width, got {width}px: {widths:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_sized_container_in_a_cell_widens_the_column_for_text_without_a_size() {
+        use mikui_core::components::View;
+        use mikui_runtime::TextVariant;
+        let widths = |class: &str, variant| {
+            let content = Text::new("Quarterly revenue").variant(variant);
+            let cell = TableCell::new().child(View::new().class(class).child(content));
+            let row = CoreTableRow::new().cell(cell).cell(TableCell::text("x"));
+            let app = Mikui::new().child(Table::new().row(row));
+            let tree = app.tree();
+            let table = tree
+                .nodes()
+                .find(|node| matches!(node.kind, NodeKind::Table(_)))
+                .unwrap();
+            table_column_pixel_widths(tree, 600.0, table.id)
+        };
+        for variant in [TextVariant::Caption, TextVariant::Label] {
+            assert!(widths("text-xl", variant)[0] > widths("", variant)[0]);
         }
     }
 }

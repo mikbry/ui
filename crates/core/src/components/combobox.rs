@@ -50,6 +50,21 @@ fn follow_choices(props: &mut Value, old: &Identities, new: &Identities) {
     props["values"] = json!(values);
 }
 
+/// The options of a lowered Combobox, to follow choices saved from it over a
+/// run of its view.
+pub struct Options(Identities);
+
+/// `None` when `id` is no lowered Combobox.
+pub fn options(tree: &AppTree, id: NodeId) -> Option<Options> {
+    tree.binding::<Identities>(id).cloned().map(Options)
+}
+
+/// Move the `value`, `values` and `highlighted` of `saved` from the `old`
+/// options to the `new` ones, as a run moves those of the Combobox itself.
+pub fn follow_saved_choices(saved: &mut Value, old: &Options, new: &Options) {
+    follow_choices(saved, &old.0, &new.0);
+}
+
 /// The view's highlight knows nothing of what was typed since. In a list that
 /// is filtered by it, highlight as that filter does.
 fn highlight_under_query(props: &mut Value) {

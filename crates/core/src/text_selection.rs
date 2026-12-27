@@ -1446,14 +1446,16 @@ fn field_has_range(tree: &AppTree, focused: Option<NodeId>) -> bool {
 fn clear_field_range(tree: &mut AppTree, focused: Option<NodeId>) {
     if let Some(id) = tree.focused_text_field() {
         if let Some(NodeKind::TextField(field)) = tree.get(id).map(|node| &node.kind) {
-            if field.anchor.is_some() {
+            // A composing editor keeps what it shows.
+            if field.anchor.is_some() && !tree.is_composing(id) {
                 let (value, caret) = (field.value.clone(), field.caret);
-                tree.set_text_field_value(id, &value, caret, None);
+                // The user's change: no program write that wins over a held one.
+                tree.edit_text_field(id, &value, caret, None);
             }
         }
     }
     if let Some((id, props)) = custom_editor(tree, focused) {
-        if !props["anchor"].is_null() {
+        if !props["anchor"].is_null() && !tree.is_composing(id) {
             let mut props = props.clone();
             props["anchor"] = serde_json::Value::Null;
             tree.set_custom_props(id, &props);
