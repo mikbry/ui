@@ -1368,10 +1368,13 @@ pub mod builtins {
                 false,
                 props["panel_size"].is_string(),
             );
-            let clipped = props["panel_size"].is_string() && stroke_color.a <= 0.0;
+            // With no idle border, or with the focus one, the fill stops
+            // inside it.
+            let focused = !disabled && ctx.focused_node == Some(node.id);
+            let clipped = props["panel_size"].is_string() && (stroke_color.a <= 0.0 || focused);
             if props["panel_size"].is_string() {
                 style.corner_radius = ctx.theme.tokens.spacing.radius_relaxed;
-                if !disabled && ctx.focused_node == Some(node.id) {
+                if focused {
                     stroke_color = style.focus_ring_color;
                 }
             }

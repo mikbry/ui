@@ -590,7 +590,8 @@ pub fn button(
     )
 }
 
-/// The box of a button whose idle border is transparent. As in the recipe
+/// The box of a button whose idle border is transparent, or which shows its
+/// focus border. As in the recipe
 /// (`background-clip: padding-box`) the fill stops inside the border, with the
 /// inner radius; a border shown on focus is a layer of its own over that.
 ///
