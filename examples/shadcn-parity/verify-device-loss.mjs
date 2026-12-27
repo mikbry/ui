@@ -7,6 +7,10 @@
 // `destroy()`, and after `lose` a mapped buffer throws as Chrome's does, before
 // `device.lost` resolves. Pixels come from the attachment the canvas draws into.
 //
+// The browser may also drop the graphics connection by itself, as the software
+// adapter of CI does after some injected losses. The canvas must recover from
+// that loss too, so the script waits for the device after it.
+//
 // Run `./build.sh` first.
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,6 +27,8 @@ const LATE_MS = 3000;
 const EVENT = 'mikui-graphics-lost';
 const MESSAGE = 'The graphics device was lost and could not be started again. Reload the page to continue.';
 const PROXY = '[data-mikui-canvas-text-input]';
+// Chrome's words for work that was cut off with the connection to the graphics process.
+const DROPPED = 'A valid external Instance reference no longer exists.';
 const VIEW = { width: 1280, height: 800 };
 
 /**
@@ -35,7 +41,7 @@ function injectLoss(config) {
   const state = {
     requests: [], devices: [], events: [], held: [], modes: [...(config.modes ?? [])], mode: 'ok',
     offset: 0, frozen: null, calls: 0, buffers: 0, trip: config.trip ?? null, tripped: 0,
-    loseAtDevice: config.loseAtDevice ?? 0, preventDefault: false,
+    loseAtDevice: config.loseAtDevice ?? 0, dropAtDevice: config.dropAtDevice ?? 0, preventDefault: false,
   };
   performance.now = () => (state.frozen ?? clock()) + state.offset;
   const destroy = GPUDevice.prototype.destroy;
@@ -87,35 +93,55 @@ function injectLoss(config) {
     const record = records.get(this);
     if (record) record.destroyed = true;
   });
+  // `dropAtDevice`: the browser drops the connection under a wait for this device.
+  const workDone = GPUQueue.prototype.onSubmittedWorkDone;
+  GPUQueue.prototype.onSubmittedWorkDone = async function () {
+    const record = queues.get(this);
+    if (record && state.devices[state.dropAtDevice - 1] === record) {
+      state.dropAtDevice = 0;
+      record.lostAt = clock();
+      record.byBrowser = true;
+      destroy.call(record.device);
+      throw new DOMException(config.dropped, 'OperationError');
+    }
+    return workDone.call(this);
+  };
 
   const requestAdapter = GPU.prototype.requestAdapter;
   state.probe = async () => !!(await requestAdapter.call(navigator.gpu));
   GPU.prototype.requestAdapter = async function (...args) {
     const mode = state.modes.shift() ?? state.mode;
-    const request = { at: clock(), mode, failedAt: null };
+    const request = { at: clock(), mode, failedAt: null, refused: false };
     state.requests.push(request);
     if (mode === 'null') {
       request.failedAt = clock();
       return null;
     }
     if (mode === 'hang' || mode === 'gate') await new Promise(open => state.held.push(open));
-    const adapter = await requestAdapter.apply(this, args);
     // The browser's own refusals are failures too.
-    const failed = error => { request.failedAt = clock(); throw error; };
+    const failed = error => { request.failedAt = clock(); request.refused = true; throw error; };
+    const adapter = await requestAdapter.apply(this, args).catch(failed);
     if (!adapter) {
       request.failedAt = clock();
+      request.refused = true;
       return adapter;
     }
     const requestDevice = adapter.requestDevice.bind(adapter);
     adapter.requestDevice = async descriptor => {
       if (mode === 'refuse') {
-        request.failedAt = clock();
-        throw new DOMException('The device was refused', 'OperationError');
+        return failed(new DOMException('The device was refused', 'OperationError'));
       }
       const device = await requestDevice(descriptor).catch(failed);
-      const record = { device, lostAt: null, toldAt: null, destroyed: false, submits: 0 };
+      const record = { device, lostAt: null, toldAt: null, destroyed: false, byBrowser: false, submits: 0 };
       // Asked before the canvas asks, so this is no later than when it hears.
-      device.lost.then(() => { record.toldAt = clock(); });
+      device.lost.then(() => {
+        record.toldAt = clock();
+        // Neither injected nor destroyed by the canvas.
+        if (record.lostAt === null && !record.destroyed) {
+          record.lostAt = record.toldAt;
+          record.byBrowser = true;
+        }
+      });
       state.devices.push(record);
       records.set(device, record);
       queues.set(device.queue, record);
@@ -140,7 +166,7 @@ function injectLoss(config) {
   state.report = () => ({
     now: clock(), calls: state.calls, buffers: state.buffers, tripped: state.tripped,
     requests: state.requests, events: state.events,
-    devices: state.devices.map(({ lostAt, toldAt, destroyed, submits }) => ({ lostAt, toldAt, destroyed, submits })),
+    devices: state.devices.map(({ lostAt, toldAt, destroyed, byBrowser, submits }) => ({ lostAt, toldAt, destroyed, byBrowser, submits })),
     messages: [...document.querySelectorAll('[data-mikui-canvas-message]')].map(element => element.textContent),
   });
   window.gpuTest = state;
@@ -193,8 +219,19 @@ function driver(cdp) {
     }
   }
 
+  /** What `read` gives, or null if the browser dropped the connection under it. */
+  async function unlessDropped(read) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!error.message.includes(DROPPED)) throw error;
+      self.dropped = true;
+      return null;
+    }
+  }
+
   const self = {
-    cdp, run, api, until, quiet,
+    cdp, run, api, until, quiet, dropped: false,
     report: () => run('gpuTest.report()'),
     async start() {
       await cdp.send('Runtime.enable');
@@ -206,7 +243,7 @@ function driver(cdp) {
     /** A fresh page of the canvas pane, drawn unless `smoke` says otherwise. */
     async open(query = '', config = {}, smoke = 'pass') {
       if (injected) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: injected });
-      const source = `(${injectLoss.toString().replace('EVENT_NAME', `'${EVENT}'`)})(${JSON.stringify(config)});` +
+      const source = `(${injectLoss.toString().replace('EVENT_NAME', `'${EVENT}'`)})(${JSON.stringify({ dropped: DROPPED, ...config })});` +
         `if (typeof GPUDevice !== 'undefined') { (${trackMessagePaint})(); ${CANVAS_BACKDROP}; }`;
       ({ identifier: injected } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source }));
       await cdp.send('Page.navigate', { url: 'about:blank' });
@@ -228,21 +265,27 @@ function driver(cdp) {
       await self.age();
       await run('void gpuTest.lose()');
     },
-    /** Waits for a device after the first `before` to have drawn. */
+    /** Waits for a device after the first `before` to have drawn, past any that the browser drops. */
     async recovered(before, label = 'a new device draws') {
       await until(async () => {
         const { devices, requests } = await self.report();
         const last = devices.at(-1);
-        return devices.length > before && last.lostAt === null && last.submits > 0 && requests.length > 1;
+        if (devices.length <= before || last.lostAt !== null || last.submits === 0 || requests.length < 2) return false;
+        return unlessDropped(async () => {
+          await run('window.messagePaintDone()');
+          return true;
+        });
       }, label);
-      await run('window.messagePaintDone()');
     },
     devices: async () => (await self.report()).devices.length,
     /** The picture, once two reads agree. */
     async picture(label) {
       let previous;
       const found = await until(async () => {
-        const shot = await run(`(${shoot})()`);
+        // A device that the browser dropped has no picture; the next one has.
+        if ((await self.report()).devices.at(-1).lostAt !== null) return null;
+        const shot = await unlessDropped(() => run(`(${shoot})()`));
+        if (!shot) return null;
         if (shot.hash === previous) return shot;
         previous = shot.hash;
         return null;
@@ -281,9 +324,11 @@ function driver(cdp) {
 /** Runs one named case. A failure leaves the other cases to run. */
 async function check(page, name, run) {
   const started = Date.now();
+  page.dropped = false;
   try {
     await run();
     page.quiet();
+    if (page.dropped) console.log('  the graphics connection was dropped under this case, and the canvas recovered');
     console.log(`PASS ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failures.push(`${name}: ${error.message}`);
@@ -301,6 +346,7 @@ async function loading(page) {
   assert.ok(buffers > 2, `${buffers} buffers in the first load`);
   const moments = [
     ['right after the device was given', { loseAtDevice: 1 }],
+    ['and the next device dropped by the browser', { loseAtDevice: 1, dropAtDevice: 2 }],
     ...[1, Math.ceil(buffers / 2), buffers].map(at => [`at buffer ${at} of ${buffers}`, { trip: { of: 'buffers', at } }]),
   ];
   for (const [moment, config] of moments) {
@@ -310,6 +356,7 @@ async function loading(page) {
       await page.recovered(1);
       const report = await page.report();
       if (config.trip) assert.equal(report.tripped, 1, 'the loss happened');
+      if (config.dropAtDevice) assert.ok(report.devices[1].byBrowser && report.devices.length > 2, 'the drop happened');
       assert.ok(report.devices[0].destroyed, 'the lost device is destroyed');
       await page.same(clean, moment);
     });
@@ -593,12 +640,15 @@ async function noDevice(page) {
 
   await check(page, 'devices that arrive lost: attempts end after five', async () => {
     await page.open();
-    await page.run("void (gpuTest.mode = 'lost')");
+    // One is refused, as the browser does when its connection has just gone.
+    await page.run("void (gpuTest.modes = ['lost', 'refuse'], gpuTest.mode = 'lost')");
     await page.lose();
     const report = await gaveUp(page);
     assertWaits(report, report.devices[0].toldAt);
-    assert.equal(report.devices.length, 6);
-    assert.deepEqual(report.devices.slice(0, -1).map(device => device.destroyed), Array(5).fill(true),
+    const refused = report.requests.filter(request => request.refused).length;
+    assert.ok(refused >= 1 && report.devices.length > 1, `${refused} refused, ${report.devices.length} devices`);
+    assert.equal(report.devices.length + refused, 6, 'every attempt asked for a device');
+    assert.deepEqual(report.devices.slice(0, -1).filter(device => !device.destroyed), [],
       'every replaced device is destroyed');
     assert.equal((await message(page))?.text, MESSAGE);
     await stayedQuiet(page, 5000);
@@ -725,7 +775,7 @@ async function repeated(page) {
     assert.equal(after.memory, before.memory, 'wasm memory keeps growing');
     assert.equal(after.elements, warm.elements, 'elements in the page');
     const { devices } = await page.report();
-    assert.equal(devices.length, losses + 1);
+    assert.equal(devices.filter(device => !device.byBrowser).length, losses + 1);
     assert.deepEqual(devices.slice(0, -1).filter(device => !device.destroyed), [], 'replaced devices are destroyed');
     await page.same(picture, 'after the losses');
   });
