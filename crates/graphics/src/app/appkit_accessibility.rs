@@ -907,6 +907,10 @@ fn native_nodes(
                     | AccessRole::Radio(_)
             )
         {
+            // The wrappers of a transparent editor, up to the view that
+            // shows it, are transparent too.
+            let shown_by = walk.frames.shown_by(source);
+            let mut hidden_by_view = shown_by.is_some();
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -927,7 +931,10 @@ fn native_nodes(
                 // every scroll clip. A structural box may itself be empty or
                 // offscreen without clipping its overflowing text.
                 let requires_frame = !text || matches!(wrapper.kind, NodeKind::ScrollArea(_));
-                if !transparent || (requires_frame && walk.frames.get(source).is_err()) {
+                hidden_by_view &= shown_by != Some(source);
+                let unframed =
+                    requires_frame && !hidden_by_view && walk.frames.get(source).is_err();
+                if !transparent || unframed {
                     break;
                 }
                 parent = ancestor.parent;

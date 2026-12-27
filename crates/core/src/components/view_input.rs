@@ -191,6 +191,12 @@ impl EditorProjection {
         tree.set_binding(root, projection);
     }
 
+    /// The element that shows what the editor holds. The editor itself can be
+    /// transparent, so a host takes its frame from here.
+    pub fn root(&self) -> NodeId {
+        self.root
+    }
+
     /// A projected editor consumes even a rejected insertion. A host must
     /// only run its default editing behavior if this returns false.
     pub fn edit(tree: &mut AppTree, editor: NodeId, input: EditorInput<'_>) -> bool {

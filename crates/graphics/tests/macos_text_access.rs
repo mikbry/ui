@@ -6,7 +6,7 @@
 mod appkit {
     use mikui_core::components::input_otp::InputOtp;
     use mikui_core::components::{
-        AlertDialog, Combobox, Mikui, TextField, TextFieldKind, Textarea,
+        AlertDialog, Combobox, Mikui, ScrollArea, TextField, TextFieldKind, Textarea,
     };
     use mikui_core::platform::{apply_composition, CompositionEvent};
     use mikui_graphics::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
@@ -332,11 +332,29 @@ mod appkit {
             )
     }
 
+    /// Open the Alert Dialog of this app.
+    fn open_dialog(core: &mut Mikui) {
+        let tree = core.tree_mut();
+        let trigger = tree.nodes().find(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                if type_name == "alert_dialog_trigger")
+        });
+        let trigger = trigger.unwrap();
+        let (id, NodeKind::Custom { props, .. }) = (trigger.id, &trigger.kind) else {
+            unreachable!()
+        };
+        let mut props = props.clone();
+        props["open"] = true.into();
+        tree.set_custom_props(id, &props);
+    }
+
     /// Set the value, the range, then the selected text, a turn each.
     fn write_all(page: &mut Page<'_>, name: &'static str, id: NodeId, text: &str) {
         page.forget();
+        let before = page.value(name);
         page.set_value(name, text);
         assert!(page.owner.has_pending_commands(), "{name}");
+        assert_eq!(page.value(name), before, "{name}: until the turn");
         page.turn();
         assert!(!page.owner.has_pending_commands());
         let end = text.encode_utf16().count();
@@ -471,9 +489,6 @@ mod appkit {
         assert_eq!(page.core.borrow().tree().focused_text_field(), None);
         assert!(page.reported().is_empty(), "nothing is selected");
 
-        // The one-time code's editor is transparent, so it has no frame and
-        // no element: a client cannot write it yet.
-        assert!(page.find("Code").is_none());
         page.finish();
         println!("macos_text_access: combobox, passed");
     }
@@ -530,28 +545,10 @@ mod appkit {
 
         // A dialog opened between the write and the turn.
         let behind = page.node(2);
-        let trigger = {
-            let core = page.core.borrow();
-            let trigger = core.tree().nodes().find(|node| {
-                matches!(&node.kind, NodeKind::Custom { type_name, .. }
-                    if type_name == "alert_dialog_trigger")
-            });
-            trigger.unwrap().id
-        };
         page.set_value("Behind", "new");
-        let frame = page.owner.update(
-            |_| {
-                let mut core = page.core.borrow_mut();
-                let tree = core.tree_mut();
-                let mut props = match &tree.get(trigger).unwrap().kind {
-                    NodeKind::Custom { props, .. } => props.clone(),
-                    _ => unreachable!(),
-                };
-                props["open"] = true.into();
-                tree.set_custom_props(trigger, &props);
-            },
-            |_| true,
-        );
+        let frame = page
+            .owner
+            .update(|_| open_dialog(&mut page.core.borrow_mut()), |_| true);
         assert!(frame.published);
         assert_eq!(page.text(behind), "behind");
         // And one asked of the field behind the open dialog.
@@ -707,6 +704,23 @@ mod appkit {
         y: f64,
         width: f64,
         height: f64,
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn rect(object: Id, name: &CStr) -> ScreenRect {
+        query(object, name)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn rect(object: Id, name: &CStr) -> ScreenRect {
+        extern "C" {
+            fn objc_msgSend_stret();
+        }
+        let send: unsafe extern "C" fn(*mut ScreenRect, Id, Sel) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        let mut rect = ScreenRect::default();
+        send(&mut rect, object, selector(name));
+        rect
     }
 
     /// Where the input method is told to put its candidates.
@@ -887,9 +901,137 @@ mod appkit {
         println!("macos_text_access: an occluded window, passed");
     }
 
+    /// The editor of a slotted code is transparent: its element is where the
+    /// slots are painted, and the slots are not published beside it.
+    fn a_slotted_code_is_written() {
+        let window = window();
+        let mut page = Page::new(&window, editors);
+        let code = {
+            let root = page.node(3);
+            let core = page.core.borrow();
+            let tree = core.tree();
+            let editor = tree.nodes().find(|node| {
+                matches!(node.kind, NodeKind::TextField(_))
+                    && std::iter::successors(node.parent, |&id| tree.get(id)?.parent)
+                        .any(|id| id == root)
+            });
+            editor.unwrap().id
+        };
+        assert_eq!(page.role("Code"), "AXTextField");
+        let frame: ScreenRect = unsafe { rect(page.element("Code"), c"accessibilityFrame") };
+        assert!(frame.width > 100.0 && frame.height > 20.0);
+        // No element for the text of a slot.
+        unsafe {
+            let parent: Id = query(page.element("Code"), c"accessibilityParent");
+            let children: Id = query(parent, c"accessibilityChildren");
+            assert_eq!(query::<usize>(children, c"count"), 1);
+        }
+
+        page.set_value("Code", "12");
+        page.turn();
+        assert_eq!(page.text(code), "12");
+        assert_eq!(page.value("Code"), "12");
+        assert_eq!(page.reported(), [("Code", "12".to_owned())]);
+        assert_eq!(page.posted("Code").0, 1);
+        assert_eq!(page.core.borrow().tree().focused_text_field(), None);
+
+        // The pattern takes digits only.
+        page.forget();
+        page.set_value("Code", "ab");
+        page.turn();
+        assert_eq!(page.text(code), "12");
+        assert!(page.reported().is_empty());
+
+        // No more than the four slots, and replaced, not appended.
+        page.set_value("Code", "987654");
+        page.turn();
+        assert_eq!(page.text(code), "9876");
+        assert_eq!(page.value("Code"), "9876");
+        assert_eq!(page.reported(), [("Code", "9876".to_owned())]);
+
+        page.forget();
+        page.set_range("Code", 1, 2);
+        page.turn();
+        assert_eq!(page.selected("Code"), (range(1, 2), "87".to_owned()));
+        page.set_selected_text("Code", "0");
+        page.turn();
+        assert_eq!(page.text(code), "906");
+        assert_eq!(page.reported(), [("Code", "906".to_owned())]);
+
+        unsafe {
+            let yes = Bool::from(true);
+            pass::<_, ()>(page.element("Code"), c"setAccessibilityFocused:", yes);
+        }
+        page.turn();
+        assert_eq!(page.core.borrow().tree().focused_text_field(), Some(code));
+        page.finish();
+
+        // A disabled code has its element, and takes nothing.
+        let window = self::window();
+        let page = Page::new(&window, |reports| {
+            let off = log(reports, "Off");
+            Mikui::new().child(
+                InputOtp::new(4)
+                    .value("12")
+                    .disabled(true)
+                    .display_slots()
+                    .accessible_name("Off")
+                    .on_change(move |text| off(text.to_owned())),
+            )
+        });
+        let enabled: Bool = unsafe { query(page.element("Off"), c"isAccessibilityEnabled") };
+        assert_eq!(enabled, Bool::from(false));
+        page.set_value("Off", "34");
+        assert!(!page.owner.has_pending_commands());
+        assert_eq!(page.value("Off"), "12");
+        assert!(page.reported().is_empty());
+        page.finish();
+
+        // Not shown: hidden, transparent as a whole, scrolled away or behind
+        // a modal.
+        let code = |name: &str| {
+            InputOtp::new(4)
+                .display_slots()
+                .accessible_name(name.to_owned())
+        };
+        let window = self::window();
+        let page = Page::new(&window, |_| {
+            let fields = (0..6).map(|_| TextField::new(""));
+            let area = fields
+                .fold(ScrollArea::new().class("h-24"), ScrollArea::child)
+                .child(code("Below"));
+            let mut core = Mikui::new()
+                .child(code("Shown"))
+                .child(code("Hidden").class("hidden"))
+                .child(code("Faded"))
+                .child(area);
+            let tree = core.tree_mut();
+            let faded = tree.get(tree.root()).unwrap().children[2];
+            tree.set_opacity(faded, 0.0);
+            core
+        });
+        page.element("Shown");
+        for name in ["Hidden", "Faded", "Below"] {
+            assert!(page.find(name).is_none(), "{name}");
+        }
+        page.finish();
+        let window = self::window();
+        let page = Page::new(&window, |_| {
+            let mut core = Mikui::new()
+                .child(code("Behind"))
+                .child(AlertDialog::new("Open").description("It asks."));
+            open_dialog(&mut core);
+            core
+        });
+        assert!(page.find("Behind").is_none());
+        page.finish();
+        println!("macos_text_access: a slotted one-time code, passed");
+    }
+
     pub fn run() {
         each_editor_takes_a_value_a_range_and_a_selected_text();
         a_closed_combobox_filters_and_opens();
+        a_slotted_code_is_written();
         what_may_not_be_written_is_left_alone();
         a_write_during_a_composition_waits_for_its_end();
         a_textarea_composes_through_the_native_session();
