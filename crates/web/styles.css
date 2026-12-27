@@ -3182,23 +3182,28 @@
   }
 }
 
+@property --mikui-focus-shadow { syntax: "*"; inherits: false; }
+
 /* The reference's focus ring on the controls that have no rule of their own
    above: a 3px ring at ring/50 and the border in --ring. The transparent outline
    shows in forced colours, which drop shadows. After the Button recipe, so that
    the Breadcrumb rule wins. */
 @layer mikui-defaults {
-  /* An outlined Item draws its border as an inline shadow, so the ring must be
-     important to replace it. */
+  /* These draw their 1px line as an inline shadow, which reads this variable, so
+     a rule here or in the application can replace it without `!important`. */
   :where(.mikui-item:is(a, button):focus-visible) {
     outline: 2px solid transparent;
     border-color: var(--ring, oklch(0.708 0 0));
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent) !important;
+    --mikui-focus-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow: var(--mikui-focus-shadow);
   }
   :where([data-slot="navigation-menu-trigger"]:focus-visible, [data-slot="navigation-menu-link"]:focus-visible) {
     outline: 2px solid transparent;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
-  :where(.combobox-toggle:focus-visible) { outline: 2px solid transparent; }
+  /* The field of a button Combobox shows the ring; beside an input the toggle is
+     a Tab stop of its own and keeps the default outline. */
+  :where(.combobox[data-combobox-button] .combobox-toggle:focus-visible) { outline: 2px solid transparent; }
   /* An invalid choice keeps its destructive ring, and a checked invalid radio
      its primary line, as in the reference. */
   :where([data-slot="radio-group-item"], [data-slot="questionnaire-choice"], .radio-group-option input[type="radio"]):where([aria-invalid="true"]) {
@@ -3208,6 +3213,8 @@
   :where(.dark [data-slot="radio-group-item"], .dark [data-slot="questionnaire-choice"], .dark .radio-group-option input[type="radio"]):where([aria-invalid="true"]) {
     --mikui-focus-halo: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
+  /* Its circle shows the halo as an outline already, with or without focus. */
+  :where([data-slot="radio-group-item"][aria-invalid="true"]) { --mikui-focus-halo: transparent; }
   :where([data-slot="radio-group-item"][aria-invalid="true"][aria-checked="true"]) { --mikui-focus-line: var(--primary, oklch(0.205 0 0)); }
   /* A native radio draws its own circle; the ring follows it. */
   :where(.radio-group-option input[type="radio"]:focus-visible) {
@@ -3215,19 +3222,21 @@
     outline: 2px solid transparent;
     box-shadow: 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
   }
-  /* These carry their 1px line as an inline inset shadow, so the focus line and
-     ring must be important to replace it. A radio item rings its circle. */
+  /* A radio item rings its circle. */
   :where([data-slot="pagination-link"]:focus-visible) {
     outline: 2px solid transparent;
-    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent) !important;
+    --mikui-focus-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow: var(--mikui-focus-shadow);
   }
   :where([data-slot="questionnaire-choice"]:focus-visible) {
     outline: 2px solid transparent;
-    box-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent)) !important;
+    --mikui-focus-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
+    box-shadow: var(--mikui-focus-shadow);
   }
   :where([data-slot="radio-group-item"]:focus-visible) { outline: 2px solid transparent; }
   :where([data-slot="radio-group-item"]:focus-visible > [data-slot="radio-group-indicator"]) {
-    box-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent)) !important;
+    --mikui-focus-shadow: inset 0 0 0 1px var(--mikui-focus-line, var(--ring, oklch(0.708 0 0))), 0 0 0 3px var(--mikui-focus-halo, color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent));
+    box-shadow: var(--mikui-focus-shadow);
   }
   /* The reference's tab also has a solid 1px outline. */
   :where(.tabs-trigger:focus-visible) {

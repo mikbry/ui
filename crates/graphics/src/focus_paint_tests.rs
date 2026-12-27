@@ -521,37 +521,102 @@ fn a_pagination_link_takes_a_ring_border_and_an_outer_halo() {
     }
 }
 
+/// The filled boxes of 22 px: the halo an invalid radio has without focus too.
+fn error_halos(scene: &Scene) -> usize {
+    let halo = Size::new(22.0, 22.0);
+    let filled = |quad: &Quad| quad.rect.size == halo && quad.fill.a > 0.0;
+    scene
+        .primitives
+        .iter()
+        .filter(|primitive| matches!(primitive, Primitive::Quad(quad) if filled(quad)))
+        .count()
+}
+
 #[test]
 fn a_radio_item_is_ringed_round_its_circle() {
-    for invalid in [false, true] {
-        let core = Mikui::new().child(
-            RadioGroup::fields("Plan")
-                .item(RadioItem::new("a", "Monthly"))
-                .invalid(invalid),
-        );
-        for theme in themes() {
-            let page = theme.tokens.surface.with_alpha(1.0);
-            let tokens = theme.tokens;
-            let (colour, alpha) = if invalid {
-                (tokens.destructive, tokens.input_invalid_focus_ring_alpha)
-            } else {
-                (tokens.primary_ring, 0.5)
+    let core = Mikui::new().child(RadioGroup::fields("Plan").item(RadioItem::new("a", "Monthly")));
+    for theme in themes() {
+        let page = theme.tokens.surface.with_alpha(1.0);
+        let colour = theme.tokens.primary_ring;
+        for space in SPACES {
+            let scene = focus_first(&core, theme, space).1;
+            let [ring] = strokes(&scene, 3.0)[..] else {
+                panic!("one halo")
             };
-            for space in SPACES {
-                let scene = focus_first(&core, theme, space).1;
-                let [ring] = strokes(&scene, 3.0)[..] else {
-                    panic!("one halo")
-                };
-                // A circle of 16 px and 3 px on each side.
-                assert_eq!(ring.rect.size, Size::new(22.0, 22.0));
-                assert_eq!(ring.corner_radii.top_left, 11.0);
-                assert_eq!(border(&scene, ring.rect.expand(-3.0)).0, colour);
-                assert_pixel(
-                    shown(ring.stroke.unwrap().color, page, space),
-                    css(colour, alpha, page),
-                );
-            }
+            // A circle of 16 px and 3 px on each side.
+            assert_eq!(ring.rect.size, Size::new(22.0, 22.0));
+            assert_eq!(ring.corner_radii.top_left, 11.0);
+            assert_eq!(border(&scene, ring.rect.expand(-3.0)).0, colour);
+            assert_pixel(
+                shown(ring.stroke.unwrap().color, page, space),
+                css(colour, 0.5, page),
+            );
+            assert_eq!(error_halos(&scene), 0);
         }
+    }
+}
+
+#[test]
+fn an_invalid_radio_keeps_its_one_halo_and_a_checked_one_its_line() {
+    for checked in [false, true] {
+        let mut fields = RadioGroup::fields("Plan")
+            .item(RadioItem::new("a", "Monthly"))
+            .invalid(true);
+        if checked {
+            fields = fields.default_value("a");
+        }
+        let core = Mikui::new().child(fields);
+        for theme in themes() {
+            let scene = focus_first(&core, theme, BlendSpace::Linear).1;
+            assert!(strokes(&scene, 3.0).is_empty(), "no second halo");
+            assert_eq!(error_halos(&scene), 1);
+            let line = strokes(&scene, 1.0).last().unwrap().stroke.unwrap().color;
+            let tokens = theme.tokens;
+            assert_eq!(
+                line,
+                if checked {
+                    tokens.primary
+                } else {
+                    tokens.destructive
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_focused_item_leaves_the_border_of_its_parent() {
+    let core = Mikui::new().child(
+        View::new()
+            .class("bg-card border")
+            .child(Item::new("Docs").link("#docs")),
+    );
+    let theme = WgpuTheme::light();
+    let bordered = |scene: &Scene| {
+        let border = |quad: &Quad| {
+            quad.stroke.is_some_and(|stroke| stroke.color.a > 0.0) && quad.fill.a > 0.0
+        };
+        let quads = scene.primitives.iter();
+        quads
+            .filter(|primitive| matches!(primitive, Primitive::Quad(quad) if border(quad)))
+            .count()
+    };
+    let idle = bordered(&walk(&core, theme, BlendSpace::Linear, None).scene);
+    assert!(idle > 0, "the parent has a border");
+    let focused = focus_slot(&core, "item", theme, BlendSpace::Linear).1;
+    assert_eq!(bordered(&focused), idle);
+}
+
+#[test]
+fn a_button_in_a_breadcrumb_keeps_the_button_ring() {
+    let toggle = Button::new("Menu")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Default);
+    let core = Mikui::new().child(Breadcrumb::list().control(toggle).page("Now"));
+    for theme in themes() {
+        let (rect, scene) = focus_first(&core, theme, BlendSpace::Linear);
+        assert_eq!(border(&scene, rect).0, theme.tokens.primary_ring);
+        halo(&scene, rect);
     }
 }
 

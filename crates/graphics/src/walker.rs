@@ -5378,6 +5378,7 @@ fn render_view(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
+    let first_primitive = ctx.scene.primitives.len();
     let surface = tree.presentation::<mikui_style::element::Surface>(node.id);
     fixed_layers::project_view_hit(
         tree,
@@ -5430,7 +5431,7 @@ fn render_view(
             let outer = |r: f32| r + outline.width;
             ctx.scene.quad(Quad {
                 rect: rect.expand(outline.width),
-                fill: crate::theme::css_neutral_fill(
+                fill: crate::components::halo_color(
                     preformatted::color(outline.color, ctx.theme),
                     ctx.current_background,
                     ctx.blend_space,
@@ -5657,15 +5658,31 @@ fn render_view(
         let radius = surface.map_or(0.0, |surface| surface.radius);
         match data_slot(tree, node.id) {
             Some("item" | "pagination-link" | "questionnaire-choice") => {
-                control_focus_ring(ctx, tree, node.id, rect, radius, saved_background);
+                let target = (node.id, rect, radius);
+                control_focus_ring(
+                    ctx,
+                    tree,
+                    node.id,
+                    target,
+                    first_primitive,
+                    saved_background,
+                );
             }
             // The ring goes round the circle, not the whole row.
             Some("radio-group-item") => {
                 let circle = slot_below(tree, node.id, "radio-group-indicator");
                 let circle = layouts.iter().find(|layout| Some(layout.node) == circle);
-                let rect = circle.map_or(rect, |layout| layout.rect);
-                let radius = circle.map_or(radius, |layout| layout.rect.size.height * 0.5);
-                control_focus_ring(ctx, tree, node.id, rect, radius, saved_background);
+                let target = circle.map_or((node.id, rect, radius), |layout| {
+                    (layout.node, layout.rect, layout.rect.size.height * 0.5)
+                });
+                control_focus_ring(
+                    ctx,
+                    tree,
+                    node.id,
+                    target,
+                    first_primitive,
+                    saved_background,
+                );
             }
             _ => emit_inset_focus_ring(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring),
         }
@@ -5708,20 +5725,32 @@ fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
 /// The ring of a control made of views: a border in the ring colour and the
 /// halo outside it, over `outside`; an invalid one takes the destructive
 /// colour. Where an ancestor's clip would cut the halo, a line of the halo
-/// colour inside the box takes the place of both.
+/// colour inside the box takes the place of both. `target` is the part that
+/// carries the ring, with its box and radius; the control's own paint starts at
+/// `first_primitive`.
 fn control_focus_ring(
     ctx: &mut WgpuRenderCtx<'_>,
     tree: &AppTree,
     node: NodeId,
-    rect: Rect,
-    radius: f32,
+    (target, rect, radius): (NodeId, Rect, f32),
+    first_primitive: usize,
     outside: Color,
 ) {
     let tokens = &ctx.theme.tokens;
-    let (ring, alpha) = if attribute(tree, node, "aria-invalid") == Some("true") {
+    let invalid = attribute(tree, node, "aria-invalid") == Some("true");
+    let (ring, alpha) = if invalid {
         (tokens.destructive, tokens.input_invalid_focus_ring_alpha)
     } else {
         (tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
+    };
+    // A checked invalid radio keeps its primary line, as in the reference.
+    let line = if invalid
+        && data_slot(tree, node) == Some("radio-group-item")
+        && attribute(tree, node, "aria-checked") == Some("true")
+    {
+        tokens.primary
+    } else {
+        ring
     };
     let halo = ring.multiply_alpha(alpha);
     let outer = rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
@@ -5749,7 +5778,8 @@ fn control_focus_ring(
     }
     // The ring's line replaces the idle border: at a fractional position both
     // would cover a part of the same pixels.
-    let idle = ctx.scene.primitives.iter_mut().rev().find_map(|p| match p {
+    let own = &mut ctx.scene.primitives[first_primitive..];
+    let idle = own.iter_mut().find_map(|p| match p {
         Primitive::Quad(quad) if quad.rect == rect && quad.stroke.is_some() => Some(quad),
         _ => None,
     });
@@ -5761,10 +5791,17 @@ fn control_focus_ring(
         fill: Color::TRANSPARENT,
         corner_radii: CornerRadii::all(radius),
         stroke: Some(Stroke {
-            color: ring,
+            color: line,
             width: 1.0,
         }),
     });
+    // An invalid radio shows its halo without focus too.
+    let shown = tree
+        .presentation::<mikui_style::element::Outline>(target)
+        .is_some();
+    if invalid && shown {
+        return;
+    }
     let color = crate::components::halo_color(halo, outside, ctx.blend_space);
     crate::components::emit_focus_ring_with_radii(ctx.scene, rect, CornerRadii::all(radius), color);
 }
@@ -6603,6 +6640,8 @@ fn render_scroll_area(
         let under = if tree
             .presentation::<mikui_runtime::view_geometry::Frameless>(node.id)
             .is_some()
+            // Over a transparent window the real pixel is unknown.
+            || ctx.current_background.a < 1.0
         {
             ctx.current_background
         } else {
@@ -7934,9 +7973,11 @@ fn render_button(
     }
     let focused = !button.disabled && ctx.focused_node == Some(node.id);
     // A Breadcrumb link is a plain link: it takes the browser's own outline.
-    let plain_link = node
-        .parent
-        .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
+    // Another button in a Breadcrumb keeps the Button's ring.
+    let plain_link = details.is_some_and(|details| details.href.is_some())
+        && node
+            .parent
+            .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
     if focused && sized.is_some() && !plain_link {
         stroke_color = if attribute(ctx.tree, node.id, "data-focus-border") == Some("ring") {
             theme.tokens.primary_ring
