@@ -203,15 +203,17 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
       await mouse(cdp, 'mouseMoved', away);
       if (focus) {
         const left = new Map(reachable.map(instance => [instance.id, instance]));
-        await evaluate(cdp, `document.querySelector('canvas').focus()`);
+        // The canvas gives its focus to its first control at once, so that one is
+        // read before the next Tab. A canvas that had the focus already gives
+        // none: then a Tab does.
+        let enter = true;
         for (let step = 0; step < 3 * found.length && left.size; step++) {
-          await tab(cdp);
+          if (enter) await evaluate(cdp, `document.querySelector('canvas').focus()`);
+          else await tab(cdp);
           let now = await nodes();
           const focused = [...now.values()].find(node => node.focused);
-          if (!focused) {
-            await evaluate(cdp, `document.querySelector('canvas').focus()`);
-            continue;
-          }
+          enter = !enter && !focused;
+          if (!focused) continue;
           const instance = left.get(focused.props.id);
           if (!instance) continue;
           if (hover) {
