@@ -1403,6 +1403,24 @@ impl AppTree {
         self.set_attachment(id, AttachmentKind::Presentation, value);
     }
 
+    /// Take this type of element properties off, so that the element's own
+    /// come back. Dirties its subtree once when there was one.
+    #[doc(hidden)]
+    pub fn clear_presentation<T: 'static>(&mut self, id: NodeId) {
+        if self.presentation::<T>(id).is_none() {
+            return;
+        }
+        let items = &mut self.nodes[id.index as usize].attachments;
+        let index = items
+            .iter()
+            .position(|item| item.kind == AttachmentKind::Presentation && item.value.is::<T>());
+        if let Some(index) = index {
+            let old = items.remove(index);
+            self.retire(old);
+            self.touch(id);
+        }
+    }
+
     /// Identify a node among its siblings across runs of a view.
     #[doc(hidden)]
     pub fn set_key(&mut self, id: NodeId, key: crate::reconcile::NodeKey) {
