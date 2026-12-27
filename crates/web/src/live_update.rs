@@ -2216,6 +2216,8 @@ fn copy_insertion(
     copied.id = new_id;
     copied.parent = Some(parent);
     copied.children.clear();
+    // The copy holds the drawn transform. Its parts are kept off the node.
+    copied.transform = source.animated_transform(id).expect("validated insertion");
     // The staging tree starts at slot zero for every insertion. Rebind
     // generated label/control pairs to the destination allocation.
     if let Some(part) = source.field_slot(id) {
@@ -2258,6 +2260,8 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    let declared = source.declared_transform(id).expect("validated insertion");
+    target.declare_transform(new_id, declared);
     if let Some(action) = source.text_change_action(id) {
         let handler = source.actions().get(action).expect("lowered local action");
         let action = target.actions_mut().register_local_action(handler.clone());
@@ -2689,6 +2693,30 @@ mod insertion_presentation_tests {
             target.presentation::<ModalFrame>(copy),
             Some(&mikui_style::modal::FRAME)
         );
+    }
+
+    #[wasm_bindgen_test]
+    fn insertion_keeps_what_a_component_declares_apart() {
+        let mut source = AppTree::new();
+        let root = source.root();
+        let label = mikui_core::components::LoweringRegistry::with_defaults()
+            .lower_boxed(
+                Box::new(mikui_core::components::Label::new("Name").disabled(true)),
+                &mut source,
+                root,
+            )
+            .unwrap();
+        let mut target = AppTree::new();
+        let parent = target.root();
+        let inserted = copy_insertion(&source, label, &mut target, parent, None);
+        let dimmed = mikui_style::field::field().disabled_opacity;
+        let drawn = |tree: &AppTree| tree.get(inserted).unwrap().transform.opacity;
+        assert_eq!(drawn(&target), dimmed);
+        // A host's write comes on top, and its default leaves the dimming.
+        target.set_opacity(inserted, 0.5);
+        assert_eq!(drawn(&target), dimmed * 0.5);
+        target.set_opacity(inserted, 1.0);
+        assert_eq!(drawn(&target), dimmed);
     }
 
     #[wasm_bindgen_test]

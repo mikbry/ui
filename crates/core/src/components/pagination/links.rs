@@ -290,7 +290,7 @@ fn lower_link(
                 ..Default::default()
             },
         );
-        tree.set_opacity(id, recipe.disabled_opacity);
+        tree.declare_opacity(id, recipe.disabled_opacity);
     } else {
         attrs.push(("tabindex", "0".into()));
         link_view(tree, id, target.name(), &target.href, target.new_tab);

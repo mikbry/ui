@@ -149,7 +149,7 @@ impl LowerToTree for RangeSlider {
         }
         project(tree, &parts);
         if disabled {
-            tree.set_opacity(root, style::DISABLED_OPACITY);
+            tree.declare_opacity(root, style::DISABLED_OPACITY);
             return Ok(root);
         }
         let controls = vec![track, lower, upper];

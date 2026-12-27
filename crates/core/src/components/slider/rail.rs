@@ -99,7 +99,7 @@ impl Rail {
                 ("aria-disabled", disabled.to_string()),
             ]),
         );
-        tree.set_opacity(
+        tree.declare_opacity(
             self.track,
             if disabled {
                 style::DISABLED_OPACITY

@@ -4,7 +4,8 @@ use mikui_runtime::reconcile::{reconcile, reconcile_node, Facts, Outcome, Reconc
 use mikui_runtime::rich_text::RichText;
 use mikui_runtime::tree::Retired;
 use mikui_runtime::{
-    AppTree, ButtonVariant, NodeId, NodeKind, StyleClass, TableCellKind, TextVariant, WindowedRows,
+    AppTree, ButtonVariant, NodeId, NodeKind, StyleClass, TableCellKind, TextVariant, Transform,
+    WindowedRows,
 };
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -614,4 +615,98 @@ fn a_composing_field_keeps_its_text() {
     live.end_text_composition(id);
     apply(&mut live, field("Grace")).unwrap();
     assert_eq!(value(&live, id), ("Grace".into(), 5));
+}
+
+const ANIMATED: Transform = Transform {
+    rotation: 0.25,
+    scale: 2.0,
+    opacity: 0.8,
+};
+
+const DECLARED: Transform = Transform {
+    rotation: 0.5,
+    scale: 3.0,
+    opacity: 0.5,
+};
+
+fn apply_declared(live: &mut AppTree, declared: Transform) -> NodeId {
+    apply(live, |spare| {
+        let id = spare.push_view(spare.root(), "").unwrap();
+        spare.declare_transform(id, declared);
+        // What a view's build animates stays in the spare tree.
+        spare.set_rotation(id, 9.0);
+        spare.set_scale(id, 9.0);
+        spare.set_opacity(id, 0.1);
+    })
+    .unwrap();
+    first_child(live, live.root())
+}
+
+#[test]
+fn a_run_writes_the_declaration_and_leaves_the_animation() {
+    let mut live = AppTree::new();
+    let id = apply_declared(&mut live, DECLARED);
+    assert_eq!(live.get(id).unwrap().transform, DECLARED);
+    assert_eq!(live.animated_transform(id), Some(Transform::default()));
+
+    live.set_rotation(id, ANIMATED.rotation);
+    live.set_scale(id, ANIMATED.scale);
+    live.set_opacity(id, ANIMATED.opacity);
+    let both = Transform {
+        rotation: ANIMATED.rotation + DECLARED.rotation,
+        scale: ANIMATED.scale * DECLARED.scale,
+        opacity: ANIMATED.opacity * DECLARED.opacity,
+    };
+    // Off, on again, and another value of each.
+    for (declared, drawn) in [
+        (Transform::default(), ANIMATED),
+        (DECLARED, both),
+        (
+            Transform {
+                opacity: 0.0,
+                ..Transform::default()
+            },
+            Transform {
+                opacity: 0.0,
+                ..ANIMATED
+            },
+        ),
+        (DECLARED, both),
+    ] {
+        assert_eq!(apply_declared(&mut live, declared), id);
+        assert_eq!(live.declared_transform(id), Some(declared));
+        assert_eq!(live.animated_transform(id), Some(ANIMATED));
+        assert_eq!(live.get(id).unwrap().transform, drawn);
+    }
+}
+
+#[test]
+fn a_run_with_the_same_declaration_is_not_a_change() {
+    let mut live = AppTree::new();
+    let id = apply_declared(&mut live, DECLARED);
+    live.set_opacity(id, ANIMATED.opacity);
+    live.clear_dirty();
+    let before = mark(&live);
+    apply_declared(&mut live, DECLARED);
+    assert_eq!(mark(&live), before);
+}
+
+#[test]
+fn a_declaration_under_an_animation_at_zero_is_kept() {
+    let mut live = AppTree::new();
+    let id = apply_declared(&mut live, DECLARED);
+    live.set_opacity(id, 0.0);
+    live.clear_dirty();
+    let before = mark(&live);
+    // Nothing that is drawn differs.
+    apply_declared(
+        &mut live,
+        Transform {
+            opacity: 0.25,
+            ..DECLARED
+        },
+    );
+    assert_eq!(mark(&live), before);
+    live.set_opacity(id, 1.0);
+    assert_eq!(live.get(id).unwrap().transform.opacity, 0.25);
 }

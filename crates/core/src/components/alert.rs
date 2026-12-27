@@ -163,7 +163,7 @@ impl LowerToTree for Alert {
             let description = Text::new(&self.description)
                 .class(format!("alert-description {}", recipe.description_class))
                 .lower_to_tree(tree, copy, registry)?;
-            tree.set_opacity(description, recipe.description_opacity);
+            tree.declare_opacity(description, recipe.description_opacity);
         }
         if let Some(action) = self.action.take() {
             let slot = tree.push_view(row, "alert-action shrink-0")?;

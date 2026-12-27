@@ -383,7 +383,10 @@ impl Catalogue {
             };
             own.into_iter()
                 .filter(|&node| !hidden(node))
-                .filter_map(|node| tree.get(node).map(|data| (node, data.transform.opacity)))
+                .filter_map(|node| {
+                    let own = tree.animated_transform(node)?;
+                    Some((node, own.opacity))
+                })
                 .collect()
         };
         if owners.is_empty() {
