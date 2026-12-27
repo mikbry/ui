@@ -128,6 +128,7 @@ export const CHECKS = [
   check('resizable', 61),
   check('scroll-area', 63),
   check('select', 67),
+  check('select-behaviour', 60),
   check('separator', 25),
   check('sheet', 51),
   check('sidebar', 52),

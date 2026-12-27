@@ -152,7 +152,7 @@ fn reduced_motion_cancels_textarea_tabs_and_select_transitions() {
                 .tab("First", Text::new("First panel"))
                 .tab("Second", Text::new("Second panel")),
         )
-        .child(Select::new().option("First").option("Second"))
+        .child(Select::native("Choice").option("First").option("Second"))
         .into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let wrapper = render_tree(

@@ -126,8 +126,7 @@ impl Mikui {
         if let Some(title) = &self.title {
             document.set_title(title);
         }
-        let (mut tree, _registry_unused) = self.core.into_parts();
-        mikui_core::components::overlay::keep_select_inline(&mut tree);
+        let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 
         let (wrapper, targets) =

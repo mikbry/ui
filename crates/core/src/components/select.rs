@@ -494,7 +494,9 @@ impl LowerToTree for Select {
         let selected = self
             .selected
             .map(|i| i.min(options.len().saturating_sub(1)))
-            .filter(|&i| i < options.len() && enabled(i))
+            // The list shows a disabled option that was chosen for it, as the
+            // reference does; the browser's menu keeps to the enabled ones.
+            .filter(|&i| i < options.len() && (enabled(i) || !native))
             .or_else(|| match native {
                 true => first.filter(|_| self.placeholder.is_none()),
                 // With nothing chosen, the listed item without a value is the

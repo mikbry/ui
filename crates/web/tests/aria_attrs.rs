@@ -1077,7 +1077,7 @@ fn field_validation_and_disabled_state_target_the_whole_control() {
     let wrapper = render(CoreMikui::new().child(FieldSet::new("Settings", fields).disabled(true)));
     let find = |selector: &str| wrapper.query_selector(selector).unwrap().unwrap();
     assert!(find("fieldset").has_attribute("disabled"));
-    for selector in ["textarea", "select"] {
+    for selector in ["textarea", "[role=combobox]"] {
         let control = find(selector);
         assert!(control.has_attribute("disabled"));
         assert_eq!(

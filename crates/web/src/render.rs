@@ -68,6 +68,7 @@ mod progress;
 mod recipe;
 mod rich_context_menu;
 mod scroll_projection;
+mod select_list;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
@@ -75,6 +76,7 @@ mod toggle_group;
 mod view_geometry;
 mod view_input;
 mod windowed;
+pub(crate) use select_list::refresh as refresh_selects;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
 /// `window().inner_width()` fallback for #274 review round 8's Table
@@ -508,6 +510,10 @@ fn render_node(
                 InlineElement::Span => "span",
             })
     };
+    // A real Select draws its trigger and list itself.
+    if select_list::parts(tree, id).is_some() {
+        return select_list::render(tree, id, document, owner);
+    }
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(_) if avatar::is_avatar(node) => avatar::render(tree, node, document)?,
@@ -2445,7 +2451,10 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                 // the card or the control's own, would add its text to the
                 // name. A radiogroup has no native label target, and its
                 // option labels stay as they are.
+                // A button, such as a Select's trigger, is named by its value
+                // unless it is told otherwise.
                 if input.closest("label")?.is_some()
+                    || input.get_attribute("data-slot").as_deref() == Some("select-trigger")
                     || input.get_attribute("role").as_deref() == Some("radiogroup")
                 {
                     if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
@@ -4895,9 +4904,7 @@ fn render_select(
     use mikui_core::components::select::{self, Row};
     let native = select::is_native(props);
     let selected = select::selected_index(props);
-    // Both kinds a view builds say what a form reset goes back to.
-    let built = native || select::is_list(props);
-    let default = if built {
+    let default = if native {
         props["default_selected"].as_u64().map(|i| i as usize)
     } else {
         selected
@@ -4908,16 +4915,11 @@ fn render_select(
     let select = document
         .create_element("select")?
         .dyn_into::<web_sys::HtmlSelectElement>()?;
-    // `select-trigger` is the class of a trigger button, not of this control.
-    let class = std::iter::once("select")
-        .chain(
-            node.class
-                .raw()
-                .split_whitespace()
-                .filter(|&token| token != "select-trigger"),
-        )
-        .collect::<Vec<_>>()
-        .join(" ");
+    let class = if node.class.raw().is_empty() {
+        "select".to_string()
+    } else {
+        format!("select {}", node.class.raw())
+    };
     select.set_class_name(&class);
     select.set_disabled(disabled);
 
@@ -4928,9 +4930,7 @@ fn render_select(
     if let Some(label) = props["label"].as_str() {
         select.set_attribute("aria-label", label)?;
     }
-    // A real Select with no choice needs an entry the browser can show.
-    let prompt = placeholder.or((select::is_list(props) && selected.is_none()).then_some(""));
-    if let Some(prompt) = prompt {
+    if let Some(prompt) = placeholder {
         let option = document
             .create_element("option")?
             .dyn_into::<web_sys::HtmlOptionElement>()?;
@@ -4992,8 +4992,8 @@ fn render_select(
 
     if !disabled {
         let owner = Rc::clone(owner);
-        let offset = i32::from(prompt.is_some());
-        if built {
+        let offset = i32::from(placeholder.is_some());
+        if native {
             listen_for_select_reset(&owner, id, document, &select)?;
         }
         let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {

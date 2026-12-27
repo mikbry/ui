@@ -1,6 +1,6 @@
 {
   "page": "select-specimens",
-  "rendered": false,
+  "verify": {"renderers": ["dom"], "panel": true},
   "specimen": "[data-trigger-size={size}][data-trigger-value={value}][data-trigger-disabled={disabled}][data-trigger-invalid={invalid}]",
   "axes": {
     "size": [

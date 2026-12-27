@@ -3640,14 +3640,84 @@
 }
 /* generated: switch, end */
 
+/* The real Select's structure; its looks are in the generated regions below. */
+@layer mikui-defaults {
+  /* The trigger stands where the Select was placed. */
+  :where(.select-root) { display: contents; }
+  :where(.select-input) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  :where(.select-positioner, .select-backdrop) {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  :where(.select-positioner:popover-open, .select-backdrop:popover-open) { display: block; }
+  :where(.select-positioner[data-mikui-fixed-popup], .select-backdrop[data-mikui-fixed-popup]) { z-index: 50; }
+  :where(.select-backdrop) {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+  }
+  :where(.select-backdrop[hidden]) { display: none; }
+  :where(.select-positioner .select-content) {
+    width: 100%;
+    height: 100%;
+    outline-style: none;
+  }
+  :where(.select-positioner[data-aligned] .select-viewport) {
+    position: relative;
+    max-height: 100%;
+    overflow: hidden auto;
+    scrollbar-width: none;
+  }
+  :where(.select-item) { outline-style: none; }
+  /* The arrows lie over the ends of the list. */
+  :where(.select-scroll-up, .select-scroll-down) {
+    position: absolute;
+    left: 0;
+    width: 100%;
+  }
+  :where(.select-scroll-up) { top: 0; }
+  :where(.select-scroll-down) { bottom: 0; }
+  /* Forced colours drop the rings and fills that show focus, the highlight and
+     the panel's edge. These outweigh the generated rules that follow. */
+  @media (forced-colors: active) {
+    [data-mikui-root] button.select-trigger:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+    [data-mikui-root] .select-positioner .select-content { outline: 1px solid CanvasText; }
+    [data-mikui-root] .select-positioner .select-item[data-highlighted] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    [data-mikui-root] .select-positioner .select-item[data-disabled] { color: GrayText; }
+  }
+}
+
 /* generated: select-trigger, start */
-/* From shadcn-nova/select-trigger.json, sha256 ac8868b24fe2b5439652eceaf13b1e1d8cdf5c94d9e58b359074ba5d0af7a930. Do not edit. */
+/* From shadcn-nova/select-trigger.json, sha256 70479a8445f057b3f15c669bac39b776b7f774a8d1cd67100945488eabe07e6c. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] button.select-trigger > .select-icon) {
     box-sizing: border-box;
     color: var(--muted-foreground, oklch(0.556 0 0));
     flex-shrink: 0;
     height: 16px;
+    outline-style: none;
     pointer-events: none;
     width: 16px;
   }
@@ -3665,6 +3735,7 @@
     font-size: 14px;
     justify-content: space-between;
     line-height: 20px;
+    outline-style: none;
     padding-bottom: 8px;
     padding-top: 8px;
     row-gap: 6px;
@@ -3763,6 +3834,7 @@
     display: flex;
     flex-basis: 0%;
     flex-grow: 1;
+    outline-style: none;
     overflow-block: hidden;
     overflow-inline: hidden;
     overflow-x: hidden;

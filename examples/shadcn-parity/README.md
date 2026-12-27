@@ -427,9 +427,20 @@ is compared under the reference's colour.
 
 ### Select
 
-Select is measured, and no renderer draws it from those values yet. It has
-three specs, `select-trigger`, `select-list` and `select-motion`, and the
-positions of the open list in `select-positions.json`.
+The DOM renderer draws Select from the measured values; Graphics, the canvas
+and the console do not yet. It has three specs, `select-trigger`, `select-list`
+and `select-motion`, and the positions of the open list in
+`select-positions.json`.
+
+`node measured/verify.mjs select-trigger select-list select-motion` compares
+our page (`src/viewer_select_specimens.rs`) with them: every part in every
+state, the opening and closing, and each measured position, with
+`measured/verify-panel.mjs`. Of the sides of `select-motion`, only `bottom` is
+on the page: our list cannot be asked for another.
+
+`node verify-select-behaviour.mjs` runs the same keys and pointer input on the
+reference's Select and on ours and compares the state after every step: open,
+highlight, choice, text shown, focus, form value and where the list is.
 
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
@@ -716,8 +727,8 @@ Qualifications and evidence:
   single selection in `SegmentedSelect`. The interactive catalogue exercises
   the separate pressed button and group recipes below. Native Slider supports
   pointer and keyboard input. Canvas Slider still has pointer handling only.
-  DOM Select uses a native `<select>`, rather
-  than reproducing a Radix popup. Canvas has text editing, selection,
+  In the DOM `Select::new()` is the reference's Select ([measured](#select)) and
+  `Select::native` the browser's `<select>`. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
   claim below is historical. IME and console selection work in
   [#693](https://github.com/mikbry/ui/pull/693) is not shipped here.

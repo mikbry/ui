@@ -546,7 +546,11 @@ impl DomMount {
             return Err(DomUpdateError::StaleBinding(id));
         }
         write_attributes(element, &[("dir", direction.map(|dir| dir.as_str()))])?;
-        Ok(tree.set_direction(id, direction))
+        let changed = tree.set_direction(id, direction);
+        drop(targets);
+        drop(tree);
+        crate::render::refresh_selects(&self.owner);
+        Ok(changed)
     }
 
     /// Change plain leaf Text content in the tree and its existing DOM element.
@@ -1534,6 +1538,7 @@ impl DomMount {
         for element in &removed {
             crate::render::dispose_windowed_collections(element);
         }
+        crate::render::refresh_selects(&self.owner);
         Ok(true)
     }
 

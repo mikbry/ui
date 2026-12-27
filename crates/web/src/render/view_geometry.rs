@@ -213,14 +213,8 @@ pub(super) fn project_attributes(
     id: NodeId,
     element: &Element,
 ) -> Result<(), JsValue> {
-    // A real Select's attributes describe a trigger button. The browser's
-    // `<select>` drawn for it says its own.
-    let drawn_by_browser = matches!(tree.get(id).map(|node| &node.kind),
-        Some(mikui_runtime::NodeKind::Custom { type_name, props })
-            if type_name == "select" && mikui_core::components::select::is_list(props));
     let current = tree
         .presentation::<ElementAttributes>(id)
-        .filter(|_| !drawn_by_browser)
         .map_or(&[][..], |attributes| attributes.0.as_slice());
     let previous = PROJECTED.with(|map| map.get_checked(element));
     if current.is_empty() && previous.is_none() {

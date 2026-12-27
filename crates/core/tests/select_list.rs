@@ -657,3 +657,27 @@ fn a_field_set_disabled_by_its_view_closes_the_list_inside() {
     screen.run(form(true)).unwrap();
     assert!(!open(&screen.live.borrow(), id));
 }
+
+#[test]
+fn a_disabled_option_chosen_for_the_list_is_shown_as_the_choice() {
+    let (mut tree, id) = built(fruit().selected(1));
+    assert_eq!(at(&tree, id), (Some(1), Some(1)));
+    select::open(&mut tree, id);
+    assert_eq!(at(&tree, id), (Some(1), Some(1)));
+}
+
+#[test]
+fn a_group_without_a_name_has_no_heading() {
+    let (tree, _) = built(Select::new().group("", [SelectOption::new("a", "A")]));
+    let group = with_role(&tree, "group");
+    assert_eq!(group.len(), 1);
+    assert_eq!(attribute(&tree, group[0], "aria-label"), None);
+    assert_eq!(with_slot_count(&tree, "select-label"), 0);
+}
+
+fn with_slot_count(tree: &AppTree, slot: &str) -> usize {
+    below(tree, tree.root())
+        .into_iter()
+        .filter(|&id| attribute(tree, id, "data-slot").as_deref() == Some(slot))
+        .count()
+}

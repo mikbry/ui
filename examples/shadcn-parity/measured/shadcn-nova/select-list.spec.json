@@ -1,6 +1,18 @@
 {
   "page": "select-specimens",
-  "rendered": false,
+  "verify": {"renderers": ["dom"], "panel": true, "positions": {
+    "cases": "select-positions",
+    "page": "select-placed",
+    "query": ["list", "chosen", "align"],
+    "panel": "[data-slot=select-content][data-placed-list]",
+    "list": ".select-viewport",
+    "selectors": {
+      "trigger": "[data-placed] [data-slot=select-trigger]",
+      "value": "[data-placed] [data-slot=select-value]",
+      "panel": "[data-slot=select-content][data-placed-list][data-open]",
+      "text": "[data-slot=select-content][data-placed-list] [aria-selected=true] > :first-child"
+    }
+  }},
   "specimen": "[data-list={list}][data-list-align={align}]",
   "axes": {
     "list": [
@@ -131,6 +143,7 @@
     },
     "select-list/item-check": {
       "selector": "[data-slot=select-content]{specimen} [data-item=chosen] > span",
+      "ours": "[data-slot=select-content]{specimen} [data-item=chosen] > .select-item-check",
       "web": ".select-item-check",
       "target": {
         "tag": "span"

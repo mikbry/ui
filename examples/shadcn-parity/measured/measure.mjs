@@ -415,7 +415,7 @@ export function pages(system, spec) {
 }
 
 // Whether `axis` has every value `when` names.
-const matches = (when = {}, axis) => Object.entries(when).every(([name, value]) => axis[name] === value);
+export const matches = (when = {}, axis) => Object.entries(when).every(([name, value]) => axis[name] === value);
 
 export const fill = (template, values) => template.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
 
@@ -525,15 +525,19 @@ export async function open(cdp, evaluate, opening) {
   await park(cdp);
   await evaluate(cdp, 'document.activeElement?.blur(); window.scrollTo(0, 0)');
   const point = await pointAt(cdp, evaluate, opening.press);
-  await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
-  await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
+  // Sent together: a press held for long is another gesture, and a busy
+  // machine can take that long between two calls.
+  await Promise.all([
+    mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 }),
+    mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 }),
+  ]);
   await until(cdp, evaluate, `${count(opening.panel)} === 1`, `${opening.press} opened no panel ${opening.panel}`);
   // The pointer is left on what opened the panel unless the spec says not.
   if (opening.park) await park(cdp);
   await frames(cdp, evaluate);
 }
 
-async function close(cdp, evaluate, opening) {
+export async function close(cdp, evaluate, opening) {
   await press(cdp, 'Escape');
   await until(cdp, evaluate, `${count(opening.panel)} === 0`, `${opening.panel} did not close`);
   await until(cdp, evaluate, still(), `${opening.panel} did not stop closing`);
@@ -544,7 +548,7 @@ async function close(cdp, evaluate, opening) {
 
 // Puts an open panel into `state`. Nothing is scrolled: that could resize or
 // close the panel.
-async function act(cdp, evaluate, state, pointer, highlighted) {
+export async function act(cdp, evaluate, state, pointer, highlighted) {
   const { focus, hover } = STATES[state];
   const point = () => evaluate(cdp, inPage(selector => {
     const element = find(selector);
@@ -820,7 +824,7 @@ async function measurePage(tools, page, system, spec, address, targets, instance
         const unpainted = property => {
           const border = /^(border-.+)-(color|style)$/.exec(property);
           return !!spec.unpainted && (border ? style[`${border[1]}-width`] === '0px'
-            : /^outline-/.test(property) && style['outline-style'] === 'none');
+            : /^outline-(?!style)/.test(property) && style['outline-style'] === 'none');
         };
         for (const set of [differs, unsaid]) for (const property of [...set]) if (unpainted(property)) set.delete(property);
         // What the surroundings of the reference happen to have too, and a

@@ -656,29 +656,32 @@ pub(super) fn lower(
                     ..Default::default()
                 },
             );
-            tree.set_presentation(
-                body,
-                ElementAttributes(vec![
-                    ("role", "group".into()),
-                    ("data-slot", "select-group".into()),
-                    ("aria-label", heading.into()),
-                ]),
-            );
-            let label = tree.push_view(body, "select-label")?;
-            tree.set_presentation(
-                label,
-                ViewGeometry {
-                    full_width: true,
-                    padding: Some(pixels(select_list::HEADING_PADDING.top)),
-                    padding_inline: Some(pixels(select_list::HEADING_PADDING.left)),
-                    ..Default::default()
-                },
-            );
-            tree.set_presentation(
-                label,
-                ElementAttributes(vec![("data-slot", "select-label".into())]),
-            );
-            tree.push_text(label, heading, TextVariant::Body, "")?;
+            let mut group = vec![
+                ("role", "group".into()),
+                ("data-slot", "select-group".into()),
+            ];
+            if !heading.is_empty() {
+                group.push(("aria-label", heading.into()));
+            }
+            tree.set_presentation(body, ElementAttributes(group));
+            // A group without a name has no heading.
+            if !heading.is_empty() {
+                let label = tree.push_view(body, "select-label")?;
+                tree.set_presentation(
+                    label,
+                    ViewGeometry {
+                        full_width: true,
+                        padding: Some(pixels(select_list::HEADING_PADDING.top)),
+                        padding_inline: Some(pixels(select_list::HEADING_PADDING.left)),
+                        ..Default::default()
+                    },
+                );
+                tree.set_presentation(
+                    label,
+                    ElementAttributes(vec![("data-slot", "select-label".into())]),
+                );
+                tree.push_text(label, heading, TextVariant::Body, "")?;
+            }
         } else if meta["group"].is_null() {
             body = viewport;
         }

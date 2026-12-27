@@ -1,5 +1,5 @@
 //! Generated from the measured select-trigger of shadcn-nova; do not edit.
-//! Source: shadcn-nova/select-trigger.json, sha256 ac8868b24fe2b5439652eceaf13b1e1d8cdf5c94d9e58b359074ba5d0af7a930
+//! Source: shadcn-nova/select-trigger.json, sha256 70479a8445f057b3f15c669bac39b776b7f774a8d1cd67100945488eabe07e6c
 
 use crate::element::{Edges, Paint, Radius, Shadow};
 use crate::motion::Transition;

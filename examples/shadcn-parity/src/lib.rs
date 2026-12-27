@@ -132,6 +132,8 @@ mod viewer_scroll_area;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_select;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_select_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_separator;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sheet;
@@ -1446,6 +1448,10 @@ mod web {
                 super::viewer_sheet::mount_sheets()?;
             } else if id == "sidebar" {
                 super::viewer_sidebar::mount_sidebar()?;
+            } else if id == "select-specimens" {
+                super::viewer_select_specimens::mount(false)?;
+            } else if id == "select-placed" {
+                super::viewer_select_specimens::mount(true)?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {

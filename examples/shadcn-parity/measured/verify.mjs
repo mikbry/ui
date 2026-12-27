@@ -24,6 +24,7 @@ import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } 
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
+import { verifyPanel } from './verify-panel.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -322,6 +323,8 @@ const matches = (want, found, property) => found !== undefined && (property === 
   // Layout snaps a declared length to its own grid.
   : PIXELS.test(want) && PIXELS.test(found) ? Math.abs(parseFloat(want) - parseFloat(found)) < SNAP
   // The generated keyframes have a name of their own: only that there are some.
+  // `ease` and its curve are one timing.
+  : property === 'animation-timing-function' ? String(easing(found)) === String(easing(want))
   : property === 'animation-name' ? (want === 'none') === (found === 'none')
     : round(found) === want);
 
@@ -587,7 +590,7 @@ function readParts(parts, holds) {
 function readBare(parts) {
   return parts.map(({ selector, pseudo }) => {
     const element = document.querySelector(selector);
-    const empty = document.createElement(element.localName);
+    const empty = document.createElementNS(element.namespaceURI, element.localName);
     if (element.hasAttribute('type')) empty.setAttribute('type', element.getAttribute('type'));
     element.replaceWith(empty);
     const computed = getComputedStyle(empty, pseudo);
@@ -840,7 +843,13 @@ async function main(args) {
       }
       found.add(component);
       const data = json(join(folder, `${component}.json`));
-      if (spec.verify) {
+      if (spec.verify?.panel) {
+        const list = pages(system, spec).filter(mine);
+        const tools = {
+          spec, system, origin, inPage, readParts, readBare, compareStyle, compareTiming, differ,
+        };
+        if (list.length) specimens.push(() => verifyPanel(tools, data, list, folder, pooled));
+      } else if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
         const list = pages(system, spec).filter(mine);

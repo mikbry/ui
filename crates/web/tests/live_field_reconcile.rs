@@ -372,8 +372,9 @@ fn live_errors_cover_every_field_control_and_reject_other_nodes() {
     assert_eq!(elements.length(), 5);
     for at in 0..elements.length() {
         let element: Element = elements.get(at).unwrap().dyn_into().unwrap();
+        // A Select's trigger keeps its own slot.
         let control = element
-            .query_selector("[data-slot=field-control]")
+            .query_selector("[data-slot=field-control], [data-field-control]")
             .unwrap()
             .unwrap();
         let alert = element.query_selector("[role=alert]").unwrap().unwrap();
