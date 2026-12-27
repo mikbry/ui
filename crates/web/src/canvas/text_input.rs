@@ -10,7 +10,7 @@ use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AppTree, FieldSlot, NodeId, NodeKind, TextFieldKind};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -42,6 +42,8 @@ struct Proxy {
     start: (String, usize, Option<usize>),
     /// What the input method last left in the element during it.
     composed: (String, usize, Option<usize>),
+    /// The tree's text and selection when the element last showed them.
+    shown: RefCell<Option<(String, usize, Option<usize>)>>,
     /// The editor takes no focus, whatever the tree names as focused.
     disabled: bool,
 }
@@ -212,6 +214,39 @@ fn show(editor: &NativeEditor, tree: &AppTree, id: NodeId) {
     }
 }
 
+impl Proxy {
+    /// Whether the tree still says what it said when the element last showed it.
+    fn has_shown(&self, tree: &AppTree, id: NodeId) -> bool {
+        matches!(
+            (&*self.shown.borrow(), text_of(tree, id)),
+            (Some((text, caret, anchor)), Some(now)) if (text.as_str(), *caret, *anchor) == now
+        )
+    }
+
+    /// Whether the element's value is the tree's text.
+    fn holds_text(&self, value: &str, text: &str) -> bool {
+        match self.editor {
+            NativeEditor::Input(..) => value == text,
+            // It counts each line break once.
+            NativeEditor::Area(_) => value == render::normalize_newlines(text),
+        }
+    }
+
+    /// [`show`], unless there is nothing new to show: a selection that differs
+    /// then is a tool's, whose event is still to come.
+    fn show(&self, tree: &AppTree, id: NodeId) {
+        let unchanged = self.has_shown(tree, id)
+            && read(&self.editor)
+                .zip(text_of(tree, id))
+                .is_some_and(|((value, ..), (text, ..))| self.holds_text(&value, text));
+        if !unchanged {
+            show(&self.editor, tree, id);
+            *self.shown.borrow_mut() =
+                text_of(tree, id).map(|(text, caret, anchor)| (text.to_owned(), caret, anchor));
+        }
+    }
+}
+
 /// The part of `text` that replaced the selection of `start`, or more where an
 /// input method composes over text around it.
 fn composed_range(start: (&str, usize, Option<usize>), text: &str) -> (usize, usize) {
@@ -314,8 +349,14 @@ impl CanvasApp {
         }
         moving.set(false);
         if let Ok(app) = owner.try_borrow() {
-            for (id, editor) in &ended {
-                show(editor, app.core.tree(), *id);
+            app.show_proxies(&ended);
+        }
+    }
+
+    fn show_proxies(&self, ended: &[(NodeId, NativeEditor)]) {
+        for (id, _) in ended {
+            if let Some(proxy) = self.inputs.proxies.get(id) {
+                proxy.show(self.core.tree(), *id);
             }
         }
     }
@@ -358,9 +399,7 @@ impl CanvasApp {
         }
         moving.set(false);
         if let Ok(app) = owner.try_borrow() {
-            for (id, editor) in &ended {
-                show(editor, app.core.tree(), *id);
-            }
+            app.show_proxies(&ended);
         }
     }
 
@@ -372,6 +411,16 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
+    fn request_frame(&self) {
+        let owner = self.self_weak.clone();
+        let callback = Closure::once_into_js(move || {
+            if let Some(owner) = owner.upgrade() {
+                Self::update(&owner, Self::rebuild_and_render);
+            }
+        });
+        let _ = crate::utils::window().request_animation_frame(callback.unchecked_ref());
+    }
+
     /// Forget the mark of a composition that has ended.
     pub(super) fn retain_composing(&mut self) {
         let tree = self.core.tree();
@@ -379,11 +428,10 @@ impl CanvasApp {
     }
 
     /// The nearest element around `id` that takes room.
-    fn shown_by(&self, id: NodeId) -> Option<Rect> {
+    fn shown_by(&self, id: NodeId, rects: &HashMap<NodeId, Rect>) -> Option<Rect> {
         let tree = self.core.tree();
         std::iter::successors(tree.get(id)?.parent, |id| tree.get(*id)?.parent)
-            .filter_map(|id| self.layouts.iter().find(|layout| layout.node == id))
-            .map(|layout| layout.rect)
+            .filter_map(|id| rects.get(&id).copied())
             .find(|rect| rect.size.width > 0.0 && rect.size.height > 0.0)
     }
 
@@ -402,15 +450,34 @@ impl CanvasApp {
             .next();
         let canvas = self.canvas.get_bounding_client_rect();
         let mut kept = Vec::new();
+        // Built at the first editor: most frames have none. The first entry of
+        // a node counts.
+        let (hits, rects) = (OnceCell::new(), OnceCell::new());
         for layout in &self.layouts {
             let id = layout.node;
             let Some(described) = describe(tree, id) else {
                 continue;
             };
-            let hit = self.hit_tests.iter().find(|hit| hit.node == id);
+            let hits = hits.get_or_init(|| {
+                let mut hits = HashMap::new();
+                for hit in &self.hit_tests {
+                    hits.entry(hit.node).or_insert(hit);
+                }
+                hits
+            });
+            let hit = hits.get(&id).copied();
             // A component that paints its own text gives its control no width.
             let shown_by = (layout.rect.size.width <= 0.0)
-                .then(|| self.shown_by(id))
+                .then(|| {
+                    let rects = rects.get_or_init(|| {
+                        let mut rects = HashMap::new();
+                        for layout in &self.layouts {
+                            rects.entry(layout.node).or_insert(layout.rect);
+                        }
+                        rects
+                    });
+                    self.shown_by(id, rects)
+                })
                 .flatten();
             let visible = match shown_by {
                 Some(rect) => {
@@ -461,13 +528,15 @@ impl CanvasApp {
             }
         }
 
+        let staying: HashSet<NodeId> = kept.iter().map(|(id, ..)| *id).collect();
         let gone: Vec<_> = self
             .inputs
             .proxies
             .keys()
             .copied()
-            .filter(|id| !kept.iter().any(|(kept, ..)| kept == id))
+            .filter(|id| !staying.contains(id))
             .collect();
+        let mut ended = false;
         for id in gone {
             let Some(proxy) = self.inputs.proxies.remove(&id) else {
                 continue;
@@ -485,7 +554,15 @@ impl CanvasApp {
             if open {
                 self.core.tree_mut().end_text_composition(id);
                 fire_action_reports(self.core.tree_mut());
+                // By id: a hidden field has lost the focus by now.
+                self.sync_date_picker_for_input(id);
+                ended = true;
             }
+        }
+        if ended {
+            // This frame is laid out already: what `edited` would draw, and
+            // the views that follow the text, take one more.
+            self.request_frame();
         }
 
         // The reports above may have changed the tree.
@@ -583,7 +660,7 @@ impl CanvasApp {
             set_attribute(element, "style", Some(&style));
             // The element of a composition belongs to the input method.
             if !proxy.open && !composing {
-                show(&proxy.editor, tree, id);
+                proxy.show(tree, id);
             }
         }
     }
@@ -596,6 +673,8 @@ impl CanvasApp {
         // input method loses its composition.
         proxy.open = true;
         proxy.escaped = false;
+        // The input method moves the selection: the end writes it anew.
+        proxy.shown.take();
         proxy.start = read(&proxy.editor).unwrap_or_default();
         proxy.composed = proxy.start.clone();
         if self.core.tree().focused_text_field() != Some(id) {
@@ -614,7 +693,7 @@ impl CanvasApp {
         }
         proxy.open = self.core.tree().is_composing(id);
         if !proxy.open {
-            show(&proxy.editor, self.core.tree(), id);
+            proxy.show(self.core.tree(), id);
         }
     }
 
@@ -677,7 +756,7 @@ impl CanvasApp {
             self.hold_from_tool(id);
         } else if composing {
             // What is left of a composition that has ended.
-            show(&proxy.editor, self.core.tree(), id);
+            proxy.show(self.core.tree(), id);
         } else {
             self.write_from_tool(id);
         }
@@ -694,10 +773,8 @@ impl CanvasApp {
         let Some((value, caret, anchor)) = read(&editor) else {
             return;
         };
-        // An event without a new text is no write.
-        if value == composed.0 {
-            return;
-        }
+        // A tool may write what is composing: the last write wins.
+        let rewrite = (value.as_str(), caret, anchor) != (&composed.0, composed.1, composed.2);
         let tree = self.core.tree_mut();
         if edit_text(tree, id, TextAccess::SetValue(&value)).is_ok() {
             let access = TextAccess::SetSelection {
@@ -706,9 +783,12 @@ impl CanvasApp {
             };
             let _ = edit_text(tree, id, access);
         }
-        let (value, caret, anchor) = composed;
-        if let Err(error) = editor.write(&value, caret, anchor) {
-            web_sys::console::error_1(&error);
+        // Writing what is there would only disturb the input method.
+        if rewrite {
+            let (value, caret, anchor) = composed;
+            if let Err(error) = editor.write(&value, caret, anchor) {
+                web_sys::console::error_1(&error);
+            }
         }
     }
 
@@ -749,31 +829,53 @@ impl CanvasApp {
             // The frame puts the element back.
             Err(_) => self.rebuild_and_render(),
         }
-        show(&editor, self.core.tree(), id);
+        self.show_proxies(&[(id, editor)]);
     }
 
+    /// A selection that a tool or the user made in the element, focused or
+    /// not. The browser sends the event late, and for the frame's own writes too.
     fn on_proxy_selection(&mut self, id: NodeId) {
         let Some(proxy) = self.inputs.proxies.get(&id).filter(|proxy| !proxy.open) else {
             return;
         };
-        let element = proxy.editor.element();
-        if crate::live_update::focused_element(element).as_ref() != Some(element) {
-            return;
-        }
-        let Some((value, caret, anchor)) = read(&proxy.editor) else {
+        let editor = proxy.editor.clone();
+        let Some((value, caret, anchor)) = read(&editor) else {
             return;
         };
-        let differs = text_of(self.core.tree(), id)
-            .is_some_and(|(text, at, from)| text == value && (at, from) != (caret, anchor));
-        if differs {
-            let access = TextAccess::SetSelection {
-                anchor: anchor.unwrap_or(caret),
-                caret,
-            };
-            if edit_text(self.core.tree_mut(), id, access).is_ok() {
-                self.restart_caret_blink();
+        let tree = self.core.tree();
+        // The tree has moved on since the element showed it: the event is older.
+        if !proxy.has_shown(tree, id) {
+            return;
+        }
+        let Some((text, ..)) = text_of(tree, id) else {
+            return;
+        };
+        // Or it is of our own write.
+        if !proxy.holds_text(&value, text) || editor.shows_selection(tree, id).unwrap_or(true) {
+            return;
+        }
+        let area = matches!(editor, NativeEditor::Area(_));
+        // A textarea counts each line break once.
+        let offset = |at| {
+            if area {
+                render::raw_offset(text, at)
+            } else {
+                at
+            }
+        };
+        let access = TextAccess::SetSelection {
+            anchor: offset(anchor.unwrap_or(caret)),
+            caret: offset(caret),
+        };
+        match edit_text(self.core.tree_mut(), id, access) {
+            Ok(_) => {
+                if self.core.tree().focused_text_field() == Some(id) {
+                    self.restart_caret_blink();
+                }
                 self.rebuild_and_render();
             }
+            // Refused: the element shows the tree's selection again.
+            Err(_) => show(&editor, self.core.tree(), id),
         }
     }
 
@@ -782,7 +884,7 @@ impl CanvasApp {
             return;
         };
         if !proxy.open {
-            show(&proxy.editor, self.core.tree(), id);
+            proxy.show(self.core.tree(), id);
             return;
         }
         proxy.open = false;
@@ -800,7 +902,7 @@ impl CanvasApp {
         }
         self.composing = None;
         self.edited();
-        show(&editor, self.core.tree(), id);
+        self.show_proxies(&[(id, editor)]);
     }
 }
 
@@ -952,6 +1054,7 @@ impl Proxy {
             escaped: false,
             start: Default::default(),
             composed: Default::default(),
+            shown: RefCell::new(None),
             disabled: false,
         };
         for kind in [

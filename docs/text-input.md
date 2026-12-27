@@ -7,7 +7,10 @@ each platform.
 The behaviour every editor shares is in the core: a composition holds the
 program's writes and reports once at its end
 ([ADR 0026](architecture/0026-state-views-and-async.md)), and the cursor, Backspace
-and Delete take whole characters (grapheme clusters). The cases in
+and Delete take whole characters (grapheme clusters). Where mikui edits the text
+itself, not the browser's element, Backspace, Delete and Cut also take all of a
+character that a selection only partly covers, while text put over a selection
+replaces exactly its range. The cases in
 `crates/core/src/text_input_cases.json` are run by
 `crates/core/tests/text_input_cases.rs`, by the desktop host and in the browser.
 
@@ -48,7 +51,8 @@ Notes:
   composing.
 - **Tool writes** on the canvas go through `mikui_core::text_access::edit_text`: a
   field's length limit and filter apply, one changed text is reported, and a
-  disabled or read-only field refuses it. The desktop platforms have no write path
+  disabled or read-only field refuses it. A tool can also select in an editor that
+  is not focused, and focus stays where it is. The desktop platforms have no write path
   from their accessibility interfaces yet.
 - **Passwords** can be set by a tool and are not in the accessibility tree. As with
   any native password input, a script in the same page can read the value.

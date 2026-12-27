@@ -10,9 +10,12 @@ use mikui_core::components::input_otp::InputOtpPattern;
 use mikui_core::components::{
     Button, Combobox, Field, Form, InputOtp, Mikui, TextField, Textarea, View,
 };
+use mikui_core::headless::{Calendar, CalendarDate, CalendarRange};
+use mikui_core::text_access::{edit_text, TextAccess};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 use mikui_web::canvas::CanvasHandle;
+use mikui_web::date_picker::{WebDatePicker, WebDatePickerLayer};
 use mikui_web::utils::document;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
@@ -519,8 +522,10 @@ async fn a_tools_write_during_a_composition_is_held() {
         compose(&element, "toolに");
         set(&element, "tool日", 5);
         script(
-            "el.dispatchEvent(new InputEvent('input',
-                {inputType: 'insertFromComposition', bubbles: true}))",
+            // Chrome empties a type that only Safari sends.
+            "const event = new InputEvent('input', {bubbles: true});
+             Object.defineProperty(event, 'inputType', {value: 'insertFromComposition'});
+             el.dispatchEvent(event)",
             &element,
             &JsValue::NULL,
             &JsValue::NULL,
@@ -892,4 +897,283 @@ async fn a_field_around_a_textarea_names_and_marks_its_proxy() {
         element.get_attribute("aria-invalid").as_deref(),
         Some("true")
     );
+}
+
+#[wasm_bindgen_test]
+async fn a_tools_write_of_the_composing_text_is_held_too() {
+    let reports = Reports::default();
+    let page = mount(form(&reports)).await;
+    page.canvas.focus().unwrap();
+    for (index, id) in page.editors().into_iter().enumerate() {
+        page.press(id);
+        let element = proxy();
+        reports.borrow_mut().clear();
+        let write = |text: &str| {
+            set(&element, text, text.encode_utf16().count());
+            input(&element, false);
+        };
+
+        composition(&element, "compositionstart", "");
+        compose(&element, "に");
+        write("に");
+        assert!(reports.borrow().is_empty());
+        commit(&element, "", "");
+        assert_eq!(page.text(id), "に", "editor {index}");
+        assert_eq!(value(&element), "に", "editor {index}");
+        assert_eq!(*reports.borrow(), ["に"], "editor {index}");
+
+        // The last write wins over an earlier held one.
+        composition(&element, "compositionstart", "");
+        compose(&element, "にほ");
+        write("a");
+        write("にほ");
+        commit(&element, "に", "");
+        assert_eq!(page.text(id), "にほ", "editor {index}");
+        assert_eq!(*reports.borrow(), ["に", "にほ"], "editor {index}");
+    }
+}
+
+async fn next_frame() {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window()
+            .unwrap()
+            .request_animation_frame(&resolve)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+}
+
+/// Long enough for the browser to deliver its own events and draw a frame.
+async fn settle() {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window()
+            .unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 100)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+}
+
+/// What a tool does, with the browser's own `selectionchange` to follow.
+async fn select(element: &Element, from: u32, to: u32) {
+    script(
+        "el.setSelectionRange(a, b)",
+        element,
+        &from.into(),
+        &to.into(),
+    );
+    settle().await;
+}
+
+fn selected(element: &Element) -> [u32; 2] {
+    ["selectionStart", "selectionEnd"].map(|name| {
+        js_sys::Reflect::get(element, &name.into())
+            .unwrap()
+            .as_f64()
+            .unwrap() as u32
+    })
+}
+
+impl Page {
+    fn proxy_named(&self, name: &str) -> Element {
+        self.host
+            .query_selector(&format!(
+                "[data-mikui-canvas-text-input][aria-label='{name}']"
+            ))
+            .unwrap()
+            .unwrap_or_else(|| panic!("a proxy named {name}"))
+    }
+
+    fn selection(&self, id: NodeId) -> (usize, Option<usize>) {
+        self.handle
+            .inspect(|tree, _| match &tree.get(id).unwrap().kind {
+                NodeKind::TextField(field) => (field.caret, field.anchor),
+                NodeKind::Custom { props, .. } => (
+                    props["caret"].as_u64().unwrap() as usize,
+                    props["anchor"].as_u64().map(|at| at as usize),
+                ),
+                _ => unreachable!(),
+            })
+    }
+
+    fn replace_selection(&self, id: NodeId, text: &str) {
+        self.handle.debug_edit_tree(|tree| {
+            edit_text(tree, id, TextAccess::ReplaceSelection(text)).unwrap();
+        });
+    }
+
+    /// A program's caret and anchor for a textarea.
+    fn place(&self, id: NodeId, caret: usize, anchor: Option<usize>) {
+        self.handle.debug_edit_tree(|tree| {
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            let mut props = props.clone();
+            props["caret"] = caret.into();
+            props["anchor"] = anchor.into();
+            tree.set_custom_props(id, &props);
+        });
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_selection_in_a_textarea_with_other_line_breaks_reaches_the_tree() {
+    for (raw, from, to) in [("a\r\nbc\r\nd", 3, 5), ("a\rbc\rd", 2, 4)] {
+        let page = mount(Mikui::new().child(Textarea::new(raw).accessible_name("Notes"))).await;
+        let id = page.editors()[0];
+        page.press(id);
+        let element = proxy();
+        select(&element, 2, 4).await;
+        assert_eq!(page.selection(id), (to, Some(from)), "{raw:?}");
+        assert_eq!(page.text(id), raw, "a selection rewrites nothing");
+        assert_eq!(selected(&element), [2, 4]);
+
+        // The tree's selection in the element, and no event moves it on.
+        page.place(id, from, Some(0));
+        settle().await;
+        assert_eq!(selected(&element), [0, 2], "{raw:?}");
+        assert_eq!(page.selection(id), (from, Some(0)), "{raw:?}");
+        // Also a caret between the two characters of one break.
+        page.place(id, 2, None);
+        settle().await;
+        assert_eq!(page.selection(id), (2, None), "{raw:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_tool_selects_in_an_editor_without_focus() {
+    let reports = Reports::default();
+    let page = mount(
+        Mikui::new()
+            .child(
+                TextField::new("hello")
+                    .accessible_name("Name")
+                    .on_change(record(&reports)),
+            )
+            .child(Textarea::new("a\r\nbc\r\nd").accessible_name("Notes"))
+            .child(TextField::new("kept").accessible_name("Off").disabled(true)),
+    )
+    .await;
+    let editors = page.editors();
+    let (name, notes) = (page.proxy_named("Name"), page.proxy_named("Notes"));
+    let focus = document().active_element();
+
+    select(&name, 1, 3).await;
+    assert_eq!(page.selection(editors[0]), (3, Some(1)));
+    assert!(reports.borrow().is_empty(), "a selection is no change");
+    page.replace_selection(editors[0], "X");
+    assert_eq!(page.text(editors[0]), "hXlo");
+    assert_eq!(value(&name), "hXlo");
+
+    select(&notes, 2, 4).await;
+    assert_eq!(page.selection(editors[1]), (5, Some(3)));
+    page.replace_selection(editors[1], "X");
+    assert_eq!(page.text(editors[1]), "a\r\nX\r\nd");
+    assert_eq!(value(&notes), "a\nX\nd");
+    assert_eq!(document().active_element(), focus, "focus stays");
+
+    // A program's write keeps the caret it gave, also when a late event comes.
+    page.handle.debug_edit_tree(|tree| {
+        tree.set_text_field_state(editors[0], "program", 2, None, "", false);
+    });
+    script(
+        "el.dispatchEvent(new Event('selectionchange'))",
+        &name,
+        &JsValue::NULL,
+        &JsValue::NULL,
+    );
+    settle().await;
+    assert_eq!(page.selection(editors[0]), (2, None));
+
+    let off = page.proxy_named("Off");
+    let kept = page.selection(editors[2]);
+    select(&off, 1, 2).await;
+    assert_eq!(page.selection(editors[2]), kept);
+    assert_eq!(selected(&off), [4, 4], "the element shows the tree's again");
+}
+
+#[wasm_bindgen_test]
+async fn a_hidden_code_that_composes_still_reports() {
+    let reports = Reports::default();
+    let changed = record(&reports);
+    let page = mount(
+        Mikui::new().child(
+            InputOtp::new(4)
+                .accessible_name("Code")
+                .on_change(move |value| changed(value.to_owned())),
+        ),
+    )
+    .await;
+    let id = page.editors()[0];
+    let element = page.proxy_named("Code");
+    element.unchecked_ref::<HtmlElement>().focus().unwrap();
+    // Until the focus ring has faded in, which draws frames of its own.
+    for _ in 0..4 {
+        settle().await;
+    }
+    composition(&element, "compositionstart", "");
+    // Typing restarts the caret's blink: no frame of its own for half a second.
+    compose(&element, "12");
+    assert!(page.composing(id));
+    page.handle.debug_edit_tree(|tree| {
+        tree.set_class(id, "hidden").unwrap();
+    });
+    assert!(!element.is_connected());
+    assert!(!page.composing(id));
+    // In the next frame, long before the caret's blink would draw one.
+    for _ in 0..2 {
+        next_frame().await;
+    }
+    assert_eq!(
+        (page.text(id), reports.borrow().clone()),
+        ("12".to_owned(), vec!["12".to_owned()])
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_hidden_date_field_that_composes_still_updates_its_picker() {
+    let reports = Reports::default();
+    let page = mount(
+        Mikui::new()
+            .child(
+                TextField::new("")
+                    .accessible_name("Date")
+                    .on_change(record(&reports)),
+            )
+            .child(Button::new("Pick").on_press(|| {})),
+    )
+    .await;
+    let id = page.editors()[0];
+    let button = page.handle.inspect(|tree, _| {
+        tree.nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id
+    });
+    let layer = WebDatePickerLayer::new(&document(), Rc::default()).unwrap();
+    let day = |day| CalendarDate::new(2026, 12, day).unwrap();
+    let calendar = Calendar::new(day(1), CalendarRange::new(day(1), day(31)).unwrap());
+    let picker = Rc::new(WebDatePicker::new(&layer, button, "Date", calendar).unwrap());
+    let values = Reports::default();
+    let update = record(&values);
+    page.handle
+        .attach_browser_date_picker(button, Some(id), picker, move |value| {
+            update(value.unwrap_or_default())
+        })
+        .unwrap();
+    page.press(id);
+    let element = proxy();
+    composition(&element, "compositionstart", "");
+    compose(&element, "");
+    // A tool's write is held, and shows when nothing was composed.
+    set(&element, "2030", 4);
+    input(&element, false);
+    settle().await;
+    values.borrow_mut().clear();
+    page.handle.debug_edit_tree(|tree| {
+        tree.set_class(id, "hidden").unwrap();
+    });
+    assert_eq!(*reports.borrow(), ["2030"]);
+    settle().await;
+    assert_eq!(*values.borrow(), ["2030"]);
 }

@@ -24,6 +24,7 @@
 
 use super::text_edit::{
     backspace_range, delete_range, line_range, next_cluster_boundary, prev_cluster_boundary,
+    whole_clusters,
 };
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
@@ -328,6 +329,15 @@ impl TextareaEditState {
         Some(removed)
     }
 
+    /// Before a deletion, not before text that replaces the selection, whose
+    /// exact range a tool may have chosen.
+    fn select_whole_clusters(&mut self) {
+        if let Some(selection) = self.selection() {
+            let (start, end) = whole_clusters(&self.text, selection);
+            (self.anchor, self.caret) = (Some(start), end);
+        }
+    }
+
     /// Insert `s` at the caret, replacing the selection if any. Unlike
     /// [`super::text_edit::TextEditState::insert_str`], line breaks in
     /// `s` are preserved — this is a multi-line field.
@@ -356,6 +366,7 @@ impl TextareaEditState {
     }
 
     pub fn backspace(&mut self) {
+        self.select_whole_clusters();
         if self.delete_selection().is_none() && self.caret != 0 {
             self.resolve_composing_before_edit();
             let range = backspace_range(&self.text, self.caret);
@@ -366,6 +377,7 @@ impl TextareaEditState {
     }
 
     pub fn delete(&mut self) {
+        self.select_whole_clusters();
         if self.delete_selection().is_none() && self.caret != self.text.len() {
             self.resolve_composing_before_edit();
             let range = delete_range(&self.text, self.caret);
@@ -381,6 +393,7 @@ impl TextareaEditState {
     }
 
     pub fn cut(&mut self) -> Option<String> {
+        self.select_whole_clusters();
         self.delete_selection()
     }
 
@@ -805,5 +818,53 @@ mod tests {
         assert_eq!(state.caret(), 1);
         state.handle_event(TextareaEditEvent::InsertNewline);
         assert_eq!(state.text(), "a\nb");
+    }
+
+    /// Clusters of several characters, between an "a" and a "b".
+    const CLUSTERS: [&str; 3] = [
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f1eb}\u{1f1f7}",
+        "e\u{301}",
+    ];
+
+    #[test]
+    fn a_deletion_of_a_selection_that_splits_a_cluster_takes_all_of_it() {
+        for cluster in CLUSTERS {
+            let text = format!("a{cluster}b");
+            let inside = 1 + cluster.chars().next().unwrap().len_utf8();
+            for ((from, to), left) in [
+                // The start inside, the end inside, both inside, neither.
+                ((inside, text.len()), "a".to_string()),
+                ((0, inside), "b".to_string()),
+                (
+                    (
+                        inside,
+                        inside + cluster[inside - 1..].chars().next().unwrap().len_utf8(),
+                    ),
+                    "ab".to_string(),
+                ),
+                ((0, 1), format!("{cluster}b")),
+                ((text.len() - 1, text.len()), format!("a{cluster}")),
+            ] {
+                let cut = text.len() - left.len();
+                for (caret, anchor) in [(from, to), (to, from)] {
+                    let new = || TextareaEditState::from_parts(text.clone(), caret, Some(anchor));
+                    let mut state = new();
+                    state.backspace();
+                    assert_eq!(state.text(), left, "backspace {from}..{to} of {cluster}");
+                    let mut state = new();
+                    state.delete();
+                    assert_eq!(state.text(), left, "delete {from}..{to} of {cluster}");
+                    let mut state = new();
+                    let removed = state.cut().unwrap();
+                    assert_eq!(state.text(), left, "cut {from}..{to} of {cluster}");
+                    assert_eq!(removed.len(), cut);
+                    // Text put over a selection keeps the exact range.
+                    let mut state = new();
+                    state.insert_str("x");
+                    assert_eq!(state.text(), format!("{}x{}", &text[..from], &text[to..]));
+                }
+            }
+        }
     }
 }

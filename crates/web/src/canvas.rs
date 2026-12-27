@@ -4032,12 +4032,14 @@ impl CanvasApp {
                 }
                 Key::Char('x') | Key::Char('X') => {
                     event.prevent_default();
-                    let text = copy_focused_text_field_selection(self.core.tree())?;
+                    // Nothing for a password or without a selection.
+                    copy_focused_text_field_selection(self.core.tree())?;
                     // #447 review regression: the snapshot here is what
                     // `delete_focused_text_field_selection_if_unchanged`
                     // re-checks once the deferred write resolves — see
                     // `spawn_clipboard_cut`'s own doc.
                     let snapshot = focused_text_field_snapshot(self.core.tree())?;
+                    let text = cut_text(self.core.tree(), &snapshot)?;
                     return Some(PendingKeyOp::Cut { snapshot, text });
                 }
                 Key::Char('v') | Key::Char('V') => {
@@ -6817,6 +6819,16 @@ fn copy_focused_text_field_selection(tree: &AppTree) -> Option<String> {
         TextareaEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
     } else {
         TextEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
+    }
+}
+
+/// What a cut will remove, which can be more than what is selected.
+fn cut_text(tree: &AppTree, snapshot: &FocusedTextFieldSnapshot) -> Option<String> {
+    let (value, caret, anchor) = (snapshot.value.clone(), snapshot.caret, snapshot.anchor);
+    if is_focused_textarea(tree, snapshot.field) {
+        TextareaEditState::from_parts(value, caret, anchor).cut()
+    } else {
+        TextEditState::from_parts(value, caret, anchor).cut()
     }
 }
 

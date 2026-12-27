@@ -386,3 +386,25 @@ fn a_held_code_is_filtered_and_reported_once() {
     assert_eq!(code.text(), "123");
     assert_eq!(code.reports(), ["123"]);
 }
+
+/// A view can give a textarea offsets past its end or inside a character.
+#[test]
+fn composing_starts_from_a_clamped_selection() {
+    use mikui_core::platform::{apply_composition, CompositionEvent};
+    for (caret, anchor, shown) in [(99, None, "é日"), (99, Some(1), "日"), (1, Some(99), "日")]
+    {
+        let mut editor = editor(Kind::Area, "é", false, "");
+        let id = editor.id;
+        let NodeKind::Custom { props, .. } = &editor.app.tree().get(id).unwrap().kind else {
+            panic!("a textarea");
+        };
+        let mut props = props.clone();
+        props["caret"] = caret.into();
+        props["anchor"] = anchor.into();
+        assert!(editor.tree().set_custom_props(id, &props));
+        editor.tree().focus_text_field(id);
+        let commit = CompositionEvent::Commit("日".into());
+        assert!(apply_composition(editor.tree(), &commit));
+        assert_eq!(editor.text(), shown, "caret {caret}, anchor {anchor:?}");
+    }
+}

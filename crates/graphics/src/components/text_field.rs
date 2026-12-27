@@ -25,6 +25,7 @@
 //! systemic flat-approximation one.
 use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
+use crate::text_selection::{SourceCluster, TextLines};
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_core::headless::word_range;
@@ -91,17 +92,7 @@ pub(crate) fn glyph_offsets(
         return offsets;
     }
 
-    let spec = LayoutSpec {
-        font_id,
-        font_generation: 0,
-        font_size_px: text_style.font_size_px,
-        line_height_px: text_style.line_height_px.max(text_style.font_size_px),
-        align: map_align(TextAlign::Start),
-        max_lines: None,
-        hinting: HintingMode::None,
-        variations: VariationSettings::empty(),
-        synthesis_flags: 0,
-    };
+    let spec = line_spec(font_id, text_style);
 
     let leading_ws_chars = text.chars().take_while(|c| c.is_whitespace()).count();
     let leading_ws_bytes: usize = text
@@ -189,6 +180,58 @@ pub(crate) fn glyph_offsets(
         }
     }
     offsets
+}
+
+/// The layout of one unwrapped line of an editor.
+fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
+    LayoutSpec {
+        font_id,
+        font_generation: 0,
+        font_size_px: text_style.font_size_px,
+        line_height_px: text_style.line_height_px.max(text_style.font_size_px),
+        align: map_align(TextAlign::Start),
+        max_lines: None,
+        hinting: HintingMode::None,
+        variations: VariationSettings::empty(),
+        synthesis_flags: 0,
+    }
+}
+
+/// The left and right of each underline of `start..end` in one line, from the
+/// line's own start. Right-to-left text is found where it shows, as a selection
+/// is, and can take several; else it is one, between the two carets.
+pub(crate) fn composing_spans(
+    text_system: &dyn TextSystem,
+    text: &str,
+    font_id: FontId,
+    text_style: &TextStyle,
+    (start, end): (usize, usize),
+) -> Vec<(f32, f32)> {
+    if start < end {
+        let spec = line_spec(font_id, text_style);
+        let (runs, clusters) = text_system.layout_with_clusters(text, &spec, None);
+        if let Some(clusters) = clusters {
+            let clusters: Vec<_> = clusters
+                .iter()
+                .map(|cluster| SourceCluster {
+                    bytes: cluster.bytes.clone(),
+                    level: cluster.level,
+                })
+                .collect();
+            let lines = TextLines::with_clusters(text, &runs, spec.line_height_px, &clusters);
+            let spans: Vec<_> = lines
+                .highlight(start..end)
+                .iter()
+                .map(|area| (area.origin.x, area.width_end()))
+                .collect();
+            if !spans.is_empty() {
+                return spans;
+            }
+        }
+    }
+    let offsets = glyph_offsets(text_system, text, font_id, text_style);
+    let x = |byte: usize| offsets[char_index(text, byte)];
+    vec![(x(start), x(end))]
 }
 
 /// `offsets[char_index(text, byte_idx)]` — the real x-offset for a byte
@@ -530,24 +573,26 @@ pub(crate) fn text_field_with_edges(
         None => label(scene, text_rect, text, text_style),
     }
 
-    if let Some((start, end)) = composing {
-        let x0 = x_for(start);
-        let x1 = x_for(end);
-        // Minimum underline width for a zero-width composing run (e.g. a
-        // single combining IME candidate not yet shaped to its final
-        // width) — a fraction of the font's own size rather than the old
-        // flat per-char advance guess, matching its prior magnitude
-        // (`font_size_px * 0.5 * 0.25`).
-        let underline_width = (x1 - x0).max(text_style.font_size_px * 0.125);
-        scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(x0, text_rect.height_end() - 1.0),
-                Size::new(underline_width, 1.0),
-            ),
-            fill: style.caret_color,
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
+    if let Some(range) = composing {
+        for (left, right) in composing_spans(text_system, text, font_id, &text_style, range) {
+            let x0 = (text_rect.origin.x + left).min(max_x);
+            let x1 = (text_rect.origin.x + right).min(max_x);
+            // Minimum underline width for a zero-width composing run (e.g. a
+            // single combining IME candidate not yet shaped to its final
+            // width) — a fraction of the font's own size rather than the old
+            // flat per-char advance guess, matching its prior magnitude
+            // (`font_size_px * 0.5 * 0.25`).
+            let underline_width = (x1 - x0).max(text_style.font_size_px * 0.125);
+            scene.quad(Quad {
+                rect: Rect::new(
+                    Point::new(x0, text_rect.height_end() - 1.0),
+                    Size::new(underline_width, 1.0),
+                ),
+                fill: style.caret_color,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+        }
     }
 
     let caret = Rect::new(

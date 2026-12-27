@@ -1,10 +1,14 @@
 //! The canvas walk's composition mark and painted caret rect.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use mikui_core::components::{Mikui, ScrollArea, TextField, TextFieldKind, Textarea, View};
 use mikui_runtime::{AppTree, NodeId};
-use mikui_text::BitmapTextSystem;
+use mikui_text::{
+    BitmapTextSystem, FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec,
+    TextCluster, TextError, TextSystem,
+};
 
 use super::{walk_app_tree_windowed_with_focus, Composing, WalkOptions, WalkOutput};
 use crate::theme::WgpuTheme;
@@ -28,12 +32,15 @@ fn walk(tree: &mut AppTree, composing: Option<Composing>) -> WalkOutput {
 
 impl Walk<'_> {
     fn run(self, tree: &mut AppTree) -> WalkOutput {
-        let system = BitmapTextSystem::new();
+        self.run_with(tree, &BitmapTextSystem::new())
+    }
+
+    fn run_with(self, tree: &mut AppTree, system: &dyn TextSystem) -> WalkOutput {
         let viewport = Size::new(400.0, 300.0);
         let options = WalkOptions {
             viewport,
             theme: WgpuTheme::default(),
-            text_system: &system,
+            text_system: system,
             slug_font_id: None,
             slug_font_id_bold: None,
             slug_font_id_medium: None,
@@ -360,4 +367,112 @@ fn the_caret_rect_follows_a_rotated_parent() {
     // A quarter turn lays the upright bar on its side.
     assert!((turned.size.width - plain.size.height).abs() < 0.01);
     assert!((turned.size.height - plain.size.width).abs() < 0.01);
+}
+
+/// The bitmap font, with each run of Hebrew letters placed right to left as a
+/// shaper places it. No test font has Hebrew glyphs.
+struct Hebrew(BitmapTextSystem);
+
+fn hebrew(c: char) -> bool {
+    ('\u{5d0}'..='\u{5ea}').contains(&c)
+}
+
+impl TextSystem for Hebrew {
+    fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+        self.0.resolve_font(query)
+    }
+    fn register_font_bytes(&self, bytes: Arc<[u8]>, index: u32) -> Result<FontId, TextError> {
+        self.0.register_font_bytes(bytes, index)
+    }
+    fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
+        let chars: Vec<char> = text.chars().collect();
+        let mut runs = self.0.layout(text, spec, max_width_px);
+        for run in &mut runs {
+            let is_hebrew = |cluster: u32| chars.get(cluster as usize).is_some_and(|&c| hebrew(c));
+            for word in run
+                .glyphs
+                .chunk_by_mut(|a, b| is_hebrew(a.cluster) && is_hebrew(b.cluster))
+            {
+                let mut x = word[0].x_px;
+                for glyph in word.iter_mut().rev() {
+                    glyph.x_px = x;
+                    x += glyph.x_advance_px;
+                }
+            }
+        }
+        runs
+    }
+    fn layout_with_clusters(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<Arc<[TextCluster]>>) {
+        let clusters = text.contains(hebrew).then(|| {
+            text.char_indices()
+                .map(|(at, c)| TextCluster {
+                    bytes: at..at + c.len_utf8(),
+                    level: u8::from(hebrew(c)),
+                })
+                .collect()
+        });
+        (self.layout(text, spec, max_width_px), clusters)
+    }
+    fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+        self.0.rasterize(key)
+    }
+    fn families(&self) -> Vec<String> {
+        self.0.families()
+    }
+}
+
+/// The underlines of `range` as (left, width) in characters from the start of
+/// the text.
+fn spans(mut core: Mikui, value: &str, range: (usize, usize)) -> Vec<(f32, f32)> {
+    let system = Hebrew(BitmapTextSystem::new());
+    let editor = focus_editor(&mut core, value.len());
+    let mut at = |range: (usize, usize)| {
+        let out = Walk {
+            composing: mark(editor, range.0, range.1),
+            offsets: &HashMap::new(),
+            caret_visible: true,
+        }
+        .run_with(core.tree_mut(), &system);
+        underlines(&out)
+    };
+    let all = at((0, value.len()));
+    assert_eq!(all.len(), 1);
+    let width = all[0].size.width / value.chars().count() as f32;
+    at(range)
+        .iter()
+        .map(|line| {
+            (
+                ((line.origin.x - all[0].origin.x) / width).round(),
+                (line.size.width / width).round(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn composing_right_to_left_and_mixed_text_is_underlined_where_it_shows() {
+    let word = "\u{5d0}\u{5d1}\u{5d2}\u{5d3}";
+    let mixed = "ab \u{5d0}\u{5d1}\u{5d2} cd";
+    for textarea in [true, false] {
+        let app = |value: &str| {
+            if textarea {
+                Mikui::new().child(Textarea::new(value))
+            } else {
+                Mikui::new().child(TextField::new(value))
+            }
+        };
+        // The first two letters are the right half of the word.
+        assert_eq!(spans(app(word), word, (0, 4)), [(2.0, 2.0)], "{textarea}");
+        // "b ", then the first Hebrew letter, at the right of its word.
+        assert_eq!(
+            spans(app(mixed), mixed, (1, 5)),
+            [(1.0, 2.0), (5.0, 1.0)],
+            "{textarea}"
+        );
+    }
 }

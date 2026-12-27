@@ -43,6 +43,13 @@ pub(super) struct Composition {
     preedit: Option<HeldText>,
 }
 
+/// A caret and anchor on char boundaries of `text`.
+fn clamped(text: &str, (caret, anchor): (usize, Option<usize>)) -> (usize, Option<usize>) {
+    let clamp = |at| clamp_to_char_boundary(text, at);
+    let caret = clamp(caret);
+    (caret, anchor.map(clamp).filter(|&anchor| anchor != caret))
+}
+
 /// The props that are the text of a multi-line editor.
 const TEXT_PROPS: [&str; 4] = ["value", "caret", "anchor", "preferred_column"];
 
@@ -306,7 +313,8 @@ impl AppTree {
     /// that the composing text can be put in place of its selection.
     pub fn text_composition_start(&self, id: NodeId) -> Option<(&str, usize, Option<usize>)> {
         let before = &self.compositions.get(&id)?.before;
-        let (caret, anchor) = before.selection.unwrap_or_default();
+        // A view can give offsets past the end or inside a character.
+        let (caret, anchor) = clamped(&before.text, before.selection.unwrap_or_default());
         Some((&before.text, caret, anchor))
     }
 
@@ -317,10 +325,7 @@ impl AppTree {
         let composition = self.compositions.get(&id)?;
         let write = composition.held.as_ref().unwrap_or(&composition.before);
         let selection = write.selection.or(composition.before.selection);
-        let (caret, anchor) = selection.unwrap_or_default();
-        let clamp = |at| clamp_to_char_boundary(&write.text, at);
-        let caret = clamp(caret);
-        let anchor = anchor.map(clamp).filter(|&anchor| anchor != caret);
+        let (caret, anchor) = clamped(&write.text, selection.unwrap_or_default());
         Some((write.text.clone(), caret, anchor))
     }
 

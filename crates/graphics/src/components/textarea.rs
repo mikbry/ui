@@ -35,7 +35,7 @@
 //! caller-adjustable state, which this v1 does not model. Known,
 //! documented gap, not a target for this round's fix.
 
-use crate::components::text_field::glyph_offsets;
+use crate::components::text_field::{composing_spans, glyph_offsets};
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_text::{FontId, TextSystem};
@@ -288,22 +288,24 @@ pub(crate) fn textarea_composing(
             let to = end.min(line_end);
             // An empty composition still marks its place.
             if from < to || (start == end && from == to) {
-                let offsets = glyph_offsets(text_system, line, font_id, &text_style);
-                let x = |byte: usize| offsets[line[..byte - line_start].chars().count()];
-                scene.quad(Quad {
-                    rect: Rect::new(
-                        Point::new(
-                            text_rect.origin.x + x(from) - scroll_offset_x,
-                            text_rect.origin.y + (line_index + 1) as f32 * line_height
-                                - scroll_offset_y
-                                - 1.0,
+                let range = (from - line_start, to - line_start);
+                for (left, right) in composing_spans(text_system, line, font_id, &text_style, range)
+                {
+                    scene.quad(Quad {
+                        rect: Rect::new(
+                            Point::new(
+                                text_rect.origin.x + left - scroll_offset_x,
+                                text_rect.origin.y + (line_index + 1) as f32 * line_height
+                                    - scroll_offset_y
+                                    - 1.0,
+                            ),
+                            Size::new((right - left).max(text_style.font_size_px * 0.125), 1.0),
                         ),
-                        Size::new((x(to) - x(from)).max(text_style.font_size_px * 0.125), 1.0),
-                    ),
-                    fill: style.caret_color,
-                    corner_radii: CornerRadii::all(0.0),
-                    stroke: None,
-                });
+                        fill: style.caret_color,
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    });
+                }
             }
             line_start = line_end + 1;
         }
