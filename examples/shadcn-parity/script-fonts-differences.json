@@ -4,7 +4,6 @@
   {"component": "calendar", "panes": ["dom", "gpu"], "cause": "the month is abbreviated in the reference", "texts": ["דצמבר", "דצמ׳"]},
   {"component": "combobox", "panes": ["dom", "gpu"], "cause": "the chips' remove icon is a text here", "texts": ["×"]},
   {"component": "combobox", "panes": ["gpu"], "cause": "the placeholder is painted twice here", "texts": ["أضف فئات", "הוסף קטגוריות"]},
-  {"component": "scroll-area", "panes": ["gpu"], "cause": "the tags are lower in the reference, so fewer of them show", "texts": ["v1.2.0-beta.39", "v1.2.0-beta.40", "v1.2.0-beta.41", "v1.2.0-beta.42", "v1.2.0-beta.43"]},
   {"component": "data-table", "panes": ["dom"], "cause": "at 320 px the columns have other widths here, and this one is scrolled out of sight", "texts": ["סכום", "٢٤٢٫٠٠ US$", "٣١٦٫٠٠ US$", "٧٢١٫٠٠ US$", "٨٣٧٫٠٠ US$", "٨٧٤٫٠٠ US$"]},
   {"component": "alert", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/400 balance"]},
   {"component": "calendar", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12px/400 for 12.8px/400", "14px/400 for 14px/500"]},

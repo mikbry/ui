@@ -122,7 +122,6 @@ All four [rows](viewer-resizable-rows.json) are registered. The DOM pane project
 All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](verify-scroll-area.mjs) cover wheel and keyboard scrolling, focus, 320 and 840 px, both themes and RTL.
 
 - WebGPU scrolls a `ScrollArea` on one axis only. The horizontal gallery is clipped and cannot be scrolled there.
-- WebGPU does not apply the authored separator margin or stretch the separator across the list, so tag rows are denser than upstream. The caption has no top padding.
 - The DOM pane does not apply the authored border, radius, text size, weight or muted color utilities. It uses the browser scrollbar instead of the themed thumb, and `ScrollBar` has no Mik/ui part.
 - The 12 Scroll Area differences reported by the standalone computed-style gate stay open. These registrations do not touch that fixture or its gate.
 
@@ -140,9 +139,9 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 
 ### Separator
 
-All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL. [The line height check](verify-text-line-height.mjs) compares the size and line height of the texts on the canvas and in the DOM pane, in Arabic and Hebrew for the RTL row.
+All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL, and compare the box of every separator with the reference, the Scroll Area lists included. [The line height check](verify-text-line-height.mjs) compares the size and line height of the texts on the canvas and in the DOM pane, in Arabic and Hebrew for the RTL row.
 
-- WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
+- WebGPU does not apply `md:gap-4`, so from 768 px the menu columns stay 8 px apart instead of 16 px.
 
 ### Sheet
 
