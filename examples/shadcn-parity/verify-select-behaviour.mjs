@@ -293,7 +293,7 @@ async function runOnce(name, steps, align, dir, list = 'groups') {
       // A list takes and gives back the focus a moment after it opens or
       // closes, which on a busy machine can be after the wait above.
       const moving = () => found.focus === 'body' || (found.open
-        ? found.focus === 'trigger' : found.focus.startsWith('option'));
+        ? found.focus === 'trigger' : /^(option|list$)/.test(found.focus));
       if (moving()) {
         await delay(700);
         found = await read();

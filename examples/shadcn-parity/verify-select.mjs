@@ -121,7 +121,7 @@ function tools(cdp, side) {
     const found = await still();
     // A list takes and gives back the focus later still, on a busy machine
     // after it looks still.
-    if (found.open ? found.focus !== 'trigger' : !found.focus.startsWith('option')) return found;
+    if (found.open ? found.focus !== 'trigger' : !/^(option|list$)/.test(found.focus)) return found;
     await delay(700);
     return still();
   }
