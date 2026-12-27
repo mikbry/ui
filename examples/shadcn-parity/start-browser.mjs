@@ -72,7 +72,9 @@ async function openPage(cdpPort, signal) {
 // `{ failed }` once everything it started is gone again.
 async function startOnce({ chrome, args: flags, portMs, prefix }) {
   const userDataDir = mkdtempSync(prefix);
-  const args = [`--user-data-dir=${userDataDir}`, ...flags, 'about:blank'];
+  // Not about:blank: Chrome then focuses its address bar, and a page opened
+  // later gets no focus events.
+  const args = [`--user-data-dir=${userDataDir}`, ...flags, 'data:text/html,'];
   const started = Date.now();
   // Ends the browser and removes the folder if this script goes first. It must
   // outlive us, so it has its own process group and, as the shell ends at once,
@@ -189,7 +191,7 @@ async function startOnce({ chrome, args: flags, portMs, prefix }) {
 }
 
 /**
- * Starts `chrome` with `args` on `about:blank`, with a fresh profile folder named after
+ * Starts `chrome` with `args` on an empty page, with a fresh profile folder named after
  * `prefix`. Resolves to the open WebSocket of its page, the child and `stop`.
  * A start that runs out of time is stopped completely and tried once more, each
  * attempt with `portMs` for the DevTools port. The caller opens its own page

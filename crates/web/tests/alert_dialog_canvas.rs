@@ -66,10 +66,13 @@ async fn opening_on_the_link_leaves_the_area_of_the_trigger_where_it_is() {
         .unwrap();
 
     canvas.focus().unwrap();
-    if !handle.debug_focused_node_is_some() {
-        press(&canvas, "Tab");
+    // The scroll area is a stop before the trigger.
+    for _ in 0..2 {
+        if handle.debug_focused_control() != "Alert Dialog: Delete" {
+            press(&canvas, "Tab");
+        }
     }
-    assert!(handle.debug_focused_node_is_some(), "the trigger has focus");
+    assert_eq!(handle.debug_focused_control(), "Alert Dialog: Delete");
     press(&canvas, "Enter");
 
     let dialog = || -> serde_json::Value {

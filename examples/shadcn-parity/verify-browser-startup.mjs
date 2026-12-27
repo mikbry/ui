@@ -143,7 +143,7 @@ async function run(mode, expected, maxMs, { launches = 1, deadline = 0 } = {}) {
   for (const pattern of expected) assert.match(output, pattern);
   assert.match(output, /elapsed=\d+ms pid=.*exitCode=.*signal=/);
   assert(output.length < 19000, `diagnostics must be bounded: ${output.length}`);
-  assert.match(output, /"about:blank"\]\n/, 'the page is not part of the start');
+  assert.match(output, /"data:text\/html,"\]\n/, 'the page is not part of the start');
   assert(!output.includes('callback must not run'), 'failed launch must not enter the fixture callback');
   if (launches === 1) assert.doesNotMatch(output, /starting once more|failed to start twice/);
   else {
