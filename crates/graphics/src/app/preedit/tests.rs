@@ -10,6 +10,7 @@ use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use super::super::*;
+use crate::types::Point;
 use crate::WgpuRendererRegistry;
 
 type Seen = Rc<RefCell<Vec<String>>>;
@@ -63,6 +64,7 @@ impl Host {
     fn value(&self, field: NodeId) -> String {
         self.tree(|tree| match &tree.get(field).unwrap().kind {
             NodeKind::TextField(field) => field.value.clone(),
+            NodeKind::Custom { props, .. } => props["value"].as_str().unwrap().to_owned(),
             _ => panic!("an editor"),
         })
     }
@@ -426,4 +428,349 @@ fn the_shared_text_input_cases_hold() {
         assert_eq!(texts, case.texts, "{}", case.name);
         assert_eq!(app.reports(), case.reports, "{}", case.name);
     }
+}
+
+/// As [`host`], with a textarea as the first editor and its caret after `head`.
+fn area(head: &str, tail: &str) -> Host {
+    let seen = Seen::default();
+    let log = Rc::clone(&seen);
+    let core = Mikui::new()
+        .child(
+            Textarea::new(format!("{head}{tail}"))
+                .on_change(move |text| log.borrow_mut().push(text)),
+        )
+        .child(TextField::new("other"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_surface_size(480, 320, 1.);
+    app.rebuild_scene_from_tree();
+    let children = {
+        let core = app.core.as_ref().unwrap().borrow();
+        core.tree()
+            .get(core.tree().root())
+            .unwrap()
+            .children
+            .clone()
+    };
+    let mut host = Host {
+        app,
+        field: children[0],
+        other: children[1],
+        seen,
+    };
+    host.select(head.len(), None);
+    host.focus(host.field);
+    host
+}
+
+impl Host {
+    fn select(&self, caret: usize, anchor: Option<usize>) {
+        self.tree(|tree| {
+            mikui_core::components::textarea::edit(tree, self.field, |state| {
+                *state = mikui_core::headless::TextareaEditState::from_parts(
+                    state.text(),
+                    caret,
+                    anchor,
+                );
+            })
+        });
+    }
+
+    fn selection(&self) -> (u64, Option<u64>) {
+        self.tree(|tree| match &tree.get(self.field).unwrap().kind {
+            NodeKind::Custom { props, .. } => {
+                (props["caret"].as_u64().unwrap(), props["anchor"].as_u64())
+            }
+            _ => panic!("a textarea"),
+        })
+    }
+
+    fn key(&mut self, code: KeyCode) -> bool {
+        self.app
+            .apply_focused_textarea_key(PhysicalKey::Code(code), None)
+    }
+}
+
+#[test]
+fn the_shared_text_input_cases_hold_between_the_lines_of_a_textarea() {
+    use mikui_core::text_input_cases::{cases, Step};
+
+    for case in cases() {
+        let wrap = |text: &str| format!("0\n{text}\nz");
+        let mut app = area(&format!("0\n{}", case.start), "\nz");
+        let mut texts = Vec::new();
+        for step in &case.steps {
+            match step {
+                Step::Compose { text, cursor } => {
+                    assert!(app.ime(Ime::Preedit(text.clone(), Some((*cursor, *cursor)))));
+                }
+                Step::Commit(text) if app.composing() => app.commit(text),
+                Step::Commit(text) => assert!(app.ime(Ime::Commit(text.clone()))),
+                Step::Cancel => app.drop_marked(),
+                Step::Key(name) => {
+                    let code = match name.as_str() {
+                        "Backspace" => KeyCode::Backspace,
+                        "Delete" => KeyCode::Delete,
+                        "ArrowLeft" => KeyCode::ArrowLeft,
+                        "ArrowRight" => KeyCode::ArrowRight,
+                        _ => panic!("unknown key {name}"),
+                    };
+                    assert!(app.key(code));
+                }
+            }
+            texts.push(app.value(app.field));
+        }
+        let expected: Vec<_> = case.texts.iter().map(|text| wrap(text)).collect();
+        assert_eq!(texts, expected, "{}", case.name);
+        let expected: Vec<_> = case.reports.iter().map(|text| wrap(text)).collect();
+        assert_eq!(app.reports(), expected, "{}", case.name);
+        assert!(!app.composing(), "{}", case.name);
+    }
+}
+
+#[test]
+fn a_return_confirms_marked_text_and_then_breaks_the_line() {
+    let mut app = area("a\n", "\nz");
+    app.preedit("東京");
+    // The input method owns the Return that confirms.
+    app.key(KeyCode::Enter);
+    assert_eq!(app.value(app.field), "a\n東京\nz");
+    app.commit("東京");
+    assert_eq!(app.value(app.field), "a\n東京\nz");
+    assert!(app.key(KeyCode::Enter));
+    assert_eq!(app.value(app.field), "a\n東京\n\nz");
+}
+
+#[test]
+fn escape_restores_the_text_and_selection_of_a_composing_textarea() {
+    let mut app = area("a\nbc", "\nz");
+    app.select(2, Some(4));
+    app.preedit("東京");
+    assert_eq!(app.value(app.field), "a\n東京\nz");
+    assert!(app.app.apply_escape_press());
+    assert_eq!(app.value(app.field), "a\nbc\nz");
+    assert_eq!(app.selection(), (2, Some(4)));
+    assert!(!app.composing() && app.app.preedit.is_none());
+    assert!(app.reports().is_empty());
+}
+
+#[test]
+fn leaving_a_composing_textarea_cancels_and_keeps_nothing() {
+    type Leave = fn(&mut Host);
+    let cases: [Leave; 7] = [
+        |app| {
+            app.app.handle_text_field_focus_click(Some(app.other));
+        },
+        |app| {
+            let now = std::time::Instant::now();
+            app.app.handle_mouse_press(Point::new(470.0, 310.0), now);
+        },
+        // What a window that loses the focus does.
+        |app| app.app.reset_native_text_field_ime(None),
+        |app| {
+            assert!(app.ime(Ime::Disabled));
+        },
+        |app| {
+            app.tree(|tree| tree.set_class(app.field, "hidden").unwrap());
+        },
+        |app| {
+            app.tree(|tree| {
+                let NodeKind::Custom { props, .. } = &tree.get(app.field).unwrap().kind else {
+                    panic!("a textarea")
+                };
+                let mut props = props.clone();
+                // Not a write of the text, which would be held and shown.
+                props.as_object_mut().unwrap().remove("value");
+                props["disabled"] = true.into();
+                tree.set_custom_props(app.field, &props);
+            });
+        },
+        // An empty preedit with no commit after it.
+        |app| app.drop_marked(),
+    ];
+    for (index, leave) in cases.into_iter().enumerate() {
+        let mut app = area("a\nb", "\nz");
+        app.preedit("東京");
+        leave(&mut app);
+        app.app.rebuild_scene_from_tree();
+        assert!(app.app.preedit.is_none() && !app.composing(), "{index}");
+        assert_eq!(app.value(app.field), "a\nb\nz", "{index}");
+        assert!(app.reports().is_empty(), "{index}");
+    }
+
+    let mut app = area("a\nb", "\nz");
+    app.preedit("東京");
+    app.tree(|tree| tree.remove_node(app.field));
+    app.app.rebuild_scene_from_tree();
+    assert!(app.app.preedit.is_none() && !app.composing());
+    assert!(app.reports().is_empty());
+}
+
+#[test]
+fn a_replaced_tree_cancels_its_textareas_composition_when_it_comes_back() {
+    let mut app = area("a\nb", "");
+    let other = area("a\nb", "");
+    app.preedit("東京");
+    let core = Rc::clone(app.app.core.as_ref().unwrap());
+    let far = Rc::clone(other.app.core.as_ref().unwrap());
+    let swap = || std::mem::swap(core.borrow_mut().tree_mut(), far.borrow_mut().tree_mut());
+    swap();
+    app.app.bind_interaction();
+    assert!(app.app.preedit.is_none());
+    swap();
+    app.app.bind_interaction();
+    assert!(!app.composing());
+    assert_eq!(app.value(app.field), "a\nb");
+    assert!(app.reports().is_empty());
+}
+
+#[test]
+fn a_write_during_a_textareas_composition_waits_for_its_end() {
+    use mikui_core::text_access::{edit_text, TextAccess};
+
+    for by_client in [false, true] {
+        let mut app = area("a\nb", "");
+        app.preedit("東京");
+        app.tree(|tree| {
+            if by_client {
+                edit_text(tree, app.field, TextAccess::SetValue("x\ny")).unwrap();
+            } else {
+                mikui_core::components::textarea::edit(tree, app.field, |_| {});
+                let NodeKind::Custom { props, .. } = &tree.get(app.field).unwrap().kind else {
+                    panic!("a textarea")
+                };
+                let mut props = props.clone();
+                props["value"] = "x\ny".into();
+                tree.set_custom_props(app.field, &props);
+            }
+        });
+        assert_eq!(app.value(app.field), "a\nb東京", "held");
+        app.drop_marked();
+        assert_eq!(app.value(app.field), "x\ny", "{by_client}");
+        let reports: &[&str] = if by_client { &["x\ny"] } else { &[] };
+        assert_eq!(app.reports(), reports);
+    }
+}
+
+#[test]
+fn a_program_ends_a_textareas_native_composition_too() {
+    for confirm in [true, false] {
+        for noticed_by_the_tick in [true, false] {
+            let mut app = area("a\n", "\nz");
+            app.preedit("東京");
+            assert!(app.tree(|tree| if confirm {
+                tree.confirm_text_composition(app.field)
+            } else {
+                tree.cancel_text_composition(app.field)
+            }));
+            if noticed_by_the_tick {
+                app.app.flush_native_text_field_ime();
+                assert!(app.app.preedit.is_none());
+            }
+            app.ime(Ime::Commit("late".into()));
+            app.app.flush_native_text_field_ime();
+            assert!(app.app.preedit.is_none() && !app.composing());
+            let expected = if confirm { "a\n東京\nz" } else { "a\n\nz" };
+            assert_eq!(app.value(app.field), expected);
+        }
+    }
+}
+
+/// The underlines that the desktop walk painted.
+fn underlines(app: &WgpuApp) -> usize {
+    use crate::types::Primitive;
+
+    let color = app.theme.input(true).caret_color;
+    app.scene()
+        .primitives
+        .iter()
+        .filter(|primitive| {
+            matches!(primitive, Primitive::Quad(q) if q.fill == color && q.rect.size.height == 1.0)
+        })
+        .count()
+}
+
+#[test]
+fn a_textareas_marked_text_is_underlined_until_it_is_committed() {
+    let mut app = area("a\n", "\nz");
+    assert_eq!(underlines(&app.app), 0);
+    app.preedit("東京");
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(underlines(&app.app), 1);
+    // The same text stays on screen.
+    app.commit("東京");
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(underlines(&app.app), 0);
+}
+
+#[test]
+fn a_textareas_candidate_window_follows_the_painted_caret_of_a_scrolled_line() {
+    use crate::types::Primitive;
+    use mikui_core::components::{ScrollArea, View};
+
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("h-48")
+            .child(View::new().class("h-24"))
+            .child(Textarea::new("one\n"))
+            .child(View::new().class("h-96")),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_ui_scale(1.5);
+    app.set_surface_size(720, 480, 1.);
+    app.outbox = Some(Default::default());
+    app.rebuild_scene_from_tree();
+    let (area, editor) = {
+        let core = app.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        (area, tree.get(area).unwrap().children[1])
+    };
+    app.handle_text_field_focus_click(Some(editor));
+    app.sync_native_text_field_ime();
+    app.flush_native_text_field_ime();
+    app.ime_target = Some(editor);
+    app.apply_text_field_ime(Ime::Enabled);
+    app.rebuild_scene_from_tree();
+    let caret = app.caret_rect.expect("a painted caret");
+
+    app.interaction.scroll_offsets.insert(area, 30.0);
+    app.rebuild_scene_from_tree();
+    let scrolled = app.caret_rect.expect("still on screen");
+    assert!((caret.origin.y - scrolled.origin.y - 30.0).abs() < 0.01);
+
+    assert!(app.apply_text_field_ime(Ime::Preedit("にほ".into(), Some((6, 6)))));
+    app.rebuild_scene_from_tree();
+    let caret = app.caret_rect.expect("the composing caret");
+    assert!(caret.origin.x > scrolled.origin.x);
+    assert_eq!(caret.origin.y, scrolled.origin.y, "on the second line");
+    let color = app.theme.input(true).caret_color;
+    assert!(app.scene().primitives.iter().any(|primitive| {
+        // Painted in the scrolled content's own coordinates.
+        matches!(primitive, Primitive::Quad(q) if q.fill == color
+            && q.rect.size.height == caret.size.height
+            && q.rect.origin.x == caret.origin.x)
+    }));
+    let outbox = app.outbox.clone().unwrap();
+    // A key moves the caret, and the next frame tells the input method.
+    assert!(app.apply_text_field_ime(Ime::Commit("にほ".into())));
+    assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::ArrowUp), None));
+    while outbox.pop().is_some() {}
+    app.own_window_event(WindowEvent::RedrawRequested, &mut None);
+    let above = app.caret_rect.expect("a painted caret");
+    assert!(above.origin.y < caret.origin.y, "on the first line");
+    let mut given = None;
+    while let Some(effect) = outbox.pop() {
+        if let effects::Effect::CaretArea(area) = effect {
+            given = Some(area);
+        }
+    }
+    let (caret, given) = (above, given.expect("a caret area"));
+    assert_eq!(
+        (given.origin.x, given.origin.y, given.size.height),
+        (
+            caret.origin.x * 1.5,
+            caret.origin.y * 1.5,
+            caret.size.height * 1.5
+        )
+    );
 }

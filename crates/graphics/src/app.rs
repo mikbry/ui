@@ -442,6 +442,9 @@ pub struct WgpuApp {
     /// theme/viewport change).
     #[cfg(not(target_arch = "wasm32"))]
     walk_cache: WalkCache,
+    /// The focused editor's painted caret, for the input method of a textarea.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_rect: Option<crate::types::Rect>,
     #[cfg(not(target_arch = "wasm32"))]
     pointer: PointerState,
     #[cfg(not(target_arch = "wasm32"))]
@@ -504,7 +507,7 @@ pub struct WgpuApp {
     preedit: Option<TextFieldPreedit>,
     /// Compositions of a tree that was swapped out before they could end.
     #[cfg(not(target_arch = "wasm32"))]
-    orphaned_compositions: Vec<(std::sync::Weak<()>, NodeId)>,
+    orphaned_compositions: Vec<(std::sync::Weak<()>, NodeId, Option<preedit::AreaState>)>,
     /// The real-OS-clipboard seam (#447) a focused `TextField`'s
     /// Ctrl/Cmd+C/X/V routes through, rather than this module calling an
     /// OS clipboard API inline — see
@@ -782,6 +785,13 @@ pub struct WgpuApp {
     /// that outlives a focus change never edits the newly focused control.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     appkit_key_owner: HashMap<PhysicalKey, Option<NodeId>>,
+    /// The editor that a native text session types in.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    appkit_session_editor: Option<NodeId>,
+    /// The `TextField` whose text is too long for a session, so that the keys
+    /// type in it.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    appkit_long_field: Option<NodeId>,
     #[cfg(not(target_arch = "wasm32"))]
     hover_cards: hover_cards::HoverCards,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1106,6 +1116,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             walk_cache: WalkCache::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            caret_rect: None,
+            #[cfg(not(target_arch = "wasm32"))]
             pointer: PointerState::new(),
             #[cfg(not(target_arch = "wasm32"))]
             left_press: LeftPress::Idle,
@@ -1201,6 +1213,10 @@ impl WgpuApp {
             owner_loop: false,
             #[cfg(all(target_os = "macos", feature = "appkit-host"))]
             appkit_key_owner: HashMap::new(),
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+            appkit_session_editor: None,
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+            appkit_long_field: None,
             #[cfg(not(target_arch = "wasm32"))]
             hover_cards: hover_cards::HoverCards::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2272,20 +2288,27 @@ impl WgpuApp {
                 );
                 let menubars = self.owns_menubars().then_some(&self.menubars);
                 // Only a live windowed Renderer can composite layer markers.
-                let preedit =
-                    self.preedit
-                        .as_ref()
-                        .filter(|preedit| preedit.visible)
-                        .map(|preedit| PreeditPaint {
-                            node: preedit.node,
-                            state: &preedit.state,
-                            show_caret: preedit.show_caret,
-                        });
+                let preedit = self
+                    .preedit
+                    .as_ref()
+                    .filter(|preedit| preedit.visible && preedit.area.is_none())
+                    .map(|preedit| PreeditPaint {
+                        node: preedit.node,
+                        state: &preedit.state,
+                        show_caret: preedit.show_caret,
+                    });
+                let composing = self
+                    .preedit
+                    .as_ref()
+                    .filter(|preedit| preedit.visible)
+                    .and_then(|preedit| preedit.area.as_ref())
+                    .map(|area| area.mark);
                 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
                 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
                 let eligible = self.retained_view_labels.is_some()
                     && self.state.is_none()
                     && preedit.is_none()
+                    && composing.is_none()
                     && self.sidebar_modal().is_none()
                     && self
                         .last_surface_size
@@ -2331,7 +2354,7 @@ impl WgpuApp {
                         WalkPaint {
                             text_offsets: None,
                             preedit,
-                            composing: None,
+                            composing,
                             menubars,
                             popovers: Some(&self.popovers),
                             modal_viewport: None,
@@ -2462,6 +2485,10 @@ impl WgpuApp {
             self.hover_cards
                 .reconcile(core.borrow_mut().tree_mut(), &self.hit_tests);
             self.layouts = output.layouts;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.caret_rect = output.caret_rect;
+            }
             self.sync_popover_bounds();
             self.scroll_areas = scroll_areas;
             // #328: write back the *clamped* offsets this walk used, so an
@@ -7298,12 +7325,44 @@ impl WgpuApp {
         Some((node, tree.subtree_revision(node)?))
     }
 
+    /// The focused editor that an input method writes in: a `TextField`, or a
+    /// textarea, which composes in the tree. Combobox and popover code asks
+    /// [`Self::text_field_ime_target`], for a field only.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn input_editor_target(&self) -> Option<(NodeId, u64)> {
+        self.text_field_ime_target().or_else(|| {
+            let core = self.core.as_ref()?.borrow();
+            let tree = core.tree();
+            let node = tree.focused_text_field()?;
+            let NodeKind::Custom { type_name, props } = &tree.get(node)?.kind else {
+                return None;
+            };
+            if type_name != "textarea"
+                || props["disabled"] == true
+                || tree.is_hidden_at_viewport(node, self.scene.viewport.width)
+            {
+                return None;
+            }
+            Some((node, tree.subtree_revision(node)?))
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_textarea(&self, node: NodeId) -> bool {
+        self.core.as_ref().is_some_and(|core| {
+            matches!(
+                core.borrow().tree().get(node).map(|node| &node.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "textarea"
+            )
+        })
+    }
+
     /// Keep marked text local to this window. A focus change, the end of its
     /// composition or a user's edit under it drops it; a program's write of the
     /// field does not.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_native_text_field_ime(&mut self) {
-        let target = self.text_field_ime_target();
+        let target = self.input_editor_target();
         let requested_target = self.pending_ime_target.unwrap_or(self.ime_target);
         let live_target = target.map(|(node, _)| node).filter(|node| {
             self.state
@@ -7378,7 +7437,11 @@ impl WgpuApp {
             return;
         };
         if let Some(layout) = self.layouts.iter().find(|layout| layout.node == target) {
-            let rect = layout.rect;
+            // The candidate window of a textarea follows its painted caret.
+            let rect = self
+                .caret_rect
+                .filter(|_| self.is_textarea(target))
+                .unwrap_or(layout.rect);
             #[cfg(winit_shell)]
             if let Some(outbox) = &self.outbox {
                 // The platform takes the window's logical pixels, which the
@@ -7421,7 +7484,7 @@ impl WgpuApp {
             return self.drop_preedit();
         }
         let Some((node, _)) = self
-            .text_field_ime_target()
+            .input_editor_target()
             .filter(|(node, _)| self.ime_target == Some(*node))
         else {
             return false;
@@ -7452,6 +7515,9 @@ impl WgpuApp {
         if matches!(&event, Ime::Commit(text) if text.is_empty()) {
             return self.drop_preedit();
         }
+        if self.is_textarea(node) {
+            return self.apply_textarea_ime(node, event);
+        }
         let core = self.core.clone().expect("a focused text field has a tree");
         let preview = self.preedit.take();
         let mut edit = if let Some(preview) = &preview {
@@ -7481,6 +7547,44 @@ impl WgpuApp {
                 if let Some(preview) = &preview {
                     self.end_composition(preview);
                 }
+                self.restart_caret_blink();
+                self.fire_action_reports();
+            }
+            Ime::Enabled | Ime::Disabled => unreachable!(),
+        }
+        true
+    }
+
+    /// A composing text or a commit for the focused textarea, written into
+    /// the tree by the same rules as on the canvas.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_textarea_ime(&mut self, node: NodeId, event: Ime) -> bool {
+        use mikui_core::platform::{apply_composition, CompositionEvent};
+        let core = self.core.clone().expect("a focused textarea has a tree");
+        match event {
+            Ime::Preedit(text, cursor) => {
+                let shown = CompositionEvent::Update {
+                    text: text.clone(),
+                    selection: cursor,
+                };
+                if !apply_composition(core.borrow_mut().tree_mut(), &shown) {
+                    return false;
+                }
+                let from = core
+                    .borrow()
+                    .tree()
+                    .text_composition_start(node)
+                    .map_or(0, |(_, caret, anchor)| caret.min(anchor.unwrap_or(caret)));
+                self.show_area_preedit(crate::walker::Composing {
+                    node,
+                    range: (from, from + text.len()),
+                    selection: cursor.map(|(start, end)| (from + start, from + end)),
+                });
+            }
+            Ime::Commit(text) => {
+                let commit = CompositionEvent::Commit(text);
+                apply_composition(core.borrow_mut().tree_mut(), &commit);
+                self.preedit = None;
                 self.restart_caret_blink();
                 self.fire_action_reports();
             }
@@ -7792,6 +7896,11 @@ impl WgpuApp {
         logical_key: Option<&Key>,
         text: Option<&str>,
     ) -> bool {
+        // The input method owns the keys of its marked text: a Return that
+        // confirms adds no line.
+        if self.preedit.as_ref().is_some_and(|p| p.area.is_some()) {
+            return true;
+        }
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -19456,6 +19565,7 @@ mod tests {
             node: field,
             tree: Default::default(),
             composing: false,
+            area: None,
             base: None,
             state: crate::text_edit::TextEditState::new(""),
             show_caret: true,

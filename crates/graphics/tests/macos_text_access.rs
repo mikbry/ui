@@ -700,6 +700,136 @@ mod appkit {
         println!("macos_text_access: writes during a composition, passed");
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct ScreenRect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    /// Where the input method is told to put its candidates.
+    unsafe fn candidate_rect(responder: Id) -> ScreenRect {
+        let name = selector(c"firstRectForCharacterRange:actualRange:");
+        let nowhere = std::ptr::null_mut::<Range>();
+        #[cfg(target_arch = "aarch64")]
+        {
+            let send: unsafe extern "C" fn(Id, Sel, Range, *mut Range) -> ScreenRect =
+                std::mem::transmute(objc_msgSend as *const ());
+            send(responder, name, range(0, 0), nowhere)
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            extern "C" {
+                fn objc_msgSend_stret();
+            }
+            let send: unsafe extern "C" fn(*mut ScreenRect, Id, Sel, Range, *mut Range) =
+                std::mem::transmute(objc_msgSend_stret as *const ());
+            let mut rect = ScreenRect::default();
+            send(&mut rect, responder, name, range(0, 0), nowhere);
+            rect
+        }
+    }
+
+    /// The native input method composes in a textarea, which composes in the
+    /// tree.
+    fn a_textarea_composes_through_the_native_session() {
+        let window = window();
+        let mut page = Page::new(&window, editors);
+        let notes = page.node(1);
+        let mut keyboard = AppKitRetainedInput::new(&window);
+        keyboard.focus_gained();
+        unsafe {
+            let yes = Bool::from(true);
+            pass::<_, ()>(page.element("Notes"), c"setAccessibilityFocused:", yes);
+        }
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        page.forget();
+        let responder: Id = unsafe { query(window.as_raw().as_ptr(), c"firstResponder") };
+        let nowhere = range(NOT_FOUND, 0);
+        let mark = |text: &str| unsafe {
+            let selected = range(text.encode_utf16().count(), 0);
+            let name = c"setMarkedText:selectedRange:replacementRange:";
+            pass_three(responder, name, ns(text), selected, nowhere);
+        };
+        let insert = |text: &str| unsafe {
+            pass_two(
+                responder,
+                c"insertText:replacementRange:",
+                ns(text),
+                nowhere,
+            );
+        };
+        let before = page.text(notes);
+        mark("に");
+        drain(&mut page, &mut keyboard);
+        mark("日本");
+        drain(&mut page, &mut keyboard);
+        assert!(page.core.borrow().tree().is_composing(notes));
+        assert!(page.text(notes).contains("日本"), "{:?}", page.text(notes));
+        assert_eq!(page.value("Notes"), before, "the committed text");
+        assert!(page.reported().is_empty());
+        insert("日本");
+        drain(&mut page, &mut keyboard);
+        assert!(!page.core.borrow().tree().is_composing(notes));
+        let after = page.text(notes);
+        assert_eq!(page.value("Notes"), after);
+        assert_eq!(page.reported(), [("Notes", after.clone())]);
+        // Cancelled by an empty marked text.
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        page.forget();
+        mark("に");
+        drain(&mut page, &mut keyboard);
+        mark("");
+        drain(&mut page, &mut keyboard);
+        assert_eq!(page.text(notes), after);
+        assert!(!page.core.borrow().tree().is_composing(notes));
+        assert!(page.reported().is_empty());
+        // Cancelled by a window that resigns.
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        mark("に");
+        drain(&mut page, &mut keyboard);
+        keyboard.focus_lost();
+        page.owner
+            .redraw_with_input(|app| keyboard.apply(app, None), |_| true);
+        assert_eq!(page.text(notes), after);
+        assert!(!page.core.borrow().tree().is_composing(notes));
+        assert!(page.reported().is_empty());
+        // The candidates follow the painted caret, to the next line and with
+        // the UI scale.
+        keyboard.focus_gained();
+        unsafe {
+            let yes = Bool::from(true);
+            pass::<_, ()>(page.element("Notes"), c"setAccessibilityFocused:", yes);
+        }
+        page.turn();
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        let responder: Id = unsafe { query(window.as_raw().as_ptr(), c"firstResponder") };
+        let mark = |text: &str| unsafe {
+            let selected = range(text.encode_utf16().count(), 0);
+            let name = c"setMarkedText:selectedRange:replacementRange:";
+            pass_three(responder, name, ns(text), selected, nowhere);
+        };
+        mark("に");
+        drain(&mut page, &mut keyboard);
+        let first = unsafe { candidate_rect(responder) };
+        mark("に\nに");
+        drain(&mut page, &mut keyboard);
+        let second = unsafe { candidate_rect(responder) };
+        assert!(first.height > 1.0 && second.height == first.height);
+        assert!(second.y <= first.y - first.height / 2.0, "a line lower");
+        page.owner.update(|app| app.set_ui_scale(1.5), |_| true);
+        page.owner.sync_text_input(&mut keyboard).unwrap();
+        let scaled = unsafe { candidate_rect(responder) };
+        assert!((scaled.height - second.height * 1.5).abs() < 0.5);
+        page.finish();
+        println!("macos_text_access: a textarea composes, passed");
+    }
+
     fn typing_before_and_after_a_write_keeps_the_order() {
         let window = window();
         let mut page = Page::new(&window, editors);
@@ -762,6 +892,7 @@ mod appkit {
         a_closed_combobox_filters_and_opens();
         what_may_not_be_written_is_left_alone();
         a_write_during_a_composition_waits_for_its_end();
+        a_textarea_composes_through_the_native_session();
         typing_before_and_after_a_write_keeps_the_order();
         a_write_in_an_occluded_window_runs();
     }

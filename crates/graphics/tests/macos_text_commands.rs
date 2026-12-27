@@ -3,7 +3,7 @@
 //! the clipboard only records. AppKit needs the process main thread.
 #[cfg(target_os = "macos")]
 mod appkit {
-    use mikui_core::components::{Button, Mikui, Text, TextField, View};
+    use mikui_core::components::{Button, Mikui, Text, TextField, Textarea, View};
     use mikui_core::error::MikuiError;
     use mikui_core::platform::{PlatformHost, ShareRequest};
     use mikui_graphics::app::AppKitAccessibility;
@@ -383,6 +383,10 @@ mod appkit {
 
     /// Queue a key event behind those already there.
     unsafe fn post(window: Id, kind: usize, flags: usize, key: &CStr, code: u16) {
+        post_key(window, kind, flags, key, code, false);
+    }
+
+    unsafe fn post_key(window: Id, kind: usize, flags: usize, key: &CStr, code: u16, repeat: bool) {
         #[repr(C)]
         struct Point(f64, f64);
         let number: isize = query(window, c"windowNumber");
@@ -413,7 +417,7 @@ mod appkit {
             std::ptr::null_mut(),
             text,
             text,
-            Bool::from(false),
+            Bool::from(repeat),
             code,
         );
         let send: unsafe extern "C" fn(Id, Sel, Id, Bool) =
@@ -488,9 +492,8 @@ mod appkit {
         }
     }
 
-    /// One batch of events through the shipped host and the standalone loop,
-    /// with the Edit menu installed. The window is never shown.
-    unsafe fn driven(scenario: &str) {
+    /// A window that is never shown and takes itself for the key one.
+    unsafe fn staged() -> (AppKitApplication, EditMenu, AppKitWindow) {
         let get = key_window as *const c_void;
         subclass(
             application(),
@@ -507,7 +510,7 @@ mod appkit {
             ],
         );
         let application = AppKitApplication::launch().unwrap();
-        let _menu = EditMenu::install();
+        let menu = EditMenu::install();
         let window = AppKitWindow::new("Driven", [100.0, 100.0], [400.0, 240.0]);
         let raw = window.as_raw().as_ptr();
         KEY_WINDOW.with(|key| key.set(raw));
@@ -516,6 +519,177 @@ mod appkit {
             (c"occlusionState", occlusion as *const c_void, c"Q@:"),
             (c"makeKeyAndOrderFront:", ignore as *const c_void, c"v@:@"),
         ]);
+        (application, menu, window)
+    }
+
+    /// Longer than a native text session takes.
+    const LONG: usize = 70_000;
+    /// Just under what a session is opened for.
+    const NEARLY: usize = 60 * 1024 - 3;
+
+    /// Real key events through the shipped host, in one editor.
+    unsafe fn typing(scenario: &str) {
+        const SHIFT: usize = 1 << 17;
+        let (application, _menu, window) = staged();
+        let raw = window.as_raw().as_ptr();
+        let area = !scenario.ends_with("field");
+        let start = match scenario {
+            "long area" | "long field" => "a".repeat(LONG),
+            "nearly full area" => "a".repeat(NEARLY),
+            _ => String::new(),
+        };
+        let core = if area {
+            Mikui::new().child(Textarea::new(start.clone()))
+        } else {
+            Mikui::new().child(TextField::new(start.clone()))
+        };
+        let (mut app, clipboard) = self::app(core);
+        let core = app.core().unwrap().clone();
+        let node = {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        app.update_frame();
+        assert!(app.focus_node(node));
+        let value = || match &core.borrow().tree().get(node).unwrap().kind {
+            NodeKind::TextField(field) => field.value.clone(),
+            NodeKind::Custom { props, .. } => props["value"].as_str().unwrap().to_owned(),
+            _ => panic!("an editor"),
+        };
+
+        // Each key with its modifiers, and whether it is a held key's repeat.
+        let mut keys: Vec<(usize, String, u16, bool)> = Vec::new();
+        let mut press = |flags, key: &str, code| keys.push((flags, key.to_owned(), code, false));
+        let printable: String = (' '..='~').collect();
+        if scenario == "keys of an area" {
+            // Up and Down, and both with Shift: "a4" and a line break stay.
+            let (up, down) = (("\u{f700}", 126), ("\u{f701}", 125));
+            for (flags, (key, code)) in [
+                (0, ("a", 0)),
+                (0, ("b", 0)),
+                (0, ("\r", 36)),
+                (0, ("c", 0)),
+                (0, ("d", 0)),
+                (0, up),
+                (0, ("1", 0)),
+                (0, down),
+                (0, ("2", 0)),
+                (SHIFT, up),
+                (0, ("3", 0)),
+                (0, ("\r", 36)),
+                (0, ("e", 0)),
+                (0, up),
+                (SHIFT, down),
+                (0, ("4", 0)),
+                (0, ("\r", 36)),
+            ] {
+                press(flags, key, code);
+            }
+            for key in printable.chars() {
+                press(0, &key.to_string(), if key == ' ' { 49 } else { 0 });
+            }
+            press(0, "\r", 36);
+            press(0, "x", 7);
+            press(0, "y", 16);
+            press(0, "\u{f702}", 123);
+            press(0, "\u{7f}", 51);
+            press(0, "\u{f72b}", 119);
+            press(0, "z", 6);
+            press(0, "\u{f729}", 115);
+            press(0, "\u{f728}", 117);
+            press(SHIFT, "\u{f72b}", 119);
+            press(0, "w", 13);
+            press(SHIFT, "\u{f702}", 123);
+            press(0, "v", 9);
+            // Held keys: two Backspaces, then two letters.
+            for (key, code) in [("\u{7f}", 51), ("q", 12)] {
+                keys.push((0, key.to_owned(), code, false));
+                keys.push((0, key.to_owned(), code, true));
+            }
+            // Select all and Copy.
+            keys.push((COMMAND, "a".to_owned(), 0, false));
+            keys.push((COMMAND, "c".to_owned(), 8, false));
+        } else {
+            for _ in 0..8 {
+                press(0, "x", 7);
+            }
+        }
+
+        let mut host = AppKitHost::new(&window, app).unwrap();
+        let (mut step, mut released, mut releases) = (0, 0, 0);
+        application.run(&window, |event| {
+            let waiting = matches!(event, AppKitEvent::BeforeWaiting);
+            let before = matches!(event, AppKitEvent::BeforeDispatch(_));
+            host.handle(event, &mut NoHooks).unwrap();
+            if before {
+                let current: Id = query(self::application(), c"currentEvent");
+                released += usize::from(query::<usize>(current, c"type") == 11);
+            }
+            if !waiting {
+                return;
+            }
+            if step == 0 {
+                step = 1;
+                // A program's text that no session takes, under an open one.
+                if scenario == "grown field" {
+                    let long = "a".repeat(LONG);
+                    let mut core = core.borrow_mut();
+                    core.tree_mut()
+                        .set_text_field_value(node, &long, long.len(), None);
+                    window.request_redraw();
+                    return;
+                }
+            }
+            if step == 1 {
+                step = 2;
+                for (at, (flags, key, code, repeat)) in keys.iter().enumerate() {
+                    let key = std::ffi::CString::new(key.as_str()).unwrap();
+                    post_key(raw, 10, *flags, &key, *code, *repeat);
+                    if !repeat {
+                        let held = keys.get(at + 1).is_some_and(|next| next.3);
+                        // AppKit keeps the release of a Command key.
+                        if !held && *flags != COMMAND {
+                            post(raw, 11, *flags, &key, *code);
+                            releases += 1;
+                        }
+                    }
+                }
+                for held in keys.iter().filter(|held| held.3) {
+                    let key = std::ffi::CString::new(held.1.as_str()).unwrap();
+                    post(raw, 11, held.0, &key, held.2);
+                    releases += 1;
+                }
+                // The release that ends the batch.
+                post(raw, 11, 0, c"z", 6);
+                releases += 1;
+            } else if step == 2 && released == releases {
+                step = 3;
+                window.close();
+            }
+        });
+        host.finish();
+        assert_eq!(step, 3, "{scenario}: the window closed early");
+        let value = value();
+        if scenario == "keys of an area" {
+            assert_eq!(value, format!("a4\n{printable}qq"));
+            assert_eq!(*clipboard.0.borrow(), [value]);
+        } else {
+            let typed = value.matches('x').count();
+            let length = if scenario == "grown field" {
+                LONG
+            } else {
+                start.len()
+            };
+            assert_eq!((typed, value.len()), (8, length + 8), "{scenario}");
+        }
+    }
+
+    /// One batch of events through the shipped host and the standalone loop,
+    /// with the Edit menu installed. The window is never shown.
+    unsafe fn driven(scenario: &str) {
+        let (application, _menu, window) = staged();
+        let raw = window.as_raw().as_ptr();
         let page = if scenario == "copy" {
             selectable_page()
         } else {
@@ -640,11 +814,23 @@ mod appkit {
         }
     }
 
+    const TYPING: [&str; 5] = [
+        "keys of an area",
+        "nearly full area",
+        "long area",
+        "long field",
+        "grown field",
+    ];
+
     pub fn run() {
         if let Ok(scenario) = std::env::var(SCENARIO) {
             unsafe {
                 report_exceptions();
-                driven(&scenario);
+                if TYPING.contains(&scenario.as_str()) {
+                    typing(&scenario);
+                } else {
+                    driven(&scenario);
+                }
             }
             return;
         }
@@ -654,6 +840,7 @@ mod appkit {
             Ok(_) => {
                 let failed: Vec<_> = ["copy", "letter", "covered", "typed", "written"]
                     .into_iter()
+                    .chain(TYPING)
                     .filter(|scenario| !drive(scenario))
                     .collect();
                 assert!(failed.is_empty(), "failed: {failed:?}");
