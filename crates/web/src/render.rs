@@ -1541,11 +1541,6 @@ fn render_node(
     Ok(element)
 }
 
-/// The width that a view's responsive classes are resolved at.
-pub(crate) fn viewport_width() -> f32 {
-    viewport_width_px(web_sys::window().as_ref())
-}
-
 /// What a Combobox gets besides its own projection, again after a run.
 pub(crate) fn project_common(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
     element_presentation::action_hover(tree, id, el)?;

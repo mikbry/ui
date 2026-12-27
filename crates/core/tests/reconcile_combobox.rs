@@ -7,7 +7,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use common::*;
-use mikui_core::components::combobox::{interact, ComboboxAppearance, Interaction, Snapshot};
+use mikui_core::components::combobox::{
+    follow_saved_choices, interact, options as options_of, ComboboxAppearance, Interaction,
+    Snapshot,
+};
 use mikui_core::components::Combobox;
 use mikui_runtime::{NodeId, NodeKind};
 
@@ -263,4 +266,97 @@ fn options_renamed_in_place_stay_chosen_but_not_highlighted() {
         .run(fruit(Form::Multiple, &["Pomme", "Banane"], &log))
         .unwrap();
     assert_eq!(chosen(&state(&screen)).1, ["Banane"]);
+}
+
+fn described(options: &[(&str, &str)]) -> Combobox {
+    options.iter().fold(
+        Combobox::new("City").appearance(ComboboxAppearance {
+            multiple: true,
+            ..Default::default()
+        }),
+        |combo, &(label, description)| combo.described_item(label, description),
+    )
+}
+
+/// The descriptions of the chosen and of the highlighted option.
+fn picked(screen: &Screen) -> (Vec<String>, Option<String>) {
+    let state = state(screen);
+    let text = |at: usize| state.description(at).unwrap_or_default().to_owned();
+    (
+        state.values.iter().map(|&at| text(at)).collect(),
+        state.model.selected_index().map(text),
+    )
+}
+
+/// The second of `options` chosen and highlighted, then the view runs with `next`.
+fn run_described(options: &[(&str, &str)], next: &[(&str, &str)]) -> (Screen, Vec<String>) {
+    let screen = Screen::new(described(options));
+    act(&screen, Interaction::Open);
+    act(&screen, Interaction::Choose(1));
+    act(&screen, Interaction::Highlight(1));
+    let id = owner(&screen);
+    let mut saved = match &screen.live.borrow().get(id).unwrap().kind {
+        NodeKind::Custom { props, .. } => props.clone(),
+        _ => panic!("a Combobox"),
+    };
+    let before = options_of(&screen.live.borrow(), id).unwrap();
+    screen.run(described(next)).unwrap();
+    let after = options_of(&screen.live.borrow(), id).unwrap();
+    follow_saved_choices(&mut saved, &before, &after);
+    let saved = Snapshot::from_props(&saved).unwrap();
+    let saved = saved.values.iter();
+    let saved = saved
+        .map(|&at| next.get(at).map_or("", |option| option.1).to_owned())
+        .collect();
+    (screen, saved)
+}
+
+#[test]
+fn options_of_one_label_are_followed_by_their_description() {
+    let (il, ma) = (("Springfield", "IL"), ("Springfield", "MA"));
+    let (screen, saved) = run_described(&[il, ma], &[ma, il]);
+    assert_eq!(picked(&screen), (vec!["MA".into()], Some("MA".into())));
+    assert_eq!(saved, ["MA"]);
+    // Another one of that label does not disturb it.
+    let (screen, _) = run_described(&[il, ma], &[("Springfield", "OR"), il, ma]);
+    assert_eq!(picked(&screen), (vec!["MA".into()], Some("MA".into())));
+}
+
+#[test]
+fn a_new_description_of_the_only_option_of_a_label_keeps_it() {
+    let (screen, saved) = run_described(
+        &[("Salem", "MA"), ("Springfield", "IL")],
+        &[("Springfield", "Illinois"), ("Salem", "MA")],
+    );
+    let kept = "Illinois".to_owned();
+    assert_eq!(picked(&screen), (vec![kept.clone()], Some(kept)));
+    assert_eq!(saved, ["Illinois"]);
+}
+
+#[test]
+fn an_option_that_cannot_be_told_apart_gives_no_choice() {
+    let (il, ma) = (("Springfield", "IL"), ("Springfield", "MA"));
+    let cases: [(&[_], &[_]); 4] = [
+        // The description changed, and the label is not the option's alone.
+        (&[il, ma], &[il, ("Springfield", "OH")]),
+        (&[il, ma], &[il]),
+        // Twins, whose count changed.
+        (&[ma, ma], &[ma, ma, ma]),
+        (&[ma, ma], &[il, ma]),
+    ];
+    for (options, next) in cases {
+        let (screen, saved) = run_described(options, next);
+        assert_eq!(picked(&screen), (vec![], None), "{options:?} {next:?}");
+        assert!(saved.is_empty(), "{options:?} {next:?}");
+    }
+    // Gone while the others moved and got new descriptions: not a rename.
+    let (screen, saved) = run_described(
+        &[("Banana", "3 left"), ("Apple", "5 left")],
+        &[("Cherry", "1 left"), ("Banana", "2 left")],
+    );
+    assert_eq!(picked(&screen), (vec![], None));
+    assert!(saved.is_empty());
+    // Twins that are all still there go by their order.
+    let (screen, _) = run_described(&[ma, ma], &[il, ma, ma]);
+    assert_eq!(state(&screen).values, [2]);
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::{json, Value};
 
-use super::{find_item, Component, Identities, Identity, LowerToTree, LoweringRegistry};
+use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
@@ -20,6 +20,46 @@ const FACTS: Facts = Facts {
 /// The properties that point into the options.
 const CHOICES: [&str; 3] = ["value", "values", "highlighted"];
 
+/// What tells an option apart across runs of a view. Two groups can each have
+/// an option of one label, and two options of a group can differ only in their
+/// description.
+#[derive(Clone, PartialEq)]
+struct Identity {
+    group: Option<String>,
+    label: String,
+    description: Option<String>,
+}
+
+impl Identity {
+    fn same_name(&self, other: &Self) -> bool {
+        self.group == other.group && self.label == other.label
+    }
+}
+
+/// The options, kept on the node for the next comparison.
+#[derive(Clone, PartialEq)]
+struct Identities(Vec<Identity>);
+
+/// Where the option at `at` of `old` is in `new`. Equal twins go by their
+/// order while their count stays. An option whose description changed is still
+/// found by its label when no other has it. `None` rather than another one.
+fn find_option(old: &Identities, at: usize, new: &Identities) -> Option<usize> {
+    let item = old.0.get(at)?;
+    let matching = |list: &Identities, same: &dyn Fn(&Identity) -> bool| -> Vec<usize> {
+        let found = list.0.iter().enumerate().filter(|(_, other)| same(other));
+        found.map(|(at, _)| at).collect()
+    };
+    let equals = matching(old, &|other| other == item);
+    let found = matching(new, &|other| other == item);
+    if !found.is_empty() {
+        let nth = equals.iter().position(|&equal| equal == at)?;
+        return (found.len() == equals.len()).then(|| found[nth]);
+    }
+    let named = matching(new, &|other| other.same_name(item));
+    let alone = matching(old, &|other| other.same_name(item)).len() == 1;
+    (alone && named.len() == 1).then(|| named[0])
+}
+
 /// Move each choice to where its option is now, and forget one whose option is
 /// gone. A position would name another option. An option that only got another
 /// name in its place, as when the language changes, stays chosen, but not
@@ -27,19 +67,26 @@ const CHOICES: [&str; 3] = ["value", "values", "highlighted"];
 fn follow_choices(props: &mut Value, old: &Identities, new: &Identities) {
     let index = |at: &Value| usize::try_from(at.as_u64()?).ok();
     // Every other option is where it was, so a new one is an old one renamed.
+    // By name: a new description does not make a moved option a new one.
     let in_place = old.0.len() == new.0.len()
-        && (old.0.iter().zip(&new.0))
-            .all(|(old_one, new_one)| old_one == new_one || !old.0.contains(new_one));
+        && (old.0.iter().zip(&new.0)).all(|(old_one, new_one)| {
+            old_one.same_name(new_one) || !old.0.iter().any(|other| other.same_name(new_one))
+        });
+    // A label that is still there names an option that cannot be told apart.
+    let renamed = |at: usize| {
+        in_place
+            && (old.0.get(at)).is_some_and(|item| !new.0.iter().any(|other| other.same_name(item)))
+    };
     let find = |at: &Value| {
         let at = index(at)?;
-        find_item(old, at, new).or(in_place.then_some(at))
+        find_option(old, at, new).or_else(|| renamed(at).then_some(at))
     };
     if !props["value"].is_null() {
         props["value"] = json!(find(&props["value"]));
     }
     if !props["highlighted"].is_null() {
         let at = index(&props["highlighted"]);
-        props["highlighted"] = json!(at.and_then(|at| find_item(old, at, new)));
+        props["highlighted"] = json!(at.and_then(|at| find_option(old, at, new)));
     }
     let mut values = Vec::new();
     for at in props["values"].as_array().into_iter().flatten() {
@@ -321,10 +368,13 @@ impl LowerToTree for Combobox {
             "leading_icon": props.appearance.leading_icon,
         });
         let given = CHOICES.map(|name| config[name].clone());
-        // Two groups can each have an option of one label.
         let identities = Identities(
             (props.options.iter())
-                .map(|option| Identity::Value(json!([option.group, option.label]).to_string()))
+                .map(|option| Identity {
+                    group: option.group.clone(),
+                    label: option.label.clone(),
+                    description: option.description.clone(),
+                })
                 .collect(),
         );
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;

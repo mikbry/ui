@@ -56,6 +56,8 @@ pub(super) struct Comboboxes {
     press: Option<(i32, NodeId, Target, Option<u64>)>,
     scroll_index: usize,
     reveal: bool,
+    // The place of the highlight among the rows, as last painted.
+    highlight: Option<usize>,
 }
 
 pub(super) struct Paint<'a> {
@@ -159,6 +161,10 @@ pub(super) fn is_editor(tree: &AppTree, editor: NodeId) -> bool {
     editor_parent(tree, editor).is_some()
 }
 
+pub(super) fn is_disabled_editor(tree: &AppTree, editor: NodeId) -> bool {
+    editor_parent(tree, editor).is_some_and(|(_, props)| props["disabled"] == true)
+}
+
 fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
     let (parent, props) = editor_parent(tree, editor)?;
     Some((parent, Snapshot::from_props(props)?))
@@ -194,18 +200,25 @@ fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
     tree.set_text_field_invalid(editor, state.appearance.invalid);
 }
 
-/// Make the Combobox `id` equal to `next`, as a run of its view does. Its text
-/// field is not the view's and stays; the next frame projects the new state.
+/// The tree of a view that returns `next`. Lowering can drop captured values, so
+/// it happens before the canvas is borrowed.
+pub(super) fn lower(next: Combobox) -> Option<AppTree> {
+    Some(Mikui::new().child(next).into_parts().0)
+}
+
+/// Make the Combobox `id` equal to the lowered `spare`, as a run of its view
+/// does. Its text field is not the view's and stays; the next frame projects the
+/// new state. A refused `spare` stays with the caller, to be dropped later.
 pub(super) fn run_again(
     tree: &mut AppTree,
     id: NodeId,
-    next: Combobox,
+    spare: &mut Option<AppTree>,
     retired: &mut Retired,
 ) -> Result<(), String> {
     if combobox::options(tree, id).is_none() {
         return Err(format!("{id:?} is no live Combobox of this canvas"));
     }
-    let (spare, _) = Mikui::new().child(next).into_parts();
+    let spare = spare.take().expect("a lowered view");
     let next = spare.get(spare.root()).expect("a root").children[0];
     reconcile_node(tree, id, spare, next, retired)
         .map(|_| ())
@@ -821,11 +834,16 @@ impl Comboboxes {
             (anchor.origin.y - viewport.origin.y).max(viewport.height_end() - anchor.height_end());
         let capacity = (((available - search - 28.0) / row_height) as usize).clamp(1, 6);
         let count = visible.len().max(1).min(capacity);
+        let highlight = visible
+            .iter()
+            .position(|&index| state.model.is_selected(index));
+        // A run of the view can move the highlight too.
+        if let Some(at) = highlight.filter(|_| highlight != self.highlight) {
+            self.scroll_index = self.scroll_index.clamp((at + 1).saturating_sub(count), at);
+        }
+        self.highlight = highlight;
         if self.reveal {
-            self.scroll_index = visible
-                .iter()
-                .position(|&index| state.model.is_selected(index))
-                .map_or(0, |index| index.saturating_sub(count - 1));
+            self.scroll_index = highlight.map_or(0, |index| index.saturating_sub(count - 1));
             self.reveal = false;
         }
         self.scroll_index = self.scroll_index.min(visible.len().saturating_sub(count));
@@ -1388,6 +1406,38 @@ mod tests {
         }
     }
 
+    const MANY: &[&str] = &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9"];
+    /// The same, with `O2` last.
+    const MOVED: &[&str] = &["O1", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O2"];
+
+    #[wasm_bindgen_test]
+    fn a_run_reveals_a_highlight_that_it_moved_and_no_other_scroll() {
+        let view = View {
+            options: MANY,
+            ..VIEW
+        };
+        let mut screen = Screen::new(view);
+        screen.key("ArrowDown");
+        screen.key("ArrowDown");
+        screen.run(View {
+            options: MOVED,
+            ..view
+        });
+        assert_eq!(screen.shown(), ["O5", "O6", "O7", "O8", "O9", "O2"]);
+        // The user scrolls away from it.
+        let over = screen.row("O5");
+        assert!(screen.boxes.wheel(over, -1000.));
+        screen.frame();
+        let scrolled = screen.shown();
+        assert_eq!(scrolled.first().unwrap(), "O1");
+        screen.run(View {
+            options: MOVED,
+            sibling: "Two",
+            ..view
+        });
+        assert_eq!(screen.shown(), scrolled);
+    }
+
     #[wasm_bindgen_test]
     fn an_open_list_and_its_editor_stay_when_the_view_runs_again() {
         for form in FORMS {
@@ -1435,7 +1485,7 @@ mod tests {
             .item("Astro")
             .on_select(move |at| log.borrow_mut().push(at));
         let (tree, id) = (screen.core.tree_mut(), screen.owner);
-        run_again(tree, id, next, &mut Retired::default()).unwrap();
+        run_again(tree, id, &mut lower(next), &mut Retired::default()).unwrap();
         screen.frame();
         screen.assert_editing("Ast");
         assert_eq!(screen.shown(), ["Astro"]);
@@ -1444,7 +1494,7 @@ mod tests {
         assert!(screen.hits.borrow().is_empty());
         let (tree, editor) = (screen.core.tree_mut(), screen.editor);
         let other = Combobox::new("Other");
-        assert!(run_again(tree, editor, other, &mut Retired::default()).is_err());
+        assert!(run_again(tree, editor, &mut lower(other), &mut Retired::default()).is_err());
     }
 
     #[wasm_bindgen_test]

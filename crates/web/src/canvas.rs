@@ -1191,11 +1191,16 @@ impl CanvasApp {
         // Mirrors `WgpuApp::try_rebuild_scene_from_tree`'s own #473 fix,
         // reusing this module's `blur_focused_text_field` (#391/#457) the
         // same way that one reuses `WgpuApp::blur_focused_text_field`.
-        let hidden_focus = match self.core.tree().focused_text_field() {
-            Some(id) => self.core.tree().is_hidden_at_viewport(id, viewport.width),
+        // A Combobox that is disabled loses its editor's focus as a hidden
+        // one does, so enabling it again does not give the focus back.
+        let lost_focus = match self.core.tree().focused_text_field() {
+            Some(id) => {
+                self.core.tree().is_hidden_at_viewport(id, viewport.width)
+                    || combobox::is_disabled_editor(self.core.tree(), id)
+            }
             None => false,
         };
-        if hidden_focus
+        if lost_focus
             && blur_focused_text_field(self.core.tree_mut(), &mut self.interaction.focused_node)
         {
             // #457: no fade to animate into idle chrome on this blur either.
@@ -7305,7 +7310,8 @@ impl CanvasHandle {
     /// The tree is compared as a view run compares it, so the text field with
     /// its focus, text and selection, the choice and an open list stay, and
     /// the handlers are those of `next`. A press that began on a Combobox that
-    /// this changes chooses nothing. A disabled or hidden one closes its list.
+    /// this changes chooses nothing. A disabled or hidden one closes its list and
+    /// gives up the focus.
     ///
     /// It is an error if `id` is no live Combobox, or while the canvas is
     /// busy, as in a handler that it calls: update after the handler returns.
@@ -7319,8 +7325,10 @@ impl CanvasHandle {
         if self.inner.try_borrow_mut().is_err() {
             return Err(CanvasError("the canvas is busy".into()));
         }
+        // Both outlive the borrow: they own what the view captured.
+        let mut spare = combobox::lower(next);
         CanvasApp::update(&self.inner, |app| {
-            combobox::run_again(app.core.tree_mut(), id, next, &mut app.retired)
+            combobox::run_again(app.core.tree_mut(), id, &mut spare, &mut app.retired)
                 .map_err(CanvasError)?;
             app.rebuild_and_render();
             Ok(())

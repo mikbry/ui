@@ -180,6 +180,14 @@ impl Projection {
     }
 
     fn sync(&self, snapshot: &Snapshot) -> Result<(), JsValue> {
+        if let Some(active) = self.project(snapshot)? {
+            self.reveal(&active);
+        }
+        Ok(())
+    }
+
+    /// Show the state, and return the highlighted option without scrolling.
+    fn project(&self, snapshot: &Snapshot) -> Result<Option<HtmlElement>, JsValue> {
         let model = &snapshot.model;
         let open = model.is_open();
         if open {
@@ -267,11 +275,18 @@ impl Projection {
         if let Some(active) = active {
             self.input
                 .set_attribute("aria-activedescendant", &active.id())?;
-            self.reveal(active);
         } else {
             self.input.remove_attribute("aria-activedescendant")?;
         }
-        Ok(())
+        Ok(active.cloned())
+    }
+
+    /// The place of the highlighted option among the shown ones.
+    fn highlight_place(&self) -> Option<usize> {
+        let id = self.input.get_attribute("aria-activedescendant")?;
+        let rows = self.parts.borrow().rows.clone();
+        let mut shown = rows.options.iter().filter(|option| !option.hidden());
+        shown.position(|option| option.id() == id)
     }
 
     fn reveal(&self, option: &HtmlElement) {
@@ -354,8 +369,14 @@ impl Projection {
         }
     }
 
-    fn is_hidden(&self, tree: &AppTree) -> bool {
-        tree.is_hidden_at_viewport(self.id, super::viewport_width())
+    /// Responsive classes follow the window of the document that holds the
+    /// Combobox, which may be a frame.
+    pub(crate) fn is_hidden(&self, tree: &AppTree) -> bool {
+        let window = self
+            .root
+            .owner_document()
+            .and_then(|document| document.default_view());
+        tree.is_hidden_at_viewport(self.id, super::viewport_width_px(window.as_ref()))
     }
 
     /// Before a run of the view: keep what the program has written apart from
@@ -739,6 +760,10 @@ impl Projection {
             self.input.remove_attribute("aria-invalid")?;
         }
         let focused = self.input.matches(":focus")?;
+        // Where the user scrolled the list to, for as long as the highlight
+        // stays in its place.
+        let (scroll, place) = (self.list.scroll_top(), self.highlight_place());
+        let rows = self.parts.borrow().rows.clone();
         self.draw(document, snapshot)?;
         // A move without `Element.moveBefore` loses the focus, and the list
         // closes as for any other loss. A browser may send no `blur` for it.
@@ -752,7 +777,16 @@ impl Projection {
                 _ => None,
             }
         });
-        self.sync(current.as_ref().unwrap_or(snapshot))
+        let active = self.project(current.as_ref().unwrap_or(snapshot))?;
+        // Rows that are drawn again start from the top. Rows that stay keep
+        // their position, which may be a fraction of a pixel.
+        if !Rc::ptr_eq(&rows, &self.parts.borrow().rows) {
+            self.list.set_scroll_top(scroll);
+        }
+        if let Some(active) = active.filter(|_| self.highlight_place() != place) {
+            self.reveal(&active);
+        }
+        Ok(())
     }
 
     /// Build the parts that differ from those on the page. A replaced option or
@@ -784,7 +818,9 @@ impl Projection {
                 )
             })
             .collect();
-        let rows = if old.form.is_some() && old.rows.items == items {
+        // A press that began on a row of one selection mode is not one of the other.
+        let same_mode = (old.form.as_ref()).is_some_and(|old| old.multiple == form.multiple);
+        let rows = if same_mode && old.rows.items == items {
             old.rows.clone()
         } else {
             self.list.set_text_content(None);

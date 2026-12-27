@@ -1131,7 +1131,7 @@ impl DomMount {
         };
         let mut snapshot =
             combobox::Snapshot::from_props(props).ok_or(DomUpdateError::UnsupportedScope(id))?;
-        let hidden = tree.is_hidden_at_viewport(id, crate::render::viewport_width());
+        let hidden = projection.is_hidden(&tree);
         if snapshot.model.is_open() && (snapshot.disabled || hidden) {
             // Disabled nodes reject all interactions, including Dismiss.
             let mut closed = props.clone();

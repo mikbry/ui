@@ -1015,6 +1015,43 @@ fn a_press_on_an_option_chooses_only_while_its_list_is_the_same() {
     assert_eq!(*screen.hits.borrow(), [1]);
 }
 
+const MANY: &[&str] = &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9"];
+/// The same, with `O2` last.
+const MOVED: &[&str] = &["O1", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O2"];
+
+#[test]
+fn a_run_reveals_a_highlight_that_it_moved_and_no_other_scroll() {
+    let view = View {
+        options: MANY,
+        ..VIEW
+    };
+    let mut screen = Screen::new(view);
+    for _ in 0..2 {
+        let down = PhysicalKey::Code(KeyCode::ArrowDown);
+        assert!(screen.app.combobox_key(down, false, false));
+        screen.app.rebuild_scene_from_tree();
+    }
+    screen.run(View {
+        options: MOVED,
+        ..view
+    });
+    let painted = screen.kept().3;
+    assert_eq!(painted, ["O5", "O6", "O7", "O8", "O9", "O2"]);
+    // The user scrolls away from it.
+    let over = screen.row(0);
+    let up = crate::scroll::WheelDelta::Pixels(-1000.);
+    assert!(screen.app.combobox_wheel(over, up));
+    screen.app.rebuild_scene_from_tree();
+    let scrolled = screen.kept().3;
+    assert_eq!(scrolled.first().unwrap(), "O1");
+    screen.run(View {
+        options: MOVED,
+        sibling: "Two",
+        ..view
+    });
+    assert_eq!(screen.kept().3, scrolled);
+}
+
 #[test]
 fn a_composing_combobox_filters_once_at_the_end() {
     for confirmed in [true, false] {

@@ -271,3 +271,73 @@ async fn another_node_and_a_busy_canvas_are_errors() {
     assert_eq!(screen.state()["selectedTitle"], "Astro");
     slot.borrow_mut().take();
 }
+
+#[wasm_bindgen_test]
+async fn an_update_that_disables_or_hides_takes_the_keyboard_focus() {
+    for hide in [false, true] {
+        let screen = Screen::typed("Ast").await;
+        let next = view("second", OPTIONS, &screen.hits);
+        screen.update(if hide {
+            next.class("hidden")
+        } else {
+            next.disabled(true)
+        });
+        assert!(!screen.handle.debug_focused_node_is_some(), "{hide}");
+        screen.update(view("third", OPTIONS, &screen.hits));
+        let before = screen.state();
+        assert_eq!(before["open"], false, "{hide}: {before}");
+        screen.key("z");
+        assert_eq!(screen.state(), before, "{hide}");
+        // Focused again, it is typed in as before.
+        screen.canvas.blur().unwrap();
+        screen.canvas.focus().unwrap();
+        screen.key("z");
+        assert_eq!(screen.state()["open"], true, "{hide}");
+    }
+}
+
+/// Reads the canvas when it is dropped, as a handler's captured value may.
+struct Probe {
+    handle: Rc<RefCell<Option<CanvasHandle>>>,
+    dropped: Rc<RefCell<usize>>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.debug_comboboxes();
+            *self.dropped.borrow_mut() += 1;
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn an_update_drops_captured_values_when_the_canvas_is_free() {
+    let handle = Rc::new(RefCell::new(None));
+    let dropped = Rc::new(RefCell::new(0));
+    let probed = |options: &[&str]| {
+        let probe = Probe {
+            handle: Rc::clone(&handle),
+            dropped: Rc::clone(&dropped),
+        };
+        view("probed", options, &Hits::default()).on_select(move |_| {
+            let _keep = &probe;
+        })
+    };
+    let screen = Screen::mount(probed(OPTIONS), Hits::default()).await;
+    let (id, text) = (screen.id, screen.text);
+    let shared = screen.handle.clone();
+    *handle.borrow_mut() = Some(shared.clone());
+    let count = || *dropped.borrow();
+    // The old handler, replaced.
+    shared.update_combobox(id, probed(OPTIONS)).unwrap();
+    assert_eq!(count(), 1);
+    assert!(shared.update_combobox(text, probed(OPTIONS)).is_err());
+    assert_eq!(count(), 2);
+    // With no option to choose, the handler has no use.
+    shared
+        .update_combobox(id, probed(&["-Angular", "-Astro"]))
+        .unwrap();
+    assert_eq!(count(), 4);
+    handle.borrow_mut().take();
+}

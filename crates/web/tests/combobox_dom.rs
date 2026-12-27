@@ -2060,3 +2060,158 @@ fn a_cancel_does_not_reopen_the_list_of_a_disabled_owner() {
     finish(&page.input, "A");
     page.assert_shut();
 }
+
+const MANY: &[&str] = &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9"];
+
+#[wasm_bindgen_test]
+fn an_update_reveals_a_highlight_that_it_moved_and_keeps_any_other_scroll() {
+    let view = View {
+        options: MANY,
+        ..VIEW
+    };
+    let page = Page::typed(view, "");
+    let list = page.one("[role='listbox']").unwrap();
+    list.set_attribute("style", "height:60px;overflow-y:auto")
+        .unwrap();
+    key(&page.input, "ArrowDown");
+    key(&page.input, "ArrowDown");
+    let highlighted = active(&page.input).unwrap();
+    // The user scrolls away from it.
+    list.set_scroll_top(1000);
+    let scrolled = list.scroll_top();
+    assert!(scrolled > 0);
+    for next in [
+        View {
+            placeholder: "Choose",
+            ..view
+        },
+        // Other rows are drawn again.
+        View {
+            options: &["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "Last"],
+            ..view
+        },
+    ] {
+        page.run(next);
+        assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+        assert_eq!(list.scroll_top(), scrolled, "{}", next.placeholder);
+    }
+    // A row above the highlight gets taller.
+    let sheet = document().create_element("style").unwrap();
+    sheet.set_text_content(Some("[role='listbox'] small { display: block }"));
+    document().body().unwrap().append_child(&sheet).unwrap();
+    let taller = MANY.iter().skip(1).fold(
+        Combobox::new("Framework").described_item("O1", "first"),
+        |combo, &label| combo.item(label),
+    );
+    page.mount.update_combobox(page.id, taller).unwrap();
+    assert_eq!(active(&page.input).as_deref(), Some(highlighted.as_str()));
+    assert_eq!(list.scroll_top(), scrolled, "a description");
+    sheet.remove();
+    page.run(View {
+        options: &["O1", "O3", "O4", "O5", "O6", "O7", "O8", "O2", "O9"],
+        ..view
+    });
+    let row = page.option(&highlighted).get_bounding_client_rect();
+    let shown = list.get_bounding_client_rect();
+    assert!(row.top() >= shown.top() - 1.0 && row.bottom() <= shown.bottom() + 1.0);
+}
+
+#[wasm_bindgen_test]
+fn a_run_that_changes_the_selection_mode_replaces_the_rows() {
+    for (before, after) in [(Form::Nova, Form::Multiple), (Form::Multiple, Form::Nova)] {
+        let view = View {
+            form: before,
+            ..VIEW
+        };
+        let page = Page::typed(view, "");
+        let pressed = page.option("Astro");
+        page.run(View {
+            form: after,
+            ..view
+        });
+        click(&pressed);
+        assert!(page.hits.borrow().is_empty(), "{before:?} {after:?}");
+        assert!(page.model().values.is_empty());
+        assert_eq!(page.model().model.value(), None);
+    }
+}
+
+/// The width of the document that holds it decides, not that of the script.
+#[wasm_bindgen_test]
+fn a_combobox_in_a_frame_is_hidden_by_the_width_of_the_frame() {
+    for (width, hidden) in [(1000, false), (400, true)] {
+        let view = View {
+            class: "hidden md:block",
+            ..VIEW
+        };
+        let frame: web_sys::HtmlIFrameElement = document()
+            .create_element("iframe")
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        frame
+            .set_attribute("style", &format!("border:0;width:{width}px;height:300px"))
+            .unwrap();
+        document().body().unwrap().append_child(&frame).unwrap();
+        let page = mount_view(view);
+        let body = frame.content_document().unwrap().body().unwrap();
+        body.append_child(page.mount.root()).unwrap();
+        page.input.focus().unwrap();
+        page.input.click();
+        set_query(&page.input, "Ast");
+        assert_eq!(page.model().model.query() == "Ast", !hidden, "{width}");
+        page.run(View {
+            placeholder: "Choose",
+            ..view
+        });
+        assert_eq!(page.model().model.is_open(), !hidden, "{width}");
+        drop(page);
+        frame.remove();
+    }
+}
+
+/// Reads the tree when it is dropped, as a handler's captured value may.
+struct Probe {
+    page: Rc<RefCell<Option<Rc<DomMount>>>>,
+    dropped: Rc<Cell<usize>>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        if let Some(mount) = self.page.borrow().clone() {
+            let _ = mount.tree().root();
+            self.dropped.set(self.dropped.get() + 1);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_update_drops_captured_values_when_the_tree_is_free() {
+    let slot: Rc<RefCell<Option<Rc<DomMount>>>> = Rc::default();
+    let dropped = Rc::new(Cell::new(0));
+    let probed = |view: View| {
+        let probe = Probe {
+            page: Rc::clone(&slot),
+            dropped: Rc::clone(&dropped),
+        };
+        view.build(&Hits::default()).on_select(move |_| {
+            let _keep = &probe;
+        })
+    };
+    let page = mount_view(VIEW);
+    let (id, mount) = (page.id, Rc::new(page.mount));
+    *slot.borrow_mut() = Some(Rc::clone(&mount));
+    mount.update_combobox(id, probed(VIEW)).unwrap();
+    mount.update_combobox(id, probed(VIEW)).unwrap();
+    assert_eq!(dropped.get(), 1);
+    let gone = mount.tree().root();
+    assert!(mount.update_combobox(gone, probed(VIEW)).is_err());
+    assert_eq!(dropped.get(), 2);
+    let none = View {
+        options: &["-Angular"],
+        ..VIEW
+    };
+    mount.update_combobox(id, probed(none)).unwrap();
+    assert_eq!(dropped.get(), 4);
+    slot.borrow_mut().take();
+}

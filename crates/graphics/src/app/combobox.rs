@@ -103,6 +103,8 @@ pub(super) struct Comboboxes {
     popup: Option<Popup>,
     scroll: ScrollState,
     reveal: bool,
+    // The place of the highlight among the rows, as last painted.
+    highlight: Option<usize>,
     // A cancelled or inert popup press still owns its matching release.
     pub(super) press: Option<Press>,
 }
