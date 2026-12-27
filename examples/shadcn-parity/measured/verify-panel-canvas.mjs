@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { evaluate, withPage } from '../measure-input-text.mjs';
+import { raceTimeout } from '../start-browser.mjs';
 import { act, close, expand, fill, matches, open } from './measure.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { apart, bytes, over, parse, steps, wanted } from './verify-canvas.mjs';
@@ -301,6 +302,23 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
   }
 }
 
+// One step of a cell. A step takes seconds, also on a software adapter: one
+// that takes minutes is stuck and must say so before the CI job ends.
+const STUCK = 180000;
+function stepsOf(name) {
+  const took = {};
+  const step = async (what, run) => {
+    const start = Date.now();
+    try {
+      return await raceTimeout(run(), STUCK, `${name}: ${what} takes over ${STUCK / 1000} s`);
+    } finally {
+      took[what] = (took[what] ?? 0) + Date.now() - start;
+    }
+  };
+  const said = () => Object.entries(took).map(([what, ms]) => `${what} ${Math.round(ms / 1000)} s`).join(', ');
+  return { step, said };
+}
+
 // Every stored cell of one theme and direction.
 export async function canvasCells(tools, data, page) {
   const { spec, origin, system, differ } = tools;
@@ -327,6 +345,7 @@ export async function canvasCells(tools, data, page) {
     used.forEach((value, i) => colors.set(value, found[i]));
   }, { coldStart: true });
   for (const [name, cells] of specimens) {
+    const { step, said } = stepsOf(`${data.component} ${page.theme} ${page.dir} ${name}`);
     // The reference's pixels of each cell, with its list open on its page.
     const pixels = new Map();
     const belongs = (id, axis) => matches(spec.parts[id].when, axis);
@@ -342,7 +361,8 @@ export async function canvasCells(tools, data, page) {
       await evaluate(cdp, `document.fonts.ready.then(() => ${frames})`, { awaitPromise: true });
       for (const cell of cells) {
         const specimen = fill(spec.specimen, cell.axis);
-        pixels.set(cell.key, await referencePixels(cdp, spec, { specimen, item: cell.axis.item }, cell.state, spotsFor(cell)));
+        pixels.set(cell.key, await step('reference',
+          () => referencePixels(cdp, spec, { specimen, item: cell.axis.item }, cell.state, spotsFor(cell))));
       }
     }, { coldStart: true });
     const url = new URL(`webgpu.html${new URL(address, origin).search}`, origin);
@@ -358,14 +378,14 @@ export async function canvasCells(tools, data, page) {
       await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
         source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
       });
-      await load(cdp, url.href);
+      await step('load', () => load(cdp, url.href));
       const info = await evaluate(cdp, `navigator.gpu.requestAdapter().then(({ info: { vendor, architecture, device, description, isFallbackAdapter } }) =>
         ({ vendor, architecture, device, description, isFallbackAdapter }))`, { awaitPromise: true });
       const rounds = adapterKind(info) === 'software';
       for (const cell of cells) {
         const here = part => ({ component: data.component, part, cell: cell.key });
         const report = (part, property, expected, got) => differ(here(part), 'webgpu', property, expected, got);
-        const open = await openOnCanvas(cdp, lists, cell.state, cell.axis.item, (...args) => report('', ...args));
+        const open = await step('open', () => openOnCanvas(cdp, lists, cell.state, cell.axis.item, (...args) => report('', ...args)));
         if (!open) continue;
         const of = ids.filter(id => belongs(id, cell.axis));
         const stored = Object.fromEntries(of.map(id => [id.split('/')[1], parts[id.split('/')[1]].get(cell.key)]));
@@ -380,11 +400,11 @@ export async function canvasCells(tools, data, page) {
           const [x, y, width, height] = open.panel;
           const panel = { x, y, width, height };
           const clip = around(panel);
-          const got = await evaluate(cdp, `(async () => {
+          const got = await step('read', () => evaluate(cdp, `(async () => {
             await window.messagePaintDone();
             const image = await window.readMessagePaint(${clip.x}, ${clip.y}, ${clip.width}, ${clip.height});
             return ${picked(panel, clip, spotsFor(cell))};
-          })()`, { awaitPromise: true });
+          })()`, { awaitPromise: true }));
           tally.reads++;
           for (const [spot, value] of Object.entries(pixels.get(cell.key))) {
             const difference = apart(value, got[spot]);
@@ -393,9 +413,10 @@ export async function canvasCells(tools, data, page) {
             if (difference > PIXEL && !REPORTED.includes(spot) && !(rounds && steps(value, got[spot]) <= 0.5)) report(part('panel'), `pixel ${spot}`, bytes(value), bytes(got[spot]));
           }
         }
-        await key(cdp, 'Escape', 27);
+        await step('close', () => key(cdp, 'Escape', 27));
       }
     });
+    tools.progress(data, page, `${name} in WebGPU (${said()})`);
   }
   return { visited, tally };
 }

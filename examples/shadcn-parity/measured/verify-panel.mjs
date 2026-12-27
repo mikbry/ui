@@ -261,6 +261,7 @@ export async function verifyPanel(tools, data, list, folder, pooled) {
     ...list.map(async page => {
       const read = await Promise.all(page.states.map(state =>
         pooled(() => cellsOf(tally, data, { ...page, states: [state] }))));
+      tools.progress(data, page, 'DOM');
       const visited = new Set(read.flatMap(set => [...set]));
       for (const id of Object.keys(spec.parts)) {
         for (const key of new Map(expand(data.parts[id])).keys()) {

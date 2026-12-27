@@ -853,7 +853,7 @@ async function main(args) {
       if (spec.verify?.panel) {
         const list = pages(system, spec).filter(mine);
         const tools = {
-          spec, system, origin, inPage, readParts, readBare, compareStyle, compareTiming, differ,
+          spec, system, origin, inPage, readParts, readBare, compareStyle, compareTiming, differ, progress,
         };
         if (list.length) specimens.push(() => verifyPanel(tools, data, list, folder, pooled));
         // A closed part that paints shapes is also a control of the canvas.
