@@ -26,7 +26,9 @@
 //! the live tree as it was. A matched node's handlers move into its live
 //! action ids, paired by what each action is for, so an id never passes to a
 //! handler of another purpose. What goes is freed before anything new is
-//! allocated. `transform` is never read or written, because hosts animate it.
+//! allocated. Of a node's transform, what the component declares
+//! ([`AppTree::declare_transform`]) follows the view, and what a host animates
+//! is never read or written.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1344,6 +1346,9 @@ fn write_values(
     }
     slot.key = new_slot.key.clone();
     slot.facts = new_slot.facts;
+    let declared = spare.declared_transform(from).expect("a node of the plan");
+    let animated = live.animated_transform(id).expect("a node of the plan");
+    changed |= live.write_transform(id, declared, animated);
     live.note_names(id);
     if reselected {
         live.touch_selectable_heirs(id);

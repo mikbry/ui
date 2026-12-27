@@ -176,6 +176,9 @@ use web_sys::HtmlCanvasElement;
 mod attachment;
 mod calendar;
 mod combobox;
+#[cfg(test)]
+#[path = "canvas/declared_transform_tests.rs"]
+mod declared_transform_tests;
 mod element_presentation;
 mod file_input;
 #[path = "canvas_links.rs"]

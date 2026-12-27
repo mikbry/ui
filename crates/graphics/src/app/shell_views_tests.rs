@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use super::*;
+use crate::types::Primitive;
 use mikui_core::application::Window;
-use mikui_core::components::Text;
+use mikui_core::components::{Field, Text, TextField};
 use mikui_core::platform::{
     ApplicationState, CursorKind, Menu, PlatformError, ShareRequest, WakeHandle, WindowOptions,
 };
@@ -173,4 +174,103 @@ fn a_redraw_that_never_comes_still_shows_the_last_value() {
     assert_eq!(seen.runs.get() - 1, 2);
     // One wake for the timer, and then the idle window gets none.
     assert_eq!(seen.wakes.get(), 51);
+}
+
+fn field(off: bool) -> Field {
+    Field::new("Name", TextField::new("")).disabled(off)
+}
+
+/// The transforms under which the scene draws the text `wanted`, combined.
+fn around(scene: &Scene, wanted: &str) -> (f32, f32, f32) {
+    let mut open = vec![(0.0, 1.0, 1.0)];
+    for primitive in &scene.primitives {
+        let (rotation, scale, opacity) = *open.last().expect("the base");
+        match primitive {
+            Primitive::PushTransform(t) => {
+                open.push((rotation + t.rotation, scale * t.scale, opacity * t.opacity))
+            }
+            Primitive::PopTransform => {
+                open.pop();
+            }
+            Primitive::Text(text) if text.content == wanted => return (rotation, scale, opacity),
+            _ => {}
+        }
+    }
+    panic!("no text {wanted}");
+}
+
+fn drawn_once(off: bool) -> (f32, f32, f32) {
+    let core = mikui_core::components::Mikui::new().child(field(off));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.rebuild_scene_from_tree();
+    around(app.scene(), "Name")
+}
+
+/// Show a disabled and an enabled field in turn, starting at `first`. From the
+/// third step on, a host animates the label.
+fn turns(first: bool) {
+    const STEPS: u32 = 7;
+    let application = Application::new();
+    let off = application.state(first);
+    let window = Window::new().view(move |_| field(off.get()));
+    let mut shell = Shell::new().expect("a host");
+    let cell = RefCell::new(Shared::default());
+    let step = Rc::new(Cell::new(0));
+    let done = Rc::clone(&step);
+    application
+        .window(window)
+        .run_on(&mut TestPlatform::new(), move |mut context| {
+            let id = context.shared.window_ids()[0];
+            let window = context.windows.get_mut(id).expect("open");
+            if *context.event == PlatformEvent::Timer(END) {
+                let at = step.get();
+                let shown = first ^ (at % 2 == 1);
+                let (turn, size, alpha) = if at < 3 {
+                    (0.0, 1.0, 1.0)
+                } else {
+                    (0.25, 2.0, 0.8)
+                };
+                let drawn = shell.lend(window, |app| {
+                    app.rebuild_scene_from_tree();
+                    around(app.scene(), "Name")
+                });
+                let (rotation, scale, opacity) = drawn_once(shown);
+                assert_eq!(
+                    drawn,
+                    (rotation + turn, scale * size, opacity * alpha),
+                    "step {at}, off: {shown}"
+                );
+                if at == 2 {
+                    let label = window.tree.nodes().find_map(|node| match &node.kind {
+                        NodeKind::Text(text) if text.content == "Name" => Some(node.id),
+                        _ => None,
+                    });
+                    let label = label.expect("the label");
+                    window.tree.set_rotation(label, 0.25);
+                    window.tree.set_scale(label, 2.0);
+                    window.tree.set_opacity(label, 0.8);
+                }
+                off.set(!shown);
+                step.set(at + 1);
+            }
+            let timer = matches!(
+                context.event,
+                PlatformEvent::Started | PlatformEvent::Timer(END)
+            );
+            if timer && step.get() < STEPS {
+                context.platform.set_timer(Duration::from_secs(1), END);
+            }
+            shell.handle(&mut context, &cell);
+        })
+        .expect("run");
+    assert_eq!(done.get(), STEPS, "not every step ran");
+}
+
+#[test]
+fn a_field_of_a_view_is_drawn_like_one_built_once() {
+    let dimmed = mikui_style::field::field().disabled_opacity;
+    assert_eq!(drawn_once(true).2, dimmed);
+    assert_eq!(drawn_once(false).2, 1.0);
+    turns(true);
+    turns(false);
 }

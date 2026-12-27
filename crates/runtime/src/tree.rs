@@ -67,6 +67,13 @@ impl NodeId {
 /// legitimate scale-to-nothing tween endpoint, not rejected). `opacity` is
 /// an alpha multiplier, clamped to `[0.0, 1.0]` by the setters.
 ///
+/// What a component declares and what a host animates are two parts, kept
+/// apart. A component declares with [`AppTree::declare_transform`], and that
+/// follows the view from run to run. A host animates with
+/// [`AppTree::set_rotation`], [`AppTree::set_scale`] and
+/// [`AppTree::set_opacity`], and that survives a run. [`Node::transform`] is
+/// what is drawn: rotations added, scales multiplied, opacities multiplied.
+///
 /// Manual `PartialEq`/`Eq` (bitwise, via `f32::to_bits`) rather than derived
 /// — `f32` has no `Eq` impl, and [`Node`] needs to keep deriving it (every
 /// other runtime value type does, and dropping it would be a public-API
@@ -92,6 +99,34 @@ impl Transform {
     }
 }
 
+/// The two parts of a node's drawn transform. Kept only while a component
+/// declares something; without it `Node::transform` is the host's part.
+#[derive(Clone, Copy, Debug)]
+struct TransformParts {
+    declared: Transform,
+    animated: Transform,
+}
+
+impl TransformParts {
+    fn drawn(&self) -> Transform {
+        // Large finite parts can overflow to infinity.
+        let finite = |value: f32| {
+            let value = value.clamp(f32::MIN, f32::MAX);
+            if value == 0.0 {
+                0.0
+            } else {
+                value
+            }
+        };
+        let Self { declared, animated } = self;
+        Transform {
+            rotation: finite(declared.rotation + animated.rotation),
+            scale: finite(declared.scale * animated.scale),
+            opacity: finite(declared.opacity * animated.opacity),
+        }
+    }
+}
+
 impl Default for Transform {
     fn default() -> Self {
         Self {
@@ -114,7 +149,8 @@ impl Eq for Transform {}
 
 /// One node in the tree. `kind` carries variant-specific data; `class` +
 /// `resolved` carry the layout/style projection; `transform` carries the
-/// `#267` rotation/scale/opacity primitive, independent of both.
+/// `#267` rotation/scale/opacity primitive, independent of both. It is what is
+/// drawn; write it through the setters of [`AppTree`], which keep its parts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
@@ -821,6 +857,8 @@ pub(crate) struct Slot {
     pub(crate) before: Option<crate::reconcile::BeforeCompare>,
     /// Added by a renderer, so a comparison of views has no say about it.
     pub(crate) added_by_renderer: bool,
+    /// Inline, so that animating a declared value allocates nothing.
+    transform_parts: Option<TransformParts>,
     /// Facts about the node that no renderer reads. Writing them does not mark
     /// it. Release builds have none yet.
     #[cfg(debug_assertions)]
@@ -2883,82 +2921,150 @@ impl AppTree {
     /// host computing a bad angle must not be able to dirty the tree every
     /// frame with it. `-0.0` normalizes to `0.0` so it compares as identity
     /// (see [`Transform`]'s bitwise `Eq`) and is omitted from the snapshot.
-    /// Returns `false` if `id` is stale/missing.
+    ///
+    /// This writes the host's part, which is added to what the component
+    /// declares. What a view's build writes here stays in the tree it was
+    /// built in and never reaches the live one; a component declares with
+    /// [`AppTree::declare_transform`].
+    ///
+    /// Returns whether the drawn value changed: `false` if `id` is
+    /// stale/missing, and also when the value is stored but draws the same.
     pub fn set_rotation(&mut self, id: NodeId, rotation: f32) -> bool {
         if !rotation.is_finite() {
             return false;
         }
         let rotation = if rotation == 0.0 { 0.0 } else { rotation };
-        let changed = {
-            let Some(node) = self.node_mut(id) else {
-                return false;
-            };
-            if node.transform.rotation.to_bits() == rotation.to_bits() {
-                false
-            } else {
-                node.transform.rotation = rotation;
-                true
-            }
-        };
-        if changed {
-            self.touch(id);
-        }
-        changed
+        self.animate(id, |animated| animated.rotation = rotation)
     }
 
     /// Set a node's uniform scale in place (#267), around its own rect
     /// center. Same no-op-on-equal, no-allocation, non-finite-rejected
-    /// contract as [`AppTree::set_rotation`]. `0.0` is accepted (a
+    /// contract as [`AppTree::set_rotation`], and like it the host's part,
+    /// here multiplied by the declared one. `0.0` is accepted (a
     /// legitimate scale-to-nothing tween endpoint); negative values are
     /// accepted too — a renderer that cannot represent a flip documents
     /// that gap rather than this setter silently clamping it away. Returns
-    /// `false` if `id` is stale/missing.
+    /// whether the drawn value changed.
     pub fn set_scale(&mut self, id: NodeId, scale: f32) -> bool {
         if !scale.is_finite() {
             return false;
         }
         let scale = if scale == 0.0 { 0.0 } else { scale };
-        let changed = {
-            let Some(node) = self.node_mut(id) else {
-                return false;
-            };
-            if node.transform.scale.to_bits() == scale.to_bits() {
-                false
-            } else {
-                node.transform.scale = scale;
-                true
-            }
-        };
-        if changed {
-            self.touch(id);
-        }
-        changed
+        self.animate(id, |animated| animated.scale = scale)
     }
 
     /// Set a node's opacity in place (#267), clamped to `[0.0, 1.0]`. Same
     /// no-op-on-equal, no-allocation contract as [`AppTree::set_rotation`];
     /// non-finite input is rejected as a no-op (clamping `NaN` has no
-    /// sensible result). Returns `false` if `id` is stale/missing.
+    /// sensible result). This is the host's part, multiplied by the declared
+    /// one. Returns whether the drawn value changed: under a declared opacity
+    /// of `0.0` the value is kept and the call returns `false`.
     pub fn set_opacity(&mut self, id: NodeId, opacity: f32) -> bool {
         if !opacity.is_finite() {
             return false;
         }
         let opacity = opacity.clamp(0.0, 1.0);
         let opacity = if opacity == 0.0 { 0.0 } else { opacity };
-        let changed = {
-            let Some(node) = self.node_mut(id) else {
-                return false;
-            };
-            if node.transform.opacity.to_bits() == opacity.to_bits() {
-                false
-            } else {
-                node.transform.opacity = opacity;
-                true
-            }
+        self.animate(id, |animated| animated.opacity = opacity)
+    }
+
+    /// Declare what a component gives a node's transform, in place of what was
+    /// declared before. It follows the view from run to run, and combines with
+    /// what a host animates (see [`Transform`]). The identity declares nothing.
+    ///
+    /// The values are taken as the host's setters take them: a transform with
+    /// a non-finite value is rejected whole, the opacity is clamped to
+    /// `[0.0, 1.0]` and `-0.0` normalizes to `0.0`. Returns whether the drawn
+    /// value changed, and only then marks the node.
+    pub fn declare_transform(&mut self, id: NodeId, declared: Transform) -> bool {
+        let Transform {
+            rotation,
+            scale,
+            opacity,
+        } = declared;
+        if !(rotation.is_finite() && scale.is_finite() && opacity.is_finite()) {
+            return false;
+        }
+        let normal = |value: f32| if value == 0.0 { 0.0 } else { value };
+        let declared = Transform {
+            rotation: normal(rotation),
+            scale: normal(scale),
+            opacity: normal(opacity.clamp(0.0, 1.0)),
         };
+        let Some(animated) = self.animated_transform(id) else {
+            return false;
+        };
+        let changed = self.write_transform(id, declared, animated);
         if changed {
             self.touch(id);
         }
+        changed
+    }
+
+    /// [`AppTree::declare_transform`] for the opacity alone: the declared
+    /// rotation and scale stay.
+    pub fn declare_opacity(&mut self, id: NodeId, opacity: f32) -> bool {
+        let Some(declared) = self.declared_transform(id) else {
+            return false;
+        };
+        self.declare_transform(
+            id,
+            Transform {
+                opacity,
+                ..declared
+            },
+        )
+    }
+
+    /// What a component declares for `id`, the identity when it declares
+    /// nothing. `None` if `id` is stale/missing.
+    pub fn declared_transform(&self, id: NodeId) -> Option<Transform> {
+        self.get(id)?;
+        let parts = self.nodes[id.index() as usize].transform_parts;
+        Some(parts.map_or_else(Transform::default, |parts| parts.declared))
+    }
+
+    /// What a host animates on `id`: what [`AppTree::set_rotation`],
+    /// [`AppTree::set_scale`] and [`AppTree::set_opacity`] last wrote. A host
+    /// that reads a value to write it back reads this one. `None` if `id` is
+    /// stale/missing.
+    pub fn animated_transform(&self, id: NodeId) -> Option<Transform> {
+        let node = self.get(id)?;
+        let parts = self.nodes[id.index() as usize].transform_parts;
+        Some(parts.map_or(node.transform, |parts| parts.animated))
+    }
+
+    /// Change the host's part and mark the node if it then draws differently.
+    fn animate(&mut self, id: NodeId, write: impl FnOnce(&mut Transform)) -> bool {
+        let (Some(declared), Some(mut animated)) =
+            (self.declared_transform(id), self.animated_transform(id))
+        else {
+            return false;
+        };
+        write(&mut animated);
+        let changed = self.write_transform(id, declared, animated);
+        if changed {
+            self.touch(id);
+        }
+        changed
+    }
+
+    /// Keep both parts and draw them. Returns whether the drawn value changed,
+    /// and marks nothing: that is the caller's to do.
+    pub(crate) fn write_transform(
+        &mut self,
+        id: NodeId,
+        declared: Transform,
+        animated: Transform,
+    ) -> bool {
+        let parts = (!declared.is_identity()).then_some(TransformParts { declared, animated });
+        let drawn = parts.map_or(animated, |parts| parts.drawn());
+        let Some(node) = self.node_mut(id) else {
+            return false;
+        };
+        let changed = node.transform != drawn;
+        node.transform = drawn;
+        self.nodes[id.index() as usize].transform_parts = parts;
         changed
     }
 
@@ -3228,6 +3334,7 @@ impl AppTree {
         slot.key = None;
         slot.facts = None;
         slot.added_by_renderer = false;
+        slot.transform_parts = None;
         #[cfg(debug_assertions)]
         {
             slot.meta = None;
@@ -3282,6 +3389,7 @@ impl AppTree {
                 after: None,
                 before: None,
                 added_by_renderer: false,
+                transform_parts: None,
                 #[cfg(debug_assertions)]
                 meta: None,
                 attachments: Vec::new(),
@@ -4882,6 +4990,114 @@ mod tests {
         tree.clear_dirty();
         assert!(!tree.set_opacity(view, f32::NAN));
         assert!(!tree.is_dirty());
+    }
+
+    fn drawn(tree: &AppTree, id: NodeId) -> Transform {
+        tree.get(id).unwrap().transform
+    }
+
+    fn of(rotation: f32, scale: f32, opacity: f32) -> Transform {
+        Transform {
+            rotation,
+            scale,
+            opacity,
+        }
+    }
+
+    #[test]
+    fn a_declared_and_an_animated_transform_are_kept_apart() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        assert!(tree.declare_transform(view, of(0.5, 3.0, 0.5)));
+        assert!(tree.set_rotation(view, 0.25));
+        assert!(tree.set_scale(view, 2.0));
+        assert!(tree.set_opacity(view, 0.8));
+        assert_eq!(drawn(&tree, view), of(0.75, 6.0, 0.4));
+        assert_eq!(tree.declared_transform(view), Some(of(0.5, 3.0, 0.5)));
+        assert_eq!(tree.animated_transform(view), Some(of(0.25, 2.0, 0.8)));
+
+        // Declaring again replaces and never adds up.
+        assert!(tree.declare_opacity(view, 0.25));
+        assert_eq!(drawn(&tree, view), of(0.75, 6.0, 0.2));
+        assert!(tree.declare_transform(view, Transform::default()));
+        assert_eq!(drawn(&tree, view), of(0.25, 2.0, 0.8));
+        assert_eq!(tree.animated_transform(view), Some(of(0.25, 2.0, 0.8)));
+    }
+
+    #[test]
+    fn a_declaration_takes_values_as_the_setters_do() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        for bad in [
+            of(f32::NAN, 2.0, 0.5),
+            of(1.0, f32::INFINITY, 0.5),
+            of(1.0, 2.0, f32::NAN),
+        ] {
+            assert!(!tree.declare_transform(view, bad));
+        }
+        assert!(!tree.declare_transform(view, of(-0.0, 1.0, 7.0)));
+        assert!(!tree.is_dirty());
+        assert!(tree.declare_transform(view, of(-0.0, -0.0, -3.0)));
+        assert_eq!(drawn(&tree, view), of(0.0, 0.0, 0.0));
+        tree.clear_dirty();
+        assert!(!tree.declare_opacity(view, 0.0));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn an_animation_under_a_declared_zero_is_remembered() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.declare_opacity(view, 0.0);
+        tree.clear_dirty();
+        assert!(!tree.set_opacity(view, 0.5), "draws the same");
+        assert!(!tree.is_dirty());
+        assert_eq!(tree.animated_transform(view).unwrap().opacity, 0.5);
+        assert!(tree.declare_opacity(view, 1.0));
+        assert_eq!(drawn(&tree, view).opacity, 0.5);
+    }
+
+    #[test]
+    fn combined_parts_stay_finite() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.declare_transform(view, of(f32::MAX, f32::MAX, 1.0));
+        tree.set_rotation(view, f32::MAX);
+        tree.set_scale(view, -2.0);
+        assert_eq!(drawn(&tree, view), of(f32::MAX, f32::MIN, 1.0));
+    }
+
+    #[test]
+    fn a_recycled_slot_and_a_missing_node_have_no_parts() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.declare_opacity(view, 0.5);
+        tree.set_opacity(view, 0.5);
+        tree.remove_node(view);
+        assert_eq!(tree.declared_transform(view), None);
+        assert_eq!(tree.animated_transform(view), None);
+        assert!(!tree.declare_opacity(view, 0.5));
+        let next = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(next.index(), view.index());
+        assert_eq!(tree.declared_transform(next), Some(Transform::default()));
+        assert_eq!(tree.animated_transform(next), Some(Transform::default()));
+    }
+
+    #[test]
+    fn a_draft_carries_both_parts() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.declare_opacity(view, 0.5);
+        tree.set_opacity(view, 0.8);
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.set_opacity(view, 0.6);
+            Ok::<_, ()>(draft.declared_transform(view))
+        });
+        drop(retired);
+        assert_eq!(result.unwrap().unwrap().opacity, 0.5);
+        assert_eq!(tree.animated_transform(view).unwrap().opacity, 0.6);
+        assert_eq!(drawn(&tree, view).opacity, 0.3);
     }
 
     #[test]
