@@ -1,16 +1,60 @@
 //! Native text ownership for the opt-in retained AppKit host.
+use super::preedit::{area_state, write_area};
 use super::WgpuApp;
 use crate::appkit::{field, input_error, selection, text_caret, visible_edit};
 use crate::input_router::appkit::AppKitInputRouter;
 use crate::platform::{KeyCode, PhysicalKey};
+use crate::walker::Composing;
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
-    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitTextInputError, AppKitTextState,
-    AppKitWindow,
+    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitTextCaret, AppKitTextInputError,
+    AppKitTextState, AppKitWindow,
 };
-use mikui_runtime::NodeId;
+use mikui_runtime::{AppTree, NodeId};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Weak;
+
+/// A native session refuses an insert past 64 KiB, so none is opened close to
+/// that: a longer text is typed by its keys, without an input method.
+const SESSION_TEXT_LIMIT: usize = 60 * 1024;
+
+/// The text and selection of a `TextField` or textarea, as its native document
+/// has them.
+fn document(tree: &AppTree, node: NodeId) -> Option<(String, Range<usize>)> {
+    if let Some((text, caret, anchor)) = area_state(tree, node) {
+        let anchor = anchor.unwrap_or(caret);
+        return Some((text, caret.min(anchor)..caret.max(anchor)));
+    }
+    let edit = field(tree, node)?;
+    Some((edit.text().to_owned(), selection(&edit)))
+}
+
+/// A textarea's committed native text, which ends its composition.
+fn commit_area(tree: &mut AppTree, node: NodeId, state: &AppKitTextState, composed: bool) {
+    let selection = &state.selection;
+    // The text and selection of the start again are a cancel, which also
+    // restores which way the selection ran.
+    let cancelled = composed
+        && tree
+            .text_composition_start(node)
+            .is_some_and(|(text, caret, anchor)| {
+                let anchor = anchor.unwrap_or(caret);
+                text == state.text && *selection == (caret.min(anchor)..caret.max(anchor))
+            });
+    if cancelled {
+        tree.cancel_text_composition(node);
+        return;
+    }
+    write_area(
+        tree,
+        node,
+        (&state.text, selection.end, Some(selection.start)),
+    );
+    if composed {
+        tree.end_text_composition(node);
+    }
+}
 
 impl WgpuApp {
     // Return the Slider that consumed this adjustment, even at an endpoint.
@@ -67,8 +111,9 @@ impl WgpuApp {
     }
 
     /// A key edge with the characters it produced. Printable text reaches the
-    /// retained editors that have no native text session (Textarea, OTP,
-    /// Command), as `event.text` does in the winit shell.
+    /// retained editors that have no native text session (OTP's slots,
+    /// Command, and a text too long for one), as `event.text` does in the
+    /// winit shell.
     pub(super) fn appkit_key_text(
         &mut self,
         key: PhysicalKey,
@@ -128,7 +173,7 @@ impl WgpuApp {
         // A held key belongs to the control it started on. Moving focus while
         // it is down must not let the repeat edit the new control.
         let owner = self
-            .text_field_ime_target()
+            .input_editor_target()
             .map(|(node, _)| node)
             .or(self.interaction.focused_node);
         if repeat {
@@ -171,8 +216,12 @@ impl WgpuApp {
                 let previous = std::mem::replace(&mut self.shift_held, shift);
                 if !self.combobox_key(key, repeat, false) {
                     // Only editing commands here. NSTextInputClient owns all
-                    // printable text, including Space and repeated characters.
-                    self.apply_focused_text_field_key(key, None);
+                    // printable text, including Space and repeated characters,
+                    // unless the field's text is too long for it.
+                    let typed = text.filter(|_| {
+                        self.appkit_long_field == self.text_field_ime_target().map(|t| t.0)
+                    });
+                    self.apply_focused_text_field_key(key, typed);
                 }
                 self.shift_held = previous;
             }
@@ -189,6 +238,12 @@ impl WgpuApp {
                     // The same focused-control order as the winit shell, minus
                     // the text-field and combobox paths handled above.
                     let previous = std::mem::replace(&mut self.shift_held, shift);
+                    // A textarea's session types its characters, so the keys
+                    // here only edit.
+                    let text = text.filter(|_| {
+                        self.appkit_session_editor.is_none()
+                            || self.appkit_session_editor != self.input_editor_target().map(|t| t.0)
+                    });
                     let _ = self.apply_focused_input_otp_key(key, text)
                         || self.apply_focused_command_key(key, text, repeat)
                         || self.apply_focused_context_menu_key(key, repeat)
@@ -213,6 +268,9 @@ struct Editor {
     revision: u64,
     /// The native document has marked text.
     marked: bool,
+    /// The native document is not what the tree shows: it takes no more
+    /// edits until `sync` has written it again.
+    stale: bool,
     held: HashSet<u16>,
 }
 
@@ -232,7 +290,10 @@ impl Editor {
     }
 
     fn current(&self, app: &WgpuApp) -> bool {
-        app.text_field_ime_target().is_some_and(|(node, revision)| {
+        if self.stale {
+            return false;
+        }
+        app.input_editor_target().is_some_and(|(node, revision)| {
             node == self.node
                     // Marked text survives a change of the field's look, but
                     // not the end of its composition.
@@ -250,38 +311,67 @@ impl Editor {
         if !self.current(app) {
             return false;
         }
-        let edit = visible_edit(state);
-        if state
-            .marked
-            .as_ref()
-            .is_some_and(|marked| !marked.is_empty())
-        {
+        let core = app.core().expect("checked editor").clone();
+        let area = app.is_textarea(self.node);
+        if let Some(marked) = state.marked.as_ref().filter(|marked| !marked.is_empty()) {
             if app.preedit.is_some() && !app.preedit_holds(self.node) {
                 app.drop_preedit();
             }
-            let previous = app.preedit.take();
-            app.show_preedit(self.node, previous, edit, true);
+            if area {
+                let selection = &state.selection;
+                {
+                    let mut core = core.borrow_mut();
+                    let tree = core.tree_mut();
+                    tree.begin_text_composition(self.node);
+                    write_area(
+                        tree,
+                        self.node,
+                        (&state.text, selection.end, Some(selection.start)),
+                    );
+                }
+                app.show_area_preedit(Composing {
+                    node: self.node,
+                    range: (marked.start, marked.end),
+                    selection: Some((selection.start, selection.end)),
+                });
+            } else {
+                let previous = app.preedit.take();
+                app.show_preedit(self.node, previous, visible_edit(state), true);
+            }
             self.marked = true;
         } else {
             let preedit = app.preedit.take();
             self.marked = false;
-            app.core()
-                .expect("checked editor")
-                .borrow_mut()
-                .tree_mut()
-                .edit_text_field(self.node, edit.text(), edit.caret(), edit.anchor());
-            if let Some(preedit) = preedit {
-                app.end_composition(&preedit);
+            if area {
+                let composed = preedit.is_some();
+                commit_area(core.borrow_mut().tree_mut(), self.node, state, composed);
+            } else {
+                let edit = visible_edit(state);
+                core.borrow_mut().tree_mut().edit_text_field(
+                    self.node,
+                    edit.text(),
+                    edit.caret(),
+                    edit.anchor(),
+                );
+                if let Some(preedit) = preedit {
+                    app.end_composition(&preedit);
+                }
             }
-            let core = app.core().expect("checked editor").borrow();
-            let tree = core.tree();
-            // The end can show a held text, which the native document does not
-            // have. Leave the revision behind then: queued replacements are of
-            // the old text, and `sync` starts again from the new one.
-            if field(tree, self.node).is_none_or(|shown| shown.text() == edit.text()) {
-                self.revision = tree.subtree_revision(self.node).expect("live editor");
+            {
+                let core = core.borrow();
+                let tree = core.tree();
+                // The end can show a held text or selection, and a read-only
+                // editor refuses a text: the native document has neither.
+                // Queued replacements are of what it has, so they are dropped,
+                // and `sync` starts again from the tree.
+                if document(tree, self.node).is_none_or(|(shown, selected)| {
+                    shown == state.text && selected == state.selection
+                }) {
+                    self.revision = tree.subtree_revision(self.node).expect("live editor");
+                } else {
+                    self.stale = true;
+                }
             }
-            drop(core);
             app.restart_caret_blink();
             // After the revision: a handler that changes the field retires
             // this editor.
@@ -291,11 +381,13 @@ impl Editor {
     }
 }
 
-/// Pairs the retained tree's single-line editor with one native input session.
+/// Pairs the retained tree's focused editor with one native input session.
 /// The host still dispatches each original event through AppKit exactly once.
 pub struct AppKitRetainedInput<'window> {
     router: AppKitInputRouter<'window>,
     editor: Option<Editor>,
+    /// The editor that is left without a session, as its text is too long.
+    too_long: Option<NodeId>,
 }
 
 impl<'window> AppKitRetainedInput<'window> {
@@ -303,6 +395,7 @@ impl<'window> AppKitRetainedInput<'window> {
         Self {
             router: AppKitInputRouter::new(window),
             editor: None,
+            too_long: None,
         }
     }
 
@@ -312,6 +405,7 @@ impl<'window> AppKitRetainedInput<'window> {
 
     pub fn focus_lost(&mut self) {
         self.editor = None;
+        self.too_long = None;
         self.router.focus_lost();
     }
 
@@ -368,11 +462,14 @@ impl<'window> AppKitRetainedInput<'window> {
                 return;
             }
         }
+        app.appkit_session_editor = self.editor.as_ref().map(|editor| editor.node);
+        app.appkit_long_field = self.too_long;
         app.apply_appkit_input(self.session(), Some(snapshot));
     }
 
     fn blur(&mut self) {
         self.editor = None;
+        self.too_long = None;
         self.router.blur_text_input();
     }
 
@@ -398,7 +495,7 @@ impl<'window> AppKitRetainedInput<'window> {
     /// walk, before the next native dispatch.
     pub(super) fn sync(&mut self, app: &WgpuApp) -> Result<(), MikuiError> {
         let Some((node, revision)) = app
-            .text_field_ime_target()
+            .input_editor_target()
             .filter(|_| self.session().is_active())
         else {
             self.blur();
@@ -408,30 +505,59 @@ impl<'window> AppKitRetainedInput<'window> {
             self.blur();
             return Ok(());
         };
-        let (tree, edit) = {
+        let area = app.is_textarea(node);
+        let (tree, (text, selected)) = {
             let core = app.core().unwrap().borrow();
-            (core.tree().identity(), field(core.tree(), node).unwrap())
+            let tree = core.tree();
+            (
+                tree.identity(),
+                document(tree, node).expect("a focused editor"),
+            )
         };
         let preview = app.preedit.as_ref().filter(|_| app.preedit_holds(node));
-        let visible = preview.map_or(&edit, |p| &p.state);
-        let style = app.theme.input_for_viewport(true, app.scene.viewport.width);
-        let caret = text_caret(
-            hit.rect,
-            &style,
-            app.text_system.as_ref(),
-            app.text_field_font_id(),
-            visible,
-            f64::from(app.ui_scale),
-        );
+        if preview.is_none() && text.len() > SESSION_TEXT_LIMIT {
+            self.blur();
+            self.too_long = Some(node);
+            return Ok(());
+        }
+        let zoom = f64::from(app.ui_scale);
+        let caret = if area {
+            // The caret that was painted, or the editor when it is off screen.
+            let rect = app.caret_rect.unwrap_or(hit.rect);
+            let points = |v: f32| f64::from(v) * zoom;
+            AppKitTextCaret {
+                position: [points(rect.origin.x), points(rect.origin.y)],
+                size: [zoom, points(rect.size.height.max(1.0))],
+            }
+        } else {
+            let edit;
+            let visible = match preview {
+                Some(preview) => &preview.state,
+                None => {
+                    edit = field(app.core().unwrap().borrow().tree(), node).unwrap();
+                    &edit
+                }
+            };
+            let style = app.theme.input_for_viewport(true, app.scene.viewport.width);
+            text_caret(
+                hit.rect,
+                &style,
+                app.text_system.as_ref(),
+                app.text_field_font_id(),
+                visible,
+                zoom,
+            )
+        };
         if let Some((editor, session)) = self.editor.as_mut().zip(self.router.text_input()) {
             if editor.node == node && editor.tree.ptr_eq(&tree) {
                 if preview.is_some() {
                     return session.set_caret(caret).map_err(input_error);
                 }
-                match session.update(session.version(), edit.text(), selection(&edit)) {
+                match session.update(session.version(), &text, selected.clone()) {
                     Ok(_) => {
                         editor.revision = revision;
                         editor.marked = false;
+                        editor.stale = false;
                         return session.set_caret(caret).map_err(input_error);
                     }
                     // A pointer press or tree change cancelled the preview.
@@ -443,13 +569,14 @@ impl<'window> AppKitRetainedInput<'window> {
         }
         self.blur();
         self.router
-            .focus_text_input(node, edit.text(), selection(&edit), caret)
+            .focus_text_input(node, &text, selected, caret)
             .map_err(input_error)?;
         self.editor = Some(Editor {
             tree,
             node,
             revision,
             marked: false,
+            stale: false,
             held: HashSet::new(),
         });
         Ok(())
@@ -524,6 +651,7 @@ mod tests {
                 node,
                 revision,
                 marked: false,
+                stale: false,
                 held: HashSet::new(),
             },
             hits,
@@ -634,6 +762,7 @@ mod tests {
             node,
             revision,
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
 
@@ -761,6 +890,7 @@ mod tests {
                 node,
                 revision,
                 marked: false,
+                stale: false,
                 held: HashSet::new(),
             },
             seen,
@@ -985,6 +1115,7 @@ mod tests {
             revision,
             tree: editor.tree.clone(),
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
         assert!(editor.apply(&mut app, &marked("Nextに", 4)));
@@ -1029,6 +1160,7 @@ mod tests {
             revision,
             tree: app.core().unwrap().borrow().tree().identity(),
             marked: false,
+            stale: false,
             held: HashSet::new(),
         };
         assert!(editor.apply(&mut app, &marked("123", 2)));
@@ -1037,5 +1169,392 @@ mod tests {
         assert!(editor.apply(&mut app, &document("123")));
         refresh(&app);
         assert_eq!(*seen.borrow(), ["123"]);
+    }
+
+    /// A textarea between two lines, focused with its caret after `head`, and
+    /// the native editor of it.
+    struct Area {
+        app: WgpuApp,
+        editor: Editor,
+        seen: Rc<RefCell<Vec<String>>>,
+    }
+
+    fn area(head: &str, tail: &str) -> Area {
+        use mikui_core::components::Textarea;
+
+        let seen: Rc<RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let core = Mikui::new().child(
+            Textarea::new(format!("{head}{tail}"))
+                .on_change(move |text| log.borrow_mut().push(text)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        app.appkit_key(KeyCode::Tab.into(), false, false, false);
+        app.rebuild_scene_from_tree();
+        let node = tree(&app, |tree| tree.focused_text_field().unwrap());
+        tree(&app, |tree| {
+            mikui_core::components::textarea::edit(tree, node, |state| {
+                *state = mikui_core::headless::TextareaEditState::from_parts(
+                    state.text(),
+                    head.len(),
+                    None,
+                );
+            })
+        });
+        app.rebuild_scene_from_tree();
+        let (_, revision) = app.input_editor_target().unwrap();
+        let editor = Editor {
+            tree: app.core().unwrap().borrow().tree().identity(),
+            node,
+            revision,
+            marked: false,
+            stale: false,
+            held: HashSet::new(),
+        };
+        Area { app, editor, seen }
+    }
+
+    impl Area {
+        fn shown(&self) -> (String, usize, Option<usize>) {
+            crate::app::preedit::area_state(
+                self.app.core().unwrap().borrow().tree(),
+                self.editor.node,
+            )
+            .unwrap()
+        }
+
+        fn text(&self) -> String {
+            self.shown().0
+        }
+
+        /// What `sync` gives the native document.
+        fn document(&self) -> AppKitTextState {
+            let (text, caret, anchor) = self.shown();
+            let anchor = anchor.unwrap_or(caret);
+            AppKitTextState {
+                text,
+                selection: caret.min(anchor)..caret.max(anchor),
+                marked: None,
+            }
+        }
+
+        fn apply(&mut self, state: &AppKitTextState) {
+            assert!(self.editor.apply(&mut self.app, state), "{state:?}");
+        }
+
+        fn key(&mut self, code: KeyCode, repeat: bool, shift: bool) {
+            self.app.appkit_key(code.into(), true, repeat, shift);
+            self.app.rebuild_scene_from_tree();
+            self.editor.revision = self.app.input_editor_target().unwrap().1;
+        }
+    }
+
+    /// The native document after it puts `text` in place of `range`.
+    fn put(
+        base: &AppKitTextState,
+        range: &std::ops::Range<usize>,
+        text: &str,
+        cursor: usize,
+        marked: bool,
+    ) -> AppKitTextState {
+        let mut shown = base.text.clone();
+        shown.replace_range(range.clone(), text);
+        AppKitTextState {
+            text: shown,
+            selection: range.start + cursor..range.start + cursor,
+            marked: marked.then_some(range.start..range.start + text.len()),
+        }
+    }
+
+    #[test]
+    fn the_shared_text_input_cases_hold_in_a_textarea_by_native_edits() {
+        use mikui_core::text_input_cases::{cases, Step};
+
+        for case in cases() {
+            let wrap = |text: &str| format!("0\n{text}\nz");
+            let mut area = area(&format!("0\n{}", case.start), "\nz");
+            let mut texts = Vec::new();
+            // The document from before the marked text.
+            let mut before: Option<AppKitTextState> = None;
+            for step in &case.steps {
+                match step {
+                    Step::Compose { text, cursor } => {
+                        let base = before.get_or_insert_with(|| area.document()).clone();
+                        area.apply(&put(&base, &base.selection, text, *cursor, true));
+                    }
+                    Step::Commit(text) => {
+                        let base = before.take().unwrap_or_else(|| area.document());
+                        area.apply(&put(&base, &base.selection, text, text.len(), false));
+                    }
+                    Step::Cancel => area.apply(&before.take().unwrap()),
+                    Step::Key(name) => {
+                        let code = match name.as_str() {
+                            "Backspace" => KeyCode::Backspace,
+                            "Delete" => KeyCode::Delete,
+                            "ArrowLeft" => KeyCode::ArrowLeft,
+                            "ArrowRight" => KeyCode::ArrowRight,
+                            _ => panic!("unknown key {name}"),
+                        };
+                        area.key(code, false, false);
+                    }
+                }
+                texts.push(area.text());
+            }
+            let expected: Vec<_> = case.texts.iter().map(|text| wrap(text)).collect();
+            assert_eq!(texts, expected, "{}", case.name);
+            let expected: Vec<_> = case.reports.iter().map(|text| wrap(text)).collect();
+            assert_eq!(*area.seen.borrow(), expected, "{}", case.name);
+            assert!(!tree(&area.app, |tree| tree.is_composing(area.editor.node)));
+        }
+    }
+
+    #[test]
+    fn a_confirming_return_adds_no_line_to_a_textarea() {
+        let mut area = area("a\n", "\nz");
+        let base = area.document();
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        area.app
+            .appkit_key(KeyCode::Enter.into(), true, false, false);
+        assert_eq!(area.text(), "a\n東京\nz");
+        area.apply(&put(&base, &base.selection, "東京", 6, false));
+        // The same press, held: the editor never got it.
+        area.app
+            .appkit_key(KeyCode::Enter.into(), true, true, false);
+        assert_eq!(area.text(), "a\n東京\nz");
+        area.app
+            .appkit_key(KeyCode::Enter.into(), false, false, false);
+        area.app.rebuild_scene_from_tree();
+        area.key(KeyCode::Enter, false, false);
+        area.key(KeyCode::Enter, true, false);
+        assert_eq!(area.text(), "a\n東京\n\n\nz");
+    }
+
+    #[test]
+    fn a_native_cancel_restores_a_textareas_selection_and_its_direction() {
+        let mut area = area("a\nbc", "\nz");
+        area.key(KeyCode::ArrowLeft, false, true);
+        area.key(KeyCode::ArrowLeft, false, true);
+        assert_eq!(area.shown(), ("a\nbc\nz".into(), 2, Some(4)));
+        let base = area.document();
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        assert_eq!(area.text(), "a\n東京\nz");
+        area.apply(&base);
+        assert_eq!(area.shown(), ("a\nbc\nz".into(), 2, Some(4)));
+        assert!(!tree(&area.app, |tree| tree.is_composing(area.editor.node)));
+        assert!(area.app.preedit.is_none() && area.seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_native_session_types_each_character_of_a_textarea_once() {
+        let mut area = area("a\n", "");
+        let node = area.editor.node;
+        area.app.appkit_session_editor = Some(node);
+        for character in (' '..='~').map(String::from) {
+            let code = if character == " " {
+                KeyCode::Space
+            } else {
+                KeyCode::KeyQ
+            };
+            area.app
+                .appkit_key_text(code.into(), true, false, false, Some(&character));
+            area.app
+                .appkit_key_text(code.into(), false, false, false, None);
+        }
+        assert_eq!(area.text(), "a\n", "the session alone types");
+    }
+
+    #[test]
+    fn leaving_a_composing_textarea_by_the_appkit_host_cancels_it() {
+        type Leave = fn(&mut Area);
+        let cases: [Leave; 4] = [
+            |area| {
+                area.app.handle_text_field_focus_click(None);
+            },
+            |area| {
+                let outside = crate::types::Point::new(470.0, 310.0);
+                area.app
+                    .handle_mouse_press(outside, std::time::Instant::now());
+            },
+            |area| {
+                let other = self::area("x", "").app;
+                let other = other.core().unwrap();
+                let core = area.app.core().unwrap().clone();
+                std::mem::swap(core.borrow_mut().tree_mut(), other.borrow_mut().tree_mut());
+                area.app.bind_interaction();
+                std::mem::swap(core.borrow_mut().tree_mut(), other.borrow_mut().tree_mut());
+                area.app.bind_interaction();
+            },
+            |area| {
+                let node = area.editor.node;
+                tree(&area.app, |tree| {
+                    tree.remove_node(node);
+                });
+            },
+        ];
+        for (index, leave) in cases.into_iter().enumerate() {
+            let mut area = area("a\nb", "\nz");
+            let node = area.editor.node;
+            let base = area.document();
+            let marked = put(&base, &base.selection, "東京", 6, true);
+            area.apply(&marked);
+            leave(&mut area);
+            area.app.rebuild_scene_from_tree();
+            assert!(area.app.preedit.is_none(), "{index}");
+            assert!(!tree(&area.app, |tree| tree.is_composing(node)), "{index}");
+            if index < 3 {
+                assert_eq!(area.text(), "a\nb\nz", "{index}");
+            }
+            assert!(area.seen.borrow().is_empty(), "{index}");
+            assert!(!area.editor.apply(&mut area.app, &marked), "{index}");
+        }
+    }
+
+    #[test]
+    fn a_program_ends_a_textareas_native_composition() {
+        for confirm in [true, false] {
+            let mut area = area("a\n", "\nz");
+            let node = area.editor.node;
+            let base = area.document();
+            area.apply(&put(&base, &base.selection, "東京", 6, true));
+            tree(&area.app, |tree| {
+                if confirm {
+                    tree.confirm_text_composition(node)
+                } else {
+                    tree.cancel_text_composition(node)
+                }
+            });
+            assert!(!area
+                .editor
+                .apply(&mut area.app, &put(&base, &base.selection, "x", 1, false)));
+            area.app.rebuild_scene_from_tree();
+            assert!(area.app.preedit.is_none());
+            let expected = if confirm { "a\n東京\nz" } else { "a\n\nz" };
+            assert_eq!(area.text(), expected);
+        }
+    }
+
+    #[test]
+    fn a_read_only_textarea_refuses_native_edits_and_retires_the_document() {
+        let mut area = area("a\n", "b");
+        let node = area.editor.node;
+        tree(&area.app, |tree| tree.set_class(node, "readonly").unwrap());
+        area.app.rebuild_scene_from_tree();
+        area.editor.revision = area.app.input_editor_target().unwrap().1;
+        let base = area.document();
+
+        // Marked text opens no composition.
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        assert!(!tree(&area.app, |tree| tree.is_composing(node)));
+        assert_eq!(area.text(), "a\nb");
+        area.app.rebuild_scene_from_tree();
+        // Its commit, and a plain insertion, are refused: the native document
+        // then holds text that the tree has not, so it takes nothing more.
+        area.apply(&put(&base, &base.selection, "x", 1, false));
+        assert!(!area
+            .editor
+            .apply(&mut area.app, &put(&base, &base.selection, "xy", 2, false)));
+        assert_eq!(area.text(), "a\nb");
+        area.app.drop_preedit();
+        for code in [KeyCode::Enter, KeyCode::Backspace] {
+            area.app.appkit_key(code.into(), true, false, false);
+            area.app.appkit_key(code.into(), false, false, false);
+        }
+        assert_eq!(area.text(), "a\nb");
+        assert!(area.seen.borrow().is_empty());
+
+        // A new document moves the caret.
+        area.app.rebuild_scene_from_tree();
+        let mut area = Area {
+            editor: Editor {
+                tree: area.editor.tree.clone(),
+                node,
+                revision: area.app.input_editor_target().unwrap().1,
+                marked: false,
+                stale: false,
+                held: HashSet::new(),
+            },
+            ..area
+        };
+        let mut moved = area.document();
+        moved.selection = 0..0;
+        area.apply(&moved);
+        assert_eq!(area.shown(), ("a\nb".into(), 0, None));
+    }
+
+    #[test]
+    fn a_selection_held_over_a_cancel_retires_the_native_document() {
+        use mikui_core::text_access::{edit_text, TextAccess};
+        let held = TextAccess::SetSelection {
+            anchor: 0,
+            caret: 1,
+        };
+
+        let mut area = area("a\n", "b");
+        let node = area.editor.node;
+        let base = area.document();
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        tree(&area.app, |tree| edit_text(tree, node, held).unwrap());
+        area.apply(&base);
+        assert_eq!(area.shown(), ("a\nb".into(), 1, Some(0)));
+        // Queued behind the cancel, over the old range.
+        let queued = put(&base, &base.selection, "x", 1, false);
+        assert!(!area.editor.apply(&mut area.app, &queued));
+        assert_eq!(area.shown(), ("a\nb".into(), 1, Some(0)));
+
+        let (mut app, mut editor, seen) = marked_fixture();
+        let node = editor.node;
+        assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
+        tree(&app, |tree| edit_text(tree, node, held).unwrap());
+        assert!(editor.apply(&mut app, &document("Rocket")));
+        assert!(!editor.apply(&mut app, &document("Rocketx")));
+        assert_eq!(value(&app, node), "Rocket");
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn queued_typing_arrives_whole_also_over_a_backward_selection() {
+        let mut area = area("a\nbc", "");
+        area.key(KeyCode::ArrowLeft, false, true);
+        area.key(KeyCode::ArrowLeft, false, true);
+        assert_eq!(area.shown(), ("a\nbc".into(), 2, Some(4)));
+        let mut shown = area.document();
+        area.apply(&shown);
+        for text in ["x", "y", "z"] {
+            shown = put(&shown, &shown.selection, text, 1, false);
+            area.apply(&shown);
+        }
+        assert_eq!(area.text(), "a\nxyz");
+
+        let (mut app, mut editor, _) = marked_fixture();
+        let node = editor.node;
+        tree(&app, |tree| {
+            tree.edit_text_field(node, "Rocket", 0, Some(6))
+        });
+        app.rebuild_scene_from_tree();
+        editor.revision = app.text_field_ime_target().unwrap().1;
+        for text in ["x", "xy", "xyz"] {
+            assert!(editor.apply(&mut app, &document(text)));
+        }
+        assert_eq!(value(&app, node), "xyz");
+    }
+
+    #[test]
+    fn a_held_text_shown_at_a_textareas_end_retires_the_native_document() {
+        use mikui_core::text_access::{edit_text, TextAccess};
+
+        let mut area = area("a\n", "b");
+        let node = area.editor.node;
+        let base = area.document();
+        area.apply(&put(&base, &base.selection, "東京", 6, true));
+        tree(&area.app, |tree| {
+            edit_text(tree, node, TextAccess::SetValue("tool")).unwrap()
+        });
+        area.apply(&base);
+        assert_eq!(area.text(), "tool");
+        assert!(!area.editor.apply(&mut area.app, &base));
+        assert_eq!(*area.seen.borrow(), ["tool"]);
     }
 }

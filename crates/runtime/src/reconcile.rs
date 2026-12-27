@@ -1299,6 +1299,13 @@ fn write_values(
     let resolved = live
         .resolve_style(old.parent, &kind, &class)
         .unwrap_or_default();
+    let rewritten = matches!(
+        (&old.kind, &kind),
+        (NodeKind::TextField(old), NodeKind::TextField(new)) if old.value != new.value
+    );
+    if rewritten {
+        live.count_text_change(id);
+    }
     let old = live.get_mut(id).expect("a node of the plan");
     if old.kind != kind {
         old.kind = kind;

@@ -1,18 +1,26 @@
-//! Only the built-in single-line editor has a reviewed committed value.
+//! Only the built-in editors have a reviewed committed value.
 //! Custom role hints and transient marked text must never supply AXValue,
 //! and a password supplies only its length.
 
 use super::AccessibilityValue;
-use mikui_runtime::{TextFieldKind, TextFieldProps};
+use mikui_core::text_access::{editor_state, ShownText};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
-pub(super) fn committed_value(field: &TextFieldProps) -> AccessibilityValue {
-    if field.kind == TextFieldKind::Password {
-        AccessibilityValue::SecureTextField {
-            characters: field.value.chars().count(),
-        }
-    } else {
-        AccessibilityValue::TextField(field.value.clone())
-    }
+/// The value of a `TextField` or textarea. What an input method composes is
+/// not part of it. `None` for anything else.
+pub(super) fn committed_value(tree: &AppTree, id: NodeId) -> Option<AccessibilityValue> {
+    let Some(state) = editor_state(tree, id) else {
+        // A file input, whose picker owns it.
+        return match &tree.get(id)?.kind {
+            NodeKind::TextField(field) => Some(AccessibilityValue::TextField(field.value.clone())),
+            _ => None,
+        };
+    };
+    Some(match state.value {
+        ShownText::Password { characters } => AccessibilityValue::SecureTextField { characters },
+        ShownText::Text(text) if state.multiline => AccessibilityValue::TextArea(text),
+        ShownText::Text(text) => AccessibilityValue::TextField(text),
+    })
 }
 
 #[cfg(test)]

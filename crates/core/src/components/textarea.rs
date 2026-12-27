@@ -210,7 +210,8 @@ impl LowerToTree for Textarea {
 /// fire what [`AppTree::take_action_report`] returns.
 ///
 /// Returns `false` (and does not call `f`) if `id` isn't a `"textarea"`
-/// node, or the node is disabled and not composing.
+/// node, or the node is disabled and not composing. Also `false` if `f`
+/// changed the text of a read-only node, which keeps what it had.
 pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditState)) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
@@ -251,7 +252,9 @@ pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditStat
     new_props["anchor"] = json!(state.anchor());
     new_props["preferred_column"] = json!(state.preferred_column());
     tree.edit_textarea(id, &new_props);
-    true
+    // A read-only area refuses a new text.
+    matches!(tree.get(id).map(|node| &node.kind),
+        Some(NodeKind::Custom { props, .. }) if props["value"] == new_props["value"])
 }
 
 /// Before a write that changes something else: leave the text of a composing

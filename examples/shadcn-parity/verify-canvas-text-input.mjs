@@ -298,6 +298,45 @@ async function accessibility(cdp, page) {
     await settles(() => page.reports(id), page.owed.get(id), 'one report');
   });
 
+  // A press moves focus away; a program leaves it on the field.
+  const ends = {
+    'a press': { ids: ['case-5-line', 'case-5-area'], async end() {
+      // Not the password, where a second press would select a word.
+      await page.enter('readonly');
+      await settles(async () => (await page.focused()).name, 'readonly', 'focus elsewhere');
+    } },
+    'a program': { ids: ['case-6-line', 'case-6-area'], async end(id) {
+      await page.run(`import('./pkg-canvas/shadcn_parity.js').then(m => m.debug_confirm_composition('${id}'))`);
+    } },
+  };
+  for (const [by, { ids, end }] of Object.entries(ends)) {
+    await check(`canvas caret after ${by} ends a composition`, async () => {
+      for (const id of ids) {
+        await page.enter(id);
+        await settles(async () => (await page.focused()).name, id, 'focus');
+        const before = await page.text(id);
+        const start = (await page.focused()).start;
+        const text = `${before.slice(0, start)}abc${before.slice(start)}`;
+        // As a browser that moves the caret when it ends a composition: this
+        // listener runs after the app's own, and leaves the text as it is.
+        await page.run(`(el => el.addEventListener('compositionend',
+          () => el.setSelectionRange(el.value.length, el.value.length), {once: true}))(${proxy(id)})`);
+        await page.compose('abc', 1);
+        await settles(() => page.text(id), text, 'the composing text');
+        page.owed.set(id, [...page.owed.get(id), text]);
+        await end(id);
+        await settles(async () => (await page.editor(id)).composing, false, 'the composition ends');
+        // The browser's `selectionchange` comes late.
+        await delay(200);
+        const caret = start + 1;
+        assert.deepEqual(await page.run(`(el => [el.selectionStart, el.selectionEnd])(${proxy(id)})`),
+          [caret, caret], `the selection of ${id}`);
+        assert.equal((await page.editor(id)).caret, Buffer.byteLength(before.slice(0, start)) + 1,
+          `the caret of ${id}`);
+      }
+    });
+  }
+
   await check('canvas password', async () => {
     await page.enter('password');
     await settles(async () => (await page.focused()).name, 'password', 'focus');
