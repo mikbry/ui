@@ -123,6 +123,8 @@ pub struct EditorState {
     /// The selected part, empty at the caret. In bytes of the text, and in
     /// chars for a password.
     pub selection: Range<usize>,
+    /// The end of the selection that moves, counted as the selection is.
+    pub caret: usize,
 }
 
 /// The state of the `TextField` or textarea `id`. `None` for anything else.
@@ -136,13 +138,14 @@ pub fn editor_state(tree: &AppTree, id: NodeId) -> Option<EditorState> {
     let (text, caret, anchor) = clamped(editor.multiline, (&text, caret, anchor));
     let anchor = anchor.unwrap_or(caret);
     let selection = caret.min(anchor)..caret.max(anchor);
-    let (value, selection) = if editor.password {
+    let (value, selection, caret) = if editor.password {
         let chars = |to: usize| text[..to].chars().count();
         let selection = chars(selection.start)..chars(selection.end);
         let characters = text.chars().count();
-        (ShownText::Password { characters }, selection)
+        let caret = chars(caret);
+        (ShownText::Password { characters }, selection, caret)
     } else {
-        (ShownText::Text(text), selection)
+        (ShownText::Text(text), selection, caret)
     };
     Some(EditorState {
         multiline: editor.multiline,
@@ -150,6 +153,7 @@ pub fn editor_state(tree: &AppTree, id: NodeId) -> Option<EditorState> {
         read_only: editor.read_only,
         value,
         selection,
+        caret,
     })
 }
 

@@ -77,8 +77,7 @@ pub(in crate::app) fn may_be_absent(
         || node.role == AccessRole::Generic && node.name.is_none()
         || matches!(
             node.role,
-            AccessRole::TextField
-                | AccessRole::Checkbox(_)
+            AccessRole::Checkbox(_)
                 | AccessRole::Slider
                 | AccessRole::Radio(_)
                 | AccessRole::ToggleButton(_)

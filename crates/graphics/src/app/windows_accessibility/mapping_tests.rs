@@ -267,7 +267,9 @@ fn every_overlay_form_maps_its_states_relations_and_highlight() {
             );
             assert_eq!(
                 node.is_read_only(),
-                combo || snapshot.range(native).is_some(),
+                // A Combobox editor can be written, unless it is disabled.
+                combo && (projected.disabled || !node.supports_action(Action::SetTextSelection))
+                    || snapshot.range(native).is_some(),
                 "{name}"
             );
             // Only an editor keeps the focus while its option is highlighted.

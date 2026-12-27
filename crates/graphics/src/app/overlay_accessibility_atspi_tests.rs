@@ -188,6 +188,8 @@ fn the_bridge_reads_the_roles_and_flags_the_translation_writes() {
         (Role::StatusBar, "STATUS_BAR", "status bar"),
         (Role::Heading, "HEADING", "heading"),
         (Role::Image, "IMAGE", "image"),
+        (Role::Entry, "ENTRY", "entry"),
+        (Role::PasswordText, "PASSWORD_TEXT", "password text"),
     ];
     assert_eq!(entries.len(), roles.len());
     for (index, ((role, constant, name), entry)) in roles.into_iter().zip(entries).enumerate() {

@@ -476,4 +476,14 @@ fn an_editor_shows_its_committed_text_and_a_password_only_its_length() {
     let state = editor_state(app.tree(), id).unwrap();
     assert!(matches!(state.value, ShownText::Password { characters: 3 }));
     assert_eq!(state.selection, 1..3);
+    // The caret is the end that moves, also the lower one, counted alike.
+    assert_eq!(state.caret, 3);
+    app.tree_mut().set_text_field_value(id, "né😀", 1, Some(7));
+    let state = editor_state(app.tree(), id).unwrap();
+    assert_eq!((state.selection, state.caret), (1..3, 1));
+    let mut app = Mikui::new().child(TextField::new("né"));
+    let id = app.tree().get(app.tree().root()).unwrap().children[0];
+    app.tree_mut().set_text_field_value(id, "né", 1, Some(3));
+    let state = editor_state(app.tree(), id).unwrap();
+    assert_eq!((state.selection, state.caret), (1..3, 1));
 }

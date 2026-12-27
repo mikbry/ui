@@ -4,26 +4,27 @@
 //!
 //! A pattern is offered only where the element has its state, and each of its
 //! methods checks that again: a client can keep a pattern, or ask any element
-//! for its interface. What a request does is decided in
+//! for its interface. The text of an editor is served by [`text`]. What a
+//! request does is decided in
 //! [`elements`](crate::app::retained_accessibility::elements).
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use super::{mapping, Admissions, Providers};
 use crate::app::retained_accessibility::elements::{
-    self, Choice, Choices, Heard, Refusal, Request,
+    self, Choice, Choices, EditorText, Heard, Refusal, Request,
 };
 use accesskit::{Action, ActionRequest, Live, Point, Role, Toggled, TreeId, TreeUpdate};
 use accesskit_consumer::{Node, NodeId, Tree};
 use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::ptr;
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::{Arc, OnceLock, RwLock, Weak};
 use windows::core::{
     implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, BOOL, BSTR, HRESULT,
     PCWSTR,
 };
 use windows::Win32::{
-    Foundation::{E_OUTOFMEMORY, HWND, POINT},
+    Foundation::{E_ACCESSDENIED, E_OUTOFMEMORY, HWND, POINT},
     Graphics::Gdi::ClientToScreen,
     System::{
         Com::SAFEARRAY,
@@ -37,6 +38,7 @@ use windows::Win32::{
 
 mod events;
 mod nullable;
+mod text;
 use events::Changes;
 pub(super) use events::Events;
 
@@ -45,6 +47,7 @@ type ActionHandler = dyn Fn(&Arc<Admissions>, ActionRequest) + Send + Sync;
 pub(super) struct Context {
     live: RwLock<Option<WindowTree>>,
     actions: Box<ActionHandler>,
+    writer: OnceLock<Box<text::WriteHandler>>,
 }
 
 struct WindowTree {
@@ -58,8 +61,12 @@ struct WindowTree {
     choices: Choices<u64>,
     /// The triggers of that frame whose press neither opens nor closes them.
     press_apart: HashSet<u64>,
+    /// What each text editor of that frame holds, by AccessKit ID.
+    editors: HashMap<u64, EditorText>,
     /// What events were raised for, of the last presented frame.
     heard: Heard<NodeId>,
+    /// The editors of the last presented frame, likewise.
+    heard_editors: HashMap<u64, EditorText>,
 }
 
 impl Context {
@@ -79,9 +86,12 @@ impl Context {
                     paint: HashMap::new(),
                     choices: Choices::default(),
                     press_apart: HashSet::new(),
+                    editors: HashMap::new(),
                     heard: Heard::default(),
+                    heard_editors: HashMap::new(),
                 })),
                 actions: Box::new(actions),
+                writer: OnceLock::new(),
             }
         })
     }
@@ -109,7 +119,7 @@ impl Context {
         providers: Option<&Providers>,
     ) -> Events {
         self.change(providers.is_some(), |tree, changes, generation, frame| {
-            let (paint, choices, press_apart) = frame;
+            let (paint, choices, press_apart, editors) = frame;
             *generation = providers.map(|p| p.admissions.clone());
             *choices = providers.map_or_else(Choices::default, |p| {
                 p.details.choices.under(|id| p.ids.get(&id).copied())
@@ -122,6 +132,11 @@ impl Context {
                 let painted = p.details.paint.iter();
                 painted
                     .filter_map(|(id, &rank)| Some((*p.ids.get(id)?, rank)))
+                    .collect()
+            });
+            *editors = providers.map_or_else(HashMap::new, |p| {
+                let held = p.details.editors.iter();
+                held.filter_map(|(id, text)| Some((*p.ids.get(id)?, text.clone())))
                     .collect()
             });
             tree.update_and_process_changes(update, changes);
@@ -142,7 +157,12 @@ impl Context {
             &mut Tree,
             &mut Changes,
             &mut Option<Arc<Admissions>>,
-            (&mut HashMap<u64, u32>, &mut Choices<u64>, &mut HashSet<u64>),
+            (
+                &mut HashMap<u64, u32>,
+                &mut Choices<u64>,
+                &mut HashSet<u64>,
+                &mut HashMap<u64, EditorText>,
+            ),
         ),
     ) -> Events {
         let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
@@ -154,8 +174,17 @@ impl Context {
             &mut live.tree,
             &mut changes,
             &mut live.generation,
-            (&mut live.paint, &mut live.choices, &mut live.press_apart),
+            (
+                &mut live.paint,
+                &mut live.choices,
+                &mut live.press_apart,
+                &mut live.editors,
+            ),
         );
+        if presented {
+            changes.editor_changes(live.tree.state(), &live.editors, &live.heard_editors);
+            live.heard_editors.clone_from(&live.editors);
+        }
         let heard = presented.then_some(&mut live.heard);
         changes.finish(live.tree.state(), &live.choices, heard)
     }
@@ -192,6 +221,7 @@ fn unavailable() -> Error {
 }
 
 #[implement(
+    nullable::Text,
     nullable::Simple,
     nullable::Fragment,
     nullable::FragmentRoot,
@@ -375,9 +405,14 @@ fn expand(press_apart: &HashSet<u64>, node: &Node<'_>, want: bool) -> Option<Req
     ))
 }
 
-/// The text of a Combobox editor or the choice of a Select.
+/// A text editor: the mapping gives no other element this action.
+fn is_editor(node: &Node<'_>) -> bool {
+    node.data().supports_action(Action::SetTextSelection)
+}
+
+/// The choice of a Select. The text of an editor is kept beside the tree.
 fn text_value<'a>(node: &Node<'a>) -> Option<&'a str> {
-    if node.role() != Role::ComboBox {
+    if node.role() != Role::ComboBox || is_editor(node) {
         return None;
     }
     node.data().value()
@@ -392,7 +427,7 @@ fn is_dialog(node: &Node<'_>) -> bool {
 }
 
 /// Each pattern the element has, with the property that says so.
-fn patterns(node: &Node<'_>) -> [(UIA_PATTERN_ID, UIA_PROPERTY_ID, bool); 7] {
+fn patterns(node: &Node<'_>) -> [(UIA_PATTERN_ID, UIA_PROPERTY_ID, bool); 9] {
     [
         (
             UIA_InvokePatternId,
@@ -427,7 +462,17 @@ fn patterns(node: &Node<'_>) -> [(UIA_PATTERN_ID, UIA_PROPERTY_ID, bool); 7] {
         (
             UIA_ValuePatternId,
             UIA_IsValuePatternAvailablePropertyId,
-            text_value(node).is_some(),
+            text_value(node).is_some() || is_editor(node),
+        ),
+        (
+            UIA_TextPatternId,
+            UIA_IsTextPatternAvailablePropertyId,
+            is_editor(node),
+        ),
+        (
+            UIA_TextPattern2Id,
+            UIA_IsTextPattern2AvailablePropertyId,
+            is_editor(node),
         ),
     ]
 }
@@ -449,6 +494,8 @@ fn control_type(role: Role) -> UIA_CONTROLTYPE_ID {
         Role::ListBox => UIA_ListControlTypeId,
         Role::ListBoxOption => UIA_ListItemControlTypeId,
         Role::ComboBox => UIA_ComboBoxControlTypeId,
+        // For several lines too.
+        Role::TextInput | Role::PasswordInput => UIA_EditControlTypeId,
         Role::Tooltip => UIA_ToolTipControlTypeId,
         _ => UIA_GroupControlTypeId,
     }
@@ -602,6 +649,9 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 }
                 UIA_SelectionPatternId => self.to_interface::<ISelectionProvider>().cast(),
                 UIA_ValuePatternId => self.to_interface::<IValueProvider>().cast(),
+                UIA_TextPatternId | UIA_TextPattern2Id => {
+                    self.to_interface::<nullable::Text>().0.cast()
+                }
                 _ => Err(Error::empty()),
             }
         })
@@ -614,6 +664,12 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
             }
             if RELATIONS.contains(&property) {
                 return live.relation(&node, property);
+            }
+            if let Some(value) = live
+                .editor(&node)
+                .and_then(|editor| text::property(editor, property))
+            {
+                return Ok(value);
             }
             Ok(match property {
                 UIA_ControlTypePropertyId => control_type(node.role()).0.into(),
@@ -944,16 +1000,31 @@ impl ISelectionProvider_Impl for Provider_Impl {
 }
 
 impl IValueProvider_Impl for Provider_Impl {
-    fn SetValue(&self, _: &PCWSTR) -> Result<()> {
+    /// An editor queues the write. What cannot be told before it runs, such
+    /// as a filter that takes nothing, changes nothing then.
+    fn SetValue(&self, value: &PCWSTR) -> Result<()> {
+        if self.resolve(|_, node| Ok(is_editor(&node)))? {
+            return self.set_value(value);
+        }
         self.read(|node| text_value(node).map(|_| ()))?;
         Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into())
     }
 
     fn Value(&self) -> Result<BSTR> {
-        self.read(|node| text_value(node).map(BSTR::from))
+        self.resolve(|live, node| match live.editor(&node) {
+            // As a Windows password box does.
+            Some(editor) if editor.password => Err(E_ACCESSDENIED.into()),
+            Some(editor) => Ok(BSTR::from(editor.text.as_str())),
+            None => text_value(&node).map(BSTR::from).ok_or_else(unavailable),
+        })
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|node| text_value(node).map(|_| true.into()))
+        self.resolve(|live, node| match live.editor(&node) {
+            Some(editor) => Ok((!editor.writable).into()),
+            None => text_value(&node)
+                .map(|_| true.into())
+                .ok_or_else(unavailable),
+        })
     }
 }

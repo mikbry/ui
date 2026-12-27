@@ -10,6 +10,7 @@ use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use super::super::*;
+use crate::platform::NamedKey;
 use crate::types::Point;
 use crate::WgpuRendererRegistry;
 
@@ -829,4 +830,292 @@ fn a_textareas_candidate_window_follows_the_painted_caret_of_a_scrolled_line() {
             caret.size.height * 1.5
         )
     );
+}
+
+#[test]
+fn a_live_window_turns_its_input_method_on_on_macos_and_windows() {
+    let editor = host("").field;
+    for (platform, on) in [("macos", true), ("windows", true), ("linux", false)] {
+        let expected = on.then_some(editor);
+        assert_eq!(
+            live_ime_target(platform, true, Some(editor)),
+            expected,
+            "{platform}"
+        );
+        assert_eq!(live_ime_target(platform, false, Some(editor)), None);
+        assert_eq!(live_ime_target(platform, true, None), None);
+    }
+}
+
+#[test]
+fn only_a_press_the_input_method_took_is_left_alone() {
+    let taken = Key::Named(NamedKey::Process);
+    assert!(taken_by_input_method(&taken, ElementState::Pressed));
+    assert!(!taken_by_input_method(&taken, ElementState::Released));
+    let enter = Key::Named(NamedKey::Enter);
+    assert!(!taken_by_input_method(&enter, ElementState::Pressed));
+}
+
+/// As [`host`], with a textarea first.
+fn area_host(text: &str) -> Host {
+    let seen = Seen::default();
+    let log = Rc::clone(&seen);
+    let core = Mikui::new()
+        .child(Textarea::new(text).on_change(move |text| log.borrow_mut().push(text)))
+        .child(TextField::new("other"));
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let children = {
+        let core = app.core.as_ref().unwrap().borrow();
+        core.tree()
+            .get(core.tree().root())
+            .unwrap()
+            .children
+            .clone()
+    };
+    let mut host = Host {
+        app,
+        field: children[0],
+        other: children[1],
+        seen,
+    };
+    host.focus(host.field);
+    host
+}
+
+/// What one Windows message of the input method gives, as winit 0.30.13
+/// reports it, and what must be true after the turn that follows it.
+struct Message {
+    events: Vec<Ime>,
+    /// The committed text and what is marked after it.
+    committed: &'static str,
+    marked: &'static str,
+    reports: &'static [&'static str],
+    composing: bool,
+}
+
+fn message(
+    events: Vec<Ime>,
+    committed: &'static str,
+    marked: &'static str,
+    reports: &'static [&'static str],
+    composing: bool,
+) -> Message {
+    Message {
+        events,
+        committed,
+        marked,
+        reports,
+        composing,
+    }
+}
+
+fn marked(text: &str) -> Ime {
+    Ime::Preedit(text.into(), Some((text.len(), text.len())))
+}
+
+/// `WM_IME_COMPOSITION` with a result, and the end of `WM_IME_ENDCOMPOSITION`
+/// when it brings the result: an empty preedit, then the commit.
+fn result(text: &str) -> [Ime; 2] {
+    [Ime::Preedit(String::new(), None), Ime::Commit(text.into())]
+}
+
+/// Two compositions, each between its own `Enabled` and `Disabled`.
+fn twice() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(result("に").to_vec(), "Rに", "", &["Rに"], false),
+        message(vec![Ime::Disabled], "Rに", "", &["Rに"], false),
+        message(vec![Ime::Enabled], "Rに", "", &["Rに"], false),
+        message(vec![marked("ほ")], "Rに", "ほ", &["Rに"], true),
+        message(result("ほ").to_vec(), "Rにほ", "", &["Rに", "Rにほ"], false),
+        message(vec![Ime::Disabled], "Rにほ", "", &["Rに", "Rにほ"], false),
+    ]
+}
+
+/// One message commits and marks the next text, with no `Enabled` between.
+fn commit_then_next() -> Vec<Message> {
+    let mut both = result("に").to_vec();
+    both.push(marked("ほ"));
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(both, "Rに", "ほ", &["Rに"], true),
+        message(result("ほ").to_vec(), "Rにほ", "", &["Rに", "Rにほ"], false),
+        message(vec![Ime::Disabled], "Rにほ", "", &["Rに", "Rにほ"], false),
+    ]
+}
+
+/// The Korean input method: the composition ends with its result still to be
+/// read, and winit reads it in that message. The `WM_IME_COMPOSITION` that
+/// follows finds the composition ended, so winit drops it: nothing arrives.
+fn korean() -> Vec<Message> {
+    let mut end = result("한").to_vec();
+    end.push(Ime::Disabled);
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("한")], "R", "한", &[], true),
+        message(end, "R한", "", &["R한"], false),
+        // Were it sent after all, it would not be taken twice.
+        message(result("한").to_vec(), "R한", "", &["R한"], false),
+    ]
+}
+
+/// A cancel. winit sends the empty preedit, and at the end of the composition
+/// either nothing more or the empty result that it reads there.
+fn cancel() -> Vec<Message> {
+    let empty = Ime::Preedit(String::new(), None);
+    let mut end = result("").to_vec();
+    end.push(Ime::Disabled);
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![empty.clone()], "R", "", &[], false),
+        message(vec![Ime::Disabled], "R", "", &[], false),
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![empty], "R", "", &[], false),
+        message(end, "R", "", &[], false),
+    ]
+}
+
+impl Host {
+    /// Through the window's own event path, one message and then the turn.
+    fn message(&mut self, events: Vec<Ime>) {
+        for event in events {
+            self.app
+                .own_window_event(WindowEvent::Ime(event), &mut None);
+        }
+        self.app.flush_native_text_field_ime();
+    }
+}
+
+#[test]
+fn the_windows_sequences_write_and_report_each_commit_once() {
+    let scripts = [
+        ("twice", twice as fn() -> Vec<Message>),
+        ("commit then next", commit_then_next),
+        ("korean", korean),
+        ("cancel", cancel),
+    ];
+    for (name, script) in scripts {
+        for multiline in [false, true] {
+            let mut app = if multiline { area_host("R") } else { host("R") };
+            for (step, expected) in script().into_iter().enumerate() {
+                let at = format!("{name}, multiline {multiline}, step {step}");
+                app.message(expected.events);
+                // A textarea holds its marked text in the tree.
+                let marked = if multiline { expected.marked } else { "" };
+                let value = format!("{}{marked}", expected.committed);
+                assert_eq!(app.value(app.field), value, "{at}");
+                assert_eq!(app.reports(), expected.reports, "{at}");
+                assert_eq!(app.composing(), expected.composing, "{at}");
+                let shown = app.app.preedit.as_ref().is_some_and(|p| p.visible);
+                assert_eq!(shown, !expected.marked.is_empty(), "{at}");
+            }
+        }
+    }
+}
+
+/// What the window was told of its input method, in order.
+fn switches(app: &WgpuApp) -> Vec<bool> {
+    let outbox = app.outbox.clone().expect("an outbox");
+    std::iter::from_fn(|| outbox.pop())
+        .filter_map(|effect| match effect {
+            effects::Effect::Ime(on) => Some(on),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What an ended composition can still deliver.
+fn late(app: &mut Host) {
+    let mut events = result("に").to_vec();
+    events.push(Ime::Disabled);
+    app.message(events);
+}
+
+#[test]
+fn a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field() {
+    for mut app in [host("R"), area_host("R")] {
+        app.app.outbox = Some(Default::default());
+        app.message(vec![Ime::Enabled, marked("に")]);
+        app.app.handle_text_field_focus_click(Some(app.other));
+        // A live window hands the input method over to the new field here.
+        app.app.reset_native_text_field_ime(Some(app.other));
+        assert!(app.app.preedit.is_none() && !app.composing());
+        // Before the turn, and after it.
+        app.app
+            .own_window_event(WindowEvent::Ime(marked("に")), &mut None);
+        app.app.flush_native_text_field_ime();
+        assert_eq!(switches(&app.app), [false, true]);
+        late(&mut app);
+        assert_eq!(app.value(app.field), "R");
+        assert_eq!(app.value(app.other), "other");
+        assert!(app.reports().is_empty());
+
+        app.message(vec![Ime::Enabled]);
+        app.message(vec![marked("ほ")]);
+        app.message(result("ほ").to_vec());
+        assert_eq!(app.value(app.other), "otherほ");
+        assert_eq!(app.value(app.field), "R");
+    }
+}
+
+#[test]
+fn a_window_that_loses_focus_turns_the_input_method_off_and_on_again() {
+    for mut app in [host("R"), area_host("R")] {
+        app.app.outbox = Some(Default::default());
+        app.message(vec![Ime::Enabled, marked("に")]);
+        app.app
+            .own_window_event(WindowEvent::Focused(false), &mut None);
+        assert!(app.app.preedit.is_none() && !app.composing());
+        app.app.flush_native_text_field_ime();
+        assert_eq!(switches(&app.app), [false]);
+        late(&mut app);
+        assert_eq!(app.value(app.field), "R");
+        assert!(app.reports().is_empty());
+
+        // A live window asks for the field again when it has focus.
+        app.app.reset_native_text_field_ime(Some(app.field));
+        app.app.flush_native_text_field_ime();
+        assert_eq!(switches(&app.app), [true]);
+        app.message(vec![Ime::Enabled]);
+        app.message(vec![marked("ほ")]);
+        app.message(result("ほ").to_vec());
+        assert_eq!(app.value(app.field), "Rほ");
+        assert_eq!(app.reports(), ["Rほ"]);
+    }
+}
+
+#[test]
+fn the_first_enabled_counts_only_after_the_turn_that_turned_the_input_method_on() {
+    for before in [true, false] {
+        for mut app in [host("R"), area_host("R")] {
+            app.app.ime_target = None;
+            app.app.ime_session_active = false;
+            app.app.reset_native_text_field_ime(Some(app.field));
+            if before {
+                app.app
+                    .own_window_event(WindowEvent::Ime(Ime::Enabled), &mut None);
+            }
+            app.app.flush_native_text_field_ime();
+            if !before {
+                app.message(vec![Ime::Enabled]);
+            }
+            app.message(vec![marked("に")]);
+            app.message(result("に").to_vec());
+            app.message(vec![Ime::Disabled]);
+            // One that came too early leaves its composition out, whole.
+            let value = if before { "R" } else { "Rに" };
+            assert_eq!(app.value(app.field), value);
+            assert_eq!(app.reports().len(), usize::from(!before));
+            assert!(!app.composing());
+
+            app.message(vec![Ime::Enabled]);
+            app.message(vec![marked("ほ")]);
+            app.message(result("ほ").to_vec());
+            assert_eq!(app.value(app.field), format!("{value}ほ"));
+        }
+    }
 }

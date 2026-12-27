@@ -8,6 +8,7 @@ use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 use super::{Platform, PlatformError};
 use crate::components::{text_field::fire_action_reports, textarea, Mikui};
 use crate::headless::{TextEditState, TextareaEditState};
+use crate::text_access::editor_state;
 
 /// How a Cut that reached the clipboard ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,15 +21,15 @@ pub enum CutOutcome {
     /// The clipboard was written, but the focused field is no longer as it
     /// was, or a composition has begun. Nothing was deleted.
     FieldChanged,
-    /// The clipboard was written, but the field is read-only.
+    /// The clipboard was written, but the field became read-only meanwhile.
     ReadOnly,
 }
 
 /// Cut the selection of the focused `TextField` or `Textarea`.
 ///
 /// Returns `false`, writing nothing and never calling `done`, when there is
-/// nothing to cut: no focused editor or selection, a password or disabled
-/// field, or a composition in progress. A host may compose without opening one
+/// nothing to cut: no focused editor or selection, a password, disabled or
+/// read-only field, or a composition in progress. A host may compose without opening one
 /// in the tree, so `composing` says whether there is one; it is asked again
 /// when the write completes.
 ///
@@ -48,6 +49,10 @@ pub fn cut_focused_selection(
     let taken = {
         let core = core.borrow();
         focused_editor(core.tree()).and_then(|editor| {
+            // Asked only here: one that turns read-only later is reported.
+            if editor_state(core.tree(), editor.field)?.read_only {
+                return None;
+            }
             let text = editor.cut_text()?;
             Some((editor, text, core.tree().identity()))
         })
