@@ -72,7 +72,18 @@ fn describe(node: &mut Node, element: &Element, providers: &Providers) {
     }
     if let Some(value) = &element.value {
         node.set_value(value.as_str());
-        node.set_read_only();
+        if element
+            .editor
+            .as_ref()
+            .is_none_or(|editor| !editor.writable)
+        {
+            node.set_read_only();
+        }
+    }
+    // Every editor, and nothing else: its text can be selected. What it holds
+    // goes beside the tree.
+    if element.editor.is_some() {
+        node.add_action(Action::SetTextSelection);
     }
     if let Some(popup) = element.controls {
         node.set_controls(vec![id(popup)]);

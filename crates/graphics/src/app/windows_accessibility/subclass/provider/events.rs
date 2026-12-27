@@ -10,7 +10,7 @@ use super::{
     toggle_state, Context, Provider, RELATIONS,
 };
 use crate::app::retained_accessibility::elements::{
-    Announce, Choices, Control, Heard, Notice, Shown,
+    Announce, Choices, Control, EditorText, Heard, Notice, Shown,
 };
 use accesskit::{Action, Live, Role};
 use accesskit_consumer::{Node, NodeId, TreeChangeHandler, TreeState};
@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::ptr;
 use std::sync::Weak;
 use windows::core::{ComObject, IUnknown, Interface};
+#[cfg(test)]
+use windows::Win32::System::Variant::VT_BSTR;
 use windows::Win32::{System::Variant::VARIANT, UI::Accessibility::*};
 
 enum Event {
@@ -46,6 +48,22 @@ impl Events {
                 Event::Automation(id) => Some((provider, *id)),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The strings that property changes tell, old and new.
+    #[cfg(test)]
+    pub(in super::super) fn told(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::Property(_, old, new) => Some([old, new]),
+                _ => None,
+            })
+            .flatten()
+            .filter(|value| value.vt() == VT_BSTR)
+            // SAFETY: VT_BSTR selects this member; the variant owns it.
+            .map(|value| unsafe { value.Anonymous.Anonymous.Anonymous.bstrVal.to_string() })
             .collect()
     }
 
@@ -104,6 +122,38 @@ impl<'a> Changes<'a> {
             providers,
             events: Events::default(),
             relations: Vec::new(),
+        }
+    }
+
+    /// What changed in each editor of a presented frame since the last one.
+    /// A new editor tells nothing.
+    pub(super) fn editor_changes(
+        &mut self,
+        tree: &TreeState,
+        now: &HashMap<u64, EditorText>,
+        before: &HashMap<u64, EditorText>,
+    ) {
+        for (&id, editor) in now {
+            let Some(old) = before.get(&id) else {
+                continue;
+            };
+            let id = accesskit::NodeId(id);
+            let Some(node) = tree.node_by_tree_local_id(id, accesskit::TreeId::ROOT) else {
+                continue;
+            };
+            let change = editor.change_since(old);
+            if change.text {
+                if !old.password && !editor.password {
+                    let [before, after] = [old, editor].map(|text| text.text.as_str().into());
+                    let property = UIA_ValueValuePropertyId;
+                    self.push(&node, Event::Property(property, before, after));
+                }
+                self.push(&node, Event::Automation(UIA_Text_TextChangedEventId));
+            }
+            if change.selection {
+                let event = UIA_Text_TextSelectionChangedEventId;
+                self.push(&node, Event::Automation(event));
+            }
         }
     }
 
@@ -231,14 +281,9 @@ impl<'a> Changes<'a> {
             text_value(old),
             text_value(new),
         );
-        if old.role() != new.role() {
-            let types = [old, new].map(|node| control_type(node.role()).0.into());
-            let [before, after] = types;
-            self.push(
-                new,
-                Event::Property(UIA_ControlTypePropertyId, before, after),
-            );
-        }
+        // Two roles can be one control type, as a shown and a hidden password.
+        let [before, after] = [old, new].map(|node| control_type(node.role()).0);
+        self.changed(new, UIA_ControlTypePropertyId, Some(before), Some(after));
         if is_dialog(old) != is_dialog(new) {
             self.push(
                 new,

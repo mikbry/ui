@@ -993,3 +993,79 @@ fn a_combobox_and_a_code_keep_their_elements_when_the_view_runs_again() {
         frame(&mut owner);
     }
 }
+
+#[test]
+fn a_write_between_a_key_and_the_next_frame_is_taken() {
+    let seen = Seen::default();
+    let field = || {
+        Mikui::new().child(
+            TextField::new("old")
+                .id("field")
+                .accessible_name("Field")
+                .on_change(log(&seen)),
+        )
+    };
+    let mut owner = owner(field().child(Button::new("Send").on_press(|| {})));
+    let id = published(&mut owner, "Field").0;
+    let read = generation(&owner);
+    let write = |owner: &Owner, text: &str| {
+        let mut inbox = owner.inbox.lock().unwrap();
+        inbox.write(&read, id, set(text), || true)
+    };
+    owner.change(|app| {
+        app.apply_tab_press(false);
+    });
+    assert_eq!(write(&owner, "kept"), Ok(()));
+    // An action stays fenced until the next frame.
+    assert!(!owner
+        .inbox
+        .lock()
+        .unwrap()
+        .enqueue(&read, id, NativeAction::Focus));
+    frame(&mut owner);
+    assert_eq!(field_value(&owner, "field"), "kept");
+
+    // The empty tree has no element to write.
+    let read = generation(&owner);
+    let write = |owner: &Owner| {
+        let mut inbox = owner.inbox.lock().unwrap();
+        inbox.write(&read, id, set("late"), || true)
+    };
+    owner
+        .inbox
+        .lock()
+        .unwrap()
+        .publish(&owner.published.as_ref().unwrap().providers);
+    owner.inbox.lock().unwrap().invalidate();
+    assert_eq!(write(&owner), Err(WriteRefusal::Stale));
+    // Nor has a replaced tree, before a frame says so.
+    frame(&mut owner);
+    let read = generation(&owner);
+    *core(&owner).borrow_mut() = field();
+    let mut inbox = owner.inbox.lock().unwrap();
+    assert_eq!(
+        inbox.write(&read, id, set("late"), || true),
+        Err(WriteRefusal::Stale)
+    );
+}
+
+#[test]
+fn a_change_of_the_text_or_the_selection_of_an_editor_is_seen() {
+    let Editors { mut owner, .. } = every_editor();
+    for (name, first, second) in [
+        ("Field", "abcd", "abce"),
+        // Bullets of equal length compare equal.
+        ("Secret", "abcd", "abce"),
+    ] {
+        assert_eq!(write(&mut owner, name, set(first)), Ok(()));
+        let before = shown(&mut owner, name);
+        let same = shown(&mut owner, name).change_since(&before);
+        assert_eq!((same.text, same.selection), (false, false), "{name}");
+        assert_eq!(write(&mut owner, name, select(0, 1)), Ok(()));
+        let selected = shown(&mut owner, name).change_since(&before);
+        assert_eq!((selected.text, selected.selection), (false, true), "{name}");
+        assert_eq!(write(&mut owner, name, set(second)), Ok(()));
+        let written = shown(&mut owner, name).change_since(&before);
+        assert!(written.text, "{name}");
+    }
+}

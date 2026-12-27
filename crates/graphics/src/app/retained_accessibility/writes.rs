@@ -19,9 +19,14 @@ pub(in crate::app) const MAX_WRITES: usize = 64;
 pub(in crate::app) const MAX_TEXT: usize = 64 * 1024;
 
 /// What a client asks of an editor. No `Debug`, as it holds a text.
-#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+#[cfg_attr(
+    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    allow(dead_code)
+)] // Linux has no text interface yet.
 pub(in crate::app) enum Write {
     SetValue(String),
+    /// UIA has no request for it.
+    #[cfg_attr(not(test), allow(dead_code))]
     ReplaceSelection(String),
     /// Counted in the shown text, so in bullets for a password.
     Select {
@@ -51,7 +56,10 @@ impl Write {
 
 /// Why a write was not queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+#[cfg_attr(
+    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    allow(dead_code)
+)] // Linux has no text interface yet.
 pub(in crate::app) enum WriteRefusal {
     /// The element is not an editor of the frame in place.
     Stale,
@@ -100,7 +108,10 @@ struct Queued {
 /// told that it will be made.
 #[derive(Default)]
 pub(super) struct Writes {
-    pub(super) editors: Option<Arc<Editors>>,
+    /// Those of the last published frame and its generation. They outlive the
+    /// fence of an action, so that a client is not refused between a key and
+    /// the next frame. An empty tree or a closed window drops them.
+    pub(super) editors: Option<(Arc<Admissions>, Arc<Editors>)>,
     queue: VecDeque<Queued>,
     /// How many writes came before the pending action.
     pub(super) before_action: usize,
@@ -120,7 +131,10 @@ impl Writes {
 impl Inbox {
     /// Queue `write` for the editor `id` of the frame `generation`, and wake
     /// the owner. Nothing stays queued when this refuses.
-    #[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+    #[cfg_attr(
+        not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+        allow(dead_code)
+    )] // Linux has no text interface yet.
     pub(in crate::app) fn write(
         &mut self,
         generation: &Arc<Admissions>,
@@ -131,13 +145,14 @@ impl Inbox {
         if self.closed {
             return Err(WriteRefusal::Closed);
         }
-        let current = self.admissions.as_ref();
-        if !current.is_some_and(|current| Arc::ptr_eq(current, generation)) {
-            return Err(WriteRefusal::Stale);
-        }
-        let editors = self.writes.editors.as_ref();
-        let editor = editors
-            .and_then(|editors| editors.0.get(&id))
+        let editor = self
+            .writes
+            .editors
+            .as_ref()
+            .filter(|(current, _)| Arc::ptr_eq(current, generation))
+            .and_then(|(_, editors)| editors.0.get(&id))
+            // A replaced tree is gone.
+            .filter(|editor| editor.tree.strong_count() > 0)
             .ok_or(WriteRefusal::Stale)?;
         if editor.disabled {
             return Err(WriteRefusal::Disabled);

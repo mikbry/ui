@@ -30,7 +30,10 @@ pub(in crate::app) mod elements;
 mod publication;
 #[cfg(test)]
 pub(super) mod tests;
-#[cfg_attr(not(test), allow(dead_code))] // No host's text interface yet.
+#[cfg_attr(
+    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    allow(dead_code)
+)] // Linux has no text interface yet.
 pub(in crate::app) mod text_ranges;
 pub(in crate::app) mod writes;
 
@@ -141,7 +144,8 @@ impl Inbox {
     pub(super) fn publish(&mut self, providers: &Providers) {
         if !self.closed {
             self.admissions = Some(providers.admissions.clone());
-            self.writes.editors = Some(providers.editors.clone());
+            let editors = providers.editors.clone();
+            self.writes.editors = Some((providers.admissions.clone(), editors));
         }
     }
 
@@ -168,10 +172,17 @@ impl Inbox {
         true
     }
 
-    pub(super) fn invalidate(&mut self) -> Option<Request> {
+    /// Take back what a client may run now. Writes are still admitted to the
+    /// editors of the last frame: each is checked again when it runs.
+    pub(super) fn fence(&mut self) -> Option<Request> {
         self.admissions = None;
-        self.writes.editors = None;
         self.pending.take()
+    }
+
+    /// Fence, and admit no write either: no element is published.
+    pub(super) fn invalidate(&mut self) -> Option<Request> {
+        self.writes.editors = None;
+        self.fence()
     }
 
     pub(super) fn close(&mut self) {
@@ -364,7 +375,7 @@ impl Owner {
         all(target_os = "linux", feature = "linux-accessibility")
     ))]
     pub(super) fn change(&self, change: impl FnOnce(&mut WgpuApp)) {
-        self.inbox.lock().unwrap().invalidate();
+        self.inbox.lock().unwrap().fence();
         // A key that `change` types must not overtake an earlier write.
         writes::apply(&self.app, &self.inbox, usize::MAX);
         change(&mut self.app.borrow_mut());
@@ -431,7 +442,7 @@ impl Owner {
                 return None;
             }
             let before_action = inbox.writes.before_action;
-            (inbox.invalidate(), before_action)
+            (inbox.fence(), before_action)
         };
         if surface.width == 0 || surface.height == 0 {
             // A minimised window still takes writes.

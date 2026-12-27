@@ -24,7 +24,30 @@ pub(in crate::app) struct EditorText {
     pub(in crate::app) changes: u64,
 }
 
+/// What a client of a text interface is told of an editor it has read before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    allow(dead_code)
+)] // Linux has no text interface yet.
+pub(in crate::app) struct TextChange {
+    pub(in crate::app) text: bool,
+    /// The selected part or the caret.
+    pub(in crate::app) selection: bool,
+}
+
 impl EditorText {
+    #[cfg_attr(
+        not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+        allow(dead_code)
+    )]
+    pub(in crate::app) fn change_since(&self, before: &Self) -> TextChange {
+        TextChange {
+            text: self.text != before.text || self.changes != before.changes,
+            selection: self.selection != before.selection || self.caret != before.caret,
+        }
+    }
+
     pub(super) fn new(tree: &AppTree, id: NodeId, state: EditorState) -> Self {
         let (password, text, unit) = match state.value {
             ShownText::Text(text) => (false, text, 1),

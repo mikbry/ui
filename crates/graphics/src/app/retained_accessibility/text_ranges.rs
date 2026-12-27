@@ -30,7 +30,7 @@ pub(in crate::app) enum End {
 #[derive(Clone, Copy)]
 pub(in crate::app) struct Document<'a>(pub(in crate::app) &'a str);
 
-impl Document<'_> {
+impl<'a> Document<'a> {
     /// Where the units start. An empty text has one empty unit.
     fn starts(self, unit: Unit) -> Vec<usize> {
         let text = self.0;
@@ -67,6 +67,32 @@ impl Document<'_> {
             boundaries.push(self.0.len());
         }
         boundaries
+    }
+
+    /// A range kept over a change of the text: its ends on character
+    /// boundaries of this one, and not crossed.
+    pub(in crate::app) fn clamp(self, range: Range<usize>) -> Range<usize> {
+        let start = self.floor(range.start);
+        start..self.floor(range.end).max(start)
+    }
+
+    /// `range` with one end at `at`. The other goes with it rather than be
+    /// crossed.
+    pub(in crate::app) fn with_end(range: Range<usize>, end: End, at: usize) -> Range<usize> {
+        match end {
+            End::Start => at..range.end.max(at),
+            End::End => range.start.min(at)..at,
+        }
+    }
+
+    /// The text of `range`, of at most `max` UTF-16 units, with no character
+    /// cut.
+    pub(in crate::app) fn slice(self, range: Range<usize>, max: Option<usize>) -> &'a str {
+        let text = &self.0[self.clamp(range)];
+        match max {
+            Some(max) => &text[..Document(text).byte_of_utf16(max)],
+            None => text,
+        }
     }
 
     /// The last character boundary at or before `at`.
@@ -162,11 +188,7 @@ impl Document<'_> {
             End::End => range.end,
         };
         let (at, moved) = self.step(self.floor(from), unit, count);
-        let range = match end {
-            End::Start => at..range.end.max(at),
-            End::End => range.start.min(at)..at,
-        };
-        (range, moved)
+        (Self::with_end(range, end, at), moved)
     }
 
     /// The first place in `within` that reads `needle`, or the last one.
@@ -230,6 +252,12 @@ impl Document<'_> {
         });
         self.floor(byte.unwrap_or(self.0.len()))
     }
+}
+
+/// Whether a point is before the frame of an editor, in reading order. The
+/// place of a character is not known here.
+pub(in crate::app) fn before_frame(x: f64, y: f64, [x0, y0, _, y1]: [f64; 4]) -> bool {
+    y < y0 || y < y1 && x < x0
 }
 
 fn is_break(c: char) -> bool {

@@ -20,6 +20,8 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::Variant::{VARENUM, VT_ARRAY, VT_BSTR, VT_UNKNOWN};
 use windows::Win32::UI::Accessibility::*;
 
+mod text;
+
 fn hidden_window() -> HWND {
     // SAFETY: hidden system-class window created, subclassed and
     // synchronously destroyed on this same test thread.

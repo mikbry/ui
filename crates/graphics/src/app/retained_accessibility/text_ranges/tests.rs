@@ -187,3 +187,65 @@ fn utf16_offsets_stay_on_characters() {
     assert_eq!(document.byte_of_utf16(99), text.len());
     assert_eq!(Document("").byte_of_utf16(1), 0);
 }
+
+#[test]
+fn a_kept_range_is_clamped_to_the_characters_of_a_new_text() {
+    let text = format!("a{FAMILY}b");
+    let document = Document(&text);
+    let inside = 1 + "👨".len();
+    let len = text.len();
+    for (range, expected) in [
+        (0..1, 0..1),
+        (inside..len, 1..len),
+        (0..inside, 0..1),
+        (len + 3..len + 9, len..len),
+        // Crossed ends do not stay so.
+        (Range { start: len, end: 0 }, len..len),
+    ] {
+        assert_eq!(document.clamp(range.clone()), expected, "{range:?}");
+    }
+}
+
+#[test]
+fn an_end_put_past_the_other_takes_it_along() {
+    for (end, at, expected) in [
+        (End::Start, 1, 1..4),
+        (End::Start, 6, 6..6),
+        (End::End, 6, 2..6),
+        (End::End, 1, 1..1),
+    ] {
+        assert_eq!(Document::with_end(2..4, end, at), expected, "{end:?} {at}");
+    }
+}
+
+#[test]
+fn a_text_is_limited_in_utf16_units_without_a_cut_character() {
+    let text = format!("a😀{ACUTE}");
+    let all = 0..text.len();
+    for (max, expected) in [
+        (None, text.as_str()),
+        (Some(0), ""),
+        (Some(1), "a"),
+        (Some(2), "a"),
+        (Some(3), "a😀"),
+        (Some(4), "a😀"),
+        (Some(99), text.as_str()),
+    ] {
+        assert_eq!(Document(&text).slice(all.clone(), max), expected, "{max:?}");
+    }
+}
+
+#[test]
+fn a_point_is_before_a_frame_above_it_or_left_of_it() {
+    let frame = [10., 10., 50., 30.];
+    for (x, y, before) in [
+        (20., 9., true),
+        (9., 20., true),
+        (10., 10., false),
+        (60., 20., false),
+        // Left of it and below is after it.
+        (0., 30., false),
+    ] {
+        assert_eq!(before_frame(x, y, frame), before, "{x} {y}");
+    }
+}

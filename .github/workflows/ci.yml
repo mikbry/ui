@@ -395,14 +395,14 @@ jobs:
           target: 'false'
       # Every crate of the lockfile, so that the shared entry is complete.
       - run: cargo fetch --locked
-      - name: Test HWND teardown, structure changes, retained UIA providers, patterns, events and overlay mapping
+      - name: Test HWND teardown, structure changes, retained UIA providers, patterns, events, text editors and mapping
         shell: bash
         run: |
           set -euo pipefail
           # The UIA fixture needs WgpuApp even when Slug and defaults are off.
           cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
           # A missing libtest filter succeeds, and portable owner tests run
-          # even without the feature. Require all eighteen Windows cases to pass.
+          # even without the feature. Require all thirty-two Windows cases to pass.
           cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- \
             --exact --test-threads=1 --color never \
             app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level \
@@ -420,12 +420,26 @@ jobs:
             app::windows_accessibility::subclass::tests::controller_for_and_described_by_name_live_elements \
             app::windows_accessibility::subclass::tests::the_element_from_a_point_is_the_topmost_painted_one \
             app::windows_accessibility::subclass::tests::a_menu_tells_that_it_opens_and_closes \
+            app::windows_accessibility::subclass::tests::text::each_editor_has_its_type_patterns_and_value \
+            app::windows_accessibility::subclass::tests::text::a_set_value_is_shown_reported_and_told_once \
+            app::windows_accessibility::subclass::tests::text::a_refused_set_value_says_why_and_queues_nothing \
+            app::windows_accessibility::subclass::tests::text::a_password_is_written_and_never_read_back \
+            app::windows_accessibility::subclass::tests::text::a_range_selects_and_a_typed_key_replaces_it \
+            app::windows_accessibility::subclass::tests::text::ranges_move_by_units_compare_and_find \
+            app::windows_accessibility::subclass::tests::text::a_range_outlives_a_change_of_its_text_and_not_its_element \
+            app::windows_accessibility::subclass::tests::text::a_range_of_another_element_or_provider_is_refused \
+            app::windows_accessibility::subclass::tests::text::nullable_text_results_overwrite_uninitialized_output_slots \
+            app::windows_accessibility::subclass::tests::text::the_caret_range_is_active_only_with_the_focus \
+            app::windows_accessibility::uia::tests::native_ingress_accepts_only_payload_free_focus_and_click_while_live \
+            app::windows_accessibility::mapping_tests::avatar_images_and_fallbacks_are_named_without_actions \
+            app::windows_accessibility::mapping_tests::headings_keep_their_level_and_name_without_button_actions \
+            app::windows_accessibility::mapping_tests::complete_accesskit_updates_map_labels_focus_and_actions \
             app::windows_accessibility::mapping_tests::every_overlay_form_maps_to_its_own_roles \
             app::windows_accessibility::mapping_tests::every_overlay_form_maps_its_states_relations_and_highlight \
             app::windows_accessibility::mapping_tests::a_select_and_its_list_map_their_choice \
             | tee windows-uia.log
-          if ! grep -Fq 'test result: ok. 18 passed; 0 failed; 0 ignored;' windows-uia.log; then
-            echo "::error::Expected all eighteen Windows UIA regressions to pass."
+          if ! grep -Fq 'test result: ok. 32 passed; 0 failed; 0 ignored;' windows-uia.log; then
+            echo "::error::Expected all thirty-two Windows UIA regressions to pass."
             exit 1
           fi
 
