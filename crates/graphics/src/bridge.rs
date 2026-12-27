@@ -1360,6 +1360,7 @@ pub mod builtins {
                 false,
                 props["panel_size"].is_string(),
             );
+            let clipped = props["panel_size"].is_string() && stroke_color.a <= 0.0;
             if props["panel_size"].is_string() {
                 style.corner_radius = ctx.theme.tokens.spacing.radius_relaxed;
                 if !disabled && ctx.focused_node == Some(node.id) {
@@ -1367,15 +1368,20 @@ pub mod builtins {
                 }
             }
             let corner_radii = CornerRadii::all(style.corner_radius);
-            ctx.scene.quad(Quad {
-                rect,
-                fill,
-                corner_radii,
-                stroke: Some(Stroke {
-                    color: stroke_color,
-                    width: style.stroke_width.max(1.0),
-                }),
-            });
+            let stroke = Stroke {
+                color: stroke_color,
+                width: style.stroke_width.max(1.0),
+            };
+            if clipped {
+                crate::components::clipped_button_box(ctx.scene, rect, corner_radii, fill, stroke);
+            } else {
+                ctx.scene.quad(Quad {
+                    rect,
+                    fill,
+                    corner_radii,
+                    stroke: Some(stroke),
+                });
+            }
             // Review (#672 round 4): this `Custom` node can now hold
             // real keyboard focus (admitted into canvas's own
             // `focus_order`; already true on native via

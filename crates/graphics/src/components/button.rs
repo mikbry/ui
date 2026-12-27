@@ -53,8 +53,8 @@
 
 use crate::theme::{ButtonSize, ButtonState, ButtonStyle, ButtonVariant, WgpuTheme};
 use crate::types::{
-    linear_to_srgb, srgb_to_linear, Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke,
-    TextAlign, TextStyle,
+    linear_to_srgb, srgb_to_linear, Color, CornerRadii, Insets, Point, Quad, Rect, Scene, Size,
+    Stroke, TextAlign, TextStyle,
 };
 
 #[cfg(feature = "slug")]
@@ -588,6 +588,56 @@ pub fn button(
         &style,
         supports_disabled_layers,
     )
+}
+
+/// The box of a button whose idle border is transparent. As in the recipe
+/// (`background-clip: padding-box`) the fill stops inside the border, with the
+/// inner radius; a border shown on focus is a layer of its own over that.
+///
+/// A browser paints both on whole pixels, the canvas where the layout puts
+/// them. Where an edge of the box falls between two pixels, the fill reaches a
+/// fifth of the line's width under it, or the page would show between the two.
+pub(crate) fn clipped_button_box(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    fill: Color,
+    border: Stroke,
+) {
+    let inset = |edge: f32| {
+        let between = (edge - edge.round()).abs() > 0.01;
+        border.width
+            * if between && border.color.a > 0.0 {
+                0.8
+            } else {
+                1.0
+            }
+    };
+    let inner = |radius: f32| (radius - border.width).max(0.0);
+    scene.quad(Quad {
+        rect: rect.inset(Insets {
+            left: inset(rect.origin.x),
+            top: inset(rect.origin.y),
+            right: inset(rect.width_end()),
+            bottom: inset(rect.height_end()),
+        }),
+        fill,
+        corner_radii: CornerRadii {
+            top_left: inner(radii.top_left),
+            top_right: inner(radii.top_right),
+            bottom_right: inner(radii.bottom_right),
+            bottom_left: inner(radii.bottom_left),
+        },
+        stroke: None,
+    });
+    if border.color.a > 0.0 {
+        scene.quad(Quad {
+            rect,
+            fill: Color::TRANSPARENT,
+            corner_radii: radii,
+            stroke: Some(border),
+        });
+    }
 }
 
 /// The colour to paint a focus halo in. `ring` carries its CSS alpha and

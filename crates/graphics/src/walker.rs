@@ -8128,26 +8128,28 @@ fn render_button(
     if chrome != rect {
         ctx.scene.push_clip(rect);
     }
-    // The recipe clips the fill to the padding box, so where the border is
-    // transparent the fill stops inside it.
-    let clipped = sized.is_some() && !grouped && !calendar_day && quad_stroke.a <= 0.0;
-    let (fill_rect, fill_radii) = if clipped {
-        (
-            chrome.expand(-effective_stroke_width),
-            edges.radii((style.corner_radius - effective_stroke_width).max(0.0)),
-        )
+    if sized.is_some() && !grouped && !calendar_day && base_stroke.a <= 0.0 {
+        crate::components::clipped_button_box(
+            ctx.scene,
+            chrome,
+            corner_radii,
+            quad_fill,
+            Stroke {
+                color: quad_stroke,
+                width: effective_stroke_width,
+            },
+        );
     } else {
-        (chrome, corner_radii)
-    };
-    ctx.scene.quad(Quad {
-        rect: fill_rect,
-        fill: quad_fill,
-        corner_radii: fill_radii,
-        stroke: Some(Stroke {
-            color: quad_stroke,
-            width: effective_stroke_width,
-        }),
-    });
+        ctx.scene.quad(Quad {
+            rect: chrome,
+            fill: quad_fill,
+            corner_radii,
+            stroke: Some(Stroke {
+                color: quad_stroke,
+                width: effective_stroke_width,
+            }),
+        });
+    }
     if chrome != rect {
         ctx.scene.pop_clip();
     }

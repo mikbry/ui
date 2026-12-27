@@ -588,9 +588,13 @@ fn a_transparent_border_shows_the_page_round_the_fill() {
             primitive,
             Primitive::Quad(quad) if quad.rect == rect.expand(-1.0) && quad.fill.a > 0.0
         )));
-        // The focus border is painted, so the box is whole again.
+        // The focus border lies over the page, not over the fill.
         let focused = focus_first(&core, theme, BlendSpace::Linear).1;
         assert!(border(&focused, rect).0.a > 0.0);
+        assert!(!focused.primitives.iter().any(|primitive| matches!(
+            primitive,
+            Primitive::Quad(quad) if quad.rect == rect && quad.fill.a > 0.0
+        )));
     }
 }
 
@@ -606,4 +610,37 @@ fn the_chat_menu_takes_a_ring_border_in_dark_too() {
         let (rect, scene) = focus_slot(&core, "dropdown-menu-trigger", theme, BlendSpace::Linear);
         assert_eq!(border(&scene, rect).0, theme.tokens.primary_ring);
     }
+}
+
+/// The fill reaches under a painted line only at an edge between two pixels.
+#[test]
+fn a_clipped_fill_meets_its_border_without_a_gap() {
+    let fill_of = |rect: Rect, alpha: f32| {
+        let mut scene = Scene::new(Size::new(200.0, 100.0));
+        let border = crate::types::Stroke {
+            color: WgpuTheme::light().tokens.primary_ring.with_alpha(alpha),
+            width: 1.0,
+        };
+        let radii = crate::types::CornerRadii::all(8.0);
+        crate::components::clipped_button_box(
+            &mut scene,
+            rect,
+            radii,
+            WgpuTheme::light().tokens.primary,
+            border,
+        );
+        match scene.primitives[0] {
+            Primitive::Quad(quad) => (quad.rect, quad.corner_radii.top_left),
+            _ => panic!("the fill comes first"),
+        }
+    };
+    let whole = Rect::new(crate::types::Point::new(10.0, 20.0), Size::new(80.0, 32.0));
+    assert_eq!(fill_of(whole, 1.0), (whole.expand(-1.0), 7.0));
+    let between = Rect::new(crate::types::Point::new(10.0, 20.3), Size::new(80.0, 32.0));
+    let (fill, _) = fill_of(between, 1.0);
+    assert_eq!((fill.origin.x, fill.width_end()), (11.0, 89.0));
+    assert!((fill.origin.y - 21.1).abs() < 1e-3);
+    assert!((fill.height_end() - 51.5).abs() < 1e-3);
+    // Without a line there is nothing to reach under.
+    assert_eq!(fill_of(between, 0.0).0, between.expand(-1.0));
 }
