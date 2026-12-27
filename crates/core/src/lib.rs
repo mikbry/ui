@@ -76,6 +76,9 @@ pub mod overlay;
 pub mod platform;
 pub mod state;
 pub mod style;
+pub mod text_access;
+#[doc(hidden)]
+pub mod text_input_cases;
 pub mod text_selection;
 pub mod theme;
 mod views;

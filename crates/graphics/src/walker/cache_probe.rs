@@ -181,6 +181,7 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
             // Reassemble the entire trial output in paint order. The header
             // was actually dirty. Nothing here changes production eligibility.
             let mut replay = WalkOutput {
+                caret_rect: None,
                 scene: Scene::new(options.viewport),
                 hit_tests: Vec::new(),
                 layouts: Vec::new(),

@@ -206,6 +206,9 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 - `input` — `InputEvent`, `Key`, `PointerButton` (backend-neutral events).
 - `style`, `event`, `state`, `error` — supporting contracts.
 
+[Text input](docs/text-input.md) lists what works on each platform for input
+methods, writes by tools, whole-character deletion and change announcements.
+
 The [generic Dialog lifecycle](docs/dialog.md) defines shared modal transitions
 and focus restoration for DOM, Console, and native WGPU hosts.
 

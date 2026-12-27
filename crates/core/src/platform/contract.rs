@@ -93,6 +93,13 @@ pub enum PlatformEvent {
     Resized { window: WindowId, size: Size },
     /// Input for a window.
     Input { window: WindowId, event: InputEvent },
+    /// A scripted step of an input method, applied with
+    /// [`apply_composition`](super::apply_composition). Only the
+    /// [`TestPlatform`](super::TestPlatform) sends it today.
+    Composition {
+        window: WindowId,
+        event: CompositionEvent,
+    },
     /// A timer set with [`Platform::set_timer`] is due.
     Timer(TimerToken),
     /// A [`WakeHandle`] was used since the last `Wake`. A platform serves
@@ -108,6 +115,35 @@ pub enum PlatformEvent {
     Native(WindowId),
     /// What was pending is served and the loop is about to sleep.
     Waiting,
+}
+
+/// What an input method does in the focused editor. `Debug` never shows the
+/// text.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CompositionEvent {
+    /// The composing text is now `text`, and `selection` is the input
+    /// method's range within it, in bytes; its second offset places the
+    /// caret. The first one opens the composition.
+    Update {
+        text: String,
+        selection: Option<(usize, usize)>,
+    },
+    /// End the composition with this text in place of the composing one.
+    Commit(String),
+    /// End it and put the text of its start back.
+    Cancel,
+}
+
+impl std::fmt::Debug for CompositionEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Update { .. } => "Update",
+            Self::Commit(_) => "Commit",
+            Self::Cancel => "Cancel",
+        };
+        f.debug_struct(name).finish_non_exhaustive()
+    }
 }
 
 macro_rules! id_type {

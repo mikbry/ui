@@ -225,6 +225,7 @@ pub use text_field::{
 };
 pub(crate) use text_field::{glyph_offsets, nearest_caret_column, text_field_with_edges};
 pub(crate) use textarea::line_and_column as textarea_line_and_column;
+pub(crate) use textarea::textarea_composing;
 pub use textarea::{
     byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
     scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,

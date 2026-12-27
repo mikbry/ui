@@ -360,15 +360,20 @@ fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
     let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
         return;
     };
-    // The composing text is not normalised or written back until it ends.
-    if field.disabled || tree.is_composing(editor) {
+    // The composing text is not normalised or written back until it ends. A
+    // tool's write does not touch it, as it is held.
+    let composing = tree.is_composing(editor);
+    if field.disabled || composing && !matches!(input, EditorInput::Replace { .. }) {
         return;
     }
     let Some(mounted) = tree.binding::<Mounted>(root) else {
         return;
     };
     let mut model = mounted.model.clone();
-    model.apply_edit(&field.value, field.caret, field.anchor);
+    match tree.pending_text(editor) {
+        Some((value, caret, anchor)) => model.apply_edit(&value, caret, anchor),
+        None => model.apply_edit(&field.value, field.caret, field.anchor),
+    };
     match input {
         EditorInput::Insert(text) => {
             model.apply_paste(text);
@@ -376,6 +381,29 @@ fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
         EditorInput::Arrow { left, extend } => {
             model.move_slot(left == (tree.direction(editor) == Direction::Rtl), extend);
         }
+        EditorInput::Replace { range, text, taken } => {
+            if let Some((anchor, caret)) = range {
+                model.set_selection(caret, Some(anchor));
+            }
+            if !text.is_empty() {
+                // A full code has no room, which is not an error of a paste.
+                let room = model.selection().is_some() || !model.is_complete();
+                if !(model.apply_paste(text).accepted && room) {
+                    taken.set(false);
+                    return;
+                }
+            } else if model.selection().is_some() {
+                model.backspace();
+            }
+        }
+    }
+    if composing {
+        let next = (model.value().to_owned(), model.caret(), model.anchor());
+        // Holding what is there already would move the caret at the end.
+        if tree.pending_text(editor) != Some(next) {
+            tree.hold_user_text(editor, model.value(), model.caret(), model.anchor());
+        }
+        return;
     }
     // Let sync commit this edit and emit the normal change notification.
     tree.set_text_field_value(editor, model.value(), model.caret(), model.anchor());

@@ -139,7 +139,19 @@ pub struct EditorProjection {
 /// Editor operations that need the projected control's selection rules.
 pub enum EditorInput<'a> {
     Insert(&'a str),
-    Arrow { left: bool, extend: bool },
+    Arrow {
+        left: bool,
+        extend: bool,
+    },
+    /// A tool's write: `text` replaces `range`, an `(anchor, caret)`, or else
+    /// the selection. Empty text deletes it. During a composition the result
+    /// is held. `taken` turns false when the control's own rules take nothing
+    /// of the text.
+    Replace {
+        range: Option<(usize, usize)>,
+        text: &'a str,
+        taken: &'a std::cell::Cell<bool>,
+    },
 }
 
 #[derive(Default)]

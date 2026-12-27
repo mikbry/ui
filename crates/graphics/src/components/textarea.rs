@@ -16,12 +16,13 @@
 //! real glyph positions the tessellation pass will actually paint.
 //!
 //! What's still a documented v1 gap, same as before: no visual
-//! selection-highlight quads and no IME composing underline (typing,
+//! selection-highlight quads (typing,
 //! Backspace/Delete, Home/End/ArrowUp/ArrowDown navigation — including
 //! [`mikui_core::headless::TextareaEditState::move_up`]/`move_down`'s own
 //! sticky-column behavior — and Shift+Arrow selection all work correctly
-//! through the data model regardless of how it paints). `mikui-web` has
-//! neither gap (a real `<textarea>` renders both natively); `mikui-console`
+//! through the data model regardless of how it paints). A canvas host's
+//! composing text is underlined. `mikui-web`'s DOM backend has no such gap (a
+//! real `<textarea>` paints it natively); `mikui-console`
 //! has no visual caret/highlight concept to begin with.
 //!
 //! [`scroll_offset_x`]/[`scroll_offset_y`] derive the scroll position
@@ -34,7 +35,7 @@
 //! caller-adjustable state, which this v1 does not model. Known,
 //! documented gap, not a target for this round's fix.
 
-use crate::components::text_field::glyph_offsets;
+use crate::components::text_field::{composing_spans, glyph_offsets};
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_text::{FontId, TextSystem};
@@ -193,6 +194,33 @@ pub fn textarea(
     text_system: &dyn TextSystem,
     font_id: FontId,
 ) {
+    textarea_composing(
+        scene,
+        rect,
+        value,
+        caret,
+        line_height,
+        style,
+        text_system,
+        font_id,
+        None,
+    );
+}
+
+/// [`textarea`] with the composing range underlined. Returns where the painted
+/// caret is, inside the box's own clip.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn textarea_composing(
+    scene: &mut Scene,
+    rect: Rect,
+    value: &str,
+    caret: Option<usize>,
+    line_height: f32,
+    style: &InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    composing: Option<(usize, usize)>,
+) -> Option<Rect> {
     input_box(scene, rect, style);
     let text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
@@ -252,14 +280,48 @@ pub fn textarea(
         label(scene, line_rect, line.to_string(), text_style);
     }
 
+    if let Some((start, end)) = composing {
+        let mut line_start = 0;
+        for (line_index, line) in lines.iter().enumerate() {
+            let line_end = line_start + line.len();
+            let from = start.max(line_start);
+            let to = end.min(line_end);
+            // An empty composition still marks its place.
+            if from < to || (start == end && from == to) {
+                let range = (from - line_start, to - line_start);
+                for (left, right) in composing_spans(text_system, line, font_id, &text_style, range)
+                {
+                    scene.quad(Quad {
+                        rect: Rect::new(
+                            Point::new(
+                                text_rect.origin.x + left - scroll_offset_x,
+                                text_rect.origin.y + (line_index + 1) as f32 * line_height
+                                    - scroll_offset_y
+                                    - 1.0,
+                            ),
+                            Size::new((right - left).max(text_style.font_size_px * 0.125), 1.0),
+                        ),
+                        fill: style.caret_color,
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    });
+                }
+            }
+            line_start = line_end + 1;
+        }
+    }
+
+    let mut caret_rect = None;
     if let Some(((line_index, _), caret_x)) = caret_line_and_column.zip(caret_x) {
         let caret_screen_x = text_rect.origin.x + caret_x - scroll_offset_x;
         let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
+        let painted = Rect::new(
+            Point::new(caret_screen_x, caret_y),
+            Size::new(CARET_WIDTH_PX, line_height),
+        );
+        caret_rect = Some(painted.intersect(text_rect));
         scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(caret_screen_x, caret_y),
-                Size::new(CARET_WIDTH_PX, line_height),
-            ),
+            rect: painted,
             fill: style.caret_color,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
@@ -267,6 +329,7 @@ pub fn textarea(
     }
 
     scene.pop_clip();
+    caret_rect
 }
 
 #[cfg(test)]

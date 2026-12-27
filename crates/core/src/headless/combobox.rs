@@ -1,6 +1,7 @@
 use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
 use super::traits::{Focusable, KeyboardInteractable};
 use crate::overlay::{OverlayMenu, PopoverState};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Headless state for a searchable combobox (#271) — a [`super::select::Select`]
 /// plus a typed filter query. Reuses the same [`MenuList`] (navigation,
@@ -260,7 +261,7 @@ impl Focusable for Combobox {
 
 impl KeyboardInteractable for Combobox {
     /// `ArrowUp`/`ArrowDown` navigate, `Enter` confirms while open, `Backspace`
-    /// trims the query by one character, and any other single, non-control
+    /// trims the query by one grapheme cluster, and any other single, non-control
     /// character is appended to it — the same typed-character convention
     /// [`super::text_edit::TextEditState::handle_key_down`] already uses,
     /// reused here rather than inventing a second one.
@@ -272,7 +273,8 @@ impl KeyboardInteractable for Combobox {
             "Enter" => self.confirm(),
             "Backspace" => {
                 let mut query = self.query.clone();
-                query.pop();
+                let last = query.grapheme_indices(true).next_back();
+                query.truncate(last.map_or(0, |(start, _)| start));
                 self.set_query(query);
             }
             _ => {
