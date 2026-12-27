@@ -2241,14 +2241,10 @@ fn layout_subtree_inner(
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
             }
+            let style = node.resolved.at_viewport(viewport_width);
             if view_geometry::for_node(tree, id).full_width
-                || class_has_token(node, "w-full")
-                || (force_width
-                    && takes_allotted_width(
-                        node,
-                        &node.resolved.at_viewport(viewport_width),
-                        measure,
-                    ))
+                || style.width_fraction == Some(60)
+                || (force_width && takes_allotted_width(node, &style, measure))
             {
                 size.width = avail_width.max(0.0);
             }
