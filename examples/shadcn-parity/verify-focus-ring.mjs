@@ -178,7 +178,11 @@ async function canvasPixels(cdp, {row}, size) {
   let last;
   const pixels = await until(async () => {
     await frames();
-    const now = await read(paint);
+    // A software adapter can take longer than one read waits for.
+    const now = await read(paint).catch(error => {
+      if (!/Timed out reading the canvas texture/.test(error.message)) throw error;
+    });
+    if (!now) return null;
     const same = JSON.stringify(now) === last;
     last = JSON.stringify(now);
     if (!same) await delay(80);
@@ -268,14 +272,13 @@ try {
   await Promise.all(themes.map(async theme => {
     const reference = Object.fromEntries(cases.map(c => [c.id, Promise.withResolvers()]));
     const of = pane => cases.filter(c => c.panes.includes(pane));
-    // The canvas is by far the slowest pane, so two browsers share its cases.
-    const halves = [0, 1].map(half => of('canvas').filter((_, i) => i % 2 === half));
-    const [expected, dom, ...canvases] = await Promise.all([
+    // One browser draws the canvas of a theme: on a software adapter more of
+    // them only slow each other down.
+    const [expected, dom, canvas] = await Promise.all([
       collect('reference', theme, of('reference'), reference),
       collect('dom', theme, of('dom')),
-      ...halves.map(mine => collect('canvas', theme, mine, reference)),
+      collect('canvas', theme, of('canvas'), reference),
     ]);
-    const canvas = Object.assign({}, ...canvases);
     for (const item of cases) {
       const ringed = expected[item.id];
       // A reference that shows nothing would pass any pane that shows nothing.
