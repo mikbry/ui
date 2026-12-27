@@ -8,9 +8,11 @@
 //! - [`AppTree`] — arena-backed scene graph indexed by [`NodeId`].
 //! - [`Node`] / [`NodeKind`] — the runtime form of `View` / `Text` / `Button`
 //!   plus a [`NodeKind::Custom`] slot the extension registry plugs into.
-//! - [`Transform`] (#267) — a node's static rotation/scale/opacity, set
-//!   directly through [`AppTree::set_rotation`]/[`AppTree::set_scale`]/
-//!   [`AppTree::set_opacity`], independent of any animation system.
+//! - [`Transform`] (#267) — a node's static rotation/scale/opacity,
+//!   independent of any animation system. A component declares its part with
+//!   [`AppTree::declare_transform`], which follows the view; a host animates
+//!   its own with [`AppTree::set_rotation`]/[`AppTree::set_scale`]/
+//!   [`AppTree::set_opacity`], which survives a run. The two are combined.
 //! - [`ActionRegistry`] / [`ActionId`] — single-threaded callback table.
 //!   Action closures are stored once, referenced by id everywhere else
 //!   (so C and Python can register callbacks across the FFI boundary

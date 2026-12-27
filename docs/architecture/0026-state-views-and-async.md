@@ -124,6 +124,19 @@ What survives a new run: the state of the component, its resources and tasks,
 the identity of its nodes, and with it focus, scroll position, selection and
 text being typed. "Not decided" names one exception, for older browsers.
 
+A node's transform (rotation, scale, opacity) has two parts, which the tree
+keeps apart:
+
+- what a **component declares**, such as the dimming of a disabled label,
+  follows the view from run to run. A component author writes it with
+  `AppTree::declare_transform` or `declare_opacity`;
+- what a **host animates**, with `set_rotation`, `set_scale` and
+  `set_opacity`, survives a run. A view's build does not write it.
+
+What is drawn, `Node::transform`, is the two combined: the rotations added, the
+scales multiplied and the opacities multiplied. A host that reads a value to
+write it back reads `animated_transform`.
+
 A run makes the children of each node equal to the view's, with one exception: a
 child that a renderer declares (`AppTree::set_added_by_renderer`), such as the
 text field of a Combobox. It lives exactly as long as its owner. The other way,

@@ -179,7 +179,7 @@ pub(super) fn lower(
 
     // The projected control contributes neither chrome nor an extra column.
     let anchor = tree.push_view(row, recipe.anchor)?;
-    tree.set_opacity(anchor, 0.0);
+    tree.declare_opacity(anchor, 0.0);
     let mut field = TextField::new(model.value())
         .disabled(input.disabled)
         .invalid(options.invalid)
@@ -480,7 +480,7 @@ fn project(tree: &mut AppTree, root: NodeId) -> Option<()> {
     for &group in &parts.groups {
         tree.set_presentation(group, recipe.frame(mounted.invalid));
         tree.set_presentation(group, recipe.outline(mounted.invalid));
-        tree.set_opacity(
+        tree.declare_opacity(
             group,
             if mounted.disabled {
                 recipe.disabled_opacity
