@@ -2244,6 +2244,8 @@ fn layout_subtree_inner(
             let style = node.resolved.at_viewport(viewport_width);
             if view_geometry::for_node(tree, id).full_width
                 || style.width_fraction == Some(60)
+                // One that also grows keeps the space its row allots.
+                || (style.flex_grow && class_has_token(node, "w-full"))
                 || (force_width && takes_allotted_width(node, &style, measure))
             {
                 size.width = avail_width.max(0.0);
