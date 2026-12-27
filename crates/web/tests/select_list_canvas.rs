@@ -363,3 +363,39 @@ async fn a_press_beside_a_list_in_a_dialog_only_closes_it() {
     }
     page.remove();
 }
+
+#[wasm_bindgen_test]
+async fn the_thumb_of_a_list_drags_it_and_chooses_nothing() {
+    let page = page(|chosen| Mikui::new().child(select(40, chosen, false))).await;
+    page.click(page.trigger());
+    settle().await;
+    let panel = page.list()["panel"].clone();
+    let at = |i: usize| panel[i].as_f64().unwrap() as f32;
+    // On the thumb, at the panel's right edge.
+    let thumb = (at(0) + at(2) - 5., at(1) + 12.);
+    let first = page.item("Apple").1;
+
+    page.click(thumb);
+    settle().await;
+    assert!(
+        page.chosen.borrow().is_empty(),
+        "{:?}",
+        page.chosen.borrow()
+    );
+    assert!(page.open(), "a press on the thumb keeps the list");
+
+    page.down(thumb);
+    let to = (thumb.0, thumb.1 + 60.);
+    page.move_to(to, 1);
+    settle().await;
+    assert!(page.item("Apple").1 < first, "the thumb scrolls the list");
+    page.up(to);
+    settle().await;
+    assert!(page.open());
+    assert!(page.chosen.borrow().is_empty());
+    let kept = page.item("Apple").1;
+    page.move_to(thumb, 0);
+    settle().await;
+    assert_eq!(page.item("Apple").1, kept, "the release let go");
+    page.remove();
+}

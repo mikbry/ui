@@ -3778,10 +3778,19 @@ impl WgpuApp {
     /// reverse, latest-painted wins" convention for ordinary hit-testing.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
+        self.begin_thumb_drag(cursor, false)
+    }
+
+    /// `list_only` looks at the scrollbar of a Select's list alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_thumb_drag(&mut self, cursor: crate::types::Point, list_only: bool) -> bool {
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
             if !self.overlay_allows_scroll_at(scroll_id, cursor)
                 || self.core.as_ref().is_some_and(|core| {
-                    crate::select_host::hides_scrollbar(core.borrow().tree(), scroll_id)
+                    let core = core.borrow();
+                    crate::select_host::hides_scrollbar(core.tree(), scroll_id)
+                        || list_only
+                            && !crate::select_host::is_list_viewport(core.tree(), scroll_id)
                 })
             {
                 continue;
@@ -6744,6 +6753,9 @@ impl WgpuApp {
         };
         if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
+        }
+        if self.list_thumb_press(cursor) {
+            return needs_redraw;
         }
         if let Some(changed) = self.list_press(cursor) {
             self.left_press = LeftPress::Active;

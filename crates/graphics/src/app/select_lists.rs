@@ -77,8 +77,30 @@ impl WgpuApp {
         }
     }
 
+    /// A press on the open list's scrollbar thumb drags it, ahead of the
+    /// list's own press. It reaches no option.
+    pub(super) fn list_thumb_press(&mut self, cursor: Point) -> bool {
+        let began = self.over_open_list(cursor) && self.begin_thumb_drag(cursor, true);
+        if began {
+            self.lists.cancel();
+        }
+        began
+    }
+
+    fn dragging_list_thumb(&self) -> bool {
+        self.scroll_drag.as_ref().is_some_and(|(id, _)| {
+            self.core
+                .as_ref()
+                .is_some_and(|core| select_host::is_list_viewport(core.borrow().tree(), *id))
+        })
+    }
+
     /// A release of a press the list holds.
     pub(super) fn list_release(&mut self, cursor: Point) -> Option<bool> {
+        if self.dragging_list_thumb() {
+            self.scroll_drag = None;
+            return Some(false);
+        }
         if !self.lists.holding() {
             return None;
         }
@@ -100,6 +122,10 @@ impl WgpuApp {
 
     /// The pointer moved. Returns whether the tree changed.
     pub(super) fn list_moved(&mut self, cursor: Point) -> bool {
+        // A held thumb marks no item and leaves the mark that is there.
+        if self.dragging_list_thumb() {
+            return false;
+        }
         let hit = crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node);
         let now = self.list_now();
         let focus = self

@@ -90,19 +90,22 @@ fn lists() -> Vec<Specimen> {
             ));
         }
     }
-    // Only the side our list takes with room for it: no other can be asked for.
-    for (align_name, align) in FLAGS {
-        let select = entries(false)
-            .selected(1)
-            .align_item_with_trigger(align)
-            .class("w-48");
-        list.push(specimen(
-            vec![
-                ("data-side-wanted", "bottom".into()),
-                ("data-side-align", align_name.into()),
-            ],
-            select,
-        ));
+    // Our list has no side to ask for: it opens below, or above where the
+    // check puts the trigger near the lower edge. It never opens beside.
+    for side in ["bottom", "top"] {
+        for (align_name, align) in FLAGS {
+            let select = entries(false)
+                .selected(1)
+                .align_item_with_trigger(align)
+                .class("w-48");
+            list.push(specimen(
+                vec![
+                    ("data-side-wanted", side.into()),
+                    ("data-side-align", align_name.into()),
+                ],
+                select,
+            ));
+        }
     }
     list
 }

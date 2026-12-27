@@ -402,7 +402,7 @@ fn a_form_has_the_value_and_is_reset_and_required() {
             .unwrap()
             .as_string()
     };
-    assert_eq!(sent().as_deref(), Some(""));
+    assert_eq!(sent(), None, "nothing is sent without a choice");
     assert!(!form.check_validity());
     // The browser would point at the hidden input: the trigger takes over.
     assert!(!form.report_validity());
@@ -427,6 +427,208 @@ async fn a_form_reset_restores_the_first_value() {
     wait(10).await;
     assert_eq!(page.input().value(), "cherry");
     assert_eq!(page.shown_value(), "Cherry");
+}
+
+/// Put the Select of `page` in a form of its own.
+fn in_form(page: &Page) -> web_sys::HtmlFormElement {
+    let form = document().create_element("form").unwrap();
+    form.append_child(&page.host.last_element_child().unwrap())
+        .unwrap();
+    page.host.append_child(&form).unwrap();
+    form.unchecked_into()
+}
+
+/// What the form would send for `fruit`, read now.
+fn sent_by(form: &web_sys::HtmlFormElement) -> Option<String> {
+    js_sys::Function::new_with_args("form", "return new FormData(form).get('fruit')")
+        .call1(&JsValue::NULL, form)
+        .unwrap()
+        .as_string()
+}
+
+/// A listed item without a value, one with an empty value and one with a value.
+fn empties() -> Select {
+    Select::new()
+        .aria_label("Fruit")
+        .name("fruit")
+        .item(SelectOption::without_value("Choose"))
+        .item(SelectOption::new("", "None"))
+        .item(SelectOption::new("apple", "Apple"))
+}
+
+#[wasm_bindgen_test]
+fn only_a_choice_is_sent_and_an_empty_value_is_one() {
+    let page = Page::new(empties().required(true));
+    let form = in_form(&page);
+    assert_eq!(
+        sent_by(&form),
+        None,
+        "the item without a value is no choice"
+    );
+    assert!(!form.check_validity());
+    let changes = Rc::new(Cell::new(0));
+    let seen = changes.clone();
+    let listener = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
+        seen.set(seen.get() + 1);
+    });
+    form.add_event_listener_with_callback("change", listener.as_ref().unchecked_ref())
+        .unwrap();
+    press(&page.trigger());
+    press(&page.item("None"));
+    assert_eq!(sent_by(&form).as_deref(), Some(""), "a chosen empty value");
+    assert_eq!(changes.get(), 1, "the form is told of the choice");
+    assert!(
+        !form.check_validity(),
+        "required still refuses an empty value"
+    );
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    assert_eq!(sent_by(&form), None);
+    assert_eq!(changes.get(), 2);
+}
+
+#[wasm_bindgen_test]
+async fn a_reset_is_sent_at_once_with_the_built_choice() {
+    let page = Page::new(fruit().selected(3));
+    let form = in_form(&page);
+    page.trigger().focus().unwrap();
+    page.key("a");
+    // Neither a new start value nor a new order moves the built choice.
+    page.run(
+        Select::new()
+            .aria_label("Fruit")
+            .name("fruit")
+            .placeholder("Pick")
+            .item(SelectOption::new("cherry", "Cherry"))
+            .item(SelectOption::new("apple", "Apple"))
+            .item(SelectOption::new("banana", "Banana").disabled(true))
+            .item(SelectOption::new("blueberry", "Blueberry"))
+            .selected(3),
+    );
+    assert_eq!(sent_by(&form).as_deref(), Some("apple"));
+    form.reset();
+    assert_eq!(sent_by(&form).as_deref(), Some("cherry"));
+    wait(10).await;
+    assert_eq!(sent_by(&form).as_deref(), Some("cherry"));
+    assert_eq!(page.shown_value(), "Cherry");
+}
+
+#[wasm_bindgen_test]
+async fn a_reset_to_no_choice_is_sent_at_once_as_nothing() {
+    let page = Page::new(fruit());
+    let form = in_form(&page);
+    page.trigger().focus().unwrap();
+    page.key("a");
+    page.run(fruit().selected(3));
+    form.reset();
+    assert_eq!(sent_by(&form), None);
+    wait(10).await;
+    assert_eq!(sent_by(&form), None);
+    assert_eq!(page.shown_value(), "Pick");
+}
+
+#[wasm_bindgen_test]
+async fn a_reset_brings_back_the_name_and_a_cancelled_one_changes_nothing() {
+    let page = Page::new(empties().selected(2));
+    let form = in_form(&page);
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    assert_eq!(sent_by(&form), None);
+    form.reset();
+    assert_eq!(sent_by(&form).as_deref(), Some("apple"));
+    wait(10).await;
+
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    let cancel =
+        wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.prevent_default();
+        });
+    form.add_event_listener_with_callback("reset", cancel.as_ref().unchecked_ref())
+        .unwrap();
+    form.reset();
+    assert_eq!(sent_by(&form), None);
+    wait(10).await;
+    assert_eq!(sent_by(&form), None);
+    assert_eq!(page.shown_value(), "Choose");
+}
+
+#[wasm_bindgen_test]
+async fn a_row_press_does_not_choose_what_a_view_moved_under_it() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let view = |labels: [&str; 3]| {
+        let seen = calls.clone();
+        labels
+            .into_iter()
+            .fold(Select::new().aria_label("Fruit"), |select, label| {
+                select.item(SelectOption::new(label, label))
+            })
+            .on_value_change(move |value| seen.borrow_mut().push(value.to_owned()))
+    };
+    for (next, under) in [
+        (["Apple", "Cherry", "Banana"], "reordered"),
+        (["Apple", "Quince", "Cherry"], "replaced"),
+    ] {
+        let page = Page::new(view(["Apple", "Banana", "Cherry"]));
+        press(&page.trigger());
+        // Past the time after which a release alone would choose.
+        wait(450).await;
+        let pressed = page.item("Banana");
+        mouse(&pressed, "pointerdown");
+        mouse(&pressed, "mousedown");
+        page.run(view(next));
+        let now: Element = page
+            .panel()
+            .query_selector_all("[role=option]")
+            .unwrap()
+            .item(1)
+            .unwrap()
+            .unchecked_into();
+        for name in ["pointerup", "mouseup", "click"] {
+            mouse(&now, name);
+        }
+        assert!(calls.borrow().is_empty(), "{under}: {:?}", calls.borrow());
+        assert!(page.open(), "{under}");
+        press(&page.item("Cherry"));
+        assert_eq!(*calls.borrow(), ["Cherry"], "{under}");
+        calls.borrow_mut().clear();
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_open_list_gives_the_page_back_its_own_overflow() {
+    let root: HtmlElement = document().document_element().unwrap().unchecked_into();
+    let before = root.get_attribute("style");
+    let own = [
+        ("overflow-x", "clip", ""),
+        ("overflow-y", "scroll", "important"),
+        ("scrollbar-gutter", "stable both-edges", "important"),
+    ];
+    let style = root.style();
+    for (name, value, priority) in own {
+        style
+            .set_property_with_priority(name, value, priority)
+            .unwrap();
+    }
+    let page = Page::new(fruit());
+    press(&page.trigger());
+    let locked = style.get_property_value("overflow-y").unwrap();
+    press(&page.trigger());
+    let after = own.map(|(name, ..)| {
+        (
+            name,
+            style.get_property_value(name).unwrap(),
+            style.get_property_priority(name),
+        )
+    });
+    match before {
+        Some(before) => root.set_attribute("style", &before).unwrap(),
+        None => root.remove_attribute("style").unwrap(),
+    }
+    assert_eq!(locked, "hidden", "the page does not scroll under the list");
+    for ((name, value, priority), (_, is, has)) in own.into_iter().zip(after) {
+        assert_eq!((is.as_str(), has.as_str()), (value, priority), "{name}");
+    }
 }
 
 #[wasm_bindgen_test]
@@ -457,7 +659,8 @@ fn a_field_and_a_label_name_the_trigger_and_focus_it() {
     assert_eq!(label.get_attribute("for"), trigger.get_attribute("id"));
     assert!(trigger.get_attribute("aria-labelledby").is_some());
     assert!(trigger.get_attribute("aria-describedby").is_some());
-    assert_eq!(page.input().get_attribute("name").as_deref(), Some("fruit"));
+    // Named once there is a choice to send.
+    assert_eq!(page.input().get_attribute("name"), None);
     label.click();
     assert!(page.focus_is(&trigger));
     assert!(!page.open());

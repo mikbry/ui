@@ -52,8 +52,11 @@ thread_local! {
 #[derive(Default)]
 struct ScrollLock {
     count: u32,
-    saved: Vec<(HtmlElement, String, String)>,
+    saved: Option<(HtmlElement, [(String, String); 3])>,
 }
+
+/// What the lock writes on the root element.
+const LOCKED: [&str; 3] = ["overflow-x", "overflow-y", "scrollbar-gutter"];
 
 fn lock_scroll(document: &Document) {
     SCROLL_LOCK.with_borrow_mut(|lock| {
@@ -75,13 +78,13 @@ fn lock_scroll(document: &Document) {
                 .is_some_and(|width| width > f64::from(root.client_width()))
         });
         let style = root.style();
-        lock.saved.push((
-            root,
-            style.get_property_value("overflow").unwrap_or_default(),
-            style
-                .get_property_value("scrollbar-gutter")
-                .unwrap_or_default(),
-        ));
+        let own = LOCKED.map(|name| {
+            (
+                style.get_property_value(name).unwrap_or_default(),
+                style.get_property_priority(name),
+            )
+        });
+        lock.saved = Some((root, own));
         // Keep the width of the page when its scrollbar goes away.
         if scrollbar {
             let _ = style.set_property("scrollbar-gutter", "stable");
@@ -96,14 +99,13 @@ fn unlock_scroll() {
         if lock.count > 0 {
             return;
         }
-        for (root, overflow, gutter) in lock.saved.drain(..) {
+        if let Some((root, own)) = lock.saved.take() {
             let style = root.style();
-            for (name, value) in [("overflow", overflow), ("scrollbar-gutter", gutter)] {
-                let _ = if value.is_empty() {
-                    style.remove_property(name).map(drop)
-                } else {
-                    style.set_property(name, &value)
-                };
+            for (name, (value, priority)) in LOCKED.into_iter().zip(own) {
+                let _ = style.remove_property(name);
+                if !value.is_empty() {
+                    let _ = style.set_property_with_priority(name, &value, &priority);
+                }
             }
         }
     });
@@ -149,7 +151,7 @@ struct Press {
     /// with the list handles a quick release late.
     pressed_ms: f64,
     travel: f32,
-    item: Option<usize>,
+    item: Option<select::ListItem>,
     touch: bool,
 }
 
@@ -172,9 +174,14 @@ struct Host {
     nodes: RefCell<HashMap<NodeId, Element>>,
     shown: RefCell<Shown>,
     press: RefCell<Press>,
+    /// The input holds a choice, which a form submits.
+    chosen: Cell<bool>,
+    /// A reset leaves it with one.
+    built_chosen: Cell<bool>,
     /// The highlight that focus last followed, while the list is open.
     focused: Cell<Option<Option<usize>>>,
     classes: RefCell<String>,
+    name: RefCell<Option<String>>,
     syncing: Cell<bool>,
     again: Cell<bool>,
     /// Which closing is in progress; an opening ends it.
@@ -295,8 +302,11 @@ pub(super) fn render(
         nodes: RefCell::default(),
         shown: RefCell::default(),
         press: RefCell::default(),
+        chosen: Cell::new(false),
+        built_chosen: Cell::new(false),
         focused: Cell::new(None),
         classes: RefCell::new(node.class.raw().to_owned()),
+        name: RefCell::default(),
         syncing: Cell::new(false),
         again: Cell::new(false),
         leaving: Cell::new(0),
@@ -347,17 +357,28 @@ impl Host {
             // Scrolling does not bubble.
             windowed::listen_for_element(&wrapper, &wrapper, name, name == "scroll", listener)?;
         }
-        for name in ["click", "reset"] {
+        let window = self.document.default_view();
+        let document: &web_sys::EventTarget = self.document.as_ref();
+        let targets = [
+            Some(("click", document, true)),
+            Some(("reset", document, true)),
+            // After the form's own listeners, which may cancel.
+            window
+                .as_ref()
+                .map(|window| ("reset", window.as_ref(), false)),
+        ];
+        for (name, target, capture) in targets.into_iter().flatten() {
             let weak = Rc::downgrade(self);
             let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
                 if let Some(host) = weak.upgrade() {
                     match name {
-                        "reset" => host.reset(&event),
+                        "reset" if capture => host.reset(&event),
+                        "reset" => host.reset_name(&event),
                         _ => host.label_press(&event),
                     }
                 }
             });
-            windowed::listen_for_element(&wrapper, &self.document, name, true, listener)?;
+            windowed::listen_for_element(&wrapper, target, name, capture, listener)?;
         }
         Ok(())
     }
@@ -432,7 +453,7 @@ impl Host {
 
     /// Change the tree, show the change and then tell the application.
     fn change(self: &Rc<Self>, change: impl FnOnce(&mut AppTree) -> Option<ActionId>) {
-        let before = self.input.value();
+        let before = (self.chosen.get(), self.input.value());
         let action = {
             let Ok(mut tree) = self.owner.try_borrow_mut() else {
                 return;
@@ -449,7 +470,7 @@ impl Host {
             super::fire_action(&self.owner, action.index(), action.generation());
         }
         // As a form control says that the user changed it.
-        if self.input.value() != before {
+        if (self.chosen.get(), self.input.value()) != before {
             for name in ["input", "change"] {
                 let init = web_sys::EventInit::new();
                 init.set_bubbles(true);
@@ -494,15 +515,27 @@ impl Host {
         }
     }
 
+    fn list_item(&self, at: usize) -> Option<select::ListItem> {
+        let tree = self.owner.try_borrow().ok()?;
+        select::list_item(&tree, self.id, at)
+    }
+
+    /// Whether another option now stands where the press found its own.
+    fn moved_away(&self, pressed: &select::ListItem) -> bool {
+        self.list_item(pressed.index).as_ref() != Some(pressed)
+    }
+
     fn pointer_down(self: &Rc<Self>, event: &Event, part: Part) {
         let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
             return;
         };
+        let item = match part {
+            Part::Item(at) => self.list_item(at),
+            _ => None,
+        };
         let mut press = self.press.borrow_mut();
         press.touch = pointer.pointer_type() == "touch";
-        if let Part::Item(at) = part {
-            press.item = Some(at);
-        }
+        press.item = item;
     }
 
     fn mouse_down(self: &Rc<Self>, event: &Event, part: Part) {
@@ -570,7 +603,9 @@ impl Host {
                 match part {
                     Part::Item(at) => {
                         let pressed = self.press.borrow_mut().item.take();
-                        if pressed == Some(at) || virtual_click {
+                        let held =
+                            pressed.is_some_and(|item| item.index == at && !self.moved_away(&item));
+                        if held || virtual_click {
                             let id = self.id;
                             self.change(|tree| select::select(tree, id, at));
                         }
@@ -792,6 +827,8 @@ impl Host {
         let restore = Closure::once_into_js(move || {
             let Some(host) = weak.upgrade() else { return };
             if event.default_prevented() || host.input.form().as_ref() != Some(&form) {
+                // Cancelled after the name was set for the reset.
+                host.sync();
                 return;
             }
             if let Ok(mut tree) = host.owner.try_borrow_mut() {
@@ -803,6 +840,25 @@ impl Host {
             let _ = window
                 .set_timeout_with_callback_and_timeout_and_arguments_0(restore.unchecked_ref(), 0);
         }
+    }
+
+    /// The browser restores the value in the reset itself, but not the name,
+    /// which only a choice has.
+    fn reset_name(&self, event: &Event) {
+        let form = self.input.form();
+        if !event.default_prevented() && event.target() == form.map(Into::into) {
+            let _ = self.project_name(self.built_chosen.get());
+        }
+    }
+
+    /// Without a choice the input has no name, so the form sends nothing, and
+    /// `required` still holds.
+    fn project_name(&self, chosen: bool) -> Result<(), JsValue> {
+        match self.name.borrow().as_deref() {
+            Some(name) if chosen => self.input.set_name(name),
+            _ => self.input.remove_attribute("name")?,
+        }
+        Ok(())
     }
 
     /// The browser filled the hidden input, by its value or by its label.
@@ -931,15 +987,15 @@ impl Host {
             self.value.set_text_content(Some(shown));
         }
 
-        let value = select::selected_value(props).unwrap_or_default();
-        // A reset goes back to the start value by itself; keep it the input's
-        // current one, so that a cancelled reset changes nothing.
-        self.input.set_default_value(value);
-        self.input.set_value(value);
-        match props["name"].as_str() {
-            Some(name) => self.input.set_name(name),
-            None => self.input.remove_attribute("name")?,
-        }
+        // A reset restores the input's default by itself: the built choice.
+        let (built, built_chosen) = select::built_value(tree, self.id);
+        self.input.set_default_value(&built);
+        self.input
+            .set_value(select::selected_value(props).unwrap_or_default());
+        self.built_chosen.set(built_chosen);
+        self.chosen.set(!select::is_placeholder(props));
+        *self.name.borrow_mut() = props["name"].as_str().map(str::to_owned);
+        self.project_name(self.chosen.get())?;
         self.input
             .set_required(props["required"] == true || select_required(tree, self.id));
         self.input.set_disabled(disabled);
@@ -1529,7 +1585,7 @@ impl Host {
                         opening,
                         event.time_stamp() - press.pressed_ms,
                         press.travel,
-                        press.item,
+                        press.item.clone(),
                         press.touch,
                     )
                 };
@@ -1538,7 +1594,11 @@ impl Host {
                 }
                 match part {
                     // Dragged here from somewhere else.
-                    Part::Item(at) if pressed != Some(at) => {
+                    Part::Item(at)
+                        if pressed
+                            .as_ref()
+                            .is_none_or(|item| item.index != at && !self.moved_away(item)) =>
+                    {
                         let id = self.id;
                         self.change(|tree| select::release_on_item(tree, id, at, held, travel));
                     }

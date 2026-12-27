@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::position::{place_list, ListInput, ListPlacement, ListSide};
 use super::{is_list, rows, selected_index, trigger_label, Row};
 use crate::components::overlay::{self, AnchorSpec, Bounds, CloseOnFocusExit, Input};
-use crate::components::{Icon, IconLabel, LowerToTree, LoweringRegistry};
+use crate::components::{Icon, IconLabel, Identities, Identity, LowerToTree, LoweringRegistry};
 
 /// How long after the last character a search starts over.
 const SEARCH_RESET_MS: f64 = 750.;
@@ -54,6 +54,83 @@ impl RemapIds for ListPanel {
     fn remap_ids(&self, ids: &Ids) -> Self {
         Self(ids.node(self.0))
     }
+}
+
+/// Which option stands at one place of a list, as a press remembers it.
+#[derive(Clone, PartialEq)]
+pub struct ListItem {
+    pub index: usize,
+    identity: Identity,
+    /// The equal options before it.
+    before: usize,
+}
+
+/// The option at `index` of the Select `id`. A release chooses only while the
+/// same one still stands where the press found it.
+pub fn list_item(tree: &AppTree, id: NodeId, index: usize) -> Option<ListItem> {
+    let all = &tree.binding::<Identities>(id)?.0;
+    let identity = all.get(index)?.clone();
+    let before = all[..index]
+        .iter()
+        .filter(|&item| *item == identity)
+        .count();
+    Some(ListItem {
+        index,
+        identity,
+        before,
+    })
+}
+
+/// The choice a Select with a list of its own was built with, which a reset
+/// restores whatever the view says later.
+#[derive(Clone, PartialEq)]
+pub(super) struct Built {
+    item: Option<ListItem>,
+    /// How many options there were.
+    of: usize,
+}
+
+/// Where the built choice is now. `None` for a node without one.
+pub(super) fn built_choice(tree: &AppTree, id: NodeId) -> Option<Option<usize>> {
+    let built = tree.binding::<Built>(id)?;
+    let Some(item) = &built.item else {
+        return Some(None);
+    };
+    let props = props(tree, id)?;
+    let found = (0..count(props)).find(|&at| {
+        list_item(tree, id, at)
+            .is_some_and(|now| now.identity == item.identity && now.before == item.before)
+    });
+    // As for the current choice: an option named by its label alone may have a
+    // new one while their number is the same, and a choice that is gone gives
+    // way to the view's start value.
+    let renamed = matches!(item.identity, Identity::Label(_)) && built.of == count(props);
+    Some(
+        found
+            .or(renamed.then_some(item.index))
+            .or_else(|| index_of(&props["default_selected"])),
+    )
+}
+
+/// Remember the choice of a freshly lowered list, once its items are known.
+pub(super) fn keep_built(tree: &mut AppTree, id: NodeId) {
+    let item = choice(tree, id).0.and_then(|at| list_item(tree, id, at));
+    let of = props(tree, id).map_or(0, count);
+    tree.set_binding(id, Built { item, of });
+    tree.declare_own::<Built>(id);
+}
+
+/// The value a reset of the Select `id` gives its form, and whether that is a
+/// choice to submit.
+pub fn built_value(tree: &AppTree, id: NodeId) -> (String, bool) {
+    let built = built_choice(tree, id).flatten();
+    props(tree, id)
+        .zip(built)
+        .map_or_else(Default::default, |(props, at)| {
+            let meta = &props["option_meta"][at];
+            let value = meta["value"].as_str().unwrap_or_default();
+            (value.to_owned(), meta["unselected"] != true)
+        })
 }
 
 /// What a renderer measured of an open list, for [`list_placement`].
