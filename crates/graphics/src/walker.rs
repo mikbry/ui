@@ -127,10 +127,9 @@ use mikui_text::{
 use crate::balance;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
-    card, composite_over, disabled_dim, disabled_stroke_color, emit_focus_ring,
-    emit_inset_focus_ring, image as render_image_primitive, scroll_area, BlendSpace,
-    ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR,
-    FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    card, composite_over, disabled_dim, disabled_stroke_color, emit_inset_focus_ring,
+    image as render_image_primitive, scroll_area, BlendSpace, ScrollAreaViewport, StrokeDrawShape,
+    DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
@@ -3490,7 +3489,23 @@ fn paint_alert_dialog_link(
     }
     let Some(rect) = link_rect else { return };
     if ctx.focused_node == Some(link) {
-        emit_focus_ring(ctx.scene, rect, 2.0, ctx.theme.tokens.primary_ring);
+        // The browser's default link outline: a 1 px line of ring/50, 1 px
+        // outside the box.
+        let color = crate::components::halo_color(
+            ctx.theme
+                .tokens
+                .primary_ring
+                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            ctx.current_background,
+            ctx.blend_space,
+        );
+        crate::components::emit_ring(
+            ctx.scene,
+            rect.expand(1.0),
+            CornerRadii::all(3.0),
+            1.0,
+            color,
+        );
     }
     layout.insert_leaf_children(
         panel.id,
@@ -5647,12 +5662,12 @@ fn render_view(
         && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
-        emit_inset_focus_ring(
-            ctx.scene,
-            rect,
-            surface.map_or(0.0, |surface| surface.radius),
-            ctx.theme.tokens.primary_ring,
-        );
+        let radius = surface.map_or(0.0, |surface| surface.radius);
+        if is_item(tree, node.id) {
+            item_focus_ring(ctx, rect, radius, saved_background);
+        } else {
+            emit_inset_focus_ring(ctx.scene, rect, radius, ctx.theme.tokens.primary_ring);
+        }
     }
 
     ctx.current_foreground = saved_foreground;
@@ -5664,6 +5679,58 @@ fn render_view(
     });
 
     Ok(())
+}
+
+fn is_item(tree: &AppTree, node: NodeId) -> bool {
+    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(node)
+        .is_some_and(|attributes| {
+            attributes
+                .0
+                .iter()
+                .any(|(key, value)| *key == "data-slot" && value == "item")
+        })
+}
+
+/// The ring of an Item that is a link: a border in the ring colour and the
+/// halo outside it, over `outside`. Where an ancestor's clip would cut the
+/// halo, a line of the halo colour inside the box takes the place of both.
+fn item_focus_ring(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, radius: f32, outside: Color) {
+    let ring = ctx.theme.tokens.primary_ring;
+    let halo = ring.multiply_alpha(FOCUS_RING_HALO_ALPHA);
+    let outer = rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
+    let mut clips = Vec::new();
+    for primitive in &ctx.scene.primitives {
+        match primitive {
+            Primitive::PushClip(clip) | Primitive::PushClipRounded(clip, _) => clips.push(*clip),
+            Primitive::PopClip => {
+                clips.pop();
+            }
+            _ => {}
+        }
+    }
+    let cuts = |clip: &Rect| {
+        const SLACK: f32 = 0.01;
+        outer.origin.x < clip.origin.x - SLACK
+            || outer.origin.y < clip.origin.y - SLACK
+            || outer.width_end() > clip.width_end() + SLACK
+            || outer.height_end() > clip.height_end() + SLACK
+    };
+    if clips.iter().any(cuts) {
+        let color = crate::components::halo_color(halo, ctx.current_background, ctx.blend_space);
+        emit_inset_focus_ring(ctx.scene, rect, radius, color);
+        return;
+    }
+    ctx.scene.quad(Quad {
+        rect,
+        fill: Color::TRANSPARENT,
+        corner_radii: CornerRadii::all(radius),
+        stroke: Some(Stroke {
+            color: ring,
+            width: 1.0,
+        }),
+    });
+    let color = crate::components::halo_color(halo, outside, ctx.blend_space);
+    crate::components::emit_focus_ring_with_radii(ctx.scene, rect, CornerRadii::all(radius), color);
 }
 
 /// `render_card`'s own unconditional ambient-foreground cascade (#589),
@@ -6496,14 +6563,26 @@ fn render_scroll_area(
     // box; `viewport.rect`/`viewport.corner_radius` is the one pair that
     // is.
     if !node.children.is_empty() && ctx.focused_node == Some(node.id) {
-        emit_inset_focus_ring(
-            ctx.scene,
-            viewport.rect,
-            viewport.corner_radius,
+        // The line lies inside the box, over the container's fill.
+        let under = if tree
+            .presentation::<mikui_runtime::view_geometry::Frameless>(node.id)
+            .is_some()
+        {
+            ctx.current_background
+        } else {
+            crate::theme::srgb_over(
+                ctx.theme.scroll_area_container().fill,
+                ctx.current_background,
+            )
+        };
+        let color = crate::components::halo_color(
             scrollbar_style
                 .focus_ring_color
                 .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            under,
+            ctx.blend_space,
         );
+        emit_inset_focus_ring(ctx.scene, viewport.rect, viewport.corner_radius, color);
     }
 
     layouts.push(NodeLayout {
@@ -7278,6 +7357,17 @@ pub(crate) struct ButtonColorInput<'a> {
 #[path = "translucent_theme_gpu.rs"]
 mod translucent_theme_gpu;
 
+/// The halo of a sized button, at its CSS alpha. `focus_ring_color` of the
+/// resolved style is its focus border, which is not the ring colour for every
+/// variant.
+pub(crate) fn sized_focus_ring(theme: &WgpuTheme, variant: &str, inline: bool) -> Color {
+    let ring = |dark| {
+        let paint = mikui_style::button::colors(variant, dark, inline);
+        crate::theme::recipe_color(paint.focus_ring, &theme.tokens)
+    };
+    ring(false).lerp(ring(true), theme.tokens.input_idle_fill_opacity)
+}
+
 /// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
 /// the current frame (#589, promoted from `render_button`'s own inline
 /// logic so `crate::conformance`'s ancestor-aware snapshot builder can
@@ -7381,7 +7471,12 @@ pub(crate) fn button_colors(
         }
         style.idle_stroke = border(light.idle.border, dark.idle.border);
         style.active_stroke = border(light.hover.border, dark.hover.border);
-        style.focus_ring_color = resolve(light.focus_border, dark.focus_border);
+        style.focus_ring_color = if variant == "outline" {
+            // In dark this is the idle border, so it is resolved like one.
+            border(light.focus_border, dark.focus_border)
+        } else {
+            resolve(light.focus_border, dark.focus_border)
+        };
     }
     if grouped {
         style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
@@ -8004,21 +8099,16 @@ fn render_button(
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
     if focused {
+        let ring = if sized.is_some() {
+            sized_focus_ring(theme, button.variant.as_str(), inline)
+        } else {
+            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
+        };
         crate::components::emit_focus_ring_with_radii(
             ctx.scene,
             rect,
             corner_radii,
-            if sized.is_some() {
-                let dark = theme.tokens.input_idle_fill_opacity;
-                let variant = button.variant.as_str();
-                let ring = |dark| {
-                    let paint = mikui_style::button::colors(variant, dark, inline);
-                    crate::theme::recipe_color(paint.focus_ring, &theme.tokens)
-                };
-                ring(false).lerp(ring(true), dark)
-            } else {
-                style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
-            },
+            crate::components::halo_color(ring, ctx.current_background, ctx.blend_space),
         );
     }
 
@@ -16690,21 +16780,29 @@ mod tests {
             CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
         let invalid_ring = focused_ring_stroke(&mut invalid_core);
 
+        // CSS mixes the halo with the page in sRGB; `walk` paints a linear
+        // target, so the ring is solved for it.
         let theme = WgpuTheme::default();
+        let page = seed_ambient_background(&theme, None);
+        let solved = |color| crate::components::halo_color(color, page, BlendSpace::Linear);
         assert_eq!(
             valid_ring.color,
-            theme
-                .tokens
-                .primary_ring
-                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            solved(
+                theme
+                    .tokens
+                    .primary_ring
+                    .multiply_alpha(FOCUS_RING_HALO_ALPHA)
+            ),
             "a valid focused field's ring must tint the ordinary --ring color"
         );
         assert_eq!(
             invalid_ring.color,
-            theme
-                .tokens
-                .destructive
-                .multiply_alpha(theme.tokens.input_invalid_focus_ring_alpha),
+            solved(
+                theme
+                    .tokens
+                    .destructive
+                    .multiply_alpha(theme.tokens.input_invalid_focus_ring_alpha)
+            ),
             "an invalid focused field's ring must tint destructive instead, \
              matching shadcn's aria-invalid:ring-destructive/20, scaling \
              destructive's own alpha rather than replacing it outright"
@@ -18453,12 +18551,22 @@ mod tests {
                 _ => None,
             })
             .expect("focused ScrollArea must emit a stroked ring Quad");
+        // CSS mixes `ring/50` in sRGB with what is under the line, the
+        // container's fill over the page.
+        let under = crate::theme::srgb_over(
+            theme.scroll_area_container().fill,
+            seed_ambient_background(&theme, None),
+        );
         assert_eq!(
             ring.color,
-            theme
-                .tokens
-                .primary_ring
-                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            crate::components::halo_color(
+                theme
+                    .tokens
+                    .primary_ring
+                    .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                under,
+                BlendSpace::Linear,
+            ),
             "the list's focus ring must tint --ring at the same ring/50 halo \
              alpha Button/TextField already use, not the token's raw alpha"
         );

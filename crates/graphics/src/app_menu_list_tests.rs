@@ -439,11 +439,16 @@ fn cached_menu_paints_live_highlight_and_keyboard_focus() {
     use crate::types::Primitive;
     let (mut app, id, _) = fixture();
     app.update_frame();
-    let ring_color = app
-        .theme()
-        .tokens
-        .primary_ring
-        .multiply_alpha(crate::components::FOCUS_RING_HALO_ALPHA);
+    // `ring/50` mixed over the page as CSS mixes it, solved for the linear
+    // target.
+    let ring_color = crate::components::halo_color(
+        app.theme()
+            .tokens
+            .primary_ring
+            .multiply_alpha(crate::components::FOCUS_RING_HALO_ALPHA),
+        crate::walker::seed_ambient_background(app.theme(), None),
+        crate::components::BlendSpace::Linear,
+    );
     let has_ring = |app: &WgpuApp| {
         app.scene().primitives.iter().any(|primitive| {
         matches!(primitive, Primitive::Quad(quad) if quad.stroke.is_some_and(|stroke| stroke.color == ring_color))

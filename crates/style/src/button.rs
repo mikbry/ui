@@ -168,6 +168,10 @@ pub fn colors(variant: &str, dark: bool, inline: bool) -> ButtonColors {
         },
         focus_border: if destructive {
             Tint(Destructive, 0.4)
+        } else if variant == "outline" && dark {
+            // The dark border rule wins over the focus border: only the
+            // ring is added.
+            Input.into()
         } else {
             Ring.into()
         },

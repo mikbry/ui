@@ -188,10 +188,14 @@ pub(super) fn trigger(
             ctx.scene,
             rect,
             CornerRadii::all(radius),
-            ctx.theme
-                .tokens
-                .primary_ring
-                .multiply_alpha(super::FOCUS_RING_HALO_ALPHA),
+            crate::components::halo_color(
+                ctx.theme
+                    .tokens
+                    .primary_ring
+                    .multiply_alpha(super::FOCUS_RING_HALO_ALPHA),
+                ctx.current_background,
+                ctx.blend_space,
+            ),
         );
     }
     ctx.hits.push(HitTestEntry {

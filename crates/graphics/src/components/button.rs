@@ -531,6 +531,8 @@ pub fn button_with(
         style.stroke_width,
     );
     if focused {
+        // This context-free API has no backdrop to ask, so the halo keeps the
+        // CSS alpha; the tree walker resolves it with `halo_color`.
         emit_focus_ring(
             scene,
             rect,
@@ -586,6 +588,25 @@ pub fn button(
         &style,
         supports_disabled_layers,
     )
+}
+
+/// The colour to paint a focus halo in. `ring` carries its CSS alpha and
+/// `backdrop` is what lies outside the control, under the halo, not the
+/// control's own fill. CSS blends in encoded sRGB, so a linear target needs
+/// another alpha, or for a tinted colour the colour CSS shows; a
+/// `BlendSpace::SrgbDirect` target keeps the CSS alpha. Under a translucent
+/// backdrop the real pixel is unknown and the token alpha stays.
+pub(crate) fn halo_color(ring: Color, backdrop: Color, space: BlendSpace) -> Color {
+    // Theme greys come out of the colour conversion a rounding error apart.
+    // Treating them as grey keeps their halo translucent.
+    let grey = |c: Color| (c.r - c.g).abs() < 1e-3 && (c.g - c.b).abs() < 1e-3;
+    if backdrop.a < 1.0 {
+        ring
+    } else if grey(ring) && grey(backdrop) {
+        crate::theme::css_neutral_fill(ring, backdrop, space)
+    } else {
+        super::choice_card::translucent(ring, backdrop, space)
+    }
 }
 
 /// Stroke-only ring drawn outside `rect`, flush against the button's own

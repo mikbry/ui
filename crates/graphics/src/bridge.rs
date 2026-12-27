@@ -1141,7 +1141,11 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     style.corner_radius,
-                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
             let label_style = crate::types::TextStyle {
@@ -1249,7 +1253,11 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     style.corner_radius,
-                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
             let label_style = crate::types::TextStyle {
@@ -1379,7 +1387,15 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     style.corner_radius,
-                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        if props["panel_size"].is_string() {
+                            crate::walker::sized_focus_ring(ctx.theme, variant.as_str(), false)
+                        } else {
+                            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
+                        },
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
             let label_style = crate::types::TextStyle {
@@ -1515,7 +1531,11 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     style.corner_radius,
-                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
             let label_style = if preview {
@@ -1996,10 +2016,14 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     ctx.theme.panel_compact().corner_radius,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        ctx.theme
+                            .tokens
+                            .primary_ring
+                            .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
             ctx.cursor_y += rect.size.height;
@@ -2213,6 +2237,12 @@ pub mod builtins {
                 style.indicator_fill = ctx.theme.tokens.primary_foreground;
                 style.corner_radius = 4.0;
             }
+            let focused = !disabled && ctx.focused_node == Some(node.id);
+            // The focus border is the ring colour. A checked box keeps its
+            // primary border and an invalid one its own colours.
+            if focused && !(checked && !indeterminate) {
+                style.border = ctx.theme.tokens.primary_ring;
+            }
             if invalid && !checked {
                 style.border = ctx.theme.tokens.destructive;
             }
@@ -2254,15 +2284,20 @@ pub mod builtins {
             // `focus_ring_color` field of its own (unlike `ButtonStyle`/
             // `InputStyle`) — `ctx.theme.tokens.primary_ring` is the same
             // underlying token every one of those resolves to.
-            if !disabled && ctx.focused_node == Some(node.id) {
+            if focused {
+                let tokens = &ctx.theme.tokens;
+                let ring = if invalid && !checked {
+                    tokens
+                        .destructive
+                        .multiply_alpha(tokens.input_invalid_focus_ring_alpha)
+                } else {
+                    tokens.primary_ring.multiply_alpha(FOCUS_RING_HALO_ALPHA)
+                };
                 emit_focus_ring(
                     ctx.scene,
                     rect,
                     style.corner_radius,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(ring, ctx.current_background, ctx.blend_space),
                 );
             }
 
@@ -2505,10 +2540,14 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     0.0,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        ctx.theme
+                            .tokens
+                            .primary_ring
+                            .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
 
@@ -2655,10 +2694,14 @@ pub mod builtins {
                     ctx.scene,
                     rect,
                     style.track_corner_radius,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        ctx.theme
+                            .tokens
+                            .primary_ring
+                            .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
 
@@ -2861,11 +2904,15 @@ pub mod builtins {
                         fill: crate::types::Color::TRANSPARENT,
                         corner_radii: CornerRadii::all(recipe.radius + width),
                         stroke: Some(crate::types::Stroke {
-                            color: ink.multiply_alpha(if disabled {
-                                recipe.disabled_opacity
-                            } else {
-                                1.
-                            }),
+                            color: crate::components::halo_color(
+                                ink.multiply_alpha(if disabled {
+                                    recipe.disabled_opacity
+                                } else {
+                                    1.
+                                }),
+                                ctx.current_background,
+                                ctx.blend_space,
+                            ),
                             width,
                         }),
                     });
@@ -2926,10 +2973,14 @@ pub mod builtins {
                     ctx.scene,
                     trigger_rect,
                     trigger_style.corner_radius,
-                    ctx.theme
-                        .tokens
-                        .primary_ring
-                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                    crate::components::halo_color(
+                        ctx.theme
+                            .tokens
+                            .primary_ring
+                            .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
             }
 
@@ -3258,7 +3309,14 @@ pub mod builtins {
                     ctx.scene,
                     regions.thumb_rect,
                     diameter * 0.5,
-                    ctx.theme.tokens.primary_ring,
+                    crate::components::halo_color(
+                        ctx.theme
+                            .tokens
+                            .primary_ring
+                            .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
                 );
                 if clip {
                     ctx.scene.pop_clip();

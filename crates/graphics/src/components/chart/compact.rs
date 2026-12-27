@@ -460,7 +460,11 @@ pub(super) fn paint(
             ctx.scene,
             bounds,
             4.0,
-            ctx.theme.tokens.primary_ring.multiply_alpha(0.5),
+            crate::components::halo_color(
+                ctx.theme.tokens.primary_ring.multiply_alpha(0.5),
+                ctx.current_background,
+                ctx.blend_space,
+            ),
         );
     }
     if has_cursor {

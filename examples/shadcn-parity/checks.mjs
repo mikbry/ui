@@ -95,6 +95,7 @@ export const CHECKS = [
   check('empty', 26),
   check('field', 28),
   check('field-slider', 15),
+  check('focus-ring', 90),
   check('hover-card', 14),
   check('input', 13),
   check('input-form', 11),

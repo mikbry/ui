@@ -152,6 +152,8 @@ pub mod winit_platform;
 
 mod balance;
 mod fade;
+#[cfg(test)]
+mod focus_paint_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
 #[cfg(all(test, feature = "slug"))]

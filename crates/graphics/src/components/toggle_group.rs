@@ -1,6 +1,9 @@
 use crate::{
     bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable},
-    types::{CornerRadii, FontWeight, Insets, Point, Quad, Rect, Size, TextAlign, TextStyle},
+    types::{
+        Color, CornerRadii, FontWeight, Insets, Point, Quad, Rect, Size, Stroke, TextAlign,
+        TextStyle,
+    },
     walker::HitTestEntry,
 };
 use mikui_core::{components::toggle_group, error::MikuiError};
@@ -98,7 +101,23 @@ impl WgpuRenderable for ToggleRenderer {
             },
         );
         if !disabled && ctx.focused_node == Some(node.id) {
-            super::emit_focus_ring(ctx.scene, rect, radius, tokens.primary_ring);
+            // A 1 px border in the ring colour and the halo, both with the
+            // item's own corners.
+            ctx.scene.quad(Quad {
+                rect,
+                fill: Color::TRANSPARENT,
+                corner_radii: corners,
+                stroke: Some(Stroke {
+                    color: tokens.primary_ring,
+                    width: 1.0,
+                }),
+            });
+            let halo = super::halo_color(
+                tokens.primary_ring.multiply_alpha(0.5),
+                ctx.current_background,
+                ctx.blend_space,
+            );
+            super::emit_focus_ring_with_radii(ctx.scene, rect, corners, halo);
         }
         ctx.hits.push(HitTestEntry {
             rect,
