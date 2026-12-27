@@ -1,5 +1,5 @@
 // Ends one browser with its helper processes and removes its profile folder once the script that
-// launched it is gone (#1367). `withPage` in measure-input-text.mjs starts it.
+// launched it is gone (#1367). start-browser.mjs starts it.
 //
 // It waits for its stdin to close. The system closes that pipe however the
 // script ends, SIGKILL included, which no handler inside the script can see.
