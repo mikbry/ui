@@ -711,7 +711,7 @@ impl LowerToTree for Field {
         label_style.apply(tree, caption, invalid)?;
         tree.set_binding(caption, label_style);
         if disabled {
-            tree.set_opacity(caption, style.disabled_opacity);
+            tree.declare_opacity(caption, style.disabled_opacity);
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, style.error, FieldSlot::Error)?;
@@ -971,7 +971,7 @@ impl FieldGroup {
                     )?;
                     mark(tree, node, FieldSlot::Title);
                     if disabled {
-                        tree.set_opacity(node, style.disabled_opacity);
+                        tree.declare_opacity(node, style.disabled_opacity);
                     }
                 }
                 GroupItem::Description(description) => {

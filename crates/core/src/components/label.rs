@@ -117,7 +117,7 @@ impl LowerToTree for Label {
             tree.set_presentation(id, ElementAttributes(vec![("data-slot", "label".into())]));
         }
         if self.disabled {
-            tree.set_opacity(id, mikui_style::field::field().disabled_opacity);
+            tree.declare_opacity(id, mikui_style::field::field().disabled_opacity);
         }
         Ok(id)
     }

@@ -177,11 +177,12 @@ pub fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
         .rich_text(id)
         .map(|text| format!("{:?}", text.runs().collect::<Vec<_>>()));
     format!(
-        "{kind:?} class={:?} resolved={:?} direction={:?} field={:?} rich={rich:?} children={}",
+        "{kind:?} class={:?} resolved={:?} direction={:?} field={:?} rich={rich:?} transform={:?} children={}",
         node.class.raw(),
         node.resolved,
         tree.local_direction(id),
         tree.field_slot(id),
+        node.transform,
         node.children.len(),
     )
 }
