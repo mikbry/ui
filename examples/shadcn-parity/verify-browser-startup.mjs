@@ -143,6 +143,7 @@ async function run(mode, expected, maxMs, { launches = 1, deadline = 0 } = {}) {
   for (const pattern of expected) assert.match(output, pattern);
   assert.match(output, /elapsed=\d+ms pid=.*exitCode=.*signal=/);
   assert(output.length < 19000, `diagnostics must be bounded: ${output.length}`);
+  assert.match(output, /"about:blank"\]\n/, 'the page is not part of the start');
   assert(!output.includes('callback must not run'), 'failed launch must not enter the fixture callback');
   if (launches === 1) assert.doesNotMatch(output, /starting once more|failed to start twice/);
   else {
@@ -222,6 +223,24 @@ async function checkPageDeadline() {
   assert.match(output, /^callback$/m);
   assert.equal(launches.length, 2, output);
   console.log(`PASS browser startup page deadline (${Math.round(performance.now() - start)}ms)`);
+}
+
+// A browser that refuses to stop gets no second one beside it.
+async function checkRefusedStop() {
+  const { ended, output, launches } = await runScript('refused-stop', `
+    import { ChildProcess } from 'node:child_process';
+    import { withPage, closeServer } from ${JSON.stringify(measure)};
+    ChildProcess.prototype.kill = function () { this.emit('error', new Error('kill EPERM')); return false; };
+    try { await withPage('data:text/html,<html data-smoke=pass>', () => {}); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+    finally { closeServer(); }
+  `);
+  assert.deepEqual(ended, [1, null], output);
+  assert.match(output, /DevToolsActivePort within 10s/);
+  assert.match(output, /The browser could not be stopped: Chrome is still running/);
+  assert.doesNotMatch(output, /starting once more/);
+  assert.equal(launches.length, 1, output);
+  console.log('PASS browser startup refused-stop');
 }
 
 // What comes after the start is never a reason for another one.
@@ -458,6 +477,7 @@ try {
     run('cdp-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 40000, twice),
     run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 40000, twice),
     checkSecondStart(),
+    checkRefusedStop(),
     checkPageDeadline(),
     checkMeasuredColdStart(),
   ]);

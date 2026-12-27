@@ -175,7 +175,6 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
       '--remote-debugging-port=0', '--remote-allow-origins=*',
       ...EXTRA_CHROME_ARGS,
     ],
-    url,
     // A cold Linux launch can take over 10s to publish the port.
     portMs: coldStart ? 20000 : 10000,
     prefix: join(tmpdir(), 'mikui-measure-'),
@@ -184,6 +183,8 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
   const deadline = Date.now() + REAL_WAIT_MS;
   const cdp = new CdpClient(browser.ws);
   try {
+    const { errorText } = await raceTimeout(cdp.send('Page.navigate', { url }), REAL_WAIT_MS, `${url}: navigation timed out`);
+    if (errorText) throw new Error(`${url}: ${errorText}`);
     let state = null;
     while (Date.now() < deadline) {
       try {

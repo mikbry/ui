@@ -87,7 +87,6 @@ try {
     args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
       '--window-size=1280,1050', '--disable-gpu', ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean),
       '--remote-debugging-port=0'],
-    url: 'about:blank',
     portMs: 15000,
     prefix: resolve(output, 'chrome-'),
   });

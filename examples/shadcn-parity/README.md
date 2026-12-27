@@ -1407,7 +1407,8 @@ CDP connection 10 seconds.
 A browser that runs out of one of these limits before DevTools is usable is
 stopped completely and started once more, with the same limits and a line on
 stderr; every other failure ends the check at once, and no fixture is retried.
-The page deadline starts with the start that succeeded. Failures include the
+A page is opened only after its browser has started, so a page that hangs the
+browser fails the check at once, and its deadline begins there. Failures include the
 binary/arguments, elapsed time, PID, exit code/signal and at most the final
 16 KiB of stderr (7 KiB for each start when both failed). The final stream drain
 has a 1-second bound before releasing stderr; profile cleanup runs even if signal

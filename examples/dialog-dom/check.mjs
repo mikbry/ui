@@ -103,7 +103,6 @@ async function run() {
       args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
         '--disable-gpu', '--remote-debugging-port=0',
         ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)],
-      url: 'about:blank',
       portMs: 15000,
       prefix: resolve(target, 'chrome-'),
     });

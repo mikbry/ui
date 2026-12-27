@@ -30,7 +30,8 @@ const real = [performance.now, window.setTimeout, window.clearTimeout];
 let holders = 0, now = 0, last = 0, timers = new Map();
 export function hold_clock() {
     if (holders++) return;
-    now = performance.now();
+    // Whole milliseconds, so that sums of delays are exact.
+    now = 1000;
     timers.clear();
     performance.now = () => now;
     window.setTimeout = (callback, delay = 0, ...args) => {

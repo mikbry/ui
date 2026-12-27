@@ -160,7 +160,6 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise }) {
       '--remote-debugging-port=0', '--remote-allow-origins=*',
       ...EXTRA_CHROME_ARGS,
     ],
-    url: 'about:blank',
     portMs: 10000,
     prefix: join(tmpdir(), 'mikui-webgpu-smoke-'),
   });

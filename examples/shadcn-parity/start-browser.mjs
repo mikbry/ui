@@ -70,9 +70,9 @@ async function openPage(cdpPort, signal) {
 
 // One attempt, with its own profile and watcher. Resolves to `{ browser }`, or to
 // `{ failed }` once everything it started is gone again.
-async function startOnce({ chrome, args: flags, url, portMs, prefix }) {
+async function startOnce({ chrome, args: flags, portMs, prefix }) {
   const userDataDir = mkdtempSync(prefix);
-  const args = [`--user-data-dir=${userDataDir}`, ...flags, url];
+  const args = [`--user-data-dir=${userDataDir}`, ...flags, 'about:blank'];
   const started = Date.now();
   // Ends the browser and removes the folder if this script goes first. It must
   // outlive us, so it has its own process group and, as the shell ends at once,
@@ -174,17 +174,26 @@ async function startOnce({ chrome, args: flags, url, portMs, prefix }) {
       report: `${error.message}\n${diagnostics()}`,
       shortReport: `${error.message}\n${diagnostics(STDERR_LIMIT_OF_TWO)}`,
     };
-    await stop();
+    try {
+      await stop();
+      // A refused signal ends the wait in stop() too.
+      if (child.pid && child.exitCode === null && child.signalCode === null) throw new Error('Chrome is still running');
+    } catch (stopError) {
+      // No second start beside a browser that is still there.
+      failed.cause = stopError;
+      failed.report += `\nThe browser could not be stopped: ${stopError.message}`;
+    }
     return { failed };
   } finally { connection.abort(); }
   return { browser: { ws, child, stop, diagnostics, stderr: () => stderr.toString('utf8') } };
 }
 
 /**
- * Starts `chrome` with `args` on `url`, with a fresh profile folder named after
+ * Starts `chrome` with `args` on `about:blank`, with a fresh profile folder named after
  * `prefix`. Resolves to the open WebSocket of its page, the child and `stop`.
  * A start that runs out of time is stopped completely and tried once more, each
- * attempt with `portMs` for the DevTools port.
+ * attempt with `portMs` for the DevTools port. The caller opens its own page
+ * afterwards, so that a page which hangs the browser is never started again.
  */
 export async function startBrowser(options) {
   const first = await startOnce(options);
