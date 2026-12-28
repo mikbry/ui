@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use super::chars::script_name;
+use super::chars::{is_ignorable, script_name};
 use crate::font_id::{FontId, FontIdAllocator};
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::apply_transform;
@@ -76,6 +76,20 @@ struct SpanKey {
     rtl: bool,
 }
 
+impl SpanKey {
+    fn of(request: &SystemRequest<'_>) -> Self {
+        Self {
+            text: request.text.to_owned(),
+            weight: request.weight,
+            italic: request.italic,
+            language: request.language.map(str::to_owned),
+            rtl: request.rtl,
+        }
+    }
+}
+
+type SingleKey = (SpanKey, SystemFaceKey);
+
 type BreakKey = (String, Option<String>);
 
 #[derive(Clone)]
@@ -97,6 +111,8 @@ pub(crate) struct SystemState {
     /// Never thrown away: a run that a caller kept may name one.
     faces: Mutex<Faces>,
     spans: Mutex<Bounded<SpanKey, Arc<SystemShaped>>>,
+    /// Clusters asked for in one face; `None`: the face does not have it all.
+    singles: Mutex<Bounded<SingleKey, Option<Arc<SystemShaped>>>>,
     breaks: Mutex<Bounded<BreakKey, Arc<Vec<usize>>>>,
     pictures: Mutex<Bounded<(FontId, u32, u32), Option<SystemPicture>>>,
     hook: RwLock<Option<MissingGlyphHook>>,
@@ -109,6 +125,7 @@ impl Default for SystemState {
             language: RwLock::new(None),
             faces: Mutex::default(),
             spans: Mutex::new(Bounded::new(MAX_SPANS, MAX_SPAN_TEXT_BYTES)),
+            singles: Mutex::new(Bounded::new(MAX_SPANS, MAX_SPAN_TEXT_BYTES)),
             breaks: Mutex::new(Bounded::new(MAX_SPANS, MAX_SPAN_TEXT_BYTES)),
             pictures: Mutex::new(Bounded::new(MAX_PICTURES, MAX_PICTURE_BYTES)),
             hook: RwLock::new(None),
@@ -187,19 +204,42 @@ impl SystemState {
         provider: &dyn SystemFonts,
         request: &SystemRequest<'_>,
     ) -> Arc<SystemShaped> {
-        let key = SpanKey {
-            text: request.text.to_owned(),
-            weight: request.weight,
-            italic: request.italic,
-            language: request.language.map(str::to_owned),
-            rtl: request.rtl,
-        };
+        let key = SpanKey::of(request);
         if let Some(runs) = self.spans.lock().expect("spans poisoned").get(&key) {
             return runs;
         }
         let shaped = Arc::new(provider.shape(request));
         let mut spans = self.spans.lock().expect("spans poisoned");
         spans.insert(key, Arc::clone(&shaped), request.text.len());
+        shaped
+    }
+
+    /// `request` shaped with `face` alone, if that face has all of it.
+    pub(super) fn shape_in(
+        &self,
+        provider: &dyn SystemFonts,
+        request: &SystemRequest<'_>,
+        face: SystemFaceKey,
+    ) -> Option<Arc<SystemShaped>> {
+        let key = (SpanKey::of(request), face);
+        if let Some(shaped) = self.singles.lock().expect("singles poisoned").get(&key) {
+            return shaped;
+        }
+        let drawn = |byte: u32| {
+            let rest = request.text.get(byte as usize..);
+            rest.and_then(|rest| rest.chars().next())
+                .is_some_and(|c| !is_ignorable(c))
+        };
+        let shaped = provider
+            .shape_in(request, face)
+            .filter(|shaped| {
+                shaped.runs.iter().any(|run| !run.glyphs.is_empty())
+                    && shaped.runs.iter().all(|run| run.face == face)
+                    && !shaped.uncovered.iter().any(|&byte| drawn(byte))
+            })
+            .map(Arc::new);
+        let mut singles = self.singles.lock().expect("singles poisoned");
+        singles.insert(key, shaped.clone(), request.text.len());
         shaped
     }
 

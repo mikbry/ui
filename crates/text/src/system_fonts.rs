@@ -82,6 +82,14 @@ pub trait SystemFonts: Send + Sync {
     /// Shape `request`. A part that no font has is in no run, and listed.
     fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped;
 
+    /// Shape `request` with `face` alone, for a cluster that
+    /// [`shape`](Self::shape) split between faces. A part that `face` lacks is
+    /// listed, or comes in another face. `None`: not possible.
+    fn shape_in(&self, request: &SystemRequest<'_>, face: SystemFaceKey) -> Option<SystemShaped> {
+        let _ = (request, face);
+        None
+    }
+
     /// Get ready for use. May take milliseconds; a host calls it once, on a
     /// thread of its own, when it attaches the provider.
     fn warm(&self) {}

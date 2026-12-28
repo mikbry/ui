@@ -186,7 +186,7 @@ fn ellipsis(fonts: &Fonts<'_>) -> Vec<Glyph> {
     } else {
         ('…', 1)
     };
-    let mut glyph = fonts.own(c);
+    let mut glyph = fonts.own(c, 0);
     glyph.fallback_char = Some(c);
     vec![glyph; count]
 }

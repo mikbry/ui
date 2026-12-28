@@ -21,6 +21,10 @@ type Asked = (String, Option<String>, bool, u16);
 #[derive(Default)]
 struct Scripted {
     shapes: AtomicUsize,
+    /// The text and face of each shaping in one face.
+    singles: Mutex<Vec<(String, u64)>>,
+    /// The face that has every character.
+    covering: Option<u64>,
     breaks_asked: AtomicUsize,
     languages: AtomicUsize,
     pictures: AtomicUsize,
@@ -34,7 +38,12 @@ impl Scripted {
         [&self.shapes, &self.breaks_asked, &self.pictures]
             .iter()
             .map(|count| count.load(Ordering::Relaxed))
-            .sum()
+            .sum::<usize>()
+            + self.singles().len()
+    }
+
+    fn singles(&self) -> Vec<(String, u64)> {
+        self.singles.lock().unwrap().clone()
     }
 
     fn last_language(&self) -> Option<String> {
@@ -115,6 +124,39 @@ impl SystemFonts for Scripted {
             }
         }
         SystemShaped { runs, uncovered }
+    }
+
+    fn shape_in(&self, request: &SystemRequest<'_>, face: SystemFaceKey) -> Option<SystemShaped> {
+        let asked = (request.text.to_owned(), face.0);
+        self.singles.lock().unwrap().push(asked);
+        let mut glyphs = Vec::new();
+        let mut uncovered = Vec::new();
+        for (byte, c) in request.text.char_indices() {
+            // A joiner is listed, and is no reason to give up the face.
+            if c == '\u{200d}' || (Some(face.0) != self.covering && face_of(c) != face.0) {
+                uncovered.push(byte as u32);
+                continue;
+            }
+            glyphs.push(SystemGlyph {
+                glyph_id: c as u32,
+                byte: byte as u32,
+                advance: if is_mark(c) { 0.0 } else { 1.0 },
+                x_offset: 0.0,
+                y_offset: 0.0,
+            });
+        }
+        if request.rtl {
+            glyphs.reverse();
+        }
+        let run = SystemRun {
+            face,
+            color: false,
+            glyphs,
+        };
+        Some(SystemShaped {
+            runs: vec![run],
+            uncovered,
+        })
     }
 
     fn outline(&self, _face: SystemFaceKey, glyph: u32) -> Option<GlyphOutline> {
@@ -724,4 +766,122 @@ fn two_text_systems_keep_their_own_faces() {
     assert_ne!(a, b);
     assert!(!second.is_system_face(a));
     assert_eq!(first.layout("日", &spec, Some(50.0))[0].font_id, a);
+}
+
+#[test]
+fn no_line_breaks_beside_a_no_break_space() {
+    for space in ['\u{a0}', '\u{202f}', '\u{2007}'] {
+        // The system offers a break on each side of the space.
+        let (system, spec, _) = attached(Scripted {
+            breaks: vec![3, 3 + space.len_utf8()],
+            ..Scripted::default()
+        });
+        let glued = format!("日{space}本");
+        for width in [1.0, 10.0, 200.0] {
+            let runs = system.layout(&glued, &spec, Some(width));
+            assert_eq!(lines(&spec, &glued, &runs), [glued.as_str()], "{width}");
+        }
+        // The group overflows alone, and the text around it still wraps.
+        let text = format!("語{glued}{space}語 語");
+        let group = format!("{glued}{space}語");
+        let runs = system.layout(&text, &spec, Some(10.0));
+        assert_eq!(lines(&spec, &text, &runs), ["語", group.as_str(), "語"]);
+    }
+    let (system, spec, _) = attached(Scripted::default());
+    let text = "日日\u{a0}本";
+    let runs = system.layout(text, &spec, Some(22.0));
+    assert_eq!(lines(&spec, text, &runs), ["日", "日\u{a0}本"]);
+
+    let text = "10\u{202f}km 日本";
+    let width = |text: &str| {
+        let runs = system.layout(text, &spec, None);
+        let glyphs = runs.iter().flat_map(|run| &run.glyphs);
+        glyphs.map(|glyph| glyph.x_advance_px).sum::<f32>()
+    };
+    let runs = system.layout(text, &spec, Some(width("10\u{202f}km") + 0.5));
+    assert_eq!(lines(&spec, text, &runs), ["10\u{202f}km", "日本"]);
+    // Narrower than the group, it is cut only away from the space.
+    let runs = system.layout(text, &spec, Some(width("10\u{202f}km") - 0.5));
+    assert_eq!(lines(&spec, text, &runs), ["10\u{202f}k", "m 日", "本"]);
+}
+
+/// The face and characters of each run that draws cluster `cluster`.
+fn faces_of(system: &CompositeTextSystem, runs: &[LayoutRun], cluster: u32) -> Vec<(u64, String)> {
+    runs.iter()
+        .filter_map(|run| {
+            let text: String = run
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.cluster == cluster)
+                .map(|g| g.fallback_char.or(char::from_u32(g.glyph_id)).unwrap())
+                .collect();
+            let face = system.system.face_key(run.font_id).map_or(0, |key| key.0);
+            (!text.is_empty()).then_some((face, text))
+        })
+        .collect()
+}
+
+#[test]
+fn a_cluster_of_two_faces_is_asked_again_in_one() {
+    // The base's face is tried first, also where it is drawn last.
+    for (text, covering, asked) in [
+        ("日\u{651}", JAPANESE, vec![JAPANESE]),
+        ("日\u{651}", ARABIC, vec![JAPANESE, ARABIC]),
+        ("م\u{300}", OTHER, vec![ARABIC, OTHER]),
+    ] {
+        let (system, spec, provider) = attached(Scripted {
+            covering: Some(covering),
+            ..Scripted::default()
+        });
+        let runs = system.layout(text, &spec, None);
+        let faces = faces_of(&system, &runs, 0);
+        assert_eq!(faces.len(), 1, "{text:?}");
+        assert_eq!(faces[0].0, covering, "{text:?}");
+        assert_eq!(faces[0].1.chars().count(), 2, "{text:?}");
+        let asked: Vec<_> = asked.iter().map(|&f| (text.to_owned(), f)).collect();
+        assert_eq!(provider.singles(), asked, "{text:?}");
+        let calls = provider.calls();
+        assert_eq!(system.layout(text, &spec, None), runs);
+        system.layout(text, &spec, Some(1.0));
+        assert_eq!(provider.calls(), calls, "measured text asks nothing");
+    }
+}
+
+#[test]
+fn a_cluster_that_no_one_face_has_is_one_box() {
+    let (system, spec, provider) = attached(Scripted::default());
+    let text = "A日\u{651}B";
+    let (runs, clusters) = system.layout_with_clusters(text, &spec, None);
+    assert_covers(text, &clusters.unwrap());
+    assert_eq!(faces_of(&system, &runs, 1), [(0, "日".to_owned())]);
+    assert_eq!(runs[1].font_id, FontId::BITMAP);
+    assert_eq!(provider.singles().len(), 2);
+    let calls = provider.calls();
+    system.layout(text, &spec, Some(5.0));
+    assert_eq!(provider.calls(), calls, "that no face has it is kept too");
+}
+
+#[test]
+fn a_mark_merged_into_a_cluster_shares_its_face() {
+    // The alef has no glyph of its own, and its mark is of a third face.
+    let text = "بلا\u{300}ب";
+    for covering in [Some(OTHER), None] {
+        let (system, spec, provider) = attached(Scripted {
+            covering,
+            ..Scripted::default()
+        });
+        let (runs, clusters) = system.layout_with_clusters(text, &spec, None);
+        assert_covers(text, &clusters.unwrap());
+        assert_eq!(provider.singles()[0], ("لا\u{300}".to_owned(), ARABIC));
+        let faces = faces_of(&system, &runs, 1);
+        assert_eq!(faces.len(), 1, "{faces:?}");
+        assert_eq!(faces[0].0, covering.unwrap_or(0));
+    }
+}
+
+#[test]
+fn a_cluster_of_one_face_asks_nothing_more() {
+    let (system, spec, provider) = attached(Scripted::default());
+    system.layout("日本 مر ก\u{e34} 👨\u{200d}👩 e\u{1ab0}", &spec, None);
+    assert_eq!(provider.singles(), []);
 }

@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::chars::{breaks_around, never_ends_line, never_starts_line};
 use super::units::Unit;
+use crate::wrap::is_nonbreaking_space;
 
 /// A text measured here must fit the width it was measured at, though its
 /// advances are summed there in visual order and here in source order.
@@ -23,11 +24,14 @@ pub(super) fn is_space(text: &str, unit: &Unit) -> bool {
 ///
 /// Public for rich text, as [`wrap_clusters`] is.
 pub fn may_break_before(previous: char, next: char, given: bool) -> bool {
+    // A no-break space holds both neighbors, whatever else allows a break.
+    let glued = is_nonbreaking_space(previous) || is_nonbreaking_space(next);
     crate::wrap::is_rich_wrap_whitespace(previous)
-        || given
-        || ((breaks_around(previous) || breaks_around(next))
-            && !never_ends_line(previous)
-            && !never_starts_line(next))
+        || (!glued
+            && (given
+                || ((breaks_around(previous) || breaks_around(next))
+                    && !never_ends_line(previous)
+                    && !never_starts_line(next))))
 }
 
 /// The lines of one paragraph of `count` clusters, as ranges of them.
@@ -49,6 +53,8 @@ pub fn wrap_clusters(
     };
     let space = |at: usize| crate::wrap::is_rich_wrap_whitespace(first(at));
     let may_break = |at: usize| may_break_before(first(at - 1), first(at), given(at));
+    let may_cut =
+        |at: usize| !is_nonbreaking_space(first(at - 1)) && !is_nonbreaking_space(first(at));
     let mut lines = Vec::new();
     let mut from = 0;
     while from < count {
@@ -65,12 +71,15 @@ pub fn wrap_clusters(
             to += 1;
         }
         // A space that did not fit is a break by itself. A word wider than
-        // the box is cut between clusters.
+        // the box is cut between clusters, but not beside a no-break space:
+        // what such spaces hold together overflows.
         if to < count && !space(to) {
             to = (from + 1..=to)
                 .rev()
                 .find(|&at| may_break(at))
-                .unwrap_or(to);
+                .or_else(|| (from + 1..=to).rev().find(|&at| may_cut(at)))
+                .or_else(|| (to + 1..count).find(|&at| space(at) || may_cut(at)))
+                .unwrap_or(count);
         }
         let mut end = to;
         while to < count && end > from && space(end - 1) {

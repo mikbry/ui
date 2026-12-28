@@ -550,3 +550,44 @@ fn rich_text_breaks_where_the_system_says() {
         .min();
     assert_eq!(first_of_second, Some(THAI_BREAK.chars().count()));
 }
+
+#[test]
+fn rich_text_keeps_a_no_break_space_with_its_neighbors() {
+    use mikui_runtime::rich_text::RichText;
+
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    let prepare = |markup: &str| {
+        crate::rich_text::PreparedRichText::new(
+            &RichText::from_markup(markup),
+            &fonts.text_system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+    };
+    let count = |markup: &str, width: f32| {
+        let layout = prepare(markup).layout(Some(width), crate::types::TextAlign::Start);
+        layout.lines
+    };
+    for markup in ["日\u{a0}本", "<b>日</b>\u{a0}本", "日<b>\u{202f}</b>本"] {
+        let prepared = prepare(markup);
+        let whole = prepared.layout(None, crate::types::TextAlign::Start).width;
+        let narrowest = prepared.min_content_width();
+        assert!((narrowest - whole).abs() < 0.01, "{markup:?} {narrowest}");
+        for width in [1.0, narrowest, 4.0 * whole] {
+            assert_eq!(count(markup, width), 1, "{markup:?} {width}");
+        }
+    }
+    let group = prepare("10\u{202f}km").min_content_width();
+    assert_eq!(count("10\u{202f}km 日本", group + 0.5), 2);
+    // Both groups are whole at the width of the widest.
+    let markup = "10\u{202f}km 日\u{2007}本";
+    assert_eq!(count(markup, prepare(markup).min_content_width()), 2);
+}

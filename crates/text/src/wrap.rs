@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-fn is_nonbreaking_space(ch: char) -> bool {
+pub(crate) fn is_nonbreaking_space(ch: char) -> bool {
     matches!(ch, '\u{00a0}' | '\u{202f}' | '\u{2007}')
 }
 

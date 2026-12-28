@@ -109,6 +109,14 @@ pub fn shape(request: &ShapeRequest<'_>) -> Shaped {
     imp::shape(request)
 }
 
+/// Shape a text from `face`, one that [`shape`] returned; its weight and
+/// slant stand, not those of the request. What the face lacks the system may
+/// still take from another face, as the runs say. `None` for a face that does
+/// not exist, and where shaping fails.
+pub fn shape_in(request: &ShapeRequest<'_>, face: FaceId) -> Option<Shaped> {
+    imp::shape_in(request, face)
+}
+
 /// The outline of a glyph. An empty one is a space. `None` for a face or a
 /// glyph that does not exist, and for a glyph that only has a picture.
 pub fn outline(face: FaceId, glyph: u32) -> Option<Vec<PathCommand>> {

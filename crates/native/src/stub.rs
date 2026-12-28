@@ -38,6 +38,10 @@ pub(crate) mod system_text {
         Shaped::default()
     }
 
+    pub(crate) fn shape_in(_request: &ShapeRequest<'_>, _face: FaceId) -> Option<Shaped> {
+        None
+    }
+
     pub(crate) fn outline(_face: FaceId, _glyph: u32) -> Option<Vec<PathCommand>> {
         None
     }

@@ -477,7 +477,9 @@ unsafe fn color_advance_scales(font: CFTypeRef, glyphs: &[u16]) -> Option<Vec<f6
 
 pub(crate) fn shape(request: &ShapeRequest<'_>) -> Shaped {
     // A failed call covers nothing, and says so.
-    try_shape(request).unwrap_or_else(|| Shaped {
+    let shaped =
+        base_font(request.weight, request.italic).and_then(|font| try_shape(request, font));
+    shaped.unwrap_or_else(|| Shaped {
         runs: Vec::new(),
         uncovered: request
             .text
@@ -487,7 +489,12 @@ pub(crate) fn shape(request: &ShapeRequest<'_>) -> Shaped {
     })
 }
 
-fn try_shape(request: &ShapeRequest<'_>) -> Option<Shaped> {
+pub(crate) fn shape_in(request: &ShapeRequest<'_>, id: FaceId) -> Option<Shaped> {
+    try_shape(request, face(id)?.font)
+}
+
+/// `font` is a kept font: a base font or a registered face.
+fn try_shape(request: &ShapeRequest<'_>, font: CFTypeRef) -> Option<Shaped> {
     if request.text.is_empty() {
         return Some(Shaped::default());
     }
@@ -503,7 +510,6 @@ fn try_shape(request: &ShapeRequest<'_>) -> Option<Shaped> {
         }
     }
     let text = string(&units)?;
-    let font = base_font(request.weight, request.italic)?;
     let language = request
         .language
         .and_then(|language| string(&language.encode_utf16().collect::<Vec<_>>()));

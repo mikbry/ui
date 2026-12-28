@@ -9,7 +9,7 @@ use super::state::Attached;
 use crate::bidi::{bidi_class, l4_mirror, BidiClass, BidiInfo};
 use crate::bitmap::{bitmap_glyph, bitmap_scale, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX};
 use crate::bitmap::{is_fallback_glyph, normalize_bitmap_char};
-use crate::system_fonts::SystemRequest;
+use crate::system_fonts::{SystemFaceKey, SystemGlyph, SystemRequest};
 use crate::TextSystem;
 use crate::{CompositeTextSystem, FontId, GlyphFormat, LayoutSpec, TextRenderClass};
 
@@ -85,8 +85,8 @@ impl Fonts<'_> {
         resolver.select(c, self.spec).target == FontId::BITMAP
     }
 
-    pub(super) fn own(&self, c: char) -> Glyph {
-        self.own_glyph(c, true, 0)
+    pub(super) fn own(&self, c: char, level: u8) -> Glyph {
+        self.own_glyph(c, true, level)
     }
 
     fn bitmap_glyph(&self, glyph_id: u32, fallback_char: Option<char>) -> Glyph {
@@ -100,6 +100,59 @@ impl Fonts<'_> {
             y_offset: 0.0,
             format: GlyphFormat::Alpha,
             fallback_char,
+        }
+    }
+
+    /// The box of a cluster that no one font has, named by `c`.
+    fn missing(&self, c: char) -> Glyph {
+        if !in_bitmap(c) {
+            self.system.system.report_missing(c);
+        }
+        self.bitmap_glyph(normalize_bitmap_char(c) as u32, Some(c))
+    }
+
+    /// The application's own glyphs for every visible character of `cluster`.
+    fn own_cluster(&self, cluster: &str, level: u8) -> Vec<Glyph> {
+        cluster
+            .chars()
+            .filter(|&c| !is_ignorable(c))
+            .map(|c| self.own(c, level))
+            .collect()
+    }
+
+    fn system_glyph(&self, font_id: FontId, color: bool, glyph: &SystemGlyph) -> Glyph {
+        let size = self.spec.font_size_px;
+        Glyph {
+            font_id,
+            class: TextRenderClass::Slug,
+            system: true,
+            glyph_id: glyph.glyph_id,
+            advance: glyph.advance * size,
+            x_offset: glyph.x_offset * size,
+            y_offset: glyph.y_offset * size,
+            format: if color {
+                GlyphFormat::ColorBitmap
+            } else {
+                GlyphFormat::Alpha
+            },
+            fallback_char: None,
+        }
+    }
+
+    fn request<'t>(
+        &self,
+        text: &'t str,
+        language: Option<&'t str>,
+        rtl: bool,
+    ) -> SystemRequest<'t> {
+        let style = self.system.font_style(self.spec.font_id);
+        let (weight, italic) = style.unwrap_or((400, false));
+        SystemRequest {
+            text,
+            weight,
+            italic,
+            language,
+            rtl,
         }
     }
 
@@ -143,6 +196,8 @@ struct Shaped {
     has_base: bool,
     /// Its first character that no font has.
     uncovered: Option<char>,
+    /// The face of each glyph, with the byte it stands for.
+    faces: Vec<(u32, SystemFaceKey)>,
 }
 
 /// What the system gave for each cluster of a span.
@@ -155,15 +210,7 @@ fn shape_span(
     rtl: bool,
 ) -> Vec<Shaped> {
     let system = fonts.system;
-    let spec = fonts.spec;
-    let (weight, italic) = system.font_style(spec.font_id).unwrap_or((400, false));
-    let request = SystemRequest {
-        text,
-        weight,
-        italic,
-        language,
-        rtl,
-    };
+    let request = fonts.request(text, language, rtl);
     let shaped = system.system.shape(attached.provider.as_ref(), &request);
     let mut clusters = vec![Shaped::default(); starts.len()];
     let bases: Vec<usize> = starts
@@ -200,24 +247,49 @@ fn shape_span(
             let byte = glyph.byte as usize;
             let at = cluster_of(byte);
             clusters[at].has_base |= byte <= bases[at];
-            clusters[at].glyphs.push(Glyph {
-                font_id,
-                class: TextRenderClass::Slug,
-                system: true,
-                glyph_id: glyph.glyph_id,
-                advance: glyph.advance * spec.font_size_px,
-                x_offset: glyph.x_offset * spec.font_size_px,
-                y_offset: glyph.y_offset * spec.font_size_px,
-                format: if run.color {
-                    GlyphFormat::ColorBitmap
-                } else {
-                    GlyphFormat::Alpha
-                },
-                fallback_char: None,
-            });
+            clusters[at].faces.push((glyph.byte, run.face));
+            clusters[at]
+                .glyphs
+                .push(fonts.system_glyph(font_id, run.color, glyph));
         }
     }
     clusters
+}
+
+/// A cluster is never split between two fonts. Draw it with the first of
+/// `faces` that has all of it, the base's first, or else as one box.
+fn in_one_face(
+    fonts: &Fonts<'_>,
+    attached: &Attached,
+    request: &SystemRequest<'_>,
+    mut faces: Vec<(u32, SystemFaceKey)>,
+    level: u8,
+) -> Vec<Glyph> {
+    let system = &fonts.system.system;
+    // Glyphs come in visual order; the base is first in the source.
+    faces.sort_by_key(|&(byte, _)| byte);
+    let mut tried = Vec::new();
+    for (_, face) in faces {
+        if tried.contains(&face) {
+            continue;
+        }
+        tried.push(face);
+        let shaped = system.shape_in(attached.provider.as_ref(), request, face);
+        let font_id = system.face_id(face, fonts.system.allocator());
+        if let (Some(shaped), Some(font_id)) = (shaped, font_id) {
+            return shaped
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(move |glyph| (run.color, glyph)))
+                .map(|(color, glyph)| fonts.system_glyph(font_id, color, glyph))
+                .collect();
+        }
+    }
+    match request.text.chars().find(|&c| fonts.lacks(c)) {
+        Some(c) => vec![fonts.missing(c)],
+        // Only the emoji form was asked of the system.
+        None => fonts.own_cluster(request.text, level),
+    }
 }
 
 /// Cut `text` into units and give each its glyphs.
@@ -282,11 +354,14 @@ pub(super) fn units(
             rtl,
         );
         let span_first = units.len();
+        // The faces of each unit of the span.
+        let mut faces: Vec<Vec<(u32, SystemFaceKey)>> = Vec::new();
         for (shaped, &(at, cluster)) in shaped.into_iter().zip(&graphemes[index..end]) {
             let Shaped {
                 mut glyphs,
                 has_base,
                 uncovered,
+                faces: seen,
             } = shaped;
             let bytes = at..at + cluster.len();
             let chars = cluster.chars().count() as u32;
@@ -298,6 +373,7 @@ pub(super) fn units(
                 // Its marks stay, in visual order.
                 let place = if rtl { 0 } else { previous.glyphs.len() };
                 previous.glyphs.splice(place..place, glyphs);
+                faces.last_mut().expect("one for each unit").extend(seen);
                 scalar += chars;
                 continue;
             }
@@ -307,19 +383,12 @@ pub(super) fn units(
                 .filter(|_| cluster.chars().any(|c| fonts.lacks(c)));
             if let Some(c) = lacking {
                 // Parts of a cluster are no use: one box.
-                if !in_bitmap(c) {
-                    fonts.system.system.report_missing(c);
-                }
-                let glyph_id = normalize_bitmap_char(c) as u32;
-                glyphs = vec![fonts.bitmap_glyph(glyph_id, Some(c))];
+                glyphs = vec![fonts.missing(c)];
             } else if glyphless || uncovered.is_some() {
                 // Only the emoji form was missing.
-                glyphs = cluster
-                    .chars()
-                    .filter(|&c| !is_ignorable(c))
-                    .map(|c| fonts.own_glyph(c, true, level))
-                    .collect();
+                glyphs = fonts.own_cluster(cluster, level);
             }
+            faces.push(seen);
             units.push(Unit {
                 bytes,
                 scalar,
@@ -328,6 +397,16 @@ pub(super) fn units(
                 hard: false,
             });
             scalar += chars;
+        }
+        // Only now is every cluster whole, with the marks that joined it.
+        for (unit, faces) in units[span_first..].iter_mut().zip(faces) {
+            let first = unit.glyphs.first().map(|glyph| glyph.font_id);
+            let split = unit.glyphs.iter().any(|g| Some(g.font_id) != first);
+            if split && unit.glyphs.iter().any(|glyph| glyph.system) {
+                let cluster = &text[unit.bytes.clone()];
+                let request = fonts.request(cluster, language, rtl);
+                unit.glyphs = in_one_face(fonts, attached, &request, faces, level);
+            }
         }
         index = end;
     }

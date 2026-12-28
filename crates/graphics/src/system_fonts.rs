@@ -21,7 +21,7 @@ pub fn attach_system_fonts(text_system: &dyn TextSystem) {
 mod macos {
     use std::sync::{Arc, OnceLock};
 
-    use mikui_native::system_text::{self, FaceId, PathCommand, ShapeRequest};
+    use mikui_native::system_text::{self, FaceId, PathCommand, ShapeRequest, Shaped};
     use mikui_text::system_fonts::{
         SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture, SystemRequest, SystemRun,
         SystemShaped,
@@ -52,44 +52,58 @@ mod macos {
     #[cfg(test)]
     pub(crate) static SHAPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+    fn native<'a>(request: &SystemRequest<'a>) -> ShapeRequest<'a> {
+        ShapeRequest {
+            text: request.text,
+            weight: request.weight,
+            italic: request.italic,
+            language: request.language,
+            rtl: request.rtl,
+        }
+    }
+
+    fn system_shaped(shaped: Shaped) -> SystemShaped {
+        let runs = shaped
+            .runs
+            .into_iter()
+            .map(|run| SystemRun {
+                face: SystemFaceKey(run.face.0),
+                color: run.color,
+                glyphs: run
+                    .glyphs
+                    .into_iter()
+                    .map(|glyph| SystemGlyph {
+                        glyph_id: glyph.glyph_id,
+                        byte: glyph.byte,
+                        advance: glyph.advance,
+                        x_offset: glyph.x_offset,
+                        y_offset: glyph.y_offset,
+                    })
+                    .collect(),
+            })
+            .collect();
+        SystemShaped {
+            runs,
+            uncovered: shaped.uncovered,
+        }
+    }
+
     struct MacFonts;
 
     impl SystemFonts for MacFonts {
         fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
             #[cfg(test)]
             SHAPED.lock().unwrap().push(request.text.to_owned());
-            let shaped = system_text::shape(&ShapeRequest {
-                text: request.text,
-                weight: request.weight,
-                italic: request.italic,
-                language: request.language,
-                rtl: request.rtl,
-            });
-            let runs = shaped
-                .runs
-                .into_iter()
-                .map(|run| SystemRun {
-                    face: SystemFaceKey(run.face.0),
-                    color: run.color,
-                    glyphs: run
-                        .glyphs
-                        .into_iter()
-                        .map(|glyph| SystemGlyph {
-                            glyph_id: glyph.glyph_id,
-                            byte: glyph.byte,
-                            advance: glyph.advance,
-                            x_offset: glyph.x_offset,
-                            y_offset: glyph.y_offset,
-                        })
-                        .collect(),
-                })
-                .collect();
-            SystemShaped {
-                runs,
-                uncovered: shaped.uncovered,
-            }
+            system_shaped(system_text::shape(&native(request)))
         }
 
+        fn shape_in(
+            &self,
+            request: &SystemRequest<'_>,
+            face: SystemFaceKey,
+        ) -> Option<SystemShaped> {
+            system_text::shape_in(&native(request), FaceId(face.0)).map(system_shaped)
+        }
         fn warm(&self) {
             let texts = [
                 ("日本語", "ja"),
@@ -265,6 +279,50 @@ mod tests {
                     other => panic!("{content}: {other:?}"),
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_cluster_is_never_split_between_two_fonts() {
+        let app = app();
+        let spec = LayoutSpec {
+            font_id: app.slug_font_id().unwrap(),
+            ..LayoutSpec::default()
+        };
+        // The system shapes these two characters with two fonts.
+        let runs = app.text_system().layout("日\u{651}", &spec, None);
+        let glyphs: usize = runs.iter().map(|run| run.glyphs.len()).sum();
+        assert_eq!(runs.len(), 1, "one face");
+        // A box is one glyph of the bitmap face.
+        if runs[0].render_class == TextRenderClass::Bitmap {
+            assert_eq!(glyphs, 1);
+        }
+    }
+
+    /// Joiners and selectors must not make a good cluster look split.
+    #[test]
+    fn a_cluster_with_joiners_or_selectors_is_no_box() {
+        let app = app();
+        let spec = LayoutSpec {
+            font_id: app.slug_font_id().unwrap(),
+            ..LayoutSpec::default()
+        };
+        for text in [
+            "👨\u{200d}🚀\u{200d}👨",
+            "❤\u{fe0f}\u{200d}🔥",
+            "1\u{fe0f}\u{20e3}",
+            "日\u{e0100}",
+            "日\u{34f}",
+            "क\u{94d}\u{200d}ष",
+            "क\u{94d}\u{200c}ष",
+            "م\u{200d}",
+        ] {
+            let runs = app.text_system().layout(text, &spec, None);
+            assert!(
+                runs.iter()
+                    .all(|run| run.render_class == TextRenderClass::Slug),
+                "no box: {text:?}"
+            );
         }
     }
 

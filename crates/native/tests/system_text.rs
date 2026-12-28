@@ -4,8 +4,8 @@
 #![cfg(target_os = "macos")]
 
 use mikui_native::system_text::{
-    language, line_breaks, outline, picture, shape, FaceId, PathCommand, Picture, ShapeRequest,
-    ShapedGlyph, ShapedRun,
+    language, line_breaks, outline, picture, shape, shape_in, FaceId, PathCommand, Picture,
+    ShapeRequest, ShapedGlyph, ShapedRun,
 };
 
 fn request<'a>(text: &'a str, language: Option<&'a str>) -> ShapeRequest<'a> {
@@ -217,6 +217,24 @@ fn a_character_no_font_has_is_reported() {
     assert_eq!(all.iter().map(|g| g.byte).collect::<Vec<_>>(), [0, 5]);
     // The part left out takes no room in the pen, for those that follow.
     assert!(all.iter().all(|glyph| glyph.x_offset.abs() < 0.01));
+}
+
+/// A cluster that the system may split between faces can be asked for in one.
+#[test]
+fn a_cluster_can_be_asked_for_in_one_face() {
+    let cluster = request("日\u{0651}", None);
+    let split = shape(&cluster);
+    for run in &split.runs {
+        assert!(shape_in(&cluster, run.face).is_some());
+        // A character the face has stays in it.
+        let byte = run.glyphs[0].byte as usize;
+        let alone: String = cluster.text[byte..].chars().take(1).collect();
+        let alone = request(&alone, None);
+        let again = shape_in(&alone, run.face).expect("a face of the system");
+        assert!(again.uncovered.is_empty());
+        assert!(again.runs.iter().all(|r| r.face == run.face), "{again:?}");
+    }
+    assert_eq!(shape_in(&cluster, FaceId(u64::MAX)), None);
 }
 
 /// Fewer glyphs than characters does not mean a character is missing.
