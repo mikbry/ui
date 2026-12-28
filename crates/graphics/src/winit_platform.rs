@@ -30,7 +30,7 @@ use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Window, WindowId as NativeId, WindowLevel};
+use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
 use self::turns::{Step, Turns};
 use crate::frame_probe::{self, FrameOutcome};
@@ -183,6 +183,16 @@ impl State {
         // Dropped outside the borrow: closing may call back into the system.
         drop(closed);
         self.ime_on.retain(|&window| window != id);
+    }
+
+    fn set_ime_password(&self, id: WindowId, password: bool) {
+        let window = self.shared.borrow().window(id);
+        let Some(window) = window else { return };
+        window.set_ime_purpose(if password {
+            ImePurpose::Password
+        } else {
+            ImePurpose::Normal
+        });
     }
 
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool) {
@@ -420,6 +430,10 @@ impl Platform for WinitPlatform {
         self.state.set_ime_area(id, caret, enabled);
     }
 
+    fn set_ime_password(&mut self, id: WindowId, password: bool) {
+        self.state.set_ime_password(id, password);
+    }
+
     fn set_cursor(&mut self, id: WindowId, cursor: CursorKind) {
         self.state.set_cursor(id, cursor);
     }
@@ -504,6 +518,10 @@ impl Platform for Running<'_> {
 
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool) {
         self.state.set_ime_area(id, caret, enabled);
+    }
+
+    fn set_ime_password(&mut self, id: WindowId, password: bool) {
+        self.state.set_ime_password(id, password);
     }
 
     fn set_cursor(&mut self, id: WindowId, cursor: CursorKind) {

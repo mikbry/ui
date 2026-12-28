@@ -8,7 +8,7 @@ use super::effects::Effect;
 use super::*;
 use crate::platform::{DeviceId, PhysicalPosition};
 use mikui_core::application::Window;
-use mikui_core::components::{Button, InputOtp, TextField};
+use mikui_core::components::{Button, InputOtp, TextField, TextFieldKind};
 use mikui_core::geometry::{Point as CorePoint, Rect as CoreRect, Size as CoreSize};
 use mikui_core::platform::{
     ApplicationState, ClipboardCompletion, CursorKind, Menu, Platform, PlatformError, ShareRequest,
@@ -19,6 +19,7 @@ use mikui_core::platform::{
 enum Call {
     Cursor(CursorKind),
     Ime(CoreRect, bool),
+    Password(bool),
     Redraw,
     Timer(TimerToken),
     Read,
@@ -63,6 +64,10 @@ impl Platform for Recorder<'_> {
     fn set_ime_area(&mut self, id: WindowId, caret: CoreRect, enabled: bool) {
         self.note(Call::Ime(caret, enabled));
         self.inner.set_ime_area(id, caret, enabled);
+    }
+    fn set_ime_password(&mut self, id: WindowId, password: bool) {
+        self.note(Call::Password(password));
+        self.inner.set_ime_password(id, password);
     }
     fn set_cursor(&mut self, id: WindowId, cursor: CursorKind) {
         self.note(Call::Cursor(cursor));
@@ -828,4 +833,42 @@ fn a_release_after_a_view_changed_does_not_use_the_old_hit_areas() {
     );
     assert_eq!(steps.get(), 3);
     assert_eq!(presses.get(), 0, "a button that is off was pressed");
+}
+
+#[test]
+fn the_platform_is_told_of_a_password_before_its_input_method_goes_on() {
+    let window = Window::new()
+        .child(TextField::new("name"))
+        .child(TextField::new("secret").kind(TextFieldKind::Password));
+    let mut platform = TestPlatform::new();
+    let calls = run(
+        &mut platform,
+        window,
+        Box::new(|shell, mut context, calls, turn| {
+            if turn != 0 {
+                return;
+            }
+            for nth in [0, 1, 0] {
+                act(shell, &mut context, calls, |app| {
+                    let core = app.core().expect("core");
+                    let field = field_at(core.borrow().tree(), nth);
+                    app.pending_ime_target = Some(Some(field));
+                    app.flush_native_text_field_ime();
+                });
+            }
+        }),
+    );
+    let told: Vec<_> = calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::Password(password) => Some(if *password { "password" } else { "normal" }),
+            Call::Ime(_, true) => Some("on"),
+            Call::Ime(_, false) => Some("off"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        ["normal", "on", "off", "password", "on", "off", "normal", "on"]
+    );
 }

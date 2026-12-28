@@ -29,6 +29,12 @@ pub trait Platform {
     fn clipboard_write(&mut self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>);
     /// Tell the input method (IME) where the caret is and whether it is on.
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool);
+    /// Tell the input method whether it writes in a password, which it must
+    /// not learn or suggest. Comes before the input method is turned on. A
+    /// platform that cannot say so does nothing.
+    fn set_ime_password(&mut self, id: WindowId, password: bool) {
+        let _ = (id, password);
+    }
     /// Set the pointer cursor shape.
     fn set_cursor(&mut self, id: WindowId, cursor: CursorKind);
     /// Ask for one [`PlatformEvent::Timer`] after `delay`. Setting a token

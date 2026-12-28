@@ -20,6 +20,8 @@ type WriteDone = Box<dyn FnOnce(Result<(), MikuiError>)>;
 pub(super) enum Effect {
     Cursor(CursorKind),
     Ime(bool),
+    /// Whether the input method's editor is a password.
+    ImePassword(bool),
     /// In logical pixels.
     CaretArea(Rect),
     Redraw,
@@ -116,6 +118,7 @@ impl WgpuApp {
             match outbox.pop() {
                 Some(Effect::Cursor(cursor)) => platform.set_cursor(window, cursor),
                 Some(Effect::Ime(on)) => platform.set_ime_area(window, outbox.caret.get(), on),
+                Some(Effect::ImePassword(password)) => platform.set_ime_password(window, password),
                 Some(Effect::CaretArea(caret)) => {
                     outbox.caret.set(caret);
                     platform.set_ime_area(window, caret, true);

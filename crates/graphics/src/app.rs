@@ -263,6 +263,8 @@ fn native_accessibility_tree(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod ime_purpose;
+#[cfg(not(target_arch = "wasm32"))]
 mod preedit;
 #[cfg(not(target_arch = "wasm32"))]
 use preedit::TextFieldPreedit;
@@ -506,6 +508,9 @@ pub struct WgpuApp {
     pending_ime_target: Option<Option<NodeId>>,
     #[cfg(not(target_arch = "wasm32"))]
     ime_session_active: bool,
+    /// Whether the window was last told that its editor is a password.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_password: bool,
     #[cfg(not(target_arch = "wasm32"))]
     preedit: Option<TextFieldPreedit>,
     /// Compositions of a tree that was swapped out before they could end.
@@ -1147,6 +1152,8 @@ impl WgpuApp {
             pending_ime_target: None,
             #[cfg(not(target_arch = "wasm32"))]
             ime_session_active: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_password: false,
             #[cfg(not(target_arch = "wasm32"))]
             comboboxes: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -7486,6 +7493,10 @@ impl WgpuApp {
         // state, or from one Windows message. Touch the native input context
         // only after they are both in.
         let Some(target) = self.pending_ime_target.take() else {
+            // A field's kind can change under the focus.
+            if let Some(node) = self.ime_target {
+                self.tell_ime_purpose(node, false);
+            }
             // A clear with no corresponding commit in this turn was a cancel.
             if self
                 .preedit
@@ -7500,7 +7511,8 @@ impl WgpuApp {
         if self.ime_target.is_some() {
             self.set_window_ime(false);
         }
-        if target.is_some() {
+        if let Some(node) = target {
+            self.tell_ime_purpose(node, true);
             self.set_window_ime(true);
         }
         self.ime_target = target;
