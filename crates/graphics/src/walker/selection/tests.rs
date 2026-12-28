@@ -1040,3 +1040,160 @@ fn an_ellipsis_is_selected_with_the_text_it_hides() {
         assert!(!lines.selects(baseline, dot.cluster, &(0..3)));
     }
 }
+
+fn scaled_over(content: &'static str) -> View {
+    View::new().class("flex flex-col").child(Text::new(content))
+}
+
+/// The position for a drag in `content` near the start of its line, at the
+/// right edge when `rtl`.
+fn position_near(
+    host: &Host,
+    tree: &AppTree,
+    out: &WalkOutput,
+    content: &str,
+    rtl: bool,
+) -> (Point, Option<TextPosition>) {
+    let node = text_node(tree, content);
+    let rect = out.layouts.iter().find(|l| l.node == node).unwrap().rect;
+    let x = if rtl {
+        rect.width_end() - 9.0
+    } else {
+        rect.origin.x + 9.0
+    };
+    let point = Point::new(x, rect.origin.y + rect.size.height / 2.0);
+    let container = container(tree);
+    let bounds = out
+        .layouts
+        .iter()
+        .find(|l| l.node == container)
+        .unwrap()
+        .rect;
+    let position = host.frame.position_in(
+        tree,
+        host.fonts.system.as_ref(),
+        container,
+        Some(bounds),
+        point,
+    );
+    (point, position)
+}
+
+/// The drag position in the upper of two texts is what it is without the
+/// other, also when `scroll` moves them in a ScrollArea.
+fn assert_topmost(fonts: Fonts, content: &'static str, rtl: bool, scroll: bool) {
+    let name = (fonts.name, content, scroll);
+    let covered = View::new()
+        .class("flex flex-col")
+        .child(scaled_over("covered covered covered"));
+    let top = Text::new(content);
+    let space = || View::new().class("flex flex-col h-16");
+    let view = View::new().class("flex flex-col w-64").selectable(true);
+    let view = if scroll {
+        view.child(
+            ScrollArea::new()
+                .class("h-48")
+                .child(space())
+                .child(covered)
+                .child(top)
+                .child(View::new().class("flex flex-col h-96")),
+        )
+    } else {
+        view.child(space()).child(covered).child(top)
+    };
+    let mut app = Mikui::new().child(view);
+    let tree = app.tree_mut();
+    let container = container(tree);
+    if rtl {
+        tree.set_direction(container, Some(mikui_runtime::Direction::Rtl));
+    }
+    let mut host = Host::new(fonts);
+    host.paint(tree);
+    let offset = if scroll { 8.0 } else { 0.0 };
+    if scroll {
+        let area = tree.get(container).unwrap().children[0];
+        host.state.scroll_offsets.insert(area, offset);
+    }
+    let out = host.paint(tree);
+    let (point, _) = position_near(&host, tree, &out, content, rtl);
+    let at = |host: &Host, tree: &AppTree, out: &WalkOutput| {
+        let bounds = out
+            .layouts
+            .iter()
+            .find(|l| l.node == container)
+            .unwrap()
+            .rect;
+        host.frame.position_in(
+            tree,
+            host.fonts.system.as_ref(),
+            container,
+            Some(bounds),
+            point,
+        )
+    };
+    let alone = at(&host, tree, &out);
+    let top = text_node(tree, content);
+    assert!(
+        matches!(alone, Some(TextPosition::Node { node, .. }) if node == top),
+        "{name:?} {alone:?}"
+    );
+    let under = text_node(tree, "covered covered covered");
+    let wrapper = tree.get(under).unwrap().parent.unwrap();
+    assert!(tree.set_scale(wrapper, 3.0));
+    let out = host.paint(tree);
+    assert_eq!(
+        host.text_at(tree, &out, point).map(|(node, _)| node),
+        Some(top),
+        "{name:?}"
+    );
+    assert_eq!(at(&host, tree, &out), alone, "{name:?}");
+}
+
+#[test]
+fn a_drag_position_is_in_the_topmost_text_under_the_point() {
+    for fonts in every_fonts() {
+        for scroll in [false, true] {
+            assert_topmost(fonts.clone(), "upper words here", false, scroll);
+        }
+    }
+}
+
+#[cfg(all(feature = "slug", feature = "opentype-shaping"))]
+#[test]
+fn a_drag_position_is_in_the_topmost_right_to_left_text() {
+    for content in ["السلام عليكم", "שלום עולם"] {
+        for scroll in [false, true] {
+            assert_topmost(sfnt(), content, true, scroll);
+        }
+    }
+}
+
+#[test]
+fn a_drag_position_skips_the_part_of_a_text_that_is_clipped_away() {
+    let mut app = Mikui::new().child(
+        View::new()
+            .class("flex flex-col")
+            .selectable(true)
+            .child(Text::new("above"))
+            .child(
+                ScrollArea::new()
+                    .class("h-24")
+                    .child(Text::new("scrolled away"))
+                    .child(View::new().class("flex flex-col h-96")),
+            ),
+    );
+    let tree = app.tree_mut();
+    let container = container(tree);
+    let mut host = Host::new(bitmap());
+    host.paint(tree);
+    let above = text_node(tree, "above");
+    let area = tree.get(container).unwrap().children[1];
+    // The scrolled text is painted where the one above is, and clipped there.
+    host.state.scroll_offsets.insert(area, 20.0);
+    let out = host.paint(tree);
+    let (_, position) = position_near(&host, tree, &out, "above", false);
+    assert!(
+        matches!(position, Some(TextPosition::Node { node, .. }) if node == above),
+        "{position:?}"
+    );
+}

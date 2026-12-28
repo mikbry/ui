@@ -1055,3 +1055,699 @@ fn an_empty_table_after_plain_text_in_a_cell_does_not_split_the_row() {
     );
     assert_eq!(copy_of(table), both("x\tb"));
 }
+
+fn open(mut w: Window) -> Window {
+    w.click(w.rect(w.node("open")).center());
+    // The panel takes the height that its first frame measured.
+    w.app.rebuild_scene_from_tree();
+    w
+}
+
+/// A selectable View around `panel`, with page text before and after it.
+fn page_around(panel: impl Component + 'static) -> Window {
+    window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("page above"))
+                .child(panel)
+                .child(Text::new("page below")),
+        ),
+    )
+}
+
+fn body() -> View {
+    View::new()
+        .class("flex flex-col")
+        .child(Text::new("b one"))
+        .child(Text::new("b two"))
+}
+
+/// The dialog texts below what is in view, in an area scrolled to them.
+fn scrolled_body() -> ScrollArea {
+    ScrollArea::new()
+        .class("h-24")
+        .child(View::new().class("flex flex-col h-96"))
+        .child(Text::new("b one"))
+        .child(Text::new("b two"))
+        .child(View::new().class("flex flex-col h-96"))
+}
+
+fn scrolled_to_body(mut w: Window) -> Window {
+    let area = {
+        let core = w.core.as_ref().unwrap().borrow();
+        let mut id = w.node("b one");
+        while !w.scroll_viewports.contains_key(&id) {
+            id = core.tree().get(id).unwrap().parent.unwrap();
+        }
+        id
+    };
+    w.app.interaction.scroll_offsets.insert(area, 380.0);
+    w.app.rebuild_scene_from_tree();
+    w
+}
+
+fn drawer(child: impl Component + 'static) -> Window {
+    open(page_around(
+        Drawer::new(Button::new("open"), "title").child(child),
+    ))
+}
+
+fn dialog(child: impl Component + 'static) -> Window {
+    open(page_around(Dialog::new("open", "title").child(child)))
+}
+
+fn drawers() -> Vec<(&'static str, Window)> {
+    vec![
+        ("drawer", drawer(body())),
+        ("scrolled drawer", scrolled_to_body(drawer(scrolled_body()))),
+    ]
+}
+
+fn dialogs() -> Vec<(&'static str, Window)> {
+    vec![
+        ("dialog", dialog(body())),
+        ("scrolled dialog", scrolled_to_body(dialog(scrolled_body()))),
+    ]
+}
+
+#[test]
+fn the_text_of_a_drawer_in_a_selectable_view_is_selected_by_a_drag() {
+    for (name, mut w) in drawers() {
+        w.drag(w.start("b one"), w.end("b two"));
+        assert_eq!(w.copy().as_deref(), Some("b one\nb two"), "{name}");
+    }
+}
+
+#[test]
+fn a_double_click_then_shift_click_and_select_all_stay_in_a_drawer() {
+    for (name, mut w) in drawers() {
+        let at = w.start("b one");
+        w.click(at);
+        w.press_again(at);
+        w.release(at);
+        assert_eq!(w.selected().as_deref(), Some("b"), "{name}");
+        w.app.shift_held = true;
+        // Short of the scrollbar at the right edge.
+        w.click(w.at("b two", 200.0));
+        w.app.shift_held = false;
+        assert_eq!(w.copy().as_deref(), Some("b one\nb two"), "{name}");
+        w.select_all();
+        assert_eq!(w.copy().as_deref(), Some("title\nb one\nb two"), "{name}");
+    }
+}
+
+#[test]
+fn a_drag_out_of_a_drawer_takes_no_text_of_the_page() {
+    for (name, mut w) in drawers() {
+        let from = w.start("b one");
+        for to in [
+            Point::new(from.x, -50.0),
+            Point::new(from.x, 5000.0),
+            Point::new(-500.0, from.y),
+            Point::new(5000.0, from.y),
+            w.start("page above"),
+            w.start("page below"),
+        ] {
+            w.drag(from, to);
+            let copied = w.selected().unwrap_or_default();
+            assert!(!copied.contains("page"), "{name} {to:?}: {copied:?}");
+        }
+        w.drag(from, Point::new(from.x, 5000.0));
+        assert_eq!(w.selected().as_deref(), Some("b one\nb two"), "{name}");
+    }
+}
+
+#[test]
+fn closing_a_drawer_ends_the_selection_in_it() {
+    for (name, mut w) in drawers() {
+        w.drag(w.start("b one"), w.end("b two"));
+        assert!(w.selected().is_some(), "{name}");
+        assert!(w.app.apply_escape_press());
+        w.app.rebuild_scene_from_tree();
+        assert!(w.interaction.text_selection.is_none(), "{name}");
+    }
+    for (name, mut w) in drawers() {
+        // A click leaves no range, and still names the panel.
+        w.click(w.start("b one"));
+        assert!(w.app.apply_escape_press());
+        w.app.rebuild_scene_from_tree();
+        w.select_all();
+        assert_eq!(
+            w.copy().as_deref(),
+            Some("page above\npage below"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn select_all_in_an_open_dialog_takes_the_dialog_texts_only() {
+    for (name, mut w) in dialogs() {
+        w.select_all();
+        assert_eq!(w.copy().as_deref(), Some("title\nb one\nb two"), "{name}");
+        assert!(w.highlights() > 0, "{name}");
+        assert!(w.app.apply_escape_press());
+        w.app.rebuild_scene_from_tree();
+        assert!(w.interaction.text_selection.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn the_text_of_a_dialog_in_a_selectable_view_is_selected_by_the_pointer() {
+    for (name, mut w) in dialogs() {
+        let from = w.start("b one");
+        w.drag(from, w.end("b two"));
+        assert_eq!(w.copy().as_deref(), Some("b one\nb two"), "{name}");
+        for to in [
+            Point::new(from.x, -50.0),
+            Point::new(from.x, 5000.0),
+            Point::new(-500.0, from.y),
+            Point::new(5000.0, from.y),
+            w.start("page above"),
+            w.start("page below"),
+        ] {
+            w.drag(from, to);
+            let copied = w.selected().unwrap_or_default();
+            assert!(!copied.contains("page"), "{name} {to:?}: {copied:?}");
+        }
+        w.click(from);
+        w.press_again(from);
+        w.release(from);
+        assert_eq!(w.selected().as_deref(), Some("b"), "{name}");
+        w.app.shift_held = true;
+        w.click(w.at("b two", 200.0));
+        w.app.shift_held = false;
+        assert_eq!(w.copy().as_deref(), Some("b one\nb two"), "{name}");
+        // The dialog is still open, and Escape still closes it.
+        assert!(w.has_open_alert_dialog(), "{name}");
+        assert!(w.app.apply_escape_press());
+        w.app.rebuild_scene_from_tree();
+        assert!(!w.has_open_alert_dialog(), "{name}");
+        assert!(w.interaction.text_selection.is_none(), "{name}");
+    }
+}
+
+/// The page is out of reach behind a dialog, its text included.
+#[test]
+fn a_press_beside_a_dialog_starts_no_selection() {
+    let mut w = dialog(body());
+    for from in [w.start("page above"), Point::new(1.0, 1.0)] {
+        w.press(from);
+        assert_eq!(w.text_gesture, None);
+        w.moved(w.end("b two"));
+        w.release(w.end("b two"));
+        assert!(w.interaction.text_selection.is_none());
+        assert!(w.has_open_alert_dialog());
+    }
+}
+
+#[test]
+fn a_drag_in_a_dialog_can_start_beside_its_text() {
+    let mut w = dialog(body());
+    let title = w.rect(w.node("title"));
+    // In the padding of the panel.
+    let from = Point::new(title.origin.x - 4.0, title.origin.y + 2.0);
+    w.drag(from, w.end("b one"));
+    assert_eq!(w.selected().as_deref(), Some("title\nb one"));
+}
+
+#[test]
+fn the_text_of_a_dialog_in_a_plain_page_is_not_selectable() {
+    let mut w = open(window(
+        Mikui::new().child(View::new().child(Dialog::new("open", "title").child(body()))),
+    ));
+    w.drag(w.start("b one"), w.end("b two"));
+    assert!(w.interaction.text_selection.is_none());
+}
+
+#[test]
+fn a_click_on_the_text_of_a_dialog_leaves_a_field_in_it() {
+    let field = || body().child(TextField::new("typed"));
+    let mut w = dialog(field());
+    w.click(w.at("typed", 8.0));
+    assert!(w.editor_focused());
+    w.click(w.start("b one"));
+    assert!(!w.editor_focused());
+    w.select_all();
+    assert_eq!(w.copy().as_deref(), Some("title\nb one\nb two"));
+    // Tab stays in the dialog.
+    assert!(w.app.apply_tab_press(false));
+    let inside = {
+        let core = w.core.as_ref().unwrap().borrow();
+        let focused = w.focused_node.expect("a Tab stop");
+        mikui_core::components::alert_dialog::trigger_for(core.tree(), focused)
+    };
+    assert_eq!(inside, Some(w.node("open")));
+}
+
+#[test]
+fn a_click_on_the_text_of_a_dialog_in_a_sidebar_keeps_the_focus_from_the_sidebar() {
+    for drag in [false, true] {
+        let content = body().child(TextField::new("typed"));
+        let mut w = open_sidebar(column().child(Dialog::new("open", "title").child(content)));
+        let trigger = w.node("open");
+        assert!(w.app.open_alert_dialog_if_trigger(trigger));
+        w.app.rebuild_scene_from_tree();
+        w.click(w.at("typed", 8.0));
+        assert!(w.editor_focused());
+        if drag {
+            w.drag(w.start("b one"), w.end("b two"));
+        } else {
+            w.click(w.start("b one"));
+        }
+        assert!(!w.editor_focused());
+        let close = w.sidebar.as_ref().unwrap().close;
+        assert_ne!(w.focused_node, Some(close), "drag {drag}");
+    }
+}
+
+#[test]
+fn an_edit_in_a_dialog_leaves_the_selection_around_it() {
+    let mut w = page_around(Dialog::new("open", "title").child(body()));
+    w.drag(w.start("page above"), w.end("page below"));
+    let trigger = w.node("open");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    change(&mut w, "b one", "changed");
+    let gone = w.node("b two");
+    w.edit_tree(|tree| assert!(tree.remove_node(gone).is_some()));
+    let page = Some("page above\npage below");
+    assert_eq!(w.copy().as_deref(), page);
+    assert!(w.app.apply_escape_press());
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.copy().as_deref(), page, "closed");
+    change(&mut w, "page below", "other");
+    assert_eq!(w.copy(), None, "its own text still ends it");
+}
+
+/// A dialog in a row of a collection: an edit of any text of the rows, that of
+/// the dialog included, ends the selection.
+#[test]
+fn an_edit_in_a_row_ends_the_selection_with_a_dialog_open_in_another() {
+    for edited in ["row 2", "inside"] {
+        let area = ScrollArea::windowed(3, NonZeroU32::new(40).unwrap(), |index| {
+            let row = View::new()
+                .class("flex flex-col")
+                .child(Text::new(format!("row {index}")));
+            if index == 1 {
+                row.child(Dialog::new("open", "title").child(Text::new("inside")))
+            } else {
+                row
+            }
+        })
+        .class("h-48");
+        let mut w = window(Mikui::new().child(column().child(area)));
+        w.drag(w.start("row 0"), w.at("row 2", 200.0));
+        let trigger = w.node("open");
+        assert!(w.app.open_alert_dialog_if_trigger(trigger));
+        w.app.rebuild_scene_from_tree();
+        assert_eq!(w.selected().as_deref(), Some("row 0\nrow 1\nrow 2"));
+        change(&mut w, edited, "changed");
+        assert_eq!(w.selected(), None, "{edited}");
+    }
+}
+
+/// The text of a dialog that opens over a selection around it is not of it.
+#[test]
+fn a_dialog_that_opens_adds_nothing_to_the_selection_around_it() {
+    let mut w = page_around(Dialog::new("open", "title").child(body()));
+    w.drag(w.start("page above"), w.end("page below"));
+    let page = Some("page above\npage below");
+    assert_eq!(w.copy().as_deref(), page);
+    let trigger = w.node("open");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.selected().as_deref(), page);
+    assert_eq!((w.copy().as_deref(), w.highlights()), (page, 2));
+
+    let inner = Dialog::new("inner", "inner title").child(Text::new("inner body"));
+    let mut w = drawer(
+        View::new()
+            .class("flex flex-col")
+            .child(Text::new("b one"))
+            .child(inner)
+            .child(Text::new("b two")),
+    );
+    w.click(w.start("b one"));
+    w.select_all();
+    let all = Some("title\nb one\nb two");
+    assert_eq!(w.copy().as_deref(), all);
+    let trigger = w.node("inner");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.copy().as_deref(), all);
+}
+
+#[test]
+fn a_refused_shift_press_is_the_first_of_a_double_click() {
+    let mut w = three();
+    let at = w.start("one two");
+    w.click(at);
+    change(&mut w, "one two", "another");
+    w.app.shift_held = true;
+    w.press_again(at);
+    assert!(matches!(w.text_gesture, Some(TextGesture::Pending { .. })));
+    assert_eq!(w.selected(), None);
+    w.release(at);
+}
+
+fn alert_dialogs() -> [(&'static str, AlertDialog); 2] {
+    let plain = AlertDialog::new("open")
+        .title("alert title")
+        .description("alert description");
+    let sized = AlertDialog::new("open")
+        .title("alert title")
+        .description_link("alert ", "link", "/x", " description")
+        .size(AlertDialogSize::Default);
+    [("plain", plain), ("sized", sized)]
+}
+
+#[test]
+fn select_all_in_an_open_alert_dialog_takes_its_texts_only() {
+    for (name, alert) in alert_dialogs() {
+        let mut w = open(page_around(alert));
+        w.select_all();
+        let copied = w.copy().unwrap_or_default();
+        assert!(copied.starts_with("alert title\n"), "{name}: {copied:?}");
+        assert!(!copied.contains("page"), "{name}: {copied:?}");
+    }
+}
+
+#[test]
+fn a_drag_in_an_alert_dialog_stays_in_it() {
+    for (name, alert) in alert_dialogs() {
+        let mut w = open(page_around(alert));
+        let from = w.start("alert title");
+        w.drag(from, w.end("alert title"));
+        assert_eq!(w.copy().as_deref(), Some("alert title"), "{name}");
+        for to in [w.start("page above"), w.end("page below")] {
+            w.drag(from, to);
+            let copied = w.selected().unwrap_or_default();
+            assert!(!copied.contains("page"), "{name}: {copied:?}");
+        }
+        assert!(w.has_open_alert_dialog(), "{name}");
+    }
+}
+
+/// Make the View around `content` three times as large, over its neighbours.
+fn enlarge(w: &mut Window, content: &str) {
+    let node = w.node(content);
+    w.edit_tree(|tree| {
+        let view = tree.get(node).unwrap().parent.unwrap();
+        assert!(tree.set_scale(view, 3.0));
+    });
+}
+
+fn spacer() -> View {
+    View::new().class("flex flex-col h-16")
+}
+
+fn overlapping() -> Window {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("first"))
+                .child(spacer())
+                .child(View::new().child(Text::new("covered text")))
+                .child(Text::new("top text"))
+                .child(spacer())
+                .child(Text::new("last")),
+        ),
+    );
+    enlarge(&mut w, "covered text");
+    w
+}
+
+#[test]
+fn a_drag_starts_in_the_topmost_of_two_overlapping_texts() {
+    let mut w = overlapping();
+    let over = w.start("top text");
+    let top = w.node("top text");
+    assert_eq!(w.app.text_at(over).map(|(node, _)| node), Some(top));
+    w.drag(over, w.end("last"));
+    assert_eq!(w.copy().as_deref(), Some("top text\nlast"));
+}
+
+#[test]
+fn a_drag_ends_in_the_topmost_of_two_overlapping_texts() {
+    let mut w = overlapping();
+    w.drag(w.start("first"), w.end("top text"));
+    assert_eq!(w.copy().as_deref(), Some("first\ncovered text\ntop text"));
+}
+
+/// Whether the box of `node`, three times as large, holds `point`.
+fn enlarged_holds(w: &Window, node: NodeId, point: Point) -> bool {
+    let rect = w.rect(node);
+    let away = point.y - (rect.origin.y + rect.size.height / 2.0);
+    away.abs() < rect.size.height * 1.5
+}
+
+/// Only controls and selectable texts are found under the pointer, so a View
+/// with no action over a text does not keep it from a press.
+#[test]
+fn a_text_under_a_view_without_an_action_is_still_selected() {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("under"))
+                .child(View::new().child(View::new().class("flex h-5 bg-primary")))
+                .child(spacer())
+                .child(Text::new("last")),
+        ),
+    );
+    let cover = {
+        let core = w.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let column = tree.get(tree.root()).unwrap().children[0];
+        tree.get(column).unwrap().children[1]
+    };
+    w.edit_tree(|tree| assert!(tree.set_scale(cover, 3.0)));
+    assert!(enlarged_holds(&w, cover, w.start("under")));
+    w.drag(w.start("under"), w.end("last"));
+    assert_eq!(w.selected().as_deref(), Some("under\nlast"));
+}
+
+/// Nor does a text that takes no part.
+#[test]
+fn a_text_under_an_unselectable_text_is_still_selected() {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("under"))
+                .child(View::new().child(Text::new("over").selectable(false)))
+                .child(spacer())
+                .child(Text::new("last")),
+        ),
+    );
+    enlarge(&mut w, "over");
+    let over = {
+        let core = w.core.as_ref().unwrap().borrow();
+        core.tree().get(w.node("over")).unwrap().parent.unwrap()
+    };
+    assert!(enlarged_holds(&w, over, w.start("under")));
+    w.drag(w.start("under"), w.end("last"));
+    assert_eq!(w.selected().as_deref(), Some("under\nlast"));
+}
+
+fn change(w: &mut Window, from: &str, to: &str) {
+    let node = w.node(from);
+    w.edit_tree(|tree| assert!(tree.set_text(node, to)));
+}
+
+fn ends(w: &Window) -> Option<(TextPosition, TextPosition)> {
+    let core = w.core.as_ref().unwrap().borrow();
+    let selection = w.interaction.text_selection(core.tree())?;
+    Some((selection.anchor, selection.focus))
+}
+
+#[test]
+fn a_text_that_changes_before_the_drag_starts_is_not_selected() {
+    let mut w = three();
+    w.press(w.start("one two"));
+    change(&mut w, "one two", "another");
+    let before = ends(&w);
+    w.moved(w.end("five"));
+    assert_eq!(w.text_gesture, Some(TextGesture::Held));
+    assert_eq!((w.selected(), ends(&w)), (None, before));
+    w.moved(w.end("three four"));
+    w.release(w.end("three four"));
+    assert_eq!(w.selected(), None);
+}
+
+#[test]
+fn a_text_that_changes_after_the_drag_came_back_is_not_selected() {
+    let mut w = three();
+    let from = w.start("one two");
+    w.press(from);
+    w.moved(w.end("five"));
+    w.moved(from);
+    assert_eq!(w.selected(), None);
+    change(&mut w, "one two", "another");
+    w.moved(w.end("five"));
+    assert_eq!(w.text_gesture, Some(TextGesture::Held));
+    assert_eq!(w.selected(), None);
+    w.release(w.end("five"));
+}
+
+#[test]
+fn a_view_that_runs_again_leaves_the_drag_unless_the_text_changed() {
+    let page = |first: &str| {
+        column()
+            .child(Text::new(first.to_owned()))
+            .child(Text::new("second"))
+    };
+    for (next, selected) in [("first", Some("first\nsecond")), ("other", None)] {
+        let mut w = window(Mikui::new().child(page("first")));
+        w.press(w.start("first"));
+        let mut spare = AppTree::new();
+        let root = spare.root();
+        page(next)
+            .lower_to_tree(&mut spare, root, &LoweringRegistry::default())
+            .unwrap();
+        w.edit_tree(|tree| {
+            let mut retired = Default::default();
+            let parent = tree.root();
+            reconcile(tree, parent, spare, root, &mut retired).unwrap();
+        });
+        w.moved(w.end("second"));
+        w.release(w.end("second"));
+        assert_eq!(w.selected().as_deref(), selected, "{next}");
+    }
+}
+
+#[test]
+fn select_all_still_works_after_the_clicked_text_changed() {
+    let mut w = three();
+    w.click(w.start("one two"));
+    change(&mut w, "one two", "another");
+    w.select_all();
+    assert_eq!(w.copy().as_deref(), Some("another\nthree four\nfive"));
+}
+
+#[test]
+fn a_shift_press_after_the_clicked_text_changed_starts_anew() {
+    let mut w = three();
+    w.click(w.start("one two"));
+    change(&mut w, "one two", "another");
+    w.app.shift_held = true;
+    w.press(w.start("three four"));
+    let node = w.node("three four");
+    let start = TextPosition::Node { node, offset: 0 };
+    assert_eq!(ends(&w), Some((start, start)));
+    assert!(matches!(w.text_gesture, Some(TextGesture::Pending { .. })));
+    w.moved(w.end("five"));
+    w.release(w.end("five"));
+    assert_eq!(w.selected().as_deref(), Some("three four\nfive"));
+}
+
+#[test]
+fn a_shift_press_that_starts_anew_still_acts_on_a_row() {
+    let (mut w, fired) = rows();
+    w.click(w.start("first row"));
+    change(&mut w, "first row", "changed row");
+    w.press_rows();
+    w.app.shift_held = true;
+    w.click(w.start("changed row"));
+    assert_eq!(fired.get(), 2);
+    assert_eq!(w.selected(), None);
+}
+
+#[test]
+fn a_right_to_left_text_that_changes_during_a_press_is_not_selected() {
+    let mut w = window(
+        Mikui::new().child(
+            column()
+                .child(Text::new("שלום עולם"))
+                .child(Text::new("מילה")),
+        ),
+    );
+    w.edit_tree(|tree| {
+        let view = tree.get(tree.root()).unwrap().children[0];
+        tree.set_direction(view, Some(mikui_runtime::Direction::Rtl));
+    });
+    let from = w.end("שלום עולם");
+    w.press(from);
+    change(&mut w, "שלום עולם", "אחר");
+    w.moved(w.start("מילה"));
+    w.release(w.start("מילה"));
+    assert_eq!(w.selected(), None);
+}
+
+#[test]
+fn a_text_that_changes_in_a_scrolled_area_during_a_press_is_not_selected() {
+    let mut w = window(
+        Mikui::new().child(
+            column().child(
+                ScrollArea::new()
+                    .class("h-24")
+                    .child(View::new().class("flex flex-col h-16"))
+                    .child(Text::new("alpha"))
+                    .child(Text::new("beta"))
+                    .child(View::new().class("flex flex-col h-96")),
+            ),
+        ),
+    );
+    let area = *w.scroll_viewports.keys().next().unwrap();
+    w.app.interaction.scroll_offsets.insert(area, 40.0);
+    w.app.rebuild_scene_from_tree();
+    w.press(w.start("alpha"));
+    assert!(w.text_gesture.is_some());
+    change(&mut w, "alpha", "other");
+    let to = w.start("beta");
+    w.moved(Point::new(to.x + 30.0, to.y));
+    w.release(to);
+    assert_eq!(w.selected(), None);
+}
+
+/// A collection whose rows end in `suffix` when they are built.
+fn suffixed() -> (Window, NodeId, Rc<std::cell::Cell<&'static str>>) {
+    let suffix = Rc::new(std::cell::Cell::new(""));
+    let shown = Rc::clone(&suffix);
+    let w = window(
+        Mikui::new().child(
+            column().child(
+                ScrollArea::windowed(60, NonZeroU32::new(24).unwrap(), move |index| {
+                    Text::new(format!("row {index}{}", shown.get()))
+                })
+                .class("h-24"),
+            ),
+        ),
+    );
+    let area = *w.scroll_viewports.keys().next().unwrap();
+    (w, area, suffix)
+}
+
+fn scroll(w: &mut Window, area: NodeId, offset: f32) {
+    w.app.interaction.scroll_offsets.insert(area, offset);
+    w.app.rebuild_scene_from_tree();
+}
+
+#[test]
+fn a_shift_press_after_a_row_left_and_came_back() {
+    for (changed, selected) in [("", Some("row 0\nrow 1\nrow 2")), ("!", None)] {
+        let (mut w, area, suffix) = suffixed();
+        w.click(w.start("row 0"));
+        scroll(&mut w, area, 480.0);
+        suffix.set(changed);
+        scroll(&mut w, area, 0.0);
+        let to = w.end(&format!("row 2{changed}"));
+        w.app.shift_held = true;
+        w.click(to);
+        assert_eq!(w.selected().as_deref(), selected, "{changed:?}");
+    }
+}
+
+#[test]
+fn a_drag_after_its_row_left_and_came_back() {
+    for (changed, selected) in [("", Some("row 0\nrow 1\nrow 2")), ("!", None)] {
+        let (mut w, area, suffix) = suffixed();
+        w.press(w.start("row 0"));
+        scroll(&mut w, area, 480.0);
+        suffix.set(changed);
+        scroll(&mut w, area, 0.0);
+        let to = w.end(&format!("row 2{changed}"));
+        w.moved(to);
+        w.release(to);
+        assert_eq!(w.selected().as_deref(), selected, "{changed:?}");
+    }
+}
