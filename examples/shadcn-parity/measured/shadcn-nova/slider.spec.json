@@ -64,11 +64,14 @@
     "reason": "ours shows the reference's hover ring for keyboard focus, which the reference does not show"
   },
   "verify": {
-    "renderers": ["dom"],
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "slider-cells.mjs",
+    "node": "{orientation} {disabled}",
     "control": "{specimen} .slider-thumb",
     "focus": "{specimen} .slider-thumb input",
     "positions": {
       "data": "slider-positions",
+      "painted": "debug_painted_sliders",
       "parts": {
         "control": "[data-placed] .slider-control",
         "track": "[data-placed] .slider-track",

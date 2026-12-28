@@ -17,7 +17,9 @@ async function verify(cdp, host) {
     const items = await read(gpu
       ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
           const canvas = document.querySelector('#mikui-canvas').getBoundingClientRect();
-          return JSON.parse(m.debug_example_controls()).filter(e => e.kind === 'slider').map(e => ({
+          return JSON.parse(m.debug_example_controls())
+            .filter(e => e.slot === 'slider-thumb' && e.example === 'slider')
+            .sort((a, b) => a.index - b.index).map(e => ({
             width:e.width, value: Number(e.value), x: canvas.x + e.x + e.width / 2, y: canvas.y + e.y + e.height / 2,
           }));
         })`
@@ -108,25 +110,9 @@ async function verify(cdp, host) {
     assert.equal(await focused(), 0, `${host} retains focus after losing capture`);
   }
 
-  // Both thumbs on one point. The canvas holds them side by side; elements
-  // stack them, and a press takes the upper one, as in the reference.
-  if (host === 'gpu') {
-    await key('Home',36);
-    await key('Tab',9);
-    await key('Home',36);
-    assert.deepEqual(await values(),[0,0],host+' endpoints coincide');
-    const [lower]=await handles();
-    await press(lower);
-    await mouse('mouseMoved',middle,true);
-    assert.deepEqual(await values(),[0,0],host+' lower handle cannot move the upper one');
-    await key('Tab',9);
-    await key('End',35);
-    assert.deepEqual(await values(),[0,1000],host+' keyboard can move the other handle');
-    await mouse('mouseMoved',middle,true);
-    await mouse('mouseReleased',middle,false);
-    const [low,high]=await values();
-    assert.ok(low>=580 && low<=610 && high===1000,host+' drag retains its original handle');
-  } else {
+  // Both thumbs on one point. They stack, and a press takes the upper one, as
+  // in the reference.
+  {
     // The keyboard is on the minimum, or is put there.
     if (await focused() !== 0) {
       await press((await handles())[0]);

@@ -635,11 +635,12 @@ are not in them.
 
 `node verify-slider-behaviour.mjs reference` prints the reference's values,
 focus, topmost thumb and value text after each step of keys and pointer input,
-and fails if a second run differs. With `dom` it takes ours through the same
-cases and steps and compares. One difference is expected: the reference keeps a
+and fails if a second run differs. With `dom` or `canvas` it takes ours through
+the same cases and steps and compares. One difference is expected: the reference keeps a
 start value that is off its step (33 with step 10) where ours snaps it.
 
-`node measured/verify.mjs slider` compares every state and position on the DOM.
+`node measured/verify.mjs slider` compares every state and position on the DOM
+and on the canvas.
 Ours shows the hover ring for keyboard focus.
 
 What the reference does:

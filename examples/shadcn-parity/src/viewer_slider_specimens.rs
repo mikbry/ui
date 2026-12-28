@@ -43,12 +43,16 @@ fn orientation(name: &str) -> SliderOrientation {
     }
 }
 
+/// Tailwind's spacing step, in px.
+#[cfg(feature = "webgpu-canvas")]
+const STEP: f32 = 4.0;
+
 pub(super) fn examples() -> View {
     let grid = SPECIMENS
         .iter()
         .fold(View::new(), |grid, &(name, disabled)| {
             grid.child(
-                View::new().child(
+                wrapper(240.0, 240.0, true).child(
                     Slider::new()
                         .max(100.0)
                         .step(1.0)
@@ -59,7 +63,28 @@ pub(super) fn examples() -> View {
                 ),
             )
         });
+    #[cfg(feature = "webgpu-canvas")]
+    let grid = grid.class("flex flex-wrap gap-24 p-24");
     directed(grid)
+}
+
+/// What `mount` writes on a specimen's wrapper in the DOM pane, as classes for
+/// the canvas.
+fn wrapper(width: f32, height: f32, centred: bool) -> View {
+    #[cfg(feature = "webgpu-canvas")]
+    {
+        let justify = if centred { " justify-center" } else { "" };
+        View::new().class(format!(
+            "flex items-center{justify} w-{} h-{}",
+            width / STEP,
+            height / STEP
+        ))
+    }
+    #[cfg(not(feature = "webgpu-canvas"))]
+    {
+        let _ = (width, height, centred);
+        View::new()
+    }
 }
 
 pub(super) fn placed_example() -> View {
@@ -83,7 +108,12 @@ pub(super) fn placed_example() -> View {
         .values(values)
         .disabled(query("disabled").as_deref() == Some("true"))
         .orientation(orientation(&query("orientation").unwrap_or_default()));
-    directed(View::new().child(View::new().child(slider)))
+    let placed = wrapper(number("width", 320.0), number("height", 240.0), false);
+    let around = View::new().child(placed.child(slider));
+    // Clear of the page's edges, where the DOM pane's fixed box is.
+    #[cfg(feature = "webgpu-canvas")]
+    let around = around.class("p-50");
+    directed(around)
 }
 
 /// Lays the specimens out as the reference's page does, and names their

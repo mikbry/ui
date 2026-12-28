@@ -246,7 +246,7 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
   const length = value => parseFloat(wanted(value));
   const panelFill = color(cells.panel.style['background-color']);
   // A fill on the panel, as the screen shows it.
-  const paint = (part, rect, value, radius) => {
+  const paint = (part, rect, value, radius, opacity = 1) => {
     const want = color(value);
     const inks = at(rect).filter(shape => shape.fill?.[3] > 0 && !shape.border);
     if (want[3] === 0) {
@@ -255,7 +255,8 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
     }
     const ink = inks.at(-1);
     if (!ink) return differ(part, 'fill', said(value), 'none');
-    const shown = over(ink.fill, panelFill, true), expected = over(want, panelFill);
+    // A faded item is painted as CSS shows it, which leaves nothing to blend.
+    const shown = over(ink.fill, panelFill, true), expected = over([...over(want, panelFill), opacity], panelFill);
     if (apart(shown, expected) > PAINTED) differ(part, 'fill', bytes(expected), bytes(shown));
     if (radius !== undefined && !ink.radii.every(found => Math.abs(found - Math.min(length(radius), rect[3] / 2)) <= 0.01)) {
       differ(part, 'radius', length(radius), ink.radii.join(' '));
@@ -290,7 +291,7 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
     }
     if (part === 'panel') paint(id, open.panel, style['background-color'], style['border-top-left-radius']);
     if (part === 'item') {
-      paint(id, rect, style['background-color'], style['border-top-left-radius']);
+      paint(id, rect, style['background-color'], style['border-top-left-radius'], Number(cells.item_opacity));
       if (cell.highlighted !== undefined && cell.highlighted !== (open.highlighted === label)) {
         differ(id, 'highlighted', cell.highlighted, open.highlighted === label);
       }
@@ -310,7 +311,8 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
       const opacity = part === 'item-text' ? Number(cells.item_opacity) : 1;
       const background = part === 'item-text' ? color(cells.item_fill) : [0, 0, 0, 0];
       const under = over(background, panelFill);
-      const expected = over([...over(color(style.color), under), opacity], under);
+      // The item fades as one over the panel, its own fill with it.
+      const expected = over([...over(color(style.color), under), opacity], panelFill);
       const seen = over([...text.color.slice(0, 3), text.color[3] * text.opacity], under);
       if (apart(seen, expected) > PAINTED) differ(id, 'colour', bytes(expected), bytes(seen));
     }

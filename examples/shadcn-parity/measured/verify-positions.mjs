@@ -1,8 +1,11 @@
-// The DOM pane's parts against the positions measured on the reference: every
-// case of <data>.json, loaded at its size, relative to its first part.
+// A pane's parts against the positions measured on the reference: every case of
+// <data>.json, loaded at its size, relative to its first part. "parts" names the
+// DOM pane's elements; on the WebGPU pane they are the parts of the same names
+// that the canvas export named by "painted" reports.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_API } from '../canvas-paint.mjs';
 import { evaluate, port, withPage } from '../measure-input-text.mjs';
 import { fill } from './measure.mjs';
 
@@ -19,8 +22,22 @@ function read(parts) {
     ? [...document.querySelectorAll(selector[0])].map(rect) : rect(document.querySelector(selector))]));
 }
 
+// Runs in the canvas page.
+async function readPainted(api, report, names) {
+  const [found] = JSON.parse(api[report]());
+  const rect = ({ box: [x, y, width, height], shapes }, painted) => {
+    // What has a size is painted at its box.
+    const drawn = !painted || !width || !height || shapes.some(shape => shape.fill?.[3] > 0
+      && shape.rect.every((v, i) => Math.abs(v - [x, y, width, height][i]) <= 0.05));
+    return drawn ? { x, y, width, height } : { x, y, width: 0, height: 0 };
+  };
+  return Object.fromEntries(names.map(name => [name, name === 'thumbs'
+    ? found.thumbs.map(thumb => rect(thumb, true)) : rect(found[name], name !== 'control')]));
+}
+
 // Differences as lines, and the number of cases compared.
-export async function verifyPositions(system, folder, { data, parts, exactly = {} }) {
+export async function verifyPositions(system, folder, { data, parts, painted, exactly = {} }, renderer = 'dom') {
+  const pane = renderer === 'dom' ? 'mikui.html' : 'webgpu.html';
   const json = file => JSON.parse(readFileSync(join(folder, file), 'utf8'));
   const { cases } = json(`${data}.json`);
   const config = json(`${data}.cases.json`);
@@ -34,13 +51,13 @@ export async function verifyPositions(system, folder, { data, parts, exactly = {
   let compared = 0;
   await Promise.all(Object.keys(system.directions).map(dir => {
     const mine = cases.filter(one => one.dir === dir);
-    const start = `http://127.0.0.1:${port}/mikui.html?component=${config.page}`;
+    const start = `http://127.0.0.1:${port}/${pane}?component=${config.page}`;
     return withPage(start, async cdp => {
       await cdp.send('Emulation.setDeviceMetricsOverride', { ...config.viewport, deviceScaleFactor: 1, mobile: false });
       for (const one of mine) {
         const url = new URL(fill(system.url, { component: config.page, ...system.themes[config.theme], ...system.directions[dir] }),
           `http://127.0.0.1:${port}/`);
-        url.pathname = '/mikui.html';
+        url.pathname = `/${pane}`;
         for (const key of config.query) if (key in one) url.searchParams.set(key, one[key]);
         // A value the reference keeps off its step, which ours snaps.
         for (const [key, [from, to]] of Object.entries(exactly)) {
@@ -54,7 +71,8 @@ export async function verifyPositions(system, folder, { data, parts, exactly = {
           await delay(25);
         }
         await evaluate(cdp, 'document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))', { awaitPromise: true });
-        const ours = relative(await evaluate(cdp, `(${read})(${JSON.stringify(parts)})`));
+        const ours = relative(renderer === 'dom' ? await evaluate(cdp, `(${read})(${JSON.stringify(parts)})`)
+          : await evaluate(cdp, `(async () => (${readPainted})(${CANVAS_API}, ${JSON.stringify(painted)}, ${JSON.stringify(names)}))()`, { awaitPromise: true }));
         const theirs = relative(one);
         const at = `${one.values} ${one.orientation} ${one.width ?? one.height} ${dir}`;
         compared++;

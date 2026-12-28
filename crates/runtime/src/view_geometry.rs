@@ -37,6 +37,21 @@ pub struct JustifyEnd;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReverseRow;
 
+/// The node's opacity fades it and what it holds as one group, as CSS
+/// `opacity` does, over a backdrop of one colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GroupOpacity;
+
+/// As CSS `height: 100%` with the content's height as the least: the whole
+/// height of a parent that has one, else the content's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FullHeight;
+
+/// A `w-full` view with no content to be as wide as: as a row item too it
+/// starts from the row's width, as in CSS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FullWidth;
+
 /// Intrinsic cross-axis sizing in a column, capped by the available width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitContent {
@@ -322,6 +337,12 @@ impl Along {
             position / length
         }
     }
+}
+
+/// Whether `id` is an overlay: taken out of flow to lie on another layer. An
+/// [`Along`] child is out of the column only, and belongs to its parent.
+pub fn is_overlay(tree: &crate::AppTree, id: crate::NodeId) -> bool {
+    tree.presentation::<OutOfFlow>(id).is_some() && tree.presentation::<Along>(id).is_none()
 }
 
 /// Paint and hit this element above its siblings.

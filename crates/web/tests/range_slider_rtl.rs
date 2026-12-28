@@ -359,11 +359,26 @@ async fn webgpu_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     };
     let values = || read().map(|(value, _)| value);
     let [(_, start), (_, upper)] = read();
-    assert!(start[0] > upper[0]);
+    // Both at the minimum, so one over the other at the right end.
+    assert_eq!(start, upper);
+    let middle = handle.inspect(|tree, layouts| {
+        layouts
+            .iter()
+            .find(|layout| {
+                tree.get(layout.node)
+                    .is_some_and(|node| node.class.raw().contains("slider-control"))
+            })
+            .unwrap()
+            .rect
+            .center()
+            .x
+    });
+    assert!(start[0] > middle + canvas.get_bounding_client_rect().left() as f32);
+    // The upper one leaves; the lower one stays.
     drag_left(&canvas, &canvas, start);
-    assert_eq!(values(), [0, 0]);
-    assert_eq!(handle.debug_focused_control(), "slider: Price minimum");
-    key(&canvas, "Tab");
+    let [lower, upper] = values();
+    assert_eq!(lower, 0);
+    assert!((20..50).contains(&upper));
     assert_eq!(handle.debug_focused_control(), "slider: Price maximum");
     key(&canvas, "End");
     assert_eq!(values(), [0, 100]);
@@ -371,6 +386,16 @@ async fn webgpu_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     let [lower, upper] = values();
     assert!((20..50).contains(&lower));
     assert_eq!(upper, 100);
+    assert_eq!(handle.debug_focused_control(), "slider: Price minimum");
+    key(&canvas, "Tab");
+    assert_eq!(handle.debug_focused_control(), "slider: Price maximum");
+    // Right to left: Right goes down.
+    key(&canvas, "ArrowRight");
+    assert_eq!(values(), [lower, 99]);
+    key(&canvas, "ArrowLeft");
+    assert_eq!(values(), [lower, 100]);
+    drag_left(&canvas, &canvas, read()[0].1);
+    let [lower, _] = values();
     key(&canvas, "ArrowLeft");
     assert_eq!(values(), [lower + 1, 100]);
     key(&canvas, "ArrowRight");

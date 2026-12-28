@@ -10,7 +10,10 @@ use crate::{
     headless::{SliderTrack, SliderValues},
 };
 use mikui_runtime::{
-    view_geometry::{Along, AlongPart, ElementAttributes, OnTop, OutOfFlow, ViewGeometry},
+    view_geometry::{
+        Along, AlongPart, ElementAttributes, FullHeight, FullWidth, GroupOpacity, OnTop, OutOfFlow,
+        ViewGeometry,
+    },
     AccessRole, AccessSemantics, AppTree, ClassParseError, Direction, NodeId, NodeKind,
 };
 use mikui_style::element::{HoverRing, Outline, Paint, Radius, Surface};
@@ -231,6 +234,9 @@ pub(crate) fn mount(
             },
         );
         tree.set_presentation(control, VerticalDrag);
+        tree.set_presentation(root, FullHeight);
+    } else {
+        tree.set_presentation(root, FullWidth);
     }
     tree.set_presentation(
         track,
@@ -249,6 +255,8 @@ pub(crate) fn mount(
     tree.set_presentation(range, Passive);
     tree.set_presentation(range, fill(measured::RANGE_FILL, 0.));
     tree.set_presentation(range, OutOfFlow);
+
+    tree.set_presentation(control, GroupOpacity);
 
     let (point, side) = thumb_size(orientation);
     let ring = measured::thumb_shadows(true, false).first();

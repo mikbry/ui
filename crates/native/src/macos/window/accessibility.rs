@@ -60,6 +60,10 @@ extern "C" {
 pub enum AccessibilityAction {
     Focus,
     Press,
+    /// One step up on a [AccessibilityValue::Thumb].
+    Increment,
+    /// One step down on a [AccessibilityValue::Thumb].
+    Decrement,
 }
 
 /// Roles supported by the owned view adapter.
@@ -109,6 +113,15 @@ pub enum AccessibilityValue {
     /// A non-pressable static text leaf published as an AXSlider. The
     /// retained owner supplies the range and handles keyboard adjustments.
     Slider { min: f64, value: f64, max: f64 },
+    /// [Self::Slider] for a thumb that takes increment and decrement, with its
+    /// orientation and, where the number alone does not say it, a value text.
+    Thumb {
+        min: f64,
+        value: f64,
+        max: f64,
+        vertical: bool,
+        text: Option<String>,
+    },
     /// A progress indicator with no numeric attributes.
     IndeterminateProgress,
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
@@ -178,6 +191,22 @@ impl PartialEq for AccessibilityValue {
                     max: n,
                 },
             ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n),
+            (
+                Self::Thumb {
+                    min: l,
+                    value: a,
+                    max: m,
+                    vertical: o,
+                    text: t,
+                },
+                Self::Thumb {
+                    min: r,
+                    value: b,
+                    max: n,
+                    vertical: p,
+                    text: u,
+                },
+            ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n) && o == p && t == u,
             (Self::MenuItem { checked: a }, Self::MenuItem { checked: b }) => a == b,
             (Self::ListOption { selected: a }, Self::ListOption { selected: b }) => a == b,
             (Self::PopUpButton { selected: a }, Self::PopUpButton { selected: b }) => a == b,
@@ -223,7 +252,10 @@ impl AccessibilityValue {
                     && !node.pressable
                     && (1..=6).contains(level)
             }
-            Self::Slider { min, value, max } => {
+            Self::Slider { min, value, max }
+            | Self::Thumb {
+                min, value, max, ..
+            } => {
                 node.role == AccessibilityRole::StaticText
                     && !node.pressable
                     && !bars.contains(&node.id)
@@ -625,6 +657,10 @@ fn supports(state: &State, id: u64, action: AccessibilityAction) -> bool {
                 && match action {
                     AccessibilityAction::Focus => node.focusable,
                     AccessibilityAction::Press => node.pressable,
+                    AccessibilityAction::Increment | AccessibilityAction::Decrement => matches!(
+                        state.values.get(&id),
+                        Some(AccessibilityValue::Thumb { .. })
+                    ),
                 }
         })
 }
@@ -645,6 +681,12 @@ fn enqueue(object: Id, action: AccessibilityAction) -> bool {
 
 unsafe extern "C" fn press(object: Id, _: Sel) -> ObjcBool {
     to_objc_bool(enqueue(object, AccessibilityAction::Press))
+}
+unsafe extern "C" fn increment(object: Id, _: Sel) -> ObjcBool {
+    to_objc_bool(enqueue(object, AccessibilityAction::Increment))
+}
+unsafe extern "C" fn decrement(object: Id, _: Sel) -> ObjcBool {
+    to_objc_bool(enqueue(object, AccessibilityAction::Decrement))
 }
 unsafe extern "C" fn set_focused(object: Id, _: Sel, focused: ObjcBool) {
     if from_objc_bool(focused) {
@@ -683,6 +725,10 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
+    } else if selector == sel_registerName(c"accessibilityPerformIncrement".as_ptr()) {
+        AccessibilityAction::Increment
+    } else if selector == sel_registerName(c"accessibilityPerformDecrement".as_ptr()) {
+        AccessibilityAction::Decrement
     } else if [
         c"setAccessibilityMinValue:",
         c"setAccessibilityMaxValue:",
@@ -822,6 +868,8 @@ fn element_class() -> Id {
         let attribute = c"c24@0:8@16";
         for (selector, imp, encoding) in [
             ("accessibilityPerformPress", press as *const _, get),
+            ("accessibilityPerformIncrement", increment as *const _, get),
+            ("accessibilityPerformDecrement", decrement as *const _, get),
             ("setAccessibilityFocused:", set_focused as *const _, set),
             ("isAccessibilityFocused", is_focused as *const _, get),
             (
@@ -1342,7 +1390,13 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityTextAreaRole
                     }
                     AccessibilityRole::StaticText
-                        if matches!(value, Some(AccessibilityValue::Slider { .. })) =>
+                        if matches!(
+                            value,
+                            Some(
+                                AccessibilityValue::Slider { .. }
+                                    | AccessibilityValue::Thumb { .. }
+                            )
+                        ) =>
                     {
                         NSAccessibilitySliderRole
                     }
@@ -1416,6 +1470,7 @@ impl<'window> AccessibilityAttachment<'window> {
                         | AccessibilityValue::Dialog
                         | AccessibilityValue::AlertDialog
                         | AccessibilityValue::Slider { .. }
+                        | AccessibilityValue::Thumb { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
                     )
@@ -1439,9 +1494,12 @@ impl<'window> AccessibilityAttachment<'window> {
                 }
                 let range = match value {
                     Some(AccessibilityValue::Progress { value, max }) => Some((0., *value, *max)),
-                    Some(AccessibilityValue::Slider { min, value, max }) => {
-                        Some((*min, *value, *max))
-                    }
+                    Some(
+                        AccessibilityValue::Slider { min, value, max }
+                        | AccessibilityValue::Thumb {
+                            min, value, max, ..
+                        },
+                    ) => Some((*min, *value, *max)),
                     _ => None,
                 };
                 if let Some((min, value, max)) = range {
@@ -1452,6 +1510,15 @@ impl<'window> AccessibilityAttachment<'window> {
                     ] {
                         let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
                         send1::<_, ()>(object, sel(setter), number);
+                    }
+                }
+                if let Some(AccessibilityValue::Thumb { vertical, text, .. }) = value {
+                    // NSAccessibilityOrientation: 1 is vertical, 2 horizontal.
+                    let orientation: isize = if *vertical { 1 } else { 2 };
+                    send1::<_, ()>(object, sel("setAccessibilityOrientation:"), orientation);
+                    if let Some(text) = text {
+                        let text = ns_string(text);
+                        send1::<_, ()>(object, sel("setAccessibilityValueDescription:"), text);
                     }
                 }
                 if node.role == AccessibilityRole::Navigation {

@@ -3765,6 +3765,14 @@ fn plan_children(
         .collect()
 }
 
+/// A [`geometry::FullHeight`] view whose own classes name no height.
+fn is_full_height(tree: &AppTree, viewport_width: f32, id: NodeId) -> bool {
+    tree.presentation::<geometry::FullHeight>(id).is_some()
+        && tree.get(id).is_some_and(|node| {
+            explicit_height_px(&node.resolved.at_viewport(viewport_width)).is_none()
+        })
+}
+
 /// Distribute `free` pixels of main-axis space across `basis`, growing
 /// (positive `free`) or shrinking (negative `free`) in place. Growth splits
 /// by each child’s grow weight, never raising `basis[i]` above the
@@ -3931,6 +3939,14 @@ fn layout_column_children(
         tree.presentation::<geometry::CornerPinned>(plan.id)
             .is_none()
     });
+    // It starts from its content and takes what is left.
+    if !matches!(node.kind, NodeKind::Root) {
+        for plan in &mut plans {
+            if is_full_height(tree, viewport_width, plan.id) {
+                plan.grow = plan.grow.max(1);
+            }
+        }
+    }
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -4458,6 +4474,22 @@ fn layout_row_children(
                         p.id,
                         line_basis[idx],
                         Some(line_height),
+                    );
+                }
+            }
+        }
+
+        if let Some(cross) = cross_override.filter(|_| lines.len() == 1) {
+            for (idx, p) in line_plans.iter().enumerate() {
+                let own = line_computed[idx].size.height;
+                if own < cross && is_full_height(tree, viewport_width, p.id) {
+                    line_computed[idx] = layout_subtree_forced_width(
+                        tree,
+                        measure,
+                        viewport_width,
+                        p.id,
+                        line_basis[idx],
+                        Some(cross),
                     );
                 }
             }

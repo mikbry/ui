@@ -303,6 +303,8 @@ pub struct WgpuRendererRegistry {
     pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
     pub(crate) device_pixel_ratio: f32,
+    /// The Slider thumb that a pointer holds, set by the host.
+    pub(crate) held_thumb: std::cell::Cell<Option<NodeId>>,
     /// What moves from one scene to the next.
     pub(crate) transitions: std::cell::RefCell<crate::transitions::Transitions>,
     #[cfg(target_arch = "wasm32")]
@@ -371,6 +373,11 @@ impl WgpuRendererRegistry {
         }
     }
 
+    /// Say which Slider thumb a pointer holds, which shows its ring.
+    pub fn set_held_thumb(&self, thumb: Option<NodeId>) {
+        self.held_thumb.set(thumb);
+    }
+
     /// Start a walk for the frame a host shows at `now`, on any clock of its
     /// own that does not go back. Without this every transition is at its end.
     pub fn begin_frame(&self, now: std::time::Duration) {
@@ -418,6 +425,7 @@ impl WgpuRendererRegistry {
             text_faces: Default::default(),
             animation_seconds: None,
             device_pixel_ratio: 1.0,
+            held_thumb: Default::default(),
             transitions: Default::default(),
             #[cfg(native_shell)]
             animation_slots: Default::default(),
@@ -2211,7 +2219,7 @@ pub mod builtins {
             // A layer gives the exact group opacity. Without one, the colours are
             // composited on the known backdrop.
             let use_layer = faded
-                && (ctx.supports_disabled_layers
+                && ((ctx.supports_disabled_layers && ctx.current_background.a < 1.)
                     || ctx.blend_space == crate::components::BlendSpace::SrgbDirect);
             let painted = if faded && !use_layer {
                 shown.dimmed(checked, ctx.current_background)
@@ -5131,13 +5139,13 @@ mod tests {
 
     #[test]
     fn slider_at_max_accepts_the_outer_thumb_half_without_stealing_sibling_hits() {
-        let mut core = mikui_core::components::Mikui::new().child(
-            mikui_core::components::Slider::new()
-                .min(0.0)
-                .max(10.0)
-                .value(10.0),
+        let mut core = mikui_core::components::Mikui::new();
+        let node_id = crate::slider_input::push_custom_slider(
+            &mut core,
+            None,
+            serde_json::json!({"max": 10.0, "value": 10.0}),
+            "",
         );
-        let node_id = core.tree().get(core.tree().root()).unwrap().children[0];
         let tree = core.tree_mut();
 
         let registry = WgpuRendererRegistry::with_defaults();

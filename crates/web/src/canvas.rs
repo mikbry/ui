@@ -188,6 +188,7 @@ mod links;
 mod overlay;
 mod scrim_backdrop;
 mod select_list;
+mod sliders;
 mod text_input;
 mod view_input;
 use mikui_graphics::dropdowns;
@@ -563,6 +564,7 @@ struct CanvasApp {
     keep_paint: bool,
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
+    sliders: sliders::CanvasSliders,
     files: file_input::CanvasFiles,
     /// Focus, scroll offsets and text-gesture state of this canvas's one window.
     interaction: InteractionState,
@@ -652,6 +654,8 @@ struct CanvasApp {
     /// regardless of where on the page the cursor physically is, so the
     /// drag still completes correctly.
     drag_pointer_id: Option<i32>,
+    /// A disabled thumb is shown held.
+    disabled_press: bool,
     /// The `pointer_id` [`CanvasApp::on_pointer_down`] most recently
     /// admitted through its multi-pointer gate (#454) — set the moment a
     /// press passes [`pointer_may_drive_the_drag`] there (the same
@@ -1285,6 +1289,14 @@ impl CanvasApp {
                 self.pointer
                     .hovered(&self.hit_tests, self.device_pixel_ratio)
             })
+            .or_else(|| {
+                let point = self.pointer.cursor_logical(self.device_pixel_ratio)?;
+                mikui_graphics::slider_input::disabled_thumb_at(
+                    self.core.tree(),
+                    &self.hit_tests,
+                    point,
+                )
+            })
             .filter(|&id| {
                 self.overlay_node_allowed(id)
                     && !self
@@ -1741,6 +1753,7 @@ impl CanvasApp {
             return self.rebuild_scene();
         }
         self.sync_native_files(viewport);
+        self.sync_native_sliders(viewport);
         self.sync_text_inputs(viewport);
         let drawer_open = self.overlay.top().is_some_and(|layer| {
             self.core
@@ -2438,6 +2451,17 @@ impl CanvasApp {
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
+        // A disabled thumb takes no press, and still shows one, as `:active`
+        // does.
+        if let Some(thumb) = mikui_graphics::slider_input::disabled_thumb_at(
+            self.core.tree(),
+            &self.hit_tests,
+            cursor,
+        ) {
+            self.disabled_press = true;
+            self.registry.set_held_thumb(Some(thumb));
+            self.rebuild_and_render();
+        }
         let armed = if hit_test(&self.hit_tests, cursor)
             .is_none_or(|hit| self.overlay_hit_allowed(hit.node, cursor))
         {
@@ -2602,6 +2626,7 @@ impl CanvasApp {
             self.cancelled_view_pointer = None;
             return None;
         }
+        self.release_disabled_thumb();
         if self.view_drag.is_some() {
             if self.drag_pointer_id == Some(pointer_id) {
                 self.pointer.update_cursor_raw(x, y);
@@ -3798,7 +3823,14 @@ impl CanvasApp {
                     event.prevent_default();
                     return None;
                 }
-                if self.dispatch_view_control(node, Some(&dom_key)) {
+                // Held with shift, an arrow is offered under that name first.
+                let shifted = event
+                    .shift_key()
+                    .then(|| mikui_core::components::view_input::shifted_key(&dom_key))
+                    .flatten();
+                if shifted.is_some_and(|key| self.dispatch_view_control(node, Some(key)))
+                    || self.dispatch_view_control(node, Some(&dom_key))
+                {
                     event.prevent_default();
                     self.rebuild_and_render();
                     return None;
@@ -4850,6 +4882,13 @@ impl CanvasApp {
         self.settle_interrupted_drag();
     }
 
+    fn release_disabled_thumb(&mut self) {
+        if std::mem::take(&mut self.disabled_press) {
+            self.registry.set_held_thumb(None);
+            self.rebuild_and_render();
+        }
+    }
+
     /// `pointercancel` entry point (review round 7, #385). Fires
     /// regardless of whether the cancelled pointer ever held capture, so
     /// it fires reliably even for the ordinary (non-captured)
@@ -4871,6 +4910,7 @@ impl CanvasApp {
     /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
     /// cancellation must not disturb a gesture some other pointer owns.
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        self.release_disabled_thumb();
         if self.drag_pointer_id == Some(pointer_id) && self.finish_view_drag(true) {
             self.rebuild_and_render();
             return;
@@ -5345,6 +5385,21 @@ fn keyboard_focus_rect(
         }
     }
     Some(rect)
+}
+
+/// `clientX` and `clientY` with their fraction, which the typed getters drop:
+/// a Slider's value follows the pointer by less than a pixel.
+fn client_position(event: &web_sys::MouseEvent) -> (f64, f64) {
+    let read = |name: &str, whole: i32| {
+        js_sys::Reflect::get(event, &JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or_else(|| f64::from(whole))
+    };
+    (
+        read("clientX", event.client_x()),
+        read("clientY", event.client_y()),
+    )
 }
 
 /// Keyboard Tab order for the canvas's current frame, in document order.
@@ -6717,6 +6772,9 @@ fn set_focused_node(
         popup_closed |= mikui_core::components::close_context_menu(tree, previous);
     }
     *focused_node = new_focus;
+    if let Some(thumb) = new_focus.filter(|&id| mikui_graphics::slider_input::is_thumb(tree, id)) {
+        mikui_core::components::slider::focus_thumb(tree, thumb);
+    }
     popup_closed
 }
 
@@ -7941,6 +7999,85 @@ impl CanvasHandle {
         })
     }
 
+    /// Test/debug: for each Slider, its parts, each with its box, its hit
+    /// rects, whether it has the focus and every shape painted on or around it.
+    pub fn debug_painted_sliders(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let tree = app.core.tree();
+            let slot = |id| view_input::attribute_ref(tree, id, "data-slot");
+            let children = |id| tree.get(id).map_or(&[][..], |node| &node.children);
+            let json = |rect: Rect| {
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            };
+            let part = |id: NodeId| {
+                let layout = app.layouts.iter().find(|layout| layout.node == id)?;
+                let hits: Vec<_> = app
+                    .hit_tests
+                    .iter()
+                    .filter(|hit| hit.node == id)
+                    .map(|hit| json(hit.rect))
+                    .collect();
+                Some(serde_json::json!({
+                    "box": json(layout.rect),
+                    "hits": hits,
+                    "focused": app.interaction.focused_node == Some(id),
+                    "shapes": painted_shapes(&scene.primitives, layout.rect),
+                }))
+            };
+            app.layouts
+                .iter()
+                .filter(|layout| slot(layout.node) == Some("slider"))
+                .filter_map(|layout| {
+                    let control = *children(layout.node).first()?;
+                    let of = |id, name| {
+                        children(id)
+                            .iter()
+                            .copied()
+                            .filter(move |&child| slot(child) == Some(name))
+                    };
+                    let track = of(control, "slider-track").next()?;
+                    let thumbs: Vec<_> = of(control, "slider-thumb").collect();
+                    // For each thumb, the thumb a pointer meets at its middle.
+                    let top: Vec<_> = thumbs
+                        .iter()
+                        .map(|&id| {
+                            let rect = app.layouts.iter().find(|layout| layout.node == id)?.rect;
+                            let at = rect.center();
+                            let found =
+                                hit_test(&app.hit_tests, at)
+                                    .map(|hit| hit.node)
+                                    .or_else(|| {
+                                        mikui_graphics::slider_input::disabled_thumb_at(
+                                            tree,
+                                            &app.hit_tests,
+                                            at,
+                                        )
+                                    })?;
+                            thumbs.iter().position(|&thumb| thumb == found)
+                        })
+                        .collect();
+                    Some(serde_json::json!({
+                        "top": top,
+                        "label": view_input::attribute_ref(tree, *thumbs.first()?, "aria-label"),
+                        "root": part(layout.node)?,
+                        "control": part(control)?,
+                        "track": part(track)?,
+                        "range": part(of(track, "slider-range").next()?)?,
+                        "thumbs": thumbs.iter().filter_map(|&id| part(id)).collect::<Vec<_>>(),
+                    }))
+                })
+                .collect()
+        })
+    }
+
     /// Test/debug coordinates for live Alert Dialog triggers, panels and controls.
     pub fn debug_alert_dialogs(&self) -> String {
         let app = self.inner.borrow();
@@ -8628,6 +8765,7 @@ pub async fn mount_with_render_mode(
         keep_paint: false,
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
+        sliders: sliders::CanvasSliders::default(),
         files: file_input::CanvasFiles::default(),
         interaction: InteractionState::default(),
         scroll_areas: Vec::new(),
@@ -8684,6 +8822,7 @@ pub async fn mount_with_render_mode(
         swipe_start: None,
         view_drag: None,
         cancelled_view_pointer: None,
+        disabled_press: false,
         browser_dialogs: HashMap::new(),
         browser_date_pickers: HashMap::new(),
     };
@@ -8866,7 +9005,11 @@ fn wire_listeners(
         let closure = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let owns = {
                 let app = app.borrow();
-                app.overlay.scrolling_choices() || app.lists.touching
+                app.overlay.scrolling_choices()
+                    || app.lists.touching
+                    || app
+                        .view_drag
+                        .is_some_and(|drag| drag.is_slider(app.core.tree()))
             };
             if owns {
                 event.prevent_default();
@@ -8880,8 +9023,9 @@ fn wire_listeners(
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
             let (left, top, dpr) = canvas_origin(&app);
-            let x = (event.client_x() as f64 - left) * dpr;
-            let y = (event.client_y() as f64 - top) * dpr;
+            let (client_x, client_y) = client_position(&event);
+            let x = (client_x - left) * dpr;
+            let y = (client_y - top) * dpr;
             CanvasApp::update(&app, |app| {
                 app.on_pointer_move(x, y, event.pointer_id(), event.buttons())
             });
@@ -8903,8 +9047,9 @@ fn wire_listeners(
             }
             CanvasApp::end_compositions(&app);
             let (left, top, dpr) = canvas_origin(&app);
-            let x = (event.client_x() as f64 - left) * dpr;
-            let y = (event.client_y() as f64 - top) * dpr;
+            let (client_x, client_y) = client_position(&event);
+            let x = (client_x - left) * dpr;
+            let y = (client_y - top) * dpr;
             CanvasApp::update(&app, |app| {
                 app.on_pointer_down(x, y, event.pointer_id(), event.pointer_type() == "touch");
             });
@@ -8940,8 +9085,9 @@ fn wire_listeners(
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
-            let x = (event.client_x() as f64 - left) * dpr;
-            let y = (event.client_y() as f64 - top) * dpr;
+            let (client_x, client_y) = client_position(&event);
+            let x = (client_x - left) * dpr;
+            let y = (client_y - top) * dpr;
             let file = CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
             if let Some(input) = file {
                 // The native focus event can synchronously re-enter the app.
@@ -9025,6 +9171,7 @@ fn wire_listeners(
                 .is_some_and(|target| {
                     target.has_attribute("data-mikui-canvas-link")
                         || target.has_attribute("data-mikui-canvas-file-input")
+                        || sliders::is_proxy(&target)
                 })
                 || event.related_target().is_some_and(|target| {
                     app.try_borrow().is_ok_and(|app| app.inputs.owns(&target))
@@ -9066,6 +9213,7 @@ fn wire_listeners(
             };
             if let Some(entry) = CanvasApp::tab_target(&app, None, reverse) {
                 if app.borrow().links.anchor(entry).is_some()
+                    || app.borrow().sliders.element(entry).is_some()
                     || app
                         .borrow()
                         .core

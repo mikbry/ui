@@ -31,8 +31,6 @@ pub(super) fn place(
     viewport_width: f32,
     lists: &mut Vec<(NodeId, mikui_core::components::select::ListState)>,
 ) -> bool {
-    use mikui_runtime::view_geometry::OutOfFlow;
-
     if !overlay::anchored(tree, layer.panel) {
         return true;
     }
@@ -45,7 +43,7 @@ pub(super) fn place(
         if let Some(viewport) = scroll.get(&node.id) {
             visible = visible.intersect(viewport.rect);
         }
-        if tree.presentation::<OutOfFlow>(node.id).is_some() {
+        if mikui_runtime::view_geometry::is_overlay(tree, node.id) {
             let Some(panel) = node_rect(layout, node.id) else {
                 return false;
             };

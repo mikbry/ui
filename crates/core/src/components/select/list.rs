@@ -3,7 +3,8 @@
 
 use mikui_runtime::reconcile::{Facts, Ids, RemapIds};
 use mikui_runtime::view_geometry::{
-    Contents, ElementAttributes, Frameless, InlinePadding, OutOfFlow, Unbordered, ViewGeometry,
+    Contents, ElementAttributes, Frameless, GroupOpacity, InlinePadding, OutOfFlow, Unbordered,
+    ViewGeometry,
 };
 use mikui_runtime::FieldSlot;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, Direction, NodeId, NodeKind, TextVariant};
@@ -841,6 +842,7 @@ pub(crate) fn project(tree: &mut AppTree, id: NodeId) {
                 ..Default::default()
             },
         );
+        tree.set_presentation(control, GroupOpacity);
         crate::components::view::set_visible(tree, mark, selected == Some(index));
     }
     overlay::set_anchor_focus(tree, parts.panel, Some(focus));

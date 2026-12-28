@@ -122,6 +122,7 @@ pub mod scroll;
 pub mod select_host;
 pub mod sheet;
 pub mod sidebar;
+pub mod slider_input;
 pub mod text_edit;
 pub mod theme;
 #[cfg(native_shell)]

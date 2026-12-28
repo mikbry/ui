@@ -3,13 +3,15 @@
 //
 //   node verify-slider-behaviour.mjs reference
 //   node verify-slider-behaviour.mjs dom
+//   node verify-slider-behaviour.mjs canvas
 //
 // "reference" prints the states of the reference and fails if a second run
-// differs. "dom" runs the same on ours and fails on any difference from the
-// reference, but for the start value off its step, which ours snaps. Needs Chrome and a build (build.sh). Both pages are the
-// `slider-placed` one.
+// differs. "dom" and "canvas" run the same on ours and fail on any difference
+// from the reference, but for the start value off its step, which ours snaps.
+// Needs Chrome and a build (build.sh). The pages are the `slider-placed` ones.
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_STILL } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
@@ -20,7 +22,17 @@ const BESIDE = 3;
 const SIDES = {
   reference: { path: 'viewer-reference/index.html', thumb: '[data-placed] [data-slot=slider-thumb]' },
   dom: { path: 'mikui.html', thumb: '[data-placed] [data-slot=slider-thumb]' },
+  canvas: { path: 'webgpu.html' },
 };
+// The canvas's parts in the page's coordinates, and its accessible sliders.
+const CANVAS = `import('./pkg-canvas/shadcn_parity.js').then(m => {
+  const canvas = document.querySelector('canvas');
+  const origin = canvas.getBoundingClientRect();
+  const [slider] = JSON.parse(m.debug_painted_sliders());
+  const rect = ({ box: [x, y, width, height] }) => ({ x: x + origin.x, y: y + origin.y, width, height });
+  const inputs = [...document.querySelectorAll('input[data-mikui-canvas-slider]')];
+  return { canvas, slider, inputs, control: rect(slider.control), thumbs: slider.thumbs.map(rect) };
+})`;
 
 // Runs in the page: what a user or a screen reader can tell about the Slider.
 function state(selector) {
@@ -41,21 +53,33 @@ function state(selector) {
   };
 }
 
+// The same for the canvas, from what it painted and what it tells a screen
+// reader.
+const canvasState = `${CANVAS}.then(({ canvas, slider, inputs }) => {
+  const active = document.activeElement;
+  const focused = slider.thumbs.findIndex(thumb => thumb.focused);
+  const inside = active === canvas || inputs.includes(active);
+  return {
+    values: inputs.map(input => Number(input.value)),
+    focus: inside ? (focused >= 0 ? focused : 'body') : active.dataset.stop ?? active.tagName.toLowerCase(),
+    top: slider.top,
+    text: inputs.map(input => input.getAttribute('aria-valuetext')),
+  };
+})`;
+
 // Runs in the page: the point of a target.
 //   { thumb, off }      the middle of a thumb, moved by `off` pixels
 //   { value, off }      where the middle of a thumb with that value is
 //   { beyond, cross }   `beyond` pixels past the end (negative: the start),
 //                       `cross` pixels beside the middle line
-function locate(selector, scale, target) {
-  const thumbs = [...document.querySelectorAll(selector)];
+function locate({ control, thumbs }, scale, target) {
   const middle = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   const [dx, dy] = target.off ?? [0, 0];
   if (target.thumb !== undefined) {
-    const { x, y } = middle(thumbs[target.thumb].getBoundingClientRect());
+    const { x, y } = middle(thumbs[target.thumb]);
     return { x: x + dx, y: y + dy };
   }
-  const control = thumbs[0].parentElement.getBoundingClientRect();
-  const size = thumbs[0].getBoundingClientRect();
+  const size = thumbs[0];
   const { x, y } = middle(control);
   const vertical = scale.orientation === 'vertical';
   const length = vertical ? control.height : control.width;
@@ -76,7 +100,13 @@ const KEYS = {
 function input(cdp, side, scale) {
   let at = { x: 4, y: 4 };
   let held = 0;
-  const point = target => evaluate(cdp, `(${locate})(...${JSON.stringify([side.thumb, scale, target])})`);
+  const boxes = side.thumb === undefined ? CANVAS : `Promise.resolve((selector => {
+    const thumbs = [...document.querySelectorAll(selector)];
+    return { control: thumbs[0].parentElement.getBoundingClientRect(),
+      thumbs: thumbs.map(thumb => thumb.getBoundingClientRect()) };
+  })(${JSON.stringify(side.thumb)}))`;
+  const point = target => evaluate(cdp,
+    `${boxes}.then(found => (${locate})(found, ...${JSON.stringify([scale, target])}))`, { awaitPromise: true });
   const mouse = (type, extra) => cdp.send('Input.dispatchMouseEvent', { type, ...at, ...extra });
   // In small steps, as a hand moves.
   const move = async target => {
@@ -191,7 +221,9 @@ async function walk(side, scale, cdp) {
     if (attempt === 1200) throw new Error(`${url} did not load`);
     await delay(25);
   }
+  const canvas = side.thumb === undefined;
   const settle = async () => {
+    if (canvas) await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
     await evaluate(cdp, 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', { awaitPromise: true });
     await evaluate(cdp, 'Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))', { awaitPromise: true });
     await evaluate(cdp, 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', { awaitPromise: true });
@@ -202,12 +234,16 @@ async function walk(side, scale, cdp) {
     button.dataset.stop = stop;
     button.textContent = stop;
     Object.assign(button.style, { position: 'fixed', right: '0', top: stop === 'before' ? '0' : '40px' });
-    document.querySelector('[data-placed]').insertAdjacentElement(where, button);
+    const around = document.querySelector('[data-placed]') ?? document.querySelector('canvas');
+    // Past the canvas's accessible elements, which follow it.
+    if (around.tagName === 'CANVAS' && stop === 'after') document.body.append(button);
+    else around.insertAdjacentElement(where, button);
   }
   document.querySelector('[data-stop=before]').focus();`);
   await settle();
   const page = input(cdp, side, scale);
-  const read = () => evaluate(cdp, `(${state})(${JSON.stringify(side.thumb)})`);
+  const read = () => canvas ? evaluate(cdp, canvasState, { awaitPromise: true })
+    : evaluate(cdp, `(${state})(${JSON.stringify(side.thumb)})`);
   const states = [['start', await read()]];
   for (const [name, step] of scale.steps) {
     await step(page);
@@ -245,17 +281,18 @@ function snapped(line) {
 }
 
 const side = process.argv[2];
-if (!Object.hasOwn(SIDES, side)) throw new Error('usage: node verify-slider-behaviour.mjs reference|dom');
+if (!Object.hasOwn(SIDES, side)) throw new Error('usage: node verify-slider-behaviour.mjs reference|dom|canvas');
 try {
   const first = await run(SIDES.reference);
   const second = await run(SIDES[side]);
   if (side === 'reference') for (const line of first) console.log(line);
-  const offGrid = first.map(line => side === 'dom' && OFF_GRID.some(step => line.startsWith(step)));
-  if (side === 'dom') assert.equal(offGrid.filter(Boolean).length, OFF_GRID.length, 'the case off its step is missing');
+  const ours = side !== 'reference';
+  const offGrid = first.map(line => ours && OFF_GRID.some(step => line.startsWith(step)));
+  if (ours) assert.equal(offGrid.filter(Boolean).length, OFF_GRID.length, 'the case off its step is missing');
   const expected = first.map((line, i) => offGrid[i] ? snapped(line) : line);
   const differing = expected.map((line, i) => [line, second[i]]).filter(([want, got]) => want !== got);
   if (differing.length || first.length !== second.length) {
-    for (const [want, got] of differing) console.error(`${side === 'dom' ? 'expected' : 'reference'}: ${want}\n${side === 'dom' ? 'ours    ' : 'again   '}: ${got}`);
+    for (const [want, got] of differing) console.error(`${ours ? 'expected' : 'reference'}: ${want}\n${ours ? 'ours    ' : 'again   '}: ${got}`);
     console.error(`${differing.length} of ${first.length} states differ`);
     process.exitCode = 1;
   } else if (side === 'reference') {

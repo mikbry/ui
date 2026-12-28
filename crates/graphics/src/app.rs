@@ -206,6 +206,13 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
+#[cfg(test)]
+#[path = "app_opacity_tests.rs"]
+mod opacity_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_slider_element_tests.rs"]
+mod slider_element_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_hit_transform_tests.rs"]
 mod hit_transform_tests;
@@ -255,6 +262,13 @@ fn native_accessibility_tree(
     use mikui_runtime::{AccessRole, AccessSemantics};
 
     compute_accessibility_subtree_with(tree, &walk.layout, root, |node, semantics| {
+        if let Some(thumb) = mikui_core::components::slider::thumb(tree, node.id) {
+            return Some(ReadOnlyRange {
+                min: thumb.min,
+                max: thumb.max,
+                value: Some(thumb.value),
+            });
+        }
         let NodeKind::Custom { type_name, props } = &node.kind else {
             return None;
         };
@@ -322,6 +336,15 @@ impl Clock {
             .as_ref()
             .map_or_else(std::time::Instant::now, |read| read())
     }
+}
+
+/// A captured drag of a view's drag surface, such as a Slider's control.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+struct ViewDrag {
+    surface: NodeId,
+    /// The press was on a thumb, which shows as held for as long as this.
+    on_thumb: bool,
 }
 
 /// Application shell. Owns the active scene + text system (for the
@@ -740,6 +763,9 @@ pub struct WgpuApp {
     /// itself is read from the current frame on every move.
     #[cfg(not(target_arch = "wasm32"))]
     slider_drag: Option<(NodeId, f32)>,
+    /// A captured drag of a view's drag surface.
+    #[cfg(not(target_arch = "wasm32"))]
+    view_drag: Option<ViewDrag>,
     /// What an open Select list remembers between events.
     #[cfg(not(target_arch = "wasm32"))]
     lists: crate::select_host::ListHost,
@@ -1249,6 +1275,8 @@ impl WgpuApp {
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             slider_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            view_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             lists: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2647,6 +2675,12 @@ impl WgpuApp {
             }) {
                 self.cancel_pending_gestures();
             }
+            if self
+                .view_drag
+                .is_some_and(|drag| !self.layouts.iter().any(|l| l.node == drag.surface))
+            {
+                self.cancel_pending_gestures();
+            }
             let focus_repaint = self.clear_retired_focus() | self.reconcile_anchored_layout();
             self.paint_combobox();
             // Toast input is routed first, so its presented rows paint last.
@@ -2986,6 +3020,7 @@ impl WgpuApp {
                 let size = self.scene.viewport;
                 let dragging = self.resizable_input.press.is_some()
                     || self.slider_drag.is_some()
+                    || self.view_drag.is_some()
                     || self.scroll_drag.is_some()
                     || self.interaction.text_field_drag.is_some()
                     || self.text_gesture.is_some();
@@ -4064,7 +4099,11 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
-        let raw_hover = self.page_hover(scale);
+        let raw_hover = self.page_hover(scale).or_else(|| {
+            let core = self.core.as_ref()?.borrow();
+            let point = self.pointer.cursor_logical(scale)?;
+            crate::slider_input::disabled_thumb_at(core.tree(), &self.hit_tests, point)
+        });
         let filtered_hover = raw_hover.filter(|&id| {
             let Some(core) = self.core.as_ref() else {
                 return false;
@@ -4093,6 +4132,7 @@ impl WgpuApp {
                 }
             }
             crate::components::hover::reacts(core_ref.tree(), id)
+                || crate::slider_input::is_thumb(core_ref.tree(), id)
                 || matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)
@@ -4354,9 +4394,13 @@ impl WgpuApp {
             if collection.is_some_and(|spec| spec.count == 0) {
                 return;
             }
+            // Each enabled thumb of a Slider is a stop of its own.
             let interactive_view = matches!(node.kind, NodeKind::View(_))
-                && mikui_core::components::view_input::ViewInput::focus_target(tree, id)
-                    == Some(id);
+                && (mikui_core::components::view_input::ViewInput::focus_target(tree, id)
+                    == Some(id)
+                    || mikui_core::components::slider::thumb(tree, id)
+                        .is_some_and(|thumb| !thumb.disabled)
+                        && !crate::walker::view_disabled(tree, id));
             if walked.contains(&id)
                 && (interactive_view || crate::walker::is_tab_stop(tree, node))
                 && !crate::select_host::is_list_viewport(tree, id)
@@ -4852,6 +4896,12 @@ impl WgpuApp {
         let closed_a_menu =
             self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
         self.interaction.focused_node = new_focus;
+        if let (Some(thumb), Some(core)) = (new_focus, &self.core) {
+            let mut core = core.borrow_mut();
+            if crate::slider_input::is_thumb(core.tree(), thumb) {
+                mikui_core::components::slider::focus_thumb(core.tree_mut(), thumb);
+            }
+        }
         self.text_selection.focus_moved();
         if self.navigation_pointer_press && self.pointer.armed().is_some() {
             self.pointer.cancel();
@@ -5454,9 +5504,7 @@ impl WgpuApp {
         let mut areas = Vec::new();
         let mut id = id;
         while let Some(node) = tree.get(id) {
-            if tree
-                .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
-                .is_some()
+            if mikui_runtime::view_geometry::is_overlay(tree, id)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
             {
                 break;
@@ -5796,6 +5844,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_chart_hover(&self) -> bool {
         if self.slider_drag.is_some()
+            || self.view_drag.is_some()
             || self.scroll_drag.is_some()
             || self.interaction.text_field_drag.is_some()
             || self.dragging_text()
@@ -5891,7 +5940,9 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_slider_drag(&mut self, mut cursor: crate::types::Point) -> bool {
         let Some((id, offset)) = self.slider_drag else {
-            return false;
+            return self
+                .view_drag
+                .is_some_and(|drag| self.dispatch_view_drag(drag, cursor, false));
         };
         let Some(entry) = self.hit_tests.iter().find(|e| e.node == id && !e.disabled) else {
             self.cancel_pending_gestures();
@@ -5910,6 +5961,102 @@ impl WgpuApp {
         cursor.x -= offset;
         crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), id, travel, cursor);
         true
+    }
+
+    /// A press on a drag surface, or on what lies over it, starts a drag of
+    /// it. It takes the focus and blurs a field, as a click does.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_view_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let drag = {
+            let Some(core) = &self.core else { return false };
+            let core = core.borrow();
+            let tree = core.tree();
+            if self.view_input_owner(tree, hit.node).is_none() {
+                return false;
+            }
+            let Some((_, surface)) = crate::slider_input::drag_of(tree, hit.node) else {
+                return false;
+            };
+            ViewDrag {
+                surface,
+                on_thumb: crate::slider_input::is_thumb(tree, hit.node),
+            }
+        };
+        if !self.dispatch_view_drag(drag, cursor, true) {
+            return false;
+        }
+        self.view_drag = Some(drag);
+        self.handle_text_field_focus_click(None);
+        let target = self.view_drag_target(drag);
+        self.sync_focused_node_on_click(target);
+        self.hold_thumb(target.filter(|_| drag.on_thumb));
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hold_thumb(&self, thumb: Option<NodeId>) {
+        if let Some(registry) = &self.registry {
+            registry.set_held_thumb(thumb);
+        }
+    }
+
+    /// The part a drag moves, which takes the focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn view_drag_target(&self, drag: ViewDrag) -> Option<NodeId> {
+        let core = self.core.as_ref()?.borrow();
+        mikui_core::components::view_input::ViewInput::focus_target(core.tree(), drag.surface)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_view_drag(
+        &mut self,
+        drag: ViewDrag,
+        cursor: crate::types::Point,
+        start: bool,
+    ) -> bool {
+        use mikui_core::components::view_input::{VerticalDrag, ViewEvent};
+        // From the layout: a surface as thin as a Slider's can be clipped away
+        // while what lies over it is still seen.
+        let position = self.core.as_ref().and_then(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            self.view_input_owner(tree, drag.surface)?;
+            let layout = self.layouts.iter().find(|l| l.node == drag.surface)?;
+            let transform = self
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == drag.surface)
+                .and_then(|hit| hit.transform);
+            crate::slider_input::drag_position(
+                layout.rect,
+                transform,
+                cursor,
+                tree.presentation::<VerticalDrag>(drag.surface).is_some(),
+                tree.direction(drag.surface) == mikui_runtime::Direction::Rtl,
+            )
+        });
+        let Some((fraction, width)) = position else {
+            if !start {
+                self.cancel_pending_gestures();
+            }
+            return false;
+        };
+        let handled = self.dispatch_view_input(
+            drag.surface,
+            ViewEvent::Drag {
+                surface: drag.surface,
+                fraction,
+                width,
+                start,
+            },
+        );
+        if handled && !start && drag.on_thumb {
+            self.hold_thumb(self.view_drag_target(drag));
+        }
+        handled
     }
 
     /// A recognized key stays with the slider even at a clamped endpoint,
@@ -5952,7 +6099,8 @@ impl WgpuApp {
     /// is nothing further to commit here.
     #[cfg(not(target_arch = "wasm32"))]
     fn end_slider_drag(&mut self) -> bool {
-        self.slider_drag.take().is_some()
+        self.hold_thumb(None);
+        self.slider_drag.take().is_some() | self.view_drag.take().is_some()
     }
 
     /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key
@@ -5992,10 +6140,7 @@ impl WgpuApp {
 
             if let Some(mut id) = tree.focused_text_field() {
                 while let Some(node) = tree.get(id) {
-                    if tree
-                        .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
-                        .is_some()
-                    {
+                    if mikui_runtime::view_geometry::is_overlay(tree, id) {
                         break;
                     }
                     if matches!(node.kind, NodeKind::ScrollArea(_)) && self.overlay_allows(tree, id)
@@ -6027,13 +6172,19 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
             PhysicalKey::Code(KeyCode::Home) => "Home",
             PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::PageUp) => "PageUp",
+            PhysicalKey::Code(KeyCode::PageDown) => "PageDown",
             PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => "Enter",
             PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
             _ => return false,
         };
-        self.interaction
-            .focused_node
-            .is_some_and(|id| self.dispatch_view_input(id, ViewEvent::Key(id, key)))
+        // Held with shift, an arrow is offered under that name first.
+        let shifted =
+            mikui_core::components::view_input::shifted_key(key).filter(|_| self.shift_held);
+        self.interaction.focused_node.is_some_and(|id| {
+            shifted.is_some_and(|key| self.dispatch_view_input(id, ViewEvent::Key(id, key)))
+                || self.dispatch_view_input(id, ViewEvent::Key(id, key))
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -6053,8 +6204,11 @@ impl WgpuApp {
         id: NodeId,
         event: mikui_core::components::view_input::ViewEvent<'_>,
     ) -> bool {
-        use mikui_core::components::view_input::{ViewInput, ViewResponse};
+        use mikui_core::components::view_input::{ViewEvent, ViewInput, ViewResponse};
 
+        // A value from outside moves no focus, and a drag takes it as a click
+        // does.
+        let moves_focus = !matches!(event, ViewEvent::Value(..) | ViewEvent::Drag { .. });
         let Some(core) = &self.core else { return false };
         let (next, overlay_changed, notify) = {
             let mut core = core.borrow_mut();
@@ -6070,7 +6224,7 @@ impl WgpuApp {
                 .as_ref()
                 .and_then(ViewResponse::take_focus)
                 .or_else(|| ViewInput::focus_target(tree, id));
-            let next = target.filter(|&target| {
+            let next = target.filter(|_| moves_focus).filter(|&target| {
                 self.overlay_allows(tree, target)
                     && !tree.is_hidden_at_viewport(target, self.scene.viewport.width)
                     && !crate::walker::view_disabled(tree, target)
@@ -6818,6 +6972,16 @@ impl WgpuApp {
         let target = crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node);
         self.note_focus_input(Some(target));
         self.bind_interaction();
+        // A disabled thumb takes no press, and still shows one.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(core) = &self.core {
+            let thumb = crate::slider_input::disabled_thumb_at(
+                core.borrow().tree(),
+                &self.hit_tests,
+                cursor,
+            );
+            self.hold_thumb(thumb);
+        }
         // Keep ownership of this press even after resetting marked text.
         // The popup still shows results for the last committed query.
         let had_preedit = self.preedit.is_some();
@@ -6929,7 +7093,7 @@ impl WgpuApp {
         // the press position, so the caller's rebuild/redraw is already
         // covered by that write-back, not by the plain "nothing changed
         // on press" `false` the scrollbar case returns.
-        if self.begin_slider_drag(cursor) {
+        if self.begin_slider_drag(cursor) || self.begin_view_drag(cursor) {
             self.drop_text_selection();
             return true;
         }
@@ -7066,6 +7230,23 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
         self.bind_interaction();
+        // A disabled thumb has no drag to end it: let it go here, and paint.
+        let held = self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.held_thumb.get());
+        let disabled = self.core.as_ref().zip(held).is_some_and(|(core, thumb)| {
+            mikui_core::components::slider::thumb(core.borrow().tree(), thumb)
+                .is_some_and(|thumb| thumb.disabled)
+        });
+        if disabled {
+            self.hold_thumb(None);
+        }
+        self.release_press(cursor) || disabled
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn release_press(&mut self, cursor: crate::types::Point) -> bool {
         // Retire both owners before any early return or dispatch. A release
         // can itself toggle the Sidebar or dismiss a dialog and cancel input.
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
@@ -9826,9 +10007,8 @@ impl WgpuApp {
         let now = self.clock.now();
         let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
         let list_stepped = self.list_tick();
-        let moved = !self.surface_occluded
-            && !self.device_loss.lost()
-            && self.animations.motion_due(now);
+        let moved =
+            !self.surface_occluded && !self.device_loss.lost() && self.animations.motion_due(now);
         self.tree_repaint |= moved;
         let mut due =
             moved || list_stepped || hover_changed || std::mem::take(&mut self.redraw_requested);
@@ -9912,9 +10092,8 @@ impl WgpuApp {
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = self.clock.now();
-        let shows = !self.surface_occluded
-            && !self.device_loss.lost()
-            && self.retry_deadline().is_none();
+        let shows =
+            !self.surface_occluded && !self.device_loss.lost() && self.retry_deadline().is_none();
         // A transition is painted by walking the tree again.
         let moved = shows && self.animations.motion_due(now);
         if moved {
@@ -16178,6 +16357,21 @@ mod tests {
         );
     }
 
+    /// The value of the first thumb of the one Slider below the root.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slider_value(app: &WgpuApp) -> f32 {
+        let core = app.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let found = tree
+            .get(tree.root())
+            .unwrap()
+            .children
+            .iter()
+            .find_map(|&id| mikui_core::components::slider::read(tree, id))
+            .expect("a slider");
+        found.values[0]
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn pressing_and_dragging_a_slider_writes_its_value_through_the_real_pointer_path() {
@@ -16212,14 +16406,8 @@ mod tests {
             "a press on the slider must request a redraw from the \
              immediate click-to-position jump"
         );
-        assert!(app.slider_drag.is_some(), "the press must begin a drag");
-        let value_at = |app: &WgpuApp, node: mikui_runtime::NodeId| {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            let NodeKind::Custom { props, .. } = &core_ref.tree().get(node).unwrap().kind else {
-                panic!("expected a Custom slider node")
-            };
-            props["value"].as_f64().unwrap()
-        };
+        assert!(app.view_drag.is_some(), "the press must begin a drag");
+        let value_at = |app: &WgpuApp, _: mikui_runtime::NodeId| f64::from(slider_value(app));
         assert!(
             value_at(&app, hit.node) < 1.0,
             "a press near the track's left edge must jump the value near \
@@ -16244,7 +16432,7 @@ mod tests {
              the value was already written by the drag itself, mirroring \
              end_scroll_thumb_drag's own contract"
         );
-        assert!(app.slider_drag.is_none(), "release must end the drag");
+        assert!(app.view_drag.is_none(), "release must end the drag");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -16272,13 +16460,9 @@ mod tests {
         let past_the_end = crate::types::Point::new(hit.rect.origin.x + 10_000.0, press.y);
         app.update_slider_drag(past_the_end);
 
-        let core_ref = app.core.as_ref().unwrap().borrow();
-        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
-            panic!("expected a Custom slider node")
-        };
         assert_eq!(
-            props["value"],
-            serde_json::json!(10.0),
+            slider_value(&app),
+            10.0,
             "a drag released far past the track's right edge must clamp \
              to max, not overshoot it"
         );
@@ -16308,17 +16492,13 @@ mod tests {
         app.handle_mouse_press(press, now);
 
         assert!(
-            app.slider_drag.is_none(),
+            app.view_drag.is_none(),
             "a disabled slider's HitTestEntry is filtered by hit_test, so \
              a press on it must never begin a drag"
         );
-        let core_ref = app.core.as_ref().unwrap().borrow();
-        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
-            panic!("expected a Custom slider node")
-        };
         assert_eq!(
-            props["value"],
-            serde_json::json!(3.0),
+            slider_value(&app),
+            3.0,
             "a disabled slider's value must not move on press"
         );
     }
@@ -16370,12 +16550,8 @@ mod tests {
             "a press 310px into the real 320px-wide track must register a \
              hit and jump the value, not miss the hit test entirely"
         );
-        let core_ref = app.core.as_ref().unwrap().borrow();
-        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
-            panic!("expected a Custom slider node")
-        };
         assert!(
-            props["value"].as_f64().unwrap() > 9.0,
+            slider_value(&app) > 9.0,
             "a press 310/320 of the way across the track must jump the \
              value near its max (10.0), not leave it at the initial 5.0 \
              a missed hit would"
@@ -16407,14 +16583,14 @@ mod tests {
         );
         let now = std::time::Instant::now();
         app.handle_mouse_press(press, now);
-        assert!(app.slider_drag.is_some(), "the press must begin a drag");
+        assert!(app.view_drag.is_some(), "the press must begin a drag");
 
         assert!(
             app.apply_escape_press(),
             "Escape must report a change when it cancels an in-progress slider drag"
         );
         assert!(
-            app.slider_drag.is_none(),
+            app.view_drag.is_none(),
             "Escape must clear the in-progress slider drag"
         );
     }
@@ -16463,7 +16639,11 @@ mod tests {
         );
         let now = std::time::Instant::now();
         assert!(app.handle_mouse_press(press, now));
-        assert_eq!(app.focused_node, Some(slider_hit.node));
+        let thumb = app.focused_node.expect("the slider takes the focus");
+        assert!(crate::slider_input::is_thumb(
+            app.core.as_ref().unwrap().borrow().tree(),
+            thumb
+        ));
         assert!(!app.handle_mouse_release(press));
 
         let core_ref = app.core.as_ref().unwrap().borrow();
@@ -16474,7 +16654,7 @@ mod tests {
              previously-focused text field, the same as clicking any \
              other non-text-field control does"
         );
-        assert_eq!(app.focused_node, Some(slider_hit.node));
+        assert_eq!(app.focused_node, Some(thumb));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

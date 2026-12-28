@@ -449,15 +449,8 @@ impl ToggleStyle {
     /// thumb.
     pub(crate) fn dimmed(self, checked: bool, backdrop: Color) -> Self {
         let over = |color, under| composite_over(color, under, BlendSpace::SrgbDirect);
-        let dim = |color: Color, under| {
-            if color.a <= 0.0 {
-                return color;
-            }
-            over(
-                over(color, under).multiply_alpha(self.disabled_opacity),
-                backdrop,
-            )
-        };
+        let dim =
+            |color, under| crate::fade::dimmed_color(color, under, backdrop, self.disabled_opacity);
         let under = over(if checked { self.on_fill } else { self.off_fill }, backdrop);
         Self {
             off_fill: dim(self.off_fill, backdrop),

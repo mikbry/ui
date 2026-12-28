@@ -149,6 +149,8 @@ export const CHECKS = [
   check('sidebar', 52),
   check('skeleton', 43),
   check('slider', 39),
+  check('slider-behaviour', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['dom']),
+  check('slider-behaviour-canvas', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['canvas']),
   check('switch', 57),
   check('spinner', 86),
 
@@ -181,7 +183,6 @@ export const RUN_ELSEWHERE = [];
 export const NOT_IN_CI = [
   { script: 'verify-color-scheme.mjs', reason: 'never wired into CI; run by hand (README, #534)' },
   { script: 'verify-checkbox-focus.mjs', reason: 'rechecks capture folders that are made by hand (README, #276)' },
-  { script: 'verify-slider-behaviour.mjs', reason: 'reads the reference only, until our Slider is drawn (#1367)' },
 ];
 
 /**

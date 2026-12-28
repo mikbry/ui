@@ -249,6 +249,49 @@ pub fn root_of_control(tree: &AppTree, id: NodeId) -> Option<NodeId> {
         .flatten()
 }
 
+/// One thumb as a host tells assistive technology about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThumbReading {
+    pub name: Option<String>,
+    pub value: f32,
+    /// The limits: in a `RangeSlider` the neighbouring thumbs.
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub text: Option<String>,
+    pub vertical: bool,
+    pub disabled: bool,
+}
+
+/// Read one thumb of a mounted slider.
+pub fn thumb(tree: &AppTree, id: NodeId) -> Option<ThumbReading> {
+    if part(tree, id) != Some(SliderPart::Thumb) {
+        return None;
+    }
+    let root = parts::root_of(tree, id)?;
+    let (config, model) = parts::current(tree, root)?;
+    let attributes = &tree
+        .presentation::<mikui_runtime::view_geometry::ElementAttributes>(id)?
+        .0;
+    let attribute = |name| {
+        attributes
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let number = |name| attribute(name)?.parse::<f32>().ok();
+    Some(ThumbReading {
+        name: attribute("aria-label").map(str::to_owned),
+        value: number("aria-valuenow")?,
+        min: number("aria-valuemin")?,
+        max: number("aria-valuemax")?,
+        step: model.step(),
+        text: attribute("aria-valuetext").map(str::to_owned),
+        vertical: config.orientation == Orientation::Vertical,
+        disabled: parts::disabled(tree, root, config),
+    })
+}
+
 /// What a slider in a tree holds now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderReading {

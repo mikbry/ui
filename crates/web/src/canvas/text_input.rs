@@ -271,8 +271,11 @@ fn composed_range(start: (&str, usize, Option<usize>), text: &str) -> (usize, us
 impl CanvasApp {
     /// Whether DOM focus is on the canvas or on one of its text proxies.
     pub(super) fn holds_focus(&self) -> bool {
-        crate::live_update::focused_element(&self.canvas)
-            .is_some_and(|active| active == **self.canvas || self.inputs.owns(active.as_ref()))
+        crate::live_update::focused_element(&self.canvas).is_some_and(|active| {
+            active == **self.canvas
+                || self.inputs.owns(active.as_ref())
+                || super::sliders::is_proxy(active.as_ref())
+        })
     }
 
     /// The one place that decides which element has DOM focus: the focused

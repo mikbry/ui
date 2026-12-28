@@ -45,11 +45,18 @@ async function verify(cdp, path, width, theme) {
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
       .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
         rect: s.getBoundingClientRect().toJSON()})))`,
+    // The painted thumbs; each has one native range input over it for
+    // assistive technology. The track spans the control around them.
     'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
       const origin = document.querySelector('canvas').getBoundingClientRect();
-      return JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'slider' && p.example === '${id}')
-        .map(p => ({value: +p.value, disabled: !!p.disabled,
-          rect: {x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height}}));
+      const nodes = JSON.parse(m.debug_example_controls());
+      const inputs = document.querySelectorAll('input[type=range][data-mikui-canvas-slider]').length;
+      if (inputs !== nodes.filter(p => p.slot === 'slider-thumb').length) throw Error('thumb structure ' + inputs);
+      const mine = nodes.filter(p => p.example === '${id}');
+      const box = p => ({x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height});
+      const track = mine.find(p => p.slot === 'slider-track');
+      return mine.filter(p => p.slot === 'slider-thumb').sort((a, b) => a.index - b.index)
+        .map(p => ({value: +p.value, disabled: !!p.disabled, thumb: box(p), rect: box(track)}));
     })`,
   }[path];
   const state = async id => {
@@ -93,23 +100,19 @@ async function verify(cdp, path, width, theme) {
     await click((await state('controlled'))[1]);
     await key('ArrowRight');
     assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
-    ranges.readout = path === 'mikui.html'
-      ? await read("document.querySelector('.sample-id-controlled [role=group]').textContent") : null;
-    if (path === 'mikui.html') assert.match(ranges.readout, /0\.3, 0\.8/, context);
+    ranges.readout = await read(path === 'mikui.html'
+      ? "document.querySelector('.sample-id-controlled [role=group]').textContent"
+      : "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_example_elements())" +
+        ".filter(e => e.kind === 'text').map(e => e.text).find(text => /^[\\d.]+, [\\d.]+$/.test(text)))");
+    assert.match(ranges.readout, /0\.3, 0\.8/, context);
   }
   let [demo] = await state('demo');
   await drag(demo.rect, 0.5, 0.2);
   // Hosts inset the thumb path differently, so the pointer mapping is near.
   assert.ok(Math.abs(await value('demo') - 20) <= 5, `${context} drag ${await value('demo')}`);
   const stepped = [];
-  if (path === 'webgpu.html') {
-    // Known gap: slider key handling is compiled for native windows only.
-    const before = await value('demo');
-    for (const name of ['ArrowRight', 'PageUp', 'End']) await key(name);
-    assert.equal(await value('demo'), before, `${context} keys`);
-  }
-  if (path === 'mikui.html') {
-    // The pointer press focused the range; arrows move by one step.
+  if (path !== 'viewer-reference/index.html') {
+    // The pointer press focused the thumb; arrows move by one step.
     const start = await value('demo');
     await key('ArrowRight');
     assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
@@ -127,8 +130,7 @@ async function verify(cdp, path, width, theme) {
   const [rtl] = await state('rtl');
   await drag(rtl.rect, 0.5, 0.2);
   const mirrored = await value('rtl');
-  // The WebGPU track does not mirror; the others follow the reference.
-  assert.ok(Math.abs(mirrored - (path === 'webgpu.html' ? 20 : 80)) <= 6, `${context} rtl ${mirrored}`);
+  assert.ok(Math.abs(mirrored - 80) <= 6, `${context} rtl ${mirrored}`);
   return {stepped, mirrored, ...ranges};
 }
 

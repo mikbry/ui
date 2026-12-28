@@ -1981,6 +1981,10 @@ mod canvas_demo {
                         _=>return None,
                     };
                     let r=layout.rect;
+                    // Layouts are in paint order, where the thumb used last is last.
+                    if data["slot"]=="slider-thumb" {
+                        data["index"]=json!(node.parent.and_then(|id|tree.get(id)).and_then(|p|p.children.iter().position(|&id|id==node.id)));
+                    }
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
                         for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("aria-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState"),("aria-valuemax","max"),("aria-keyshortcuts","shortcut"),("data-status","status")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
@@ -2190,6 +2194,17 @@ mod canvas_demo {
             let painted = canvas.debug_painted_views(class);
             let nodes: Vec<_> = painted.into_iter().map(|(_, node)| node).collect();
             serde_json::Value::Array(nodes).to_string()
+        })
+    }
+
+    /// Each Slider's parts, as `debug_painted_shapes` reports a node.
+    #[wasm_bindgen]
+    pub fn debug_painted_sliders() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                |canvas| serde_json::Value::Array(canvas.debug_painted_sliders()).to_string(),
+            )
         })
     }
 
@@ -4524,7 +4539,7 @@ mod tests {
     /// | scroll-area       | 192               | 192                    | 192 (explicit h-48) |
     /// | badge-row         | 22                | 22                     | 22                  |
     /// | toggle-row        | 21                | 24                     | 24 (`h-6`, kept)    |
-    /// | slider-row        | 56                | 64                     | 64 (native, kept)   |
+    /// | slider-row        | 24                | 24                     | 24 (measured)       |
     /// | toggle-group-row  | 36                | 32                     | 36 (**this fix**)   |
     ///
     /// `card`'s 2px gap is **real and understood, not fixed here**:
@@ -4564,15 +4579,10 @@ mod tests {
     /// as noise — the assertion below pins the walker's own current,
     /// internally-consistent value (195) as a regression guard only.
     ///
-    /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
-    /// deliberately **not** asserted against the DOM column above. The canvas
-    /// toggle row is given a whole-pixel height (see `canvas_root`), and
-    /// `<input type="range">` (`render_slider`) has no explicit CSS
-    /// `height`: its rendered height is the browser's own widget chrome,
-    /// which has no principled value to converge on. The assertions below
-    /// pin the walker's own row heights (the toggle row's `h-6`,
-    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`)
-    /// against an accidental regression, without claiming DOM parity.
+    /// `toggle-row` is a *different* kind of gap, and also deliberately
+    /// **not** asserted against the DOM column above: the canvas toggle row
+    /// is given a whole-pixel height (see `canvas_root`). The assertion below
+    /// pins the walker's own `h-6` against an accidental regression.
     ///
     /// `toggle-group-row` was the one real, CSS-governed divergence this
     /// bisection found: `mikui-web`'s `SegmentedSelect` renders as a
@@ -4676,7 +4686,8 @@ mod tests {
             ("scroll-area", RowParity::DomMatch(192.0)),
             ("badge-row", RowParity::DomMatch(22.0)),
             ("toggle-row", RowParity::KnownGap(24.0)),
-            ("slider-row", RowParity::KnownGap(64.0)),
+            // The measured heights of the reference's two Sliders and the gap.
+            ("slider-row", RowParity::DomMatch(24.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
             // #271: `menu_triggers` carries no `parity-*` markers and has
             // no `shadcn.html` counterpart of its own to claim parity
@@ -4769,7 +4780,7 @@ mod tests {
         // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2887.0).abs() < 0.5,
+            (natural_height - 2847.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

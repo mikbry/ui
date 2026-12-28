@@ -1,12 +1,12 @@
-// How the Switch and Select move: our canvas against the reference at the same
-// times of the same motion.
+// How the Switch, Select and Slider move: our canvas against the reference at
+// the same times of the same motion.
 //
 //   node verify-motion.mjs [part]
 //
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
 // (debug_set_motion_time). The Switch and the trigger are compared by what the
-// painter was given, the list by pixels.
+// painter was given, as is the ring of the Slider's thumb, the list by pixels.
 import { setTimeout as delay } from 'node:timers/promises';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
@@ -450,6 +450,57 @@ async function still() {
   });
 }
 
+// ---- The Slider's ring, as the pointer comes to a thumb and leaves it.
+
+// What the two pages show of the ring: its width, and its colour on the page.
+async function sliderRing(theme, lang) {
+  const query = `component=slider-specimens&theme=${theme}&lang=${lang}`;
+  const thumb = '[data-specimen-orientation=horizontal][data-specimen-disabled=false] [data-slot=slider-thumb]';
+  const theirs = [];
+  let backdrop;
+  await page(`${origin}/viewer-reference/index.html?${query}`, 1600, async cdp => {
+    [backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
+    await crawl(cdp);
+    const point = await evaluate(cdp, `(() => { const b = document.querySelector('${thumb}').getBoundingClientRect();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+    for (const to of [point, outside]) {
+      await move(cdp, to);
+      for (const ms of times) {
+        await hold(cdp, ms);
+        const read = await evaluate(cdp, `(() => { const s = getComputedStyle(document.querySelector('${thumb}'));
+          const rings = [...s.boxShadow.matchAll(/([a-z]+\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px/g)].filter(m => Number(m[2]) > 0);
+          return { color: rings[0]?.[1] ?? 'rgba(0, 0, 0, 0)', spread: Number(rings[0]?.[2] ?? 0) }; })()`);
+        [read.color] = await evaluate(cdp, `(${parse})(${JSON.stringify([read.color])})`);
+        theirs.push(read);
+      }
+      await finish(cdp);
+    }
+  });
+  await canvasPage(query, 1600, async (cdp, { api, time, running, linear }) => {
+    const slider = () => api(`return JSON.parse(api.debug_painted_sliders()).find(s => s.label === 'horizontal false');`);
+    const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
+    const [x, y, width, height] = (await slider()).thumbs[0].box;
+    let base = 1000, step = 0;
+    for (const [name, to] of [['coming', { x: ox + x + width / 2, y: oy + y + height / 2 }], ['leaving', outside]]) {
+      await time(base);
+      await move(cdp, to);
+      for (const ms of times) {
+        await time(base + ms);
+        const disc = (await slider()).thumbs[0].shapes.find(shape => shape.fill && shape.rect[2] > width + 0.01
+          && shape.rect[2] < width + 16 && shape.rect[3] < height + 16);
+        const at = `slider ring ${theme} ${lang} ${name} at ${ms} ms`;
+        const want = theirs[step++];
+        same(`${at} width`, want.spread, disc ? (disc.rect[2] - width) / 2 : 0, LENGTH);
+        same(`${at} colour`, over(want.color, backdrop).map(v => v * 255),
+          over(disc?.fill ?? [0, 0, 0, 0], backdrop, linear).map(v => v * 255), COLOR);
+      }
+      base += 1000;
+      await time(base);
+      same(`slider ring ${theme} ${lang} ${name}: still moving after the end`, 0, await running() === false ? 0 : 1, 0);
+    }
+  });
+}
+
 const only = process.argv[2];
 const PARTS = {
   switch: () => switches('light', 'en', SWITCH_CASES),
@@ -463,6 +514,8 @@ const PARTS = {
   'list-below-direct': () => selectList(300, 'bottom', true),
   'list-above-direct': () => selectList(760, 'top', true),
   still,
+  slider: () => sliderRing('light', 'en'),
+  'slider-dark': () => sliderRing('dark', 'ar'),
 };
 try {
   for (const [name, run] of Object.entries(PARTS)) {
