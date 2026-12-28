@@ -29,6 +29,9 @@ pub struct Application {
     inner: CoreApplication,
     /// How many windows were declared; the core does not tell.
     windows: usize,
+    /// Only the Graphics renderer reads it.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    language: Option<String>,
 }
 
 impl Application {
@@ -49,7 +52,11 @@ impl Application {
             let inner = inner.register::<mikui_console::ConsoleResizable>();
             #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
             let inner = inner.register::<mikui_graphics::sidebar::WgpuSidebar>();
-            Ok(Self { inner, windows: 0 })
+            Ok(Self {
+                inner,
+                windows: 0,
+                language: None,
+            })
         }
     }
 
@@ -120,6 +127,16 @@ impl Application {
         self
     }
 
+    /// The application's language (BCP 47, such as `"ja"`). It picks the
+    /// shapes of Chinese characters in fonts of the system, unless the text's
+    /// own characters name a language; the system's language is used without
+    /// it. Only the Graphics renderer uses it, and it is one setting for the
+    /// process.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
     /// Run the application.
     ///
     /// Returns as the selected renderer does: Graphics when the window closes,
@@ -151,6 +168,9 @@ impl Application {
                     "this platform takes exactly one window; the application has {}",
                     self.windows
                 )));
+            }
+            if let Some(language) = &self.language {
+                mikui_graphics::set_default_language(language);
             }
             if mikui_graphics::runs_on_winit()? {
                 return mikui_graphics::run_application(self.inner);

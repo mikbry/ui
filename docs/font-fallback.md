@@ -130,6 +130,65 @@ of them stay on the GPU; those of the current frame are never thrown out.
 Without the `slug` feature no host attaches them, and such characters are drawn
 as the box of the bitmap face, as before.
 
+### Editing
+
+In a text field, a textarea and a Combobox the caret stands between grapheme
+clusters, and divides a ligature evenly among the clusters it stands for. A
+selection that mixes directions can show in several places. Copying gives the
+source text. Text being composed by an input method is laid out like any other,
+so its line height and baseline do not change. In rich text a cluster whose
+style changes inside it takes the first style.
+
+### Language
+
+Chinese, Japanese and Korean write many characters with different shapes. The
+text's own kana, hangul or bopomofo decide first. Otherwise set the
+application's language; without it, the system's is used:
+
+```rust,ignore
+Mikui::new()?.language("ja").run()
+```
+
+`WgpuApp` and `Application` have the same `language(...)`. The default fonts are
+shared by all windows of a process, so with them it is one setting for the
+process.
+
+## The browser canvas
+
+The canvas cannot read the system's fonts. An application that draws text there
+registers a font for each script it shows, and lists it as a fallback, before
+it mounts the canvas:
+
+```rust,ignore
+let japanese = text_system.register_sfnt_face(japanese_bytes, 0)?;
+text_system.set_fallback_chain(regular, &[japanese])?;
+```
+
+A chain belongs to one primary face, so set it for each face the canvas draws
+with (regular, bold, medium). Fonts must be ones the reader takes: TrueType or
+static OpenType CFF. The canvas does not by default shape scripts that need it,
+such as Arabic or Devanagari.
+
+| Text | Register a font with |
+| --- | --- |
+| Japanese | kana and the Japanese forms of Chinese characters |
+| Chinese | Han characters of the region (simplified or traditional) |
+| Korean | hangul syllables |
+| Greek, Cyrillic, Hebrew, Thai, others | that script |
+
+A development build writes one `console.warn` for each script that has no font,
+for example:
+
+```text
+mikui: no font for Japanese kana text. The canvas cannot read the system's
+fonts: register one with CompositeTextSystem::register_sfnt_face and add it
+with set_fallback_chain.
+```
+
+Such characters are drawn as a box; nothing fails. The `language(...)` setting
+has no effect on the canvas, whose fonts are the ones registered. With
+`BitmapTextSystem`, which takes no fonts, no message is written.
+
 ## Coverage and shaping handoff
 
 Coverage depends on the configured fonts, not a hardcoded script allowlist.

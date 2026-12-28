@@ -5,6 +5,7 @@ use mikui_core::{
     geometry as geo,
     overlay::{place_anchored, Anchor, Side},
 };
+use mikui_graphics::editor_line::EditorLine;
 use mikui_graphics::types::{
     rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
 };
@@ -159,22 +160,58 @@ impl Paint<'_> {
                 let prefix = value.get(..byte.min(value.len()))?;
                 Some(self.text_width(prefix, 14.0).min(limit))
             };
-            let underline = composing
-                .and_then(|(start, end)| Some((offset(start)?, offset(end)?)))
-                .map(|(start, end)| {
+            // Text laid out in clusters shows in another order than it is
+            // typed in, so a prefix of it does not say where anything is.
+            let line = EditorLine::measure(
+                self.system,
+                value,
+                self.font,
+                &mikui_graphics::types::TextStyle {
+                    font_size_px: 14.0,
+                    ..theme.body_style()
+                },
+            );
+            let line = Some(&line).filter(|line| line.in_clusters());
+            // Where the line starts, as `label` aligns it.
+            let from = |line: &EditorLine<'_>| {
+                if rtl {
+                    bounds.width_end() - line.width().min(limit)
+                } else {
+                    bounds.origin.x
+                }
+            };
+            let underlines: Vec<Rect> = composing
+                .and_then(|(start, end)| {
+                    if let Some(line) = line {
+                        value.get(start..end)?;
+                        return Some(
+                            line.spans(start, end)
+                                .into_iter()
+                                .map(|(left, right)| {
+                                    let width = (right - left).max(14.0 * 0.125);
+                                    let x = from(line) + left.min(limit);
+                                    rect(x, bounds.height_end() - 4.0, width, 1.0)
+                                })
+                                .collect(),
+                        );
+                    }
+                    let (start, end) = (offset(start)?, offset(end)?);
                     let width = (end - start).max(14.0 * 0.125);
                     let x = if rtl {
                         bounds.width_end() - start - width
                     } else {
                         bounds.origin.x + start
                     };
-                    rect(x, bounds.height_end() - 4.0, width, 1.0)
-                });
+                    Some(vec![rect(x, bounds.height_end() - 4.0, width, 1.0)])
+                })
+                .unwrap_or_default();
             let bar = offset(position).map(|offset| {
-                let x = if rtl {
-                    bounds.width_end() - 1.0 - offset
-                } else {
-                    bounds.origin.x + offset
+                let x = match line {
+                    Some(line) => value.get(..position).map_or(bounds.origin.x, |_| {
+                        from(line) + line.x(position).min(limit)
+                    }),
+                    None if rtl => bounds.width_end() - 1.0 - offset,
+                    None => bounds.origin.x + offset,
                 };
                 rect(
                     x,
@@ -184,7 +221,7 @@ impl Paint<'_> {
                 )
             });
             let ink = theme.tokens.body_foreground;
-            if let Some(underline) = underline {
+            for underline in underlines {
                 box_fill(self.scene, underline, ink, 0.0, None);
             }
             if let Some(bar) = bar.filter(|_| visible) {

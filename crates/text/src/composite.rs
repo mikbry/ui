@@ -1393,6 +1393,10 @@ impl TextSystem for CompositeTextSystem {
         self.system.set_hook(hook);
     }
 
+    fn system_line_breaks(&self, paragraph: &str) -> Arc<Vec<usize>> {
+        crate::system_layout::line_breaks(self, paragraph)
+    }
+
     fn is_system_face(&self, font_id: FontId) -> bool {
         self.system.face_key(font_id).is_some()
     }

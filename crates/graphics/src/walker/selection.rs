@@ -20,7 +20,7 @@ use mikui_text::{FontId, LayoutRun, LayoutSpec, TextSystem};
 use crate::bridge::WgpuRenderCtx;
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::tessellation::{line_budget, map_align};
-use crate::text_selection::{SourceCluster, TextLines};
+use crate::text_selection::{source_clusters, SourceCluster, TextLines};
 use crate::types::{Color, CornerRadii, FontWeight, Point, Primitive, Quad, Rect, Size, TextAlign};
 use crate::walker::HitTestEntry;
 
@@ -77,13 +77,7 @@ impl Shaped {
         }
         let lines = match &self.clusters {
             Some(clusters) => {
-                let clusters: Vec<SourceCluster> = clusters
-                    .iter()
-                    .map(|cluster| SourceCluster {
-                        bytes: cluster.bytes.clone(),
-                        level: cluster.level,
-                    })
-                    .collect();
+                let clusters = source_clusters(clusters);
                 TextLines::with_clusters(source, &self.runs, self.line_height, &clusters)
             }
             None => TextLines::new(source, &self.runs, self.line_height),
@@ -134,7 +128,7 @@ impl TextBox {
                 self.line_height,
             )
             .layout(Some(self.rect.size.width), self.align);
-            return shaped(layout.runs, None, layout.line_boxes);
+            return shaped(layout.runs, layout.clusters, layout.line_boxes);
         }
         let content = content(tree, node);
         let (mut runs, clusters) = if self.plain {

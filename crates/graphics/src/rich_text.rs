@@ -1,6 +1,15 @@
+use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::Arc;
+
 use mikui_runtime::rich_text::{InlineStyle, RichText};
+use mikui_text::bidi::{reorder_visual, BaseDirection, BidiInfo};
 use mikui_text::wrap::{is_rich_wrap_whitespace, wrap_rich_width_based};
-use mikui_text::{FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextRenderClass, TextSystem};
+use mikui_text::{
+    may_break_before, wrap_clusters, FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextCluster,
+    TextRenderClass, TextSystem,
+};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::types::{FontWeight, TextAlign};
 
@@ -99,10 +108,21 @@ impl LineExtents {
 
 /// One stream of styled advances, with the provider's routed runs retained
 /// so paint uses the same glyphs and metrics as measurement. The bitmap and
-/// SFNT providers currently supply one glyph per displayed scalar.
+/// SFNT providers supply one glyph per displayed scalar; text laid out in
+/// clusters (fonts of the system, shaped labels) can have any number.
 pub(crate) struct PreparedRichText {
     chars: Vec<char>,
-    glyphs: Vec<Option<(usize, LayoutGlyph)>>,
+    /// The glyphs of each character, or of the cluster it starts, placed from
+    /// the cluster's left edge.
+    glyphs: Vec<Vec<(usize, LayoutGlyph)>>,
+    /// `(first character, one past the last, level)` of the clusters that the
+    /// text system reported, in source order. Empty for text it did not.
+    grouped: Vec<(usize, usize, u8)>,
+    /// Characters before which the system lets a line break.
+    breaks: HashSet<usize>,
+    /// Of the whole source, when the text system reported clusters.
+    bidi: Option<BidiInfo>,
+    text: String,
     runs: Vec<(LayoutRun, LineExtents)>,
     base_line: LineExtents,
 }
@@ -114,6 +134,8 @@ pub(crate) struct RichLayout {
     pub lines: usize,
     /// `(baseline, top, bottom)` of each line.
     pub line_boxes: Vec<(f32, f32, f32)>,
+    /// The clusters of the source, when it is not one glyph a character.
+    pub clusters: Option<Arc<[TextCluster]>>,
 }
 
 impl PreparedRichText {
@@ -143,14 +165,33 @@ impl PreparedRichText {
         );
         let chars: Vec<_> = text.as_str().chars().collect();
         let mut prepared = Self {
-            glyphs: vec![None; chars.len()],
+            glyphs: vec![Vec::new(); chars.len()],
             chars,
+            grouped: Vec::new(),
+            breaks: HashSet::new(),
+            bidi: None,
+            text: text.as_str().to_owned(),
             runs: Vec::new(),
             base_line,
         };
         let mut offset = 0;
         let mut spans: Vec<(String, FontId, f32)> = Vec::new();
+        // A style that changes inside a grapheme cluster waits for its end.
+        let source = text.as_str();
+        let boundaries: Vec<usize> = source
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .chain([source.len()])
+            .collect();
+        let (mut start, mut end) = (0, 0);
         for (span, inline) in text.runs() {
+            end += span.len();
+            let cut = boundaries[boundaries.partition_point(|&at| at < end)];
+            if cut <= start {
+                continue;
+            }
+            let span = &source[start..cut];
+            start = cut;
             let font = faces.for_inline(system, weight, inline);
             let scale = if inline.small { SMALL_SCALE } else { 1.0 };
             // A missing face can collapse adjacent styles to one effective
@@ -179,6 +220,19 @@ impl PreparedRichText {
                 offset += fragment.chars().count();
             }
         }
+        if !prepared.grouped.is_empty() {
+            prepared.bidi = Some(BidiInfo::new(source, BaseDirection::Auto));
+            // Asked of whole paragraphs: a style does not end a word.
+            let mut before = 0;
+            for paragraph in source.split('\n') {
+                for &byte in system.system_line_breaks(paragraph).iter() {
+                    if let Some(head) = paragraph.get(..byte) {
+                        prepared.breaks.insert(before + head.chars().count());
+                    }
+                }
+                before += paragraph.chars().count() + 1;
+            }
+        }
         prepared
     }
 
@@ -200,7 +254,19 @@ impl PreparedRichText {
             text
         };
         let char_count = text.chars().count();
-        for mut run in system.layout(source, spec, None) {
+        let (runs, clusters) = system.layout_with_clusters(source, spec, None);
+        if let Some(clusters) = clusters {
+            let pad = usize::from(pad);
+            for cluster in clusters.iter() {
+                let before = source[..cluster.bytes.start].chars().count();
+                let count = source[cluster.bytes.clone()].chars().count();
+                if let Some(first) = before.checked_sub(pad) {
+                    let first = offset + first;
+                    self.grouped.push((first, first + count, cluster.level));
+                }
+            }
+        }
+        for mut run in runs {
             let extents = LineExtents::for_run(&run, spec.line_height_px);
             let run_index = self.runs.len();
             for mut glyph in std::mem::take(&mut run.glyphs) {
@@ -216,17 +282,28 @@ impl PreparedRichText {
                 if run.render_class == TextRenderClass::Bitmap && ch == '\u{2007}' {
                     glyph.glyph_id = ' ' as u32;
                 }
-                // Preserve the literal character for outline-extraction fallback.
-                glyph.fallback_char = Some(ch);
+                // Preserve the literal character for outline-extraction fallback,
+                // unless the layout named one.
+                glyph.fallback_char.get_or_insert(ch);
                 // A character index of the whole source, not of this fragment.
                 glyph.cluster = index as u32;
-                self.glyphs[index] = Some((run_index, glyph));
+                glyph.x_px += run.origin_x_px;
+                self.glyphs[index].push((run_index, glyph));
             }
             self.runs.push((run, extents));
+        }
+        for glyphs in &mut self.glyphs[offset..offset + char_count] {
+            let left = glyphs.iter().fold(f32::MAX, |left, g| left.min(g.1.x_px));
+            for (_, glyph) in glyphs {
+                glyph.x_px -= left;
+            }
         }
     }
 
     pub fn min_content_width(&self) -> f32 {
+        if self.bidi.is_some() {
+            return self.widest_unbroken();
+        }
         self.chars
             .split(|&ch| is_rich_wrap_whitespace(ch))
             .fold((0, 0.0_f32), |(offset, widest), word| {
@@ -237,23 +314,142 @@ impl PreparedRichText {
             .1
     }
 
+    /// The widest part of clustered text that no line break can divide.
+    fn widest_unbroken(&self) -> f32 {
+        let (mut widest, mut part) = (0.0_f32, 0.0_f32);
+        let mut previous = None;
+        for (cluster, _) in self.clusters() {
+            let first = self.chars[cluster.start];
+            let given = self.breaks.contains(&cluster.start);
+            if previous.is_some_and(|previous| may_break_before(previous, first, given)) {
+                part = 0.0;
+            }
+            previous = Some(first);
+            if !is_rich_wrap_whitespace(first) {
+                part += cluster.map(|at| self.advance(at)).sum::<f32>();
+                widest = widest.max(part);
+            }
+        }
+        widest
+    }
+
     fn advance(&self, index: usize) -> f32 {
-        self.glyphs[index].map_or(0.0, |(_, glyph)| glyph.x_advance_px)
+        self.glyphs[index].iter().map(|g| g.1.x_advance_px).sum()
+    }
+
+    /// The source in clusters: those reported, and one for each other
+    /// character.
+    fn clusters(&self) -> Vec<(Range<usize>, u8)> {
+        let mut clusters = Vec::with_capacity(self.chars.len());
+        let mut reported = self.grouped.iter().peekable();
+        let mut at = 0;
+        while at < self.chars.len() {
+            while reported.next_if(|cluster| cluster.0 < at).is_some() {}
+            let (end, level) = reported
+                .next_if(|cluster| cluster.0 == at)
+                .map_or((at + 1, 0), |cluster| (cluster.1, cluster.2));
+            clusters.push((at..end.max(at + 1), level));
+            at = end.max(at + 1);
+        }
+        clusters
+    }
+
+    /// Each line's characters in the order they show in.
+    fn lines(&self, width: Option<f32>) -> Vec<Vec<usize>> {
+        let Some(bidi) = &self.bidi else {
+            return wrap_rich_width_based(&self.chars, |i| self.advance(i), width)
+                .into_iter()
+                .map(|line| line.collect())
+                .collect();
+        };
+        // Clusters are never cut, and lines break as they do in plain text.
+        let clusters = self.clusters();
+        let first = |at: usize| self.chars[clusters[at].0.start];
+        let bytes: Vec<usize> = self
+            .text
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain([self.text.len()])
+            .collect();
+        let mut lines = Vec::new();
+        let mut start = 0;
+        loop {
+            let end = (start..clusters.len())
+                .find(|&at| first(at) == '\n')
+                .unwrap_or(clusters.len());
+            for line in wrap_clusters(
+                end - start,
+                |at| first(start + at),
+                |at| {
+                    clusters[start + at]
+                        .0
+                        .clone()
+                        .map(|i| self.advance(i))
+                        .sum()
+                },
+                |at| self.breaks.contains(&clusters[start + at].0.start),
+                width,
+            ) {
+                let line = &clusters[start + line.start..start + line.end];
+                let (Some(from), Some(to)) = (line.first(), line.last()) else {
+                    lines.push(Vec::new());
+                    continue;
+                };
+                let range = bytes[from.0.start]..bytes[to.0.end];
+                let levels = bidi.line_levels(range.clone());
+                let levels: Vec<u8> = line
+                    .iter()
+                    .map(|cluster| levels[bytes[cluster.0.start] - range.start])
+                    .collect();
+                lines.push(
+                    reorder_visual(&levels)
+                        .into_iter()
+                        .map(|at| line[at].0.start)
+                        .collect(),
+                );
+            }
+            if end == clusters.len() {
+                break;
+            }
+            start = end + 1;
+        }
+        lines
+    }
+
+    /// The source's clusters, as selecting the text needs them.
+    fn text_clusters(&self) -> Option<Arc<[TextCluster]>> {
+        let bidi = self.bidi.as_ref()?;
+        let bytes: Vec<usize> = self
+            .text
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain([self.text.len()])
+            .collect();
+        Some(
+            self.clusters()
+                .into_iter()
+                .map(|(chars, _)| TextCluster {
+                    bytes: bytes[chars.start]..bytes[chars.end],
+                    level: bidi.levels()[bytes[chars.start]],
+                })
+                .collect(),
+        )
     }
 
     pub fn layout(&self, width: Option<f32>, align: TextAlign) -> RichLayout {
-        let lines = wrap_rich_width_based(&self.chars, |i| self.advance(i), width);
+        let lines = self.lines(width);
         let mut layout = RichLayout {
             runs: Vec::new(),
             width: 0.0,
             height: 0.0,
             lines: lines.len(),
             line_boxes: Vec::with_capacity(lines.len()),
+            clusters: self.text_clusters(),
         };
         for line in lines {
             let mut extents = self.base_line;
             let mut line_width = 0.0;
-            for (index, glyph) in self.glyphs[line.clone()].iter().flatten() {
+            for (index, glyph) in line.iter().flat_map(|&at| &self.glyphs[at]) {
                 let (_, run_extents) = &self.runs[*index];
                 extents.above = extents.above.max(run_extents.above);
                 extents.below = extents.below.max(run_extents.below);
@@ -267,19 +463,23 @@ impl PreparedRichText {
             };
             let baseline = layout.height + extents.above;
             let mut current = None;
-            for &(index, mut glyph) in self.glyphs[line].iter().flatten() {
-                if current != Some(index) {
-                    let mut run = self.runs[index].0.clone();
-                    run.origin_x_px = pen;
-                    run.origin_y_px += baseline - run.line_y_baseline_px;
-                    run.line_y_baseline_px = baseline;
-                    layout.runs.push(run);
-                    current = Some(index);
+            for at in line {
+                // Where this cluster starts; its glyphs are placed from here.
+                let left = pen;
+                for &(index, mut glyph) in &self.glyphs[at] {
+                    if current != Some(index) {
+                        let mut run = self.runs[index].0.clone();
+                        run.origin_x_px = left + glyph.x_px;
+                        run.origin_y_px += baseline - run.line_y_baseline_px;
+                        run.line_y_baseline_px = baseline;
+                        layout.runs.push(run);
+                        current = Some(index);
+                    }
+                    let run = layout.runs.last_mut().expect("a run was just started");
+                    glyph.x_px = left + glyph.x_px - run.origin_x_px;
+                    pen += glyph.x_advance_px;
+                    run.glyphs.push(glyph);
                 }
-                let run = layout.runs.last_mut().expect("a run was just started");
-                glyph.x_px = pen - run.origin_x_px;
-                pen += glyph.x_advance_px;
-                run.glyphs.push(glyph);
             }
             layout.width = layout.width.max(line_width);
             let top = layout.height;

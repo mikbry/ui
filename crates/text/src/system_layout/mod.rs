@@ -17,6 +17,7 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) use chars::is_ignorable;
+pub use lines::{may_break_before, wrap_clusters};
 pub(crate) use state::SystemState;
 
 use crate::bidi::{reorder_visual, BaseDirection, BidiInfo};
@@ -121,6 +122,22 @@ fn paragraph_breaks(
     system
         .system
         .line_breaks(attached.provider.as_ref(), paragraph, language)
+}
+
+/// The system's breaks of a paragraph that a caller wraps by itself.
+pub(crate) fn line_breaks(system: &CompositeTextSystem, paragraph: &str) -> Arc<Vec<usize>> {
+    let Some(attached) = system.system.attached() else {
+        return Arc::default();
+    };
+    if !paragraph.chars().any(chars::is_spaceless) {
+        return Arc::default();
+    }
+    let language = chars::language_of(paragraph)
+        .map(str::to_owned)
+        .or_else(|| system.system.language());
+    system
+        .system
+        .line_breaks(attached.provider.as_ref(), paragraph, language.as_deref())
 }
 
 /// The vertical metrics of the primary face, the same on every line.

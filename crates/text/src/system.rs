@@ -559,6 +559,14 @@ pub trait TextSystem: Send + Sync + 'static {
         let _ = hook;
     }
 
+    /// Byte offsets at which `paragraph` may break, as the system says for
+    /// scripts written without spaces. For a caller that wraps by itself;
+    /// none by default.
+    fn system_line_breaks(&self, paragraph: &str) -> Arc<Vec<usize>> {
+        let _ = paragraph;
+        Arc::default()
+    }
+
     /// Whether `font_id` is a face of the system, which has outlines or
     /// pictures but no [`SfntFace`].
     fn is_system_face(&self, font_id: FontId) -> bool {

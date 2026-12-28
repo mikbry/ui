@@ -7303,7 +7303,19 @@ pub fn debug_text_lines(
     let chars: Vec<char> = text.content.chars().collect();
     // By baseline: the first and last character and the inked extent.
     let mut lines: Vec<(f32, usize, usize, f32, f32)> = Vec::new();
-    for run in system.layout(&text.content, &spec, Some(text.rect.size.width)) {
+    let (runs, clusters) =
+        system.layout_with_clusters(&text.content, &spec, Some(text.rect.size.width));
+    // The last character of the cluster that starts at each character.
+    let ends: std::collections::HashMap<usize, usize> = clusters
+        .iter()
+        .flat_map(|clusters| clusters.iter())
+        .map(|cluster| {
+            let first = text.content[..cluster.bytes.start].chars().count();
+            let count = text.content[cluster.bytes.clone()].chars().count();
+            (first, first + count.saturating_sub(1))
+        })
+        .collect();
+    for run in runs {
         for glyph in &run.glyphs {
             let cluster = glyph.cluster as usize;
             if chars.get(cluster).is_none_or(|ch| ch.is_whitespace()) {
@@ -7312,17 +7324,18 @@ pub fn debug_text_lines(
             let left = text.rect.origin.x + run.origin_x_px + glyph.x_px;
             let right = left + glyph.x_advance_px;
             let baseline = run.line_y_baseline_px;
+            let last = ends.get(&cluster).copied().unwrap_or(cluster);
             match lines
                 .iter_mut()
                 .find(|line| (line.0 - baseline).abs() < 0.5)
             {
                 Some(line) => {
                     line.1 = line.1.min(cluster);
-                    line.2 = line.2.max(cluster);
+                    line.2 = line.2.max(last);
                     line.3 = line.3.min(left);
                     line.4 = line.4.max(right);
                 }
-                None => lines.push((baseline, cluster, cluster, left, right)),
+                None => lines.push((baseline, cluster, last, left, right)),
             }
         }
     }

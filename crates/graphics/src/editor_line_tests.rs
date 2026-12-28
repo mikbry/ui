@@ -1,0 +1,492 @@
+//! The caret, clicks, highlights and composing text of editors over text of
+//! fonts of the system, against a scripted provider.
+
+use std::sync::Arc;
+
+use mikui_core::headless::word_range;
+use mikui_text::system_fonts::{
+    SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture, SystemRequest, SystemRun, SystemShaped,
+};
+use mikui_text::{CompositeTextSystem, FontId, GlyphOutline, TextSystem};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::components::{text_field_editable, textarea_composing};
+use crate::editor_line::EditorLine;
+use crate::text_edit::TextEditState;
+use crate::theme::WgpuTheme;
+use crate::types::{Point, Primitive, Rect, Scene, SelectionPass, Size};
+
+const JAPANESE: &str = "日本語のテキスト";
+const HINDI: &str = "हिन्दी भाषा";
+const THAI: &str = "ภาษาไทยดี";
+const MIXED: &str = "ab مرحبا cd";
+const ARABIC: &str = "مرحبا";
+const FAMILY_AND_FLAG: &str = "a👨\u{200d}👩\u{200d}👧b🇫🇷c";
+const TEXTS: [&str; 6] = [JAPANESE, HINDI, THAI, MIXED, ARABIC, FAMILY_AND_FLAG];
+
+/// One em-wide glyph for each grapheme cluster, and one for lam and alef
+/// together. Right-to-left glyphs come in visual order.
+struct Scripted;
+
+/// The system's one break in the Thai of these tests: after its first word.
+const THAI_BREAK: &str = "ภาษา";
+
+impl SystemFonts for Scripted {
+    fn line_breaks(&self, text: &str, _language: Option<&str>) -> Option<Vec<usize>> {
+        Some(
+            text.match_indices(THAI_BREAK)
+                .map(|(at, word)| at + word.len())
+                .collect(),
+        )
+    }
+
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
+        let mut glyphs = Vec::new();
+        let mut after_lam = false;
+        for (byte, grapheme) in request.text.grapheme_indices(true) {
+            let joined = after_lam && grapheme == "ا";
+            after_lam = grapheme == "ل";
+            if !joined {
+                glyphs.push(SystemGlyph {
+                    glyph_id: grapheme.chars().next().unwrap_or(' ') as u32,
+                    byte: byte as u32,
+                    advance: 1.0,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                });
+            }
+        }
+        if request.rtl {
+            glyphs.reverse();
+        }
+        SystemShaped {
+            runs: vec![SystemRun {
+                face: SystemFaceKey(1),
+                color: false,
+                glyphs,
+            }],
+            uncovered: Vec::new(),
+        }
+    }
+
+    fn outline(&self, _face: SystemFaceKey, _glyph: u32) -> Option<GlyphOutline> {
+        None
+    }
+
+    fn picture(&self, _face: SystemFaceKey, _glyph: u32, _size_px: u32) -> Option<SystemPicture> {
+        None
+    }
+
+    fn language(&self) -> Option<String> {
+        None
+    }
+}
+
+pub(crate) fn scripted() -> (CompositeTextSystem, FontId) {
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    (fonts.text_system, fonts.regular)
+}
+
+struct Field {
+    system: CompositeTextSystem,
+    font: FontId,
+    theme: WgpuTheme,
+}
+
+impl Field {
+    fn new((system, font): (CompositeTextSystem, FontId)) -> Self {
+        Self {
+            system,
+            font,
+            theme: WgpuTheme::default(),
+        }
+    }
+
+    fn line<'a>(&self, text: &'a str) -> EditorLine<'a> {
+        let style = self.theme.input(true);
+        EditorLine::measure(&self.system, text, self.font, &style.text_style)
+    }
+}
+
+fn boundaries(text: &str) -> Vec<usize> {
+    text.grapheme_indices(true)
+        .map(|(at, _)| at)
+        .chain([text.len()])
+        .collect()
+}
+
+/// What holds for any text, with real or scripted fonts.
+fn check_editing(field: &Field) {
+    for text in TEXTS {
+        let line = field.line(text);
+        assert!(line.in_clusters(), "{text}");
+        let stops = boundaries(text);
+        let width = line.width();
+        assert!(width > 0.0, "{text}");
+
+        // A click or a drag never lands inside a cluster.
+        let mut x = -5.0;
+        while x < width + 5.0 {
+            assert!(stops.contains(&line.caret_at(x)), "{text} at {x}");
+            let character = line.character_at(x);
+            assert!(stops.contains(&character) && character < text.len());
+            // A double click takes whole clusters.
+            let word = word_range(text, character);
+            assert!(stops.contains(&word.start) && stops.contains(&word.end));
+            x += 1.5;
+        }
+
+        // Each cluster has its own box, and a highlight covers exactly those.
+        let mut covered = 0.0;
+        for pair in stops.windows(2) {
+            let spans = line.spans(pair[0], pair[1]);
+            assert_eq!(spans.len(), 1, "{text} {pair:?}");
+            let (left, right) = spans[0];
+            assert!(right > left, "{text} {pair:?}");
+            assert_eq!(line.character_at((left + right) * 0.5), pair[0], "{text}");
+            covered += right - left;
+        }
+        assert!((covered - width).abs() < 0.1, "{text}: {covered} {width}");
+        let all: f32 = line
+            .spans(0, text.len())
+            .iter()
+            .map(|(left, right)| right - left)
+            .sum();
+        assert!((all - width).abs() < 0.1, "{text}");
+
+        // Shift and an arrow walk the clusters, and what is copied is the
+        // source; Home and End reach the ends.
+        let mut edit = TextEditState::from_parts(text, 0, None);
+        for &stop in &stops[1..] {
+            edit.move_right(true);
+            assert_eq!(edit.caret(), stop, "{text}");
+            assert_eq!(edit.copy().as_deref(), Some(&text[..stop]), "{text}");
+        }
+        edit.move_home(false);
+        assert_eq!(edit.caret(), 0);
+        edit.move_end(true);
+        assert_eq!(edit.copy().as_deref(), Some(text));
+    }
+}
+
+#[test]
+fn the_caret_stays_between_clusters_and_highlights_cover_them() {
+    let field = Field::new(scripted());
+    check_editing(&field);
+    // Left to right, the caret follows the text.
+    for text in [JAPANESE, HINDI, THAI, FAMILY_AND_FLAG] {
+        let line = field.line(text);
+        let xs: Vec<f32> = boundaries(text).iter().map(|&at| line.x(at)).collect();
+        assert!(xs.windows(2).all(|pair| pair[1] > pair[0]), "{text} {xs:?}");
+        for &at in &boundaries(text) {
+            assert_eq!(line.caret_at(line.x(at)), at, "{text}");
+        }
+    }
+    // Right to left, it goes the other way.
+    let line = field.line(ARABIC);
+    let xs: Vec<f32> = boundaries(ARABIC).iter().map(|&at| line.x(at)).collect();
+    assert!(xs.windows(2).all(|pair| pair[1] < pair[0]), "{xs:?}");
+    assert_eq!(line.caret_at(-1.0), ARABIC.len());
+    assert_eq!(line.caret_at(line.width() + 1.0), 0);
+}
+
+#[test]
+fn the_caret_stays_where_one_clicks_across_a_change_of_direction() {
+    let field = Field::new(scripted());
+    for text in [MIXED, ARABIC, "مرحبا ab", "ab مرحبا"] {
+        let line = field.line(text);
+        for pair in boundaries(text).windows(2) {
+            for (left, right) in line.spans(pair[0], pair[1]) {
+                for edge in [left, right] {
+                    let painted = line.x(line.caret_at(edge));
+                    assert!((painted - edge).abs() < 0.01, "{text}: {edge} {painted}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ligature_is_divided_evenly() {
+    let field = Field::new(scripted());
+    // Lam and alef: one glyph, two clusters, read from the right.
+    let line = field.line("لا");
+    let width = line.width();
+    assert!((line.x(0) - width).abs() < 0.01);
+    assert!((line.x(2) - width * 0.5).abs() < 0.01);
+    assert!(line.x(4).abs() < 0.01);
+    assert_eq!(line.caret_at(width * 0.55), 2);
+    assert_eq!(line.spans(0, 2), [(width * 0.5, width)]);
+}
+
+#[test]
+fn leading_spaces_take_no_room() {
+    let field = Field::new(scripted());
+    let line = field.line("  日本");
+    assert_eq!([line.x(0), line.x(1), line.x(2)], [0.0, 0.0, 0.0]);
+    assert_eq!(line.caret_at(0.0), 0);
+    assert!(line.x(5) > 0.0);
+    assert_eq!(line.caret_at(line.width() + 1.0), "  日本".len());
+}
+
+fn selected_passes(scene: &Scene) -> Vec<Rect> {
+    scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::PushSelectionPass(rect, SelectionPass::Selected) => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_selection_in_two_places_is_painted_in_both() {
+    let field = Field::new(scripted());
+    let rect = Rect::new(Point::new(0.0, 0.0), Size::new(600.0, 36.0));
+    // From "a" into the Arabic word: its first letters are at its right.
+    let end = "ab مر".len();
+    assert_eq!(field.line(MIXED).spans(0, end).len(), 2);
+    let edit = TextEditState::from_parts(MIXED, end, Some(0));
+    let mut scene = Scene::new(Size::new(600.0, 80.0));
+    text_field_editable(
+        &mut scene,
+        rect,
+        &edit,
+        field.theme.input(true),
+        &field.system,
+        field.font,
+        true,
+    );
+    let passes = selected_passes(&scene);
+    assert_eq!(passes.len(), 2);
+    assert!(passes[0].width_end() < passes[1].origin.x);
+}
+
+/// Japanese through an input method: kana, then kanji. Each step shows its
+/// glyphs, underlined to the caret, on the same baseline.
+fn check_composing(field: &Field) {
+    let style = field.theme.input(true);
+    let rect = Rect::new(Point::new(0.0, 0.0), Size::new(400.0, 36.0));
+    let text_rect = rect.inset(style.padding);
+    let spec = crate::components::line_spec(field.font, &style.text_style);
+    let baseline = |text: &str| {
+        let runs = field.system.layout(text, &spec, None);
+        assert!(runs.iter().all(|run| !run.glyphs.is_empty()), "{text}");
+        assert!(
+            runs.iter().all(|run| run.font_id != FontId::BITMAP),
+            "{text}"
+        );
+        (
+            runs[0].line_y_baseline_px,
+            runs[0].line_ascent_px,
+            runs[0].line_descent_px,
+        )
+    };
+    let first = baseline("a");
+    let mut edit = TextEditState::from_parts("a", 1, None);
+    for preedit in ["に", "にほ", "にほん", "日本"] {
+        edit.set_composing(preedit, None);
+        let text = edit.text().to_owned();
+        assert_eq!(baseline(&text), first, "{preedit}");
+        let end = field.line(&text).x(text.len());
+
+        let mut scene = Scene::new(Size::new(400.0, 80.0));
+        text_field_editable(
+            &mut scene,
+            rect,
+            &edit,
+            style,
+            &field.system,
+            field.font,
+            true,
+        );
+        let quads: Vec<Rect> = scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Quad(quad) => Some(quad.rect),
+                _ => None,
+            })
+            .collect();
+        let underline = quads
+            .iter()
+            .find(|quad| quad.size.height == 1.0)
+            .expect("an underline");
+        let start = text_rect.origin.x + field.line(&text).x(1);
+        assert!((underline.origin.x - start).abs() < 0.01, "{preedit}");
+        assert!((underline.width_end() - text_rect.origin.x - end).abs() < 0.01);
+        let caret = quads.last().expect("a caret");
+        assert!((caret.origin.x - text_rect.origin.x - end).abs() < 0.01);
+
+        let mut scene = Scene::new(Size::new(400.0, 80.0));
+        let caret = textarea_composing(
+            &mut scene,
+            rect,
+            &text,
+            Some(edit.caret()),
+            24.0,
+            &style,
+            &field.system,
+            field.font,
+            edit.composing(),
+            true,
+        )
+        .expect("a caret");
+        assert!((caret.origin.x - text_rect.origin.x - end).abs() < 0.01);
+    }
+    edit.commit_composing("日本");
+    assert_eq!(edit.text(), "a日本");
+}
+
+#[test]
+fn composing_japanese_shows_at_every_step() {
+    check_composing(&Field::new(scripted()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_fonts_of_macos_edit_the_same_way() {
+    let fonts = crate::default_fonts();
+    crate::attach_system_fonts(&fonts.text_system);
+    let field = Field::new((fonts.text_system, fonts.regular));
+    check_editing(&field);
+    check_composing(&field);
+    let fonts = crate::default_fonts();
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    crate::attach_system_fonts(&fonts.text_system);
+    check_rich(&fonts.text_system, faces);
+}
+
+/// Rich text in two styles, with fonts of the system.
+fn check_rich(system: &CompositeTextSystem, faces: crate::rich_text::TextFaces) {
+    use mikui_runtime::rich_text::RichText;
+
+    // The bold style ends between a letter and its vowel sign.
+    let rich = RichText::from_markup("<b>ह</b><em>िन्दी 日本語 </em><b>مرحبا</b>");
+    let text = rich.as_str().to_owned();
+    let prepared = crate::rich_text::PreparedRichText::new(
+        &rich,
+        system,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    );
+    let layout = prepared.layout(None, crate::types::TextAlign::Start);
+    let clusters = layout.clusters.expect("clusters");
+    // Whole clusters, which cover the source.
+    let stops = boundaries(&text);
+    let mut at = 0;
+    for cluster in clusters.iter() {
+        assert_eq!(cluster.bytes.start, at);
+        assert!(stops.contains(&cluster.bytes.end), "{cluster:?}");
+        at = cluster.bytes.end;
+    }
+    assert_eq!(at, text.len());
+    let glyphs: Vec<_> = layout
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(move |glyph| (run, glyph)))
+        .collect();
+    assert!(glyphs.iter().all(|(run, _)| run.font_id != FontId::BITMAP));
+    // The glyphs follow one another, the Arabic ones from its end.
+    let xs: Vec<f32> = glyphs
+        .iter()
+        .map(|(run, glyph)| run.origin_x_px + glyph.x_px)
+        .collect();
+    assert!(
+        xs.windows(2).all(|pair| pair[1] >= pair[0] - 0.01),
+        "{xs:?}"
+    );
+    let arabic: Vec<u32> = glyphs
+        .iter()
+        .map(|(_, glyph)| glyph.cluster)
+        .filter(|&cluster| cluster as usize >= text.chars().count() - 5)
+        .collect();
+    assert!(
+        arabic.windows(2).all(|pair| pair[1] <= pair[0]),
+        "{arabic:?}"
+    );
+
+    // A narrow box breaks between ideographs, never inside a cluster.
+    let narrow = prepared.layout(Some(40.0), crate::types::TextAlign::Start);
+    assert!(narrow.lines > 2);
+    for run in &narrow.runs {
+        for glyph in &run.glyphs {
+            let byte = text.char_indices().nth(glyph.cluster as usize).unwrap().0;
+            assert!(stops.contains(&byte));
+        }
+    }
+}
+
+#[test]
+fn rich_text_keeps_clusters_whole_and_in_order() {
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    check_rich(&fonts.text_system, faces);
+}
+
+#[test]
+fn the_language_is_kept_for_a_new_text_system_and_lays_out_again() {
+    let revision = |app: &crate::app::WgpuApp| app.text_system().font_registry_revision();
+    // Systems of their own: the default one is shared by every test.
+    let system = || Arc::new(crate::default_fonts().text_system);
+    let scene = Scene::new(Size::new(10.0, 10.0));
+    let mut app = crate::app::WgpuApp::with_text_system(scene, system()).language("ja");
+    app.set_text_system(system());
+    let first = revision(&app);
+    // The new system already has it: setting it again changes nothing.
+    app.set_language(Some("ja"));
+    assert_eq!(revision(&app), first);
+    app.set_language(Some("zh-Hans"));
+    assert_ne!(revision(&app), first);
+}
+
+#[test]
+fn rich_text_breaks_where_the_system_says() {
+    use mikui_runtime::rich_text::RichText;
+
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    // The style changes in the middle of the first word.
+    let rich = RichText::from_markup("<b>ภา</b>ษาไทย");
+    let prepared = crate::rich_text::PreparedRichText::new(
+        &rich,
+        &fonts.text_system,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    );
+    let whole = prepared.layout(None, crate::types::TextAlign::Start).width;
+    let narrowest = prepared.min_content_width();
+    assert!(narrowest > 0.0 && narrowest < whole, "{narrowest} {whole}");
+    let layout = prepared.layout(Some(whole - 1.0), crate::types::TextAlign::Start);
+    assert_eq!(layout.lines, 2);
+    // The second line starts with the second word.
+    let second = layout.line_boxes[1].0;
+    let first_of_second = layout
+        .runs
+        .iter()
+        .filter(|run| run.line_y_baseline_px == second)
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| glyph.cluster as usize)
+        .min();
+    assert_eq!(first_of_second, Some(THAI_BREAK.chars().count()));
+}

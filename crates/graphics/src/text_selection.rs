@@ -32,6 +32,17 @@ pub(crate) struct SourceCluster {
     pub level: u8,
 }
 
+/// The clusters of a layout, as [`TextLines`] takes them.
+pub(crate) fn source_clusters(clusters: &[mikui_text::TextCluster]) -> Vec<SourceCluster> {
+    clusters
+        .iter()
+        .map(|cluster| SourceCluster {
+            bytes: cluster.bytes.clone(),
+            level: cluster.level,
+        })
+        .collect()
+}
+
 /// The glyphs of one cluster on one line.
 #[derive(Debug, Clone)]
 struct Piece {
@@ -221,6 +232,74 @@ impl TextLines {
         }
     }
 
+    /// As [`Self::with_clusters`], for one unwrapped line of an editor. A
+    /// cluster of several graphemes, as a ligature is, is divided evenly
+    /// among them, so that the caret reaches each.
+    pub(crate) fn for_editing(
+        source: &str,
+        runs: &[LayoutRun],
+        line_height: f32,
+        clusters: &[SourceCluster],
+    ) -> Self {
+        let (runs, clusters) = divided(source, runs, clusters);
+        Self::with_clusters(source, &runs, line_height, &clusters)
+    }
+
+    /// Where the caret is for `offset` on a line that is not wrapped: at the
+    /// edge a click gives it for, so that it stays where one clicked. Else,
+    /// as at the other side of a change of direction, before the character
+    /// there, else after the one before it.
+    pub(crate) fn x_of(&self, offset: usize) -> f32 {
+        let Some(line) = self.lines.first() else {
+            return 0.0;
+        };
+        if let Some(slot) = line.slots.iter().position(|&at| at == offset) {
+            if let Some(piece) = line.pieces.get(slot) {
+                return piece.left;
+            }
+            if let Some(last) = line.pieces.last() {
+                return last.right;
+            }
+        }
+        let bytes = |piece: &Piece| &self.clusters[piece.cluster].bytes;
+        let leading_is_right =
+            |piece: &Piece| !self.clusters[piece.cluster].level.is_multiple_of(2);
+        let leading = |piece: &Piece| {
+            if leading_is_right(piece) {
+                piece.right
+            } else {
+                piece.left
+            }
+        };
+        if let Some(piece) = line.pieces.iter().find(|p| bytes(p).contains(&offset)) {
+            return leading(piece);
+        }
+        let before = line
+            .pieces
+            .iter()
+            .filter(|piece| bytes(piece).end <= offset)
+            .max_by_key(|piece| bytes(piece).end);
+        if let Some(piece) = before {
+            return if leading_is_right(piece) {
+                piece.left
+            } else {
+                piece.right
+            };
+        }
+        line.pieces
+            .iter()
+            .min_by_key(|piece| bytes(piece).start)
+            .map_or(0.0, leading)
+    }
+
+    /// The right edge of the widest line.
+    pub(crate) fn width(&self) -> f32 {
+        self.lines
+            .iter()
+            .flat_map(|line| &line.pieces)
+            .fold(0.0, |width, piece| width.max(piece.right))
+    }
+
     /// Set the boxes of lines that are not all one line height, as rich text
     /// lays them out: `(baseline, top, bottom)` of each.
     pub(crate) fn with_line_boxes(mut self, boxes: &[(f32, f32, f32)]) -> Self {
@@ -350,6 +429,67 @@ impl TextLines {
             .flatten()
             .is_some_and(|index| overlaps(&self.clusters[index].bytes, range))
     }
+}
+
+/// One glyph and one cluster for each grapheme of an unwrapped line: the box
+/// of each given cluster in equal parts, from the side it is read from.
+fn divided(
+    source: &str,
+    runs: &[LayoutRun],
+    clusters: &[SourceCluster],
+) -> (Vec<LayoutRun>, Vec<SourceCluster>) {
+    let clusters = whole_graphemes(source, clusters);
+    let starts: Vec<usize> = source.char_indices().map(|(at, _)| at).collect();
+    let mut boxes: Vec<Option<(f32, f32)>> = vec![None; clusters.len()];
+    let mut model = None;
+    for run in runs {
+        for glyph in &run.glyphs {
+            let Some(&at) = starts.get(glyph.cluster as usize) else {
+                continue;
+            };
+            let index = clusters.partition_point(|cluster| cluster.bytes.end <= at);
+            let Some(found) = boxes.get_mut(index) else {
+                continue;
+            };
+            let left = run.origin_x_px + glyph.x_px;
+            let right = left + glyph.x_advance_px;
+            *found = Some(found.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
+            model.get_or_insert((run, *glyph));
+        }
+    }
+    let mut parts = Vec::new();
+    let mut glyphs = Vec::new();
+    for (cluster, found) in clusters.iter().zip(boxes) {
+        let graphemes: Vec<_> = source[cluster.bytes.clone()]
+            .grapheme_indices(true)
+            .collect();
+        for (index, (at, grapheme)) in graphemes.iter().enumerate() {
+            let start = cluster.bytes.start + at;
+            parts.push(SourceCluster {
+                bytes: start..start + grapheme.len(),
+                level: cluster.level,
+            });
+            let (Some((left, right)), Some((run, glyph))) = (found, model) else {
+                continue;
+            };
+            let width = (right - left) / graphemes.len() as f32;
+            let from_left = if cluster.level.is_multiple_of(2) {
+                index
+            } else {
+                graphemes.len() - 1 - index
+            };
+            let mut glyph = glyph;
+            glyph.cluster = starts.partition_point(|&at| at < start) as u32;
+            glyph.x_px = left + width * from_left as f32 - run.origin_x_px;
+            glyph.x_advance_px = width;
+            glyphs.push(glyph);
+        }
+    }
+    let line = model.map(|(run, _)| LayoutRun {
+        glyphs,
+        ..run.clone()
+    });
+    (line.into_iter().collect(), parts)
 }
 
 /// The offset at each edge of a line's pieces, by the rule of

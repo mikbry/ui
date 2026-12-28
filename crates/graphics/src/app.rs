@@ -338,6 +338,8 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     animations: animation::Animations,
     text_system: Arc<dyn TextSystem>,
+    /// Kept for a text system that replaces the current one.
+    language: Option<String>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     retained_view_labels: Option<ViewLabelRequest>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -1088,6 +1090,7 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             animations: Default::default(),
             text_system: default_text_system(),
+            language: None,
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -1412,6 +1415,9 @@ impl WgpuApp {
     pub fn set_text_system(&mut self, text_system: Arc<dyn TextSystem>) {
         #[cfg(not(target_arch = "wasm32"))]
         crate::attach_system_fonts(text_system.as_ref());
+        if let Some(language) = &self.language {
+            text_system.set_language(Some(language));
+        }
         self.text_system = text_system;
         #[cfg(feature = "slug")]
         {
@@ -1424,6 +1430,33 @@ impl WgpuApp {
             if let Some(core) = &self.core {
                 core.borrow_mut().tree_mut().mark_dirty();
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.walk_cache.flush();
+        }
+    }
+
+    /// The application's language (BCP 47, such as `"ja"`). It picks the
+    /// shapes of Chinese characters in fonts of the system, unless the text's
+    /// own characters name a language; the system's language is used without
+    /// it.
+    ///
+    /// The setting is the text system's. The default fonts are shared by all
+    /// windows of the process, so with them it is one setting for the process.
+    #[must_use]
+    pub fn language(mut self, language: impl AsRef<str>) -> Self {
+        self.set_language(Some(language.as_ref()));
+        self
+    }
+
+    /// Change or, with `None`, remove the [`language`](Self::language). Text
+    /// is laid out again.
+    pub fn set_language(&mut self, language: Option<&str>) {
+        self.language = language.map(str::to_owned);
+        self.text_system.set_language(language);
+        if let Some(core) = &self.core {
+            core.borrow_mut().tree_mut().mark_dirty();
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -68,6 +68,8 @@ pub mod shaping;
 pub mod system;
 pub mod system_fonts;
 mod system_layout;
+#[doc(hidden)]
+pub use system_layout::{may_break_before, wrap_clusters};
 pub mod wrap;
 
 pub use bitmap::{

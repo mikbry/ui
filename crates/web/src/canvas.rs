@@ -8468,6 +8468,11 @@ pub async fn mount_with_render_mode(
     slug_font_id_medium: Option<FontId>,
     render_mode: CanvasRenderMode,
 ) -> Result<CanvasHandle, CanvasError> {
+    // Said once for each script, and only by a development build.
+    text_system.set_missing_glyph_hook(std::sync::Arc::new(|missing| {
+        let message = crate::font_notice::missing_font_message(missing.script);
+        web_sys::console::warn_1(&message.into());
+    }));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
         ..wgpu::InstanceDescriptor::new_without_display_handle()

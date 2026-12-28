@@ -59,7 +59,7 @@
 //! them into GPU buffers. It may **not** reimplement or reinterpret the band
 //! algorithm — the band membership and ordering produced here are the contract.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::path::{Affine2, FillRule, PathCommand, Vec2, VectorPath};
@@ -611,19 +611,21 @@ pub(crate) fn build_bands(
 
 /// Default cap on the number of **hinted** ([`SlugGlyphKey::hint`] `Some`)
 /// blobs a [`SlugBlobCache`] retains before it starts evicting (#261's
-/// "hinted-mode cache growth" follow-up scope). An unhinted blob is already
-/// bounded by the glyph count alone (one blob per glyph, size-independent — see
-/// [`SlugGlyphKey`]'s own docs), so eviction never touches those; only a
-/// hinted run — one blob per *(glyph, size)* pair ever requested — can grow
-/// without bound. A themed UI's own type scale is typically a handful of
+/// "hinted-mode cache growth" follow-up scope). A hinted run keeps one blob
+/// per *(glyph, size)* pair ever requested, so it can grow without bound. A
+/// themed UI's own type scale is typically a handful of
 /// distinct sizes (headings, body, caption, …); 2048 hinted blobs covers
 /// several such scales across a full Latin-plus-symbols glyph set with
 /// comfortable headroom, while still being a real, finite bound rather than
 /// "unbounded until someone notices."
 const DEFAULT_MAX_HINTED_BLOBS: usize = 2048;
 
-/// One cached blob plus the cache-wide tick it was last read or written at,
-/// for LRU eviction among [`SlugGlyphKey::hint`]-`Some` entries.
+/// As [`DEFAULT_MAX_HINTED_BLOBS`], for unhinted blobs: one for each glyph,
+/// which a font of Chinese characters has tens of thousands of.
+const DEFAULT_MAX_UNHINTED_BLOBS: usize = 8192;
+
+/// One cached blob plus the cache-wide tick it was last used at, for LRU
+/// eviction.
 #[derive(Debug, Clone)]
 struct CachedBlob {
     blob: Arc<SlugGlyph>,
@@ -648,9 +650,11 @@ pub struct SlugBlobCache {
     /// or update a looked-up entry's own `last_used`, mirroring its existing
     /// "without touching counters" contract (see its own docs).
     tick: u64,
-    /// Eviction cap for hinted entries only — see
-    /// [`DEFAULT_MAX_HINTED_BLOBS`].
-    max_hinted_blobs: usize,
+    /// Eviction caps, of unhinted and of hinted entries.
+    max_blobs: [usize; 2],
+    /// The keys of each kind by the tick of their last use, so that the one to
+    /// evict is found without looking at all entries.
+    by_use: [BTreeMap<u64, SlugGlyphKey>; 2],
     /// Keys with no blob, and whether that is because making one failed.
     without_blob: HashMap<SlugGlyphKey, bool>,
 }
@@ -672,9 +676,17 @@ impl SlugBlobCache {
             hits: 0,
             misses: 0,
             tick: 0,
-            max_hinted_blobs,
+            max_blobs: [DEFAULT_MAX_UNHINTED_BLOBS, max_hinted_blobs],
+            by_use: Default::default(),
             without_blob: HashMap::new(),
         }
+    }
+
+    /// Cap the number of unhinted entries at `max_blobs`.
+    #[must_use]
+    pub fn with_max_unhinted_blobs(mut self, max_blobs: usize) -> Self {
+        self.max_blobs[0] = max_blobs;
+        self
     }
 
     /// The immutable config that defines this cache's namespace.
@@ -682,31 +694,35 @@ impl SlugBlobCache {
         self.config
     }
 
-    /// Evict the least-recently-used **hinted** entry, if the hinted
-    /// population is already at or above `self.max_hinted_blobs`. Called
-    /// right before inserting a fresh hinted miss — never for an unhinted
-    /// one, which stays exactly as unbounded-by-this-cap as it always was.
-    ///
-    /// `max_hinted_blobs == 0` is a real cap, not a sentinel for
-    /// "unbounded": it evicts on every hinted insert, so the hinted
-    /// population never grows past 1 (eviction runs *before* the new entry
-    /// is inserted, so the lowest achievable floor here is 1, not 0 — there
-    /// is nothing yet to evict in favor of an entry that doesn't exist in
-    /// the map yet).
-    fn evict_lru_hinted_if_at_capacity(&mut self) {
-        let hinted_count = self.blobs.keys().filter(|k| k.hint.is_some()).count();
-        if hinted_count < self.max_hinted_blobs {
-            return;
+    /// Count a hit of `key`, which makes it the last to be evicted.
+    fn used(&mut self, key: &SlugGlyphKey) -> Option<(Arc<SlugGlyph>, f32)> {
+        let entry = self.blobs.get_mut(key)?;
+        let by_use = &mut self.by_use[usize::from(key.hint.is_some())];
+        if let Some(key) = by_use.remove(&entry.last_used) {
+            by_use.insert(self.tick, key);
         }
-        let lru_key = self
-            .blobs
-            .iter()
-            .filter(|(k, _)| k.hint.is_some())
-            .min_by_key(|(_, entry)| entry.last_used)
-            .map(|(k, _)| k.clone());
-        if let Some(key) = lru_key {
-            self.blobs.remove(&key);
+        entry.last_used = self.tick;
+        Some((Arc::clone(&entry.blob), entry.units_per_em))
+    }
+
+    /// Store a new blob, evicting the least recently used of its kind if that
+    /// kind is full. A cap of 0 still keeps the blob being stored.
+    fn store(&mut self, key: SlugGlyphKey, blob: &Arc<SlugGlyph>, units_per_em: f32) {
+        let kind = usize::from(key.hint.is_some());
+        if self.by_use[kind].len() >= self.max_blobs[kind] {
+            if let Some((_, oldest)) = self.by_use[kind].pop_first() {
+                self.blobs.remove(&oldest);
+            }
         }
+        self.by_use[kind].insert(self.tick, key.clone());
+        self.blobs.insert(
+            key,
+            CachedBlob {
+                blob: Arc::clone(blob),
+                last_used: self.tick,
+                units_per_em,
+            },
+        );
     }
 
     /// Encode `path` under `key`, returning a shared blob. On a cache hit the
@@ -738,25 +754,14 @@ impl SlugBlobCache {
         units_per_em: f32,
     ) -> Result<Arc<SlugGlyph>, SlugEncodeError> {
         self.tick += 1;
-        if let Some(entry) = self.blobs.get_mut(&key) {
-            entry.last_used = self.tick;
+        if let Some((blob, _)) = self.used(&key) {
             self.hits += 1;
-            return Ok(Arc::clone(&entry.blob));
+            return Ok(blob);
         }
         let config = self.config.with_units_per_em(units_per_em);
         let glyph = encode_slug_glyph(path, &config)?;
         let blob = Arc::new(glyph);
-        if key.hint.is_some() {
-            self.evict_lru_hinted_if_at_capacity();
-        }
-        self.blobs.insert(
-            key,
-            CachedBlob {
-                blob: Arc::clone(&blob),
-                last_used: self.tick,
-                units_per_em,
-            },
-        );
+        self.store(key, &blob, units_per_em);
         self.misses += 1;
         Ok(blob)
     }
@@ -776,26 +781,15 @@ impl SlugBlobCache {
         build_path: impl FnOnce() -> Result<VectorPath, E>,
     ) -> Result<Arc<SlugGlyph>, E> {
         self.tick += 1;
-        if let Some(entry) = self.blobs.get_mut(&key) {
-            entry.last_used = self.tick;
+        if let Some((blob, _)) = self.used(&key) {
             self.hits += 1;
-            return Ok(Arc::clone(&entry.blob));
+            return Ok(blob);
         }
         let path = build_path()?;
         let config = self.config.with_units_per_em(units_per_em);
         let glyph = encode_slug_glyph(&path, &config)?;
         let blob = Arc::new(glyph);
-        if key.hint.is_some() {
-            self.evict_lru_hinted_if_at_capacity();
-        }
-        self.blobs.insert(
-            key,
-            CachedBlob {
-                blob: Arc::clone(&blob),
-                last_used: self.tick,
-                units_per_em,
-            },
-        );
+        self.store(key, &blob, units_per_em);
         self.misses += 1;
         Ok(blob)
     }
@@ -804,17 +798,16 @@ impl SlugBlobCache {
     /// or — unlike every `encode*` method above — updating the entry's own
     /// LRU `last_used` tick: a caller that only ever peeks via `get` and
     /// never encodes should not be able to keep a hinted entry alive forever
-    /// purely by polling it. Hinted-entry eviction is driven by the
-    /// `encode*` traffic only.
+    /// purely by polling it. Drawing uses [`Self::get_with_units_per_em`].
     pub fn get(&self, key: &SlugGlyphKey) -> Option<Arc<SlugGlyph>> {
         self.blobs.get(key).map(|entry| Arc::clone(&entry.blob))
     }
 
-    /// [`Self::get`], with the units per em the blob was encoded with.
-    pub fn get_with_units_per_em(&self, key: &SlugGlyphKey) -> Option<(Arc<SlugGlyph>, f32)> {
-        self.blobs
-            .get(key)
-            .map(|entry| (Arc::clone(&entry.blob), entry.units_per_em))
+    /// The blob and the units per em it was encoded with, for drawing it:
+    /// unlike [`Self::get`], this counts as a use.
+    pub fn get_with_units_per_em(&mut self, key: &SlugGlyphKey) -> Option<(Arc<SlugGlyph>, f32)> {
+        self.tick += 1;
+        self.used(key)
     }
 
     /// Remember that `key` has no blob: a blank glyph, or a `failed` one, so
@@ -1552,15 +1545,35 @@ mod tests {
     }
 
     #[test]
-    fn unhinted_entries_are_never_evicted_by_the_hinted_cap() {
+    fn unhinted_entries_have_a_cap_of_their_own_and_drawing_counts_as_use() {
+        let path = golden_path();
+        let mut cache =
+            SlugBlobCache::with_max_hinted_blobs(golden_config(), 1).with_max_unhinted_blobs(2);
+        let fid = font_id();
+        let key = |glyph_id: u32| SlugGlyphKey {
+            glyph_id,
+            ..golden_key(fid)
+        };
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(2), &path).unwrap();
+        cache.encode(hinted_key(fid, 1, 13 * 64), &path).unwrap();
+        assert!(cache.get_with_units_per_em(&key(1)).is_some());
+        cache.encode(key(3), &path).unwrap();
+
+        assert!(cache.get(&key(1)).is_some(), "drawn, so kept");
+        assert!(cache.get(&key(2)).is_none(), "least recently used");
+        assert!(cache.get(&key(3)).is_some());
+        assert_eq!(cache.len(), 3, "the hinted one is counted apart");
+    }
+
+    #[test]
+    fn unhinted_entries_are_not_evicted_by_the_hinted_cap() {
         let path = golden_path();
         let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 1);
         let fid = font_id();
         // Three distinct *unhinted* keys against a hinted cap of 1 — the cap
-        // only ever applies to `hint: Some` entries (see
-        // `evict_lru_hinted_if_at_capacity`'s own docs), so none of these
-        // are evicted; an unhinted blob stays exactly as size-independent
-        // and glyph-count-bounded as it always was.
+        // only ever applies to `hint: Some` entries, so none of these are
+        // evicted.
         for glyph_id in 1..=3u32 {
             cache
                 .encode(
@@ -1575,7 +1588,7 @@ mod tests {
         assert_eq!(
             cache.len(),
             3,
-            "unhinted entries are bounded only by glyph count, never the hinted cap"
+            "unhinted entries have their own cap, never the hinted one"
         );
     }
 
