@@ -65,7 +65,7 @@ async function run(profile, backend = 'dom', noViewport = false, packageBackend 
     return result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--enable-unsafe-webgpu', ...chromeExtraArgs, '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });
     let launchError;

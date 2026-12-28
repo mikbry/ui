@@ -60,7 +60,7 @@ try {
       'goog:loggingPrefs': { browser: 'ALL' },
       'goog:chromeOptions': {
         binary: process.env.CHROME_BIN || undefined,
-        args: ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-webgpu',
+        args: ['--headless', '--disable-component-update', '--disable-background-networking', '--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-webgpu',
           '--js-flags=--expose-gc',
           ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)],
       },

@@ -81,7 +81,7 @@ async function run(mode = '') {
     throw Error(`Timed out: ${expression}; ${JSON.stringify(errors)}`);
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--enable-unsafe-webgpu', '--window-size=1100,900', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
       ...(process.env.CHROME_EXTRA_ARGS || '').split(' ').filter(Boolean), 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });

@@ -391,7 +391,7 @@ try {
               const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-computed-'));
               try {
                 return await run(chrome, [
-                  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+                  '--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
                   `--user-data-dir=${dataDir}`, `--window-size=${width},1200`,
                   '--force-device-scale-factor=1',
                   '--dump-dom', '--virtual-time-budget=4000',

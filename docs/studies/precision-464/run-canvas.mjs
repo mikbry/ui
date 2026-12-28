@@ -69,7 +69,7 @@ const extraArgs = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Bool
 let stderr = '', failure, ws, gpu, browser;
 
 let closeBrowser = () => Promise.resolve();
-const chromeArgs = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...extraArgs, 'about:blank'];
+const chromeArgs = ['--headless=new', '--disable-component-update', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...extraArgs, 'about:blank'];
 const child = spawn(chrome, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
 child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
 child.on('error', error => { failure = error; });
