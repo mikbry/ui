@@ -1,5 +1,8 @@
 //! Route input for views that opt in to a core event binding.
-use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput, ViewResponse};
+use mikui_core::components::{
+    slider::{self, SliderPart},
+    view_input::{shifted_key, DelayedTick, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
+};
 use mikui_runtime::{AppTree, Direction, NodeId};
 use std::{
     cell::{Cell, RefCell},
@@ -14,6 +17,8 @@ use super::{
 };
 
 pub(super) const BEFORE_SHOW: &str = "mikui-before-show";
+/// Asks a mounted view to write its elements again, after the tree changed.
+pub(crate) const SYNC: &str = "mikui-sync";
 
 struct Projection {
     owner: Rc<RefCell<AppTree>>,
@@ -23,10 +28,15 @@ struct Projection {
     start: Cell<Option<(i32, i32, i32)>>,
     notifying: Cell<bool>,
     notifications: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
+    /// A Slider's control and its element, whose thumbs can come and go.
+    slider: Option<(NodeId, Element)>,
 }
 
 impl Projection {
     fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
+        if let Some((control, element)) = &self.slider {
+            super::slider::sync(tree, *control, element, &self.owner)?;
+        }
         for output in self.outputs.iter() {
             output.sync(tree)?;
         }
@@ -44,6 +54,14 @@ impl Projection {
                 }
             });
         }
+    }
+
+    /// An arrow held with shift is offered by that name first.
+    fn key(self: &Rc<Self>, control: NodeId, name: &str, shift: bool) -> bool {
+        shifted_key(name)
+            .filter(|_| shift)
+            .is_some_and(|shifted| self.change(ViewEvent::Key(control, shifted)))
+            || self.change(ViewEvent::Key(control, name))
     }
 
     fn change(self: &Rc<Self>, action: ViewEvent<'_>) -> bool {
@@ -96,7 +114,13 @@ impl Projection {
                 if let Some(element) =
                     target.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
                 {
-                    if !element.matches(":focus").unwrap_or(false) {
+                    // A thumb takes the focus on its input. After a press it
+                    // shows no ring, as the reference's.
+                    if let Some(input) = super::slider::input_of(&element) {
+                        if !input.matches(":focus").unwrap_or(false) {
+                            focus_quietly(&input, matches!(action, ViewEvent::Drag { .. }));
+                        }
+                    } else if !element.matches(":focus").unwrap_or(false) {
                         let _ = element.focus();
                     }
                 }
@@ -115,11 +139,24 @@ impl Projection {
     }
 }
 
-/// Resolve the untransformed border box without rounding fractional CSS
+/// `focus()` that shows no focus ring, where the browser can be asked.
+fn focus_quietly(element: &web_sys::HtmlElement, quiet: bool) {
+    let options = js_sys::Object::new();
+    let set = |name: &str, value: bool| {
+        let _ = js_sys::Reflect::set(&options, &name.into(), &value.into());
+    };
+    set("preventScroll", true);
+    if quiet {
+        set("focusVisible", false);
+    }
+    let _ = element.focus_with_options(options.unchecked_ref());
+}
+
+/// The untransformed border box along an axis, without rounding fractional CSS
 /// pixels. The pointer fraction itself stays in viewport coordinates.
-fn track_width(element: &Element) -> Option<f64> {
+fn track_length(element: &Element, vertical: bool) -> Option<f64> {
     let style = crate::utils::window().get_computed_style(element).ok()??;
-    let px = |name| {
+    let px = |name: &str| {
         style
             .get_property_value(name)
             .ok()?
@@ -127,25 +164,37 @@ fn track_width(element: &Element) -> Option<f64> {
             .parse::<f64>()
             .ok()
     };
-    let mut width = px("width")?;
+    let (size, sides) = if vertical {
+        ("height", ["top", "bottom"])
+    } else {
+        ("width", ["left", "right"])
+    };
+    let mut length = px(size)?;
     if style.get_property_value("box-sizing").ok()? != "border-box" {
-        for edge in [
-            "padding-left",
-            "padding-right",
-            "border-left-width",
-            "border-right-width",
-        ] {
-            width += px(edge)?;
+        for side in sides {
+            length += px(&format!("padding-{side}"))?;
+            length += px(&format!("border-{side}-width"))?;
         }
     }
-    Some(width)
+    Some(length)
 }
 
 fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> Result<(), JsValue> {
-    let style = super::table_element_style(track)?;
-    style.set_property("user-select", "none")?;
-    style.set_property("touch-action", "pan-y")?;
+    let (styled, vertical) = {
+        let tree = projection.owner.borrow();
+        (
+            slider::part(&tree, surface) == Some(SliderPart::Control),
+            tree.presentation::<VerticalDrag>(surface).is_some(),
+        )
+    };
+    // The stylesheet says both for a Slider's control.
+    if !styled {
+        let style = super::table_element_style(track)?;
+        style.set_property("user-select", "none")?;
+        style.set_property("touch-action", if vertical { "pan-x" } else { "pan-y" })?;
+    }
     let active = Rc::new(Cell::new(None));
+    let uncaptured = Rc::new(Cell::new(false));
     for kind in [
         "pointerdown",
         "pointermove",
@@ -156,6 +205,7 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
     ] {
         let p = projection.clone();
         let active = active.clone();
+        let uncaptured = uncaptured.clone();
         let element = track.clone();
         let pointer = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
             let id = event.pointer_id();
@@ -170,6 +220,14 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
                 }
             } else if active.get() != Some(id) {
                 return;
+            }
+            // A child's implicit capture of a touch, given to the surface.
+            if kind == "lostpointercapture" && event.target().as_ref() != Some(element.as_ref()) {
+                return;
+            }
+            if uncaptured.get() && matches!(kind, "pointermove" | "pointerleave") {
+                uncaptured.set(false);
+                let _ = element.set_pointer_capture(id);
             }
             if kind == "pointerleave" && element.has_pointer_capture(id) {
                 return;
@@ -188,32 +246,78 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
                 let _ = element.release_pointer_capture(id);
             }
             // The pointer and bounding rectangle share viewport coordinates,
-            // while the slider insets use the untransformed border-box width.
+            // while the slider insets use the untransformed border box.
+            let (vertical, rtl) = {
+                let tree = p.owner.borrow();
+                (
+                    tree.presentation::<VerticalDrag>(surface).is_some(),
+                    tree.direction(surface) == Direction::Rtl,
+                )
+            };
             let rect = element.get_bounding_client_rect();
-            let layout_width = track_width(&element).unwrap_or(rect.width());
-            if layout_width <= 0. || rect.width() <= 0. {
+            let extent = if vertical {
+                rect.height()
+            } else {
+                rect.width()
+            };
+            let length = track_length(&element, vertical).unwrap_or(extent);
+            if length <= 0. || extent <= 0. {
                 return;
             }
-            let x = f64::from(event.client_x());
-            let distance = if p.owner.borrow().direction(surface) == Direction::Rtl {
-                rect.right() - x
-            } else {
-                x - rect.left()
+            // The bindings give these as whole pixels.
+            let client = |name: &str, whole: i32| {
+                js_sys::Reflect::get(&event, &name.into())
+                    .ok()
+                    .and_then(|at| at.as_f64())
+                    .unwrap_or_else(|| f64::from(whole))
             };
-            let fraction = (distance / rect.width()).clamp(0.0, 1.0) as f32;
+            let distance = if vertical {
+                rect.bottom() - client("clientY", event.client_y())
+            } else if rtl {
+                rect.right() - client("clientX", event.client_x())
+            } else {
+                client("clientX", event.client_x()) - rect.left()
+            };
+            let fraction = (distance / extent) as f32;
             if p.change(ViewEvent::Drag {
                 surface,
-                width: layout_width as f32,
+                width: length as f32,
                 fraction,
                 start,
             }) && start
             {
                 active.set(Some(id));
-                let _ = element.set_pointer_capture(id);
+                // A mouse on a Slider is captured when it first moves: before,
+                // the capture would take `:hover` from the pressed thumb.
+                uncaptured.set(styled && event.pointer_type() == "mouse");
+                if !uncaptured.get() {
+                    let _ = element.set_pointer_capture(id);
+                }
                 event.prevent_default();
             }
         });
         listen_for_element(&projection.root, track, kind, false, pointer)?;
+    }
+    if styled {
+        // A press on a disabled Slider leaves the focus on no element, as on
+        // any content that cannot take it: an enclosing view otherwise would.
+        let p = projection.clone();
+        let down = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let disabled = slider::root_of_control(&p.owner.borrow(), surface)
+                .and_then(|root| slider::read(&p.owner.borrow(), root))
+                .is_some_and(|slider| slider.disabled);
+            if !disabled {
+                return;
+            }
+            event.prevent_default();
+            if let Some(focused) = crate::utils::document()
+                .active_element()
+                .and_then(|at| at.dyn_into::<web_sys::HtmlElement>().ok())
+            {
+                let _ = focused.blur();
+            }
+        });
+        listen_for_element(&projection.root, track, "mousedown", false, down)?;
     }
     let element = track.clone();
     let blur = Closure::<dyn FnMut(Event)>::new(move |_| {
@@ -228,6 +332,74 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
         false,
         blur,
     )
+}
+
+/// A key on a thumb that a press focused shows the ring, as on the reference:
+/// the browser only asks when the focus moves.
+fn show_ring(input: &Element) {
+    if input.matches(":focus-visible").unwrap_or(true) {
+        return;
+    }
+    let Some(input) = input.dyn_ref::<web_sys::HtmlElement>() else {
+        return;
+    };
+    let _ = input.blur();
+    let options = js_sys::Object::new();
+    for name in ["preventScroll", "focusVisible"] {
+        let _ = js_sys::Reflect::set(&options, &name.into(), &true.into());
+    }
+    let _ = input.focus_with_options(options.unchecked_ref());
+}
+
+/// Keys, values and focus of a Slider's thumbs, heard on its control.
+fn wire_thumbs(
+    projection: &Rc<Projection>,
+    control: NodeId,
+    element: &Element,
+) -> Result<(), JsValue> {
+    for kind in ["keydown", "input", "focusin"] {
+        let p = projection.clone();
+        let inside = element.clone();
+        let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+                return;
+            };
+            let Some(thumb) = super::slider::thumb_at(&p.owner.borrow(), control, &inside, &target)
+            else {
+                return;
+            };
+            if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
+                if !(key.alt_key() || key.ctrl_key() || key.meta_key() || key.is_composing())
+                    && p.key(thumb, &key.key(), key.shift_key())
+                {
+                    event.prevent_default();
+                    show_ring(&target);
+                }
+            } else if kind == "input" {
+                let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else {
+                    return;
+                };
+                p.change(ViewEvent::Value(thumb, input.value_as_number() as f32));
+                // Also when the tree stayed: the input shows its value.
+                if let Err(error) = super::slider::project_input(&p.owner.borrow(), thumb, input) {
+                    web_sys::console::error_1(&error);
+                }
+            } else {
+                // Focus can move during an update, which then writes all.
+                let Ok(mut tree) = p.owner.try_borrow_mut() else {
+                    return;
+                };
+                slider::focus_thumb(&mut tree, thumb);
+                drop(tree);
+                if let Err(error) = p.sync(&p.owner.borrow()) {
+                    web_sys::console::error_1(&error);
+                }
+            }
+        });
+        // While the event goes down, so that one that does not bubble is heard.
+        listen_for_element(&projection.root, element, kind, true, listener)?;
+    }
+    Ok(())
 }
 
 pub(super) fn wire(
@@ -289,7 +461,13 @@ pub(super) fn wire(
         id,
         Some((&input.outputs, outputs.clone())),
     )?;
+    let slider = input
+        .drag_surface
+        .filter(|&surface| slider::part(tree, surface) == Some(SliderPart::Control))
+        .map(|surface| find(surface).map(|element| (surface, element)))
+        .transpose()?;
     let p = Rc::new(Projection {
+        slider,
         root: root.clone(),
         owner: owner.clone(),
         id,
@@ -324,6 +502,10 @@ pub(super) fn wire(
     }
     let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
+        // A Slider's control hears its thumbs, which can change in number.
+        if slider::part(tree, control).is_some() {
+            continue;
+        }
         let element = find(control)?;
         let drags = drag
             .as_ref()
@@ -368,7 +550,7 @@ pub(super) fn wire(
             } else {
                 event.key()
             };
-            if projection.change(ViewEvent::Key(control, &key)) {
+            if projection.key(control, &key, event.shift_key() && !modified) {
                 event.prevent_default();
             }
         });
@@ -376,6 +558,20 @@ pub(super) fn wire(
     }
     if let Some((track, surface)) = drag.as_ref().zip(input.drag_surface) {
         wire_drag(&p, track, surface)?;
+    }
+    if let Some((control, element)) = &p.slider {
+        wire_thumbs(&p, *control, element)?;
+        let projection = p.clone();
+        let sync = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if event.target() == event.current_target() {
+                if let Ok(tree) = projection.owner.try_borrow() {
+                    if let Err(error) = projection.sync(&tree) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
+            }
+        });
+        listen_for_element(root, root, SYNC, false, sync)?;
     }
     if let Some(surface) = input.swipe_surface {
         let track = find(surface)?;

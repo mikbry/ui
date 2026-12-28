@@ -1,0 +1,443 @@
+#![cfg(target_arch = "wasm32")]
+//! The Slider's elements in a browser: what no parity script drives.
+
+use mikui_core::components::{
+    slider::{self, SliderPart},
+    Component, ControlledProgress, Field, Progress, RangeSlider, Slider, SliderOrientation, View,
+};
+use mikui_runtime::{Direction, NodeId};
+use mikui_web::{utils::document, DomMount};
+use wasm_bindgen::{prelude::*, JsCast};
+use wasm_bindgen_test::*;
+use web_sys::{Element, HtmlElement, HtmlInputElement};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(
+    inline_js = "export function slider_pointer(element, type, x, y, pointerType) {
+    element.dispatchEvent(new PointerEvent(type, {bubbles:true, cancelable:true,
+        pointerId:7, pointerType, isPrimary:true, button:0,
+        buttons:type==='pointerup'?0:1, clientX:x, clientY:y}));
+}
+export function slider_key(element, key, shiftKey) {
+    element.dispatchEvent(new KeyboardEvent('keydown', {key, shiftKey, bubbles:true, cancelable:true}));
+}"
+)]
+extern "C" {
+    fn slider_pointer(element: &Element, kind: &str, x: f64, y: f64, pointer_type: &str);
+    fn slider_key(element: &Element, key: &str, shift: bool);
+}
+
+/// A mounted view with the bundled stylesheet, removed when dropped.
+struct Page {
+    mount: Option<DomMount>,
+    host: Element,
+    style: Element,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        drop(self.mount.take());
+        self.host.remove();
+        self.style.remove();
+    }
+}
+
+impl Page {
+    fn new(view: impl Component + 'static) -> Self {
+        let doc = document();
+        let host = doc.create_element("div").unwrap();
+        host.set_id("app");
+        host.set_attribute("style", "width:320px;height:240px")
+            .unwrap();
+        let style = doc.create_element("style").unwrap();
+        style.set_text_content(Some(concat!(
+            include_str!("../styles.css"),
+            ".w-full{width:100%}",
+            ".slider-control[data-orientation=vertical]{height:200px}",
+        )));
+        doc.head().unwrap().append_child(&style).unwrap();
+        doc.body().unwrap().append_child(&host).unwrap();
+        let app = mikui_web::prelude::Mikui::new().unwrap();
+        host.remove_attribute("id").unwrap();
+        let mount = app.child(view).mount().unwrap();
+        Self {
+            mount: Some(mount),
+            host,
+            style,
+        }
+    }
+
+    fn mount(&self) -> &DomMount {
+        self.mount.as_ref().unwrap()
+    }
+
+    fn all(&self, selector: &str) -> Vec<Element> {
+        let found = self.mount().root().query_selector_all(selector).unwrap();
+        (0..found.length())
+            .map(|i| found.item(i).unwrap().unchecked_into())
+            .collect()
+    }
+
+    fn one(&self, selector: &str) -> Element {
+        let mut found = self.all(selector);
+        assert_eq!(found.len(), 1, "{selector}");
+        found.remove(0)
+    }
+
+    fn inputs(&self) -> Vec<HtmlInputElement> {
+        self.all(".slider-thumb > input")
+            .into_iter()
+            .map(|input| input.unchecked_into())
+            .collect()
+    }
+
+    fn values(&self) -> Vec<String> {
+        self.inputs().iter().map(|input| input.value()).collect()
+    }
+
+    /// The node the slider's component lowered to.
+    fn top(&self) -> NodeId {
+        let tree = self.mount().tree();
+        let top = tree.get(tree.root()).unwrap().children[0];
+        top
+    }
+
+    fn thumbs(&self) -> Vec<NodeId> {
+        let tree = self.mount().tree();
+        let root = tree
+            .nodes()
+            .find(|node| slider::part(&tree, node.id) == Some(SliderPart::Root))
+            .unwrap()
+            .id;
+        slider::read(&tree, root).unwrap().thumbs
+    }
+}
+
+fn focused() -> Option<Element> {
+    document().active_element()
+}
+
+/// The point of `fraction` along the control, from its left or its bottom.
+fn at(control: &Element, fraction: f64, vertical: bool) -> (f64, f64) {
+    let rect = control.get_bounding_client_rect();
+    // The 12px thumb travels the rest.
+    if vertical {
+        (
+            rect.left() + rect.width() / 2.,
+            rect.bottom() - 6. - (rect.height() - 12.) * fraction,
+        )
+    } else {
+        (
+            rect.left() + 6. + (rect.width() - 12.) * fraction,
+            rect.top() + rect.height() / 2.,
+        )
+    }
+}
+
+fn set_input(input: &HtmlInputElement, value: &str) {
+    input.set_value(value);
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    let event = web_sys::Event::new_with_event_init_dict("input", &init).unwrap();
+    input.dispatch_event(&event).unwrap();
+}
+
+fn percent(max: f32) -> Slider {
+    Slider::new().max(max).step(5.0)
+}
+
+#[wasm_bindgen_test]
+fn the_input_alone_has_the_role_the_name_and_the_tab_stop() {
+    let page = Page::new(percent(100.0).values([20.0, 80.0]).label("Price"));
+    for thumb in page.all(".slider-thumb") {
+        for name in ["role", "tabindex", "aria-label", "aria-valuenow", "id"] {
+            assert!(!thumb.has_attribute(name), "{name} on the div");
+        }
+        let input = thumb.first_element_child().unwrap();
+        for (name, value) in [
+            ("type", "range"),
+            ("min", "0"),
+            ("max", "100"),
+            ("step", "any"),
+            ("aria-label", "Price"),
+        ] {
+            assert_eq!(input.get_attribute(name).as_deref(), Some(value), "{name}");
+        }
+        assert!(!input.has_attribute("role") && !input.has_attribute("tabindex"));
+    }
+    assert_eq!(page.all("input").len(), 2);
+    assert!(!page.one(".slider-control").has_attribute("tabindex"));
+}
+
+#[wasm_bindgen_test]
+fn an_input_event_from_outside_reaches_the_tree_and_the_elements() {
+    let page = Page::new(percent(100.0).values([20.0, 80.0]));
+    let inputs = page.inputs();
+    set_input(&inputs[0], "33");
+    assert_eq!(page.values(), ["35", "80"]);
+    assert_eq!(
+        inputs[0].get_attribute("aria-valuenow").as_deref(),
+        Some("35")
+    );
+    let range: HtmlElement = page.one(".slider-range").unchecked_into();
+    let width = range.style().get_property_value("width").unwrap();
+    assert!(width.contains("45%"), "{width}");
+    // No further than the neighbour, and the input shows what was taken.
+    set_input(&inputs[0], "95");
+    assert_eq!(page.values(), ["80", "80"]);
+    set_input(&inputs[0], "95");
+    assert_eq!(page.values(), ["80", "80"]);
+}
+
+#[wasm_bindgen_test]
+fn a_controlled_progress_follows_its_sliders_input() {
+    let page = Page::new(ControlledProgress::new(
+        Progress::new("Upload"),
+        percent(100.0).value(20.0),
+    ));
+    set_input(&page.inputs()[0], "60");
+    let progress = page.one("[role=progressbar]");
+    assert_eq!(
+        progress.get_attribute("aria-valuenow").as_deref(),
+        Some("60")
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_fields_label_names_and_focuses_the_first_input() {
+    let page = Page::new(Field::new("Volume", percent(100.0).values([20.0, 80.0])));
+    let label: web_sys::HtmlLabelElement = page.one("label").unchecked_into();
+    let input = page.inputs().remove(0);
+    assert!(!input.id().is_empty());
+    assert_eq!(label.html_for(), input.id());
+    assert_eq!(label.control().as_ref(), Some(input.unchecked_ref()));
+    label.click();
+    assert_eq!(focused().as_ref(), Some(input.unchecked_ref()));
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_slider_has_no_tab_stop_and_takes_nothing() {
+    let page = Page::new(percent(100.0).value(20.0).disabled(true));
+    let input = page.inputs().remove(0);
+    assert!(input.disabled());
+    for part in [".slider-root", ".slider-control", ".slider-thumb"] {
+        assert!(page.one(part).has_attribute("data-disabled"), "{part}");
+    }
+    input.focus().unwrap();
+    assert_ne!(focused().as_ref(), Some(input.unchecked_ref()));
+    slider_key(&input, "End", false);
+    set_input(&input, "90");
+    let control = page.one(".slider-control");
+    let (x, y) = at(&control, 1.0, false);
+    slider_pointer(&control, "pointerdown", x, y, "mouse");
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+    assert_eq!(page.values(), ["20"]);
+}
+
+#[wasm_bindgen_test]
+fn an_arrow_with_shift_takes_a_large_step() {
+    let page = Page::new(percent(200.0).value(20.0));
+    let input = page.inputs().remove(0);
+    slider_key(&input, "ArrowRight", false);
+    assert_eq!(page.values(), ["25"]);
+    slider_key(&input, "ArrowRight", true);
+    assert_eq!(page.values(), ["75"]);
+    // No shifted name for this key: it behaves as without shift.
+    slider_key(&input, "End", true);
+    assert_eq!(page.values(), ["200"]);
+}
+
+#[wasm_bindgen_test]
+fn a_touch_drags_the_value_and_keeps_the_page_still() {
+    let page = Page::new(percent(100.0).value(20.0));
+    let control = page.one(".slider-control");
+    let style = web_sys::window()
+        .unwrap()
+        .get_computed_style(&control)
+        .unwrap()
+        .unwrap();
+    assert_eq!(style.get_property_value("touch-action").unwrap(), "none");
+    let thumb = page.one(".slider-thumb");
+    let (x, y) = at(&control, 0.2, false);
+    slider_pointer(&thumb, "pointerdown", x, y, "touch");
+    let (x, y) = at(&control, 0.7, false);
+    // A child's implicit capture ending is not the drag's.
+    slider_pointer(&thumb, "lostpointercapture", x, y, "touch");
+    slider_pointer(&control, "pointermove", x, y + 60., "touch");
+    assert_eq!(page.values(), ["70"]);
+    slider_pointer(&control, "pointerup", x, y, "touch");
+    let (x, y) = at(&control, 0.1, false);
+    slider_pointer(&control, "pointermove", x, y, "touch");
+    assert_eq!(page.values(), ["70"]);
+}
+
+#[wasm_bindgen_test]
+fn a_vertical_slider_is_dragged_from_the_bottom_past_its_ends() {
+    let page = Page::new(
+        percent(100.0)
+            .value(20.0)
+            .orientation(SliderOrientation::Vertical),
+    );
+    let control = page.one(".slider-control");
+    let (x, y) = at(&control, 0.75, true);
+    slider_pointer(&control, "pointerdown", x, y, "mouse");
+    assert_eq!(page.values(), ["75"]);
+    let thumb = page.one(".slider-thumb").get_bounding_client_rect();
+    assert!((thumb.top() + 6. - y).abs() < 8., "{} {y}", thumb.top());
+    slider_pointer(&control, "pointermove", x, y - 1000., "mouse");
+    assert_eq!(page.values(), ["100"]);
+    slider_pointer(&control, "pointermove", x, y + 1000., "mouse");
+    assert_eq!(page.values(), ["0"]);
+    slider_pointer(&control, "pointerup", x, y + 1000., "mouse");
+}
+
+#[wasm_bindgen_test]
+fn a_set_value_shows_and_keeps_the_focus() {
+    let page = Page::new(percent(100.0).values([20.0, 80.0]));
+    let input = page.inputs().remove(1);
+    input.focus().unwrap();
+    let thumbs = page.thumbs();
+    page.mount().set_slider_value(thumbs[1], 64.0).unwrap();
+    assert_eq!(page.values(), ["20", "65"]);
+    assert_eq!(focused().as_ref(), Some(input.unchecked_ref()));
+}
+
+#[wasm_bindgen_test]
+fn a_new_run_of_the_view_keeps_the_elements_the_focus_and_a_drag() {
+    let page = Page::new(percent(100.0).values([20.0, 80.0]));
+    let control = page.one(".slider-control");
+    let thumbs = page.all(".slider-thumb");
+    let (x, y) = at(&control, 0.2, false);
+    slider_pointer(&thumbs[0], "pointerdown", x, y, "mouse");
+    let first = page.inputs().remove(0);
+    assert_eq!(focused().as_ref(), Some(first.unchecked_ref()));
+    let run = |view: Slider| page.mount().update_slider(page.top(), view).unwrap();
+
+    // A new range and step, and one more thumb than before.
+    run(Slider::new()
+        .max(200.0)
+        .step(1.0)
+        .values([20.0, 80.0, 150.0]));
+    assert_eq!(page.all(".slider-thumb").len(), 3);
+    assert_eq!(page.values(), ["20", "80", "150"]);
+    assert_eq!(first.max(), "200");
+    assert_eq!(focused().as_ref(), Some(first.unchecked_ref()));
+    assert_eq!(page.one(".slider-control"), control);
+
+    // The new thumb is heard.
+    let third = page.inputs().remove(2);
+    slider_key(&third, "ArrowRight", false);
+    assert_eq!(page.values(), ["20", "80", "151"]);
+
+    // Fewer thumbs. Their number changed, so the start values are taken.
+    run(percent(100.0).value(40.0));
+    assert_eq!(page.values(), ["40"]);
+    assert_eq!(focused().as_ref(), Some(first.unchecked_ref()));
+
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+
+    // The drag goes on after a run.
+    run(percent(100.0).value(40.0).label("Volume"));
+    let (x, y) = at(&control, 0.2, false);
+    assert_eq!(page.values(), ["40"]);
+    let now = page.all(".slider-thumb");
+    assert_eq!(now.len(), 1);
+    assert!(
+        now[0] == thumbs[0],
+        "the first thumb's element was replaced"
+    );
+    slider_pointer(&thumbs[0], "pointerdown", x, y, "mouse");
+    assert_eq!(page.values(), ["20"], "the press");
+    run(Slider::new().max(100.0).step(1.0).value(40.0));
+    assert_eq!(page.values(), ["20"], "the run");
+    let (x, y) = at(&control, 0.9, false);
+    slider_pointer(&control, "pointermove", x, y, "mouse");
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+    assert_eq!(page.values(), ["90"]);
+
+    run(percent(100.0).orientation(SliderOrientation::Vertical));
+    assert_eq!(
+        control.get_attribute("data-orientation").as_deref(),
+        Some("vertical")
+    );
+    let thumb: HtmlElement = page.one(".slider-thumb").unchecked_into();
+    let style = thumb.style();
+    assert!(!style.get_property_value("bottom").unwrap().is_empty());
+    assert!(style
+        .get_property_value("inset-inline-start")
+        .unwrap()
+        .is_empty());
+
+    run(percent(100.0).disabled(true));
+    assert!(first.disabled());
+    run(percent(100.0));
+    assert!(!first.disabled());
+    slider_key(&first, "End", false);
+    assert_eq!(page.values(), ["100"]);
+}
+
+#[wasm_bindgen_test]
+fn a_range_slider_runs_again_and_shows_its_new_title() {
+    let page = Page::new(RangeSlider::new("Price", [10.0, 90.0]));
+    let input = page.inputs().remove(0);
+    input.focus().unwrap();
+    slider_key(&input, "ArrowRight", false);
+    page.mount()
+        .update_slider(page.top(), RangeSlider::new("Cost", [10.0, 90.0]))
+        .unwrap();
+    assert_eq!(page.values(), ["11", "90"]);
+    assert_eq!(focused().as_ref(), Some(input.unchecked_ref()));
+    let text = page.mount().root().text_content().unwrap();
+    assert!(text.contains("Cost"), "{text}");
+    // Another shape is another view.
+    assert!(page
+        .mount()
+        .update_slider(page.top(), Slider::new())
+        .is_err());
+}
+
+#[wasm_bindgen_test]
+fn a_forms_reset_keeps_the_value() {
+    let page = Page::new(percent(100.0).value(20.0));
+    let form: web_sys::HtmlFormElement =
+        document().create_element("form").unwrap().unchecked_into();
+    page.host.append_child(&form).unwrap();
+    form.append_child(page.mount().root()).unwrap();
+    let input = page.inputs().remove(0);
+    slider_key(&input, "End", false);
+    form.reset();
+    assert_eq!(input.value(), "100");
+}
+
+#[wasm_bindgen_test]
+fn in_a_scrolled_right_to_left_parent_the_pointer_still_finds_its_place() {
+    let page = Page::new(
+        View::new()
+            .direction(Direction::Rtl)
+            .child(percent(100.0).value(20.0)),
+    );
+    page.host
+        .set_attribute("style", "width:320px;height:40px;overflow:auto")
+        .unwrap();
+    let root: HtmlElement = page.mount().root().clone().unchecked_into();
+    root.style()
+        .set_property("padding", "100px 0 100px 0")
+        .unwrap();
+    page.host.set_scroll_top(90);
+    assert_eq!(page.host.scroll_top(), 90);
+    let control = page.one(".slider-control");
+    let thumb = page.one(".slider-thumb");
+    let centre = |element: &Element| {
+        let rect = element.get_bounding_client_rect();
+        rect.left() + rect.width() / 2.
+    };
+    // From the right, and without a script measuring anything.
+    let (x, y) = at(&control, 0.8, false);
+    assert!((centre(&thumb) - x).abs() < 1.5, "{} {x}", centre(&thumb));
+    let (x, _) = at(&control, 0.3, false);
+    slider_pointer(&control, "pointerdown", x, y, "mouse");
+    assert_eq!(page.values(), ["70"]);
+    assert!((centre(&thumb) - x).abs() < 1.5, "{} {x}", centre(&thumb));
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+}

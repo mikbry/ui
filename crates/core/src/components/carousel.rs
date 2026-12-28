@@ -292,7 +292,10 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> 
         ViewEvent::Activate(id) if id == parts.previous => Navigation::Previous,
         ViewEvent::Activate(id) if id == parts.next => Navigation::Next,
         ViewEvent::Key(id, key) if id == parts.previous || id == parts.next => Navigation::Key(key),
-        ViewEvent::Drag { .. } | ViewEvent::Activate(_) | ViewEvent::Key(..) => return false,
+        ViewEvent::Drag { .. }
+        | ViewEvent::Value(..)
+        | ViewEvent::Activate(_)
+        | ViewEvent::Key(..) => return false,
         ViewEvent::Swipe { dx, dy } => Navigation::Swipe { dx, dy },
         ViewEvent::Resize => Navigation::Resize,
         ViewEvent::Tick => Navigation::Autoplay,

@@ -4329,6 +4329,14 @@
       box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
     }
   }
+  :where([data-mikui-root] .slider-thumb:has(> input:focus-visible)) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  @media (forced-colors: active) {
+    :where([data-mikui-root] .slider-thumb:has(> input:focus-visible)) {
+      outline: solid Highlight;
+    }
+  }
 
   :where([data-mikui-root] .slider-track) {
     background-color: var(--muted, oklch(0.97 0 0));

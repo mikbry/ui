@@ -612,6 +612,17 @@ pub(crate) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>) -> 
             })
             .flatten()
         }
+        ViewEvent::Value(id, value) => {
+            thumbs
+                .iter()
+                .position(|&thumb| thumb == id)
+                .filter(|&index| {
+                    update(tree, root, |model| {
+                        model.set(index, value);
+                    })
+                    .is_some()
+                })
+        }
         ViewEvent::Key(id, key) => {
             let rtl = tree.direction(id) == Direction::Rtl;
             thumbs
@@ -626,6 +637,10 @@ pub(crate) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>) -> 
     let Some(index) = thumb else {
         return false;
     };
+    // A value from outside moves no focus.
+    if matches!(event, ViewEvent::Value(..)) {
+        return true;
+    }
     if let Some(mut input) = tree.binding::<ViewInput>(owner).cloned() {
         input.focus = thumbs.get(index).copied();
         tree.set_binding(owner, input);

@@ -606,8 +606,8 @@ itself scrolls.
 ### Slider
 
 The core `Slider` is built from the reference's parts, and the layout engine
-places them as `slider-positions.json` has them. No renderer is finished: the
-DOM, canvas, graphics and native windows are to follow. `slider.spec.json` and
+places them as `slider-positions.json` has them. The DOM renderer draws and
+drives it; canvas, graphics and native windows are to follow. `slider.spec.json` and
 `slider-positions.cases.json` hold what the reference shows, and the generator
 writes `measured/shadcn_nova/slider.rs` and the `.slider-*` rules. Sizes that
 layout decides (the length of the root, control and track, and of the range)
@@ -615,7 +615,12 @@ are not in them.
 
 `node verify-slider-behaviour.mjs reference` prints the reference's values,
 focus, topmost thumb and value text after each step of keys and pointer input,
-and fails if a second run differs.
+and fails if a second run differs. With `dom` it takes ours through the same
+cases and steps and compares. One difference is expected: the reference keeps a
+start value that is off its step (33 with step 10) where ours snaps it.
+
+`node measured/verify.mjs slider` compares every state and position on the DOM.
+Ours shows the hover ring for keyboard focus.
 
 What the reference does:
 

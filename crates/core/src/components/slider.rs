@@ -71,8 +71,8 @@ impl Slider {
 
     fn root_class(&self) -> String {
         let layout = match self.orientation {
-            Orientation::Horizontal => "slider-root w-full flex flex-col",
-            Orientation::Vertical => "slider-root h-full flex flex-col items-center",
+            Orientation::Horizontal => "slider-root w-full",
+            Orientation::Vertical => "slider-root h-full",
         };
         format!("{layout} {}", self.class).trim_end().to_owned()
     }
@@ -204,6 +204,49 @@ impl LowerToTree for Slider {
 
 fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool {
     parts::handle(tree, root, event)
+}
+
+/// Which element of a `Slider`, `RangeSlider` or `ControlledProgress` a node
+/// is, for a host that draws them. The thumbs are children of the control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliderPart {
+    Root,
+    Control,
+    Track,
+    Range,
+    Thumb,
+}
+
+pub fn part(tree: &AppTree, id: NodeId) -> Option<SliderPart> {
+    if tree.binding::<parts::Parts>(id).is_some() {
+        return Some(SliderPart::Root);
+    }
+    let parent = tree.get(id)?.parent?;
+    if let Some(found) = tree.binding::<parts::Parts>(parent) {
+        return (found.control == id).then_some(SliderPart::Control);
+    }
+    let above = tree.get(parent)?.parent?;
+    if let Some(found) = tree.binding::<parts::Parts>(above) {
+        if found.track == id {
+            return Some(SliderPart::Track);
+        }
+        return found.thumbs.contains(&id).then_some(SliderPart::Thumb);
+    }
+    // The range is the track's child.
+    let found = tree.binding::<parts::Parts>(tree.get(above)?.parent?)?;
+    (found.range == id).then_some(SliderPart::Range)
+}
+
+/// The root of the slider that `id` is, owns or is a thumb of.
+pub fn root_of(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    parts::root_of(tree, id)
+}
+
+/// The root of the slider whose control `id` is.
+pub fn root_of_control(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    (part(tree, id) == Some(SliderPart::Control))
+        .then(|| tree.get(id)?.parent)
+        .flatten()
 }
 
 /// What a slider in a tree holds now.

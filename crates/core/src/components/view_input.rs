@@ -260,6 +260,8 @@ pub enum ViewEvent<'a> {
         width: f32,
         start: bool,
     },
+    /// A value given to one control, such as by assistive technology.
+    Value(NodeId, f32),
     Swipe {
         dx: f32,
         dy: f32,

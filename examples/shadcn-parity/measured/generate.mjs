@@ -650,7 +650,9 @@ function css(data, source, parts) {
     const written = (list, space) => [...list].map(([conditions, lines]) =>
       `${space}${scope(conditions)} {\n${lines.map(line => `${space}  ${line}\n`).join('')}${space}}\n`).join('');
     const text = written(rules, '  ')
-      + (hovered.size ? `  @media (hover: hover) {\n${written(hovered, '    ')}  }\n` : '');
+      + (hovered.size ? `  @media (hover: hover) {\n${written(hovered, '    ')}  }\n` : '')
+      // After the rules of the other states, which it has to win over.
+      + (part.ring ? ringRules(where, hovered, scope, part.ring) : '');
     if (!animation) return text;
     // A keyframe left out has the element's own value, and the easing of the
     // shorthand below.
@@ -673,6 +675,22 @@ ${frames}  }
   return `/* From ${source}. Do not edit. */
 @layer mikui-defaults {
 ${sheets.join('\n')}}
+`;
+}
+
+// A ring that the reference has on one state, on a selector the spec names too.
+function ringRules(where, hovered, scope, ring) {
+  const shadows = new Set([...hovered.values()].flat().filter(line => line.startsWith('box-shadow: ')));
+  if (shadows.size !== 1) fail(where, `${shadows.size} hover rings, so none to give ${ring.selector}`);
+  // Forced colours draw no shadow.
+  return `  ${scope(ring.selector)} {
+    ${[...shadows][0]}
+  }
+  @media (forced-colors: active) {
+    ${scope(ring.selector)} {
+      outline: solid Highlight;
+    }
+  }
 `;
 }
 
@@ -701,6 +719,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
+      const { ring } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       const parts = Object.entries(data.parts).map(([id, part]) => {
@@ -718,6 +737,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           web: part.web,
           unmarked: part.unmarked,
           motion: part.motion,
+          ring: ring?.part === id ? ring : undefined,
           constant: short.toUpperCase().replaceAll('-', '_'),
           suffix: short === 'root' ? '' : `-${short}`,
         };

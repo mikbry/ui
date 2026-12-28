@@ -1,6 +1,6 @@
 {
   "page": "slider-specimens",
-  "rendered": false,
+  "rendered": true,
   "specimen": "[data-specimen-orientation={orientation}][data-specimen-disabled={disabled}]",
   "axes": {
     "orientation": [
@@ -57,6 +57,27 @@
       ]
     }
   ],
+  "ring": {
+    "part": "slider/thumb",
+    "as": "hover",
+    "selector": ":has(> input:focus-visible)",
+    "reason": "ours shows the reference's hover ring for keyboard focus, which the reference does not show"
+  },
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} .slider-thumb",
+    "focus": "{specimen} .slider-thumb input",
+    "positions": {
+      "data": "slider-positions",
+      "parts": {
+        "control": "[data-placed] .slider-control",
+        "track": "[data-placed] .slider-track",
+        "range": "[data-placed] .slider-range",
+        "thumbs": ["[data-placed] .slider-thumb"]
+      },
+      "exactly": { "step": ["10", "1"] }
+    }
+  },
   "parts": {
     "slider/root": {
       "selector": "{specimen} [data-slot=slider]",

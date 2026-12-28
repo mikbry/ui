@@ -32,10 +32,16 @@ async function verify(cdp, path, width, theme) {
   }
   // Each pane reports an example's thumbs as {value, rect}.
   const thumbs = {
-    // A Slider is a native range; a RangeSlider has two ARIA thumbs.
-    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[type=range], .sample-id-${id} [role=slider]')]
-      .map(e => ({value: +(e.value ?? e.getAttribute('aria-valuenow')), disabled: !!e.disabled,
-        rect: e.getBoundingClientRect().toJSON()}))`,
+    // Each thumb holds one native range input, which alone is the slider to
+    // assistive technology. The pointer works the control around the thumbs.
+    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} .slider-thumb')].map(t => {
+      const inputs = t.querySelectorAll('input[type=range]');
+      if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
+          document.querySelectorAll('.sample-id-${id} [role=slider]').length) throw Error('thumb structure');
+      const e = inputs[0];
+      return {value: +e.value, disabled: e.disabled, thumb: t.getBoundingClientRect().toJSON(),
+        rect: t.closest('.slider-control').getBoundingClientRect().toJSON()};
+    })`,
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
       .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
         rect: s.getBoundingClientRect().toJSON()})))`,
@@ -68,7 +74,8 @@ async function verify(cdp, path, width, theme) {
   }
   const value = async id => (await state(id))[0].value;
   const pair = async id => (await state(id)).map(t => Math.round(t.value * 10) / 10);
-  const click = async rect => {
+  const click = async ({rect: area, thumb}) => {
+    const rect = thumb ?? area;
     const point = {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
     for (const type of ['mousePressed', 'mouseReleased']) {
       await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
@@ -78,12 +85,12 @@ async function verify(cdp, path, width, theme) {
   // Two thumbs stay ordered; the Controlled readout follows them.
   const ranges = {};
   if (path !== 'viewer-reference/index.html') {
-    await click((await state('range'))[0].rect);
+    await click((await state('range'))[0]);
     await key('ArrowRight');
     assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
     await key('End');
     assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
-    await click((await state('controlled'))[1].rect);
+    await click((await state('controlled'))[1]);
     await key('ArrowRight');
     assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
     ranges.readout = path === 'mikui.html'

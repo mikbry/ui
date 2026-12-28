@@ -1159,7 +1159,8 @@ export function collectSources() {
           ref['Language selector'] = tsx('language-selector');
         }
         if (id === 'slider') {
-          rust['Range input'] = excerpt('crates/core/src/components/slider/range.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Range component'] = excerpt('crates/core/src/components/slider/range.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Range input'] = excerpt('crates/core/src/components/slider/parts.rs');
           rust['Range behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
           rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
         }

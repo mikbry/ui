@@ -270,11 +270,8 @@ export const NOT_COMPARABLE = [
   {
     name: 'slider (#580/#598)',
     reason:
-      'mikui-web renders Slider as a native `<input type="range">` — no separate ' +
-      "track/range/thumb DOM nodes to pair with shadcn's three-`<span>` structure, and " +
-      "a native range input's box-model computed values are the browser's own widget " +
-      'chrome, not this fixture\'s CSS — same reasoning as `switch` above (see ' +
-      'README.md comparison table).',
+      "mikui-web's Slider elements are not paired with this page's static markup. " +
+      'measured/verify.mjs compares them with the reference instead.',
   },
 ];
 

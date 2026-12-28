@@ -146,6 +146,8 @@ mod viewer_skeleton;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_slider;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_slider_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_spinner;
 #[cfg(test)]
 mod viewer_stand_ins;
@@ -1461,6 +1463,10 @@ mod web {
                 super::viewer_select_specimens::mount(false)?;
             } else if id == "select-placed" {
                 super::viewer_select_specimens::mount(true)?;
+            } else if id == "slider-specimens" {
+                super::viewer_slider_specimens::mount(false)?;
+            } else if id == "slider-placed" {
+                super::viewer_slider_specimens::mount(true)?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {

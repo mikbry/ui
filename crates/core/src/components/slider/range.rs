@@ -107,7 +107,7 @@ impl LowerToTree for RangeSlider {
             }
             None => None,
         };
-        let root = tree.push_view(group, "slider-root w-full flex flex-col")?;
+        let root = tree.push_view(group, "slider-root w-full")?;
         let config = parts::Config::from(&*self);
         parts::mount(tree, root, group, output, config)?;
         parts::bind_input(tree, root, input);

@@ -49,9 +49,9 @@ async function verify(cdp, host) {
     await mouse('mousePressed', thumb, true);
     await mouse('mouseMoved', {x: thumb.x + 1, y: thumb.y}, true);
   }
-  async function key(key, windowsVirtualKeyCode) {
+  async function key(key, windowsVirtualKeyCode, modifiers = 0) {
     for (const type of ['keyDown', 'keyUp']) {
-      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode});
+      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode, modifiers});
     }
   }
   await read(`window.addEventListener('pointerdown', event => { window.fieldPointerId = event.pointerId }, {capture: true})`);
@@ -106,6 +106,11 @@ async function verify(cdp, host) {
     await mouse('mouseReleased', middle, false);
     assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
     assert.equal(await focused(), 0, `${host} retains focus after losing capture`);
+  }
+
+  // Both thumbs on one point. The canvas holds them side by side; elements
+  // stack them, and a press takes the upper one, as in the reference.
+  if (host === 'gpu') {
     await key('Home',36);
     await key('Tab',9);
     await key('Home',36);
@@ -121,7 +126,28 @@ async function verify(cdp, host) {
     await mouse('mouseReleased',middle,false);
     const [low,high]=await values();
     assert.ok(low>=580 && low<=610 && high===1000,host+' drag retains its original handle');
-
+  } else {
+    // The keyboard is on the minimum, or is put there.
+    if (await focused() !== 0) {
+      await press((await handles())[0]);
+      await mouse('mouseReleased', (await handles())[0], false);
+    }
+    await key('Home', 36);
+    await key('Tab', 9);
+    await key('Home', 36);
+    assert.deepEqual(await values(), [0, 0], `${host} endpoints coincide`);
+    const [lower] = await handles();
+    await press(lower);
+    await mouse('mouseMoved', middle, true);
+    const [kept, taken] = await values();
+    assert.ok(kept === 0 && taken >= 580 && taken <= 610, `${host} drags the upper thumb: ${kept}, ${taken}`);
+    assert.equal(await focused(), 1, `${host} focuses the thumb it drags`);
+    await key('Tab', 9, 8);
+    await key('ArrowRight', 39);
+    assert.deepEqual(await values(), [10, taken], `${host} keyboard can move the other handle`);
+    await mouse('mouseMoved', {x: width - 1, y: middle.y}, true);
+    await mouse('mouseReleased', {x: width - 1, y: middle.y}, false);
+    assert.deepEqual(await values(), [10, 1000], `${host} drag retains its original handle`);
   }
   console.log(`Verified Field price range in ${host}`);
 }

@@ -1,18 +1,25 @@
 // One script of keys and pointer input on a Slider, with its state after every
-// step. It drives the reference only: ours is compared once it is drawn.
+// step.
 //
 //   node verify-slider-behaviour.mjs reference
+//   node verify-slider-behaviour.mjs dom
 //
-// Prints the states of the reference and fails if a second run differs. Needs
-// Chrome and a build (build.sh). The page is the `slider-placed` one.
+// "reference" prints the states of the reference and fails if a second run
+// differs. "dom" runs the same on ours and fails on any difference from the
+// reference, but for the start value off its step, which ours snaps. Needs Chrome and a build (build.sh). Both pages are the
+// `slider-placed` one.
+import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
+// The steps before the first key of the case whose start value is off its step.
+const OFF_GRID = ['keys step 10 off the grid | 0 start |', 'keys step 10 off the grid | 1 key Tab |'];
 // Browsers at once.
 const BESIDE = 3;
 const SIDES = {
   reference: { path: 'viewer-reference/index.html', thumb: '[data-placed] [data-slot=slider-thumb]' },
+  dom: { path: 'mikui.html', thumb: '[data-placed] [data-slot=slider-thumb]' },
 };
 
 // Runs in the page: what a user or a screen reader can tell about the Slider.
@@ -226,17 +233,39 @@ async function run(side) {
     `${CASES[i].name} | ${n} ${step} | ${JSON.stringify(read)}`));
 }
 
-if (process.argv[2] !== 'reference') throw new Error('usage: node verify-slider-behaviour.mjs reference');
+// The reference keeps that start value, 33 with step 10, where ours snaps it to
+// 30. Ours is expected to show the reference's state with 30 in its place.
+function snapped(line) {
+  const at = line.lastIndexOf(' | ') + 3;
+  const read = JSON.parse(line.slice(at));
+  assert.deepEqual(read.values, [33], `the reference no longer keeps 33: ${line}`);
+  read.values = [30];
+  read.text = read.text.map(text => text?.replace('33', '30') ?? null);
+  return line.slice(0, at) + JSON.stringify(read);
+}
+
+const side = process.argv[2];
+if (!Object.hasOwn(SIDES, side)) throw new Error('usage: node verify-slider-behaviour.mjs reference|dom');
 try {
   const first = await run(SIDES.reference);
-  const second = await run(SIDES.reference);
-  for (const line of first) console.log(line);
-  const differing = first.filter((line, i) => line !== second[i]);
+  const second = await run(SIDES[side]);
+  if (side === 'reference') for (const line of first) console.log(line);
+  const offGrid = first.map(line => side === 'dom' && OFF_GRID.some(step => line.startsWith(step)));
+  if (side === 'dom') assert.equal(offGrid.filter(Boolean).length, OFF_GRID.length, 'the case off its step is missing');
+  const expected = first.map((line, i) => offGrid[i] ? snapped(line) : line);
+  const differing = expected.map((line, i) => [line, second[i]]).filter(([want, got]) => want !== got);
   if (differing.length || first.length !== second.length) {
-    for (const line of differing) console.error(`differs in the second run: ${line}`);
+    for (const [want, got] of differing) console.error(`${side === 'dom' ? 'expected' : 'reference'}: ${want}\n${side === 'dom' ? 'ours    ' : 'again   '}: ${got}`);
+    console.error(`${differing.length} of ${first.length} states differ`);
     process.exitCode = 1;
-  } else {
+  } else if (side === 'reference') {
     console.log(`Two runs agree on ${first.length} states of ${CASES.length} cases`);
+  } else {
+    for (const i of offGrid.keys()) {
+      if (offGrid[i]) console.log(`differs as expected, the start off its step:\n  reference ${first[i]}\n  ours      ${second[i]}`);
+    }
+    const same = offGrid.filter(known => !known).length;
+    console.log(`Ours matches the reference on ${same} of ${first.length} states of ${CASES.length} cases`);
   }
 } finally {
   closeServer();

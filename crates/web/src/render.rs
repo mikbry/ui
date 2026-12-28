@@ -69,12 +69,14 @@ mod recipe;
 mod rich_context_menu;
 mod scroll_projection;
 mod select_list;
+mod slider;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
+pub(crate) use view_input::SYNC;
 mod windowed;
 pub(crate) use select_list::refresh as refresh_selects;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
@@ -619,9 +621,15 @@ fn render_node(
                 table_element_style(&el)?
                     .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
             }
-            element_presentation::hover_ring(tree, id, &el)?;
-            if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
-                element_presentation::surface(&el, surface)?;
+            if !slider::styled(tree, id) {
+                element_presentation::hover_ring(tree, id, &el)?;
+                if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
+                    element_presentation::surface(&el, surface)?;
+                }
+            }
+            if slider::part(tree, id) == Some(mikui_core::components::slider::SliderPart::Thumb) {
+                // Before the Field's part, which names the input it finds.
+                slider::add_input(document, &el)?;
             }
             if let Some(hover) = tree.presentation::<mikui_style::element::HoverForeground>(id) {
                 el.set_attribute("data-mikui-hover-foreground", "")?;
@@ -1443,7 +1451,13 @@ fn render_node(
             }
         }
     }
+    // A Slider's thumb speaks through its input, and its control not at all.
+    use mikui_core::components::slider::SliderPart;
     if apply_generic_aria
+        && !matches!(
+            slider::part(tree, id),
+            Some(SliderPart::Control | SliderPart::Thumb)
+        )
         && tree
             .presentation::<mikui_core::components::view_input::Passive>(id)
             .is_none()
@@ -1548,7 +1562,8 @@ fn render_node(
     // widget needs). Overwriting the whole attribute would silently wipe
     // those declarations out the moment the node's transform went
     // non-identity.
-    if let Some(css) = transform_css(&node.transform) {
+    // A Slider's control has its opacity from the stylesheet.
+    if let Some(css) = transform_css(&node.transform).filter(|_| !slider::styled(tree, id)) {
         let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
         ensure_transformable_box(document, &element, &node.transform)?;
