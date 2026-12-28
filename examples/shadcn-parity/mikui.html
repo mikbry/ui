@@ -18,6 +18,8 @@
   /* A control's hit area reaches past it: at the pane's edge it adds no
      scroll, as in the reference pane. */
   html[data-component] #app { overflow-x: clip; }
+  /* The reference's language picker opens and closes without motion. */
+  .select-root:has(> [id$=language-selector]) .select-content { animation: none; }
 </style>
 <body>
   <div id="app"></div>

@@ -790,3 +790,251 @@ fn a_press_outside_a_popover_closes_its_list_first() {
     page.tap(Point::new(590., 490.));
     assert!(page.app.popovers.top().is_none());
 }
+
+fn three(labels: [&str; 3], chosen: &Chosen) -> Select {
+    let chosen = chosen.clone();
+    labels
+        .into_iter()
+        .fold(Select::new().aria_label("Fruit"), |select, label| {
+            select.item(SelectOption::new(label, label))
+        })
+        .on_value_change(move |value| chosen.borrow_mut().push(value.into()))
+}
+
+/// The view runs again with another `select`.
+fn run(page: &mut Page, select: Select) {
+    let spare = Mikui::new()
+        .child(
+            View::new()
+                .class("w-96 p-8 flex flex-col")
+                .child(View::new().class("h-64"))
+                .child(select),
+        )
+        .into_parts()
+        .0;
+    let core = page.app.core.as_ref().unwrap().clone();
+    let (root, spare_root) = (core.borrow().tree().root(), spare.root());
+    mikui_runtime::tree::Retired::with_borrow(&core, |live, retired| {
+        let tree = live.tree_mut();
+        mikui_runtime::reconcile::reconcile(tree, root, spare, spare_root, retired)
+    })
+    .unwrap();
+    page.app.rebuild_scene_from_tree();
+}
+
+#[test]
+fn a_row_press_does_not_choose_what_a_view_moved_under_it() {
+    for (next, under) in [
+        (["Apple", "Cherry", "Banana"], "reordered"),
+        (["Apple", "Quince", "Cherry"], "replaced"),
+    ] {
+        let mut page = page_of(|chosen| three(["Apple", "Banana", "Cherry"], chosen));
+        page.click(page.trigger);
+        let at = page.rect(page.item(1)).center();
+        page.app.handle_mouse_press(at, Instant::now());
+        let chosen = page.chosen.clone();
+        run(&mut page, three(next, &chosen));
+        assert!(page.open(), "{under}");
+        page.app
+            .handle_mouse_release(page.rect(page.item(1)).center());
+        page.app.rebuild_scene_from_tree();
+        assert!(
+            page.chosen.borrow().is_empty(),
+            "{under}: {:?}",
+            page.chosen.borrow()
+        );
+        assert!(page.open(), "{under}");
+    }
+}
+
+/// A list of forty, below its trigger, with a scrollbar.
+fn long_page() -> Page {
+    page_of(|chosen| {
+        let chosen = chosen.clone();
+        (0..40)
+            .fold(
+                Select::new()
+                    .aria_label("Number")
+                    .align_item_with_trigger(false),
+                |select, at| select.item(SelectOption::new(at.to_string(), format!("Number {at}"))),
+            )
+            .on_value_change(move |value| chosen.borrow_mut().push(value.into()))
+    })
+}
+
+impl Page {
+    /// The list's scrolling box and a point on its thumb at rest.
+    fn thumb(&self) -> (NodeId, Point) {
+        let core = self.app.core.as_ref().unwrap().borrow();
+        let viewport = core.tree().get(self.panel).unwrap().children[0];
+        let rect = self.app.scroll_viewports[&viewport].rect;
+        let x = rect.width_end() - crate::walker::SCROLLBAR_TRACK_WIDTH_PX / 2.;
+        (viewport, Point::new(x, rect.origin.y + 8.))
+    }
+
+    fn offset(&self, id: NodeId) -> f32 {
+        self.app
+            .interaction
+            .scroll_offsets
+            .get(&id)
+            .copied()
+            .unwrap_or(0.)
+    }
+}
+
+#[test]
+fn the_thumb_of_a_list_drags_it_and_chooses_nothing() {
+    let mut page = long_page();
+    page.click(page.trigger);
+    let (viewport, thumb) = page.thumb();
+    assert_eq!(page.offset(viewport), 0.);
+
+    page.app.handle_mouse_press(thumb, Instant::now());
+    page.app.handle_mouse_release(thumb);
+    page.app.rebuild_scene_from_tree();
+    assert!(
+        page.chosen.borrow().is_empty(),
+        "{:?}",
+        page.chosen.borrow()
+    );
+    assert!(page.open(), "a press on the thumb keeps the list");
+
+    page.app.handle_mouse_press(thumb, Instant::now());
+    let to = Point::new(thumb.x, thumb.y + 60.);
+    assert!(page.app.update_scroll_thumb_drag(to), "the thumb is held");
+    page.app.rebuild_scene_from_tree();
+    assert!(page.offset(viewport) > 0.);
+    page.app.handle_mouse_release(to);
+    page.app.rebuild_scene_from_tree();
+    assert!(page.open());
+    assert!(page.chosen.borrow().is_empty());
+    let kept = page.offset(viewport);
+    assert!(
+        !page.app.update_scroll_thumb_drag(thumb),
+        "the release let go"
+    );
+    assert_eq!(page.offset(viewport), kept);
+
+    // A press beside the list still only closes it.
+    let outside = Point::new(590., 690.);
+    page.app.handle_mouse_press(outside, Instant::now());
+    page.app.handle_mouse_release(outside);
+    assert!(!page.open());
+}
+
+#[test]
+fn the_thumb_of_a_list_in_a_dialog_is_held_too() {
+    let core = Mikui::new().child(
+        mikui_core::components::Dialog::new("Open", "Numbers").child(
+            (0..40).fold(
+                Select::new()
+                    .aria_label("Number")
+                    .align_item_with_trigger(false),
+                |select, at| select.item(SelectOption::new(at.to_string(), at.to_string())),
+            ),
+        ),
+    );
+    let trigger = trigger_in(core.tree());
+    let panel = select::list_panel(core.tree(), trigger).unwrap();
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(600., 700.));
+    let mut page = Page {
+        app,
+        trigger,
+        panel,
+        chosen: Chosen::default(),
+    };
+    let open = Point::new(20., 16.);
+    page.app.handle_mouse_press(open, Instant::now());
+    page.app.handle_mouse_release(open);
+    page.app.rebuild_scene_from_tree();
+    page.click(page.trigger);
+    let (viewport, thumb) = page.thumb();
+    page.app.handle_mouse_press(thumb, Instant::now());
+    let to = Point::new(thumb.x, thumb.y + 60.);
+    assert!(page.app.update_scroll_thumb_drag(to), "the thumb is held");
+    page.app.handle_mouse_release(to);
+    page.app.rebuild_scene_from_tree();
+    assert!(page.offset(viewport) > 0.);
+    assert!(page.open());
+}
+
+/// The index a reset leaves chosen after the view ran again with `next`.
+fn reset_after(page: &mut Page, next: Select) -> Option<u64> {
+    run(page, next);
+    let core = page.app.core.as_ref().unwrap().clone();
+    let mut core = core.borrow_mut();
+    select::reset(core.tree_mut(), page.trigger);
+    let NodeKind::Custom { props, .. } = &core.tree().get(page.trigger).unwrap().kind else {
+        panic!("not a Select")
+    };
+    props["selected"].as_u64()
+}
+
+#[test]
+fn a_reset_keeps_the_built_option_under_a_new_label() {
+    let words = |words: [&str; 2]| {
+        words
+            .into_iter()
+            .fold(Select::new().aria_label("Language"), Select::option)
+    };
+    let mut page = page_of(|_| words(["English", "French"]).selected(1));
+    let next = words(["Anglais", "Francais"]);
+    assert_eq!(reset_after(&mut page, next), Some(1), "positional");
+
+    let listed = |prompt: &str| {
+        Select::new()
+            .aria_label("Fruit")
+            .item(SelectOption::without_value(prompt))
+            .item(SelectOption::new("apple", "Apple"))
+    };
+    let mut page = page_of(|_| listed("Choose"));
+    let next = listed("Choisir").selected(1);
+    assert_eq!(reset_after(&mut page, next), Some(0), "without a value");
+}
+
+#[test]
+fn a_reset_to_an_option_that_is_gone_takes_the_views_start_value() {
+    let mut page = page_of(|chosen| three(["Apple", "Banana", "Cherry"], chosen).selected(1));
+    let next = three(["Apple", "Quince", "Cherry"], &page.chosen.clone()).selected(2);
+    assert_eq!(reset_after(&mut page, next), Some(2));
+}
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[test]
+fn a_held_thumb_scrolls_and_marks_no_item_the_pointer_crosses() {
+    use mikui_native::appkit::{AppKitInput, AppKitPointerPosition};
+    let mut page = long_page();
+    page.click(page.trigger);
+    let (viewport, thumb) = page.thumb();
+    let at = |point: Point| AppKitPointerPosition {
+        logical: [f64::from(point.x), f64::from(point.y)],
+        scale_factor: 1.0,
+    };
+    let button = |point, pressed| AppKitInput::PointerButton {
+        position: at(point),
+        button: 0,
+        pressed,
+    };
+    let moved = |point| AppKitInput::PointerMoved {
+        position: at(point),
+    };
+    // Mark a row, then take the thumb.
+    let row = page.rect(page.item(2)).center();
+    page.app.dispatch_appkit_pointer(moved(row));
+    page.app.rebuild_scene_from_tree();
+    let marked = (page.highlighted(), page.app.focused_node());
+    assert_eq!(marked, (Some(2), Some(page.item(2))));
+    page.app.dispatch_appkit_pointer(button(thumb, true));
+    // Over another row, then past the list.
+    let past = Point::new(590., thumb.y + 60.);
+    for to in [Point::new(row.x, thumb.y + 40.), past] {
+        page.app.dispatch_appkit_pointer(moved(to));
+        page.app.rebuild_scene_from_tree();
+        assert_eq!((page.highlighted(), page.app.focused_node()), marked);
+    }
+    assert!(page.offset(viewport) > 0., "the list follows the thumb");
+    page.app.dispatch_appkit_pointer(button(past, false));
+    assert!(page.open());
+    assert!(page.chosen.borrow().is_empty());
+}

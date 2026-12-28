@@ -2151,8 +2151,12 @@ impl CanvasApp {
                 self.move_overlay_scroll(point, pointer_id);
                 self.list_scrolled();
             }
-            self.list_moved(point);
-            if self.list_holds(pointer_id) && !self.overlay.owns(pointer_id) {
+            // A held thumb marks no item.
+            let thumb = self.list_drag(point, pointer_id, buttons);
+            if !thumb {
+                self.list_moved(point);
+            }
+            if !thumb && self.list_holds(pointer_id) && !self.overlay.owns(pointer_id) {
                 self.hover_overlay_control(point);
             }
             if buttons == 0 && self.mouse_input_allowed_given_open_alert_dialog(point) {
@@ -2367,7 +2371,8 @@ impl CanvasApp {
                 self.popovers.close();
                 self.rebuild_and_render();
             }
-            if self.list_press(precheck_cursor, pointer_id, touch) {
+            // A menu lies over the Select that is under it.
+            if !over_dropdown && self.list_press(precheck_cursor, pointer_id, touch) {
                 self.key_pressed_button = None;
                 self.pointer.update_cursor_raw(x, y);
                 self.rebuild_and_render();

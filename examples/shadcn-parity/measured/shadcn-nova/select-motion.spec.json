@@ -1,6 +1,7 @@
 {
   "page": "select-specimens",
-  "verify": {"renderers": ["dom"], "panel": true, "skip": {"side": ["top", "left", "right", "inline-start", "inline-end"]}},
+  "verify": {"renderers": ["dom"], "panel": true, "skip": {"side": ["left", "right", "inline-start", "inline-end"]},
+    "nearLowerEdge": {"side": "top", "align": "false"}},
   "specimen": "[data-side-wanted={side}][data-side-align={align}]",
   "axes": {
     "align": [

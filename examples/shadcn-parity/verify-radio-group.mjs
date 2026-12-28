@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {LANGUAGE_NAMES, changeLanguage} from './language-picker.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = new Map();
@@ -36,7 +37,6 @@ const examples = {
     copy: ['Notification Preferences', 'Choose how you want to receive notifications.']},
   rtl: {values: spacing, names: labels.ar, selected: 'comfortable', copy: descriptions.ar},
 };
-const languageNames = {ar: 'Arabic (العربية)', en: 'English', he: 'Hebrew (עברית)'};
 const codes = {Tab: 9, Enter: 13, ' ': 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40};
 const truthy = value => value === true || value === 'true';
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
@@ -192,34 +192,10 @@ async function verify(cdp, host, width, theme) {
     }
   }
 
-  async function changeLanguage(language, value) {
-    const previousOrigin = reference ? null : await read('performance.timeOrigin');
-    const name = languageNames[language];
-    if (gpu) {
-      const picker = () => canvas(`(() => {
-        const part=JSON.parse(m.debug_example_controls()).find(item=>item.example==='rtl'&&item.id==='language-selector');
-        if(!part) return null;
-        const origin=document.querySelector('canvas').getBoundingClientRect();
-        const rect=item=>({...item,x:item.x+origin.x,y:item.y+origin.y});
-        return {...rect(part),rows:part.rows?.map(rect)};
-      })()`);
-      await click(await until(picker, part => part?.width > 0, 'language picker'));
-      const menu = await until(picker, part => part?.open && part.rows.some(option => option.label === name), `${name} option`);
-      await click(menu.rows.find(option => option.label === name));
-    } else if (reference) {
-      await click(await read('document.querySelector(\'[data-name="language-selector"]\').getBoundingClientRect().toJSON()'));
-      const option = () => read(`(() => {
-        const node=[...document.querySelectorAll('[role=option]')].find(item=>item.innerText.trim()===${JSON.stringify(name)});
-        const rect=node?.getBoundingClientRect();
-        return rect&&node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))?rect.toJSON():null;
-      })()`);
-      await click(await until(option, rect => rect?.width > 0, `${name} option`));
-    } else {
-      await read("document.querySelector('#language-selector select').focus()");
-      await key(name[0].toLowerCase());
-    }
+  async function showLanguage(language, value) {
+    const name = LANGUAGE_NAMES[language];
+    await changeLanguage(cdp, language);
     if (!reference) {
-      await waitForPaneReload(cdp, previousOrigin, language);
       // A replacement document can finish mounting before the translated
       // labels have their final widths. The next click targets a 16 px indicator.
       if (!gpu) await read('document.fonts.ready.then(() => true)');
@@ -314,15 +290,15 @@ async function verify(cdp, host, width, theme) {
   verifyLayout('rtl', await selected('rtl', 'compact'), examples.rtl, 'compact', 'ar');
   await resize(width);
 
-  await changeLanguage('he', 'compact');
+  await showLanguage('he', 'compact');
   await click(control(await get('rtl'), 'compact').indicator);
   await key('ArrowLeft');
   await selected('rtl', 'default', true);
-  await changeLanguage('en', 'default');
+  await showLanguage('en', 'default');
   await click(control(await get('rtl'), 'default').indicator);
   await key('ArrowRight');
   await selected('rtl', 'comfortable', true);
-  await changeLanguage('ar', 'comfortable');
+  await showLanguage('ar', 'comfortable');
 }
 
 try {
