@@ -313,21 +313,32 @@ is stated whole. The rules are in
 
 Opened, both sides also state the box of the control that was opened and that of
 its panel: the largest of the outermost new boxes that paint something, without
-what covers the window; on the canvas the front overlay or the open list of a
-Select, and without one the same of the page's elements over the canvas. Named are the side of the control
-that the panel is on (above, below, left, right, over), its alignment (start,
-centre, end), the gap, the offset along the shared edge and the size of the
-panel: one that opens above and is higher than the reference's also stands
-higher, with the same gap. Another side or
-alignment is `wrong`; a distance has the tolerances of places. A panel over an
-edge of the window is `wrong` where the reference's is not. What appeared inside
-a panel is compared relative to the panel, so a displaced panel is one finding
-and not one for each of its parts. A panel that the window places on both sides,
-in its middle as a dialog or along a whole side as a sheet, does not follow its
-control: its size is compared, and its parts. The pane gets the window of the
-reference, stated as `window` in the result, because the room decides the side a
-panel takes. Where the control lies below that window the pane has its own,
-stated as `paneWindow`, and the panels are not placed.
+what covers the window; on the canvas the front overlay, the open list of a
+Select or the open dialog, and without one the same of the page's elements over
+the canvas. The canvas exports no panel for a Context Menu or a Combobox: there
+it is not compared. A DOM control in a field, as a text input with its buttons,
+is placed by the box of the field, which is what the canvas states. Named are the
+side of the control that the panel is on (above, below, left, right, over), its
+alignment (start, centre, end), the gap, the offset along the shared edge and the
+size of the panel: one that opens above and is higher than the reference's also
+stands higher, with the same gap. Another side or alignment is `wrong`; a
+distance has the tolerances of places. A panel over an edge of the window is
+`wrong` where the reference's is not. What appeared inside a panel is compared
+relative to the panel, so a displaced panel is one finding and not one for each
+of its parts.
+
+A panel that the window places does not follow its control: one that reaches
+from side to side with the same room at both ends and stands at most 16 px from
+an edge, as a sheet or a drawer, or one in the middle of the window that is not
+just beside its control, as a dialog. Compared are its size, its parts and the
+distance to its edge. Where only one pane has such a panel, or the two stand at
+other edges, the place of each against the window is named. A panel opened with
+the right button is compared with the pointer, which is in the middle of the
+control: on which side of it the panel is, across and down, and how far. The
+pane gets the window of the reference, stated as `window` in the result, because
+the room decides the side a panel takes. Where the control lies below that
+window the pane has its own, stated as `paneWindow`, and the panels are not
+placed.
 
 The first popup of a right-to-left example picks the language. The example's own
 popup is also opened, as the state `open-own`, for structure and text only: it has

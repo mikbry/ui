@@ -74,8 +74,8 @@ function readDom(parse, paintedStyle, skip, opened) {
   const shadows = s => (s.boxShadow === 'none' ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(shadow => ({
     lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(),
   })));
-  // The boxes that clip `el`, its own included, along its containing blocks.
-  const clipsOf = el => {
+  // The boxes that clip `el`, its own only with `own`, along its containing blocks.
+  const clipsOf = (el, own = true) => {
     const clips = [];
     let position = 'static';
     for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
@@ -83,7 +83,7 @@ function readDom(parse, paintedStyle, skip, opened) {
       if (position === 'fixed') break;
       if (position === 'absolute' && s.position === 'static' && s.transform === 'none') continue;
       position = s.position;
-      if (s.overflowX !== 'visible' || s.overflowY !== 'visible') clips.push(node.getBoundingClientRect());
+      if ((own || node !== el) && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) clips.push(node.getBoundingClientRect());
     }
     return clips;
   };
@@ -224,7 +224,7 @@ function readDom(parse, paintedStyle, skip, opened) {
   // The box of a part that is large enough to see and not clipped away.
   const placed = el => {
     const r = el.getBoundingClientRect();
-    return r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el.parentElement)) ? null : r;
+    return r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el, false)) ? null : r;
   };
   // The box of `el`, its four edges and the surface behind it.
   const drawn = (el, r) => {
@@ -263,7 +263,7 @@ function readDom(parse, paintedStyle, skip, opened) {
   }
   // The panel of the control `opened`: of what paints and was not visible before (`__before`), the
   // largest of the outermost, without what covers the window and what is within the control.
-  let panel = null;
+  let panel = null, field = null;
   if (opened) {
     const within = r => r.x >= opened.x - 2 && r.y >= opened.y - 2 && r.right <= opened.x + opened.width + 2 && r.bottom <= opened.y + opened.height + 2;
     const found = new Set([...document.querySelectorAll('body *')].filter(el => {
@@ -276,8 +276,18 @@ function readDom(parse, paintedStyle, skip, opened) {
       if (r.width * r.height > (panel ? panel.width * panel.height : 0)) panel = box(r);
     }
   }
+  // The field of `opened`, which its panel is placed against: the control, or else the box with a
+  // border that is hardly higher and holds it, as that of a text input with its buttons. What is
+  // no text input fills its field, so that a button at the end of one stays itself.
+  const at = r => ['x', 'y', 'width', 'height'].every(side => Math.abs(r[side] - opened?.[side]) <= 1);
+  const control = opened && [...document.querySelectorAll('button,input,[role=combobox]')].find(el => at(el.getBoundingClientRect()));
+  for (let node = control; node && node !== document.body && !field; node = node.parentElement) {
+    const s = getComputedStyle(node), r = node.getBoundingClientRect();
+    if (r.height > opened.height + 16 || (control.localName !== 'input' && (opened.x - r.x > 12 || r.right - opened.x - opened.width > 12))) break;
+    if (s.borderTopStyle !== 'none' && parseFloat(s.borderTopWidth) > 0 && painted(s.borderTopColor)) field = box(r);
+  }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, ...(opened && { panel }) };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, ...(opened && { panel, ...(field && { field }) }) };
 }
 
 // Runs in the canvas page: what the canvas paints.
@@ -317,10 +327,12 @@ function readCanvas(api) {
     }
   }
   const rows = JSON.parse(api.debug_example_rows()).map(place);
-  // The panel of what is open: the front overlay, or the open list of a Select.
+  // The panel of what is open: the front overlay, the open list of a Select, or the open dialog.
+  // No export states that of a Context Menu or a Combobox.
   const boxed = ([x, y, width, height]) => ({ x, y, width, height });
   const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
-    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0];
+    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
+    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
   return { rows, texts, controls, panel: overlay ? place(overlay) : null };
 }
 
@@ -332,12 +344,17 @@ const DOM_PAGE = (ids, opened) => `({ rows: (${domRows})(${JSON.stringify(ids)})
  * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
  * the pane when it was loaded, of which only the ids are used. With `control`, the
  * box of the control that was opened, it also states that box, the box of its
- * `panel` and the `window`.
+ * `panel` and the `window`, and `atPointer` of a control that opens at the pointer.
+ * On the DOM the box is that of the control's field, as the canvas states it.
  */
 export async function readPage(pane, rows, control = null) {
   const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
-  const open = opened && { opened, window: { width: pane.width, height: pane.height } };
-  if (!pane.canvas) return { ...await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened)), ...open };
+  const open = opened && { opened, ...(control.atPointer && { atPointer: true }), window: { width: pane.width, height: pane.height } };
+  if (!pane.canvas) {
+    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened));
+    // A control that opens at the pointer was pressed in its own middle.
+    return { ...page, ...open, ...(field && !control.atPointer && { opened: field }) };
+  }
   const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
   // Reading the painted texts draws the frame again.
   await pane.settle();

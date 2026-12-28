@@ -87,7 +87,7 @@ export function exampleRead(page, id, before = null) {
     ...(page.canvas && { canvas: true }),
     background: page.background,
     // The control that was opened, its panel and the window, placed as the rest.
-    ...(page.opened && { opened: box(page.opened), window: box({ x: 0, y: 0, ...page.window }), ...(page.panel && { panel: box(page.panel) }) }),
+    ...(page.opened && { ...(page.atPointer && { atPointer: true }), opened: box(page.opened), window: box({ x: 0, y: 0, ...page.window }), ...(page.panel && { panel: box(page.panel) }) }),
     rows: [{ id, x: 0, y: 0, width: round(row.width), height: round(row.height) }],
     texts: page.texts.filter(own).map(relative),
     controls: page.controls.filter(own).map(relative),
@@ -119,21 +119,75 @@ const closest = offsets => Object.keys(offsets).reduce((a, b) => (Math.abs(offse
 const leaves = ({ panel: p, window: w }) => [['left', w.x - p.x], ['top', w.y - p.y],
   ['right', p.x + p.width - w.x - w.width], ['bottom', p.y + p.height - w.y - w.height]].filter(([, by]) => by > PLACE_SAME).map(([edge]) => edge);
 
-/** Whether the window places the panel, and not the control: in its middle as a dialog, or along a whole side as a sheet. */
-const ofWindow = ({ panel, window: w }) => ['width', 'height'].some(size => panel[size] >= w[size] - PLACE_SAME)
-  || (Math.abs(cx(panel) - cx(w)) <= PLACE_SMALL && Math.abs(cy(panel) - cy(w)) <= PLACE_SMALL);
+// A panel that stands at an edge of the window keeps at most this from it.
+const AT_EDGE = 16;
+const insets = ({ panel: p, window: w }) => ({ left: p.x - w.x, top: p.y - w.y, right: w.x + w.width - p.x - p.width, bottom: w.y + w.height - p.y - p.height });
+/** Whether a panel reaches along `edge` from side to side, with the same room left at both ends. */
+function across(read, edge) {
+  const at = insets(read), [a, b] = edge === 'bottom' || edge === 'top' ? ['left', 'right'] : ['top', 'bottom'];
+  return at[a] <= AT_EDGE && Math.abs(at[a] - at[b]) <= PLACE_SMALL;
+}
+/**
+ * Where the window places a panel, whatever its control: at an edge, along which it
+ * reaches from side to side with the same room left at both ends, as a sheet or a
+ * drawer does, or in the middle, as a dialog. Null where neither is so, and for a panel
+ * that is in the middle only by being beside its control.
+ */
+function windowPlace(read) {
+  const at = insets(read);
+  const edge = ['bottom', 'top', 'right', 'left'].filter(edge => at[edge] <= AT_EDGE && across(read, edge))
+    .sort((a, b) => Math.abs(at[a]) - Math.abs(at[b]))[0];
+  if (edge) return { edge };
+  const { panel, opened, window: w } = read;
+  const side = sideOf(panel, opened);
+  if (side !== 'over' && gapOf(side, panel, opened) <= AT_EDGE) return null;
+  return Math.abs(cx(panel) - cx(w)) <= PLACE_SMALL && Math.abs(cy(panel) - cy(w)) <= PLACE_SMALL ? { edge: null } : null;
+}
+/** A place against the window, in words. */
+function placeName(read, place) {
+  if (place) return place.edge ? `at its ${place.edge}` : 'in its centre';
+  const out = leaves(read);
+  return out.length ? `over its ${out.join(' and ')}` : `off its centre by ${round(cx(read.panel) - cx(read.window))}, ${round(cy(read.panel) - cy(read.window))}`;
+}
 
-/** Where the panel is, against its control. */
+/** Where a panel that opened at the pointer is from it, across and down. The pointer was in the middle of the control. */
+function fromPointer({ panel, opened }) {
+  return [['x', 'width', cx, 'left of', 'right of'], ['y', 'height', cy, 'above', 'below']].map(([at, size, middle, before, after]) => {
+    const lead = panel[at] - middle(opened), trail = lead + panel[size];
+    if (lead >= -PLACE_SMALL) return { axis: at, side: after, gap: lead };
+    return trail <= PLACE_SMALL ? { axis: at, side: before, gap: -trail } : { axis: at, side: 'over', gap: lead };
+  });
+}
+
+/** Where the panel is: against the window where that places it, against the pointer or else its control. */
 function placePanel(reference, pane, add, notCompared) {
   if (!reference.opened) return;
   if (!reference.panel || !pane.panel) return notCompared(`${reference.panel ? 'the pane' : 'the reference'} states no panel`);
   // Room decides the side a panel takes.
   if (['width', 'height'].some(size => reference.window[size] !== pane.window[size])) return notCompared('the two panes had windows of another size');
-  const out = leaves(pane);
-  if (out.length && !leaves(reference).length) add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
   // A panel above its control stands higher for being higher: the size says why.
   for (const size of ['width', 'height']) add('panel', size, reference.panel[size], pane.panel[size], placeLevel(pane.panel[size] - reference.panel[size]));
-  if (ofWindow(reference) && ofWindow(pane)) return;
+  let [placed, has] = [reference, pane].map(windowPlace);
+  // One that left its edge and still reaches from side to side is told by its distance from it.
+  if (!has && placed?.edge && across(pane, placed.edge)) has = placed;
+  if (!placed && has?.edge && across(reference, has.edge)) placed = has;
+  // Placed otherwise, a panel has no alignment or gap to compare.
+  if (Boolean(placed) !== Boolean(has) || placed?.edge !== has?.edge) return add('panel', 'window place', placeName(reference, placed), placeName(pane, has), 'wrong');
+  const out = leaves(pane);
+  if (out.length && !leaves(reference).length) add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
+  if (placed) {
+    const { edge } = placed;
+    if (edge) add('panel', `gap to the window's ${edge}`, ...[reference, pane].map(read => round(insets(read)[edge])), placeLevel(insets(pane)[edge] - insets(reference)[edge]));
+    return;
+  }
+  if (reference.atPointer) {
+    const now = fromPointer(pane);
+    fromPointer(reference).forEach(({ axis, side, gap }, i) => {
+      if (side !== now[i].side) add('panel', `${axis} side of the pointer`, side, now[i].side, 'wrong');
+      else add('panel', `${axis} from the pointer`, round(gap), round(now[i].gap), placeLevel(now[i].gap - gap));
+    });
+    return;
+  }
   const [side, now] = [reference, pane].map(read => sideOf(read.panel, read.opened));
   add('panel', 'side', side, now, side === now ? null : 'wrong');
   if (side === now) add('panel', 'gap', ...[reference, pane].map(read => round(gapOf(side, read.panel, read.opened))), placeLevel(gapOf(side, pane.panel, pane.opened) - gapOf(side, reference.panel, reference.opened)));

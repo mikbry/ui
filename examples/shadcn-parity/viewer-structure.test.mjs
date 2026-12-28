@@ -410,3 +410,99 @@ test('a panel that the window places does not follow its control, and one in a w
   const other = compareStructure(opened(below), opened(box(100, 96, 200, 100), { window: box(0, 0, 640, 700) }));
   assert.deepEqual(other, { findings: [], notCompared: [{ reason: 'the two panes had windows of another size', count: 1 }] });
 });
+
+test('a menu of a menubar is the panel, as wide as the reference\'s and placed like it', () => {
+  const panel = faults('menubar/icons', 'open', 'dom').filter(f => f.part === 'panel');
+  assert.deepEqual(panel, []);
+  assert.equal(fixture('menubar-icons-light-open-dom').panel.width, 144);
+});
+
+test('a drawer stands at an edge of the window: its height is named once, and no gap to its control', () => {
+  const panel = faults('drawer/demo', 'open', 'dom').filter(f => f.part === 'panel');
+  assert.deepEqual(panel.map(f => [f.property, f.expected, f.actual]), [['height', 625, 614]]);
+});
+
+test('an edge of the window places a panel that reaches from side to side, and the distance to it is compared', () => {
+  const moved = { control: box(100, 232, 80, 32) };
+  const drawer = box(8, 392, 624, 200);
+  assert.deepEqual(ofPanels(opened(drawer), opened(drawer, moved)), []);
+  // Also where it has left the edge by more than one that stands there keeps.
+  for (const [y, gap] of [[386, 14], [372, 28]]) {
+    assert.deepEqual(ofPanels(opened(drawer), opened(box(8, y, 624, 200), moved)), [['panel', 'gap to the window\'s bottom', 8, gap, 'wrong']]);
+  }
+  assert.deepEqual(ofPanels(opened(box(8, 392, 624, 500)), opened(box(8, 92, 624, 500))), [
+    ['panel', 'gap to the window\'s bottom', -292, 8, 'wrong']]);
+  // A popover near an edge, also a wide one with other room left and right, follows its control.
+  for (const near of [box(432, 236, 200, 356), box(8, 236, 600, 356)]) {
+    assert.deepEqual(ofPanels(opened(near), opened(near, moved)).map(f => f[1]).filter(name => name.startsWith('gap to')), []);
+    assert.ok(ofPanels(opened(near), opened(near, moved)).length, 'placed by the window');
+  }
+});
+
+test('a panel in the middle of the window in one pane only is named by its place there', () => {
+  const centred = box(170, 250, 300, 100);
+  assert.deepEqual(ofPanels(opened(box(-214, 250, 300, 100)), opened(centred)), [['panel', 'window place', 'over its left', 'in its centre', 'wrong']]);
+  assert.deepEqual(ofPanels(opened(centred), opened(box(170, 100, 300, 100))), [['panel', 'window place', 'in its centre', 'off its centre by 0, -150', 'wrong']]);
+  // In the middle only by being beside its control, a panel is its control's.
+  const under = opened(box(220, 250, 200, 100), { control: box(220, 214, 80, 32) });
+  assert.deepEqual(ofPanels(under, opened(box(220, 250, 200, 100), { control: box(232, 214, 80, 32) })), [['panel', 'offset', 0, -12, 'wrong']]);
+});
+
+test('a panel that opened at the pointer is compared with the pointer, whatever the box of its control', () => {
+  const at = (panel, control) => ({ ...opened(panel, { control }), atPointer: true });
+  const wide = at(box(324, 254, 144, 92), box(160, 160, 320, 180));
+  assert.deepEqual(ofPanels(wide, at(box(324, 254, 144, 92), box(168, 165, 304, 170))), []);
+  assert.deepEqual(ofPanels(wide, at(box(336, 254, 144, 92), box(160, 160, 320, 180))), [['panel', 'x from the pointer', 4, 16, 'wrong']]);
+  assert.deepEqual(ofPanels(wide, at(box(324, 154, 144, 92), box(160, 160, 320, 180))), [['panel', 'y side of the pointer', 'below', 'above', 'wrong']]);
+});
+
+/** Runs the reader in a page that has these elements only, each with a box, a style and a parent. */
+function pageOfElements(elements, api = {}) {
+  const none = { position: 'static', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', transform: 'none', opacity: '1', backgroundColor: 'rgb(0, 0, 0)',
+    backgroundImage: 'none', boxShadow: 'none', outlineStyle: 'none', content: 'none', ...Object.fromEntries(['Top', 'Right', 'Bottom', 'Left'].map(side => [`border${side}Style`, 'none'])) };
+  const body = {};
+  const nodes = [], before = new Set();
+  for (const { tag = 'div', in: parent, was, at: [x, y, width, height], ...style } of elements) {
+    const r = { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    nodes.push({ localName: tag, parentElement: parent === undefined ? body : nodes[parent], style: { ...none, ...style }, dataset: {},
+      getAttribute: () => null, checkVisibility: () => true, closest: () => null, getBoundingClientRect: () => r });
+    if (was) before.add(nodes.at(-1));
+  }
+  const matching = selector => (selector === 'body *' ? nodes : selector.startsWith('button,input,') ? nodes.filter(n => ['button', 'input'].includes(n.localName)) : []);
+  const document = { body, documentElement: {}, querySelector: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0 }) }), querySelectorAll: matching,
+    createRange: () => ({}), createTreeWalker: () => ({ nextNode: () => null }) };
+  const world = vm.createContext({ document, api, window: { __before: before }, innerWidth: 640, innerHeight: 600, NodeFilter: {}, SVGElement: class {},
+    OffscreenCanvas: class { getContext() { return { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [255, 255, 255, 255] }) }; } },
+    getComputedStyle: el => el.style ?? none });
+  const evaluate = async code => vm.runInContext(code.replace("import('./pkg-canvas/shadcn_parity.js')", 'Promise.resolve(api)'), world);
+  return { width: 640, height: 600, page: { evaluate }, settle: async () => {} };
+}
+
+test('a fixed popup is not clipped by the bar that it is in', async () => {
+  const pane = pageOfElements([{ was: true, at: [176, 56, 288, 32], overflowX: 'hidden', overflowY: 'hidden' }, { in: 0, at: [176, 92, 144, 101], position: 'fixed' }]);
+  const got = await readPage(pane, [], { x: 180, y: 60, width: 34, height: 24 });
+  assert.deepEqual({ ...got.panel }, box(176, 92, 144, 101));
+});
+
+test('a control in a field is placed by the field, and one in a bar or at the pointer is not', async () => {
+  const bordered = { borderTopStyle: 'solid', borderTopWidth: '1px', borderTopColor: 'rgb(0, 0, 0)' };
+  const opening = async (tag, outer, control, more) => {
+    const pane = pageOfElements([{ at: outer, ...bordered }, { tag, in: 0, at: control }]);
+    const [x, y, width, height] = control;
+    return { ...(await readPage(pane, [], { x, y, width, height, ...more })).opened };
+  };
+  const field = [192, 24, 256, 32];
+  assert.deepEqual(await opening('input', field, [201, 25, 214, 30]), box(...field));
+  assert.deepEqual(await opening('button', field, [201, 28, 242, 24]), box(...field));
+  assert.deepEqual(await opening('button', field, [418, 28, 24, 24]), box(418, 28, 24, 24));
+  assert.deepEqual(await opening('input', field, [201, 25, 214, 30], { atPointer: true }), box(201, 25, 214, 30));
+});
+
+test('the panel of the canvas is that of the open dialog where no overlay is', async () => {
+  const api = Object.fromEntries(Object.entries({
+    debug_texts: [], debug_example_controls: [], debug_example_rows: [], debug_anchored_overlays: {}, debug_select_lists: null,
+    debug_dialogs: [{ open: false, panel: box(0, 0, 9, 9) }, { open: true, panel: box(128, 228, 384, 324) }], debug_alert_dialogs: [],
+  }).map(([name, value]) => [name, () => JSON.stringify(value)]));
+  const got = await readPage({ ...pageOfElements([], api), canvas: true }, [], box(270, 24, 100, 32));
+  assert.deepEqual({ ...got.panel }, box(128, 228, 384, 324));
+});

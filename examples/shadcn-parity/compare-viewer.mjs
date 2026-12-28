@@ -484,11 +484,14 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
   return shots;
 }
 
+/** Whether the control opens its panel at the pointer, with the right button. */
+const atPointer = (component, control) => component === 'context-menu' || Boolean(control.slot?.includes('context-menu'));
+
 async function openControl(page, component, control) {
   const { x, y } = centre(control);
   await mouse(page, 'mouseMoved', x, y);
   if (component === 'hover-card' || control.slot?.includes('hover-card')) return sleep(1200);
-  const right = component === 'context-menu' || control.slot?.includes('context-menu');
+  const right = atPointer(component, control);
   const button = right ? 'right' : 'left';
   await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
   await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
@@ -729,7 +732,7 @@ async function openJob(context, worker, job, out) {
       reference = { rest, state: await openedPane(loaded, component, control, rest) };
       popup = await loaded.page.evaluate(POPUP_BOX);
       height = loaded.height;
-      expectedOpen = before.reason ? before : await pageOf(loaded, before.page, control);
+      expectedOpen = before.reason ? before : await pageOf(loaded, before.page, { ...control, atPointer: atPointer(component, control) });
     } catch (error) {
       const reason = reasonOf(error, where);
       for (const renderer of renderers) {
@@ -768,7 +771,7 @@ async function openJob(context, worker, job, out) {
         if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
         before = await pageOf(pane);
         const state = fit(await openedPane(pane, component, control, rest));
-        read = before.reason ? before : await pageOf(pane, before.page, control);
+        read = before.reason ? before : await pageOf(pane, before.page, { ...control, atPointer: atPointer(component, control) });
         images[renderer] = state;
         const own = { rest: fit(rest), state };
         result = compareState('open', reference, own, popup);
