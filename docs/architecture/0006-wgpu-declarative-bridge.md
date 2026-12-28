@@ -553,6 +553,33 @@ first-paint while leaving the resize pump untouched. These invariants are
 asserted by unit tests (`drawn_decrements_resize_redraw_pending`,
 `skipped_does_not_consume_resize_redraw_budget`).
 
+### A lost graphics device (#1422)
+
+A driver update or reset, sleep or another graphics card takes the device away.
+`Renderer::render` then returns `RenderOutcome::DeviceLost`. The application
+has one device for all its windows and replaces it by the rules it shares with
+the browser canvas: five attempts, after 0, 500, 1000, 2000 and 4000 ms, and a
+new count only for a device that lived 30 s.
+
+The renderer does the recovery, so every owner gets it. Each window drops all
+that belongs to the old device and builds it again as it is next drawn. The
+owner's part is pacing:
+
+- the next frame of a lost window comes from `SurfaceRenderer::redraw_at`, as a
+  deadline of its loop. First paint, the skipped-frame retries, the resize
+  pump, the focus-ring fade, animations and the Toast retry ask for nothing
+  until a frame is `Drawn`. Input and the caret may still ask;
+- on every turn, also while the window is occluded or has no size, it calls
+  `release_lost_device`, because Direct3D 12 gives no new device while the old
+  one is held. Such a window makes no attempt and sets no deadline;
+- a lost device is never polled.
+
+State, focus, typed text, compositions, selection, scroll offsets and open
+overlays are outside the renderer and stay. When the last attempt has failed,
+or a new device cannot serve a window, the application is told once
+(`on_graphics_lost`) and the window keeps its last picture. Opening a new
+window tries again.
+
 ### Color space + blending (linear-in / sRGB-at-boundary) (#135)
 
 **Contract.** Every native window lane composites in linear light. Eligible

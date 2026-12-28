@@ -9,9 +9,8 @@
 //! drawing are behind a lock, and no lock is held while the caller's code runs.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-
-use mikui_core::error::MikuiError;
 
 #[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
@@ -19,6 +18,7 @@ use mikui_vector::{SlugBlobCache, SlugConfig};
 use mikui_vector2d_wgpu::{SlugAdapter, SlugGeometry};
 
 use super::backdrop::BackdropPipelines;
+use super::device_loss::DeviceState;
 use super::disabled_layer::DisabledLayerPipelines;
 use super::{
     build_clip_mask_bind_group, build_clip_mask_bind_group_layout,
@@ -29,7 +29,7 @@ use super::{
 };
 use crate::types::ImageSource;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -71,56 +71,35 @@ impl SharedImageTextures {
 /// the first window opens, because the adapter is chosen for its surface.
 /// Clones are handles on the same state.
 #[derive(Debug, Clone, Default)]
-pub struct ApplicationRenderer(Arc<Retained>);
+pub struct ApplicationRenderer(pub(super) Arc<Retained>);
 
 #[derive(Debug, Default)]
-struct Retained {
+pub(super) struct Retained {
     /// Every surface must come from the instance that owns the device.
-    instance: OnceLock<wgpu::Instance>,
-    gpu: OnceLock<(wgpu::Adapter, ApplicationGpu)>,
+    pub(super) instance: OnceLock<wgpu::Instance>,
+    /// The adapter and GPU state, which are replaced when the device is lost.
+    pub(super) device: Mutex<DeviceState>,
+    /// The last handle given to a host texture. It goes on across devices, so
+    /// that an old handle never names a new texture.
+    pub(super) handles: Arc<AtomicU64>,
 }
 
 impl ApplicationRenderer {
     /// The application's instance, made by `create` for the first window.
     #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
-    pub(super) fn instance(&self, create: impl FnOnce() -> wgpu::Instance) -> &wgpu::Instance {
+    pub(crate) fn instance(&self, create: impl FnOnce() -> wgpu::Instance) -> &wgpu::Instance {
         self.0.instance.get_or_init(create)
     }
 
-    /// The application's adapter and GPU state, requested once. A later
-    /// surface the adapter cannot present to reports no formats, which the
-    /// window constructor turns into an error.
-    pub(super) async fn gpu(
-        &self,
-        instance: &wgpu::Instance,
-        surface: Option<&wgpu::Surface<'_>>,
-    ) -> Result<&(wgpu::Adapter, ApplicationGpu), MikuiError> {
-        if let Some(gpu) = self.0.gpu.get() {
-            return Ok(gpu);
-        }
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: surface,
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| MikuiError::initialization(format!("request_adapter failed: {e}")))?;
-        let (device, queue) = adapter
-            .request_device(&super::device_descriptor())
-            .await
-            .map_err(|e| MikuiError::initialization(format!("request_device failed: {e}")))?;
-        Ok(self
-            .0
-            .gpu
-            .get_or_init(|| (adapter, ApplicationGpu::new(device, queue))))
+    pub(super) fn instance_if_made(&self) -> Option<&wgpu::Instance> {
+        self.0.instance.get()
     }
 
-    /// The shared device, once a window has opened. For tests.
+    /// The shared device, once a window has opened and while it is not lost.
+    /// For tests.
     #[doc(hidden)]
-    pub fn device(&self) -> Option<&wgpu::Device> {
-        self.0.gpu.get().map(|(_, gpu)| &gpu.device)
+    pub fn device(&self) -> Option<wgpu::Device> {
+        self.present().map(|present| present.gpu.device.clone())
     }
 }
 
@@ -161,14 +140,23 @@ pub(super) struct ApplicationGpu {
 }
 
 impl ApplicationGpu {
+    #[cfg(all(test, feature = "gpu-tests"))]
     pub(super) fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        Self::with_handles(device, queue, Arc::default())
+    }
+
+    pub(super) fn with_handles(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        handles: Arc<AtomicU64>,
+    ) -> Self {
         let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(&device);
         let noop_clip_mask_bind_group =
             build_clip_mask_bind_group(&device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
         let present_bind_group_layout = build_present_bind_group_layout(&device);
         let (present_shader, present_pipeline_layout) =
             build_present_shader_and_layout(&device, &present_bind_group_layout);
-        let image_textures = ImageTextures::new(&device);
+        let image_textures = ImageTextures::with_handles(&device, handles);
         Self {
             noop_clip_mask_bind_group,
             clip_mask_bind_group_layout,

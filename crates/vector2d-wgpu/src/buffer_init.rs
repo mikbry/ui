@@ -1,6 +1,7 @@
-//! Buffers that start with their contents. On the web none is mapped at
-//! creation: on a lost device `createBuffer` then throws and wgpu unwraps it,
-//! in the middle of a frame (#1409).
+//! Buffers that start with their contents, made without a panic on a lost
+//! device. On the web none is mapped at creation: `createBuffer` would throw
+//! and wgpu unwraps it, in the middle of a frame (#1409). Elsewhere a buffer of
+//! a lost device has no mapped range.
 
 pub(crate) fn create_mapped_buffer_with(
     device: &wgpu::Device,
@@ -15,15 +16,17 @@ pub(crate) fn create_mapped_buffer_with(
         usage,
         mapped_at_creation: true,
     });
-    {
-        let mut mapped = buffer.get_mapped_range_mut(..).expect("mapped at creation");
+    // No range means a lost device. Nothing is drawn with the buffer, and
+    // unmapping it would be a validation error.
+    if let Ok(mut mapped) = buffer.get_mapped_range_mut(..) {
         for &(offset, bytes) in parts {
             mapped
                 .slice(offset..offset + bytes.len())
                 .copy_from_slice(bytes);
         }
+        drop(mapped);
+        buffer.unmap();
     }
-    buffer.unmap();
     buffer
 }
 
@@ -62,7 +65,7 @@ pub(crate) fn create_buffer_with(
     buffer
 }
 
-/// [`wgpu::util::DeviceExt::create_buffer_init`] that cannot panic on the web.
+/// [`wgpu::util::DeviceExt::create_buffer_init`] that cannot panic.
 pub(crate) trait BufferInit {
     fn create_buffer_init(&self, desc: &wgpu::util::BufferInitDescriptor<'_>) -> wgpu::Buffer;
 }
@@ -70,7 +73,19 @@ pub(crate) trait BufferInit {
 impl BufferInit for wgpu::Device {
     #[cfg(not(target_arch = "wasm32"))]
     fn create_buffer_init(&self, desc: &wgpu::util::BufferInitDescriptor<'_>) -> wgpu::Buffer {
-        wgpu::util::DeviceExt::create_buffer_init(self, desc)
+        // Padded as wgpu's helper does. Mapped memory starts as zeros.
+        let align = wgpu::COPY_BUFFER_ALIGNMENT;
+        let size = (desc.contents.len() as u64).div_ceil(align) * align;
+        let label = desc.label.unwrap_or_default();
+        if size == 0 {
+            return self.create_buffer(&wgpu::BufferDescriptor {
+                label: desc.label,
+                size,
+                usage: desc.usage,
+                mapped_at_creation: false,
+            });
+        }
+        create_buffer_with(self, label, size, desc.usage, &[(0, desc.contents)])
     }
 
     #[cfg(target_arch = "wasm32")]

@@ -358,6 +358,31 @@ impl DebugWindow<'_> {
         ])
     }
 
+    /// Lose the graphics device as a driver loss does.
+    pub fn lose_device(&self) {
+        self.app.application_renderer.__debug_lose_device();
+    }
+
+    /// Give no new graphics device until called with `false`.
+    pub fn refuse_devices(&self, refuse: bool) {
+        self.app.application_renderer.__debug_refuse_devices(refuse);
+    }
+
+    /// Whether the window has no graphics device.
+    pub fn device_lost(&self) -> bool {
+        self.app.device_loss.lost()
+    }
+
+    /// The frames presented so far.
+    pub fn frames(&self) -> u64 {
+        self.app.presented_frame_count
+    }
+
+    /// The window's device, while it has one.
+    pub fn device(&self) -> Option<wgpu::Device> {
+        self.app.application_renderer.device()
+    }
+
     /// Deliver `input` once the loop has finished the event at hand.
     pub fn send(&self, input: DebugInput) {
         self.shared.borrow_mut().debug_input.push_back(input);
@@ -390,6 +415,17 @@ pub fn __debug_measure_next_run(measure: impl FnMut(&Delivered) -> Option<DebugI
     MEASURE.with(|next| *next.borrow_mut() = Some(Box::new(measure)));
 }
 
+thread_local! {
+    static BACKENDS: Cell<Option<wgpu::Backends>> = const { Cell::new(None) };
+}
+
+/// Draw the next [`run_application`] on this thread with these backends only,
+/// for tests.
+#[doc(hidden)]
+pub fn __debug_backends_of_next_run(backends: wgpu::Backends) {
+    BACKENDS.set(Some(backends));
+}
+
 /// [`run_application`] on a given platform. `observe` sees each event after
 /// the host has handled it, for tests.
 #[doc(hidden)]
@@ -402,11 +438,21 @@ pub fn __debug_run_application(
 }
 
 fn run_shell(
-    application: Application,
+    mut application: Application,
     platform: &mut WinitPlatform,
     mut observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
 ) -> Result<(), MikuiError> {
     let mut shell = Shell::new()?;
+    if let Some(handler) = application.take_graphics_lost() {
+        shell.app = shell.app.on_graphics_lost(handler);
+    }
+    if let Some(backends) = BACKENDS.take() {
+        shell.app.application_renderer.instance(|| {
+            let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+            descriptor.backends = backends;
+            wgpu::Instance::new(descriptor)
+        });
+    }
     let shared = platform.shared();
     let cell = Rc::clone(&shared);
     let result = application.run_on(platform, move |mut context| {

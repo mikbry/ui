@@ -57,6 +57,7 @@ run windows-uia: if ! grep -Fq 'test result: ok. 39 passed; 0 failed; 0 ignored;
 run windows-uia: echo "::error::Expected all thirty-nine Windows UIA and input method regressions to pass."
 run windows-uia: exit 1
 run windows-uia: fi
+run windows-uia: cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state -- device
 run gpu-offscreen: sudo apt-get update
 run gpu-offscreen: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
 run gpu-offscreen: if ! sudo apt-get install -y --no-install-recommends vulkan-validationlayers; then

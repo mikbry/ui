@@ -73,6 +73,8 @@ use winit::window::Window;
 #[cfg(not(target_arch = "wasm32"))]
 use backdrop::{BackdropBlur, BackdropCompositeTarget};
 #[cfg(not(target_arch = "wasm32"))]
+use device_loss::{Bound, Kept, Present, Remake};
+#[cfg(not(target_arch = "wasm32"))]
 use disabled_layer::DisabledLayerCompositor;
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
@@ -568,6 +570,9 @@ mod backdrop;
 
 mod buffer_init;
 
+#[doc(hidden)]
+pub mod device_rules;
+
 /// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
 /// `Primitive::PopLayer` composite disabled chrome at group opacity.
 /// The standalone renderer composites against its live backdrop. The
@@ -579,6 +584,13 @@ mod disabled_layer;
 /// and embedded renderers share it.
 mod scrim;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod device_loss;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(unused_imports))]
+pub(crate) use device_loss::{report, LostHandler};
+#[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod device_loss_tests;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod scrim_gpu;
 #[cfg(not(target_arch = "wasm32"))]
@@ -766,6 +778,10 @@ pub enum RenderOutcome {
     /// The surface is outdated or lost; caller must call `resize` (or
     /// reconfigure) before the next render.
     NeedsReconfigure,
+    /// The graphics device is lost and nothing was drawn. The renderer
+    /// replaces it as it goes on being drawn:
+    /// [`SurfaceRenderer::redraw_at`] says when to draw again.
+    DeviceLost,
 }
 
 /// Native renderer for a winit-owned window.
@@ -787,11 +803,18 @@ pub type AppKitRenderer<'window> =
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub struct SurfaceRenderer<'window, W> {
-    surface: wgpu::Surface<'window>,
-    config: wgpu::SurfaceConfiguration,
-    frame: NativeFrame,
-    #[cfg(target_os = "macos")]
-    bounded_drawables: bool,
+    // In drop order: what belongs to the device, the surface, the window.
+    /// `None` while the device is lost.
+    bound: Option<Bound>,
+    /// `None` while the device is lost, except on macOS.
+    surface: Option<wgpu::Surface<'window>>,
+    kept: Kept,
+    application: ApplicationRenderer,
+    /// Makes the surface again where it is dropped with its device.
+    remake: Option<Remake>,
+    /// A device this window could not be built on, and why until it is told.
+    failed: std::sync::Weak<Present>,
+    unserved: Option<String>,
     _window: W,
 }
 
@@ -1011,13 +1034,19 @@ impl Renderer {
             .create_surface(window.clone())
             .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
 
+        let remake = {
+            let window = window.clone();
+            Remake(Box::new(move |instance| {
+                instance.create_surface(window.clone()).ok()
+            }))
+        };
         Self::from_surface(
             application,
             window,
             instance,
             surface,
-            (width, height),
-            transparent,
+            Kept::new((width, height), transparent),
+            Some(remake),
         )
         .await
     }
@@ -1068,23 +1097,24 @@ impl<'window> AppKitRenderer<'window> {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        let mut renderer = pollster::block_on(Self::from_surface(
+        let mut kept = Kept::new((width, height), false);
+        kept.bounded_drawables = true;
+        // AppKit keeps its surface across devices: nothing remakes it.
+        pollster::block_on(Self::from_surface(
             application,
             window,
             instance,
             surface,
-            (width, height),
-            false,
-        ))?;
-        renderer.bounded_drawables = true;
-        enable_drawable_timeout(&renderer.surface);
-        Ok(renderer)
+            kept,
+            None,
+        ))
     }
 
     #[allow(unsafe_code)]
     pub(crate) fn drawable_timeout_enabled(&self) -> bool {
+        let surface = self.surface.as_ref().expect("AppKit keeps its surface");
         // SAFETY: sample the live AppKit layer under its HAL lock.
-        let metal = unsafe { self.surface.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let metal = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
         let layer = metal.render_layer().lock();
         layer.allowsNextDrawableTimeout()
     }
@@ -1100,115 +1130,37 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         window: W,
         instance: &wgpu::Instance,
         surface: wgpu::Surface<'window>,
-        (width, height): (u32, u32),
-        transparent: bool,
+        kept: Kept,
+        remake: Option<Remake>,
     ) -> Result<Self, MikuiError> {
-        let (adapter, shared) = application.gpu(instance, Some(&surface)).await?;
-
-        let capabilities = surface.get_capabilities(adapter);
-        let default_format =
-            capabilities.formats.first().copied().ok_or_else(|| {
-                MikuiError::initialization("surface advertised no supported formats")
-            })?;
-        let format =
-            pick_surface_format(&capabilities.formats, transparent).unwrap_or(default_format);
-        let present_mode = capabilities
-            .present_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::PresentMode::Fifo)
-            .or_else(|| capabilities.present_modes.first().copied())
-            .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
-        let backend = adapter.get_info().backend;
-        let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent, backend)
-            .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
-        // #558 vibrancy review round 15, Finding 1 (and its own advisor-
-        // caught follow-up): the mode that counts as "got real
-        // transparency" is backend-dependent now, and `pick_alpha_mode`'s
-        // own fallback chain can still land on a mode that *isn't* this
-        // backend's real one (e.g. `PostMultiplied` off Metal, from a
-        // surface advertising only that) — see `effective_transparent`'s
-        // own doc for why only `transparent_alpha_mode_for(backend)`
-        // counts, not any alpha-compositing mode in the abstract.
-        if transparent && !effective_transparent(transparent, alpha_mode, backend) {
-            eprintln!(
-                "mikui-graphics: transparent renderer requested, but this {backend:?} surface \
-                 advertised no {:?} alpha_mode (only {:?}) — falling back to opaque, \
-                 so transparency (e.g. macOS vibrancy) won't be visible through rendered \
-                 frames",
-                transparent_alpha_mode_for(backend),
-                capabilities.alpha_modes
-            );
-        }
-        // #558 vibrancy review round 10, Finding 1: shadow the raw request
-        // with whether the surface actually ended up transparent — see
-        // `effective_transparent`'s own doc for why `self.transparent`
-        // must never be the bare request.
-        let requested_transparency = transparent;
-        let transparent = effective_transparent(transparent, alpha_mode, backend);
-
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width,
-            height,
-            present_mode,
-            alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&shared.device, &config);
-
-        // #101 root-cause fix (macOS only): switch the CAMetalLayer backing
-        // this surface into synchronous-present mode so the fast-resize jerk
-        // is eliminated at the presentation layer. See
-        // [`enable_presents_with_transaction`].
+        let present = application.open(application.now(), instance, Some(&surface))?;
+        // Also for a window that opens without a device.
         #[cfg(target_os = "macos")]
-        enable_presents_with_transaction(&surface);
-
-        // Preserve the legacy MSAA policy, including the per-sample shading
-        // requirement for the disabled-layer compositor.
-        let color_flags = adapter
-            .get_texture_format_features(INTERMEDIATE_FORMAT)
-            .flags;
-        let supports_per_sample_shading = adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
-        let sample_count = pick_sample_count(
-            color_flags,
-            MSAA_SAMPLE_COUNT_PREF,
-            supports_per_sample_shading,
-        );
-        let intermediate_format = pick_intermediate_format(
-            &config,
-            requested_transparency,
-            backend,
-            sample_count,
-            adapter.get_texture_format_features(OPAQUE_INTERMEDIATE_FORMAT),
-        );
-        eprintln!(
-            "mikui-graphics: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
-             on {intermediate_format:?}"
-        );
-
-        let frame = NativeFrame::with_shared(
-            shared,
-            format,
-            transparent,
-            intermediate_format,
-            sample_count,
-            (width, height),
-        );
-        Ok(Self {
+        if kept.bounded_drawables {
+            enable_drawable_timeout(&surface);
+        }
+        let mut renderer = Self {
+            bound: None,
+            surface: Some(surface),
+            kept,
+            application: application.clone(),
+            remake,
+            failed: Default::default(),
+            unserved: None,
             _window: window,
-            #[cfg(target_os = "macos")]
-            bounded_drawables: false,
-            surface,
-            config,
-            frame,
-        })
+        };
+        match present {
+            Some(present) => {
+                if let Err(error) = renderer.bind(present.clone()) {
+                    if !present.probe() {
+                        return Err(error);
+                    }
+                    renderer.release();
+                }
+            }
+            None => renderer.release(),
+        }
+        Ok(renderer)
     }
 
     /// Select the registered [`FontId`] component text (every widget renders
@@ -1220,7 +1172,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// bitmap lane automatically; the widget as a whole always renders.
     #[cfg(feature = "slug")]
     pub fn set_slug_font(&mut self, font_id: Option<FontId>) {
-        self.frame.slug_font_id = font_id;
+        self.kept.fonts[0] = font_id;
+        self.apply_kept();
     }
 
     /// Select the bold-weight counterpart of [`Self::set_slug_font`] — the
@@ -1233,7 +1186,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// [`embedded::EmbeddedRenderer::set_slug_font_bold`].
     #[cfg(feature = "slug")]
     pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
-        self.frame.slug_font_id_bold = font_id;
+        self.kept.fonts[1] = font_id;
+        self.apply_kept();
     }
 
     /// Select the medium-weight counterpart of [`Self::set_slug_font`] —
@@ -1246,7 +1200,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// [`embedded::EmbeddedRenderer::set_slug_font_medium`].
     #[cfg(feature = "slug")]
     pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
-        self.frame.slug_font_id_medium = font_id;
+        self.kept.fonts[2] = font_id;
+        self.apply_kept();
     }
 
     /// Select the grid-fitting mode component text is laid out under on the
@@ -1255,13 +1210,15 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// into `Light` gets grid-fit glyph outlines for every subsequent frame.
     #[cfg(feature = "slug")]
     pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
-        self.frame.slug_hinting = hinting;
+        self.kept.hinting = hinting;
+        self.apply_kept();
     }
 
     /// Effective MSAA sample count picked at adapter probe time. `1` when
-    /// the renderer fell back to no anti-aliasing on this device.
+    /// the renderer fell back to no anti-aliasing on this device. The last
+    /// one while the device is lost, and `1` before there was one.
     pub fn sample_count(&self) -> u32 {
-        self.frame.sample_count
+        self.kept.sample_count
     }
 
     /// Register a GPU texture a host already created on this renderer's
@@ -1276,12 +1233,19 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// sRGB format, so sampling it linearizes the same way a
     /// decoded-bytes `Image`'s texture does — see
     /// [`mikui_core::components::Image::from_texture`]'s own docs.
+    ///
+    /// A registration lasts as long as its device. After a loss the old
+    /// handle draws nothing: make the texture again on the new
+    /// [`Self::device`] and register it. While the device is lost, the
+    /// returned handle draws nothing either.
     pub fn register_texture(&mut self, view: &wgpu::TextureView) -> mikui_runtime::TextureHandle {
-        mikui_runtime::TextureHandle(
-            self.frame
+        mikui_runtime::TextureHandle(match &self.bound {
+            Some(bound) if !bound.is_lost() => bound
+                .frame
                 .image_textures
-                .register_host_texture(&self.frame.device, view),
-        )
+                .register_host_texture(&bound.frame.device, view),
+            _ => self.application.unused_texture_handle(),
+        })
     }
 
     /// Drop a previously-registered texture's bind group. A no-op if
@@ -1290,7 +1254,9 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// but doing so frees the bind group promptly instead of only on the
     /// next [`Self::register_texture`] cache churn.
     pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
-        self.frame.image_textures.unregister_host_texture(handle.0);
+        if let Some(bound) = &self.bound {
+            bound.frame.image_textures.unregister_host_texture(handle.0);
+        }
     }
 
     /// The `wgpu::Device` this renderer owns — a host building its own GPU
@@ -1298,18 +1264,31 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// this device (and its matching [`Self::queue`]), the same way an
     /// embedded host's own resources must share
     /// [`embedded::EmbeddedRenderer`]'s borrowed device.
-    pub fn device(&self) -> &wgpu::Device {
-        &self.frame.device
+    ///
+    /// `None` while the device is lost. A new device follows, on which the
+    /// host makes its resources again.
+    pub fn device(&self) -> Option<&wgpu::Device> {
+        self.usable().map(|bound| &bound.frame.device)
     }
 
     /// The `wgpu::Queue` paired with [`Self::device`].
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.frame.queue
+    pub fn queue(&self) -> Option<&wgpu::Queue> {
+        self.usable().map(|bound| &bound.frame.queue)
+    }
+
+    fn usable(&self) -> Option<&Bound> {
+        self.bound.as_ref().filter(|bound| !bound.is_lost())
+    }
+
+    fn apply_kept(&mut self) {
+        if let Some(bound) = &mut self.bound {
+            self.kept.apply(&mut bound.frame);
+        }
     }
 
     /// Current surface size in physical pixels.
     pub fn size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
+        self.kept.size
     }
 
     /// Reconfigure the surface (and the MSAA color attachment when
@@ -1319,17 +1298,20 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         let Some((width, height)) = clamp_resize(width, height) else {
             return;
         };
-        self.config.width = width;
-        self.config.height = height;
+        self.kept.size = (width, height);
+        let Some(bound) = self.bound.as_mut().filter(|bound| !bound.present.probe()) else {
+            return;
+        };
+        bound.config.width = width;
+        bound.config.height = height;
+        bound.frame.resize(width, height);
         self.reconfigure();
-        self.frame.resize(width, height);
     }
 
     fn reconfigure(&self) {
-        self.surface.configure(&self.frame.device, &self.config);
-        #[cfg(target_os = "macos")]
-        if self.bounded_drawables {
-            enable_drawable_timeout(&self.surface);
+        if let (Some(surface), Some(bound)) = (&self.surface, &self.bound) {
+            let bounded = self.kept.bounded_drawables;
+            device_loss::configure(surface, &bound.frame.device, &bound.config, bounded);
         }
     }
 
@@ -1360,7 +1342,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// bleeding a fraction of that theme color into otherwise-correct
     /// translucent content (#558 vibrancy review round 2, Finding 1).
     pub fn set_clear_color(&mut self, color: crate::types::Color) {
-        self.frame.set_clear_color(color);
+        self.kept.clear_color = Some(color);
+        self.apply_kept();
     }
 
     /// Whether this renderer's surface is *really* transparent — the
@@ -1374,7 +1357,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// `clear_color_for_theme` must agree with this renderer's own
     /// fallback, not with whatever transparency it originally requested.
     pub fn is_transparent(&self) -> bool {
-        self.frame.transparent
+        self.kept.transparent
     }
 
     /// Tessellate `scene` against the supplied text system, upload the
@@ -1382,6 +1365,11 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     ///
     /// Returns a rendering error if the primitive stream contains an
     /// invalid offscreen layer span.
+    ///
+    /// A lost device is no error: the call answers
+    /// [`RenderOutcome::DeviceLost`], and a later one builds everything again
+    /// and draws. So does a new device that cannot serve this window, after
+    /// which [`Self::redraw_at`] asks for no frame.
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -1389,17 +1377,45 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     ) -> Result<RenderOutcome, MikuiError> {
         validate_layer_primitives(&scene.primitives)?;
 
-        let acquired = crate::frame_probe::drawable(|| self.surface.get_current_texture());
+        // A loss since the last frame: let go of the old device first, so
+        // that the other windows do too before the next one is asked for.
+        if self.bound.as_ref().is_some_and(Bound::is_lost) {
+            self.release();
+            self.application.observe(self.application.now());
+            if self.application.present().is_none() {
+                return Ok(self.lost());
+            }
+        }
+        if self.bound.is_none() && !self.rebuild() {
+            return Ok(self.lost());
+        }
+        let (Some(surface), Some(bound)) = (&self.surface, &mut self.bound) else {
+            return Ok(self.lost());
+        };
+
+        let acquired = crate::frame_probe::drawable(|| surface.get_current_texture());
         let (frame, reconfigure_after_present) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => {
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                if bound.is_lost() {
+                    return Ok(self.lost_now());
+                }
+                crate::frame_probe::frame(false);
+                return Ok(RenderOutcome::Skipped);
+            }
+            // A device destroyed and not yet reported only shows here.
+            wgpu::CurrentSurfaceTexture::Validation => {
+                if bound.present.probe() {
+                    return Ok(self.lost_now());
+                }
                 crate::frame_probe::frame(false);
                 return Ok(RenderOutcome::Skipped);
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                if bound.is_lost() {
+                    return Ok(self.lost_now());
+                }
                 crate::frame_probe::frame(false);
                 return Ok(RenderOutcome::NeedsReconfigure);
             }
@@ -1408,16 +1424,138 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let commands = self.frame.encode(scene, text_system, &view);
-        self.frame.queue.submit([commands]);
+        let commands = bound.frame.encode(scene, text_system, &view);
+        bound.frame.queue.submit([commands]);
         drop(view);
-        self.frame.queue.present(frame);
-        crate::frame_probe::frame(true);
-        if reconfigure_after_present {
+        bound.frame.queue.present(frame);
+        if reconfigure_after_present && !bound.is_lost() {
             self.reconfigure();
         }
+        // Lost during this very frame: it may not have reached the screen.
+        if self.bound.as_ref().is_some_and(Bound::is_lost) {
+            return Ok(self.lost_now());
+        }
+        crate::frame_probe::frame(true);
         Ok(RenderOutcome::Drawn)
     }
+
+    /// The device was just found lost: let go of it.
+    fn lost_now(&mut self) -> RenderOutcome {
+        self.release();
+        self.application.observe(self.application.now());
+        self.lost()
+    }
+
+    fn lost(&self) -> RenderOutcome {
+        crate::frame_probe::frame(false);
+        RenderOutcome::DeviceLost
+    }
+}
+
+/// A window's configured surface and frame on one device.
+#[cfg(not(target_arch = "wasm32"))]
+fn surface_frame(
+    present: &Present,
+    surface: &wgpu::Surface<'_>,
+    kept: &Kept,
+) -> Result<(wgpu::SurfaceConfiguration, NativeFrame), MikuiError> {
+    let Present {
+        adapter,
+        gpu: shared,
+        ..
+    } = present;
+    let (width, height) = kept.size;
+    let transparent = kept.asked_transparent;
+    let capabilities = surface.get_capabilities(adapter);
+    let default_format = capabilities
+        .formats
+        .first()
+        .copied()
+        .ok_or_else(|| MikuiError::initialization("surface advertised no supported formats"))?;
+    let format = pick_surface_format(&capabilities.formats, transparent).unwrap_or(default_format);
+    let present_mode = capabilities
+        .present_modes
+        .iter()
+        .copied()
+        .find(|mode| *mode == wgpu::PresentMode::Fifo)
+        .or_else(|| capabilities.present_modes.first().copied())
+        .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
+    let backend = adapter.get_info().backend;
+    let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent, backend)
+        .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
+    // #558 vibrancy review round 15, Finding 1 (and its own advisor-
+    // caught follow-up): the mode that counts as "got real
+    // transparency" is backend-dependent now, and `pick_alpha_mode`'s
+    // own fallback chain can still land on a mode that *isn't* this
+    // backend's real one (e.g. `PostMultiplied` off Metal, from a
+    // surface advertising only that) — see `effective_transparent`'s
+    // own doc for why only `transparent_alpha_mode_for(backend)`
+    // counts, not any alpha-compositing mode in the abstract.
+    if transparent && !effective_transparent(transparent, alpha_mode, backend) {
+        eprintln!(
+            "mikui-graphics: transparent renderer requested, but this {backend:?} surface \
+             advertised no {:?} alpha_mode (only {:?}) — falling back to opaque, \
+             so transparency (e.g. macOS vibrancy) won't be visible through rendered \
+             frames",
+            transparent_alpha_mode_for(backend),
+            capabilities.alpha_modes
+        );
+    }
+    // #558 vibrancy review round 10, Finding 1: shadow the raw request
+    // with whether the surface actually ended up transparent — see
+    // `effective_transparent`'s own doc for why `self.transparent`
+    // must never be the bare request.
+    let requested_transparency = transparent;
+    let transparent = effective_transparent(transparent, alpha_mode, backend);
+
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width,
+        height,
+        present_mode,
+        alpha_mode,
+        view_formats: vec![],
+        desired_maximum_frame_latency: 2,
+    };
+    device_loss::configure(surface, &shared.device, &config, kept.bounded_drawables);
+
+    // Preserve the legacy MSAA policy, including the per-sample shading
+    // requirement for the disabled-layer compositor.
+    let color_flags = adapter
+        .get_texture_format_features(INTERMEDIATE_FORMAT)
+        .flags;
+    let supports_per_sample_shading = adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
+    let sample_count = pick_sample_count(
+        color_flags,
+        MSAA_SAMPLE_COUNT_PREF,
+        supports_per_sample_shading,
+    );
+    let intermediate_format = pick_intermediate_format(
+        &config,
+        requested_transparency,
+        backend,
+        sample_count,
+        adapter.get_texture_format_features(OPAQUE_INTERMEDIATE_FORMAT),
+    );
+    eprintln!(
+        "mikui-graphics: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
+         on {intermediate_format:?}"
+    );
+
+    let frame = NativeFrame::with_shared(
+        shared,
+        format,
+        transparent,
+        intermediate_format,
+        sample_count,
+        (width, height),
+    );
+    Ok((config, frame))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

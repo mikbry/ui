@@ -40,18 +40,18 @@ fn application(host: &OffscreenRenderer) -> ApplicationGpu {
 }
 
 #[cfg(feature = "slug")]
-struct Fonts {
-    system: mikui_text::CompositeTextSystem,
-    face: FontId,
+pub(super) struct Fonts {
+    pub(super) system: mikui_text::CompositeTextSystem,
+    pub(super) face: FontId,
 }
 
 #[cfg(not(feature = "slug"))]
-struct Fonts {
-    system: mikui_text::BitmapTextSystem,
+pub(super) struct Fonts {
+    pub(super) system: mikui_text::BitmapTextSystem,
 }
 
 #[cfg(feature = "slug")]
-fn fonts() -> Fonts {
+pub(super) fn fonts() -> Fonts {
     let mut system = mikui_text::CompositeTextSystem::new();
     let face = system
         .register_sfnt_face(
@@ -65,15 +65,15 @@ fn fonts() -> Fonts {
 }
 
 #[cfg(not(feature = "slug"))]
-fn fonts() -> Fonts {
+pub(super) fn fonts() -> Fonts {
     Fonts {
         system: mikui_text::BitmapTextSystem::new(),
     }
 }
 
 /// An offscreen window.
-struct Window {
-    frame: NativeFrame,
+pub(super) struct Window {
+    pub(super) frame: NativeFrame,
     format: wgpu::TextureFormat,
     size: (u32, u32),
 }
@@ -81,7 +81,7 @@ struct Window {
 impl Window {
     /// Opaque windows draw into sRGB storage and transparent ones into linear
     /// storage, as the window renderer picks them on Metal.
-    fn new(
+    pub(super) fn new(
         application: &ApplicationGpu,
         format: wgpu::TextureFormat,
         transparent: bool,
@@ -120,13 +120,13 @@ impl Window {
     }
 
     /// Encode the scene, submit it and return the output's bytes.
-    fn draw(&mut self, fonts: &Fonts) -> Vec<u8> {
+    pub(super) fn draw(&mut self, fonts: &Fonts) -> Vec<u8> {
         let (commands, target) = self.encode(fonts);
         self.frame.queue.submit([commands]);
         read(&self.frame.device, &self.frame.queue, &target)
     }
 
-    fn encode(&mut self, fonts: &Fonts) -> (wgpu::CommandBuffer, wgpu::Texture) {
+    pub(super) fn encode(&mut self, fonts: &Fonts) -> (wgpu::CommandBuffer, wgpu::Texture) {
         let (width, height) = self.size;
         let target = texture(
             &self.frame.device,
@@ -145,7 +145,7 @@ impl Window {
     }
 }
 
-fn texture(
+pub(super) fn texture(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     (width, height): (u32, u32),
@@ -167,7 +167,7 @@ fn texture(
     })
 }
 
-fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+pub(super) fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
     let bytes_per_row = texture.width() * 4;
     assert_eq!(bytes_per_row % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -199,7 +199,7 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> 
     bytes
 }
 
-fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::new(Point::new(x, y), Size::new(width, height))
 }
 
@@ -228,7 +228,7 @@ fn png_bytes() -> Arc<[u8]> {
 }
 
 /// Every lane the window renderer has, at the same positions in every size.
-fn scene(width: u32, height: u32) -> Scene {
+pub(super) fn scene(width: u32, height: u32) -> Scene {
     let mut scene = Scene::new(Size::new(width as f32, height as f32));
     scene.shadow(Shadow {
         rect: rect(16.0, 16.0, 96.0, 64.0),
@@ -335,7 +335,7 @@ fn vectors(scene: &mut Scene) {
 
 /// GPU pipeline-state objects alive on the device.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Objects {
+pub(super) struct Objects {
     render_pipelines: isize,
     shader_modules: isize,
     bind_group_layouts: isize,
@@ -343,7 +343,7 @@ struct Objects {
     samplers: isize,
 }
 
-fn objects(device: &wgpu::Device) -> Objects {
+pub(super) fn objects(device: &wgpu::Device) -> Objects {
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let hal = device.get_internal_counters().hal;
     Objects {
@@ -457,12 +457,13 @@ fn application_requests_its_device_once() {
             };
             wgpu::Instance::new(descriptor)
         });
-        let (_, shared) = pollster::block_on(application.gpu(instance, None)).unwrap();
-        Window::new(shared, SURFACE, false, SMALL, &fonts())
+        let present = application.open(application.now(), instance, None);
+        let present = present.unwrap().expect("a device");
+        Window::new(&present.gpu, SURFACE, false, SMALL, &fonts())
     };
     let a = open();
     let device = a.frame.device.clone();
-    assert_eq!(application.device(), Some(&device));
+    assert_eq!(application.device(), Some(device.clone()));
     let built = objects(&device);
     assert!(built.render_pipelines > 0, "counters are not enabled");
     let b = open();

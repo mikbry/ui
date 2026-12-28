@@ -199,6 +199,27 @@ fn an_explicit_confirm_or_cancel_ends_the_native_composition_too() {
 }
 
 #[test]
+fn a_lost_graphics_device_keeps_the_composition() {
+    let mut host = host("R");
+    host.preedit("kyo");
+    let now = std::time::Instant::now();
+    host.app
+        .record_render_outcome(crate::render::RenderOutcome::DeviceLost, now);
+    // Input goes on while nothing is drawn.
+    host.app.rebuild_scene_from_tree();
+    host.preedit("kyoto");
+    assert!(host.composing());
+    host.app
+        .record_render_outcome(crate::render::RenderOutcome::Drawn, now);
+    host.app.rebuild_scene_from_tree();
+    assert!(host.composing());
+    assert_eq!(host.value(host.field), "R");
+    host.commit("kyoto");
+    assert_eq!(host.value(host.field), "Rkyoto");
+    assert_eq!(host.reports(), ["Rkyoto"]);
+}
+
+#[test]
 fn a_change_of_look_keeps_the_composition() {
     let mut app = host("Rocket");
     app.preedit("東京");

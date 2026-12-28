@@ -24,7 +24,7 @@ fn check(directory: &Path, found: &mut Vec<String>) {
             check(&path, found);
             continue;
         }
-        // The helpers hold the one native use of each.
+        // The helpers hold the native uses.
         if !name.ends_with(".rs") || name == "buffer_init.rs" || test_only(&name) {
             continue;
         }

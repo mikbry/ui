@@ -151,6 +151,10 @@ impl<'window> AppKitAccessibility<'window> {
 
     /// Whether the app has a declarative tree to project. A scene-only app
     /// (`Mikui::with_scene`) draws without native accessibility.
+    pub(crate) fn app(&self) -> &Rc<RefCell<WgpuApp>> {
+        &self.app
+    }
+
     pub fn has_tree(&self) -> bool {
         self.app.borrow().core().is_some()
     }

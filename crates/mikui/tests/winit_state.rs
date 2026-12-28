@@ -3,7 +3,8 @@
 //! input a user would give.
 //!
 //! winit makes one event loop in a process, and some systems want it on the
-//! main thread, so each case runs in a child process of this binary. On Linux
+//! main thread, so each case runs in a child process of this binary. An
+//! argument runs only the cases whose names contain it. On Linux
 //! this needs a display, and every system needs a GPU adapter. Without them the
 //! test says that it was skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
 //! failure.
@@ -87,6 +88,13 @@ mod cases {
         ("a_shorter_list_clamps_the_scroll_offset", shorter),
         ("a_request_runs_without_a_runtime", request),
         ("a_request_runs_beside_tokio", beside_tokio),
+        ("a_lost_device_leaves_the_window_as_it_was", lost_and_back),
+        (
+            "without_a_new_device_the_application_is_told_once",
+            lost_for_good,
+        ),
+        #[cfg(target_os = "windows")]
+        ("a_removed_device_is_replaced", removed),
     ];
 
     pub fn main() {
@@ -106,7 +114,19 @@ mod cases {
             println!("winit_state: skipped, no display");
             return;
         }
-        let failed: Vec<_> = CASES
+        let wanted: Vec<_> = std::env::args()
+            .skip(1)
+            .filter(|argument| !argument.starts_with('-'))
+            .collect();
+        let chosen: Vec<_> = CASES
+            .iter()
+            .filter(|(name, _)| wanted.is_empty() || wanted.iter().any(|part| name.contains(part)))
+            .collect();
+        assert!(
+            !chosen.is_empty(),
+            "winit_state: no case is named {wanted:?}"
+        );
+        let failed: Vec<_> = chosen
             .iter()
             .filter(|(name, _)| !passes(name))
             .map(|(name, _)| *name)
@@ -663,6 +683,242 @@ mod cases {
             vec![
                 until(|window| window.shows("Loading")),
                 until(|window| window.shows("from tokio") && window.shows("Done")),
+            ],
+        );
+    }
+
+    /// Whether a frame was presented after the first `frames`. macOS presents
+    /// no hidden window, so there it is not asked for.
+    fn presented(window: &Window<'_, '_>, frames: u64) -> bool {
+        cfg!(target_os = "macos") || window.host.frames() > frames
+    }
+
+    /// The caret and the other end of the field's selection.
+    fn selection(window: &mut Window<'_, '_>) -> (usize, Option<usize>) {
+        let id = window.field().expect("a field");
+        match &window.tree().get(id).expect("there").kind {
+            NodeKind::TextField(field) => (field.caret, field.anchor),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Drag over the field's text, from one place to another.
+    fn drag(window: &mut Window<'_, '_>, from: f32, to: f32) {
+        let field = window.field().expect("there");
+        window.point_at(field, Some(from));
+        window.host.send(DebugInput::Press);
+        window.point_at(field, Some(to));
+        window.host.send(DebugInput::Release);
+    }
+
+    /// A dialog with a text field, a list that scrolls and a button.
+    fn form() -> Result<(), MikuiError> {
+        use mikui::prelude::*;
+        // The prelude's `Dialog` is the headless one.
+        use mikui_core::components::Dialog;
+
+        let app = Application::new()?;
+        let pressed = app.state(0);
+        let view = move |_: Cx| {
+            let lines = (0..40).fold(View::new(), |lines, line| {
+                lines.child(Text::new(format!("line {line}")))
+            });
+            View::new().class("p-4").child(
+                Dialog::new("Open", "Notes")
+                    .child(TextField::new(""))
+                    .child(ScrollArea::new().class("h-24").child(lines))
+                    .child(
+                        Button::new("Count")
+                            .on_press(move || pressed.update(|pressed| *pressed += 1)),
+                    )
+                    .child(Text::new(format!("pressed {}", pressed.get()))),
+            )
+        };
+        app.window(Window::new().view(view)).run()
+    }
+
+    fn lost_and_back() {
+        /// What the user left while there was no device.
+        type Left = (
+            (String, usize),
+            (usize, Option<usize>),
+            f32,
+            Option<NodeId>,
+            u64,
+        );
+        let left = Rc::new(std::cell::RefCell::new(None::<Left>));
+        let trigger = |kind: &NodeKind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger");
+        let mut steps = vec![
+            until(move |window| {
+                let open = window.find(trigger);
+                window.laid_out(open)
+            }),
+            once(move |window| {
+                let open = window.find(trigger).expect("there");
+                window.click(open, None);
+            }),
+            until(|window| {
+                let field = window.field();
+                window.laid_out(field)
+            }),
+            once(|window| {
+                let field = window.field().expect("there");
+                window.click(field, Some(4.0));
+            }),
+            until(|window| window.focused().is_some() && window.focused() == window.field()),
+        ];
+        steps.extend(types("abcdefgh"));
+        let note = Rc::clone(&left);
+        let scrolled = Rc::new(Cell::new(0.0_f32));
+        let past = Rc::clone(&scrolled);
+        steps.extend([
+            once(|window| {
+                drag(window, 12.0, 40.0);
+                window.wheel(3.0);
+            }),
+            until(|window| selection(window).1.is_some() && window.offset() > 0.0),
+            once(|window| {
+                window.host.refuse_devices(true);
+                window.host.lose_device();
+            }),
+            until(|window| window.host.device_lost()),
+            once(move |window| {
+                scrolled.set(window.offset());
+                window.host.send(DebugInput::Type("XY".into()));
+                window.wheel(2.0);
+            }),
+            until(|window| window.typed().0.contains("XY")),
+            once(|window| drag(window, 4.0, 30.0)),
+            until(move |window| selection(window).1.is_some() && window.offset() > past.get()),
+            once(move |window| {
+                assert!(window.host.device_lost(), "typed and scrolled while lost");
+                *note.borrow_mut() = Some((
+                    window.typed(),
+                    selection(window),
+                    window.offset(),
+                    window.focused(),
+                    window.host.frames(),
+                ));
+                window.host.refuse_devices(false);
+            }),
+        ]);
+        let noted = Rc::clone(&left);
+        steps.extend([
+            until(move |window| {
+                let frames = noted.borrow().as_ref().expect("noted").4;
+                !window.host.device_lost() && presented(window, frames)
+            }),
+            once(move |window| {
+                let (typed, selected, offset, focused, _) = left.borrow().clone().expect("noted");
+                assert_eq!(window.typed(), typed);
+                assert_eq!(selection(window), selected);
+                assert_eq!(window.offset(), offset, "the scroll offset");
+                assert_eq!(window.focused(), focused);
+                assert_eq!(window.focused(), window.field(), "the focus");
+                let field = window.field();
+                assert!(window.laid_out(field), "the dialog is open");
+                let count = window.button("Count").expect("there");
+                window.click(count, None);
+            }),
+            until(|window| window.shows("pressed 1")),
+        ]);
+        drive(form, steps);
+    }
+
+    fn lost_for_good() {
+        /// How long the window is watched after the application was told.
+        const AFTER: Duration = Duration::from_secs(2);
+        let told = Rc::new(Cell::new(0));
+        let count = Rc::clone(&told);
+        let program = move || {
+            use mikui::prelude::*;
+
+            let app = Application::new()?;
+            let why = app.state(String::new());
+            let view = move |_: Cx| {
+                let why = why.read(String::clone);
+                View::new()
+                    .child(Text::new("here"))
+                    .child(Text::new(format!("told: {why}")))
+            };
+            app.on_graphics_lost(move |reason| {
+                count.set(count.get() + 1);
+                why.set(reason.into());
+            })
+            .window(Window::new().view(view))
+            .run()
+        };
+        let mut since = None;
+        let mut frames = 0;
+        let calls = Rc::clone(&told);
+        drive(
+            program,
+            vec![
+                until(|window| window.shows("here") && presented(window, 0)),
+                once(|window| {
+                    window.host.refuse_devices(true);
+                    window.host.lose_device();
+                }),
+                // The handler changed a state, and the view ran for it.
+                until(|window| {
+                    window
+                        .texts()
+                        .iter()
+                        .any(|text| text.contains("refused for a test"))
+                }),
+                until(move |window| {
+                    let since = *since.get_or_insert_with(|| {
+                        frames = window.host.frames();
+                        Instant::now()
+                    });
+                    assert_eq!(calls.get(), 1);
+                    assert!(window.host.device_lost());
+                    assert_eq!(window.host.frames(), frames);
+                    since.elapsed() >= AFTER
+                }),
+            ],
+        );
+        assert_eq!(told.get(), 1);
+    }
+
+    /// The device is removed for real, as by a driver that restarts.
+    #[cfg(target_os = "windows")]
+    #[allow(unsafe_code)]
+    fn removed() {
+        use windows::core::Interface as _;
+        use windows::Win32::Graphics::Direct3D12::ID3D12Device5;
+
+        fn remove(device: wgpu::Device) {
+            // SAFETY: only the raw device is read, under wgpu's own guard.
+            let hal = unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }.expect("Direct3D 12");
+            let raw: ID3D12Device5 = hal.raw_device().cast().expect("ID3D12Device5");
+            // SAFETY: a live device, which may be removed at any time.
+            unsafe { raw.RemoveDevice() };
+            // Both go here: a device that is held stops the next one.
+        }
+
+        mikui_graphics::__debug_backends_of_next_run(wgpu::Backends::DX12);
+        let mut frames = 0;
+        let program = || {
+            use mikui::prelude::*;
+
+            mikui::run(Text::new("here"))
+        };
+        drive(
+            program,
+            vec![
+                until(|window| window.host.frames() > 0),
+                once(move |window| {
+                    remove(window.host.device().expect("a device"));
+                }),
+                until(move |window| {
+                    if window.host.device_lost() {
+                        frames = window.host.frames();
+                        return false;
+                    }
+                    // A frame on the new device, after the loss was seen.
+                    frames > 0 && window.host.frames() > frames
+                }),
             ],
         );
     }

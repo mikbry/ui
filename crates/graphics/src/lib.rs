@@ -195,7 +195,8 @@ pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
 #[cfg(winit_shell)]
 #[doc(hidden)]
 pub use app::shell::{
-    __debug_measure_next_run, __debug_observe_next_run, __debug_run_application, DebugWindow,
+    __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
+    __debug_run_application, DebugWindow,
 };
 #[cfg(winit_shell)]
 pub use app::shell::{run_application, run_application_with_host};

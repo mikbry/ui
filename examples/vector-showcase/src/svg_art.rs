@@ -34,12 +34,14 @@ impl ApplicationHandler for Showcase {
         let Some(renderer) = self.app.renderer() else {
             return;
         };
+        let (Some(device), Some(queue)) = (renderer.device(), renderer.queue()) else {
+            return;
+        };
         let Some(document) = self.document.take() else {
             return;
         };
         let view_box = document.view_box.expect("the bundled sunset has a viewBox");
         let viewport = [view_box.width, view_box.height];
-        let device = renderer.device();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vector-showcase SVG art"),
             size: wgpu::Extent3d {
@@ -68,7 +70,7 @@ impl ApplicationHandler for Showcase {
                 a: 1.0,
             },
         };
-        draw_svg(device, renderer.queue(), &document, target);
+        draw_svg(device, queue, &document, target);
 
         // The texture has an opaque backdrop, so its antialiased SVG edges
         // are already composited when the scene's image lane samples it.

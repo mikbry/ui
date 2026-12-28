@@ -297,11 +297,15 @@ pub struct EventContext<'a> {
     pub windows: Windows<'a>,
 }
 
+/// Told why no graphics device can be had.
+type GraphicsLost = Box<dyn FnMut(&str)>;
+
 /// An application: the shared state and the declared windows.
 #[must_use]
 pub struct Application {
     shared: SharedState,
     windows: Vec<Window>,
+    graphics_lost: Option<GraphicsLost>,
     // Last: components that were never lowered are dropped before it.
     engine: Engine,
 }
@@ -331,6 +335,7 @@ impl Application {
                 scope: engine.scope(),
             },
             windows: Vec::new(),
+            graphics_lost: None,
             engine,
         }
     }
@@ -380,6 +385,27 @@ impl Application {
     pub fn register<T: LowerToTree + 'static>(mut self) -> Self {
         self.shared.registry.register::<T>();
         self
+    }
+
+    /// Be told when the graphics device of the application was lost and no
+    /// other can be had, or a new one cannot serve a window. `handler` gets the
+    /// reason, once, and may change states.
+    ///
+    /// Only a renderer with a graphics device calls it: the Graphics renderer
+    /// in a native window, on winit and on the owned AppKit window. The window
+    /// stays open with its last picture, and opening a new window tries again.
+    /// Without a handler one line goes to stderr. The Console and DOM renderers
+    /// never call it; the browser canvas has an event of its own.
+    pub fn on_graphics_lost(mut self, handler: impl FnMut(&str) + 'static) -> Self {
+        self.graphics_lost = Some(Box::new(handler));
+        self
+    }
+
+    /// The handler of [`on_graphics_lost`](Self::on_graphics_lost), for the
+    /// renderer that runs the application.
+    #[doc(hidden)]
+    pub fn take_graphics_lost(&mut self) -> Option<GraphicsLost> {
+        self.graphics_lost.take()
     }
 
     /// Declare a window.
@@ -444,6 +470,7 @@ impl Application {
         let Self {
             shared,
             windows,
+            graphics_lost: _,
             engine,
         } = self;
         let mut running = Running {
