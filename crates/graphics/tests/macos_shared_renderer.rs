@@ -193,6 +193,43 @@ mod windows {
         draw(renderer, text);
     }
 
+    /// A surface that a healthy device refuses to configure, here for its
+    /// size, leaves the window open, also when it is refused twice.
+    fn refused_surface_case<W>(renderer: &mut SurfaceRenderer<'_, W>, text: &FrameText) {
+        let application = &text.application;
+        let told_once = |renderer: &mut SurfaceRenderer<'_, W>| {
+            assert_eq!(
+                renderer.render(&scene(), text).unwrap(),
+                RenderOutcome::DeviceLost
+            );
+            assert!(renderer.redraw_at().is_none(), "frames are asked for");
+            assert!(application.device().is_some(), "the device is healthy");
+            let reason = renderer.take_device_failure().expect("not told");
+            assert!(reason.contains("maximum supported texture size"));
+            assert!(renderer.take_device_failure().is_none());
+        };
+        draw(renderer, text);
+        let limits = renderer.device().unwrap().limits();
+        let too_wide = limits.max_texture_dimension_2d + 1;
+
+        // On the new device, as the window is built again.
+        lose(application, renderer);
+        renderer.resize(too_wide, 200);
+        let first = renderer.render(&scene(), text).unwrap();
+        assert_eq!(first, RenderOutcome::DeviceLost);
+        told_once(renderer);
+        renderer.resize(320, 200);
+        application.__debug_lose_device();
+        draw(renderer, text);
+
+        // On the device the window draws with.
+        renderer.resize(too_wide, 200);
+        told_once(renderer);
+        renderer.resize(320, 200);
+        application.__debug_lose_device();
+        draw(renderer, text);
+    }
+
     /// A device that the host destroys is reported by nothing until it is
     /// polled, which a lost device never is.
     fn destroyed_cases<'w, W>(
@@ -275,6 +312,8 @@ mod windows {
         drop(renderer);
         let text = FrameText::default();
         unserved_case(&mut first.renderer(&text.application), &text);
+        let text = FrameText::default();
+        refused_surface_case(&mut first.renderer(&text.application), &text);
         destroyed_cases(
             |application| first.renderer(application),
             |application| second.renderer(application),
@@ -403,6 +442,8 @@ mod windows {
             drop(renderer);
             let text = FrameText::default();
             unserved_case(&mut renderer_of(&text.application, &first), &text);
+            let text = FrameText::default();
+            refused_surface_case(&mut renderer_of(&text.application, &first), &text);
             destroyed_cases(
                 |application| renderer_of(application, &first),
                 |application| renderer_of(application, &second),

@@ -1304,14 +1304,25 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         };
         bound.config.width = width;
         bound.config.height = height;
-        bound.frame.resize(width, height);
+        // The surface first: a size it refuses may not fit the targets either.
         self.reconfigure();
+        if let Some(bound) = &mut self.bound {
+            bound.frame.resize(width, height);
+        }
     }
 
-    fn reconfigure(&self) {
-        if let (Some(surface), Some(bound)) = (&self.surface, &self.bound) {
-            let bounded = self.kept.bounded_drawables;
+    /// Configure the surface again. A window whose surface is refused goes on
+    /// without the device, as when a new device cannot serve it.
+    fn reconfigure(&mut self) {
+        let (Some(surface), Some(bound)) = (&self.surface, &self.bound) else {
+            return;
+        };
+        let bounded = self.kept.bounded_drawables;
+        let configured =
             device_loss::configure(surface, &bound.frame.device, &bound.config, bounded);
+        if let Err(error) = configured {
+            let present = bound.present.clone();
+            self.unserve(&present, &error);
         }
     }
 
@@ -1519,7 +1530,7 @@ fn surface_frame(
         view_formats: vec![],
         desired_maximum_frame_latency: 2,
     };
-    device_loss::configure(surface, &shared.device, &config, kept.bounded_drawables);
+    device_loss::configure(surface, &shared.device, &config, kept.bounded_drawables)?;
 
     // Preserve the legacy MSAA policy, including the per-sample shading
     // requirement for the disabled-layer compositor.

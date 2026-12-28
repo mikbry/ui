@@ -456,17 +456,23 @@ impl fmt::Debug for Remake {
 
 /// Configure `surface`, twice if need be: a frame that was acquired when its
 /// device was lost makes the next configuration fail, and that failure frees
-/// it.
+/// it. An error is one that the second try met too. The surface then has no
+/// configuration, and acquiring a frame from it would panic.
 pub(super) fn configure(
     surface: &wgpu::Surface<'_>,
     device: &wgpu::Device,
     config: &wgpu::SurfaceConfiguration,
     bounded_drawables: bool,
-) {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    surface.configure(device, config);
-    if at_once(scope.pop()).flatten().is_some() {
+) -> Result<(), MikuiError> {
+    let attempt = || {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(device, config);
+        at_once(scope.pop()).flatten()
+    };
+    if let Some(error) = attempt().and_then(|_| attempt()) {
+        return Err(MikuiError::initialization(format!(
+            "the surface cannot be configured: {error}"
+        )));
     }
     // #101: synchronous presents, against the fast-resize jerk. Configuring
     // also turns the drawable timeout off, so it is set again here.
@@ -479,6 +485,7 @@ pub(super) fn configure(
     }
     #[cfg(not(target_os = "macos"))]
     let _ = bounded_drawables;
+    Ok(())
 }
 
 impl<W> SurfaceRenderer<'_, W> {
@@ -522,24 +529,28 @@ impl<W> SurfaceRenderer<'_, W> {
         if std::ptr::eq(Arc::as_ptr(&present), self.failed.as_ptr()) {
             return false;
         }
-        let device = Arc::downgrade(&present);
         let bound = if self.application.unserving() {
             Err(MikuiError::initialization("refused for a test"))
         } else {
             self.bind(present.clone())
         };
         if let Err(error) = bound {
-            // A device that went while the window was built is no fault of
-            // the window's. Otherwise the window stays open without one: it
-            // holds what the user would lose.
-            if !present.probe() {
-                self.failed = device;
-                self.unserved = Some(error.to_string());
-            }
-            self.release();
+            self.unserve(&present, &error);
             return false;
         }
         self.bound.is_some()
+    }
+
+    /// Go on without `present`, which gave `error` for this window.
+    pub(super) fn unserve(&mut self, present: &Arc<Present>, error: &MikuiError) {
+        // A device that went in the meantime is no fault of the window's.
+        // Otherwise the window stays open without one: it holds what the user
+        // would lose.
+        if !present.probe() {
+            self.failed = Arc::downgrade(present);
+            self.unserved = Some(error.to_string());
+        }
+        self.release();
     }
 
     /// Configure the surface for `present` and build the frame's resources.
