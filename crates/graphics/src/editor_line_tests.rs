@@ -363,6 +363,7 @@ fn the_fonts_of_macos_edit_the_same_way() {
     check_rich(&fonts.text_system, faces);
     check_rich_paragraphs(&fonts.text_system, faces);
     check_vowels(&fonts.text_system, faces);
+    check_contexts(&fonts.text_system, faces);
 }
 
 /// Rich text in two styles, with fonts of the system.
@@ -773,4 +774,276 @@ fn rich_text_counts_the_characters_of_each_cluster() {
         .map(|(at, grapheme)| at..at + grapheme.len())
         .collect();
     assert_eq!(bytes, expected);
+}
+
+/// As [`Scripted`], but the glyphs asked for in Japanese are others, so that
+/// the language a part was shaped with shows.
+struct Speaking;
+
+const JAPANESE_GLYPHS: u32 = 1 << 24;
+
+impl SystemFonts for Speaking {
+    fn line_breaks(&self, text: &str, language: Option<&str>) -> Option<Vec<usize>> {
+        Scripted.line_breaks(text, language)
+    }
+
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
+        let mut shaped = Scripted.shape(request);
+        if request.language == Some("ja") {
+            for run in &mut shaped.runs {
+                for glyph in &mut run.glyphs {
+                    glyph.glyph_id += JAPANESE_GLYPHS;
+                }
+            }
+        }
+        shaped
+    }
+
+    fn outline(&self, _face: SystemFaceKey, _glyph: u32) -> Option<GlyphOutline> {
+        None
+    }
+
+    fn picture(&self, _face: SystemFaceKey, _glyph: u32, _size_px: u32) -> Option<SystemPicture> {
+        None
+    }
+
+    fn language(&self) -> Option<String> {
+        None
+    }
+}
+
+/// `(character, face, glyph)` of each glyph, line by line and left to right.
+fn drawn(runs: &[mikui_text::LayoutRun]) -> Vec<(u32, FontId, u32)> {
+    let mut glyphs: Vec<_> = runs
+        .iter()
+        .flat_map(|run| {
+            run.glyphs.iter().map(move |glyph| {
+                let at = (run.line_y_baseline_px, run.origin_x_px + glyph.x_px);
+                (at, (glyph.cluster, run.font_id, glyph.glyph_id))
+            })
+        })
+        .collect();
+    glyphs.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)));
+    glyphs.into_iter().map(|glyph| glyph.1).collect()
+}
+
+/// A style changes neither direction, mirroring nor language: rich text shows
+/// the glyphs of the same plain text, in its order, bold ones those of the
+/// bold face.
+fn check_contexts(system: &CompositeTextSystem, faces: crate::rich_text::TextFaces) {
+    use mikui_runtime::rich_text::RichText;
+
+    system.set_language(Some("zh-Hans"));
+    for markup in [
+        "<b>(</b>مرحبا<b>)</b>",
+        "مرحبا <b>12 (ab)</b> مرحبا",
+        "مرحبا <b>12</b> <b>(</b>ab<b>)</b>",
+        "ab (<b>مرحبا</b>) cd",
+        "<b>مرحبا</b> (ab)\n<b>ab</b> (مرحبا) cd",
+        "<b>直</b>かな",
+        "直<b>かな</b>",
+    ] {
+        let rich = RichText::from_markup(markup);
+        let bold: Vec<bool> = rich
+            .runs()
+            .flat_map(|(span, style)| span.chars().map(move |_| style.strong))
+            .collect();
+        let plain = |font: Option<FontId>| {
+            let spec = mikui_text::LayoutSpec {
+                font_id: font.expect("a font"),
+                font_size_px: 16.0,
+                line_height_px: 24.0,
+                ..mikui_text::LayoutSpec::default()
+            };
+            drawn(&system.layout(rich.as_str(), &spec, None))
+        };
+        let heavy = plain(faces.bold);
+        let expected: Vec<_> = plain(faces.regular)
+            .into_iter()
+            .map(|glyph| {
+                if !bold[glyph.0 as usize] {
+                    return glyph;
+                }
+                *heavy
+                    .iter()
+                    .find(|other| other.0 == glyph.0)
+                    .expect("a glyph")
+            })
+            .collect();
+        let layout = crate::rich_text::PreparedRichText::new(
+            &rich,
+            system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+        .layout(None, crate::types::TextAlign::Start);
+        assert_eq!(drawn(&layout.runs), expected, "{markup:?}");
+    }
+}
+
+#[test]
+fn a_style_changes_neither_direction_nor_language() {
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Speaking));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    check_contexts(&fonts.text_system, faces);
+}
+
+/// [`Scripted`], counting what it is asked.
+#[derive(Clone, Default)]
+struct Asked(Arc<std::sync::atomic::AtomicUsize>);
+
+impl SystemFonts for Asked {
+    fn line_breaks(&self, text: &str, language: Option<&str>) -> Option<Vec<usize>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Scripted.line_breaks(text, language)
+    }
+
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Scripted.shape(request)
+    }
+
+    fn outline(&self, _face: SystemFaceKey, _glyph: u32) -> Option<GlyphOutline> {
+        None
+    }
+
+    fn picture(&self, _face: SystemFaceKey, _glyph: u32, _size_px: u32) -> Option<SystemPicture> {
+        None
+    }
+
+    fn language(&self) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn rich_text_of_the_applications_fonts_asks_the_system_nothing() {
+    let asked = Asked::default();
+    let lay = |provider: Option<Asked>| {
+        let fonts = crate::default_fonts();
+        if let Some(provider) = provider {
+            fonts.text_system.attach_system_fonts(Arc::new(provider));
+        }
+        let faces = crate::rich_text::TextFaces {
+            regular: Some(fonts.regular),
+            bold: Some(fonts.bold),
+            medium: Some(fonts.medium),
+        };
+        let layout = crate::rich_text::PreparedRichText::new(
+            &mikui_runtime::rich_text::RichText::from_markup(
+                "<b>(</b>AV <em>12</em>)\n<small>a b</small>",
+            ),
+            &fonts.text_system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+        .layout(Some(60.0), crate::types::TextAlign::Start);
+        assert!(layout.clusters.is_none());
+        let glyphs = layout.runs.iter().flat_map(|run| {
+            run.glyphs
+                .iter()
+                .map(|glyph| (glyph.glyph_id, run.origin_x_px + glyph.x_px))
+        });
+        (glyphs.collect::<Vec<_>>(), layout.line_boxes)
+    };
+    assert_eq!(lay(Some(asked.clone())), lay(None));
+    assert_eq!(asked.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+/// The application's own shaped labels resolve direction from the whole source
+/// too.
+#[cfg(feature = "opentype-shaping")]
+#[test]
+fn a_style_does_not_change_the_direction_of_a_shaped_label() {
+    let lato: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
+    let amiri: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
+    let mut system = CompositeTextSystem::new();
+    let font = system.register_sfnt_face(Arc::from(lato), 0).unwrap();
+    let arabic = system.register_sfnt_face(Arc::from(amiri), 0).unwrap();
+    system.set_fallback_chain(font, &[arabic]).unwrap();
+    system.enable_bidi_labels();
+    let spec = mikui_text::LayoutSpec {
+        font_id: font,
+        font_size_px: 16.0,
+        line_height_px: 24.0,
+        ..mikui_text::LayoutSpec::default()
+    };
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(font),
+        ..Default::default()
+    };
+    for markup in [
+        "<small>(</small>مرحبا<small>)</small>",
+        "مرحبا <small>12 (ab)</small> مرحبا",
+    ] {
+        let rich = mikui_runtime::rich_text::RichText::from_markup(markup);
+        let layout = crate::rich_text::PreparedRichText::new(
+            &rich,
+            &system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+        .layout(None, crate::types::TextAlign::Start);
+        let plain = system.layout(rich.as_str(), &spec, None);
+        assert_eq!(drawn(&layout.runs), drawn(&plain), "{markup:?}");
+    }
+}
+
+/// A part that the shaped labels cannot take does not leave the others without
+/// their context.
+#[cfg(feature = "opentype-shaping")]
+#[test]
+fn a_part_without_a_shaped_label_keeps_the_direction_of_the_source() {
+    let lato: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
+    let amiri: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
+    let mut system = CompositeTextSystem::new();
+    let regular = system.register_sfnt_face(Arc::from(lato), 0).unwrap();
+    let arabic = system.register_sfnt_face(Arc::from(amiri), 0).unwrap();
+    // The bold face has no chain, so it has no Arabic.
+    let bold = system.register_sfnt_face(Arc::from(lato), 0).unwrap();
+    system.set_fallback_chain(regular, &[arabic]).unwrap();
+    system.enable_bidi_labels();
+    system.attach_system_fonts(Arc::new(Scripted));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(regular),
+        bold: Some(bold),
+        medium: None,
+    };
+    let rich = mikui_runtime::rich_text::RichText::from_markup("(<b>مرحبا</b>) مرحبا");
+    let layout = crate::rich_text::PreparedRichText::new(
+        &rich,
+        &system,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    )
+    .layout(None, crate::types::TextAlign::Start);
+    assert!(layout.clusters.is_some());
+    let spec = mikui_text::LayoutSpec {
+        font_id: regular,
+        font_size_px: 16.0,
+        line_height_px: 24.0,
+        ..mikui_text::LayoutSpec::default()
+    };
+    let brackets = |runs: &[mikui_text::LayoutRun]| -> Vec<(u32, u32)> {
+        drawn(runs)
+            .into_iter()
+            .filter(|glyph| [0, 6].contains(&glyph.0))
+            .map(|glyph| (glyph.0, glyph.2))
+            .collect()
+    };
+    let plain = system.layout(rich.as_str(), &spec, None);
+    assert_eq!(brackets(&layout.runs), brackets(&plain));
 }

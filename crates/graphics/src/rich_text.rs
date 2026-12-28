@@ -181,7 +181,6 @@ impl PreparedRichText {
             runs: Vec::new(),
             base_line,
         };
-        let mut offset = 0;
         let mut spans: Vec<(String, FontId, f32)> = Vec::new();
         // A style that changes inside a grapheme cluster waits for its end.
         let source = text.as_str();
@@ -212,19 +211,40 @@ impl PreparedRichText {
                 spans.push((span.to_owned(), font, scale));
             }
         }
-        for (span, font_id, scale) in spans {
-            let spec = LayoutSpec {
-                font_id,
-                font_size_px: size * scale,
-                line_height_px: (line_height * scale).max(1.0),
-                ..LayoutSpec::default()
-            };
-            for (index, fragment) in span.split('\n').enumerate() {
-                offset += usize::from(index > 0);
-                if !fragment.is_empty() {
-                    prepared.shape_fragment(system, fragment, offset, &spec);
+        // The spans are the source, cut where the style changes.
+        let mut at = 0;
+        let parts: Vec<(Range<usize>, LayoutSpec)> = spans
+            .iter()
+            .map(|(span, font_id, scale)| {
+                let range = at..at + span.len();
+                at = range.end;
+                let spec = LayoutSpec {
+                    font_id: *font_id,
+                    font_size_px: size * scale,
+                    line_height_px: (line_height * scale).max(1.0),
+                    ..LayoutSpec::default()
+                };
+                (range, spec)
+            })
+            .collect();
+        let mut offset = 0;
+        // A style changes neither direction nor language, so a text system
+        // that lays out clusters takes all parts at once.
+        if let Some(shaped) = system.layout_parts(source, &spec, &parts) {
+            for ((range, spec), (runs, clusters)) in parts.iter().zip(shaped) {
+                let part = &source[range.clone()];
+                prepared.add(part, offset, spec, runs, Some(clusters), false);
+                offset += part.chars().count();
+            }
+        } else {
+            for ((span, ..), (_, spec)) in spans.iter().zip(&parts) {
+                for (index, fragment) in span.split('\n').enumerate() {
+                    offset += usize::from(index > 0);
+                    if !fragment.is_empty() {
+                        prepared.shape_fragment(system, fragment, offset, spec);
+                    }
+                    offset += fragment.chars().count();
                 }
-                offset += fragment.chars().count();
             }
         }
         if !prepared.grouped.is_empty() {
@@ -260,8 +280,22 @@ impl PreparedRichText {
         } else {
             text
         };
-        let char_count = text.chars().count();
-        let (mut runs, clusters) = system.layout_with_clusters(source, spec, None);
+        let (runs, clusters) = system.layout_with_clusters(source, spec, None);
+        self.add(source, offset, spec, runs, clusters, pad);
+    }
+
+    /// Take what was shaped of `source`, which starts at the character
+    /// `offset`. `pad`: its first character is a placeholder.
+    fn add(
+        &mut self,
+        source: &str,
+        offset: usize,
+        spec: &LayoutSpec,
+        mut runs: Vec<LayoutRun>,
+        clusters: Option<Arc<[TextCluster]>>,
+        pad: bool,
+    ) {
+        let char_count = source.chars().count() - usize::from(pad);
         if let Some(clusters) = clusters {
             // Paragraphs in the fragment came as lines one below the other.
             // `layout` places the lines, so each run goes back to the first.

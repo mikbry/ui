@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::chars::is_ignorable;
 use super::state::Attached;
-use crate::bidi::{bidi_class, l4_mirror, BidiClass, BidiInfo};
+use crate::bidi::{bidi_class, l4_mirror, BidiClass};
 use crate::bitmap::{bitmap_glyph, bitmap_scale, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX};
 use crate::bitmap::{is_fallback_glyph, normalize_bitmap_char};
 use crate::system_fonts::{SystemFaceKey, SystemGlyph, SystemRequest};
@@ -292,12 +292,13 @@ fn in_one_face(
     }
 }
 
-/// Cut `text` into units and give each its glyphs.
+/// Cut `text` into units and give each its glyphs. `levels`: the bidi level of
+/// each of its bytes, which a part of a source takes from the whole.
 pub(super) fn units(
     fonts: &Fonts<'_>,
     attached: &Attached,
     text: &str,
-    bidi: &BidiInfo,
+    levels: &[u8],
     language: Option<&str>,
 ) -> Vec<Unit> {
     let graphemes: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
@@ -312,7 +313,7 @@ pub(super) fn units(
     let mut index = 0;
     while index < graphemes.len() {
         let (start, cluster) = graphemes[index];
-        let level = bidi.levels()[start];
+        let level = levels[start];
         if !from_system[index] {
             let hard = is_hard(cluster);
             let glyphs = cluster
@@ -335,8 +336,7 @@ pub(super) fn units(
 
         // A span: the system's clusters of one direction, shaped whole.
         let mut end = index + 1;
-        while end < graphemes.len() && from_system[end] && bidi.levels()[graphemes[end].0] == level
-        {
+        while end < graphemes.len() && from_system[end] && levels[graphemes[end].0] == level {
             end += 1;
         }
         let span_end = graphemes.get(end).map_or(text.len(), |&(at, _)| at);

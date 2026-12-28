@@ -431,6 +431,9 @@ pub struct TextCluster {
     pub level: u8,
 }
 
+/// The runs and clusters of one styled part, both counted within the part.
+pub type PartLayout = (Vec<LayoutRun>, Arc<[TextCluster]>);
+
 /// Implementors must be `Send + Sync + 'static` so the renderer can hold an
 /// `Arc<dyn TextSystem>` across threads.
 pub trait TextSystem: Send + Sync + 'static {
@@ -487,6 +490,22 @@ pub trait TextSystem: Send + Sync + 'static {
         max_width_px: Option<f32>,
     ) -> (Vec<LayoutRun>, Option<std::sync::Arc<[TextCluster]>>) {
         (self.layout(text, spec, max_width_px), None)
+    }
+
+    /// Shape each styled part of `source` as a part of it: with the direction
+    /// and language that the whole source has there. `parts` are byte ranges
+    /// of `source`, cut at grapheme boundaries, and `base` is the spec that
+    /// `source` would have as plain text. Nothing is wrapped or ordered across
+    /// parts. `None`, the default, when neither plain `source` nor a part is
+    /// laid out in clusters: the caller then lays the parts out one by one.
+    fn layout_parts(
+        &self,
+        source: &str,
+        base: &LayoutSpec,
+        parts: &[(std::ops::Range<usize>, LayoutSpec)],
+    ) -> Option<Vec<PartLayout>> {
+        let _ = (source, base, parts);
+        None
     }
 
     /// Perform the **width-invariant** half of layout: shape `text` under

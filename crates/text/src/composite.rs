@@ -1377,6 +1377,25 @@ impl TextSystem for CompositeTextSystem {
         }
     }
 
+    fn layout_parts(
+        &self,
+        source: &str,
+        base: &LayoutSpec,
+        parts: &[(std::ops::Range<usize>, LayoutSpec)],
+    ) -> Option<Vec<crate::PartLayout>> {
+        // As for plain text: the labels first, if they take the source and
+        // every part.
+        #[cfg(feature = "opentype-shaping")]
+        if let Some(cache) = &self.bidi_labels {
+            if cache.layout(self, source, base, None).is_some() {
+                if let Some(shaped) = cache.layout_parts(self, source, parts) {
+                    return Some(shaped);
+                }
+            }
+        }
+        crate::system_layout::layout_parts(self, source, base, parts)
+    }
+
     fn attach_system_fonts(&self, provider: Arc<dyn SystemFonts>) {
         if self.system.attach(provider) {
             self.refresh_revision();

@@ -87,8 +87,8 @@ pub use outline::{cubic_to_quadratics, GlyphOutline, OutlineBounds, OutlineComma
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
     FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
-    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextCluster, TextError,
-    TextRenderClass, TextSystem,
+    LayoutGlyph, LayoutRun, LayoutSpec, PartLayout, ShapedGlyph, ShapedText, TextAlign,
+    TextCluster, TextError, TextRenderClass, TextSystem,
 };
 pub use system_fonts::{
     MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture,

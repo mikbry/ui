@@ -138,6 +138,9 @@ selection that mixes directions can show in several places. Copying gives the
 source text. Text being composed by an input method is laid out like any other,
 so its line height and baseline do not change. In rich text a cluster whose
 style changes inside it takes the first style.
+A style changes neither direction nor language: direction comes from the
+paragraph, language from the whole text.
+Letters that join, as in Arabic, do not join across a change of style.
 
 ### Language
 

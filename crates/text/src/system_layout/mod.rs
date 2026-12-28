@@ -21,11 +21,11 @@ pub use lines::{may_break_before, wrap_clusters};
 pub(crate) use state::SystemState;
 
 use crate::bidi::{reorder_visual, BaseDirection, BidiInfo};
-use crate::TextSystem;
 use crate::{
     CompositeTextSystem, HintingMode, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign, TextCluster,
     TextRenderClass, VariationSettings,
 };
+use crate::{PartLayout, TextSystem};
 use units::{Fonts, Glyph, Unit};
 
 /// Lay out `text` with the system's help, or `None` to keep what the regular
@@ -54,21 +54,13 @@ pub(crate) fn layout(
         }
         return None;
     };
-    // Faces other than SFNT and the bitmap one have their own layout.
-    if system.sfnt_face(spec.font_id).is_none() && !system.is_bitmap(spec.font_id) {
+    if !is_supported(system, spec) || !needs_system(&fonts, text) {
         return None;
     }
-    let lacking = text.chars().any(|c| fonts.lacks(c))
-        || (text.contains('\u{fe0f}') && text.graphemes(true).any(|g| fonts.needs_system(g)));
-    if !lacking {
-        return None;
-    }
-    let language = chars::language_of(text)
-        .map(str::to_owned)
-        .or_else(|| system.system.language());
+    let language = language_for(system, text);
     let language = language.as_deref();
     let bidi = BidiInfo::new(text, BaseDirection::Auto);
-    let units = units::units(&fonts, attached, text, &bidi, language);
+    let units = units::units(&fonts, attached, text, bidi.levels(), language);
 
     let max_lines = spec.max_lines.unwrap_or(usize::MAX);
     let mut lines: Vec<Range<usize>> = Vec::new();
@@ -94,15 +86,82 @@ pub(crate) fn layout(
     let truncated = lines.len() > max_lines;
     lines.truncate(max_lines);
 
-    let runs = place(&fonts, text, &bidi, &units, &lines, truncated, max_width_px);
-    let clusters = units
+    let runs = place(
+        &fonts,
+        text,
+        Some(&bidi),
+        &units,
+        &lines,
+        truncated,
+        max_width_px,
+    );
+    Some((runs, clusters(&units)))
+}
+
+/// Lay out the styled parts of `source`, each on one line, with the direction
+/// and language of the whole. `None` if neither a part nor `source` in `base`
+/// needs the system: each part is then laid out as text of its own.
+pub(crate) fn layout_parts(
+    system: &CompositeTextSystem,
+    source: &str,
+    base: &LayoutSpec,
+    parts: &[(Range<usize>, LayoutSpec)],
+) -> Option<Vec<PartLayout>> {
+    let attached = system.system.attached()?;
+    let styled = || {
+        parts
+            .iter()
+            .map(|(range, spec)| (&source[range.clone()], spec))
+    };
+    if !styled().all(|(_, spec)| is_supported(system, spec)) {
+        return None;
+    }
+    let needed = std::iter::once((source, base))
+        .chain(styled())
+        .any(|(text, spec)| needs_system(&Fonts { system, spec }, text));
+    if !needed {
+        return None;
+    }
+    let language = language_for(system, source);
+    let bidi = BidiInfo::new(source, BaseDirection::Auto);
+    let shaped = parts.iter().map(|(range, spec)| {
+        let fonts = Fonts { system, spec };
+        let text = &source[range.clone()];
+        let levels = &bidi.levels()[range.clone()];
+        let units = units::units(&fonts, attached, text, levels, language.as_deref());
+        // The caller breaks and orders the lines of all parts together.
+        let all = 0..units.len();
+        let runs = place(&fonts, text, None, &units, &[all], false, None);
+        (runs, clusters(&units))
+    });
+    Some(shaped.collect())
+}
+
+/// Faces other than SFNT and the bitmap one have their own layout.
+fn is_supported(system: &CompositeTextSystem, spec: &LayoutSpec) -> bool {
+    system.sfnt_face(spec.font_id).is_some() || system.is_bitmap(spec.font_id)
+}
+
+fn needs_system(fonts: &Fonts<'_>, text: &str) -> bool {
+    text.chars().any(|c| fonts.lacks(c))
+        || (text.contains('\u{fe0f}') && text.graphemes(true).any(|g| fonts.needs_system(g)))
+}
+
+/// The language `text` names, else the application's, else the system's.
+fn language_for(system: &CompositeTextSystem, text: &str) -> Option<String> {
+    chars::language_of(text)
+        .map(str::to_owned)
+        .or_else(|| system.system.language())
+}
+
+fn clusters(units: &[Unit]) -> Arc<[TextCluster]> {
+    units
         .iter()
         .map(|unit| TextCluster {
             bytes: unit.bytes.clone(),
             level: unit.level,
         })
-        .collect();
-    Some((runs, clusters))
+        .collect()
 }
 
 fn paragraph_breaks(
@@ -132,9 +191,7 @@ pub(crate) fn line_breaks(system: &CompositeTextSystem, paragraph: &str) -> Arc<
     if !paragraph.chars().any(chars::is_spaceless) {
         return Arc::default();
     }
-    let language = chars::language_of(paragraph)
-        .map(str::to_owned)
-        .or_else(|| system.system.language());
+    let language = language_for(system, paragraph);
     system
         .system
         .line_breaks(attached.provider.as_ref(), paragraph, language.as_deref())
@@ -191,11 +248,12 @@ fn ellipsis(fonts: &Fonts<'_>) -> Vec<Glyph> {
     vec![glyph; count]
 }
 
-/// Place the units of each line in visual order.
+/// Place the units of each line in visual order. Without `bidi`, `text` is a
+/// part of a source, and its units keep the levels they have there.
 fn place(
     fonts: &Fonts<'_>,
     text: &str,
-    bidi: &BidiInfo,
+    bidi: Option<&BidiInfo>,
     units: &[Unit],
     lines: &[Range<usize>],
     truncated: bool,
@@ -232,10 +290,14 @@ fn place(
         let mut paragraph_level = 0;
         if !line.is_empty() {
             let bytes = units[line.start].bytes.start..units[line.end - 1].bytes.end;
-            paragraph_level = bidi.paragraph_at(bytes.start).map_or(0, |p| p.level);
-            let levels = bidi.line_levels(bytes.clone());
+            paragraph_level = bidi
+                .and_then(|bidi| bidi.paragraph_at(bytes.start))
+                .map_or(0, |p| p.level);
+            let levels = bidi.map(|bidi| bidi.line_levels(bytes.clone()));
             items.extend(units[line.clone()].iter().map(|unit| {
-                let level = levels[unit.bytes.start - bytes.start];
+                let level = levels
+                    .as_ref()
+                    .map_or(unit.level, |levels| levels[unit.bytes.start - bytes.start]);
                 (unit.glyphs.as_slice(), level, unit.scalar)
             }));
         }

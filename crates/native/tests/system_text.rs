@@ -115,6 +115,17 @@ fn glyphs_come_in_visual_order() {
     assert_eq!(order(&latin), [2, 1, 0]);
 }
 
+/// A part of rich text is shaped alone, in the direction of its paragraph.
+#[test]
+fn a_bracket_alone_takes_the_direction_asked() {
+    let mut open = request("（", Some("ja"));
+    open.rtl = true;
+    assert_eq!(
+        first_outline(&open),
+        first_outline(&request("）", Some("ja")))
+    );
+}
+
 #[test]
 fn emoji_sequences_are_one_colour_glyph() {
     // Skin tone, family, flag, keycap.
