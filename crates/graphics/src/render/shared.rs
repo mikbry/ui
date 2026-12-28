@@ -51,8 +51,8 @@ impl SharedImageTextures {
         lock(&self.0).unregister_host_texture(handle);
     }
 
-    pub(super) fn next_frame(&self) {
-        lock(&self.0).next_frame();
+    pub(super) fn next_frame(&self, window: &Arc<AtomicU64>) {
+        lock(&self.0).next_frame(window);
     }
 
     pub(super) fn resolve(

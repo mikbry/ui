@@ -10,7 +10,7 @@
 //! own pipeline bound for the duration of each draw call.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::{borrow::Cow, collections::HashMap};
 
 use super::buffer_init::BufferInit as _;
@@ -520,6 +520,26 @@ fn pictures_to_drop(
     dropped
 }
 
+/// [`pictures_to_drop`] where the pictures of every frame in `kept` stay: each
+/// window of an application has its own latest frame, still on its screen.
+fn drop_list(
+    mut stored: Vec<(PictureKey, u64, u64)>,
+    incoming: Option<u64>,
+    kept: &[u64],
+    max_entries: usize,
+    max_bytes: u64,
+) -> Vec<PictureKey> {
+    for entry in &mut stored {
+        if kept.contains(&entry.2) {
+            entry.2 = u64::MAX;
+        }
+    }
+    // With no new picture, the full number of entries may stay.
+    let max_entries = max_entries + usize::from(incoming.is_none());
+    let incoming = incoming.unwrap_or(0);
+    pictures_to_drop(stored, incoming, u64::MAX, max_entries, max_bytes)
+}
+
 /// Resolves [`ImageSource`]s to drawable bind groups: decodes and caches an
 /// `Encoded` source's texture on first use (keyed by its `cache_key`), and
 /// looks up a `Host` source's already-registered texture by handle.
@@ -538,6 +558,9 @@ pub(crate) struct ImageTextures {
     decoded: HashMap<u64, Option<DecodedTexture>>,
     pictures: HashMap<PictureKey, DecodedTexture>,
     frame: u64,
+    /// The latest frame of each window that draws from this store. A closed
+    /// window drops its number.
+    windows: Vec<Weak<AtomicU64>>,
     pub(super) allocated_bytes: u64,
     pub(super) referenced_bytes: u64,
     pub(super) cached_bytes: u64,
@@ -559,6 +582,7 @@ impl ImageTextures {
             decoded: HashMap::new(),
             pictures: HashMap::new(),
             frame: 0,
+            windows: Vec::new(),
             allocated_bytes: 0,
             referenced_bytes: 0,
             cached_bytes: 0,
@@ -615,11 +639,46 @@ impl ImageTextures {
         self.host.remove(&handle);
     }
 
-    /// Start a frame without starting the byte counts again, for the
-    /// windowed renderer: textures of this frame are not thrown out.
+    /// Start a frame of `window` without starting the byte counts again, for
+    /// the windowed renderer: textures of this frame are not thrown out.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // No window of its own.
-    pub(super) fn next_frame(&mut self) {
+    pub(super) fn next_frame(&mut self, window: &Arc<AtomicU64>) {
+        // Before the number is raised, so that what was just drawn stays.
+        let kept = self.window_frames();
+        self.drop_pictures(None, &kept);
         self.frame += 1;
+        window.store(self.frame, Ordering::Relaxed);
+        let own = Arc::downgrade(window);
+        if !self.windows.iter().any(|known| known.ptr_eq(&own)) {
+            self.windows.push(own);
+        }
+    }
+
+    fn window_frames(&mut self) -> Vec<u64> {
+        self.windows.retain(|window| window.strong_count() > 0);
+        let windows = self.windows.iter().filter_map(Weak::upgrade);
+        windows.map(|frame| frame.load(Ordering::Relaxed)).collect()
+    }
+
+    /// Bring the pictures under their limits, with room for a new one of
+    /// `incoming` bytes if there is one.
+    fn drop_pictures(&mut self, incoming: Option<u64>, kept: &[u64]) {
+        let stored = self
+            .pictures
+            .iter()
+            .map(|(key, texture)| (*key, texture.bytes, texture.last_frame))
+            .collect();
+        for old in drop_list(
+            stored,
+            incoming,
+            kept,
+            MAX_PICTURE_TEXTURES,
+            MAX_PICTURE_TEXTURE_BYTES,
+        ) {
+            if let Some(texture) = self.pictures.remove(&old) {
+                self.cached_bytes -= texture.bytes;
+            }
+        }
     }
 
     fn picture(
@@ -638,22 +697,9 @@ impl ImageTextures {
             if !fits || rgba.len() as u64 != bytes {
                 return None;
             }
-            let stored = self
-                .pictures
-                .iter()
-                .map(|(key, texture)| (*key, texture.bytes, texture.last_frame))
-                .collect();
-            for old in pictures_to_drop(
-                stored,
-                bytes,
-                self.frame,
-                MAX_PICTURE_TEXTURES,
-                MAX_PICTURE_TEXTURE_BYTES,
-            ) {
-                if let Some(texture) = self.pictures.remove(&old) {
-                    self.cached_bytes -= texture.bytes;
-                }
-            }
+            let mut kept = self.window_frames();
+            kept.push(self.frame);
+            self.drop_pictures(Some(bytes), &kept);
             let view = upload_rgba8_srgb(device, queue, width, height, rgba);
             let texture = DecodedTexture {
                 bind_group: self.build_bind_group(device, &view),
@@ -673,6 +719,7 @@ impl ImageTextures {
     }
 
     pub(super) fn begin_frame(&mut self) {
+        self.drop_pictures(None, &[self.frame]);
         self.frame += 1;
         self.allocated_bytes = 0;
         self.referenced_bytes = 0;
@@ -811,6 +858,45 @@ mod tests {
             [key(2), key(1)]
         );
         assert_eq!(pictures_to_drop(stored, 100, 4, 8, 30), [key(2), key(1)]);
+    }
+
+    #[test]
+    fn pictures_of_the_latest_frame_of_each_window_stay() {
+        let ids = mikui_text::FontIdAllocator::new();
+        let face = ids.allocate().unwrap();
+        let key = |glyph| (face, glyph, 64);
+        // Window A drew last in frame 7, window B in frame 8; B's picture
+        // from frame 6 is drawn no longer.
+        let stored = vec![(key(1), 10, 7), (key(2), 10, 8), (key(3), 10, 6)];
+        assert_eq!(drop_list(stored.clone(), None, &[7, 8], 8, 10), [key(3)]);
+        // Making room for a new picture keeps them too.
+        assert_eq!(
+            drop_list(stored.clone(), Some(10), &[7, 8, 9], 8, 10),
+            [key(3)]
+        );
+        // Window A is closed.
+        assert_eq!(drop_list(stored, None, &[8], 8, 10), [key(3), key(1)]);
+    }
+
+    #[test]
+    fn a_new_frame_drops_only_what_was_not_just_drawn() {
+        let ids = mikui_text::FontIdAllocator::new();
+        let face = ids.allocate().unwrap();
+        let key = |glyph| (face, glyph, 64);
+        let stored = |frames: [u64; 3]| -> Vec<_> {
+            (0..3)
+                .map(|at| (key(at), 10, frames[at as usize]))
+                .collect()
+        };
+        // All drawn again, over the limit: all stay.
+        assert_eq!(drop_list(stored([4, 4, 4]), None, &[4], 8, 10), []);
+        // A part drawn: the oldest others leave until under the limit.
+        assert_eq!(drop_list(stored([2, 4, 3]), None, &[4], 8, 20), [key(0)]);
+        // None drawn: only as many as needed leave.
+        assert_eq!(drop_list(stored([1, 2, 3]), None, &[4], 8, 20), [key(0)]);
+        // The full number of entries may stay, but no more.
+        assert_eq!(drop_list(stored([1, 2, 3]), None, &[4], 3, 100), []);
+        assert_eq!(drop_list(stored([1, 2, 3]), None, &[4], 2, 100), [key(0)]);
     }
 
     #[test]
@@ -989,9 +1075,132 @@ mod tests {
         use crate::render::offscreen::OffscreenRenderer;
 
         fn host(width: u32, height: u32) -> OffscreenRenderer {
-            OffscreenRenderer::new(width, height).expect(
-                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
-            )
+            if cfg!(target_os = "macos") {
+                OffscreenRenderer::with_backends(wgpu::Backends::METAL, width, height)
+            } else {
+                OffscreenRenderer::new(width, height)
+            }
+            .expect("offscreen image tests need an adapter and device")
+        }
+
+        // Four of these fill the byte limit.
+        const SIDE: u32 = 1024;
+        const BYTES: u64 = (SIDE * SIDE * 4) as u64;
+
+        fn draw(
+            textures: &mut ImageTextures,
+            renderer: &OffscreenRenderer,
+            glyphs: std::ops::Range<u32>,
+            face: mikui_text::FontId,
+        ) {
+            let rgba = vec![0; BYTES as usize];
+            for glyph in glyphs {
+                let drawn = textures.picture(
+                    renderer.device(),
+                    renderer.queue(),
+                    SIDE,
+                    SIDE,
+                    &rgba,
+                    (face, glyph, SIDE),
+                );
+                assert!(drawn.is_some());
+            }
+        }
+
+        fn face() -> mikui_text::FontId {
+            mikui_text::FontIdAllocator::new().allocate().unwrap()
+        }
+
+        #[test]
+        fn a_frame_over_the_limit_keeps_its_pictures_while_it_is_drawn_again() {
+            let renderer = host(8, 8);
+            let mut textures = ImageTextures::new(renderer.device());
+            let face = face();
+            draw(&mut textures, &renderer, 0..5, face);
+            for _ in 0..3 {
+                textures.begin_frame();
+                draw(&mut textures, &renderer, 0..5, face);
+                assert_eq!(textures.allocated_bytes, 0, "nothing uploaded again");
+                assert_eq!(textures.cached_bytes, 5 * BYTES);
+            }
+        }
+
+        #[test]
+        fn pictures_no_longer_drawn_leave_until_under_the_limit() {
+            let renderer = host(8, 8);
+            for part in [0, 1] {
+                let mut textures = ImageTextures::new(renderer.device());
+                let face = face();
+                draw(&mut textures, &renderer, 0..6, face);
+                textures.begin_frame();
+                draw(&mut textures, &renderer, 0..part, face);
+                textures.begin_frame();
+                assert_eq!(textures.cached_bytes, 4 * BYTES);
+                draw(&mut textures, &renderer, 0..part, face);
+                assert_eq!(textures.allocated_bytes, 0, "what was just drawn stays");
+            }
+        }
+
+        #[test]
+        fn two_windows_in_turn_keep_each_others_pictures() {
+            let renderer = host(8, 8);
+            let mut textures = ImageTextures::new(renderer.device());
+            let face = face();
+            let (first, second) = (Arc::default(), Arc::default());
+            textures.next_frame(&first);
+            draw(&mut textures, &renderer, 0..3, face);
+            textures.next_frame(&second);
+            draw(&mut textures, &renderer, 3..6, face);
+            for _ in 0..3 {
+                textures.next_frame(&first);
+                draw(&mut textures, &renderer, 0..3, face);
+                textures.next_frame(&second);
+                draw(&mut textures, &renderer, 3..6, face);
+            }
+            assert_eq!(textures.allocated_bytes, 6 * BYTES, "each uploaded once");
+            assert_eq!(textures.cached_bytes, 6 * BYTES);
+
+            // The first window draws none any more.
+            textures.next_frame(&first);
+            textures.next_frame(&second);
+            assert_eq!(textures.cached_bytes, 4 * BYTES);
+            draw(&mut textures, &renderer, 3..6, face);
+            assert_eq!(textures.allocated_bytes, 6 * BYTES);
+        }
+
+        #[test]
+        fn a_closed_window_keeps_no_pictures() {
+            let renderer = host(8, 8);
+            let mut textures = ImageTextures::new(renderer.device());
+            let face = face();
+            let (open, closed) = (Arc::default(), Arc::default());
+            textures.next_frame(&closed);
+            draw(&mut textures, &renderer, 0..6, face);
+            textures.next_frame(&open);
+            assert_eq!(textures.cached_bytes, 6 * BYTES);
+            drop(closed);
+            textures.next_frame(&open);
+            assert_eq!(textures.cached_bytes, 4 * BYTES);
+        }
+
+        #[test]
+        fn a_new_frame_keeps_the_full_number_of_pictures() {
+            let renderer = host(8, 8);
+            let mut textures = ImageTextures::new(renderer.device());
+            let face = face();
+            for glyph in 0..MAX_PICTURE_TEXTURES as u32 {
+                textures.picture(
+                    renderer.device(),
+                    renderer.queue(),
+                    1,
+                    1,
+                    &[0; 4],
+                    (face, glyph, 1),
+                );
+            }
+            textures.begin_frame();
+            textures.begin_frame();
+            assert_eq!(textures.pictures.len(), MAX_PICTURE_TEXTURES);
         }
 
         #[test]
