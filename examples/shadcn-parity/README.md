@@ -474,8 +474,8 @@ one, and every report shows the removals.
 ## Measured components (#1367)
 
 A measured component takes its style values from the pinned reference instead
-of from hand. Skeleton, Switch, Select and the choice card of a Switch or
-Checkbox are measured. A viewer example that uses one needs no stand-in entry, and
+of from hand. Skeleton, Switch, Select, the choice card of a Switch or
+Checkbox and Slider are measured. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -583,18 +583,46 @@ of forced colours and without motion.
   by the pointer (`hover`), by the keyboard (`focus`) or none any more
   (`left`). `unmarked` names the axes a part's own element says nothing about.
 - `layout` lists variables that layout writes. What follows one is a `result`.
+  A size that is a `result` in some combinations only is left to layout there.
+- `instance` on a part lists what an example or the component's inline style
+  writes, as a list or with a reason each: it is not style.
+- `pressed-away` is a press with the pointer gone from the part, by `away`. It
+  is what a press shows where no pointer hovers. `"release": "in place"` lets
+  go on the part, for one that a held pointer drags.
 - A part with `motion` has its `enter` and `leave` animations stored, and the
   generator writes one item for each number that moves.
 - `when` on a part limits it to some specimens. `keep` adds a property the
   reference's surroundings happen to have too. `unpainted` leaves out borders
   and outlines that draw nothing. `impossible` gives the reason a state does
-  not exist, and the tool checks that the press opens the panel.
+  not exist, and the tool checks that the press opens the panel. For `focus`
+  it checks that the focused cells are the resting ones.
 - `node measured/positions.mjs <system> <name> [--check]` reads
-  `<name>.cases.json` and writes the rectangles, scroll offsets, side and
-  viewport of each case to `<name>.json`.
+  `<name>.cases.json` and writes the rectangles of each case to `<name>.json`,
+  and with a panel its scroll offsets and side.
 
 With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
 itself scrolls.
+
+### Slider
+
+No renderer draws Slider from its measured values yet. `slider.spec.json` and
+`slider-positions.cases.json` hold what the reference shows, and the generator
+writes `measured/shadcn_nova/slider.rs` and the `.slider-*` rules. Sizes that
+layout decides (the length of the root, control and track, and of the range)
+are not in them.
+
+`node verify-slider-behaviour.mjs reference` prints the reference's values,
+focus, topmost thumb and value text after each step of keys and pointer input,
+and fails if a second run differs.
+
+What the reference does:
+
+- Keyboard focus shows no ring: the classes are on the thumb, and the focus is
+  on the range input inside it. Hover and a held press show one.
+- A drag pushes the other thumbs and leaves them there; keys stop at them.
+- A press on a thumb or its hit area moves nothing. A press on the track moves
+  the nearest thumb, the later one of two as near.
+- Arrows left and right follow the reading direction, also when vertical.
 
 ## Capture fixture
 

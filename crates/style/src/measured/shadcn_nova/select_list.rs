@@ -1,5 +1,5 @@
 //! Generated from the measured select-list of shadcn-nova; do not edit.
-//! Source: shadcn-nova/select-list.json, sha256 117b99956d211da6026c626a800c7cb655a0a03bbb8f020a16b1be8095f82929
+//! Source: shadcn-nova/select-list.json, sha256 3b04a70801960d30989bc929220d76405f4cca0a210159076d044f233248c99d
 
 use crate::element::{Edges, Paint, PartialEdges, Radius, Shadow};
 use crate::motion::Transition;

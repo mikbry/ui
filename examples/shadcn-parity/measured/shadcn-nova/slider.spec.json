@@ -1,0 +1,166 @@
+{
+  "page": "slider-specimens",
+  "rendered": false,
+  "specimen": "[data-specimen-orientation={orientation}][data-specimen-disabled={disabled}]",
+  "axes": {
+    "orientation": [
+      "horizontal",
+      "vertical"
+    ],
+    "disabled": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus",
+    "pressed",
+    "pressed-away"
+  ],
+  "unreachable": [
+    {
+      "state": "focus",
+      "disabled": "true"
+    },
+    {
+      "state": "focus-hover",
+      "disabled": "true"
+    }
+  ],
+  "impossible": {
+    "focus": "the ring is written for the thumb's element and the keyboard focus is on the range input inside it, so keyboard focus shows nothing"
+  },
+  "drive": {
+    "pointer": "{specimen} [data-slot=slider-thumb]",
+    "focus": "{specimen} [data-slot=slider-thumb] input"
+  },
+  "release": "in place",
+  "away": [
+    {
+      "when": {
+        "orientation": "horizontal"
+      },
+      "by": [
+        0,
+        150
+      ]
+    },
+    {
+      "when": {
+        "orientation": "vertical"
+      },
+      "by": [
+        150,
+        0
+      ]
+    }
+  ],
+  "parts": {
+    "slider/root": {
+      "selector": "{specimen} [data-slot=slider]",
+      "web": ".slider-root",
+      "target": {
+        "tag": "div"
+      }
+    },
+    "slider/control": {
+      "selector": "{specimen} [data-slot=slider] > :first-child",
+      "web": ".slider-control",
+      "target": {
+        "tag": "div"
+      }
+    },
+    "slider/track": {
+      "selector": "{specimen} [data-slot=slider-track]",
+      "web": ".slider-track",
+      "target": {
+        "tag": "div"
+      }
+    },
+    "slider/range": {
+      "selector": "{specimen} [data-slot=slider-range]",
+      "web": ".slider-range",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "top": "written inline by the component: where the part is follows the value",
+        "right": "written inline by the component: where the part is follows the value",
+        "bottom": "written inline by the component: where the part is follows the value",
+        "left": "written inline by the component: where the part is follows the value",
+        "inset-block-start": "written inline by the component: where the part is follows the value",
+        "inset-block-end": "written inline by the component: where the part is follows the value",
+        "inset-inline-start": "written inline by the component: where the part is follows the value",
+        "inset-inline-end": "written inline by the component: where the part is follows the value",
+        "position": "written inline by the component: the orientation decides it"
+      }
+    },
+    "slider/thumb": {
+      "selector": "{specimen} [data-slot=slider-thumb]",
+      "web": ".slider-thumb",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "top": "written inline by the component: where the part is follows the value",
+        "right": "written inline by the component: where the part is follows the value",
+        "bottom": "written inline by the component: where the part is follows the value",
+        "left": "written inline by the component: where the part is follows the value",
+        "inset-block-start": "written inline by the component: where the part is follows the value",
+        "inset-block-end": "written inline by the component: where the part is follows the value",
+        "inset-inline-start": "written inline by the component: where the part is follows the value",
+        "inset-inline-end": "written inline by the component: where the part is follows the value",
+        "translate": "written inline by the component: centres the thumb on its value",
+        "position": "written inline by the component, over the class: the value places the thumb",
+        "visibility": "written inline by the component: hidden until the thumb has been placed"
+      }
+    },
+    "slider/hit-area": {
+      "selector": "{specimen} [data-slot=slider-thumb]",
+      "web": ".slider-thumb::after",
+      "target": {
+        "tag": "div"
+      },
+      "pseudo": "::after"
+    }
+  },
+  "on": {
+    "orientation": {
+      "vertical": "[data-orientation=vertical]"
+    },
+    "disabled": {
+      "true": "[data-disabled]"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    },
+    "pressed": {
+      "true": ":active"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "overflow-y": "clipping, which each renderer does for what it draws",
+    "overflow-x": "clipping, which each renderer does for what it draws",
+    "overflow-inline": "clipping, which each renderer does for what it draws",
+    "overflow-block": "clipping, which each renderer does for what it draws",
+    "flex-grow": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "content": "makes a pseudo element exist; the other renderers draw the part itself",
+    "user-select": "text selection in the document; the other renderers select no text here",
+    "touch-action": "which touch gestures the browser keeps for itself; the other renderers receive their events from the host element",
+    "position": "places a part against another; the other renderers place what they draw",
+    "flex-direction": "layout inside the part, which each renderer builds itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "align-items": "layout inside the part, which each renderer builds itself"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "z-index": "written inline by the component: which thumb lies on top follows what was last used, as behaviour"
+  }
+}

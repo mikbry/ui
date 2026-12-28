@@ -1,5 +1,5 @@
 //! Generated from the measured choice-card of shadcn-nova; do not edit.
-//! Source: shadcn-nova/choice-card.json, sha256 24e551e4b0346cfca03c667dc235e47a6db25b8b4fceec6305808fc8030cbcbc
+//! Source: shadcn-nova/choice-card.json, sha256 f9cd238be4738a09a3840f842a6e25fa02bc6facd22e554283e7f550ca0a91a6
 
 use crate::element::{Edges, Paint, Radius, Shadow};
 use crate::recipe::{Color, Token};

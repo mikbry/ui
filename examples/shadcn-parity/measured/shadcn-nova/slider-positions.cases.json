@@ -1,0 +1,274 @@
+{
+  "page": "slider-placed",
+  "theme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "query": [
+    "values",
+    "min",
+    "max",
+    "step",
+    "orientation"
+  ],
+  "inputs": [
+    {
+      "values": [
+        "0",
+        "37",
+        "100",
+        "0,100",
+        "25,75",
+        "50,50",
+        "0,0",
+        "100,100",
+        "10,20,70"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "values": [
+        "0",
+        "37",
+        "100",
+        "0,100",
+        "25,75",
+        "50,50",
+        "0,0",
+        "100,100",
+        "10,20,70"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "place": [
+        "tall",
+        "short"
+      ]
+    },
+    {
+      "values": [
+        "33",
+        "12,88"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "10"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "values": [
+        "33",
+        "12,88"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "10"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "place": [
+        "tall",
+        "short"
+      ]
+    },
+    {
+      "values": [
+        "-50",
+        "0",
+        "50",
+        "-20,30"
+      ],
+      "min": [
+        "-50"
+      ],
+      "max": [
+        "50"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "values": [
+        "-50",
+        "0",
+        "50",
+        "-20,30"
+      ],
+      "min": [
+        "-50"
+      ],
+      "max": [
+        "50"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "place": [
+        "tall",
+        "short"
+      ]
+    },
+    {
+      "values": [
+        "0.3,0.7"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "1"
+      ],
+      "step": [
+        "0.1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "values": [
+        "0.3,0.7"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "1"
+      ],
+      "step": [
+        "0.1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "place": [
+        "tall",
+        "short"
+      ]
+    },
+    {
+      "values": [
+        "13"
+      ],
+      "min": [
+        "10"
+      ],
+      "max": [
+        "20"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "values": [
+        "13"
+      ],
+      "min": [
+        "10"
+      ],
+      "max": [
+        "20"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "place": [
+        "tall",
+        "short"
+      ]
+    }
+  ],
+  "placed": "[data-placed]",
+  "places": {
+    "wide": {
+      "width": "320px"
+    },
+    "narrow": {
+      "width": "200px"
+    },
+    "tall": {
+      "height": "320px"
+    },
+    "short": {
+      "height": "200px"
+    }
+  },
+  "parts": {
+    "control": "[data-placed] [data-slot=slider] > :first-child",
+    "track": "[data-placed] [data-slot=slider-track]",
+    "range": "[data-placed] [data-slot=slider-range]",
+    "thumbs": [
+      "[data-placed] [data-slot=slider-thumb]"
+    ]
+  }
+}

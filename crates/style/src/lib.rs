@@ -73,6 +73,7 @@ pub mod measured {
         pub mod select_motion;
         pub mod select_trigger;
         pub mod skeleton;
+        pub mod slider;
         pub mod switch;
     }
 }

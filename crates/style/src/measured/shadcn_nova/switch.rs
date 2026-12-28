@@ -1,5 +1,5 @@
 //! Generated from the measured switch of shadcn-nova; do not edit.
-//! Source: shadcn-nova/switch.json, sha256 f2812a05183dc43e0f369ff491464f780f2a79b05f9ade81e9e7a922104b460d
+//! Source: shadcn-nova/switch.json, sha256 9b84bb37193d88d35ccd6db5f31811d555a1234bc9c4997ad91e2aa62e285966
 
 use crate::element::{Edges, Offset, Paint, Radius, Shadow, Translation};
 use crate::motion::Transition;

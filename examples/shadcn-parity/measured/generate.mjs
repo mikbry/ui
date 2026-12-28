@@ -34,6 +34,8 @@ const animated = ['delay', 'direction', 'duration', 'fill-mode', 'iteration-coun
   .map(name => `animation-${name}`);
 // Marks of the data for a value that is not the part's own style.
 const marks = ['inherited', 'instance', 'result'];
+// A size that layout decides in some cells only is `auto` in those.
+const SIZE = /^(min-)?(width|height|inline-size|block-size)$/;
 const pascal = name => name.replace(/^--/, '').split('-').map(w => w[0].toUpperCase() + w.slice(1)).join('');
 const float = number => Number.isInteger(number) ? number.toFixed(1) : String(number);
 const percent = number => `${Number((number * 100).toFixed(4))}%`;
@@ -144,7 +146,8 @@ function properties(where, cells, lists) {
     if (animated.includes(property) && cells.every(cell => cell.animations.length)) continue;
     const names = cells.map(cell => physical(property, cell.at.dir));
     cells.forEach((cell, i) => {
-      const [logical, side] = [cell.style[property], cell.style[names[i]]].map(value => value?.auto ? 'auto' : value);
+      const [logical, side] = [cell.style[property], cell.style[names[i]]]
+        .map(value => value?.auto || (SIZE.test(property) && value?.result !== undefined) ? 'auto' : value);
       if (!isDeepStrictEqual(meaning(logical), meaning(side))) {
         fail(where, `the property ${property}, which differs from ${names[i]},`);
       }
@@ -156,6 +159,10 @@ function properties(where, cells, lists) {
     // An inset that is held in some cells only is `auto` in the others.
     if (cells.some(cell => cell.style[property]?.auto) && cells.some(cell => cell.style[property]?.result === undefined)) {
       for (const cell of cells) if (cell.style[property].auto) cell.style = { ...cell.style, [property]: 'auto' };
+    }
+    const decided = cell => cell.style[property]?.result !== undefined;
+    if (SIZE.test(property) && cells.some(decided) && !cells.every(decided)) {
+      for (const cell of cells.filter(decided)) cell.style = { ...cell.style, [property]: 'auto' };
     }
     const marked = cells.filter(cell => marks.some(mark => cell.style[property]?.[mark] !== undefined));
     if (marked.length && marked.length < cells.length) fail(where, `the property ${property}, a ${Object.keys(marked[0].style[property])[0]} in some cells only,`);
@@ -402,8 +409,8 @@ function rustColor(where, color) {
     return color.alpha === 1 ? `Color::Token(${token})` : `Color::Tint(${token}, ${float(color.alpha)})`;
   }
   if (transparent(color)) return 'Color::Transparent';
-  const literal = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color) ?? fail(where, `the colour ${color}`);
-  const [red, green, blue, alpha] = literal.slice(1).map(Number);
+  const literal = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(color) ?? fail(where, `the colour ${color}`);
+  const [red, green, blue, alpha = 1] = literal.slice(1).map(v => v === undefined ? v : Number(v));
   return `Color::Srgba([${red}, ${green}, ${blue}], ${float(alpha)})`;
 }
 
@@ -445,13 +452,16 @@ function seconds(where, text) {
 
 const edges = from => ({ from, type: 'Edges', say: (w, list) => literal('Edges', sides.map((side, i) => [side, number(w, list[i])])) });
 const length = (from, rest) => ({ from, type: 'f32', say: (w, [v]) => number(w, v), ...rest });
+// A size that some combinations leave to layout.
+const size = from => length(from, { optional: true });
 const color = from => ({ from, type: 'Paint', themes: true, say: (w, [light], [dark]) => themed(w, light, dark) });
 
 // What the renderers can be told about a part, with the properties each takes.
 const concepts = {
-  WIDTH: length(['width']),
-  HEIGHT: length(['height']),
-  MIN_WIDTH: length(['min-width']),
+  WIDTH: size(['width']),
+  HEIGHT: size(['height']),
+  MIN_WIDTH: size(['min-width']),
+  MIN_HEIGHT: size(['min-height']),
   INSET: edges(sides),
   PADDING: edges(shorthands.padding),
   MARGIN: edges(shorthands.margin),
@@ -509,7 +519,10 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
   for (const [name, concept] of Object.entries(concepts)) {
     if (!(concept.wants ? [concept.wants] : concept.from).some(property => wanted.includes(property))) continue;
     // `auto` is left to layout: nothing to say but in the DOM rules.
-    if (cells.every(cell => concept.from.every(property => cell.style[property] === 'auto'))) continue;
+    if (cells.every(cell => concept.from.every(property => cell.style[property] === 'auto'))) {
+      for (const property of concept.from) said.add(property);
+      continue;
+    }
     const marked = property => marks.some(mark => cells.some(cell => cell.style[property]?.[mark] !== undefined));
     // Insets with a side that layout decides are said side by side.
     const partly = name === 'INSET' && concept.from.some(property => marked(property)
@@ -530,13 +543,16 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
     const { axes: chosen, cases } = decide(cells, axes, value);
     // A colour takes both themes at once.
     const rest = concept.themes ? chosen.filter(axis => axis !== 'theme') : chosen;
+    const left = concept.optional && cases.some(({ value }) => value[0] === 'auto');
     const arms = cases.filter(({ at }) => !concept.themes || at.theme !== 'dark').map(({ at, value: light }) => {
+      if (left) return { at, value: light[0] === 'auto' ? 'None' : `Some(${concept.say(where, light)})` };
       const dark = cases.find(other => isDeepStrictEqual(other.at, { ...at, ...(chosen.includes('theme') && { theme: 'dark' }) })).value;
       const value = partly ? literal('PartialEdges', sides.map((side, i) =>
         [side, light[i] === 'auto' ? 'None' : `Some(${number(where, light[i])})`])) : concept.say(where, light, dark);
       return { at, value };
     });
-    found.push(item(constant, label, partly ? 'PartialEdges' : concept.type, rest, axes, arms, enums));
+    const type = partly ? 'PartialEdges' : left ? `Option<${concept.type}>` : concept.type;
+    found.push(item(constant, label, type, rest, axes, arms, enums));
   }
   for (const property of wanted) {
     if (!said.has(property) && !(property in webOnly)) fail(where, `the property ${property}`);
