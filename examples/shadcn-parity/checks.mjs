@@ -37,6 +37,8 @@ export const ENVIRONMENTS = {
 
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
+// Not measured on CI yet. One entry per component: all of them take about 2 minutes.
+const panels = name => check(`panel-placement-${name}`, DEFAULT_SECONDS, 'webgpu-pointer', 'verify-panel-placement.mjs', [name]);
 const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
 
 // `seconds` is the slowest of several CI runs; a run prints the times again
@@ -122,6 +124,13 @@ export const CHECKS = [
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),
+  panels('popover'),
+  panels('dropdown-menu'),
+  panels('combobox'),
+  panels('select'),
+  panels('hover-card'),
+  panels('date-picker'),
+  panels('kbd'),
   check('popover', 43),
   check('progress', 29),
   check('questionnaire', 267),
