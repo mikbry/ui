@@ -1645,10 +1645,66 @@ impl DebugFrame {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         Ok(Self { frame, target })
+    }
+
+    /// Draw `scene` with `fonts`, the faces of its own text system, and
+    /// return the picture. The width must be a multiple of 64.
+    #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
+    pub(crate) fn picture(
+        &mut self,
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+        fonts: [mikui_text::FontId; 3],
+    ) -> Vec<u8> {
+        let [regular, bold, medium] = fonts.map(Some);
+        self.frame.slug_font_id = regular;
+        self.frame.slug_font_id_bold = bold;
+        self.frame.slug_font_id_medium = medium;
+        let view = self
+            .target
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let commands = self.frame.encode(scene, text_system, &view);
+        let bytes_per_row = self.target.width() * 4;
+        let buffer = self.frame.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("debug frame picture"),
+            size: u64::from(bytes_per_row) * u64::from(self.target.height()),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut copy = self
+            .frame
+            .device
+            .create_command_encoder(&Default::default());
+        copy.copy_texture_to_buffer(
+            self.target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: None,
+                },
+            },
+            self.target.size(),
+        );
+        self.frame.queue.submit([commands, copy.finish()]);
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.expect("mapped"));
+        self.frame
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("the GPU finishes");
+        let bytes = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped")
+            .to_vec();
+        bytes
     }
 
     /// Draw `scene`. Returns the time that builds the commands and their

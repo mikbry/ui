@@ -62,6 +62,7 @@ pub mod engine;
 mod fallback;
 pub mod font_id;
 pub mod hinting;
+mod layout_store;
 pub mod outline;
 pub mod sfnt;
 pub mod shaping;
@@ -83,6 +84,8 @@ pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use fallback::FallbackError;
 pub use font_id::{FontId, FontIdAllocator};
 pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};
+#[doc(hidden)]
+pub use layout_store::{LayoutOwner, LayoutScope, LayoutStore};
 pub use outline::{cubic_to_quadratics, GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{

@@ -719,6 +719,8 @@ fn the_revision_follows_the_provider_and_language_not_new_faces() {
 #[test]
 fn stored_spans_are_bounded_and_faces_are_kept() {
     let (system, spec, provider) = attached(Scripted::default());
+    // So that the repeated text reaches the store of spans.
+    system.layout_store().unwrap().set_enabled(false);
     let runs = system.layout("😀", &spec, None);
     let face = runs[0].font_id;
     for index in 0..=MAX_SPANS as u32 {
