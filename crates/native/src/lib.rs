@@ -3,7 +3,8 @@
 //! API also provides a renderer-independent window owner.
 //!
 //! **Zero external dependencies on macOS and Linux**; on Windows, the
-//! `windows` crates, for [`system_text`]. No `muda`, no `tray-icon`, no `objc2`,
+//! `windows` crates, for [`system_text`], which on Linux loads fontconfig,
+//! FreeType and HarfBuzz at run time. No `muda`, no `tray-icon`, no `objc2`,
 //! no `cacao`, no `window-vibrancy` — the macOS backend (a private
 //! `macos` module, cfg-gated in) hand-writes the Objective-C
 //! message-send ABI directly (`objc_msgSend`, manual class/selector
@@ -79,11 +80,23 @@ pub use model::*;
 
 pub mod system_text;
 
-/// The parts of the Windows text backend that call nothing of the system.
+/// Those of the Windows backend alone.
 #[cfg(any(target_os = "windows", test))]
 mod dwrite_text;
+/// The parts of the text backends that call nothing of the system.
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+mod shaped_text;
 #[cfg(target_os = "windows")]
 mod win32_text;
+
+/// The Linux text backend. Built for tests on macOS too, where Homebrew has
+/// the same libraries.
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod fontconfig_ffi;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod fontconfig_paint;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod fontconfig_text;
 
 #[cfg(target_os = "macos")]
 mod macos;

@@ -1,5 +1,5 @@
-//! The fonts of the operating system, for the native hosts. macOS and Windows,
-//! and only with the `slug` feature, which draws what they hand over.
+//! The fonts of the operating system, for the native hosts. macOS, Windows and
+//! Linux, and only with the `slug` feature, which draws what they hand over.
 
 use mikui_text::TextSystem;
 
@@ -11,13 +11,22 @@ use mikui_text::TextSystem;
 /// Does nothing on a system that is not supported, without the `slug`
 /// feature, and on a text system that cannot use such fonts.
 pub fn attach_system_fonts(text_system: &dyn TextSystem) {
-    #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "slug"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows", target_os = "linux"),
+        feature = "slug"
+    ))]
     text_system.attach_system_fonts(native::provider());
-    #[cfg(not(all(any(target_os = "macos", target_os = "windows"), feature = "slug")))]
+    #[cfg(not(all(
+        any(target_os = "macos", target_os = "windows", target_os = "linux"),
+        feature = "slug"
+    )))]
     let _ = text_system;
 }
 
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "slug"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows", target_os = "linux"),
+    feature = "slug"
+))]
 mod native {
     use std::sync::{Arc, OnceLock};
 
@@ -211,7 +220,7 @@ mod native {
 /// Fonts of the machine, so properties only: never the names of its fonts.
 #[cfg(all(
     test,
-    any(target_os = "macos", target_os = "windows"),
+    any(target_os = "macos", target_os = "windows", target_os = "linux"),
     native_shell,
     feature = "slug"
 ))]
@@ -255,6 +264,23 @@ mod tests {
         )
     }
 
+    /// Whether the machine has a font for `content`. macOS always does. A
+    /// Linux system may lack it, and a test then has nothing to say, unless the
+    /// fonts are installed on purpose.
+    fn has_font(content: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        if !mikui_native::system_text::__debug_has_font(content, None) {
+            assert!(
+                std::env::var_os("MIKUI_REQUIRE_SYSTEM_FONTS").is_none(),
+                "{content} would be skipped"
+            );
+            println!("SKIPPED {content}: no font");
+            return false;
+        }
+        let _ = content;
+        true
+    }
+
     #[test]
     fn an_app_draws_other_scripts_and_emoji_with_no_setting() {
         let app = app();
@@ -265,6 +291,9 @@ mod tests {
             &["日本語", "हिन्दी", "ภาษาไทย", "العربية", "עברית", "😀"]
         };
         for &content in scripts {
+            if !has_font(content) {
+                continue;
+            }
             let spec = LayoutSpec {
                 font_id: app.slug_font_id().unwrap(),
                 font_size_px: 24.0,
@@ -341,6 +370,9 @@ mod tests {
     fn two_apps_look_a_text_up_once() {
         // No other test lays this out.
         let content = "פעמייםבלבד";
+        if !has_font(content) {
+            return;
+        }
         draw(&app(), content);
         draw(&app(), content);
         let shaped = super::native::SHAPED.lock().unwrap();

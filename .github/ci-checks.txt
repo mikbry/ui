@@ -49,6 +49,20 @@ run test: cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter crates/graphic
 run test: timeout 30 dbus-run-session -- "$RUNNER_TEMP/bridge-tests"
 run test: cargo test --locked -p mikui-graphics --all-features --lib accessibility
 run test: cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+run test: set -euo pipefail
+run test: sudo apt-get update
+run test: sudo apt-get install -y --no-install-recommends libfontconfig1 libfreetype6 libharfbuzz0b libthai0 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+run test: cargo test --locked -p mikui-native --lib | tee native-lib.log
+run test: cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+run test: cargo test --locked -p mikui-graphics --lib -- system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+run test: for log in native-lib.log system-text.log graphics-system-text.log; do
+run test: if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+run test: echo "::error::No test ran for $log."
+run test: exit 1
+run test: fi
+run test: done
+run test: grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+run test: grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
 run windows-uia: cargo fetch --locked
 run windows-uia: set -euo pipefail
 run windows-uia: cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia

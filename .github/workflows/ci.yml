@@ -374,6 +374,32 @@ jobs:
           cargo test --locked -p mikui-graphics --all-features --lib accessibility
           # The adapter must supply its own winit shell with Slug disabled.
           cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+      # #1431: the fonts of the system, asked for real. They are installed
+      # here, so a test that would be skipped for lack of one fails.
+      - name: Test text with the fonts of Linux
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.group == 'graphics' }}
+        shell: bash
+        env:
+          MIKUI_REQUIRE_SYSTEM_FONTS: '1'
+          LANG: en_US.UTF-8
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1 libfreetype6 \
+            libharfbuzz0b libthai0 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+          cargo test --locked -p mikui-native --lib | tee native-lib.log
+          cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+          cargo test --locked -p mikui-graphics --lib -- \
+            system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+          for log in native-lib.log system-text.log graphics-system-text.log; do
+            if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+              echo "::error::No test ran for $log."
+              exit 1
+            fi
+          done
+          # Filters that match nothing succeed: the real fonts must have been asked.
+          grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+          grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
       - uses: ./.github/actions/cargo-prune
 
   windows-uia:
