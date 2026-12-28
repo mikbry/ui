@@ -75,8 +75,12 @@ impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.app.resumed(event_loop);
         if self.smoke_deadline.is_some() {
-            if let Some(renderer) = self.app.renderer() {
-                let adapter = renderer.device().adapter_info();
+            if let Some((renderer, device)) = self
+                .app
+                .renderer()
+                .and_then(|renderer| Some((renderer, renderer.device()?)))
+            {
+                let adapter = device.adapter_info();
                 println!(
                     "Dropdown window adapter: {} ({:?}), MSAA {}x",
                     adapter.name,

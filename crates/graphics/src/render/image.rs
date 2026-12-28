@@ -9,6 +9,8 @@
 //! inside the same open UI render pass as everything else, just with its
 //! own pipeline bound for the duration of each draw call.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::{borrow::Cow, collections::HashMap};
 
 use super::buffer_init::BufferInit as _;
@@ -504,11 +506,17 @@ pub(crate) struct ImageTextures {
     pub(super) referenced_bytes: u64,
     pub(super) cached_bytes: u64,
     host: HashMap<u64, wgpu::BindGroup>,
-    next_host_handle: u64,
+    /// The last host handle given out. An application shares it between its
+    /// devices, so that a handle is never given out twice.
+    last_host_handle: Arc<AtomicU64>,
 }
 
 impl ImageTextures {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self::with_handles(device, Arc::default())
+    }
+
+    pub(crate) fn with_handles(device: &wgpu::Device, handles: Arc<AtomicU64>) -> Self {
         Self {
             bind_group_layout: image_bind_group_layout(device),
             sampler: image_sampler(device),
@@ -518,10 +526,7 @@ impl ImageTextures {
             referenced_bytes: 0,
             cached_bytes: 0,
             host: HashMap::new(),
-            // 0 is never handed out, so a caller that forgets to check a
-            // `register_host_texture` result against a sentinel still
-            // can't accidentally collide with a real handle at 0.
-            next_host_handle: 1,
+            last_host_handle: handles,
         }
     }
 
@@ -558,8 +563,10 @@ impl ImageTextures {
         device: &wgpu::Device,
         view: &wgpu::TextureView,
     ) -> u64 {
-        let handle = self.next_host_handle;
-        self.next_host_handle += 1;
+        // 0 is never handed out, so a caller that forgets to check a
+        // `register_host_texture` result against a sentinel still
+        // can't accidentally collide with a real handle at 0.
+        let handle = self.last_host_handle.fetch_add(1, Ordering::Relaxed) + 1;
         let bind_group = self.build_bind_group(device, view);
         self.host.insert(handle, bind_group);
         handle

@@ -100,6 +100,15 @@ impl Application {
         self.inner.spawn_named(name, future)
     }
 
+    /// Be told when the graphics device was lost and no other can be had; see
+    /// [`mikui_core::application::Application::on_graphics_lost`].
+    ///
+    /// Only the Graphics renderer calls it. The handler may change states.
+    pub fn on_graphics_lost(mut self, handler: impl FnMut(&str) + 'static) -> Self {
+        self.inner = self.inner.on_graphics_lost(handler);
+        self
+    }
+
     /// Declare a window.
     ///
     /// Its title and size are honoured by the Graphics renderer. The Web
@@ -175,9 +184,13 @@ impl Application {
     }
 
     #[cfg(feature = "wgpu")]
-    fn prepare(self) -> Result<mikui_graphics::prelude::Mikui, MikuiError> {
+    fn prepare(mut self) -> Result<mikui_graphics::prelude::Mikui, MikuiError> {
+        let graphics_lost = self.inner.take_graphics_lost();
         let (options, core) = self.inner.into_single_window()?;
         let mut app = mikui_graphics::prelude::Mikui::from_core(core)?;
+        if let Some(handler) = graphics_lost {
+            app = app.on_graphics_lost(handler);
+        }
         if !options.title.is_empty() {
             app = app.with_window_title(options.title);
         }

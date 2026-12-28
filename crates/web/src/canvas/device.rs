@@ -19,63 +19,31 @@
 
 use super::{supports_readable_srgb, CanvasApp, CanvasRenderMode, ReadableCanvas};
 use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
+use mikui_graphics::render::device_rules::{lost_reason, Attempts, LOST_MESSAGE, WAITS};
 use mikui_graphics::{clamped_physical_size, EmbeddedColorSpace, EmbeddedRenderer};
 use mikui_text::FontId;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::HtmlCanvasElement;
 
-const WAITS_MS: [i32; 5] = [0, 500, 1000, 2000, 4000];
 const ANSWER_MS: i32 = 10_000;
-const SETTLED_MS: f64 = 30_000.0;
 const EVENT: &str = "mikui-graphics-lost";
-const MESSAGE: &str =
-    "The graphics device was lost and could not be started again. Reload the page to continue.";
 
-/// How many attempts the losses of one canvas have used. A device that does
-/// not last shares the count of the one before it, so that attempts end.
-#[derive(Default)]
-struct Attempts {
-    used: usize,
-    /// When the present device was installed. `None` once it is lost.
-    since: Option<f64>,
-    reported: bool,
+/// Now, as the shared rules count time.
+fn now() -> Duration {
+    Duration::from_secs_f64(super::now_ms().max(0.0) / 1000.0)
 }
 
-impl Attempts {
-    fn started(&mut self, now: f64) {
-        self.since = Some(now);
-    }
+fn millis(wait: Duration) -> i32 {
+    i32::try_from(wait.as_millis()).unwrap_or(i32::MAX)
+}
 
-    fn lost(&mut self, now: f64) {
-        if self.since.take().is_some_and(|at| now - at >= SETTLED_MS) {
-            self.used = 0;
-            self.reported = false;
-        }
-    }
-
-    /// The wait before the next attempt, or `None` when all are used.
-    fn wait(&self) -> Option<i32> {
-        WAITS_MS.get(self.used).copied()
-    }
-
-    /// The attempt that was waited for is made.
-    fn begin(&mut self) {
-        self.used += 1;
-    }
-
-    /// Whether there is anything left to do: an attempt or the report.
-    fn pending(&self) -> bool {
-        self.wait().is_some() || !self.reported
-    }
-
-    /// True once after the attempts have run out.
-    fn give_up(&mut self) -> bool {
-        self.wait().is_none() && !std::mem::replace(&mut self.reported, true)
-    }
+fn message_text() -> String {
+    format!("{LOST_MESSAGE} Reload the page to continue.")
 }
 
 /// What a device is built for. It stays the same across devices.
@@ -247,8 +215,8 @@ pub(super) async fn first(source: Source) -> Result<Built, Failure> {
         Err(failure @ Failure::NoDevice(_)) => failure,
         answer => return answer,
     };
-    for wait in WAITS_MS {
-        sleep(wait).await;
+    for wait in WAITS {
+        sleep(millis(wait)).await;
         if !source.canvas.is_connected() {
             break;
         }
@@ -333,7 +301,7 @@ impl CanvasApp {
     /// Hear of the loss of the present device. A device that is lost already
     /// is reported too, so none is missed while it was being built.
     pub(super) fn watch_device(&mut self) {
-        self.graphics.attempts.started(super::now_ms());
+        self.graphics.attempts.started(now());
         let Some(device) = self.device.as_webgpu() else {
             return;
         };
@@ -354,8 +322,8 @@ impl CanvasApp {
                 .and_then(|message| message.as_string())
                 .unwrap_or_default();
             app.graphics.lost = true;
-            app.graphics.reason = format!("the graphics device was lost: {message}");
-            app.graphics.attempts.lost(super::now_ms());
+            app.graphics.reason = lost_reason(&message);
+            app.graphics.attempts.lost(now());
             app.recover();
         });
     }
@@ -477,7 +445,7 @@ impl CanvasApp {
                  text-align:center;font-family:system-ui,sans-serif",
             )
             .ok()?;
-        message.set_text_content(Some(MESSAGE));
+        message.set_text_content(Some(&message_text()));
         self.canvas
             .parent_node()?
             .insert_before(&message, self.canvas.next_sibling().as_ref())
@@ -498,7 +466,7 @@ async fn run(owner: Weak<RefCell<CanvasApp>>) {
         let wait = app.borrow().graphics.attempts.wait();
         let Some(wait) = wait else { break };
         drop(app);
-        sleep(wait).await;
+        sleep(millis(wait)).await;
 
         let Some(app) = owner.upgrade() else { return };
         let source = {
@@ -561,63 +529,19 @@ fn report(owner: &Weak<RefCell<CanvasApp>>) {
     app.place_graphics_message();
 }
 
+// The rules of the attempts are tested where they live, in `mikui-graphics`.
 #[cfg(test)]
 mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    fn use_all(attempts: &mut Attempts) -> Vec<i32> {
-        std::iter::from_fn(|| {
-            let wait = attempts.wait()?;
-            attempts.begin();
-            Some(wait)
-        })
-        .collect()
-    }
-
     #[wasm_bindgen_test]
-    fn five_spaced_attempts_then_one_report() {
-        let mut attempts = Attempts::default();
-        attempts.started(0.0);
-        attempts.lost(100.0);
-        assert!(!attempts.give_up(), "attempts are left");
-        assert_eq!(use_all(&mut attempts), [0, 500, 1000, 2000, 4000]);
-        assert!(attempts.pending());
-        assert!(attempts.give_up());
-        assert!(!attempts.give_up());
-        assert!(!attempts.pending());
-    }
-
-    #[wasm_bindgen_test]
-    fn a_device_that_does_not_last_keeps_the_count() {
-        let mut attempts = Attempts::default();
-        attempts.started(0.0);
-        attempts.lost(0.0);
-        attempts.begin();
-        attempts.begin();
-        attempts.started(1_000.0);
-        attempts.lost(30_999.0);
-        assert_eq!(use_all(&mut attempts), [1000, 2000, 4000]);
-    }
-
-    #[wasm_bindgen_test]
-    fn a_device_that_lived_thirty_seconds_resets_the_count() {
-        let mut attempts = Attempts::default();
-        use_all(&mut attempts);
-        assert!(attempts.give_up());
-        attempts.started(1_000.0);
-        attempts.lost(31_000.0);
-        assert_eq!(use_all(&mut attempts), [0, 500, 1000, 2000, 4000]);
-        assert!(attempts.give_up());
-    }
-
-    #[wasm_bindgen_test]
-    fn a_second_loss_report_does_not_reset_the_count() {
-        let mut attempts = Attempts::default();
-        attempts.started(0.0);
-        attempts.lost(10.0);
-        attempts.begin();
-        attempts.lost(90_000.0);
-        assert_eq!(attempts.wait(), Some(500));
+    fn the_canvas_keeps_its_message_and_its_waits() {
+        assert_eq!(
+            message_text(),
+            "The graphics device was lost and could not be started again. \
+             Reload the page to continue."
+        );
+        assert_eq!(WAITS.map(millis), [0, 500, 1000, 2000, 4000]);
     }
 }

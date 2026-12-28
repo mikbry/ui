@@ -449,6 +449,12 @@ jobs:
             echo "::error::Expected all thirty-nine Windows UIA and input method regressions to pass."
             exit 1
           fi
+      # #1422: winit_state runs on Linux only elsewhere. The runner has the
+      # software adapter of Direct3D 12, on which one case removes the device.
+      - name: A native window survives the loss of its graphics device
+        env:
+          MIKUI_REQUIRE_DISPLAY: '1'
+        run: cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state -- device
 
   gpu-offscreen:
     # Surfaceless offscreen GPU readback tests (#106). These exercise a real

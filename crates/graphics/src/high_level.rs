@@ -28,6 +28,9 @@ use mikui_text::{CompositeTextSystem, FontId, TextRenderClass};
 use crate::bridge::{WgpuRenderable, WgpuRendererRegistry};
 use crate::{Scene, Size, WgpuApp};
 
+#[cfg(not(target_arch = "wasm32"))]
+type GraphicsLost = Box<dyn FnMut(&str)>;
+
 /// High-level mikui-graphics entry point. Wraps the [`WgpuApp`] event-loop
 /// shell so downstream consumers can hand the bridge crate a single
 /// type and let it decide whether to drive a winit event loop, a
@@ -51,6 +54,8 @@ pub struct Mikui {
     /// `.run()`.
     core: Option<mikui_core::components::Mikui>,
     registry: Option<WgpuRendererRegistry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    graphics_lost: Option<GraphicsLost>,
     /// Optional explicitly-supplied text system (#66). When `Some`, it is
     /// threaded into the `WgpuApp` on `.run()` so the declarative path renders
     /// against a custom/composite text system instead of the bitmap default,
@@ -163,6 +168,8 @@ impl Mikui {
             vibrancy: false,
             window_title: None,
             window_size: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            graphics_lost: None,
         })
     }
 
@@ -190,6 +197,8 @@ impl Mikui {
             vibrancy: false,
             window_title: None,
             window_size: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            graphics_lost: None,
         })
     }
 
@@ -226,6 +235,8 @@ impl Mikui {
             vibrancy: false,
             window_title: None,
             window_size: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            graphics_lost: None,
         })
     }
 
@@ -404,6 +415,14 @@ impl Mikui {
         self
     }
 
+    /// Be told when the graphics device was lost and no other can be had. See
+    /// [`WgpuApp::on_graphics_lost`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_graphics_lost(mut self, handler: impl FnMut(&str) + 'static) -> Self {
+        self.graphics_lost = Some(Box::new(handler));
+        self
+    }
+
     /// Set the window's content size in logical pixels.
     pub fn with_window_size(mut self, size: Size) -> Self {
         self.window_size = Some(size);
@@ -458,6 +477,8 @@ impl Mikui {
             vibrancy: false,
             window_title: None,
             window_size: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            graphics_lost: None,
         }
     }
 
@@ -575,6 +596,16 @@ impl Mikui {
     /// here is specific to any input device.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_app(mut self) -> WgpuApp {
+        let graphics_lost = self.graphics_lost.take();
+        let app = self.build_app();
+        match graphics_lost {
+            Some(handler) => app.on_graphics_lost(handler),
+            None => app,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_app(mut self) -> WgpuApp {
         if let (Some(core), Some(registry)) = (self.core.take(), self.registry.take()) {
             // Retain an explicitly-supplied text system across `run` (#66) —
             // the declarative path must not silently swap in the bitmap default

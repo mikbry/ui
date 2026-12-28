@@ -4,7 +4,7 @@
 //! window and pairs the last presented hit list with the native input session.
 use crate::components::glyph_offsets;
 use crate::input_router::appkit::AppKitInputRouter;
-use crate::render::AppKitRenderer;
+use crate::render::{report, AppKitRenderer, LostHandler};
 use crate::walker::{walk_app_tree_windowed_with_preedit, PreeditPaint};
 use crate::{
     text_field_caret_hit, BlendSpace, HitTestEntry, RenderOutcome, Size, TextEditState, WalkCache,
@@ -17,9 +17,11 @@ use mikui_native::appkit::{
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Geometry {
@@ -67,6 +69,11 @@ impl Presentation {
         geometry: Geometry,
         hits: Vec<HitTestEntry>,
     ) -> bool {
+        if outcome == RenderOutcome::DeviceLost {
+            // The device brings its own next frame.
+            self.retry_pending = false;
+            return false;
+        }
         if outcome != RenderOutcome::Drawn {
             // Only a new invalidation (including reveal, resize or worker
             // wake) earns one follow-up turn. Yield to AppKit between tries.
@@ -103,6 +110,9 @@ pub struct AppKitTextWindow<'window> {
     presentation: Presentation,
     zoom: f64,
     primary_press: Option<PrimaryPress>,
+    on_graphics_lost: Option<LostHandler>,
+    /// The time of the next attempt that a wake is set for.
+    wake: Option<Instant>,
 }
 
 impl<'window> AppKitTextWindow<'window> {
@@ -136,6 +146,45 @@ impl<'window> AppKitTextWindow<'window> {
                 1.0
             },
             primary_press: None,
+            on_graphics_lost: None,
+            wake: None,
+        }
+    }
+
+    /// Be told when the graphics device was lost and no other can be had, or a
+    /// new one cannot serve the window. `handler` gets the reason, once.
+    /// Without a handler one line goes to stderr.
+    #[must_use]
+    pub fn on_graphics_lost(mut self, handler: impl FnMut(&str) + 'static) -> Self {
+        self.on_graphics_lost = Some(Rc::new(RefCell::new(handler)));
+        self
+    }
+
+    /// A turn for a lost device: let go of the old one, and see to it that
+    /// the frame which asks for the next comes.
+    fn watch_device(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        renderer.release_lost_device();
+        if let Some(reason) = renderer.take_device_failure() {
+            report(self.on_graphics_lost.as_ref(), &reason);
+        }
+        let now = Instant::now();
+        match renderer.redraw_at() {
+            // Nothing can be shown: it goes on when the window is shown.
+            _ if self.window.is_occluded()
+                || Geometry::read(self.window.content_view().metrics()).is_none() => {}
+            // A request made before the loop sleeps needs a wake as well.
+            Some(at) if at <= now => {
+                self.window.request_redraw();
+                self.window.wake_for_retry();
+            }
+            Some(at) if self.wake != Some(at) => {
+                self.wake = Some(at);
+                self.window.wake_after(at - now);
+            }
+            _ => {}
         }
     }
 
@@ -160,6 +209,7 @@ impl<'window> AppKitTextWindow<'window> {
     /// Drive from AppKitApplication::run. Returns true only after a submitted
     /// and presented frame. No acquisition while idle, closed or occluded.
     pub fn handle(&mut self, event: AppKitEvent<'_>) -> Result<bool, MikuiError> {
+        self.watch_device();
         if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
             self.input.focus_lost();
             self.blur();
@@ -413,6 +463,26 @@ impl<'window> AppKitTextWindow<'window> {
         ))
     }
 
+    #[doc(hidden)]
+    pub fn __debug_application_renderer(&self) -> Option<crate::render::ApplicationRenderer> {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.__debug_application().clone())
+    }
+
+    /// Fixture: draw with a presentation of the test's own.
+    #[doc(hidden)]
+    pub fn __debug_draw_with(
+        &mut self,
+        render: impl FnOnce(
+            &mut AppKitRenderer<'window>,
+            &crate::Scene,
+            &dyn mikui_text::TextSystem,
+        ) -> Result<RenderOutcome, MikuiError>,
+    ) -> Result<bool, MikuiError> {
+        self.draw(render)
+    }
+
     /// Foreground fixture. Fail one acquisition after layout and surface
     /// configuration without relying on the compositor to starve the pool.
     #[doc(hidden)]
@@ -516,6 +586,7 @@ impl<'window> AppKitTextWindow<'window> {
             if self.presentation.retry_pending {
                 self.window.wake_for_retry();
             }
+            self.watch_device();
             return Ok(false);
         }
         self.tree.clear_dirty();
@@ -538,9 +609,13 @@ impl<'window> AppKitTextWindow<'window> {
 
     /// Wait for submitted GPU work before diagnostics or teardown.
     pub fn wait_for_gpu(&self) -> Result<(), MikuiError> {
-        if let Some(renderer) = &self.renderer {
-            renderer
-                .device()
+        // A lost device has no work to wait for, and must not be polled.
+        if let Some(device) = self
+            .renderer
+            .as_ref()
+            .and_then(|renderer| renderer.device())
+        {
+            device
                 .poll(wgpu::PollType::Wait {
                     submission_index: None,
                     timeout: Some(Duration::from_secs(5)),
@@ -684,6 +759,11 @@ mod tests {
         assert!(frame.begin(true));
         assert!(frame.finish(true, RenderOutcome::Drawn, small, hits(small)));
         let point = crate::Point::new(500.0, 50.0);
+        // A lost device takes no retry of its own.
+        assert!(frame.begin(true));
+        assert!(!frame.finish(true, RenderOutcome::DeviceLost, large, hits(large)));
+        assert_eq!(frame.geometry, Some(small));
+        assert!(!frame.begin(false));
         for outcome in [RenderOutcome::Skipped, RenderOutcome::NeedsReconfigure] {
             for fresh in [true, false] {
                 assert!(frame.begin(fresh));

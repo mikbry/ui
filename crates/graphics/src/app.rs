@@ -96,6 +96,8 @@ pub(crate) mod shell;
 mod text_pointer;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod device_loss;
+#[cfg(not(target_arch = "wasm32"))]
 mod skipped_frames;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
@@ -404,6 +406,8 @@ pub struct WgpuApp {
     toasts: toast::RetainedToasts,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) device_loss: device_loss::DeviceLoss,
     #[cfg(not(target_arch = "wasm32"))]
     surface_suspended: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1111,6 +1115,8 @@ impl WgpuApp {
             toasts: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            device_loss: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             surface_suspended: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -3189,11 +3195,14 @@ impl WgpuApp {
     ) -> bool {
         let drawn = present(&app.borrow());
         let mut app = app.borrow_mut();
-        let at_once = app.handle_render_outcome_for_redraw(if drawn {
+        let outcome = if drawn {
             RenderOutcome::Drawn
+        } else if app.device_loss.lost() {
+            RenderOutcome::DeviceLost
         } else {
             RenderOutcome::Skipped
-        });
+        };
+        let at_once = app.handle_render_outcome_for_redraw(outcome);
         // This host takes no retry at once from the answer, so pace it.
         if at_once && !drawn {
             let now = app.clock.now();
@@ -3236,11 +3245,23 @@ impl WgpuApp {
             RenderOutcome::Drawn => {
                 // First: what follows may ask for another frame.
                 self.skipped_frames.reset();
+                self.device_loss.note(false, None);
                 self.presented_frame_count += 1;
                 self.present_toasts();
                 self.rich_menus.presented();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
+                false
+            }
+            // The renderer says when to draw again, so no retry is set here.
+            // First paint stays pending, and the frame that draws again is
+            // built anew.
+            RenderOutcome::DeviceLost => {
+                self.device_loss.set_lost();
+                self.skipped_frames.reset();
+                self.skipped_frames.changed();
+                self.toasts.retry_at = None;
+                self.tree_repaint = true;
                 false
             }
             RenderOutcome::Skipped => {
@@ -9578,7 +9599,12 @@ impl WgpuApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                self.watch_device();
                 if self.surface_suspended || self.surface_zero_sized {
+                    return;
+                }
+                // A window that is not seen asks for no new device.
+                if self.surface_occluded && self.device_loss.lost() {
                     return;
                 }
                 #[cfg(feature = "slug")]
@@ -9680,6 +9706,10 @@ impl WgpuApp {
         if self.surface_occluded {
             return requested;
         }
+        // Nothing but its device brings a frame of a lost window by itself.
+        if self.device_loss.lost() {
+            return self.device_loss.take_due(now) || requested;
+        }
         // A skipped frame never consumes the resize budget. The retries stand
         // for the pump until the surface can present again.
         if self.skipped_frames.waiting() {
@@ -9706,6 +9736,7 @@ impl WgpuApp {
         let list_stepped = self.list_tick();
         let mut due = list_stepped || hover_changed || std::mem::take(&mut self.redraw_requested);
         due |= !self.surface_occluded && self.skipped_frames.take_due(now);
+        due |= !self.surface_occluded && self.device_loss.take_due(now);
         // An expired retry is consumed here, as in the winit tick, so a frame
         // that keeps skipping re-arms it with a fresh delay instead of
         // finding the same overdue deadline every turn.
@@ -9719,10 +9750,15 @@ impl WgpuApp {
             .chain(self.list_deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
-                self.animations
+                self.device_loss
                     .deadline()
-                    .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
+                    .filter(|_| !self.surface_occluded),
             )
+            .chain(self.animations.deadline().filter(|_| {
+                !self.surface_occluded
+                    && self.retry_deadline().is_none()
+                    && !self.device_loss.lost()
+            }))
             .min();
         // The caret blinks only while a text field is focused, and the tree
         // is not dirty on a phase flip, so mark it for the next rebuild.
@@ -9763,6 +9799,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.bind_interaction();
+        self.watch_device();
         if self.surface_suspended || self.surface_zero_sized {
             return None;
         }
@@ -9779,6 +9816,7 @@ impl WgpuApp {
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = self.clock.now();
         let animation_changed = !self.surface_occluded
+            && !self.device_loss.lost()
             && self.retry_deadline().is_none()
             && self.animations.tick(&mut self.scene, now);
         if animation_changed {
@@ -9786,7 +9824,9 @@ impl WgpuApp {
         }
         if self.take_scheduled_redraw(now)
             || animation_changed
-            || (self.focus_ring_fade_in_progress() && !self.skipped_frames.waiting())
+            || (self.focus_ring_fade_in_progress()
+                && !self.skipped_frames.waiting()
+                && !self.device_loss.lost())
             || blink_restarted_from_clipboard
         {
             self.redraw_window();
@@ -9812,10 +9852,15 @@ impl WgpuApp {
             .chain(self.list_deadline())
             .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
-                self.animations
+                self.device_loss
                     .deadline()
-                    .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
+                    .filter(|_| !self.surface_occluded),
             )
+            .chain(self.animations.deadline().filter(|_| {
+                !self.surface_occluded
+                    && self.retry_deadline().is_none()
+                    && !self.device_loss.lost()
+            }))
             .min();
         if !focused {
             self.caret_blink_last_visible = None;

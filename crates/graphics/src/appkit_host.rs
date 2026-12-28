@@ -6,7 +6,7 @@
 //! (for example the Catalogue) drive the same [`AppKitHost`] through
 //! [`AppKitHooks`].
 use crate::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
-use crate::render::{AppKitRenderer, ApplicationRenderer};
+use crate::render::{report, AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
@@ -131,6 +131,7 @@ impl<'a> AppKitHost<'a> {
         event: AppKitEvent<'_>,
         hooks: &mut impl AppKitHooks,
     ) -> Result<(), MikuiError> {
+        self.watch_device();
         if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
             if self.keyboard.session().is_active() {
                 self.keyboard.focus_lost();
@@ -232,12 +233,14 @@ impl<'a> AppKitHost<'a> {
                 renderer.set_slug_font_medium(app.slug_font_id_medium());
             }
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
+            app.note_renderer(&renderer, true);
             matches!(outcome, Ok(RenderOutcome::Drawn))
         });
         let renderer = self.renderer.insert(renderer);
         changed?;
         self.owner.sync_text_input(&mut self.keyboard)?;
-        if outcome? == RenderOutcome::NeedsReconfigure {
+        let outcome = outcome?;
+        if outcome == RenderOutcome::NeedsReconfigure {
             renderer.resize(w, h);
         }
         // A scene-only app has no accessibility lease to publish, so its
@@ -247,12 +250,51 @@ impl<'a> AppKitHost<'a> {
         } else {
             frame.presented
         };
-        if !settled && fresh {
+        // A lost device brings its own next frame.
+        if !settled && fresh && outcome != RenderOutcome::DeviceLost {
             self.retry = true;
             self.window.wake_for_retry();
         }
         hooks.after_frame(self.window, frame.published);
+        self.tell_graphics_lost();
         Ok(())
+    }
+
+    /// A turn for a lost device, whatever the window's visibility: an old
+    /// device that stays held stops every new one.
+    fn watch_device(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        let released = renderer.release_lost_device();
+        let [w, h] = self.window.content_view().metrics().backing_size;
+        let visible = !self.window.is_occluded() && w >= 0.5 && h >= 0.5;
+        let app = self.owner.app().borrow();
+        app.note_renderer(renderer, visible);
+        // Another window may have brought the new device. And a loss found
+        // here needs a turn, which sets the timer of the next attempt.
+        let due = visible
+            && (released
+                || renderer
+                    .redraw_at()
+                    .is_some_and(|at| at <= std::time::Instant::now()));
+        drop(app);
+        if due {
+            self.window.request_redraw();
+        }
+        self.tell_graphics_lost();
+    }
+
+    fn tell_graphics_lost(&mut self) {
+        let reason = self
+            .renderer
+            .as_mut()
+            .and_then(|renderer| renderer.take_device_failure());
+        if let Some(reason) = reason {
+            // Not borrowed while the application's own code runs.
+            let handler = self.owner.app().borrow().device_loss.handler.clone();
+            report(handler.as_ref(), &reason);
+        }
     }
 
     /// One owner turn: the queued input or the host's changes, then any

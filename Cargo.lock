@@ -3054,6 +3054,8 @@ dependencies = [
  "tokio",
  "wasm-bindgen",
  "web-sys",
+ "wgpu",
+ "windows",
 ]
 
 [[package]]
