@@ -942,7 +942,7 @@ struct NativeFrame {
     /// texture's own pixels.
     image_textures: SharedImageTextures,
     /// The number of this window's last frame in the shared `image_textures`.
-    image_frame: Arc<std::sync::atomic::AtomicU64>,
+    image_frame: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
     /// round 8), built against the linear intermediate's format — same
     /// reasoning as [`Self::ui_pipeline`]/[`Self::image_pipeline`]. Unlike
@@ -1651,7 +1651,7 @@ impl NativeFrame {
             scrim: None,
             image_pipeline: scene.image.clone(),
             image_textures: shared.image_textures.clone(),
-            image_frame: Arc::default(),
+            image_frame: std::sync::Arc::default(),
             shadow_pipeline: scene.shadow.clone(),
             #[cfg(feature = "slug")]
             slug_adapter: scene.slug.clone(),
