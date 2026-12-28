@@ -3166,6 +3166,17 @@ fn apply_scroll_offsets(
     HashMap<NodeId, f32>,
     HashMap<NodeId, ScrollAreaViewport>,
 ) {
+    // As layout does, an unbordered scroll area adds no pixel.
+    let border_of = |id| {
+        let unbordered = tree
+            .presentation::<mikui_runtime::view_geometry::Unbordered>(id)
+            .is_some();
+        if unbordered {
+            0.0
+        } else {
+            border_width
+        }
+    };
     // #341 round 2: a nested `ScrollArea`'s descendants are also part of
     // its ancestor `ScrollArea`'s own subtree, so computing one
     // `ScrollArea`'s clamp *and* applying its `translate` before moving on
@@ -3240,7 +3251,7 @@ fn apply_scroll_offsets(
         // reflect any ancestor's shift. The real, final-position cache
         // (`viewports`, below) is built in a second pass, after
         // `pending_shifts` has been applied — see its own comment.
-        let viewport = ScrollAreaViewport::new(own_rect, 0.0, border_width);
+        let viewport = ScrollAreaViewport::new(own_rect, 0.0, border_of(scroll_id));
         let viewport_height = viewport.rect.size.height;
         // #513 review round 9: `mikui-layout` now folds the border into a
         // `ScrollArea`'s own padding (`LeafMeasure::scroll_area_inset`), so
@@ -3324,7 +3335,7 @@ fn apply_scroll_offsets(
         if let Some(final_rect) = node_rect(layout, scroll_id) {
             viewports.insert(
                 scroll_id,
-                ScrollAreaViewport::new(final_rect, corner_radius, border_width),
+                ScrollAreaViewport::new(final_rect, corner_radius, border_of(scroll_id)),
             );
         }
     }
@@ -4500,7 +4511,7 @@ fn walk_app_tree_inner_with_snapshot(
                 (parts.trigger, parts.panel),
                 width,
                 |size| {
-                    let placed = popover::place(
+                    let placed = popover::place_popup(
                         geo::Rect::new(
                             geo::Point::new(
                                 anchor.origin.x - visible.origin.x,

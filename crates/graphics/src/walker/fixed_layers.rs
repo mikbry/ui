@@ -560,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn intrinsic_fixed_panel_measures_again_after_side_fit_narrows_it() {
+    fn a_side_panel_without_room_moves_below_at_its_full_width() {
         let mut core = Mikui::new().child(
             View::new().class("w-80 p-4 flex flex-col items-center").child(
                 HoverCard::with_trigger(Button::new("More"))
@@ -602,11 +602,11 @@ mod tests {
         let panel_rect = rect(panel);
         let body_rect = rect(body);
         let trigger_rect = rect(trigger);
-        assert!(panel_rect.size.width < 256.0);
+        assert_eq!(panel_rect.size.width, 256.0);
+        assert!(panel_rect.origin.y >= trigger_rect.height_end());
         assert!(body_rect.size.height > 40.0);
         let clip = output.scroll_viewports[&viewport].rect;
         assert!((clip.height_end() - body_rect.height_end() - 10.0).abs() < 0.1);
-        assert!(panel_rect.intersect(trigger_rect).size.width <= 0.0);
         assert_eq!(
             crate::pointer::hit_test(&output.hit_tests, trigger_rect.center())
                 .unwrap()

@@ -96,7 +96,6 @@ const canvasSkips = new Map([
 // Sizes that differ because the content differs, not the placement. They are
 // differences like every other one; this says where they come from.
 const contentSizes = [
-  ['hover-card', 'hover-card demo: 100 high in DOM, 104 in the reference: the 4 px margin above its last line is missing'],
   ['kbd', 'kbd tooltip: 111 and 154 wide, 116.8 and 159.2 in the reference: its 12 px padding at the start is missing'],
   ['combobox', 'combobox basic: the field is 256 wide, 192 in the reference: the example sets a width'],
   ['combobox', 'combobox panels: 256 wide in basic and popup, 191 and 284 in the reference; heights differ in all three'],

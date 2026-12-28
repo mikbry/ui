@@ -6,6 +6,7 @@ use std::{
 };
 
 use mikui_core::{
+    components::overlay::{AnchorAlign, PanelPosition},
     geometry::{Point, Rect, Size},
     headless::{menu_list::MenuListItem, Dropdown, Focusable, KeyboardInteractable},
     input::Key,
@@ -286,6 +287,16 @@ impl Popup {
         viewport: Size,
         align_left: bool,
     ) -> Result<Rect, JsValue> {
+        if side == Side::Bottom {
+            // Left-aligned, or centred on the trigger.
+            let align = if align_left {
+                AnchorAlign::Start
+            } else {
+                AnchorAlign::Center
+            };
+            let position = PanelPosition::new(side, align, 4.0);
+            return place_menu(&self.element, anchor, position, viewport);
+        }
         let anchor = anchor.get_bounding_client_rect();
         let content = self.element.get_bounding_client_rect();
         let content_size = Size::new(content.width() as f32, content.height() as f32);
@@ -312,6 +323,39 @@ impl Popup {
             .set_property("top", &format!("{}px", rect.origin.y))?;
         Ok(rect)
     }
+}
+
+/// Place a menu against its trigger and cut it to the height left there.
+pub(crate) fn place_menu(
+    menu: &HtmlElement,
+    trigger: &HtmlElement,
+    mut position: PanelPosition,
+    viewport: Size,
+) -> Result<Rect, JsValue> {
+    let style = menu.style();
+    // Measure without the last limit; keep the reader's place in the list.
+    let scroll = menu.scroll_top();
+    style.set_property("max-height", "none")?;
+    let anchor = trigger.get_bounding_client_rect();
+    let content = menu.get_bounding_client_rect();
+    position.limit_height = true;
+    let rect = position
+        .place(
+            Rect::new(
+                Point::new(anchor.x() as f32, anchor.y() as f32),
+                Size::new(anchor.width() as f32, anchor.height() as f32),
+            ),
+            Size::new(content.width() as f32, content.height() as f32),
+            Rect::new(Point::ZERO, viewport),
+        )
+        .rect;
+    style.set_property("box-sizing", "border-box")?;
+    style.set_property("overflow-y", "auto")?;
+    style.set_property("max-height", &format!("{}px", rect.size.height))?;
+    style.set_property("left", &format!("{}px", rect.origin.x))?;
+    style.set_property("top", &format!("{}px", rect.origin.y))?;
+    menu.set_scroll_top(scroll);
+    Ok(rect)
 }
 
 struct Projection {

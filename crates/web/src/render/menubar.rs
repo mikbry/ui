@@ -6,11 +6,14 @@ use std::{
 };
 
 use mikui_core::{
-    components::menubar,
-    geometry::{Point, Rect, Size},
+    components::{
+        menubar,
+        overlay::{AnchorAlign, PanelPosition},
+    },
+    geometry::Size,
     headless::{Menubar, MenubarFocus, MenubarKeyResult, MenubarSelection},
     input::Key,
-    overlay::{place_anchored, Anchor, Side},
+    overlay::Side,
 };
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -20,7 +23,7 @@ use web_sys::{
 };
 
 use super::windowed::{listen_for_element, AttachedListener};
-use crate::{dialog::claim_popup_backdrop, utils::event_path};
+use crate::{dialog::claim_popup_backdrop, dropdown::place_menu, utils::event_path};
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
 
@@ -152,33 +155,17 @@ impl Projection {
         let Some(viewport) = viewport else {
             return Ok(());
         };
-        let anchor = menu.trigger.get_bounding_client_rect();
-        let popup = menu.popup.get_bounding_client_rect();
-        let size = Size::new(popup.width() as f32, popup.height() as f32);
-        let width = viewport.client_width() as f32;
-        let x = if menu.trigger.matches(":dir(rtl)")? {
-            anchor.right() as f32 - size.width
-        } else {
-            anchor.left() as f32
-        };
-        // A virtual anchor aligns the popup's leading edge to the trigger.
-        // Shared placement still handles viewport flipping and clamping.
-        let rect = place_anchored(
-            Anchor::Element(Rect::new(
-                Point::new(x, anchor.y() as f32),
-                Size::new(size.width, anchor.height() as f32),
-            )),
-            size,
-            Side::Bottom,
-            4.0,
-            Size::new(width, viewport.client_height() as f32),
-        );
-        menu.popup
-            .style()
-            .set_property("left", &format!("{}px", rect.origin.x))?;
-        menu.popup
-            .style()
-            .set_property("top", &format!("{}px", rect.origin.y))?;
+        let mut position = PanelPosition::new(Side::Bottom, AnchorAlign::Start, 4.0);
+        position.rtl = menu.trigger.matches(":dir(rtl)")?;
+        place_menu(
+            &menu.popup,
+            &menu.trigger,
+            position,
+            Size::new(
+                viewport.client_width() as f32,
+                viewport.client_height() as f32,
+            ),
+        )?;
         Ok(())
     }
 
