@@ -2,7 +2,7 @@
 // as the DOM pane, then one fault at a time is injected into it, and each must
 // be reported. Run ./build.sh first: node verify-viewer-comparison.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runComparison } from './compare-viewer.mjs';
@@ -75,6 +75,37 @@ try {
     found('demo', f => f.property === 'colour' && f.actual === 'rgb(200 0 0)');
     found('action', f => (f.property === 'x' && f.actual - f.expected === 12) || (f.property === 'place' && f.actual === 'moved 12 right, 0 down'));
     found('basic', f => f.property === 'presence' && f.actual === 'missing' && f.part.startsWith('text '));
+  });
+
+  await check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
+    // A box of its own in the DOM pane, added to the first row.
+    const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">
+      <div style="width:100px;overflow:hidden;white-space:nowrap;font:14px monospace;color:rgba(255,255,255,0.5)">shown words and hidden ones</div>
+      <div data-slot="rule" role="none" style="width:200px;height:1px;background:rgb(9,9,9)"></div></div>`;
+    const added = `addEventListener('DOMContentLoaded', () => new MutationObserver((_, observer) => {
+      const row = document.querySelector('[data-example="demo"]');
+      if (!row) return;
+      observer.disconnect();
+      row.insertAdjacentHTML('beforeend', ${JSON.stringify(box)});
+      row.addEventListener('click', () => { row.style.height = '300px'; }, true);
+    }).observe(document, { childList: true, subtree: true }));`;
+    const got = await run({ components: ['alert-dialog'], states: ['open'], reads: true, dom: { script: added } });
+    const read = state => JSON.parse(readFileSync(join(outDir, 'reads', 'alert-dialog', `demo-light-${state}-dom.json`), 'utf8'));
+    const rest = read('rest');
+    const probe = rest.controls.find(c => c.slot === 'probe');
+    assert.deepEqual(probe.border.edges.map(e => e.width), [0, 0, 3, 0]);
+    const clipped = rest.texts.find(t => t.clipped);
+    assert.deepEqual([clipped?.text, clipped?.clipped], ['shown words', 'shown words and hidden ones']);
+    assert.ok(clipped.width <= 100, `clipped width ${clipped.width}`);
+    assert.ok(clipped.full[1] > 100, 'the whole of a clipped line has no extent');
+    assert.ok(rest.controls.some(c => c.kind === 'rule'), 'a part with a slot and no role of its own is left out');
+    assert.deepEqual(clipped.ground, [0, 0, 100]);
+    assert.ok(of(got.structure, 'dom').some(r => r.example === 'demo' && r.state === 'open' && r.findings?.some(f => f.part === 'example' && f.property === 'height')),
+      'the grown row is not reported');
+    // The line that the reference draws between two rows hides nothing of the page behind them.
+    const below = readdirSync(join(outDir, 'reads', 'alert-dialog')).filter(f => f.endsWith('rest-reference.json') && !f.startsWith('demo-'));
+    const texts = below.flatMap(f => JSON.parse(readFileSync(join(outDir, 'reads', 'alert-dialog', f), 'utf8')).texts);
+    assert.ok(texts.length && texts.every(t => t.ground), 'a reference text has no surface');
   });
 
   await check('a component taller than the largest texture is measured in batches', async () => {

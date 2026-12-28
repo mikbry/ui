@@ -278,15 +278,35 @@ and the controls and `data-slot` parts; the WebGPU pane is what its canvas
 paints together with the page's elements over it. What is for screen readers
 only, and what a scroll container clips away, is left out on both sides.
 
-Compared, relative to the example's row: which texts and controls exist, reading
-order, rows, columns and alignment, the box of each control, the place of each
-text, font size and weight, text colour, and the border of a control. A place or
-size up to 1 px is the same, up to 3 px `small` and more `wrong`; a colour up to
-3 of 255, up to 16 and more. Any other font size or weight is `wrong`, as is a
-missing or extra part. Texts that a renderer cuts differently are joined first,
-and what moved together is one finding. A value one side cannot state is listed
-as not compared: the border of a control on the canvas, menu items there, and an
-edge drawn as a shadow. The rules are in
+Compared, relative to the example's row: which texts and parts exist, reading
+order, rows, columns and alignment, the box of each control and part, the place
+and width of each text, font size and weight, the spaces inside a text, text
+colour, and the width and colour of each of the four edges of a border. A place
+or size up to 1 px is the same, up to 3 px `small` and more `wrong`; the width of
+a text is the same up to 1.5 px, because the two renderers measure up to 1 px
+differently. A colour is the same up to 3 of 255, `small` up to 16 and `wrong`
+beyond. Any other font size or weight is `wrong`, as is a missing or extra part
+and a space lost or added. A text with another size, weight, spacing or line
+break has no second finding for its width. Texts that a renderer cuts
+differently are joined first, a space at a cut being no difference, and what
+moved together is one finding, with the worst severity and the largest move.
+
+Both DOM panes name parts by `data-slot`, so a named part that one of them lacks
+is a finding. A part that paints nothing of its own and does not act is a
+wrapper: without a partner it is not compared, nor is a part that only a role
+names, such as a table cell. A part drawn without a `data-slot`, such as a line
+or an icon, counts as missing. What the two panes name
+differently is paired by slot or by box. Of a line that is clipped in part, the
+words whose middle is visible are compared. A colour with alpha is laid on the
+surface behind its item before it is compared with a solid one.
+
+A value one side cannot state is listed as not compared: the border of a control
+on the canvas, the parts that the canvas has no name for, an edge drawn as a
+shadow, a line that the canvas states whole and the reference clips, and a
+translucent colour over an unknown surface (the canvas, a picture or a
+gradient). The surface is that of the element and its ancestors: what another
+element paints behind it is not seen. A field's value that the field itself cuts
+is stated whole. The rules are in
 [viewer-structure.mjs](viewer-structure.mjs).
 
 `table.md` has the counts per component and the worst findings in words, and

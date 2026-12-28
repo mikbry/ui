@@ -7,6 +7,16 @@ import { paintedStyle, parse } from './measured/style.mjs';
 export const CANVAS_HIDDEN = ['canvas', '#result', '#fallback', '[data-mikui-focus-sentinel]', '[data-mikui-canvas-link]',
   '[data-mikui-canvas-file-input]', '[data-mikui-canvas-text-input]'].join(',');
 
+/** The boxes of the examples `ids`. Runs in the page. */
+export function domRows(ids) {
+  return ids.map(id => {
+    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    return { id, x: r.x, y: r.y, width: r.width, height: r.height };
+  }).filter(Boolean);
+}
+
 // Runs in the page, on its elements.
 function readDom(parse, paintedStyle, skip) {
   const colour = (value, opacity) => {
@@ -29,6 +39,41 @@ function readDom(parse, paintedStyle, skip) {
     return false;
   };
   const shown = el => !skipped(el) && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !unseen(el);
+  const painted = value => parse([value])[0][3] > 0;
+  // The colour behind what `el` draws: its background and those below it. Null where that is not known:
+  // over a picture or a gradient, and on the canvas page where only the canvas is behind.
+  const surfaceOf = el => {
+    // What is inside a group with an opacity lies over what is behind the group.
+    let from = el;
+    for (let node = el; node && node !== document.body; node = node.parentElement) if (Number(getComputedStyle(node).opacity) < 1) from = node.parentElement;
+    const layers = [];
+    for (let node = from; node; node = node.parentElement) {
+      if (skip && (node === document.body || node === document.documentElement)) return null;
+      const s = getComputedStyle(node);
+      // An image 1px thin that is not repeated is a line, as between two rows, and hides nothing.
+      const line = s.backgroundRepeat === 'no-repeat' && s.backgroundSize.split(' ').includes('1px');
+      if (s.backgroundImage && s.backgroundImage !== 'none' && !line) return null;
+      const layer = colour(s.backgroundColor, 1);
+      if (layer[3]) layers.push(layer);
+      if (layer[3] === 1) break;
+    }
+    return layers.reverse().reduce((under, [r, g, b, a]) => [r, g, b].map((v, i) => Math.round(v * a + under[i] * (1 - a))), [255, 255, 255]);
+  };
+  // Whether `el` itself shows anything, its text and children aside. A wrapper does not.
+  const paints = el => {
+    if (el instanceof SVGElement || ['img', 'canvas', 'video', 'input', 'select', 'textarea', 'hr', 'progress'].includes(el.localName)) return true;
+    return [null, '::before', '::after'].some(pseudo => {
+      const s = getComputedStyle(el, pseudo);
+      if (pseudo && ['none', 'normal'].includes(s.content)) return false;
+      return painted(s.backgroundColor) || s.backgroundImage !== 'none'
+        || ['Top', 'Right', 'Bottom', 'Left'].some(side => s[`border${side}Style`] !== 'none' && parseFloat(s[`border${side}Width`]) > 0 && painted(s[`border${side}Color`]))
+        || (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && painted(s.outlineColor))
+        || shadows(s).some(({ lengths, color }) => lengths.some(Boolean) && painted(color));
+    });
+  };
+  const shadows = s => (s.boxShadow === 'none' ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(shadow => ({
+    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(),
+  })));
   // The boxes that clip `el`, its own included, along its containing blocks.
   const clipsOf = el => {
     const clips = [];
@@ -44,6 +89,16 @@ function readDom(parse, paintedStyle, skip) {
   };
   const meets = (r, clips) => clips.every(c => r.x < c.right && r.x + r.width > c.left && r.y < c.bottom && r.y + r.height > c.top);
 
+  // A word of which the middle is clipped away is not visible.
+  const visible = (r, clips) => clips.every(c => {
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return x >= c.left && x <= c.right && y >= c.top && y <= c.bottom;
+  });
+  const boxOf = rects => {
+    const x = Math.min(...rects.map(r => r.x)), y = Math.min(...rects.map(r => r.y));
+    return { x, y, width: Math.max(...rects.map(r => r.x + r.width)) - x, height: Math.max(...rects.map(r => r.y + r.height)) - y };
+  };
+
   // One entry per line of a text node, from the boxes of its words.
   const range = document.createRange();
   const rectsOf = (node, from, to) => {
@@ -55,14 +110,9 @@ function readDom(parse, paintedStyle, skip) {
     const lines = [];
     const add = (piece, r, spaced) => {
       const line = lines.at(-1);
-      if (!line || Math.abs(r.y + r.height / 2 - line.y - line.height / 2) > r.height / 2) {
-        lines.push({ text: piece, x: r.x, y: r.y, width: r.width, height: r.height });
-        return;
-      }
-      line.text += (spaced ? ' ' : '') + piece;
-      const right = Math.max(line.x + line.width, r.right);
-      line.x = Math.min(line.x, r.x);
-      line.width = right - line.x;
+      const part = { piece, spaced, x: r.x, y: r.y, width: r.width, height: r.height };
+      if (!line || Math.abs(r.y + r.height / 2 - line[0].y - line[0].height / 2) > r.height / 2) lines.push([part]);
+      else line.push(part);
     };
     for (const word of node.data.matchAll(/\S+/g)) {
       const rects = rectsOf(node, word.index, word.index + word[0].length);
@@ -75,6 +125,15 @@ function readDom(parse, paintedStyle, skip) {
       }
     }
     return lines;
+  };
+  // A line of which a part is clipped keeps the words that are visible, and states the whole in `clipped`.
+  const seen = (parts, clips, how) => {
+    const words = list => transformed(list.map((p, i) => (i && p.spaced ? ' ' : '') + p.piece).join(''), how);
+    const kept = parts.filter(p => visible(p, clips));
+    if (kept.length === parts.length) return { text: words(parts), ...boxOf(parts) };
+    const box = boxOf(kept.length ? kept : parts), whole = boxOf(parts);
+    // `full` is the left edge of the whole line, from that of the box, and its width.
+    return { text: words(kept), ...box, clipped: words(parts), full: [whole.x - box.x, whole.width] };
   };
   const transformed = (text, how) => (how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase()
     : how === 'capitalize' ? text.replace(/(^|\s)(\S)/g, (_, space, c) => space + c.toUpperCase()) : text);
@@ -94,8 +153,9 @@ function readDom(parse, paintedStyle, skip) {
     const lines = linesOf(node);
     if (!lines.length) continue;
     const style = styleOf(el), clips = clipsOf(el), how = getComputedStyle(el).textTransform;
-    for (const line of lines) {
-      if (meets(line, clips)) texts.push({ ...line, text: transformed(line.text, how), ...style, block: blockOf(el) });
+    const ground = surfaceOf(el);
+    for (const parts of lines) {
+      if (meets(boxOf(parts), clips)) texts.push({ ...seen(parts, clips, how), ...style, ground, block: blockOf(el) });
     }
   }
 
@@ -142,7 +202,11 @@ function readDom(parse, paintedStyle, skip) {
         text: line, x: left + (align === 'left' ? 0 : align === 'right' ? width - wide : (width - wide) / 2),
         y: el.localName === 'textarea' ? top + i * lineHeight : top + (height - lineHeight) / 2, width: wide, height: lineHeight,
       };
-      if (line && meets(place, clips)) texts.push({ ...place, ...style, role: placeholder ? 'placeholder' : 'value', block: `field ${n}` });
+      // A text that the field cuts is as wide as the field, whatever the text measures.
+      const capped = measure.measureText(line).width > width;
+      if (line && meets(place, clips)) {
+        texts.push({ ...place, ...style, ...(capped && { capped }), ground: surfaceOf(el), role: placeholder ? 'placeholder' : 'value', block: `field ${n}` });
+      }
     });
   }
 
@@ -157,20 +221,24 @@ function readDom(parse, paintedStyle, skip) {
     if (role === 'textbox') kind = 'input';
     // A transparent native select over what is seen is still the control.
     const unseenSelect = tag === 'select' && !shown(el) && !skipped(el) && el.checkVisibility({ visibilityProperty: true }) && !unseen(el);
-    if (!kind || ['presentation', 'none', 'generic', 'img'].includes(kind) || !(unseenSelect || shown(el))) continue;
+    // A role that says "nothing here" does not take a part its name.
+    if (['presentation', 'none', 'generic', 'img'].includes(kind)) kind = slot;
+    if (!kind || !(unseenSelect || shown(el))) continue;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el.parentElement))) continue;
     const s = getComputedStyle(el);
-    const width = s.borderTopStyle === 'none' ? 0 : parseFloat(s.borderTopWidth) || 0;
-    const color = width ? colour(s.borderTopColor, paintedStyle(el).opacity) : null;
-    // An edge that is a shadow is not a border, and not the lack of one.
-    const ring = !color?.[3] && s.boxShadow.split(/,(?![^(]*\))/).some(shadow => {
-      const [x, y, blur, spread] = shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [];
-      return x === 0 && y === 0 && blur === 0 && spread > 0 && parse([shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim()])[0][3] > 0;
+    const edges = ['Top', 'Right', 'Bottom', 'Left'].map(side => {
+      const width = s[`border${side}Style`] === 'none' ? 0 : parseFloat(s[`border${side}Width`]) || 0;
+      const color = width ? colour(s[`border${side}Color`], paintedStyle(el).opacity) : null;
+      return color?.[3] ? { width, color } : { width: 0, color: null };
     });
+    // An edge that is a shadow is not a border, and not the lack of one.
+    const ring = !edges.some(edge => edge.width) && shadows(s).some(({ lengths: [x, y, blur, spread], color }) => x === 0 && y === 0 && blur === 0 && spread > 0 && painted(color));
+    const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
     controls.push({
       kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
-      ...box(r), border: unseenSelect ? 'unseen' : ring ? 'ring' : color?.[3] ? { width, color } : { width: 0, color: null },
+      ...box(r), border: unseenSelect ? 'unseen' : ring ? 'ring' : alike ? edges[0] : { edges },
+      ground: surfaceOf(el), ...(!paints(el) && { bare: true }),
     });
   }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
@@ -218,13 +286,15 @@ function readCanvas(api) {
 }
 
 const DOM = skip => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)})`;
+// The rows with the texts and controls: opening or choosing can move and grow a row.
+const DOM_PAGE = ids => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('')} })`;
 
 /**
- * `{ rows, texts, controls }` of a loaded pane. `rows` are those of the pane
- * (`{ id, x, y, width, height }`); the canvas page is asked for them again.
+ * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
+ * the pane when it was loaded, of which only the ids are used.
  */
 export async function readPage(pane, rows) {
-  if (!pane.canvas) return { rows, ...await pane.page.evaluate(DOM('')) };
+  if (!pane.canvas) return pane.page.evaluate(DOM_PAGE(rows.map(row => row.id)));
   const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
   // Reading the painted texts draws the frame again.
   await pane.settle();

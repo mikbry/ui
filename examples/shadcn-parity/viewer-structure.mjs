@@ -7,6 +7,9 @@ import { THRESHOLDS } from './viewer-diff.mjs';
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
 export const PLACE_SMALL = 3;
+// Widths of a text. Of 2,246 equal texts in the same size and weight, two DOM
+// panes measured none differently and the two renderers none by more than 1 px.
+export const WIDTH_SAME = 1.5;
 // The largest channel difference of a colour, out of 255.
 export const COLOUR_SAME = 3;
 export const COLOUR_SMALL = 16;
@@ -19,11 +22,12 @@ const SHIFTED = 3;
 const ALIKE = 4;
 // The same for parts that are missing or extra.
 const ABSENT = 6;
-// Parts that a pane must have, whatever it calls its containers; and those of
-// them that the canvas inspection can name.
+// Parts that are a missing one without a partner even when they paint nothing;
+// and those that the canvas inspection can name, which names no other.
 const INTERACTIVE = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'tab', 'menuitem', 'option']);
 const CANVAS_NAMED = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'option']);
-// Wrappers that paint nothing of their own: one without a partner is not a missing part.
+// Wrappers that paint nothing of their own, by kind or as the read states it
+// (`bare`): one without a partner is not a missing part.
 const WRAPPERS = new Set(['group']);
 const PRESENT = 'present';
 const MISSING = 'missing';
@@ -144,6 +148,30 @@ function pairEqual(reference, pane) {
   return pairs;
 }
 
+/** Neighbours on a line in the order they are read. */
+const inOrder = items => (items.some(t => rtl(t.text)) ? [...items].reverse() : items);
+
+/** Where the text of `item` has spaces and where its parts are cut, by the letters before each place. */
+function gapsOf(item) {
+  const spaces = new Set(), cuts = new Set();
+  let letters = 0;
+  for (const { text } of item.parts ?? [item]) {
+    if (letters) cuts.add(letters);
+    for (const [i, word] of text.trim().split(/\s+/).entries()) {
+      if (i) spaces.add(letters);
+      letters += word.length;
+    }
+  }
+  return { spaces, cuts };
+}
+
+/** Whether a space inside one item is not there on the other side. At a cut it says nothing. */
+function spacedOtherwise(a, b) {
+  const [x, y] = [a, b].map(gapsOf);
+  const lost = (from, to) => [...from.spaces].some(at => !to.spaces.has(at) && !to.cuts.has(at));
+  return lost(x, y) || lost(y, x);
+}
+
 /** Every run of neighbours on a line, by the text it joins to. */
 function runsOf(texts) {
   const runs = new Map();
@@ -151,8 +179,7 @@ function runsOf(texts) {
     for (let from = 0; from < line.length; from++) {
       for (let to = from + 1; to <= Math.min(line.length, from + 12); to++) {
         const items = line.slice(from, to);
-        const ordered = items.some(t => rtl(t.text)) ? [...items].reverse() : items;
-        const key = squash(ordered.map(t => t.text).join(''));
+        const key = squash(inOrder(items).map(t => t.text).join(''));
         if (!runs.has(key)) runs.set(key, []);
         runs.get(key).push(items);
       }
@@ -167,7 +194,8 @@ function joined(items) {
   const main = items.reduce((a, b) => (b.text.length > a.text.length ? b : a));
   const x = Math.min(...items.map(t => t.x)), y = Math.min(...items.map(t => t.y));
   return {
-    ...main, text: items.map(t => t.text).join(' '), x, y,
+    ...main, text: items.map(t => t.text).join(' '), parts: inOrder(items), x, y,
+    ...(items.some(t => t.capped) && { capped: true }),
     width: Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
   };
 }
@@ -207,6 +235,31 @@ function pairWrapped(reference, pane) {
     wrapped.push([lines, other]);
   }
   return { wrapped, reference: reference.filter(t => !taken.has(t)), pane: pane.filter(t => !taken.has(t)) };
+}
+
+/**
+ * Takes from both sides the texts that are clipped on one and stated whole by
+ * the canvas on the other: what of them is visible there is not known.
+ */
+function pairClipped(reference, pane, canvas, notCompared) {
+  const taken = new Set();
+  const bare = text => squash(text).replace(/(…|\.\.\.)$/, '');
+  for (const [list, others] of canvas ? [[reference, pane], [pane, reference]] : []) {
+    for (const item of list.filter(t => t.clipped)) {
+      const whole = bare(item.clipped);
+      // Where the whole line lies, of which the box is the visible part.
+      const [from, width] = item.full ?? [0, item.width];
+      const left = item.x + from;
+      const [other] = others.filter(t => !taken.has(t) && !t.clipped && Math.abs(cy(t) - cy(item)) <= Math.max(t.height, item.height) / 2
+        && t.x < left + width && t.x + t.width > left && bare(t.text) && (whole.includes(bare(t.text)) || bare(t.text).includes(whole)))
+        .sort((a, b) => Math.abs(a.x - left) - Math.abs(b.x - left));
+      if (!other) continue;
+      taken.add(item).add(other);
+      notCompared('the canvas states a line whole that is clipped in part');
+    }
+  }
+  // A clipped line with nothing visible has no text to compare.
+  return [reference, pane].map(list => list.filter(t => !taken.has(t) && t.text));
 }
 
 /** The smallest of the controls that holds the text. */
@@ -256,26 +309,65 @@ function pairWrappers(a, b) {
   return found;
 }
 
-/** Controls of each kind. */
+/**
+ * Parts with one slot under two kinds, where neither side has it under both:
+ * a role names one of them, and the slot says which part it is.
+ */
+function pairSlots(a, b) {
+  const found = [];
+  const named = (list, c) => list.some(other => other.kind === c.kind && other.slot === c.slot);
+  const only = (list, others) => list.filter(c => c.slot && !INTERACTIVE.has(c.kind) && !named(others, c));
+  for (const x of only(a, b)) nearest([x], only(b, a).filter(y => y.slot === x.slot && !found.flat().includes(y)), found);
+  return found;
+}
+
+/**
+ * Parts that two DOM panes name differently: the same slot under another kind,
+ * or the same box. Not asked of what acts: there the kind is part of it.
+ */
+function pairOtherKinds(a, b) {
+  const found = [];
+  const free = list => list.filter(c => !INTERACTIVE.has(c.kind) && !found.flat().includes(c));
+  for (const x of free(a)) if (x.slot) nearest([x], free(b).filter(y => y.slot === x.slot), found);
+  for (const x of free(a)) {
+    nearest([x], free(b).filter(y => ['x', 'y', 'width', 'height'].every(side => Math.abs(x[side] - y[side]) <= PLACE_SMALL)), found);
+  }
+  return found;
+}
+
+/** Controls of each kind, then what is left over across kinds. */
 function pairControls(reference, pane, texts, canvas, notCompared) {
   const pairs = [], missing = [], extra = [];
-  const others = grouped(pane, c => c.kind);
-  const own = grouped(reference, c => c.kind);
+  const slotted = canvas ? [] : pairSlots(reference, pane);
+  pairs.push(...slotted);
+  const taken = new Set(slotted.flat());
+  const others = grouped(pane.filter(c => !taken.has(c)), c => c.kind);
+  const own = grouped(reference.filter(c => !taken.has(c)), c => c.kind);
+  const alone = [[], []];
   for (const kind of new Set([...own.keys(), ...others.keys()])) {
     const a = own.get(kind) ?? [], b = others.get(kind) ?? [];
-    const unnamed = !INTERACTIVE.has(kind) || (canvas && !CANVAS_NAMED.has(kind));
-    if (unnamed && (!a.length || !b.length)) {
+    if (canvas && !CANVAS_NAMED.has(kind) && (!a.length || !b.length)) {
       notCompared(a.length ? `the pane names no "${kind}" part` : `the reference names no "${kind}" part`);
       continue;
     }
-    const found = WRAPPERS.has(kind) ? pairWrappers(a, b) : pairOneKind(a, b, texts);
+    // What paints nothing has a box and no more to go by: a label of one holds those of the ones inside it.
+    const wrapper = WRAPPERS.has(kind) || (!INTERACTIVE.has(kind) && [...a, ...b].every(c => c.bare));
+    const found = wrapper ? pairWrappers(a, b) : pairOneKind(a, b, texts);
     const paired = new Set(found.flat());
     pairs.push(...found);
-    const alone = [a.filter(c => !paired.has(c)), b.filter(c => !paired.has(c))];
-    if (WRAPPERS.has(kind)) alone.flat().forEach(() => notCompared(`a "${kind}" wrapper has no partner`));
-    else {
-      missing.push(...alone[0]);
-      extra.push(...alone[1]);
+    [a, b].forEach((list, i) => alone[i].push(...list.filter(c => !paired.has(c))));
+  }
+  const across = canvas ? [] : pairOtherKinds(...alone);
+  pairs.push(...across);
+  const paired = new Set(across.flat());
+  for (const [i, list] of [missing, extra].entries()) {
+    for (const c of alone[i].filter(c => !paired.has(c))) {
+      if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
+      else if (INTERACTIVE.has(c.kind)) list.push(c);
+      else if (c.bare) notCompared(`a "${c.kind}" wrapper has no partner`);
+      // Only a slot names a part in both DOM panes: a cell or a status by its role does not.
+      else if (!c.slot) notCompared(`a "${c.kind}" part with a role and no slot has no partner`);
+      else list.push(c);
     }
   }
   return { pairs, missing, extra };
@@ -292,11 +384,22 @@ const controlName = (c, controls) => {
 };
 const colourWords = ([r, g, b, a]) => `rgb(${r} ${g} ${b}${a < 1 ? ` / ${a}` : ''})`;
 const over = ([r, g, b, a], ground) => [r, g, b].map((v, i) => v * a + ground[i] * (1 - a));
-/** A colour with alpha and the solid colour it gives on the page's background are alike. */
-function colourLevel(a, b, ground) {
-  const [x, y] = Math.abs(a[3] - b[3]) * 255 > COLOUR_SAME ? [over(a, ground), over(b, ground)] : [a, b];
+const UNKNOWN_SURFACE = 'the surface behind a translucent colour is not known';
+/**
+ * A colour with alpha and the solid colour it gives on the surface behind its
+ * item (`ground`) are alike. Null when the same, `unknown` without a surface.
+ */
+function colourLevel(a, b, groundA, groundB) {
+  let [x, y] = [a, b];
+  if (Math.abs(a[3] - b[3]) * 255 > COLOUR_SAME) {
+    if ((a[3] < 1 && !groundA) || (b[3] < 1 && !groundB)) return 'unknown';
+    [x, y] = [[a, groundA], [b, groundB]].map(([c, ground]) => (c[3] < 1 ? over(c, ground) : c.slice(0, 3)));
+  }
   return level(Math.max(...x.map((v, i) => Math.abs(v - y[i]) * (i === 3 ? 255 : 1))), COLOUR_SAME, COLOUR_SMALL);
 }
+const SIDES = ['top', 'right', 'bottom', 'left'];
+// A border that is alike on all four edges is stated once.
+const edgesOf = border => border.edges ?? SIDES.map(() => border);
 const worse = (...levels) => (levels.includes('wrong') ? 'wrong' : levels.includes('small') ? 'small' : null);
 
 /**
@@ -364,7 +467,7 @@ export function compareStructure(reference, pane) {
   const [row] = reference.rows, [paneRow] = pane.rows;
   add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
 
-  const wrapped = pairWrapped(reference.texts, pane.texts);
+  const wrapped = pairWrapped(...pairClipped(reference.texts, pane.texts, pane.canvas, notCompared));
   const equal = pairEqual(wrapped.reference, wrapped.pane);
   const used = new Set(equal.flat());
   const cut = pairRuns(wrapped.reference.filter(t => !used.has(t)), wrapped.pane.filter(t => !used.has(t)));
@@ -372,6 +475,9 @@ export function compareStructure(reference, pane) {
   for (const [a, b] of wrapped.wrapped) {
     const [expected, actual] = a.length === b.length ? [a, b].map(lines => lines.map(t => t.text).join(' / ')) : [a.length, b.length];
     add(textName(a[0]), 'lines', expected, actual, 'wrong');
+    // A line break is a cut.
+    const [here, there] = [a, b].map(lines => ({ text: lines.map(t => t.text).join(' '), parts: lines.flatMap(t => t.parts ?? [t]) }));
+    if (spacedOtherwise(here, there)) add(textName(a[0]), 'text', here.text, there.text, 'wrong');
   }
   for (const t of cut.reference) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
   for (const t of cut.pane) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
@@ -388,8 +494,15 @@ export function compareStructure(reference, pane) {
     for (const [property, key] of [['font size', 'size'], ['font weight', 'weight']]) {
       if (a[key] !== b[key]) styles.push({ name, label: a.text, property, expected: a[key], actual: b[key], level: 'wrong' });
     }
-    const how = colourLevel(a.color, b.color, reference.background);
-    if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
+    const spaced = spacedOtherwise(a, b);
+    if (spaced) add(name, 'text', a.text, b.text, 'wrong');
+    // Another size, weight, spacing or cut explains another width.
+    else if (a.size === b.size && a.weight === b.weight && ![a, b].some(t => t.clipped || t.capped)) {
+      add(name, 'width', round(a.width), round(b.width), level(Math.abs(b.width - a.width), WIDTH_SAME, PLACE_SMALL));
+    }
+    const how = colourLevel(a.color, b.color, a.ground, b.ground);
+    if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
+    else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
   const controls = pairControls(reference.controls, pane.controls, texts, pane.canvas, notCompared);
@@ -416,9 +529,19 @@ export function compareStructure(reference, pane) {
       notCompared(hidden === 'ring' ? 'the edge of a control is a shadow, not a border' : 'a transparent control has no border of its own');
       continue;
     }
-    add(name, 'border width', a.border.width, b.border.width, a.border.width === b.border.width ? null : 'wrong');
-    if (a.border.color && b.border.color) {
-      add(name, 'border colour', colourWords(a.border.color), colourWords(b.border.color), colourLevel(a.border.color, b.border.color, reference.background));
+    const [here, there] = [a.border, b.border].map(edgesOf);
+    const widths = here.map((edge, i) => ({ expected: edge.width, actual: there[i].width, how: edge.width === there[i].width ? null : 'wrong' }));
+    const colours = here.map((edge, i) => {
+      if (!edge.color || !there[i].color) return {};
+      const how = colourLevel(edge.color, there[i].color, a.ground, b.ground);
+      if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
+      return { expected: colourWords(edge.color), actual: colourWords(there[i].color), how: how === 'unknown' ? null : how };
+    });
+    for (const [property, list] of [['width', widths], ['colour', colours]]) {
+      const alike = list.every(f => f.expected === list[0].expected && f.actual === list[0].actual && f.how === list[0].how);
+      for (const [i, f] of (alike ? list.slice(0, 1) : list).entries()) {
+        add(name, alike ? `border ${property}` : `border ${SIDES[i]} ${property}`, f.expected, f.actual, f.how);
+      }
     }
   }
 
@@ -431,8 +554,9 @@ export function compareStructure(reference, pane) {
     const together = first.alone ? [] : moved.filter(p => !p.alone && Math.abs(p.dx - first.dx) <= PLACE_SAME && Math.abs(p.dy - first.dy) <= PLACE_SAME);
     if (together.length >= SHIFTED) {
       for (const p of together) moved.splice(moved.indexOf(p), 1);
+      const far = together.reduce((a, b) => (Math.hypot(b.dx, b.dy) > Math.hypot(a.dx, a.dy) ? b : a));
       add(`${together.length} texts and controls (${listed([...new Set(together.map(p => p.label))])})`, 'place',
-        'as in the reference', `moved ${round(first.dx)} right, ${round(first.dy)} down`, worse(placeLevel(first.dx), placeLevel(first.dy)));
+        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])));
       continue;
     }
     moved.shift();
@@ -446,8 +570,8 @@ export function compareStructure(reference, pane) {
     for (const group of grouped(list, s => `${s.property}|${s.expected}|${s.actual}`).values()) {
       if (group.length < from) findings.push(...group.map(({ name, label, ...s }) => ({ part: name, ...s })));
       else {
-        const { property, expected, actual, level: how } = group[0];
-        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, how);
+        const { property, expected, actual } = group[0];
+        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)));
       }
     }
   }

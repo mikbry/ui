@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
+import { readPage } from './structure-read.mjs';
 import { compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
@@ -134,7 +136,18 @@ test('a colour up to 3 of 255 is the same, up to 16 small, more is wrong', () =>
   const level = color => compare([[text('a', 10)]], [[text('a', 10, 40, { color })]]).findings.map(f => f.level);
   assert.deepEqual([3, 4, 16, 17].map(v => level([v, 0, 0, 1])), [[], ['small'], ['small'], ['wrong']]);
   // Half black on white, and the grey that it gives, are alike.
-  assert.deepEqual(compare([[text('a', 10, 40, { color: [0, 0, 0, 0.5] })]], [[text('a', 10, 40, { color: [128, 128, 128, 1] })]]).findings, []);
+  const half = ground => text('a', 10, 40, { color: [0, 0, 0, 0.5], ground });
+  assert.deepEqual(compare([[half([255, 255, 255])]], [[text('a', 10, 40, { color: [128, 128, 128, 1] })]]).findings, []);
+});
+
+test('a colour with alpha is laid on the surface behind its item, and without one is not compared', () => {
+  const half = ground => text('a', 10, 40, { color: [0, 0, 0, 0.5], ...(ground && { ground }) });
+  const solid = v => text('a', 10, 40, { color: [v, v, v, 1] });
+  assert.deepEqual(compare([[half([100, 100, 100])]], [[solid(50)]]).findings, []);
+  assert.equal(compare([[half([100, 100, 100])]], [[solid(128)]]).findings[0].property, 'colour');
+  const got = compare([[half()]], [[solid(128)]]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'the surface behind a translucent colour is not known', count: 1 }]);
 });
 
 test('any other size or weight is wrong', () => {
@@ -182,6 +195,110 @@ test('what one side cannot state is not compared, with the reason', () => {
   const named = compare([[], [control('field-label', 10), control('menuitem', 200)]], [[], [], { canvas: true }]);
   assert.deepEqual(named.findings, []);
   assert.deepEqual(named.notCompared.map(n => n.reason), ['the pane names no "field-label" part', 'the pane names no "menuitem" part']);
+});
+
+test('a named part that the DOM pane lacks is missing, and a wrapper is not', () => {
+  const separator = control('separator', 10);
+  assert.deepEqual(words([[], [separator]], [[], []]), ['separator 1 is missing']);
+  assert.deepEqual(words([[], []], [[], [separator]]), ['separator 1 is there, and not in the reference']);
+  const got = compare([[], [control('field-label', 10, { bare: true })]], [[], []]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'a "field-label" wrapper has no partner', count: 1 }]);
+  // A part that only a role names: the panes name parts by slot.
+  const cell = compare([[], [control('gridcell', 10, { slot: '' })]], [[], []]);
+  assert.deepEqual(cell.findings, []);
+  assert.deepEqual(cell.notCompared, [{ reason: 'a "gridcell" part with a role and no slot has no partner', count: 1 }]);
+  // A button is no wrapper, however bare.
+  assert.deepEqual(words([[], [control('button', 10, { bare: true })]], [[], []]), ['button 1 is missing']);
+});
+
+test('a part that the two DOM panes name differently is one part', () => {
+  const named = (kind, slot, more) => control(kind, 10, { slot, ...more });
+  assert.deepEqual(words([[], [named('group', 'calendar')]], [[], [named('calendar', 'calendar')]]), []);
+  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption')]]), []);
+});
+
+test('a slot names a part before a role does', () => {
+  const popup = (kind, slot, x = 10) => control(kind, x, { slot });
+  // The reference has the popup and the list in it; the pane gives the popup the role of the list.
+  assert.deepEqual(words([[], [popup('select-content', 'select-content'), popup('listbox', '', 14)]], [[], [popup('listbox', 'select-content')]]), []);
+});
+
+test('wrappers of one kind, one inside the other, are paired by their boxes', () => {
+  const group = (y, height, label) => control('field-group', 10, { y, height, label, bare: true });
+  const got = compare([[], [group(40, 160, 'NameEmailSubmit')]], [[], [group(168, 32, 'Submit'), group(40, 160, 'Name Email Submit ')]]);
+  assert.deepEqual(got.findings, []);
+});
+
+test('a text of another width, beyond what two renderers measure differently', () => {
+  const wide = (width, more) => text('a b c', 10, 40, { width, ...more });
+  const got = width => compare([[wide(100)]], [[wide(width)]]).findings.map(f => `${f.property} ${f.level}`);
+  assert.deepEqual([101.5, 102, 104].map(got), [[], ['width small'], ['width wrong']]);
+  // What another size, weight or a cut field explains has no second finding.
+  assert.deepEqual(compare([[wide(100)]], [[wide(120, { size: 16 })]]).findings.map(f => f.property), ['font size']);
+  assert.deepEqual(compare([[wide(100)]], [[wide(80, { capped: true })]]).findings, []);
+});
+
+test('a space lost or added inside a text is wrong, and a space at a cut is not', () => {
+  assert.deepEqual(words([[text('Click Me', 10, 40, { width: 60 })]], [[text('ClickMe', 10, 40, { width: 60 })]]),
+    ['text "Click Me": text is ClickMe, in the reference Click Me']);
+  const whole = [text('Click Me', 10, 40, { width: 60 })];
+  const cut = [text('Click', 10, 40, { width: 30 }), text('Me', 40, 40, { width: 30 })];
+  assert.deepEqual(words([whole], [cut]), []);
+  assert.deepEqual(words([cut], [whole]), []);
+  const joined = [text('ClickMe', 10, 40, { width: 60 })];
+  assert.deepEqual(words([cut], [joined]), []);
+  // Lines of a wrapped block, broken at the same words.
+  const lines = first => [text(first, 10, 40, { block: 'a', width: 80 }), text('three', 10, 60, { block: 'a', width: 40 })];
+  assert.deepEqual(words([lines('one two')], [lines('onetwo')]), ['text "one two": text is onetwo, in the reference one two']);
+  // Also when the lines break elsewhere.
+  assert.deepEqual(words([lines('one two')], [[text('onetwo three', 10, 40, { block: 'b', width: 96 })]]),
+    ['text "one two": lines is 1, in the reference 2', 'text "one two": text is onetwo three, in the reference one two three']);
+});
+
+test('each edge of a border is compared, and four equal differences are one', () => {
+  const none = { width: 0, color: null }, line = { width: 1, color: black };
+  const boxed = border => [[], [control('button', 10, { border })]];
+  assert.deepEqual(words(boxed(line), boxed({ edges: [line, line, none, line] })), ['button 1: border bottom width is 0, in the reference 1']);
+  assert.deepEqual(words(boxed(none), boxed(line)), ['button 1: border width is 1, in the reference 0']);
+  const red = { width: 1, color: [255, 0, 0, 1] };
+  assert.deepEqual(words(boxed(line), boxed({ edges: [line, red, line, line] })),
+    ['button 1: border right colour is rgb(255 0 0), in the reference rgb(0 0 0)']);
+});
+
+test('a line that the canvas states whole, and the reference clips, is not compared', () => {
+  const clipped = text('one two', 10, 40, { width: 56, clipped: 'one two three' });
+  const got = compare([[clipped]], [[text('one two three', 10, 40, { width: 104 })], [], { canvas: true }]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'the canvas states a line whole that is clipped in part', count: 1 }]);
+  // Nothing of it visible but its edge.
+  const edge = compare([[text('', 10, 40, { width: 4, clipped: 'three' })]], [[text('three', 10, 40)], [], { canvas: true }]);
+  assert.deepEqual(edge.findings, []);
+  // A short text elsewhere on the line is not the clipped one.
+  const far = compare([[clipped]], [[text('one two three', 10, 40, { width: 104 }), text('two', 400)], [], { canvas: true }]);
+  assert.deepEqual(far.findings.map(describeFinding), ['text "two" is there, and not in the reference']);
+  const other = compare([[clipped]], [[text('two', 400)], [], { canvas: true }]);
+  assert.equal(other.findings.length, 2);
+  // Two DOM panes state what is visible.
+  assert.deepEqual(words([[clipped]], [[text('one two three', 10, 40, { width: 104 })]]), ['text "one two" is missing', 'text "one two three" is there, and not in the reference']);
+});
+
+test('parts that moved together have the worst severity and the largest move', () => {
+  const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
+  const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
+  assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+});
+
+test('the DOM reader states the rows that it finds with the texts', async () => {
+  const opened = { id: 'demo', x: 0, y: 0, width: 640, height: 300 };
+  const document = {
+    querySelector: () => ({ getBoundingClientRect: () => opened }), querySelectorAll: () => [], body: {},
+    createRange: () => ({}), createTreeWalker: () => ({ nextNode: () => null }),
+  };
+  const world = vm.createContext({ document, NodeFilter: {}, OffscreenCanvas: class { getContext() { return { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [255, 255, 255, 255] }) }; } },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)' }) });
+  const got = await readPage({ page: { evaluate: async code => vm.runInContext(code, world) } }, [{ ...opened, height: 100 }]);
+  assert.equal(got.rows[0].height, 300);
 });
 
 test('an example has its row below the title, and after opening what appeared', () => {

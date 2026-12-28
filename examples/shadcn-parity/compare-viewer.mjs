@@ -17,7 +17,7 @@ import {
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
-import { readPage } from './structure-read.mjs';
+import { domRows, readPage } from './structure-read.mjs';
 import { compareStructure, exampleRead, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
@@ -74,15 +74,6 @@ const SETTLE = still => `(async () => {
   // and the next read of the canvas waits for all of them.
   await Promise.race([window.messagePaintDone?.(), new Promise(done => setTimeout(done, 15000))]);
 })()`;
-
-function domRows(ids) {
-  return ids.map(id => {
-    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
-    if (!row) return null;
-    const r = row.getBoundingClientRect();
-    return { id, x: r.x, y: r.y, width: r.width, height: r.height };
-  }).filter(Boolean);
-}
 
 function domControls(ids) {
   const selector = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=checkbox],'
