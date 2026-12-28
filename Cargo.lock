@@ -3142,6 +3142,7 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "unicode-width",
+ "wayland-client",
  "wgpu",
  "windows",
  "windows-core",

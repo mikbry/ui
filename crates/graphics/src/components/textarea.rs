@@ -204,6 +204,7 @@ pub fn textarea(
         text_system,
         font_id,
         None,
+        true,
     );
 }
 
@@ -220,6 +221,7 @@ pub(crate) fn textarea_composing(
     text_system: &dyn TextSystem,
     font_id: FontId,
     composing: Option<(usize, usize)>,
+    show_caret: bool,
 ) -> Option<Rect> {
     input_box(scene, rect, style);
     let text_rect = rect.inset(style.padding);
@@ -320,12 +322,15 @@ pub(crate) fn textarea_composing(
             Size::new(CARET_WIDTH_PX, line_height),
         );
         caret_rect = Some(painted.intersect(text_rect));
-        scene.quad(Quad {
-            rect: painted,
-            fill: style.caret_color,
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
+        // A hidden caret keeps its place for the candidate window.
+        if show_caret {
+            scene.quad(Quad {
+                rect: painted,
+                fill: style.caret_color,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+        }
     }
 
     scene.pop_clip();

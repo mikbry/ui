@@ -32,7 +32,7 @@ pub(in crate::app) struct Document<'a>(pub(in crate::app) &'a str);
 
 impl<'a> Document<'a> {
     /// Where the units start. An empty text has one empty unit.
-    fn starts(self, unit: Unit) -> Vec<usize> {
+    pub(in crate::app) fn starts(self, unit: Unit) -> Vec<usize> {
         let text = self.0;
         let mut starts: Vec<_> = match unit {
             Unit::Character => text.grapheme_indices(true).map(|(at, _)| at).collect(),
@@ -213,27 +213,25 @@ impl<'a> Document<'a> {
         let within = self.floor(within.start)..self.floor(within.end);
         let text = self.0.get(within.clone())?;
         // Characters are compared whole, and folding can change their length,
-        // so the match is counted in characters of the text.
-        let parts: Vec<_> = text.grapheme_indices(true).collect();
-        let at = |first: usize| {
-            let mut read = String::new();
-            for &(at, part) in &parts[first..] {
-                read.push_str(&fold(part));
-                if !needle.starts_with(&read) {
-                    break;
-                }
-                if read.len() == needle.len() {
-                    let start = within.start + parts[first].0;
-                    return Some(start..within.start + at + part.len());
-                }
-            }
-            None
+        // so the text is folded once and each boundary of it is kept as
+        // (folded, original).
+        let mut folded = String::new();
+        let mut boundaries = Vec::new();
+        for (at, part) in text.grapheme_indices(true) {
+            boundaries.push((folded.len(), at));
+            folded.push_str(&fold(part));
+        }
+        boundaries.push((folded.len(), text.len()));
+        let original = |at| {
+            let found = boundaries.binary_search_by_key(&at, |&(folded, _)| folded);
+            found.ok().map(|index| within.start + boundaries[index].1)
         };
-        let mut firsts = 0..parts.len();
+        let mut matches = occurrences(folded.as_bytes(), needle.as_bytes())
+            .filter_map(|at| Some(original(at)?..original(at + needle.len())?));
         if backward {
-            firsts.rev().find_map(at)
+            matches.last()
         } else {
-            firsts.find_map(at)
+            matches.next()
         }
     }
 
@@ -252,6 +250,30 @@ impl<'a> Document<'a> {
         });
         self.floor(byte.unwrap_or(self.0.len()))
     }
+}
+
+/// Where `needle`, which is not empty, starts in `text`, overlapping places
+/// too, in one pass over both (Knuth, Morris and Pratt). `str::find` would
+/// start again after each place that splits a cluster.
+fn occurrences<'a>(text: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    // For each prefix of the needle, the longest that also ends it.
+    let mut borders = vec![0; needle.len()];
+    let next = |borders: &[usize], mut matched: usize, byte| {
+        while matched > 0 && (matched == needle.len() || needle[matched] != byte) {
+            matched = borders[matched - 1];
+        }
+        matched + usize::from(needle[matched] == byte)
+    };
+    let mut matched = 0;
+    for at in 1..needle.len() {
+        matched = next(&borders, matched, needle[at]);
+        borders[at] = matched;
+    }
+    let mut matched = 0;
+    text.iter().enumerate().filter_map(move |(at, &byte)| {
+        matched = next(&borders, matched, byte);
+        (matched == needle.len()).then(|| at + 1 - needle.len())
+    })
 }
 
 /// Whether a point is before the frame of an editor, in reading order. The

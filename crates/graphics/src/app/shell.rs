@@ -56,9 +56,17 @@ impl Drop for Lent<'_> {
 
 impl Shell {
     fn new() -> Result<Self, MikuiError> {
+        Self::for_platform(std::env::consts::OS)
+    }
+
+    fn for_platform(platform: &'static str) -> Result<Self, MikuiError> {
         let core = mikui_core::components::Mikui::new();
         let mut app = crate::high_level::Mikui::from_core(core)?.into_app();
         app.outbox = Some(Rc::default());
+        app.ime_platform = platform;
+        // Wayland delivers the end of a session after the next one's start, so
+        // a hosted window waits a turn. The extra turn does X11 no harm.
+        app.ime_events_trail = platform == "linux";
         Ok(Self {
             app,
             lent: None,

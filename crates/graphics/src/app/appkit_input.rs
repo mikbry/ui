@@ -333,6 +333,7 @@ impl Editor {
                     node: self.node,
                     range: (marked.start, marked.end),
                     selection: Some((selection.start, selection.end)),
+                    show_caret: true,
                 });
             } else {
                 let previous = app.preedit.take();
@@ -1070,6 +1071,11 @@ mod tests {
             }
             assert!(editor.apply(&mut app, &marked("Rocket東京", 6)));
             assert_eq!(tree(&app, |tree| tree.is_composing(node)), !before);
+            // What no composition took is not shown, here or in an update.
+            assert!(editor.apply(&mut app, &marked("Rocket東京!", 6)));
+            let shown = app.preedit.as_ref().unwrap().state.text().to_owned();
+            let expected = if before { "Rocket" } else { "Rocket東京!" };
+            assert_eq!(shown, expected);
             if !before {
                 read_only(&app);
                 app.rebuild_scene_from_tree();

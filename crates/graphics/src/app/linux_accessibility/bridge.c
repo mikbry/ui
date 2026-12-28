@@ -24,8 +24,14 @@
 #define COMPONENT ATSPI_DBUS_INTERFACE_COMPONENT
 #define ACTION ATSPI_DBUS_INTERFACE_ACTION
 #define SELECTION ATSPI_DBUS_INTERFACE_SELECTION
+#define TEXT ATSPI_DBUS_INTERFACE_TEXT
+#define EDITABLE_TEXT ATSPI_DBUS_INTERFACE_EDITABLE_TEXT
 #define EQ(a,b) (strcmp((a), (b)) == 0)
 #define POLL_ITERATIONS 32
+// The most calls that wait for one poll, and the longest text one may carry,
+// in bytes. Those of the queue in writes.rs, which checks again.
+#define MAX_REQUESTS 64
+#define MAX_TEXT 65536
 
 #define PROP(name,type) "<property name='" name "' type='" type "' access='read'/>"
 #define IN(type) "<arg type='" type "' direction='in'/>"
@@ -67,6 +73,39 @@ static const char xml[] =
     METHOD("SelectAll", OUT("b"))
     METHOD("ClearSelection", OUT("b"))
     METHOD("DeselectChild", IN("i") OUT("b"))
+    "</interface><interface name='" TEXT "'>"
+    PROP("CharacterCount","i") PROP("CaretOffset","i")
+    METHOD("GetStringAtOffset", IN("i") IN("u") OUT("s") OUT("i") OUT("i"))
+    METHOD("GetText", IN("i") IN("i") OUT("s"))
+    METHOD("SetCaretOffset", IN("i") OUT("b"))
+    METHOD("GetTextBeforeOffset", IN("i") IN("u") OUT("s") OUT("i") OUT("i"))
+    METHOD("GetTextAtOffset", IN("i") IN("u") OUT("s") OUT("i") OUT("i"))
+    METHOD("GetTextAfterOffset", IN("i") IN("u") OUT("s") OUT("i") OUT("i"))
+    METHOD("GetCharacterAtOffset", IN("i") OUT("i"))
+    METHOD("GetAttributeValue", IN("i") IN("s") OUT("s"))
+    METHOD("GetAttributes", IN("i") OUT("a{ss}") OUT("i") OUT("i"))
+    METHOD("GetDefaultAttributes", OUT("a{ss}"))
+    METHOD("GetCharacterExtents", IN("i") IN("u") OUT("i") OUT("i") OUT("i") OUT("i"))
+    METHOD("GetOffsetAtPoint", IN("i") IN("i") IN("u") OUT("i"))
+    METHOD("GetNSelections", OUT("i"))
+    METHOD("GetSelection", IN("i") OUT("i") OUT("i"))
+    METHOD("AddSelection", IN("i") IN("i") OUT("b"))
+    METHOD("RemoveSelection", IN("i") OUT("b"))
+    METHOD("SetSelection", IN("i") IN("i") IN("i") OUT("b"))
+    METHOD("GetRangeExtents", IN("i") IN("i") IN("u") OUT("i") OUT("i") OUT("i") OUT("i"))
+    METHOD("GetBoundedRanges", IN("i") IN("i") IN("i") IN("i") IN("u") IN("u") IN("u")
+        OUT("a(iisv)"))
+    METHOD("GetAttributeRun", IN("i") IN("b") OUT("a{ss}") OUT("i") OUT("i"))
+    METHOD("GetDefaultAttributeSet", OUT("a{ss}"))
+    METHOD("ScrollSubstringTo", IN("i") IN("i") IN("u") OUT("b"))
+    METHOD("ScrollSubstringToPoint", IN("i") IN("i") IN("u") IN("i") IN("i") OUT("b"))
+    "</interface><interface name='" EDITABLE_TEXT "'>"
+    METHOD("SetTextContents", IN("s") OUT("b"))
+    METHOD("InsertText", IN("i") IN("s") IN("i") OUT("b"))
+    METHOD("CopyText", IN("i") IN("i"))
+    METHOD("CutText", IN("i") IN("i") OUT("b"))
+    METHOD("DeleteText", IN("i") IN("i") OUT("b"))
+    METHOD("PasteText", IN("i") OUT("b"))
     "</interface><interface name='" ACTION "'>"
     PROP("NActions","i")
     METHOD("GetActions", OUT("a(sss)"))
@@ -118,7 +157,9 @@ enum {
     EXPANDABLE = 1u << 0, EXPANDED = 1u << 1, HAS_POPUP = 1u << 2,
     CHECKABLE = 1u << 3, CHECKED = 1u << 4, SELECTABLE = 1u << 5,
     SELECTED = 1u << 6, MODAL = 1u << 7, MULTISELECTABLE = 1u << 8,
-    LIST = 1u << 9, SELECTION_CHANGED = 1u << 10,
+    LIST = 1u << 9, SELECTION_CHANGED = 1u << 10, EDITABLE = 1u << 11,
+    READ_ONLY = 1u << 12, SINGLE_LINE = 1u << 13, MULTI_LINE = 1u << 14,
+    SELECTABLE_TEXT = 1u << 15,
 };
 
 // The flags that are states, with the detail of their change event.
@@ -132,6 +173,11 @@ static const struct { uint32_t flag; guint state; const char *detail; } states[]
     { SELECTED, ATSPI_STATE_SELECTED, "selected" },
     { MODAL, ATSPI_STATE_MODAL, "modal" },
     { MULTISELECTABLE, ATSPI_STATE_MULTISELECTABLE, "multiselectable" },
+    { EDITABLE, ATSPI_STATE_EDITABLE, "editable" },
+    { READ_ONLY, ATSPI_STATE_READ_ONLY, "read-only" },
+    { SINGLE_LINE, ATSPI_STATE_SINGLE_LINE, "single-line" },
+    { MULTI_LINE, ATSPI_STATE_MULTI_LINE, "multi-line" },
+    { SELECTABLE_TEXT, ATSPI_STATE_SELECTABLE_TEXT, "selectable-text" },
 };
 
 // What SelectChild and the deselecting methods do with a child, decided by the
@@ -140,6 +186,40 @@ static const struct { uint32_t flag; guint state; const char *detail; } states[]
 enum { CHOOSE_REFUSE, CHOOSE_NOTHING, CHOOSE_PRESS };
 enum { CHOOSE_MASK = 3, DESELECT_SHIFT = 2 };
 
+// The size of a struct whose fields take `sum` bytes: its end is padded to its
+// alignment, which a 32-bit target can need.
+#define PADDED(type, sum) (((sum) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
+
+// What an editor holds, as the caller hands it over. Offsets are in characters
+// (code points). `words` and `paragraphs` say where those units start, in
+// order. `deleted` characters at `at` of the last frame's text were replaced by
+// `inserted` ones of this.
+typedef struct {
+    const char *text;
+    const uint32_t *words, *paragraphs;
+    uint32_t words_len, paragraphs_len, selection_start, selection_end, caret;
+    uint32_t at, deleted, inserted, selection_moved, caret_moved;
+} MikuiAtspiText;
+_Static_assert(sizeof(MikuiAtspiText) ==
+               PADDED(MikuiAtspiText, 3 * sizeof(void *) + 10 * 4),
+               "MikuiAtspiText differs from RawText in bridge.rs");
+
+// A call that waits for the caller: `kind` says what, of the object `id`.
+// `text` is borrowed from the invocation and lives until it is answered.
+typedef struct {
+    uint64_t id;
+    const char *text;
+    uint32_t kind;
+    int32_t start, end, length;
+} MikuiAtspiRequest;
+_Static_assert(sizeof(MikuiAtspiRequest) ==
+               PADDED(MikuiAtspiRequest, sizeof(uint64_t) + sizeof(void *) + 4 * 4),
+               "MikuiAtspiRequest differs from RawRequest in bridge.rs");
+
+// The kinds, as bridge.rs names them.
+enum { ASK_FOCUS = 1, ASK_PRESS, ASK_SET_VALUE, ASK_INSERT, ASK_DELETE, ASK_SELECT,
+       ASK_ADD_SELECTION, ASK_REMOVE_SELECTION };
+
 // One object of a frame as the caller hands it over. Everything it points to is
 // copied before mikui_atspi_add returns. An ID of 0, the frame's, is no
 // relation.
@@ -147,11 +227,12 @@ typedef struct {
     uint64_t id, parent, controls, labelled_by;
     const char *name, *description, *value; // value is NULL where there is none
     const uint64_t *described_by;
+    const MikuiAtspiText *editor; // NULL where the object is no editor
     uint32_t described_len, role, flags, level, rank, announce, choose, states;
     int32_t bounds[4];
 } MikuiAtspiNode;
 _Static_assert(sizeof(MikuiAtspiNode) ==
-               4 * sizeof(uint64_t) + 4 * sizeof(void *) + 12 * 4,
+               PADDED(MikuiAtspiNode, 4 * sizeof(uint64_t) + 5 * sizeof(void *) + 12 * 4),
                "MikuiAtspiNode differs from RawNode in bridge.rs");
 
 typedef struct Node {
@@ -163,6 +244,12 @@ typedef struct Node {
     guint role;
     uint32_t described_len, flags, level, rank, announce, choose;
     gboolean disabled, focusable, press, focused, live, active;
+    // An editor's text, NULL for any other object, and what MikuiAtspiText
+    // says of it. `length` counts the characters.
+    char *text;
+    uint32_t *words, *paragraphs;
+    uint32_t words_len, paragraphs_len, length, selection_start, selection_end, caret;
+    uint32_t at, deleted, inserted, selection_moved, caret_moved;
 } Node;
 
 typedef struct {
@@ -183,8 +270,16 @@ typedef struct {
     // Path of the frame that announced it, kept while the tree is withdrawn so
     // close can still deactivate it.
     char *active_path;
+    // The action admitted by this poll, or 0.
     int request;
-    uint64_t target;
+    // What this poll took, in the order it came in. An invocation is NULL once
+    // answered, which an action is at once.
+    MikuiAtspiRequest requests[MAX_REQUESTS];
+    GDBusMethodInvocation *invocations[MAX_REQUESTS];
+    int count;
+    // Only a poll takes calls: the context is also run by the close, where
+    // nobody would answer them.
+    gboolean polling;
     // Asynchronous teardown operations whose callbacks have not run yet.
     int pending;
     // Teardown owner, acquired before the attachment is exposed (see below).
@@ -211,6 +306,9 @@ static void free_node(gpointer data) {
     g_free(node->description);
     g_free(node->value);
     g_free(node->described_by);
+    g_free(node->text);
+    g_free(node->words);
+    g_free(node->paragraphs);
     g_ptr_array_unref(node->children);
     g_free(node);
 }
@@ -227,6 +325,30 @@ void mikui_atspi_begin(Bus *bus) {
     root->index = -1;
     g_ptr_array_add(bus->next_order, root);
     g_hash_table_insert(bus->next, root->path, root);
+}
+
+static uint32_t *copy_offsets(const uint32_t *given, uint32_t len) {
+    if (!len) return NULL;
+    uint32_t *copy = g_new(uint32_t, len);
+    memcpy(copy, given, len * sizeof *copy);
+    return copy;
+}
+
+static void add_text(Node *node, const MikuiAtspiText *given) {
+    node->text = g_strdup(given->text);
+    node->length = g_utf8_strlen(node->text, -1);
+    node->words_len = given->words_len;
+    node->words = copy_offsets(given->words, given->words_len);
+    node->paragraphs_len = given->paragraphs_len;
+    node->paragraphs = copy_offsets(given->paragraphs, given->paragraphs_len);
+    node->selection_start = given->selection_start;
+    node->selection_end = given->selection_end;
+    node->caret = given->caret;
+    node->at = given->at;
+    node->deleted = given->deleted;
+    node->inserted = given->inserted;
+    node->selection_moved = given->selection_moved;
+    node->caret_moved = given->caret_moved;
 }
 
 static char *path_for(uint64_t id) {
@@ -262,6 +384,7 @@ void mikui_atspi_add(Bus *bus, const MikuiAtspiNode *given) {
     node->rank = given->rank;
     node->announce = given->announce;
     node->choose = given->choose;
+    if (given->editor) add_text(node, given->editor);
     node->disabled = (given->states & IS_DISABLED) != 0;
     node->focusable = (given->states & IS_FOCUSABLE) != 0;
     node->press = (given->states & HAS_PRESS) != 0;
@@ -282,11 +405,16 @@ static GVariant *reference(Bus *bus, Node *node) {
     return g_variant_new("(so)", node ? unique(bus) : "", node ? node->path : ATSPI_DBUS_PATH_NULL);
 }
 
-static void event(Bus *bus, Node *node, const char *signal, const char *detail,
-                  int index, GVariant *value) {
+static void event_with(Bus *bus, Node *node, const char *signal, const char *detail,
+                       int first, int second, GVariant *value) {
     g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
         ATSPI_DBUS_INTERFACE_EVENT_OBJECT, signal,
-        g_variant_new("(siiva{sv})", detail, index, 0, value, NULL), NULL);
+        g_variant_new("(siiva{sv})", detail, first, second, value, NULL), NULL);
+}
+
+static void event(Bus *bus, Node *node, const char *signal, const char *detail,
+                  int index, GVariant *value) {
+    event_with(bus, node, signal, detail, index, 0, value);
 }
 
 // libatspi refreshes its cached state from the state-changed signal, so the
@@ -319,12 +447,16 @@ static gboolean focusable(const Node *node) {
 }
 
 static GVariant *interface_names(Node *node) {
-    const char *names[5];
+    const char *names[7];
     int count = 0;
     names[count++] = ACCESSIBLE;
     names[count++] = node->parent ? COMPONENT : APPLICATION;
     if (node->press) names[count++] = ACTION;
     if (node->flags & LIST) names[count++] = SELECTION;
+    if (node->text) {
+        names[count++] = TEXT;
+        names[count++] = EDITABLE_TEXT;
+    }
     names[count] = NULL;
     return g_variant_new_strv(names, -1);
 }
@@ -396,9 +528,36 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
     }
 }
 
-// What a presented frame says beside its states: a changed choice, and a live
-// region that appeared or has a new text. The caller decides which.
-static void notices(Bus *bus, GPtrArray *order) {
+// The characters of an editor from `start` to `end`, which are kept in the text.
+static char *slice(const Node *node, gint64 start, gint64 end) {
+    start = CLAMP(start, 0, (gint64)node->length);
+    end = CLAMP(end, start, (gint64)node->length);
+    const char *from = g_utf8_offset_to_pointer(node->text, start);
+    const char *to = g_utf8_offset_to_pointer(from, end - start);
+    return g_strndup(from, to - from);
+}
+
+static void text_changed(Bus *bus, Node *node, const Node *of, const char *detail,
+                         uint32_t at, uint32_t length) {
+    if (!length) return;
+    g_autofree char *part = slice(of, at, (gint64)at + length);
+    event_with(bus, node, "TextChanged", detail, at, length, g_variant_new_string(part));
+}
+
+// What a presented frame says of the text of an editor that was there before.
+static void text_notices(Bus *bus, Node *node, const Node *old) {
+    text_changed(bus, node, old, "delete", node->at, node->deleted);
+    text_changed(bus, node, node, "insert", node->at, node->inserted);
+    if (node->selection_moved)
+        event(bus, node, "TextSelectionChanged", "", 0, g_variant_new_int32(0));
+    if (node->caret_moved)
+        event(bus, node, "TextCaretMoved", "", node->caret, g_variant_new_int32(0));
+}
+
+// What a presented frame says beside its states: a changed choice, a changed
+// text, and a live region that appeared or has a new text. The caller decides
+// which.
+static void notices(Bus *bus, GPtrArray *order, GHashTable *old) {
     for (guint i = 0; i < order->len; i++) {
         Node *node = g_ptr_array_index(order, i);
         if (node->flags & SELECTION_CHANGED)
@@ -406,6 +565,8 @@ static void notices(Bus *bus, GPtrArray *order) {
         if (node->announce)
             event(bus, node, "Announcement", "", node->announce,
                   g_variant_new_string(node->name));
+        Node *other = g_hash_table_lookup(old, node->path);
+        if (node->text && other && other->text) text_notices(bus, node, other);
     }
 }
 
@@ -437,7 +598,7 @@ void mikui_atspi_commit(Bus *bus) {
         // a presentation retry never re-activates a window that kept focus.
         changes(bus, old_order, bus->frame, FALSE);
         changes(bus, bus->order, old, TRUE);
-        notices(bus, bus->order);
+        notices(bus, bus->order, old);
         if (frame && frame->active != bus->announced_active)
             set_active(bus, frame->path, frame->active);
         focus_gains(bus, bus->order, old);
@@ -480,6 +641,8 @@ static GVariant *property(GDBusConnection *connection, const char *sender, const
         while (selected_child(node, count)) count++;
         return g_variant_new_int32(count);
     }
+    if (EQ(key, "CharacterCount")) return g_variant_new_int32(node->length);
+    if (EQ(key, "CaretOffset")) return g_variant_new_int32(node->caret);
     if (EQ(key, "Id")) return g_variant_new_int32(bus->app_id);
     if (EQ(key, "ToolkitName")) return g_variant_new_string("mikui");
     if (EQ(key, "AtspiVersion")) return g_variant_new_string("2.1");
@@ -528,12 +691,51 @@ static GVariant *state(Node *node) {
 }
 
 static GVariant *request(Bus *bus, Node *node, int action, gboolean supported) {
-    gboolean accepted = supported && !bus->closing && bus->accept && !bus->request;
+    gboolean accepted = supported && !bus->closing && bus->accept && !bus->request &&
+                        bus->count < MAX_REQUESTS;
     if (accepted) {
-        bus->target = node->id;
+        bus->requests[bus->count] = (MikuiAtspiRequest){ .id = node->id, .kind = action };
+        bus->invocations[bus->count++] = NULL;
         bus->request = action;
     }
     return g_variant_new("(b)", accepted);
+}
+
+static void return_boolean(GDBusMethodInvocation *invocation, gboolean accepted) {
+    g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", accepted));
+}
+
+// Keep a write for the caller, who answers it after the dispatch. `asked.text`
+// must be borrowed from the parameters of the invocation.
+static void defer(Bus *bus, const Node *node, MikuiAtspiRequest asked,
+                  GDBusMethodInvocation *invocation) {
+    if (!bus->polling || bus->closing || bus->closed || bus->count >= MAX_REQUESTS) {
+        return_boolean(invocation, FALSE);
+        return;
+    }
+    asked.id = node->id;
+    bus->requests[bus->count] = asked;
+    bus->invocations[bus->count++] = invocation;
+}
+
+const MikuiAtspiRequest *mikui_atspi_request(Bus *bus, int index) {
+    g_assert(index >= 0 && index < bus->count);
+    return &bus->requests[index];
+}
+
+// Answering frees the invocation, and with it the text of the request.
+void mikui_atspi_answer(Bus *bus, int index, int accepted) {
+    g_assert(index >= 0 && index < bus->count);
+    GDBusMethodInvocation *invocation = g_steal_pointer(&bus->invocations[index]);
+    bus->requests[index].text = NULL;
+    if (invocation) return_boolean(invocation, accepted);
+}
+
+// Refuse what still waits, and forget what was taken.
+static void discard_requests(Bus *bus) {
+    for (int i = 0; i < bus->count; i++) mikui_atspi_answer(bus, i, FALSE);
+    bus->count = 0;
+    bus->request = 0;
 }
 
 // The object with this ID in the published frame, or NULL: a relation may name
@@ -620,6 +822,19 @@ static gboolean window_point(Node *node, GVariant *params, gint64 *x, gint64 *y)
     return coords == ATSPI_COORD_TYPE_WINDOW;
 }
 
+// Where the frame of an object is, in the coordinates a client asks for.
+static void origin(const Node *node, guint coords, int *x, int *y) {
+    *x = node->bounds[0];
+    *y = node->bounds[1];
+    if (coords == ATSPI_COORD_TYPE_PARENT && node->parent) {
+        *x -= node->parent->bounds[0];
+        *y -= node->parent->bounds[1];
+    } else if (coords != ATSPI_COORD_TYPE_WINDOW) {
+        // No reliable global origin on Wayland. Never return local x/y as screen pixels.
+        *x = *y = G_MININT;
+    }
+}
+
 static gboolean holds(Node *node, gint64 x, gint64 y) {
     return x >= node->bounds[0] && x < (gint64)node->bounds[0] + node->bounds[2] &&
            y >= node->bounds[1] && y < (gint64)node->bounds[1] + node->bounds[3];
@@ -664,6 +879,183 @@ static GVariant *selection(Bus *bus, Node *node, const char *method, GVariant *p
     return g_variant_new("(b)", FALSE);
 }
 
+// The unit of a granularity that holds `at`. A wrapped line is not known here,
+// so a line and a sentence are a paragraph.
+static void unit_at(const Node *node, guint granularity, gint64 at,
+                    uint32_t *start, uint32_t *end) {
+    at = CLAMP(at, 0, (gint64)node->length);
+    if (granularity == ATSPI_TEXT_GRANULARITY_CHAR) {
+        *start = at;
+        *end = MIN((uint32_t)at + 1, node->length);
+        return;
+    }
+    gboolean word = granularity == ATSPI_TEXT_GRANULARITY_WORD;
+    const uint32_t *starts = word ? node->words : node->paragraphs;
+    uint32_t len = word ? node->words_len : node->paragraphs_len;
+    uint32_t next = 0;
+    while (next < len && starts[next] <= at) next++;
+    *start = next ? starts[next - 1] : 0;
+    *end = next < len ? starts[next] : node->length;
+}
+
+// GetStringAtOffset and the older three, which take a boundary type and can ask
+// for the unit before or after. Only starts of units are known here, so a
+// boundary by ends gives the same unit as one by starts.
+static GVariant *unit_of(Node *node, const char *method, GVariant *params) {
+    gint32 offset;
+    guint kind;
+    g_variant_get(params, "(iu)", &offset, &kind);
+    if (!EQ(method, "GetStringAtOffset")) {
+        static const guint boundaries[] = {
+            [ATSPI_TEXT_BOUNDARY_CHAR] = ATSPI_TEXT_GRANULARITY_CHAR,
+            [ATSPI_TEXT_BOUNDARY_WORD_START] = ATSPI_TEXT_GRANULARITY_WORD,
+            [ATSPI_TEXT_BOUNDARY_WORD_END] = ATSPI_TEXT_GRANULARITY_WORD,
+            [ATSPI_TEXT_BOUNDARY_SENTENCE_START] = ATSPI_TEXT_GRANULARITY_SENTENCE,
+            [ATSPI_TEXT_BOUNDARY_SENTENCE_END] = ATSPI_TEXT_GRANULARITY_SENTENCE,
+            [ATSPI_TEXT_BOUNDARY_LINE_START] = ATSPI_TEXT_GRANULARITY_LINE,
+            [ATSPI_TEXT_BOUNDARY_LINE_END] = ATSPI_TEXT_GRANULARITY_LINE,
+        };
+        kind = kind < G_N_ELEMENTS(boundaries) ? boundaries[kind] : G_MAXUINT;
+    }
+    if (kind > ATSPI_TEXT_GRANULARITY_PARAGRAPH)
+        return g_variant_new("(sii)", "", 0, 0);
+    uint32_t start, end;
+    unit_at(node, kind, offset, &start, &end);
+    if (EQ(method, "GetTextBeforeOffset")) {
+        if (!start) return g_variant_new("(sii)", "", 0, 0);
+        unit_at(node, kind, (gint64)start - 1, &start, &end);
+    } else if (EQ(method, "GetTextAfterOffset")) {
+        if (end >= node->length)
+            return g_variant_new("(sii)", "", (int)node->length, (int)node->length);
+        unit_at(node, kind, end, &start, &end);
+    }
+    g_autofree char *part = slice(node, start, end);
+    return g_variant_new("(sii)", part, (int)start, (int)end);
+}
+
+// The frame of the editor for a range that holds a character, as the places of
+// its glyphs are not known.
+static GVariant *extents(const Node *node, gint64 start, gint64 end, guint coords) {
+    if (CLAMP(start, 0, (gint64)node->length) >= CLAMP(end, 0, (gint64)node->length))
+        return g_variant_new("(iiii)", 0, 0, 0, 0);
+    int x, y;
+    origin(node, coords, &x, &y);
+    return g_variant_new("(iiii)", x, y, node->bounds[2], node->bounds[3]);
+}
+
+// No text here has attributes.
+static GVariant *no_attributes(const Node *node, gboolean run) {
+    GVariantBuilder map;
+    g_variant_builder_init(&map, G_VARIANT_TYPE("a{ss}"));
+    if (run) return g_variant_new("(a{ss}ii)", &map, 0, (int)node->length);
+    return g_variant_new("(a{ss})", &map);
+}
+
+// Ask to select from `start` to `end`, as the client counted them.
+static void defer_select(Bus *bus, Node *node, gint32 start, gint32 end,
+                         GDBusMethodInvocation *invocation) {
+    defer(bus, node, (MikuiAtspiRequest){ .kind = ASK_SELECT, .start = start, .end = end },
+          invocation);
+}
+
+// The Text interface. What it reads is answered from the published frame.
+static void text_call(Bus *bus, Node *node, const char *method, GVariant *params,
+                      GDBusMethodInvocation *invocation) {
+    gboolean selected = node->selection_start < node->selection_end;
+    GVariant *answer = NULL;
+    gint32 n, start, end;
+    if (EQ(method, "SetCaretOffset")) {
+        g_variant_get(params, "(i)", &start);
+        defer_select(bus, node, start, start, invocation);
+    } else if (EQ(method, "SetSelection")) {
+        g_variant_get(params, "(iii)", &n, &start, &end);
+        if (n) return_boolean(invocation, FALSE);
+        else defer_select(bus, node, start, end, invocation);
+    } else if (EQ(method, "AddSelection")) {
+        g_variant_get(params, "(ii)", &start, &end);
+        // There is one selection only. Whether there is one now is the
+        // caller's to say, who knows what still waits; `length` is the frame's.
+        defer(bus, node, (MikuiAtspiRequest){ .kind = ASK_ADD_SELECTION, .start = start,
+              .end = end, .length = selected }, invocation);
+    } else if (EQ(method, "RemoveSelection")) {
+        g_variant_get(params, "(i)", &n);
+        if (n) return_boolean(invocation, FALSE);
+        else defer(bus, node, (MikuiAtspiRequest){ .kind = ASK_REMOVE_SELECTION,
+                   .length = selected }, invocation);
+    } else if (EQ(method, "GetText")) {
+        g_variant_get(params, "(ii)", &start, &end);
+        g_autofree char *part = slice(node, start, end == -1 ? (gint64)node->length : end);
+        answer = g_variant_new("(s)", part);
+    } else if (EQ(method, "GetCharacterAtOffset")) {
+        g_variant_get(params, "(i)", &start);
+        gunichar found = 0;
+        if (start >= 0 && (uint32_t)start < node->length)
+            found = g_utf8_get_char(g_utf8_offset_to_pointer(node->text, start));
+        answer = g_variant_new("(i)", (gint32)found);
+    } else if (EQ(method, "GetStringAtOffset") || EQ(method, "GetTextAtOffset") ||
+               EQ(method, "GetTextBeforeOffset") || EQ(method, "GetTextAfterOffset")) {
+        answer = unit_of(node, method, params);
+    } else if (EQ(method, "GetNSelections")) {
+        answer = g_variant_new("(i)", selected);
+    } else if (EQ(method, "GetSelection")) {
+        g_variant_get(params, "(i)", &n);
+        gboolean known = !n && selected;
+        answer = g_variant_new("(ii)", known ? (int)node->selection_start : 0,
+                               known ? (int)node->selection_end : 0);
+    } else if (EQ(method, "GetAttributes") || EQ(method, "GetAttributeRun")) {
+        answer = no_attributes(node, TRUE);
+    } else if (EQ(method, "GetDefaultAttributes") || EQ(method, "GetDefaultAttributeSet")) {
+        answer = no_attributes(node, FALSE);
+    } else if (EQ(method, "GetAttributeValue")) {
+        answer = g_variant_new("(s)", "");
+    } else if (EQ(method, "GetCharacterExtents")) {
+        guint coords;
+        g_variant_get(params, "(iu)", &start, &coords);
+        answer = extents(node, start < 0 ? (gint64)node->length : start,
+                         (gint64)start + 1, coords);
+    } else if (EQ(method, "GetRangeExtents")) {
+        guint coords;
+        g_variant_get(params, "(iiu)", &start, &end, &coords);
+        answer = extents(node, start, end == -1 ? (gint64)node->length : end, coords);
+    } else if (EQ(method, "GetOffsetAtPoint")) {
+        answer = g_variant_new("(i)", -1);
+    } else if (EQ(method, "GetBoundedRanges")) {
+        GVariantBuilder ranges;
+        g_variant_builder_init(&ranges, G_VARIANT_TYPE("a(iisv)"));
+        answer = g_variant_new("(a(iisv))", &ranges);
+    } else { // ScrollSubstringTo and ScrollSubstringToPoint
+        answer = g_variant_new("(b)", FALSE);
+    }
+    if (answer) g_dbus_method_invocation_return_value(invocation, answer);
+}
+
+// The EditableText interface. A write answers true only once it is queued.
+static void editable_call(Bus *bus, Node *node, const char *method, GVariant *params,
+                          GDBusMethodInvocation *invocation) {
+    MikuiAtspiRequest asked = { 0 };
+    if (EQ(method, "SetTextContents")) {
+        asked.kind = ASK_SET_VALUE;
+        g_variant_get(params, "(&s)", &asked.text);
+    } else if (EQ(method, "InsertText")) {
+        asked.kind = ASK_INSERT;
+        g_variant_get(params, "(i&si)", &asked.start, &asked.text, &asked.length);
+    } else if (EQ(method, "DeleteText")) {
+        asked.kind = ASK_DELETE;
+        g_variant_get(params, "(ii)", &asked.start, &asked.end);
+    } else if (EQ(method, "CopyText")) {
+        // It has no result to refuse with.
+        g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
+            G_DBUS_ERROR_NOT_SUPPORTED, "The clipboard is not offered");
+        return;
+    } else { // CutText and PasteText: the clipboard is not offered.
+        return_boolean(invocation, FALSE);
+        return;
+    }
+    // Before anything copies it. Invalid UTF-8 cannot come through GDBus.
+    if (asked.text && strlen(asked.text) > MAX_TEXT) return_boolean(invocation, FALSE);
+    else defer(bus, node, asked, invocation);
+}
+
 static GVariant *call(Bus *bus, Node *node, const char *interface, const char *method,
                       GVariant *params) {
     if (EQ(interface, SELECTION)) return selection(bus, node, method, params);
@@ -702,14 +1094,8 @@ static GVariant *call(Bus *bus, Node *node, const char *interface, const char *m
     if (EQ(method, "GetExtents") || EQ(method, "GetPosition")) {
         guint coords;
         g_variant_get(params, "(u)", &coords);
-        int x = node->bounds[0], y = node->bounds[1];
-        if (coords == ATSPI_COORD_TYPE_PARENT && node->parent) {
-            x -= node->parent->bounds[0];
-            y -= node->parent->bounds[1];
-        } else if (coords != ATSPI_COORD_TYPE_WINDOW) {
-            // No reliable global origin on Wayland. Never return local x/y as screen pixels.
-            x = y = G_MININT;
-        }
+        int x, y;
+        origin(node, coords, &x, &y);
         if (EQ(method, "GetPosition")) return g_variant_new("(ii)", x, y);
         return g_variant_new("((iiii))", x, y, node->bounds[2], node->bounds[3]);
     }
@@ -741,9 +1127,19 @@ static void method_call(GDBusConnection *connection, const char *sender, const c
         return;
     }
     if (!node || (EQ(interface, ACTION) && !node->press) ||
+        ((EQ(interface, TEXT) || EQ(interface, EDITABLE_TEXT)) && !node->text) ||
         (EQ(interface, SELECTION) && !(node->flags & LIST))) {
         g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_OBJECT, "Retired object");
+        return;
+    }
+    // These answer by themselves, and some later.
+    if (EQ(interface, TEXT)) {
+        text_call(bus, node, method, params, invocation);
+        return;
+    }
+    if (EQ(interface, EDITABLE_TEXT)) {
+        editable_call(bus, node, method, params, invocation);
         return;
     }
     g_dbus_method_invocation_return_value(invocation,
@@ -797,7 +1193,7 @@ static void connection_closed(GDBusConnection *connection, gboolean vanished,
     Bus *bus = data;
     bus->closed = TRUE;
     bus->accept = FALSE;
-    bus->request = 0;
+    discard_requests(bus);
 }
 
 static void own_connection(Bus *bus, GDBusConnection *connection) {
@@ -809,17 +1205,20 @@ static void own_connection(Bus *bus, GDBusConnection *connection) {
 static void dispatch_pending(Bus *bus) {
     // One iteration can dispatch every ready source of the highest priority.
     // request() enforces the single action slot even within that iteration.
-    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++)
+    for (int i = 0; i < POLL_ITERATIONS && !bus->request && bus->count < MAX_REQUESTS; i++)
         if (!g_main_context_iteration(bus->context, FALSE)) break;
 }
 
-int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
+// Returns how many calls were taken. The caller answers each before it polls
+// again or closes; `accept` is for actions, and writes are taken regardless.
+int mikui_atspi_poll(Bus *bus, int accept) {
+    discard_requests(bus);
     bus->accept = accept && !bus->closed;
-    bus->request = 0;
+    bus->polling = TRUE;
     dispatch_pending(bus);
+    bus->polling = FALSE;
     bus->accept = FALSE;
-    *id = bus->target;
-    return bus->request;
+    return bus->count;
 }
 
 static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *reply) {
@@ -986,6 +1385,8 @@ static gboolean wait_for(Bus *bus, gboolean (*done)(Bus *), gint64 deadline) {
 
 // Release everything. Only called once no callback can run any more.
 static void finish_teardown(Bus *bus) {
+    // An unanswered call holds the connection.
+    discard_requests(bus);
     if (bus->connection) {
         g_clear_object(&bus->registry);
         // The queued closed signal still owns the connection, which in turn owns

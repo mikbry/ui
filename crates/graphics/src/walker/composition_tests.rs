@@ -111,6 +111,7 @@ fn mark(node: NodeId, start: usize, end: usize) -> Option<Composing> {
         node,
         range: (start, end),
         selection: None,
+        show_caret: true,
     })
 }
 
@@ -337,6 +338,7 @@ fn a_selected_clause_is_highlighted_inside_the_underline_masked_for_a_password()
                 node: editor,
                 range: (first, value.len()),
                 selection: Some((first, value.len() - last)),
+                show_caret: true,
             }),
         )
     };

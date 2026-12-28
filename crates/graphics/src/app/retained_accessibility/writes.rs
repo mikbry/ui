@@ -3,7 +3,7 @@
 //! [`WgpuApp::write_editor_text`].
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -20,9 +20,13 @@ pub(in crate::app) const MAX_TEXT: usize = 64 * 1024;
 
 /// What a client asks of an editor. No `Debug`, as it holds a text.
 #[cfg_attr(
-    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    not(any(
+        test,
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    )),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // Only a host with a text interface writes.
 pub(in crate::app) enum Write {
     SetValue(String),
     /// UIA has no request for it.
@@ -32,6 +36,40 @@ pub(in crate::app) enum Write {
     Select {
         location: usize,
         length: usize,
+        unit: TextUnit,
+    },
+    /// `Select`, unless the editor has a selection when this is made. AT-SPI
+    /// alone asks for this and the next.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    AddSelection {
+        location: usize,
+        length: usize,
+        unit: TextUnit,
+    },
+    /// Collapse the selection to the caret that the editor has then.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    RemoveSelection,
+    /// Replace from `start` to `end`, counted as for `Select` in the text that
+    /// the editor holds when the write is made: an earlier write in the queue
+    /// has changed it by then. During a composition it is held, so a
+    /// composition that commits a change drops it, and any other end shows and
+    /// reports it. Writes are made before the next window event, so this also
+    /// holds for one queued just before an input method's commit. AT-SPI alone
+    /// asks for it.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    ReplaceRange {
+        start: usize,
+        end: usize,
+        text: String,
         unit: TextUnit,
     },
 }
@@ -50,6 +88,27 @@ impl Write {
                 length,
                 unit,
             },
+            &Self::AddSelection {
+                location,
+                length,
+                unit,
+            } => TextWrite::AddSelection {
+                location,
+                length,
+                unit,
+            },
+            Self::RemoveSelection => TextWrite::RemoveSelection,
+            &Self::ReplaceRange {
+                start,
+                end,
+                ref text,
+                unit,
+            } => TextWrite::ReplaceRange {
+                start,
+                end,
+                text,
+                unit,
+            },
         }
     }
 }
@@ -57,9 +116,13 @@ impl Write {
 /// Why a write was not queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+    not(any(
+        test,
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    )),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // Only a host with a text interface writes.
 pub(in crate::app) enum WriteRefusal {
     /// The element is not an editor of the frame in place.
     Stale,
@@ -113,6 +176,8 @@ pub(super) struct Writes {
     /// the next frame. An empty tree or a closed window drops them.
     pub(super) editors: Option<(Arc<Admissions>, Arc<Editors>)>,
     queue: VecDeque<Queued>,
+    /// Editors with a write that the last published frame may not show.
+    unshown: HashSet<NodeId>,
     /// How many writes came before the pending action.
     pub(super) before_action: usize,
 }
@@ -125,16 +190,40 @@ impl Writes {
     pub(super) fn clear(&mut self) {
         self.editors = None;
         self.queue.clear();
+        self.unshown.clear();
+    }
+
+    /// A frame is published: it shows all but what still waits.
+    pub(super) fn published(&mut self) {
+        self.unshown = self.queue.iter().map(|queued| queued.node).collect();
     }
 }
 
 impl Inbox {
+    /// Whether the frame `generation` may be out of date for the editor `id`.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )] // AT-SPI alone asks.
+    pub(in crate::app) fn awaits(&self, generation: &Arc<Admissions>, id: u64) -> bool {
+        self.writes
+            .editors
+            .as_ref()
+            .filter(|(current, _)| Arc::ptr_eq(current, generation))
+            .and_then(|(_, editors)| editors.0.get(&id))
+            .is_some_and(|editor| self.writes.unshown.contains(&editor.node))
+    }
+
     /// Queue `write` for the editor `id` of the frame `generation`, and wake
     /// the owner. Nothing stays queued when this refuses.
     #[cfg_attr(
-        not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
+        not(any(
+            test,
+            all(target_os = "windows", feature = "windows-accessibility"),
+            all(target_os = "linux", feature = "linux-accessibility")
+        )),
         allow(dead_code)
-    )] // Linux has no text interface yet.
+    )] // Only a host with a text interface writes.
     pub(in crate::app) fn write(
         &mut self,
         generation: &Arc<Admissions>,
@@ -158,9 +247,13 @@ impl Inbox {
             return Err(WriteRefusal::Disabled);
         }
         match &write {
-            Write::Select { .. } => {}
+            Write::Select { .. } | Write::AddSelection { .. } | Write::RemoveSelection => {}
             _ if !editor.writable => return Err(WriteRefusal::ReadOnly),
-            Write::SetValue(text) | Write::ReplaceSelection(text) if text.len() > MAX_TEXT => {
+            Write::SetValue(text)
+            | Write::ReplaceSelection(text)
+            | Write::ReplaceRange { text, .. }
+                if text.len() > MAX_TEXT =>
+            {
                 return Err(WriteRefusal::TooLong)
             }
             _ => {}
@@ -173,11 +266,13 @@ impl Inbox {
             node: editor.node,
             write,
         };
+        let node = queued.node;
         self.writes.queue.push_back(queued);
         if !wake() {
             self.writes.queue.pop_back();
             return Err(WriteRefusal::WakeFailed);
         }
+        self.writes.unshown.insert(node);
         Ok(())
     }
 }

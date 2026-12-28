@@ -3,7 +3,7 @@
 
 mod bridge;
 
-use super::atspi_mapping::{nodes, Told};
+use super::atspi_mapping::{admit, nodes, Told};
 use super::retained_accessibility::{elements, Admissions, Owner, Surface};
 use super::WgpuApp;
 use mikui_runtime::NodeId;
@@ -26,6 +26,9 @@ pub struct LinuxAccessibility {
     bus: bridge::Bus,
     window: Arc<Window>,
     generation: Option<Arc<Admissions>>,
+    /// The last published frame, which writes name. A change or an event
+    /// leaves it: each write is checked again when it runs.
+    published: Option<Arc<Admissions>>,
     live: Option<(Weak<()>, NodeId)>,
     told: Told,
 }
@@ -44,6 +47,7 @@ impl LinuxAccessibility {
             bus,
             window: Arc::new(window),
             generation: None,
+            published: None,
             live: None,
             told: Told::default(),
         })
@@ -61,22 +65,24 @@ impl LinuxAccessibility {
     }
 
     #[cfg(winit_shell)]
-    /// Run up to 32 nonblocking GLib iterations, admitting at most one action.
-    /// Each iteration may dispatch multiple ready sources at the highest
-    /// priority. Keep any earlier host deadline.
+    /// Run up to 32 nonblocking GLib iterations, admitting at most one action
+    /// and the writes of text fields, in the order they came in. Each
+    /// iteration may dispatch multiple ready sources at the highest priority.
+    /// Keep any earlier host deadline.
     pub fn poll(&mut self, events: &ActiveEventLoop) {
         let accept =
             self.generation.is_some() && self.owner.inbox.lock().unwrap().pending.is_none();
-        if let (Some((id, action)), Some(generation)) = (self.bus.poll(accept), &self.generation) {
-            if self
-                .owner
-                .inbox
-                .lock()
-                .unwrap()
-                .enqueue(generation, id, action)
-            {
-                self.window.request_redraw();
-            }
+        let inbox = &self.owner.inbox;
+        let acting = self.generation.as_ref();
+        let writing = self.published.as_ref();
+        let mut queued = false;
+        self.bus.poll(accept, |id, asked| {
+            let admitted = admit(&mut inbox.lock().unwrap(), acting, writing, id, asked);
+            queued |= admitted;
+            admitted
+        });
+        if queued {
+            self.window.request_redraw();
         }
         let now = Instant::now();
         let deadline = now + Duration::from_millis(16);
@@ -157,6 +163,7 @@ impl LinuxAccessibility {
         self.bus.publish(&frame);
         self.owner.inbox.lock().unwrap().publish(providers);
         self.generation = Some(providers.admissions.clone());
+        self.published = self.generation.clone();
         true
     }
 }

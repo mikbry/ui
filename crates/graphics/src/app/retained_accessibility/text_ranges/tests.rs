@@ -249,3 +249,48 @@ fn a_point_is_before_a_frame_above_it_or_left_of_it() {
         assert_eq!(before_frame(x, y, frame), before, "{x} {y}");
     }
 }
+
+/// A search that started again from each character would take minutes here.
+#[test]
+fn a_long_needle_that_nearly_matches_is_searched_for_once() {
+    let started = std::time::Instant::now();
+    for (text, needle) in [
+        ("a".repeat(1 << 16), format!("{}b", "a".repeat(1 << 15))),
+        // One cluster, in which every mark starts a match that splits it.
+        (
+            format!("e{}", "\u{301}".repeat(1 << 15)),
+            "\u{301}".repeat(1 << 14),
+        ),
+    ] {
+        for backward in [false, true] {
+            for ignore_case in [false, true] {
+                let found = Document(&text).find(0..text.len(), &needle, backward, ignore_case);
+                assert_eq!(found, None);
+            }
+        }
+    }
+    assert!(started.elapsed().as_secs() < 30);
+}
+
+/// Folding can change lengths; the offsets are those of the text.
+#[test]
+fn a_match_is_found_after_and_over_a_rejected_one() {
+    let text = "e\u{301}ee İİx straße STRASSE";
+    let document = Document(text);
+    let all = 0..text.len();
+    // "e" inside the accented cluster is passed over.
+    assert_eq!(document.find(all.clone(), "ee", false, false), Some(3..5));
+    let dotted = document.find(all.clone(), "İx", false, true);
+    assert_eq!(dotted.map(|at| &text[at]), Some("İx"));
+    // Half of what "İ" folds to is no match.
+    assert_eq!(document.find(all.clone(), "i", false, true), None);
+    assert_eq!(
+        document
+            .find(all.clone(), "straß", false, true)
+            .map(|at| at.len()),
+        Some(6)
+    );
+    // Overlapping places: the last one, whole.
+    let document = Document("aaaa");
+    assert_eq!(document.find(0..4, "aaa", true, false), Some(1..4));
+}
