@@ -94,6 +94,8 @@ mod cases {
             lost_for_good,
         ),
         #[cfg(target_os = "windows")]
+        ("a_removed_idle_device_is_replaced", removed_idle),
+        #[cfg(target_os = "windows")]
         ("a_removed_device_is_replaced", removed),
     ];
 
@@ -149,8 +151,12 @@ mod cases {
         let deadline = Instant::now() + DEADLINE;
         loop {
             if let Some(status) = child.try_wait().expect("the child's status") {
-                let result = if status.success() { "ok" } else { "FAILED" };
-                println!("test {name} ... {result}");
+                if status.success() {
+                    println!("test {name} ... ok");
+                } else {
+                    // A crash says nothing itself: its code is all there is.
+                    println!("test {name} ... FAILED: {status}");
+                }
                 return status.success();
             }
             if Instant::now() >= deadline {
@@ -883,10 +889,27 @@ mod cases {
 
     /// The device is removed for real, as by a driver that restarts.
     #[cfg(target_os = "windows")]
-    #[allow(unsafe_code)]
     fn removed() {
+        remove_device(false);
+    }
+
+    /// As [`removed`], once all submitted work has finished.
+    #[cfg(target_os = "windows")]
+    fn removed_idle() {
+        remove_device(true);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[allow(unsafe_code)]
+    fn remove_device(idle: bool) {
         use windows::core::Interface as _;
+        use windows::Win32::Foundation::{
+            EXCEPTION_ACCESS_VIOLATION, EXCEPTION_ILLEGAL_INSTRUCTION,
+        };
         use windows::Win32::Graphics::Direct3D12::ID3D12Device5;
+        use windows::Win32::System::Diagnostics::Debug::{
+            AddVectoredExceptionHandler, EXCEPTION_POINTERS,
+        };
 
         fn remove(device: wgpu::Device) {
             // SAFETY: only the raw device is read, under wgpu's own guard.
@@ -896,6 +919,27 @@ mod cases {
             unsafe { raw.RemoveDevice() };
             // Both go here: a device that is held stops the next one.
         }
+
+        /// Say where a crash is, which otherwise ends the process in silence.
+        unsafe extern "system" fn crashed(info: *mut EXCEPTION_POINTERS) -> i32 {
+            const CONTINUE_SEARCH: i32 = 0;
+            // SAFETY: Windows gives a valid record for the length of the call.
+            let record = unsafe { &*(*info).ExceptionRecord };
+            let code = record.ExceptionCode;
+            // Others are part of normal work: a Rust panic, a debug message.
+            if code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION {
+                eprintln!(
+                    "winit_state: exception {:#010x} at {:?} on thread {:?}\n{}",
+                    code.0,
+                    record.ExceptionAddress,
+                    thread::current().name(),
+                    std::backtrace::Backtrace::force_capture(),
+                );
+            }
+            CONTINUE_SEARCH
+        }
+        // SAFETY: the handler is a function, there as long as the process.
+        unsafe { AddVectoredExceptionHandler(1, Some(crashed)) };
 
         mikui_graphics::__debug_backends_of_next_run(wgpu::Backends::DX12);
         let mut frames = 0;
@@ -909,10 +953,21 @@ mod cases {
             vec![
                 until(|window| window.host.frames() > 0),
                 once(move |window| {
-                    remove(window.host.device().expect("a device"));
+                    eprintln!("winit_state: removing the device");
+                    let device = window.host.device().expect("a device");
+                    if idle {
+                        device
+                            .poll(wgpu::PollType::wait_indefinitely())
+                            .expect("the submitted work ends");
+                    }
+                    remove(device);
+                    eprintln!("winit_state: removed the device");
                 }),
                 until(move |window| {
                     if window.host.device_lost() {
+                        if frames == 0 {
+                            eprintln!("winit_state: the window saw the loss");
+                        }
                         frames = window.host.frames();
                         return false;
                     }

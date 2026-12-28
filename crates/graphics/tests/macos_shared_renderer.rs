@@ -585,8 +585,8 @@ mod windows {
 
         let loop_ = AppKitApplication::launch().unwrap();
         let window = AppKitWindow::new("Loop", [100.0, 100.0], [320.0, 200.0]);
-        // SAFETY: the class is given back below.
-        let own_class = unsafe { objc::report_visible(window.as_raw().as_ptr()) };
+        // SAFETY: a window that is open, the only one of this process.
+        unsafe { objc::report_class_visible(window.as_raw().as_ptr()) };
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("Still here"));
         let app = mikui_graphics::prelude::Mikui::from_core(core)
@@ -603,6 +603,9 @@ mod windows {
         let mut step = 0;
         let mut before = 0;
         let mut drawn = 0;
+        // AppKit may observe a window that is shown, which changes its class.
+        // SAFETY: the window is open, and the observer is removed below.
+        let observer = unsafe { objc::observe(window.as_raw().as_ptr()) };
         kick(&window);
         loop_.run(&window, |event| {
             // An owner is only driven when something asked for a redraw, so
@@ -664,14 +667,14 @@ mod windows {
                 }
                 5 if drawn > before => {
                     done.store(true, Ordering::Relaxed);
-                    // SAFETY: the class the window had.
-                    unsafe { objc::object_setClass(window.as_raw().as_ptr(), own_class) };
                     window.close();
                 }
                 _ => {}
             }
         });
         assert!(done.load(Ordering::Relaxed), "closed at step {step}");
+        // SAFETY: observed above, and its owner still holds the window.
+        unsafe { objc::stop_observing(window.as_raw().as_ptr(), observer) };
         println!("macos_shared_renderer: lost windows wake AppKit's loop, passed");
     }
 
@@ -715,9 +718,61 @@ mod windows {
             send(send(send(view, c"layer"), c"sublayers"), c"count") as usize
         }
 
+        unsafe fn title_key() -> Id {
+            let make: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            make(
+                objc_getClass(c"NSString".as_ptr()),
+                sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                c"title".as_ptr(),
+            )
+        }
+
+        /// Observe the window's title, which does not change here. Returns
+        /// the observer.
+        pub unsafe fn observe(window: Id) -> Id {
+            let observer = send(objc_getClass(c"NSObject".as_ptr()), c"new");
+            let add: unsafe extern "C" fn(Id, Sel, Id, Id, usize, Id) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            add(
+                window,
+                sel_registerName(c"addObserver:forKeyPath:options:context:".as_ptr()),
+                observer,
+                title_key(),
+                0,
+                std::ptr::null_mut(),
+            );
+            observer
+        }
+
+        /// Raises when the window no longer has the class that observing it
+        /// gave it.
+        pub unsafe fn stop_observing(window: Id, observer: Id) {
+            let remove: unsafe extern "C" fn(Id, Sel, Id, Id) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            remove(
+                window,
+                sel_registerName(c"removeObserver:forKeyPath:".as_ptr()),
+                observer,
+                title_key(),
+            );
+            send(observer, c"release");
+        }
+
         /// NSWindowOcclusionStateVisible.
         unsafe extern "C" fn visible(_: Id, _: Sel) -> usize {
             1 << 1
+        }
+
+        /// As [`report_visible`], for every window of the class and for good.
+        /// A window that is shown needs this one: AppKit gives a window that
+        /// it observes another class, which must stay until it is let go.
+        pub unsafe fn report_class_visible(window: Id) {
+            // Not `object_getClass`, which gives the class of the observing.
+            let class = send(window, c"class");
+            let selector = sel_registerName(c"occlusionState".as_ptr());
+            let added = class_addMethod(class, selector, visible as *const c_void, c"Q@:".as_ptr());
+            assert!(added != 0, "the class has an occlusionState of its own");
         }
 
         /// The renderer refuses an occluded window, and these are never put on
