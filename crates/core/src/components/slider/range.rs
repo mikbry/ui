@@ -16,6 +16,7 @@ pub struct RangeSlider {
     min: f32,
     max: f32,
     step: f32,
+    large_step: Option<f32>,
     disabled: bool,
     description: Option<Description>,
     output_beside_title: bool,
@@ -32,6 +33,7 @@ impl RangeSlider {
             min: 0.,
             max: 100.,
             step: 1.,
+            large_step: None,
             description: None,
             disabled: false,
             output_beside_title: false,
@@ -47,6 +49,11 @@ impl RangeSlider {
     }
     pub fn step(mut self, step: f32) -> Self {
         self.step = step;
+        self
+    }
+    /// As [`Slider::large_step`](super::Slider::large_step).
+    pub fn large_step(mut self, amount: f32) -> Self {
+        self.large_step = Some(amount);
         self
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -122,7 +129,7 @@ impl From<&RangeSlider> for parts::Config {
             min: range.min,
             max: range.max,
             step: range.step,
-            large_step: None,
+            large_step: range.large_step,
             values: range.values.to_vec(),
             orientation: Orientation::Horizontal,
             label: range.label.clone(),

@@ -232,12 +232,6 @@
     ],
     "skeleton/card": [
       {"part": "Card header", "shown": "a plain View inside the Card content", "missing": "a Card header that takes any child. CardHeader takes a title and a description only", "renderers": ["dom", "webgpu"]}
-    ],
-    "slider/multiple": [
-      {"part": "Slider", "shown": "three separate Sliders", "missing": "a Slider with more than two thumbs", "renderers": ["dom", "webgpu"]}
-    ],
-    "slider/vertical": [
-      {"part": "Slider", "shown": "horizontal Sliders", "missing": "a vertical Slider", "renderers": ["dom", "webgpu"]}
     ]
   }
 }

@@ -610,18 +610,8 @@ pub fn toggles(harness: bool, size: &str) -> View {
         )
 }
 
-/// Slider row (#580): a mid-value default and a disabled slider — the
-/// pinned `slider.tsx`'s single-thumb shape (`value={[v]}`, not the
-/// two-thumb range case, matching `mikui_core::components::Slider`'s own
-/// single-`value` builder). `min(0).max(100).step(1)` mirrors that file's
-/// own `min = 0, max = 100` defaults explicitly, rather than relying on
-/// `mikui-web`'s `render_slider`/the headless `Slider`'s own defaults
-/// (`max: 1.0, step: 0.1`, tuned for a 0-1 fraction, not shadcn's 0-100
-/// scale) — see README.md's comparison table for `mikui-graphics`'s fixed
-/// 200px track width, the one layout divergence this row can't close
-/// (`mikui_core::components::Slider` has no `width` builder method yet;
-/// `crates/graphics/src/components/slider.rs`'s `DEFAULT_WIDTH_PX` is the only
-/// width a `"slider"` node without an explicit `width` prop gets).
+/// Slider row (#580): a mid-value default and a disabled slider, single-thumb
+/// on the reference's 0 to 100 scale.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn sliders(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-slider-row { margin-top: 1.5rem }`.

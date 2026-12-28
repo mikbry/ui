@@ -54,9 +54,12 @@ async function verify(cdp, path, width, theme) {
       if (inputs !== nodes.filter(p => p.slot === 'slider-thumb').length) throw Error('thumb structure ' + inputs);
       const mine = nodes.filter(p => p.example === '${id}');
       const box = p => ({x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height});
-      const track = mine.find(p => p.slot === 'slider-track');
+      // A thumb's track is the nearest one: Vertical has two Sliders.
+      const off = (a, b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2);
+      const tracks = mine.filter(p => p.slot === 'slider-track');
       return mine.filter(p => p.slot === 'slider-thumb').sort((a, b) => a.index - b.index)
-        .map(p => ({value: +p.value, disabled: !!p.disabled, thumb: box(p), rect: box(track)}));
+        .map(p => ({value: +p.value, disabled: !!p.disabled, thumb: box(p),
+          rect: box(tracks.reduce((best, track) => off(track, p) < off(best, p) ? track : best))}));
     })`,
   }[path];
   const state = async id => {
@@ -78,6 +81,13 @@ async function verify(cdp, path, width, theme) {
       assert.equal(thumb.disabled, id === 'disabled', `${context} ${id} disabled`);
       assert.ok(thumb.rect.x >= 0 && thumb.rect.x + thumb.rect.width <= width + 1, `${context} ${id} fits`);
     });
+    // One Slider holds its thumbs, except Vertical's two, which stand side by side.
+    const tracks = [...new Map(found.map(({rect}) => [`${rect.x} ${rect.y}`, rect])).values()];
+    assert.equal(tracks.length, id === 'vertical' ? 2 : 1, `${context} ${id} Sliders`);
+    for (const rect of tracks) {
+      assert.equal(rect.height > rect.width, id === 'vertical', `${context} ${id} direction`);
+    }
+    if (id === 'vertical') assert.ok(near(tracks[0].y, tracks[1].y), `${context} vertical side by side`);
   }
   const value = async id => (await state(id))[0].value;
   const pair = async id => (await state(id)).map(t => Math.round(t.value * 10) / 10);
