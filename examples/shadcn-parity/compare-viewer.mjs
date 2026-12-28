@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inflateSync } from 'node:zlib';
@@ -17,6 +17,8 @@ import {
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
+import { readPage } from './structure-read.mjs';
+import { compareStructure, exampleRead, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
@@ -526,6 +528,58 @@ function saveImages(context, [component, name, images, differences]) {
 /** Whether a picture is wanted of these results. */
 const pictured = (context, results) => results.some(result => (context.options.pictures === 'measured' ? result.status === 'measured' : result.differs));
 
+// ---- structure and text ----
+
+/** `{ page }` or `{ reason }`: a read that fails costs no pixel result. */
+async function pageOf(pane, before = null) {
+  try { return { page: await readPage(pane, pane.rows), before }; }
+  catch (error) { return { reason: reasonOf(error, pane.where) }; }
+}
+
+/**
+ * Compares what the reference and `renderer` read of one example in one state.
+ * Each read is as `pageOf` gives it, with `before`, the page before opening.
+ */
+function structureOf(context, out, job, example, state, renderer, reference, pane) {
+  const { component, theme } = job;
+  const entry = { ...(example === '*' ? wholePane(job) : { component, example, theme }), renderer, state };
+  const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
+  const reason = reference.reason ? `reference: ${reference.reason}` : pane.reason
+    ?? (reads[0] ? (reads[1] ? null : `row missing in ${PANE_NAMES[renderer]}`) : 'row missing in reference');
+  out.structure.push({ ...entry, ...(reason ? { reason } : compareStructure(...reads)) });
+  if (!context.options.reads) return;
+  ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
+    { component, example, theme, state, pane: name, ...reads[i] }));
+}
+
+const KEYS = { ArrowDown: { code: 'ArrowDown', windowsVirtualKeyCode: 40 }, Enter: { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' } };
+const NO_OPTIONS = `![...document.querySelectorAll('[role=option]')].some(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))`;
+
+/** With a list open: chooses the next option, leaves the control, and reads. */
+async function chosenOf(pane, before) {
+  try {
+    for (const [key, event] of Object.entries(KEYS)) {
+      for (const type of ['keyDown', 'keyUp']) await pane.page.send('Input.dispatchKeyEvent', { type, key, ...event });
+      await pane.settle();
+    }
+    await park(pane.page);
+    await pane.page.evaluate('document.activeElement?.blur()');
+    // A colour must not be read in its transition, nor a list that is closing.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await sleep(150);
+      await pane.settle();
+      if (await pane.page.evaluate(NO_OPTIONS)) break;
+    }
+    return pageOf(pane, before);
+  } catch (error) { return { reason: reasonOf(error, pane.where) }; }
+}
+
+/** Whether what opened is a list to choose from. Not asked of an RTL example: its first control picks the language. */
+const isList = (example, { page, before }) => !example.includes('rtl')
+  && Boolean(page && exampleRead(page, example, before)?.controls.some(c => c.kind === 'option'));
+
+// ---- jobs of a pane ----
+
 /** Rows at rest, hover and focus of one component in one theme. */
 async function restJob(context, worker, job, out) {
   const { component, theme, rows } = job;
@@ -537,7 +591,10 @@ async function restJob(context, worker, job, out) {
     return [row.id, item];
   }))]));
   const crops = {}, shots = {};
-  let targets = [], referenceReason = null;
+  let targets = [], referenceReason = null, expectedPage = null;
+  const structure = (renderer, read) => {
+    for (const row of rows) if (context.wants(renderer, component, row.id, theme, 'rest')) structureOf(context, out, job, row.id, 'rest', renderer, expectedPage, read);
+  };
 
   const wants = (renderer, { row, state, n }) => context.wants(renderer, component, row.id, theme, `${state}-${n}`);
 
@@ -571,8 +628,13 @@ async function restJob(context, worker, job, out) {
       if (reference) referenceReason = `reference: ${reason}`;
       else for (const item of records[pane].values()) item.result = notMeasured(reason);
       shots[pane] = { reason: reference ? referenceReason : reason };
+      if (reference) expectedPage = { reason };
+      else structure(pane, { reason });
       continue;
     }
+    const read = await pageOf(loaded);
+    if (reference) expectedPage = read;
+    else structure(pane, read);
     if (!states.length) continue;
     try {
       if (reference) {
@@ -589,6 +651,7 @@ async function restJob(context, worker, job, out) {
   if (referenceReason) {
     for (const renderer of renderers) {
       for (const item of records[renderer].values()) item.result = notMeasured(referenceReason);
+      structure(renderer, {});
       if (states.length) out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
     }
     return;
@@ -636,15 +699,18 @@ async function openJob(context, worker, job, out) {
     loaded = await load('reference');
     targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
   } catch (error) {
-    const reason = `reference: ${reasonOf(error, where)}`;
-    for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state: 'open', n: 0, result: notMeasured(reason) });
+    const reason = reasonOf(error, where);
+    for (const renderer of job.renderers) {
+      out.states.push({ ...wholePane(job), renderer, state: 'open', n: 0, result: notMeasured(`reference: ${reason}`) });
+      structureOf(context, out, job, '*', 'open', renderer, { reason }, {});
+    }
     return;
   }
   for (const target of targets) {
     const id = target.row.id;
     const renderers = job.renderers.filter(renderer => context.wants(renderer, component, id, theme, 'open-0'));
     if (!renderers.length) continue;
-    let reference, popup;
+    let reference, popup, expectedOpen, expectedChosen = null;
     try {
       if (!loaded) loaded = await load('reference');
       const controls = await loaded.controls();
@@ -652,17 +718,23 @@ async function openJob(context, worker, job, out) {
       if (!control) throw new PaneError('control not found after reload');
       await loaded.page.evaluate(MARK_VISIBLE);
       const rest = await loaded.stable(wholeOf(loaded));
+      const before = await pageOf(loaded);
       reference = { rest, state: await openedPane(loaded, component, control, rest) };
       popup = await loaded.page.evaluate(POPUP_BOX);
+      expectedOpen = before.reason ? before : await pageOf(loaded, before.page);
     } catch (error) {
-      const reason = `reference: ${reasonOf(error, where)}`;
-      for (const renderer of renderers) push(id, renderer, notMeasured(reason));
+      const reason = reasonOf(error, where);
+      for (const renderer of renderers) {
+        push(id, renderer, notMeasured(`reference: ${reason}`));
+        structureOf(context, out, job, id, 'open', renderer, { reason }, {});
+      }
       loaded = null;
       continue;
     }
-    loaded = null;
     // Nothing opened in the reference: the panes need no run.
     const opened = compareState('open', reference, reference);
+    if (opened.status !== 'not-applicable' && isList(id, expectedOpen)) expectedChosen = await chosenOf(loaded, expectedOpen.before);
+    loaded = null;
     if (opened.status === 'not-applicable') {
       for (const renderer of renderers) push(id, renderer, opened);
       continue;
@@ -670,9 +742,9 @@ async function openJob(context, worker, job, out) {
     const images = { reference: reference.state };
     const measured = [], differences = {};
     for (const renderer of renderers) {
-      let result;
+      let result, pane = null, read = null, before = null;
       try {
-        const pane = await load(renderer);
+        pane = await load(renderer);
         const control = findControl(target, pane, await pane.controls());
         if (!control) throw new PaneError(`control not found in ${PANE_NAMES[renderer]}`);
         // The browser draws this popup outside the page: no capture can show it.
@@ -680,7 +752,9 @@ async function openJob(context, worker, job, out) {
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
         const rest = await pane.stable(wholeOf(pane));
         if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
+        before = await pageOf(pane);
         const state = fit(await openedPane(pane, component, control, rest));
+        read = before.reason ? before : await pageOf(pane, before.page);
         images[renderer] = state;
         const own = { rest: fit(rest), state };
         result = compareState('open', reference, own, popup);
@@ -692,6 +766,10 @@ async function openJob(context, worker, job, out) {
         result = notMeasured(reasonOf(error, where));
       }
       push(id, renderer, result);
+      // A pane that could not be opened says so in place of its read.
+      read ??= { reason: result.reason ?? 'not reached' };
+      structureOf(context, out, job, id, 'open', renderer, expectedOpen, read);
+      if (expectedChosen) structureOf(context, out, job, id, 'chosen', renderer, expectedChosen, read.page ? await chosenOf(pane, before.page) : read);
     }
     if (pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
   }
@@ -743,6 +821,7 @@ async function adapterOf(context, browser) {
  * `panes.<reference|dom|webgpu>` may override `url(component, theme)` and add a
  * `script` that runs before the page's own. `renderers` and `only` (a Set of
  * `renderer/component/example/theme/rest|state-n` keys) select what is run.
+ * `reads` writes what was read of each example to `<outDir>/reads/`.
  */
 export async function runComparison(input = {}) {
   const options = {
@@ -759,6 +838,7 @@ export async function runComparison(input = {}) {
   // Imported here: it starts the server and needs a built viewer.
   const { withPage, evaluate, port } = await import('./measure-input-text.mjs');
   pruneImages(options.outDir, options.keepImages);
+  if (options.reads) rmSync(join(options.outDir, 'reads'), { recursive: true, force: true });
   mkdirSync(options.outDir, { recursive: true });
   const revision = revisionOf(here);
   const end = options.budgetMinutes ? Date.now() + options.budgetMinutes * 60000 : Infinity;
@@ -766,7 +846,7 @@ export async function runComparison(input = {}) {
   const context = {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
-    id, options, port, adapter: null, browser: null, rows: [], states: [], brokenImages: new Set(), unstable: new Set(),
+    id, options, port, adapter: null, browser: null, rows: [], states: [], structure: [], brokenImages: new Set(), unstable: new Set(),
     pictures: {}, differences: {},
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
@@ -825,7 +905,7 @@ export async function runComparison(input = {}) {
         let out;
         const began = Date.now();
         for (let attempt = 1; ; attempt++) {
-          out = { rows: [], states: [], images: [] };
+          out = { rows: [], states: [], images: [], structure: [], reads: new Map() };
           try { await job.run(context, own, job, out); }
           catch (error) {
             // The job itself failed: whatever it did not fill stays "not measured".
@@ -838,7 +918,13 @@ export async function runComparison(input = {}) {
         }
         context.rows.push(...out.rows);
         context.states.push(...out.states);
+        context.structure.push(...out.structure);
         for (const image of out.images) saveImages(context, image);
+        for (const [name, read] of out.reads) {
+          const file = join(options.outDir, 'reads', `${name}.json`);
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, `${JSON.stringify(read)}\n`);
+        }
         spent[job.component] = (spent[job.component] ?? 0) + (Date.now() - began) / 1000;
         report(job.component);
       }
@@ -866,7 +952,7 @@ export async function runComparison(input = {}) {
     platform: process.platform, date: new Date().toISOString().slice(0, 10), width: options.width, thresholds: THRESHOLDS,
     at, source, partial, themes: options.themes, stateKinds: options.states, pictures: context.pictures, differences: context.differences,
     registered: Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).map(r => r.id)])),
-    rows: context.rows.sort(order), states: context.states.sort(order),
+    rows: context.rows.sort(order), states: context.states.sort(order), structure: context.structure.sort(order),
     unstable: [...context.unstable].sort(), brokenImages: [...context.brokenImages].sort(),
   };
 }
@@ -921,7 +1007,7 @@ export function narrowRun(run, example) {
   const own = list => list
     .filter(r => r.component === component && (r.example === id || (r.example === '*' && (!r.examples || r.examples.includes(id)))))
     .map(r => (r.example === '*' ? { ...r, examples: [id] } : r));
-  return { ...run, registered: { [component]: [id] }, rows: own(run.rows), states: own(run.states) };
+  return { ...run, registered: { [component]: [id] }, rows: own(run.rows), states: own(run.states), structure: own(run.structure ?? []) };
 }
 
 /**
@@ -996,7 +1082,7 @@ function writeRun(run, outDir) {
   const key = runKey(run);
   // No change against the record for a renderer that did not run. The run says
   // so itself, so that joined parts of one renderer are covered too.
-  const table = renderTable(run, key && !run.partial.includes('selection') ? readRecords().runs[key] ?? null : null);
+  const table = renderTable(run, key && !run.partial.includes('selection') ? readRecords().runs[key] ?? null : null) + structureSection(run.structure);
   writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(run)}\n`);
   writeFileSync(join(outDir, 'table.md'), table);
   console.log(`\n${table}`);
@@ -1012,7 +1098,7 @@ function arguments_(argv) {
     args: argv,
     allowPositionals: true,
     options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from', 'example', 'pictures', 'part'].map(name => [name, { type: 'string' }])
-      .concat([['record', { type: 'boolean' }], ['join', { type: 'string', multiple: true }]])),
+      .concat([['record', { type: 'boolean' }], ['reads', { type: 'boolean' }], ['join', { type: 'string', multiple: true }]])),
   });
   if (positionals.length && !values.join) throw new Error(`unexpected argument ${positionals[0]}`);
   if (values.join) {
@@ -1057,6 +1143,7 @@ function arguments_(argv) {
       budgetMinutes: number('budget-minutes', 0),
       outDir: resolve(values.out ?? (part ? `${DEFAULT_OUT}-part-${part.index}` : DEFAULT_OUT)),
       pictures: list('pictures', ['measured', 'differing'], ['measured'])[0],
+      reads: values.reads,
     },
   };
 }

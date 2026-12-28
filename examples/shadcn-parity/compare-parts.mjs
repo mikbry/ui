@@ -102,6 +102,7 @@ export function joinRuns(parts, { components, documented = components }) {
     registered: Object.fromEntries(components.map(component => [component, registered.get(component)])),
     rows: parts.flatMap(part => part.rows).sort(order),
     states: parts.flatMap(part => part.states).sort(order),
+    structure: parts.flatMap(part => part.structure ?? []).sort(order),
     unstable: union('unstable'),
     brokenImages: union('brokenImages'),
   };

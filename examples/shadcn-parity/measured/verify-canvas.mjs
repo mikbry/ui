@@ -22,6 +22,9 @@ import { evaluate, withPage } from '../measure-input-text.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
 import { cellValues, drive, expand, fill, layers } from './measure.mjs';
+import { parse } from './style.mjs';
+
+export { parse };
 
 // How far a box may be from the measured one, and a node's from its shape:
 // layout may round a node to whole pixels.
@@ -53,22 +56,6 @@ export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v
 // of the 255 near black, so half a step is what rounding can add.
 export const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
 export const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
-
-// Runs in the page: colours as the browser converts them. The alpha is read
-// from the text, which 8 bits of premultiplied colour would lose.
-export function parse(colors) {
-  const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-  return colors.map(color => {
-    const match = /^(.*?)(?: \/ |, )([\d.]+)\)$/.exec(color);
-    const alpha = match && /\/|^rgba/.test(color) ? Number(match[2]) : 1;
-    const opaque = alpha === 1 || !match ? color : `${match[1].replace(/^rgba/, 'rgb')})`;
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = opaque;
-    context.fillRect(0, 0, 1, 1);
-    const data = context.getImageData(0, 0, 1, 1).data;
-    return [data[0] / 255, data[1] / 255, data[2] / 255, data[3] === 0 ? 0 : alpha];
-  });
-}
 
 export const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
 export const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
