@@ -5617,7 +5617,16 @@ impl WgpuApp {
                     _ => false,
                 })
         });
-        if let Some(sidebar) = self.sidebar.as_ref().filter(|sidebar| sidebar.is_modal()) {
+        // A dialog over the drawer keeps the focus from the drawer's button.
+        let in_drawer = |sidebar: &&crate::sidebar::MountedSidebar| {
+            sidebar.is_modal()
+                && !self.has_open_alert_dialog()
+                && self
+                    .core
+                    .as_ref()
+                    .is_none_or(|core| self.overlay_allows(core.borrow().tree(), sidebar.close))
+        };
+        if let Some(sidebar) = self.sidebar.as_ref().filter(in_drawer) {
             if new_focus.is_none() {
                 // A blank click blurs an editor. Keep keyboard focus in
                 // the drawer without leaving it on the blurred field.
@@ -6730,7 +6739,16 @@ impl WgpuApp {
             }
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return self.cancel_pending_gestures() || key_cancelled || had_preedit;
+            let changed = self.cancel_pending_gestures() || key_cancelled || had_preedit;
+            // The plain text of the dialog has no hit entry, and can be
+            // selected.
+            return match self.press_dialog_text(cursor, now) {
+                Some(selected) => {
+                    self.left_press = LeftPress::Active;
+                    selected || changed
+                }
+                None => changed,
+            };
         }
         // The Combobox popup paints above the preview and owns its release.
         if self.combobox_press(cursor, had_preedit) {
@@ -6949,6 +6967,7 @@ impl WgpuApp {
         if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
         }
+        let pressed_text = self.text_gesture.is_some();
         if let Some(changed) = self.release_selectable_text(cursor) {
             return changed;
         }
@@ -6956,7 +6975,11 @@ impl WgpuApp {
         // dialog. Clear its arm without firing or changing modal focus.
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             self.pointer.cancel();
-            return self.update_armed_node();
+            // A click on the text of the dialog leaves a field, as anywhere.
+            let blurred = pressed_text
+                && (self.sync_focused_node_on_click(None)
+                    | self.handle_text_field_focus_click(None));
+            return self.update_armed_node() || blurred;
         }
         if !self.overlay_allows_point(cursor) {
             return self.cancel_pending_gestures();
