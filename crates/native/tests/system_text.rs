@@ -1,7 +1,7 @@
 //! The system's own fonts, asked for real. Only properties are asserted,
 //! never font names: another machine may have other fonts.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "windows"))]
 
 use mikui_native::system_text::{
     language, line_breaks, outline, picture, shape, shape_in, FaceId, PathCommand, Picture,
@@ -17,6 +17,22 @@ fn request<'a>(text: &'a str, language: Option<&'a str>) -> ShapeRequest<'a> {
         rtl: false,
     }
 }
+
+/// Whether the machine has a font for all of `text`. macOS always does. A
+/// Windows server image may lack those of some scripts; what it says it has
+/// must then be right.
+fn has_font(tag: &str, text: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    if !mikui_native::system_text::__debug_has_font(text, Some(tag)) {
+        println!("SKIPPED {tag}: no font");
+        return false;
+    }
+    let _ = (tag, text);
+    true
+}
+
+/// Fonts that every Windows has: no way out for these.
+const ALWAYS: &[&str] = &["el", "ru", "he", "ar", "en"];
 
 fn glyphs(runs: &[ShapedRun]) -> impl Iterator<Item = (&ShapedRun, &ShapedGlyph)> {
     runs.iter()
@@ -53,8 +69,18 @@ const SCRIPTS: &[(&str, &str, bool)] = &[
 #[test]
 fn every_script_is_covered_and_has_ink() {
     for &(tag, text, rtl) in SCRIPTS {
+        if !ALWAYS.contains(&tag) && !has_font(tag, text) {
+            continue;
+        }
         let mut request = request(text, Some(tag));
         request.rtl = rtl;
+        let time = || {
+            let start = std::time::Instant::now();
+            shape(&request);
+            start.elapsed()
+        };
+        let (first, second) = (time(), time());
+        println!("{tag:8} first {first:>12.3?}  second {second:>10.3?}");
         let shaped = shape(&request);
         assert_eq!(shaped.uncovered, [0u32; 0], "{text:?}");
         let runs = shaped.runs;
@@ -130,8 +156,27 @@ fn a_bracket_alone_takes_the_direction_asked() {
 fn emoji_sequences_are_one_colour_glyph() {
     // Skin tone, family, flag, keycap.
     for text in ["👍🏽", "👨‍👩‍👧‍👦", "🇯🇵", "1️⃣", "😀"] {
-        let runs = shape(&request(text, None)).runs;
+        // Windows has no pictures of flags: the two letters, in one font.
+        if cfg!(target_os = "windows") && text == "🇯🇵" {
+            let shaped = shape(&request(text, None));
+            assert_eq!(shaped.uncovered, [0u32; 0]);
+            assert_eq!(shaped.runs.len(), 1, "{shaped:?}");
+            continue;
+        }
+        let shaped = shape(&request(text, None));
+        let runs = shaped.runs;
         let all: Vec<_> = glyphs(&runs).collect();
+        // Fonts of Windows may build a family or a keycap from several
+        // glyphs: one face, something coloured, and nothing missing.
+        if cfg!(target_os = "windows") && ["👨‍👩‍👧‍👦", "1️⃣"].contains(&text) {
+            assert_eq!(shaped.uncovered, [0u32; 0], "{text:?}");
+            assert!(runs.windows(2).all(|pair| pair[0].face == pair[1].face));
+            assert!(all
+                .iter()
+                .any(|(run, glyph)| run.color && picture(run.face, glyph.glyph_id, 40).is_some()));
+            assert!(all.iter().map(|(_, glyph)| glyph.advance).sum::<f32>() > 0.0);
+            continue;
+        }
         assert_eq!(all.len(), 1, "{text:?}");
         let (run, glyph) = all[0];
         assert!(run.color, "{text:?}");
@@ -169,6 +214,9 @@ fn a_picture_is_coloured_with_straight_alpha_and_a_clear_edge() {
 
 #[test]
 fn a_chinese_character_takes_the_shape_of_its_language() {
+    if !(has_font("ja", "直") && has_font("zh-Hans", "直")) {
+        return;
+    }
     assert_ne!(
         first_outline(&request("直", Some("ja"))),
         first_outline(&request("直", Some("zh-Hans")))
@@ -178,6 +226,9 @@ fn a_chinese_character_takes_the_shape_of_its_language() {
 #[test]
 fn weight_and_italic_change_the_outline() {
     for text in ["A", "Ω", "あ"] {
+        if text == "あ" && !has_font("ja", text) {
+            continue;
+        }
         let mut bold = request(text, Some("ja"));
         bold.weight = 700;
         assert_ne!(
@@ -208,6 +259,9 @@ fn italic_is_slanted_at_most_once() {
         points.iter().copied().fold(f32::MIN, f32::max)
             - points.iter().copied().fold(f32::MAX, f32::min)
     };
+    if !has_font("ja", "丨") {
+        return;
+    }
     let upright = request("丨", Some("ja"));
     let italic = ShapeRequest {
         italic: true,
@@ -264,6 +318,9 @@ fn characters_that_share_a_glyph_are_covered() {
 /// them as glyphs of their own or as one with it.
 #[test]
 fn marks_are_not_lost() {
+    if !has_font("th", "นี้") {
+        return;
+    }
     let top = |text| {
         let runs = shape(&request(text, Some("th"))).runs;
         glyphs(&runs)
@@ -349,6 +406,12 @@ fn unusual_texts_are_taken() {
 #[test]
 fn lines_break_between_words_of_a_script_without_spaces() {
     let text = "สวัสดีชาวโลก abc def";
+    #[cfg(target_os = "windows")]
+    println!(
+        "DirectWrite {:?}, Uniscribe {:?}",
+        mikui_native::system_text::__debug_directwrite_breaks(text),
+        line_breaks(text, Some("th")),
+    );
     let breaks = line_breaks(text, Some("th")).expect("breaks");
     let thai_end = text.find(' ').unwrap();
     assert!(breaks.iter().any(|&at| at < thai_end), "{breaks:?}");

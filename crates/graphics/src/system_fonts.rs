@@ -1,5 +1,5 @@
-//! The fonts of the operating system, for the native hosts. macOS only so
-//! far, and only with the `slug` feature, which draws what they hand over.
+//! The fonts of the operating system, for the native hosts. macOS and Windows,
+//! and only with the `slug` feature, which draws what they hand over.
 
 use mikui_text::TextSystem;
 
@@ -11,14 +11,14 @@ use mikui_text::TextSystem;
 /// Does nothing on a system that is not supported, without the `slug`
 /// feature, and on a text system that cannot use such fonts.
 pub fn attach_system_fonts(text_system: &dyn TextSystem) {
-    #[cfg(all(target_os = "macos", feature = "slug"))]
-    text_system.attach_system_fonts(macos::provider());
-    #[cfg(not(all(target_os = "macos", feature = "slug")))]
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "slug"))]
+    text_system.attach_system_fonts(native::provider());
+    #[cfg(not(all(any(target_os = "macos", target_os = "windows"), feature = "slug")))]
     let _ = text_system;
 }
 
-#[cfg(all(target_os = "macos", feature = "slug"))]
-mod macos {
+#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "slug"))]
+mod native {
     use std::sync::{Arc, OnceLock};
 
     use mikui_native::system_text::{self, FaceId, PathCommand, ShapeRequest, Shaped};
@@ -35,9 +35,9 @@ mod macos {
 
     /// One for the process, so its fonts are kept once.
     pub(super) fn provider() -> Arc<dyn SystemFonts> {
-        static PROVIDER: OnceLock<Arc<MacFonts>> = OnceLock::new();
+        static PROVIDER: OnceLock<Arc<NativeFonts>> = OnceLock::new();
         let provider = PROVIDER.get_or_init(|| {
-            let provider = Arc::new(MacFonts);
+            let provider = Arc::new(NativeFonts);
             let warmed = Arc::clone(&provider);
             // Without the thread, the first such text is slower, no more.
             let _ = std::thread::Builder::new()
@@ -88,9 +88,9 @@ mod macos {
         }
     }
 
-    struct MacFonts;
+    struct NativeFonts;
 
-    impl SystemFonts for MacFonts {
+    impl SystemFonts for NativeFonts {
         fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
             #[cfg(test)]
             SHAPED.lock().unwrap().push(request.text.to_owned());
@@ -104,6 +104,7 @@ mod macos {
         ) -> Option<SystemShaped> {
             system_text::shape_in(&native(request), FaceId(face.0)).map(system_shaped)
         }
+
         fn warm(&self) {
             let texts = [
                 ("日本語", "ja"),
@@ -208,7 +209,12 @@ mod macos {
 }
 
 /// Fonts of the machine, so properties only: never the names of its fonts.
-#[cfg(all(test, target_os = "macos", native_shell, feature = "slug"))]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows"),
+    native_shell,
+    feature = "slug"
+))]
 mod tests {
     use mikui_text::{LayoutSpec, TextRenderClass};
     use mikui_vector::{SlugBlobCache, SlugConfig};
@@ -252,8 +258,13 @@ mod tests {
     #[test]
     fn an_app_draws_other_scripts_and_emoji_with_no_setting() {
         let app = app();
-        for content in ["日本語", "हिन्दी", "ภาษาไทย", "العربية", "עברית", "😀"]
-        {
+        // A Windows server may lack the fonts of the other scripts.
+        let scripts: &[&str] = if cfg!(target_os = "windows") {
+            &["العربية", "עברית", "😀"]
+        } else {
+            &["日本語", "हिन्दी", "ภาษาไทย", "العربية", "עברית", "😀"]
+        };
+        for &content in scripts {
             let spec = LayoutSpec {
                 font_id: app.slug_font_id().unwrap(),
                 font_size_px: 24.0,
@@ -329,10 +340,10 @@ mod tests {
     #[test]
     fn two_apps_look_a_text_up_once() {
         // No other test lays this out.
-        let content = "両方の窓で一度だけ";
+        let content = "פעמייםבלבד";
         draw(&app(), content);
         draw(&app(), content);
-        let shaped = super::macos::SHAPED.lock().unwrap();
+        let shaped = super::native::SHAPED.lock().unwrap();
         assert_eq!(shaped.iter().filter(|text| *text == content).count(), 1);
     }
 }

@@ -58,6 +58,19 @@ run windows-uia: echo "::error::Expected all thirty-nine Windows UIA and input m
 run windows-uia: exit 1
 run windows-uia: fi
 run windows-uia: cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state -- device
+run windows-uia: set -euo pipefail
+run windows-uia: cargo test --locked -p mikui-native --lib | tee native-lib.log
+run windows-uia: cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+run windows-uia: cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+run windows-uia: cargo test --locked -p components --test cli -- command_line_selects | tee components-cli.log
+run windows-uia: for log in native-lib.log system-text.log graphics-system-text.log components-cli.log; do
+run windows-uia: if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+run windows-uia: echo "::error::No test ran for $log."
+run windows-uia: exit 1
+run windows-uia: fi
+run windows-uia: done
+run windows-uia: grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+run windows-uia: grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
 run gpu-offscreen: sudo apt-get update
 run gpu-offscreen: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
 run gpu-offscreen: if ! sudo apt-get install -y --no-install-recommends vulkan-validationlayers; then

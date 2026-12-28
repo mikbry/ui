@@ -2,7 +2,8 @@
 //! macOS first. The opt-in macOS `appkit::AppKitWindow`
 //! API also provides a renderer-independent window owner.
 //!
-//! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
+//! **Zero external dependencies on macOS and Linux**; on Windows, the
+//! `windows` crates, for [`system_text`]. No `muda`, no `tray-icon`, no `objc2`,
 //! no `cacao`, no `window-vibrancy` — the macOS backend (a private
 //! `macos` module, cfg-gated in) hand-writes the Objective-C
 //! message-send ABI directly (`objc_msgSend`, manual class/selector
@@ -77,6 +78,12 @@ mod model;
 pub use model::*;
 
 pub mod system_text;
+
+/// The parts of the Windows text backend that call nothing of the system.
+#[cfg(any(target_os = "windows", test))]
+mod dwrite_text;
+#[cfg(target_os = "windows")]
+mod win32_text;
 
 #[cfg(target_os = "macos")]
 mod macos;
