@@ -121,8 +121,8 @@ use mikui_vector::SlugBlobCache;
 // below, which `render::embedded::EmbeddedRenderer` (wasm32-compatible)
 // calls too — see that module's own `use super::{...}` — so these stay
 // available on every target the `slug` feature builds for (#374).
-// `PreparedSlug`/`SlugAdapter` back only this module's native-only
-// `Renderer` (`LaneDraw::Slug`, `draw_pass_segment`'s `slug_adapter`
+// `PreparedSlug`, `SlugAdapter` and the glyph lists back only this module's
+// native-only `Renderer` (`LaneDraw::Slug`, `LaneDraw::Glyphs`, `draw_pass_segment`'s `slug_adapter`
 // parameter), so they stay `not(wasm32)`-gated alongside it.
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{
@@ -130,7 +130,7 @@ use mikui_vector2d_wgpu::{
     PlacedVectorPath as AdapterPlacedVectorPath,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
+use mikui_vector2d_wgpu::{PreparedSlug, PreparedSlugList, SlugAdapter, SlugDrawList, SlugRun};
 
 /// A physical-pixel GPU scissor box: `(x, y, width, height)`, the same
 /// shape [`resolved_scissor`] returns.
@@ -493,6 +493,9 @@ enum LaneDraw {
     },
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
+    /// A run of glyphs in the buffers that the frame's text shares.
+    #[cfg(feature = "slug")]
+    Glyphs(SlugRun, ActiveClip, wgpu::BindGroup),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
     /// the bind group [`ImageTextures::resolve`] resolved its source to.
     /// Unlike `Backdrop`, this needs no deferred GPU work at draw time —
@@ -544,12 +547,70 @@ impl LaneDraw {
             | LaneDraw::Image { clip, .. }
             | LaneDraw::Shadow { clip, .. } => Some(*clip),
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(_, clip, _) => Some(*clip),
+            LaneDraw::Slug(_, clip, _) | LaneDraw::Glyphs(_, clip, _) => Some(*clip),
             LaneDraw::Backdrop { .. }
             | LaneDraw::PushLayer(_, _, _)
             | LaneDraw::PopLayer
             | LaneDraw::Scrim(_) => None,
         }
+    }
+}
+
+/// One clip mask bind group for equal rounded clips, kept for one frame. A
+/// clipped list asks for the same mask at each of its draws.
+#[cfg(not(target_arch = "wasm32"))]
+struct FrameClipMasks<'a> {
+    device: &'a wgpu::Device,
+    layout: &'a wgpu::BindGroupLayout,
+    noop: &'a wgpu::BindGroup,
+    pixel_ratios: [f32; 2],
+    /// By the bytes of the entries: separate pushes of one clip share.
+    built: std::cell::RefCell<std::collections::HashMap<Box<[u8]>, wgpu::BindGroup>>,
+    #[cfg(test)]
+    per_draw: bool,
+    #[cfg(test)]
+    count: std::cell::Cell<u32>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> FrameClipMasks<'a> {
+    fn new(
+        device: &'a wgpu::Device,
+        layout: &'a wgpu::BindGroupLayout,
+        noop: &'a wgpu::BindGroup,
+        pixel_ratios: [f32; 2],
+    ) -> Self {
+        Self {
+            device,
+            layout,
+            noop,
+            pixel_ratios,
+            built: Default::default(),
+            #[cfg(test)]
+            per_draw: false,
+            #[cfg(test)]
+            count: Default::default(),
+        }
+    }
+
+    fn get(&self, mask: &ClipMask) -> wgpu::BindGroup {
+        if mask.is_empty() {
+            return self.noop.clone();
+        }
+        let key: &[u8] = bytemuck::cast_slice(mask.as_slice());
+        #[cfg(test)]
+        if self.per_draw {
+            self.built.borrow_mut().clear();
+        }
+        if let Some(group) = self.built.borrow().get(key) {
+            return group.clone();
+        }
+        #[cfg(test)]
+        self.count.set(self.count.get() + 1);
+        let [dpr_x, dpr_y] = self.pixel_ratios;
+        let group = build_clip_mask_bind_group(self.device, self.layout, mask, dpr_x, dpr_y);
+        self.built.borrow_mut().insert(key.into(), group.clone());
+        group
     }
 }
 
@@ -569,6 +630,12 @@ pub mod embedded;
 mod backdrop;
 
 mod buffer_init;
+#[cfg(not(target_arch = "wasm32"))]
+mod cull;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use cull::DrawSwitches;
+#[cfg(not(target_arch = "wasm32"))]
+use cull::{vertex_box, ClipCull};
 
 #[doc(hidden)]
 pub mod device_rules;
@@ -835,6 +902,11 @@ const _: () = {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct NativeFrame {
+    #[cfg(test)]
+    switches: DrawSwitches,
+    /// Where the text of the last frame put its ink.
+    #[cfg(feature = "slug")]
+    ink_boxes: cull::InkBoxes,
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Effective MSAA sample count for the UI pass. `1` on adapters that
@@ -851,9 +923,9 @@ struct NativeFrame {
     /// (`wgpu::BindGroup` clones are a handle, not a GPU resource copy)
     /// for every draw with no active rounded clip — the overwhelming
     /// majority. Avoids allocating a fresh tiny storage buffer per draw
-    /// for the common unclipped case; a draw under a real
-    /// `Primitive::PushClipRounded` builds its own via
-    /// [`build_clip_mask_bind_group`] instead.
+    /// for the common unclipped case; the draws under a real
+    /// `Primitive::PushClipRounded` share one per frame, see
+    /// [`FrameClipMasks`].
     noop_clip_mask_bind_group: wgpu::BindGroup,
     /// Backing texture for [`Self::intermediate_view`] (#533) — held
     /// alongside the view only so [`DisabledLayerCompositor::composite`] can
@@ -1651,6 +1723,11 @@ impl DebugFrame {
         Ok(Self { frame, target })
     }
 
+    #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
+    pub(crate) fn switches(&mut self) -> &mut DrawSwitches {
+        &mut self.frame.switches
+    }
+
     /// Draw `scene` with `fonts`, the faces of its own text system, and
     /// return the picture. The width must be a multiple of 64.
     #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
@@ -1827,6 +1904,10 @@ impl NativeFrame {
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
+            #[cfg(test)]
+            switches: Default::default(),
+            #[cfg(feature = "slug")]
+            ink_boxes: Default::default(),
             #[cfg(feature = "slug")]
             slug_text_cache: shared.slug_blobs.clone(),
         }
@@ -1862,26 +1943,6 @@ impl NativeFrame {
             b: b as f64,
             a: a as f64,
         };
-    }
-
-    /// The bind group a draw with `mask` active should bind at the #511
-    /// clip-masked pipelines' `@group(0)` — the shared cached
-    /// [`Self::noop_clip_mask_bind_group`] for the common empty-mask
-    /// case, or a freshly-built one (one small storage buffer upload)
-    /// when a real rounded clip is active. `dpr_x`/`dpr_y`: see
-    /// [`build_clip_mask_bind_group`]'s own doc.
-    fn clip_mask_bind_group(&self, mask: &ClipMask, dpr_x: f32, dpr_y: f32) -> wgpu::BindGroup {
-        if mask.is_empty() {
-            self.noop_clip_mask_bind_group.clone()
-        } else {
-            build_clip_mask_bind_group(
-                &self.device,
-                &self.clip_mask_bind_group_layout,
-                mask,
-                dpr_x,
-                dpr_y,
-            )
-        }
     }
 
     fn encode(
@@ -1948,6 +2009,38 @@ impl NativeFrame {
         let device_pixel_ratio = width as f32 / scene.viewport.width.max(1.0);
         // Glyph pictures drawn by this frame stay until the next one.
         self.image_textures.next_frame(&self.image_frame);
+        // The clip scissor's own y-axis ratio (#374 review follow-up
+        // round 3) — computed the same way as `device_pixel_ratio` above,
+        // just against the height axis, rather than reusing that one. See
+        // `scissor_box_from_edges`'s doc comment for why reuse drifts from where
+        // content is actually drawn once `width`/`height` carry
+        // independent rounding (any non-square-pixel surface, worse once
+        // `clamped_physical_size` is involved).
+        let device_pixel_ratio_y = height as f32 / scene.viewport.height.max(1.0);
+
+        #[cfg(test)]
+        let keep_hidden = self.switches.keep_hidden;
+        #[cfg(not(test))]
+        let keep_hidden = false;
+        let cull = ClipCull::new([width, height], keep_hidden);
+
+        // A text that was hidden where it stood is not even expanded.
+        #[cfg(feature = "slug")]
+        let mut text_cull = cull::TextCull::new(
+            &mut self.ink_boxes,
+            &cull,
+            text_system,
+            [
+                self.slug_font_id,
+                self.slug_font_id_bold,
+                self.slug_font_id_medium,
+            ],
+            self.slug_hinting,
+            [device_pixel_ratio, device_pixel_ratio_y],
+        );
+
+        #[cfg(feature = "slug")]
+        let mut expand_all = ();
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
@@ -1964,8 +2057,18 @@ impl NativeFrame {
                 device_pixel_ratio,
                 text_system,
                 &mut &*self.slug_text_cache,
+                match &mut text_cull {
+                    Some(cull) => cull,
+                    None => &mut expand_all,
+                },
             )
         });
+        #[cfg(all(test, feature = "slug"))]
+        {
+            self.switches.unexpanded = text_cull.as_ref().map_or(0, |cull| cull.unexpanded);
+        }
+        #[cfg(feature = "slug")]
+        drop(text_cull);
         #[cfg(feature = "slug")]
         let primitives: &[crate::types::Primitive] =
             expanded_primitives.as_deref().unwrap_or(&scene.primitives);
@@ -1980,14 +2083,17 @@ impl NativeFrame {
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
 
-        // The clip scissor's own y-axis ratio (#374 review follow-up
-        // round 3) — computed the same way as `device_pixel_ratio` above,
-        // just against the height axis, rather than reusing that one. See
-        // `scissor_box_from_edges`'s doc comment for why reuse drifts from where
-        // content is actually drawn once `width`/`height` carry
-        // independent rounding (any non-square-pixel surface, worse once
-        // `clamped_physical_size` is involved).
-        let device_pixel_ratio_y = height as f32 / scene.viewport.height.max(1.0);
+        let clip_masks = FrameClipMasks::new(
+            &self.device,
+            &self.clip_mask_bind_group_layout,
+            &self.noop_clip_mask_bind_group,
+            [device_pixel_ratio, device_pixel_ratio_y],
+        );
+        #[cfg(test)]
+        let clip_masks = FrameClipMasks {
+            per_draw: self.switches.mask_per_draw,
+            ..clip_masks
+        };
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
         // buffer, tagged with the clip rect (#336) active when that range was
@@ -2019,7 +2125,8 @@ impl NativeFrame {
                 scene.viewport.height,
                 transform.as_ref(),
             );
-            if vertices.is_empty() {
+            let bounds = std::iter::once(vertex_box(&vertices, [width, height]));
+            if vertices.is_empty() || !cull.meets(clip, bounds) {
                 return None;
             }
             let buffer = self
@@ -2029,22 +2136,7 @@ impl NativeFrame {
                     contents: bytemuck::cast_slice(&vertices),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
-            // Inlined, not `self.clip_mask_bind_group(mask)`: a method
-            // call inside this closure would capture all of `self`
-            // (Rust's disjoint closure capture only applies to direct
-            // field projections), conflicting with this same scope's
-            // later `&mut self.image_textures` borrow.
-            let mask_bind_group = if mask.is_empty() {
-                self.noop_clip_mask_bind_group.clone()
-            } else {
-                build_clip_mask_bind_group(
-                    &self.device,
-                    &self.clip_mask_bind_group_layout,
-                    &mask,
-                    device_pixel_ratio,
-                    device_pixel_ratio_y,
-                )
-            };
+            let mask_bind_group = clip_masks.get(&mask);
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
@@ -2052,6 +2144,16 @@ impl NativeFrame {
                 mask_bind_group,
             })
         };
+
+        // Small draws of glyphs share their buffers.
+        #[cfg(feature = "slug")]
+        let mut glyph_list = SlugDrawList::new(
+            &self.slug_adapter,
+            &self.device,
+            &self.queue,
+            [scene.viewport.width, scene.viewport.height],
+            device_pixel_ratio,
+        );
 
         let mut pending_triangles: Option<Range<usize>> = None;
         // #336: the active clip stack, each entry an already-physical
@@ -2157,20 +2259,39 @@ impl NativeFrame {
                         // physical-pixels-per-logical-pixel ratio, computed
                         // once above (shared with the bitmap lane's own
                         // device-pixel snap, #157 Phase 4).
-                        if let Some(prepared) = self.slug_adapter.prepare(
-                            &self.device,
-                            &self.queue,
-                            [scene.viewport.width, scene.viewport.height],
-                            device_pixel_ratio,
-                            &glyphs,
-                        ) {
-                            lane_draws.push(LaneDraw::Slug(
-                                prepared,
-                                clip_stack.last().copied(),
-                                self.clip_mask_bind_group(
+                        let clip = clip_stack.last().copied();
+                        let ratios = [device_pixel_ratio, device_pixel_ratio_y];
+                        let boxes = glyphs
+                            .iter()
+                            .map(|glyph| cull::glyph_box(glyph, device_pixel_ratio, ratios));
+                        if !cull.meets(clip, boxes) {
+                            continue;
+                        }
+                        #[cfg(test)]
+                        if self.switches.glyphs_per_draw {
+                            let prepared = self.slug_adapter.prepare(
+                                &self.device,
+                                &self.queue,
+                                [scene.viewport.width, scene.viewport.height],
+                                device_pixel_ratio,
+                                &glyphs,
+                            );
+                            if let Some(prepared) = prepared {
+                                let mask = mask_stack.last().cloned();
+                                lane_draws.push(LaneDraw::Slug(
+                                    prepared,
+                                    clip,
+                                    clip_masks.get(&mask.unwrap_or_else(empty_clip_mask)),
+                                ));
+                            }
+                            continue;
+                        }
+                        if let Some(run) = glyph_list.glyphs(&glyphs) {
+                            lane_draws.push(LaneDraw::Glyphs(
+                                run,
+                                clip,
+                                clip_masks.get(
                                     &mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
                                 ),
                             ));
                         }
@@ -2218,11 +2339,7 @@ impl NativeFrame {
                                 .into_iter()
                                 .collect()
                         };
-                        let mask_bind_group = self.clip_mask_bind_group(
-                            &mask,
-                            device_pixel_ratio,
-                            device_pixel_ratio_y,
-                        );
+                        let mask_bind_group = clip_masks.get(&mask);
                         for draw in prepared {
                             lane_draws.push(LaneDraw::Slug(
                                 draw,
@@ -2266,11 +2383,7 @@ impl NativeFrame {
                                             buffer,
                                             vertex_count: vertices.len() as u32,
                                             clip,
-                                            mask_bind_group: self.clip_mask_bind_group(
-                                                &mask,
-                                                device_pixel_ratio,
-                                                device_pixel_ratio_y,
-                                            ),
+                                            mask_bind_group: clip_masks.get(&mask),
                                         })
                                     });
                                 (
@@ -2349,11 +2462,8 @@ impl NativeFrame {
                             buffer,
                             bind_group,
                             clip: clip_stack.last().copied(),
-                            mask_bind_group: self.clip_mask_bind_group(
-                                &mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                                device_pixel_ratio,
-                                device_pixel_ratio_y,
-                            ),
+                            mask_bind_group: clip_masks
+                                .get(&mask_stack.last().cloned().unwrap_or_else(empty_clip_mask)),
                         });
                     }
                 }
@@ -2381,11 +2491,8 @@ impl NativeFrame {
                             buffer,
                             vertex_count: vertices.len() as u32,
                             clip: clip_stack.last().copied(),
-                            mask_bind_group: self.clip_mask_bind_group(
-                                &mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                                device_pixel_ratio,
-                                device_pixel_ratio_y,
-                            ),
+                            mask_bind_group: clip_masks
+                                .get(&mask_stack.last().cloned().unwrap_or_else(empty_clip_mask)),
                         });
                     }
                 }
@@ -2447,6 +2554,9 @@ impl NativeFrame {
             ));
         }
 
+        #[cfg(feature = "slug")]
+        let glyph_list = glyph_list.finish();
+
         // #533 review round 6 (Finding 2): drop every off-screen
         // `PushLayer`/`Backdrop` span before the dispatch loop below ever
         // sees it — see `cull_offscreen_layers_and_backdrops`'s own doc.
@@ -2498,6 +2608,8 @@ impl NativeFrame {
                     &self.shadow_pipeline,
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
+                    #[cfg(feature = "slug")]
+                    Some(&glyph_list),
                     draws,
                     width,
                     height,
@@ -2536,11 +2648,7 @@ impl NativeFrame {
                                 device_pixel_ratio,
                                 *coverage_scale_y,
                                 scissor,
-                                &self.clip_mask_bind_group(
-                                    mask,
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                ),
+                                &clip_masks.get(mask),
                                 |encoder| {
                                     if let Some(shadow) = shadow.as_deref() {
                                         draw_segment(encoder, std::slice::from_ref(shadow));
@@ -2606,6 +2714,8 @@ impl NativeFrame {
                             &self.shadow_pipeline,
                             #[cfg(feature = "slug")]
                             &self.slug_adapter,
+                            #[cfg(feature = "slug")]
+                            Some(&glyph_list),
                             &lane_draws[children_start..children_end],
                             width,
                             height,
@@ -2705,6 +2815,12 @@ impl NativeFrame {
             present.draw(0..3, 0..1);
         }
 
+        #[cfg(test)]
+        {
+            self.switches.skipped = cull.skipped();
+            self.switches.masks = clip_masks.count.get();
+        }
+
         encoder.finish()
     }
 }
@@ -2770,6 +2886,8 @@ fn draw_pass_segment(
     image_pipeline: &wgpu::RenderPipeline,
     shadow_pipeline: &wgpu::RenderPipeline,
     #[cfg(feature = "slug")] slug_adapter: &SlugAdapter,
+    // What the `Glyphs` draws are in.
+    #[cfg(feature = "slug")] glyph_list: Option<&PreparedSlugList<'_>>,
     draws: &[LaneDraw],
     target_width: u32,
     target_height: u32,
@@ -2852,6 +2970,12 @@ fn draw_pass_segment(
                 pass.set_bind_group(0, mask_bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*vertex_count, 0..1);
+            }
+            #[cfg(feature = "slug")]
+            LaneDraw::Glyphs(run, _, mask_bind_group) => {
+                if let Some(list) = glyph_list {
+                    list.draw_clipped(&mut pass, run, mask_bind_group);
+                }
             }
             #[cfg(feature = "slug")]
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
@@ -4142,8 +4266,8 @@ pub(crate) fn build_clip_mask_bind_group_layout(device: &wgpu::Device) -> wgpu::
 /// Upload `entries` (every currently-active [`ClipMaskEntry`], no cap) as
 /// a fresh storage buffer — header first (see [`ClipMaskHeader`]), then
 /// the entries themselves — and wrap it in a bind group against `layout`
-/// (built once via [`build_clip_mask_bind_group_layout`]). Called once per
-/// draw that needs a *non-default* mask — see `Renderer::render`'s own
+/// (built once via [`build_clip_mask_bind_group_layout`]). Called for a
+/// *non-default* mask, once a frame for equal masks in a window — see the
 /// `noop_clip_mask_bind_group`, reused instead of calling this, for the
 /// overwhelming common case where no rounded clip is active at all.
 ///

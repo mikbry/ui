@@ -66,6 +66,7 @@ breaking changes can land on minor bumps).
 
 ### Changed
 - **Laid out text is kept from one frame to the next (#1424).** A redraw lays out only the text, font or width that changed. `CompositeTextSystem` keeps the results, frees what an application or canvas has not used in its last two walks, and holds at most 16 MiB. A width that is not finite is now read as no width by the alignment too, as the wrapping already did.
+- **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
 - `on_graphics_lost` on `mikui::Application`, `mikui_core::application::Application`, `WgpuApp`, `mikui_graphics`'s `Mikui` and `AppKitTextWindow`: be told why no graphics device can be had. Without a handler one line goes to stderr. Console and the DOM renderer never call it. (#1422)
