@@ -1,0 +1,104 @@
+//! The fonts of the operating system, for characters that the application's
+//! fonts lack.
+//!
+//! A host implements [`SystemFonts`] and attaches it with
+//! [`TextSystem::attach_system_fonts`](crate::TextSystem::attach_system_fonts).
+//! The system hands over shaped glyphs, outlines and pictures, never font
+//! files: many system fonts are in formats this crate does not read.
+//!
+//! All values are independent of the font size, so nothing laid out from them
+//! is keyed by size. Lengths are in em (1.0 is the font size) and y is up.
+
+use std::sync::Arc;
+
+use crate::outline::GlyphOutline;
+
+/// A face of the system, named by the implementation. Stable for the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SystemFaceKey(pub u64);
+
+/// One shaped glyph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SystemGlyph {
+    pub glyph_id: u32,
+    /// Byte offset, in the request's text, of the first character this glyph
+    /// stands for. A ligature names the first of its characters only.
+    pub byte: u32,
+    pub advance: f32,
+    pub x_offset: f32,
+    pub y_offset: f32,
+}
+
+/// Glyphs of one face.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SystemRun {
+    pub face: SystemFaceKey,
+    /// The glyphs are pictures, such as color emoji, not outlines.
+    pub color: bool,
+    /// In visual order, left to right.
+    pub glyphs: Vec<SystemGlyph>,
+}
+
+/// One span of text to shape: a single direction, on one line.
+#[derive(Debug, Clone, Copy)]
+pub struct SystemRequest<'a> {
+    pub text: &'a str,
+    pub weight: u16,
+    pub italic: bool,
+    /// BCP 47. Decides, for one, the shapes of Chinese characters.
+    pub language: Option<&'a str>,
+    pub rtl: bool,
+}
+
+/// The picture of a glyph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SystemPicture {
+    pub width: u32,
+    pub height: u32,
+    /// Left edge from the pen, in em.
+    pub left: f32,
+    /// Top edge from the baseline, in em, y up.
+    pub top: f32,
+    pub em_width: f32,
+    pub em_height: f32,
+    /// Straight (not premultiplied) alpha, sRGB, row by row from the top.
+    pub rgba: Arc<[u8]>,
+}
+
+/// Font lookup, shaping and glyph drawing by the operating system.
+///
+/// Calls may come from several threads. No lock of the caller is held.
+pub trait SystemFonts: Send + Sync {
+    /// Shape `request`. The runs are in visual order. A part that no font has
+    /// is simply not covered by any glyph.
+    fn shape(&self, request: &SystemRequest<'_>) -> Vec<SystemRun>;
+
+    /// The outline of a glyph. An outline with no commands is a blank glyph,
+    /// such as a space; `None` is a failure.
+    fn outline(&self, face: SystemFaceKey, glyph: u32) -> Option<GlyphOutline>;
+
+    /// The picture of a glyph, made for `size_px` pixels per em.
+    fn picture(&self, face: SystemFaceKey, glyph: u32, size_px: u32) -> Option<SystemPicture>;
+
+    /// The system's preferred language.
+    fn language(&self) -> Option<String>;
+
+    /// Byte offsets at which `text` may break, for scripts written without
+    /// spaces.
+    fn line_breaks(&self, text: &str, language: Option<&str>) -> Option<Vec<usize>> {
+        let _ = (text, language);
+        None
+    }
+}
+
+/// A character that no font can draw. Reported in development builds only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingGlyph {
+    pub ch: char,
+    /// English name of the character's script, to say what font to register.
+    pub script: &'static str,
+}
+
+/// Told of a [`MissingGlyph`], once per process for each character, and in the
+/// browser once for each script.
+pub type MissingGlyphHook = Arc<dyn Fn(&MissingGlyph) + Send + Sync>;

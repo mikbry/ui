@@ -67,17 +67,58 @@ public byte-replacement API. Selection storage is owned by one composite,
 protected by a mutex, and bounded to 4096 entries; reaching the bound clears
 decisions and permits a later walk. There is no unregister path at this base.
 
+## Fonts of the system
+
+A character that no font of the application has is drawn with a font of the
+operating system, when a provider is attached to the text system
+(`TextSystem::attach_system_fonts`). A `CompositeTextSystem` keeps the first
+provider. The trait, `SystemFonts`, hands over shaped glyphs, outlines and
+pictures, never font files. A bare `CompositeTextSystem::new()` has none, so
+its output is the same on every machine.
+
+Text whose characters the application's fonts have is laid out as described
+above, with no call to the provider. Otherwise:
+
+- The unit is the grapheme cluster. If one character of a cluster is missing,
+  the system draws the whole cluster. U+FE0F on a symbol or digit asks for the
+  emoji form. With the bitmap face as primary, what it draws counts as
+  covered.
+- Neighboring system clusters of one direction are shaped together. Each line
+  is put in visual order by the owned bidi rules, with the direction of the
+  first strong character.
+- Lines break at spaces, around ideographs, kana and hangul (not before
+  closing punctuation or small kana, nor after opening punctuation), where the
+  provider says for scripts without spaces, and between clusters in a word
+  wider than the box. Wrapping and the ellipsis never cut a cluster, and
+  glyphs are not shaped again.
+- Line height and baseline are those of the primary face.
+- `layout_with_clusters` returns the clusters. `LayoutGlyph::cluster` is the
+  scalar index of the first character of the cluster.
+- The language is the one the text's characters name (kana, hangul, bopomofo),
+  else the application's (`set_language`), else the system's.
+- A cluster that no font has is one box. A development build names the
+  character once per process (once per script in the browser), with or without
+  a provider; `set_missing_glyph_hook` replaces the message.
+
+A face of the system gets a `FontId` when first seen, in the `Slug` class,
+without changing the registry revision. `glyph_outline` and `system_picture`
+serve it. Shaped spans (1024 entries and 256 KiB of text), line breaks (the
+same) and pictures (8 MiB) are stored, the oldest out first.
+
+The opt-in bidi labels, when they take a text, come before all of this.
+
 ## Coverage and shaping handoff
 
 Coverage depends on the configured fonts, not a hardcoded script allowlist.
 This issue ships no general script fonts. TrueType currently reads Unicode
 cmap format 4 (BMP); supplementary TrueType cmap format 12 remains unsupported.
 Static CFF uses its existing format 4/12 mapping and can select supplementary
-characters, exercised by the existing licensed CID fixture. CFF2, variable
-font behavior, color/bitmap emoji fonts and automatic OS font discovery are
-outside this work.
+characters, exercised by the existing licensed CID fixture. The SFNT reader
+does not read CFF2, variable font behavior or color/bitmap emoji fonts; fonts
+of the system are reached as described above, not through it.
 
-This is scalar selection with pair kerning, not shaping. It makes no claim to
+Selection among the application's fonts is scalar selection with pair kerning,
+not shaping. It makes no claim to
 correct Arabic/Syriac joining, Indic or Southeast Asian reordering, bidi/RTL
 ordering, ligatures, combining-mark attachment, variation-selector sequences,
 emoji ZWJ sequences or grapheme-atomic fallback. A font mapping an individual

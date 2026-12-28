@@ -23,6 +23,8 @@
 //!   registry-owned [`FontIdAllocator`], keeps provider-local face IDs
 //!   private, and routes every request to the owning provider by reverse
 //!   lookup — the router itself never constructs a [`FontId`].
+//! - [`SystemFonts`] — the operating system's fonts, which a host may attach
+//!   for characters that no registered face has.
 //!
 //! The bitmap implementation is permanent debug-fallback and visual
 //! regression oracle — when Sprint 3+ Slug-style rendering lands it stays
@@ -64,6 +66,8 @@ pub mod outline;
 pub mod sfnt;
 pub mod shaping;
 pub mod system;
+pub mod system_fonts;
+mod system_layout;
 pub mod wrap;
 
 pub use bitmap::{
@@ -83,4 +87,8 @@ pub use system::{
     FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
     LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextCluster, TextError,
     TextRenderClass, TextSystem,
+};
+pub use system_fonts::{
+    MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture,
+    SystemRequest, SystemRun,
 };

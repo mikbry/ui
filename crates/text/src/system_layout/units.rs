@@ -1,0 +1,347 @@
+//! The clusters of a text and their glyphs, before any line is broken.
+
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::chars::is_ignorable;
+use super::state::Attached;
+use crate::bidi::{bidi_class, l4_mirror, BidiClass, BidiInfo};
+use crate::bitmap::{bitmap_glyph, bitmap_scale, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX};
+use crate::bitmap::{is_fallback_glyph, normalize_bitmap_char};
+use crate::system_fonts::{SystemRequest, SystemRun};
+use crate::TextSystem;
+use crate::{CompositeTextSystem, FontId, GlyphFormat, LayoutSpec, TextRenderClass};
+
+/// A glyph, placed within its cluster.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Glyph {
+    pub(super) font_id: FontId,
+    pub(super) class: TextRenderClass,
+    pub(super) system: bool,
+    pub(super) glyph_id: u32,
+    pub(super) advance: f32,
+    pub(super) x_offset: f32,
+    pub(super) y_offset: f32,
+    pub(super) format: GlyphFormat,
+    pub(super) fallback_char: Option<char>,
+}
+
+/// One grapheme cluster, or several that one glyph stands for. Lines are never
+/// cut inside it.
+pub(super) struct Unit {
+    pub(super) bytes: Range<usize>,
+    /// Scalar index of its first character.
+    pub(super) scalar: u32,
+    pub(super) level: u8,
+    pub(super) glyphs: Vec<Glyph>,
+    /// A line break of the source.
+    pub(super) hard: bool,
+}
+
+impl Unit {
+    pub(super) fn advance(&self) -> f32 {
+        self.glyphs.iter().map(|glyph| glyph.advance).sum()
+    }
+}
+
+/// Whether the bitmap face draws `c` itself, not its placeholder box.
+pub(super) fn in_bitmap(c: char) -> bool {
+    !is_fallback_glyph(&bitmap_glyph(normalize_bitmap_char(c)))
+}
+
+/// The application's fonts, as one layout asks them.
+pub(super) struct Fonts<'a> {
+    pub(super) system: &'a CompositeTextSystem,
+    pub(super) spec: &'a LayoutSpec,
+}
+
+impl Fonts<'_> {
+    /// Whether no font of the application has `c`. With the bitmap face as
+    /// primary, that face is one of the application's fonts.
+    pub(super) fn lacks(&self, c: char) -> bool {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || is_ignorable(c) {
+            return false;
+        }
+        if self.system.sfnt_face(self.spec.font_id).is_none() {
+            return !in_bitmap(c);
+        }
+        self.no_face_has(c)
+    }
+
+    /// Whether the system draws `cluster`, all of it.
+    pub(super) fn needs_system(&self, cluster: &str) -> bool {
+        // U+FE0F asks for the emoji form of a symbol or digit, which the
+        // text's own face does not have.
+        let emoji = cluster.contains('\u{fe0f}')
+            && cluster.chars().next().is_some_and(|c| !c.is_alphabetic())
+            && self.no_face_has('\u{fe0f}');
+        emoji || cluster.chars().any(|c| self.lacks(c))
+    }
+
+    /// Whether no SFNT face, primary or fallback, maps `c`.
+    fn no_face_has(&self, c: char) -> bool {
+        let resolver = crate::fallback::Resolver::new(self.system);
+        resolver.select(c, self.spec).target == FontId::BITMAP
+    }
+
+    pub(super) fn own(&self, c: char) -> Glyph {
+        self.own_glyph(c, true, 0)
+    }
+
+    fn bitmap_glyph(&self, glyph_id: u32, fallback_char: Option<char>) -> Glyph {
+        Glyph {
+            font_id: FontId::BITMAP,
+            class: TextRenderClass::Bitmap,
+            system: false,
+            glyph_id,
+            advance: GLYPH_ADVANCE_PX * bitmap_scale(self.spec.font_size_px),
+            x_offset: 0.0,
+            y_offset: 0.0,
+            format: GlyphFormat::Alpha,
+            fallback_char,
+        }
+    }
+
+    /// The glyph of a character that the application's fonts have.
+    fn own_glyph(&self, c: char, first: bool, level: u8) -> Glyph {
+        let mirrored = l4_mirror(c, level);
+        let drawn = mirrored.unwrap_or(c);
+        // The bitmap face reads the source at the cluster, which is wrong for
+        // a mirrored character and for any but the first.
+        let literal = (mirrored.is_some() || !first).then_some(drawn);
+        let resolver = crate::fallback::Resolver::new(self.system);
+        let decision = resolver.select(drawn, self.spec);
+        match resolver.face(decision.target) {
+            Some(face) => Glyph {
+                font_id: decision.target,
+                class: TextRenderClass::Slug,
+                system: false,
+                glyph_id: decision.glyph_id,
+                advance: face.advance_width(decision.glyph_id as u16) as f32
+                    * (self.spec.font_size_px / face.units_per_em() as f32),
+                x_offset: 0.0,
+                y_offset: 0.0,
+                format: GlyphFormat::Alpha,
+                fallback_char: literal,
+            },
+            None => self.bitmap_glyph(decision.glyph_id, literal),
+        }
+    }
+
+    /// Ascent and descent of the bitmap cell.
+    pub(super) fn bitmap_height(&self) -> f32 {
+        GLYPH_CELL_HEIGHT_PX * bitmap_scale(self.spec.font_size_px)
+    }
+}
+
+/// The system's glyphs for one cluster.
+#[derive(Clone, Default)]
+struct Shaped {
+    glyphs: Vec<Glyph>,
+    /// A glyph stands for its first visible character, not only for marks.
+    has_base: bool,
+}
+
+/// What the system gave for each cluster of a span.
+fn shape_span(
+    fonts: &Fonts<'_>,
+    attached: &Attached,
+    text: &str,
+    starts: &[usize],
+    language: Option<&str>,
+    rtl: bool,
+) -> Vec<Shaped> {
+    let system = fonts.system;
+    let spec = fonts.spec;
+    let (weight, italic) = system.font_style(spec.font_id).unwrap_or((400, false));
+    let request = SystemRequest {
+        text,
+        weight,
+        italic,
+        language,
+        rtl,
+    };
+    let runs: std::sync::Arc<Vec<SystemRun>> =
+        system.system.shape(attached.provider.as_ref(), &request);
+    let mut clusters = vec![Shaped::default(); starts.len()];
+    let bases: Vec<usize> = starts
+        .iter()
+        .map(|&start| {
+            let visible = text[start..]
+                .char_indices()
+                .find(|&(_, c)| !is_ignorable(c));
+            start + visible.map_or(0, |(at, _)| at)
+        })
+        .collect();
+    for run in runs.iter() {
+        let Some(font_id) = system.system.face_id(run.face, system.allocator()) else {
+            continue;
+        };
+        for glyph in &run.glyphs {
+            // A mark may name a byte inside its cluster.
+            let byte = glyph.byte as usize;
+            let at = starts
+                .partition_point(|&start| start <= byte)
+                .saturating_sub(1);
+            clusters[at].has_base |= byte <= bases[at];
+            clusters[at].glyphs.push(Glyph {
+                font_id,
+                class: TextRenderClass::Slug,
+                system: true,
+                glyph_id: glyph.glyph_id,
+                advance: glyph.advance * spec.font_size_px,
+                x_offset: glyph.x_offset * spec.font_size_px,
+                y_offset: glyph.y_offset * spec.font_size_px,
+                format: if run.color {
+                    GlyphFormat::ColorBitmap
+                } else {
+                    GlyphFormat::Alpha
+                },
+                fallback_char: None,
+            });
+        }
+    }
+    clusters
+}
+
+/// Cut `text` into units and give each its glyphs.
+pub(super) fn units(
+    fonts: &Fonts<'_>,
+    attached: &Attached,
+    text: &str,
+    bidi: &BidiInfo,
+    language: Option<&str>,
+) -> Vec<Unit> {
+    let graphemes: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
+    let is_hard = |s: &str| s.chars().any(|c| bidi_class(c) == BidiClass::B);
+    let from_system: Vec<bool> = graphemes
+        .iter()
+        .map(|&(_, s)| !is_hard(s) && fonts.needs_system(s))
+        .collect();
+
+    let mut units: Vec<Unit> = Vec::with_capacity(graphemes.len());
+    let mut scalar = 0u32;
+    let mut index = 0;
+    while index < graphemes.len() {
+        let (start, cluster) = graphemes[index];
+        let level = bidi.levels()[start];
+        if !from_system[index] {
+            let hard = is_hard(cluster);
+            let glyphs = cluster
+                .chars()
+                .enumerate()
+                .filter(|&(_, c)| !hard && !is_ignorable(c))
+                .map(|(at, c)| fonts.own_glyph(c, at == 0, level))
+                .collect();
+            units.push(Unit {
+                bytes: start..start + cluster.len(),
+                scalar,
+                level,
+                glyphs,
+                hard,
+            });
+            scalar += cluster.chars().count() as u32;
+            index += 1;
+            continue;
+        }
+
+        // A span: the system's clusters of one direction, shaped whole.
+        let mut end = index + 1;
+        while end < graphemes.len() && from_system[end] && bidi.levels()[graphemes[end].0] == level
+        {
+            end += 1;
+        }
+        let span_end = graphemes.get(end).map_or(text.len(), |&(at, _)| at);
+        let starts: Vec<usize> = graphemes[index..end]
+            .iter()
+            .map(|&(at, _)| at - start)
+            .collect();
+        let rtl = level % 2 == 1;
+        let shaped = shape_span(
+            fonts,
+            attached,
+            &text[start..span_end],
+            &starts,
+            language,
+            rtl,
+        );
+        let span_first = units.len();
+        for (shaped, &(at, cluster)) in shaped.into_iter().zip(&graphemes[index..end]) {
+            let Shaped {
+                mut glyphs,
+                has_base,
+            } = shaped;
+            let bytes = at..at + cluster.len();
+            let chars = cluster.chars().count() as u32;
+            if !has_base && !cluster.chars().all(is_ignorable) {
+                // Either no font has it, or a glyph of the cluster before
+                // stands for it too. Shaped alone, only the second has it.
+                let joined = units.len() > span_first
+                    && shape_span(fonts, attached, cluster, &[0], language, rtl)[0].has_base;
+                if joined {
+                    let previous = units.last_mut().expect("span has a unit");
+                    previous.bytes.end = bytes.end;
+                    // Its marks stay, in visual order.
+                    let place = if rtl { 0 } else { previous.glyphs.len() };
+                    previous.glyphs.splice(place..place, glyphs);
+                    scalar += chars;
+                    continue;
+                }
+                // Marks without their base are no use: one box.
+                glyphs.clear();
+                if let Some(c) = cluster.chars().find(|&c| fonts.lacks(c)) {
+                    if !in_bitmap(c) {
+                        fonts.system.system.report_missing(c);
+                    }
+                    let glyph_id = normalize_bitmap_char(c) as u32;
+                    glyphs.push(fonts.bitmap_glyph(glyph_id, Some(c)));
+                } else {
+                    // Only the emoji form was missing.
+                    glyphs = cluster
+                        .chars()
+                        .filter(|&c| !is_ignorable(c))
+                        .map(|c| fonts.own_glyph(c, true, level))
+                        .collect();
+                }
+            }
+            units.push(Unit {
+                bytes,
+                scalar,
+                level,
+                glyphs,
+                hard: false,
+            });
+            scalar += chars;
+        }
+        index = end;
+    }
+    kern(fonts, &mut units);
+    units
+}
+
+/// Kern neighbors of one face of the application, as its own layout does.
+fn kern(fonts: &Fonts<'_>, units: &mut [Unit]) {
+    let mut previous: Option<(usize, usize)> = None;
+    for unit in 0..units.len() {
+        if units[unit].hard {
+            previous = None;
+        }
+        for at in 0..units[unit].glyphs.len() {
+            let glyph = units[unit].glyphs[at];
+            if let Some((before_unit, before_at)) = previous {
+                let before = units[before_unit].glyphs[before_at];
+                let same = before.font_id == glyph.font_id
+                    && !glyph.system
+                    && units[unit].level % 2 == 0
+                    && units[before_unit].level == units[unit].level;
+                if let Some(face) = fonts.system.sfnt_face(glyph.font_id).filter(|_| same) {
+                    units[before_unit].glyphs[before_at].advance +=
+                        face.kerning(before.glyph_id as u16, glyph.glyph_id as u16) as f32
+                            * (fonts.spec.font_size_px / face.units_per_em() as f32);
+                }
+            }
+            previous = Some((unit, at));
+        }
+    }
+}

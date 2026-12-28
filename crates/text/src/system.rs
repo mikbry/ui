@@ -28,6 +28,7 @@ use crate::canonical::{Affine2Fixed, OpenTypeTag, VariationSettings};
 use crate::font_id::allocate_serial;
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::SfntFace;
+use crate::system_fonts::{MissingGlyphHook, SystemFonts, SystemPicture};
 
 pub use crate::font_id::{FontId, FontIdAllocator};
 
@@ -37,6 +38,14 @@ pub struct FontRegistryRevision(u64);
 
 impl FontRegistryRevision {
     pub(crate) const BITMAP: Self = Self(0);
+
+    pub(crate) fn value(self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn from_value(value: u64) -> Self {
+        Self(value)
+    }
 
     /// Mint a fresh revision when creating a registry or changing its fonts or
     /// effective font selection policy.
@@ -467,8 +476,10 @@ pub trait TextSystem: Send + Sync + 'static {
     ///
     /// The clusters are `None` when every character of the source is its own
     /// left-to-right cluster, which is the default. They are given for text
-    /// shaped right to left, where one glyph can stand for several characters
-    /// and the glyph only names the first of them.
+    /// shaped right to left, and for text with glyphs of the system's fonts:
+    /// there a cluster can have several characters and no, one or several
+    /// glyphs, and each glyph only names the first of them. The clusters are
+    /// in source order and cover the whole source.
     fn layout_with_clusters(
         &self,
         text: &str,
@@ -526,6 +537,39 @@ pub trait TextSystem: Send + Sync + 'static {
     /// `mikui-vector`'s SFNT-to-Slug extraction bridge without downcasting.
     fn sfnt_face(&self, font_id: FontId) -> Option<&SfntFace> {
         let _ = font_id;
+        None
+    }
+
+    /// Draw characters that no registered face has with fonts of the system.
+    /// The first provider attached stays; does nothing by default.
+    fn attach_system_fonts(&self, provider: Arc<dyn SystemFonts>) {
+        let _ = provider;
+    }
+
+    /// The application's language (BCP 47), or `None` for the system's. It
+    /// picks the shapes of Chinese characters in system fonts, unless the
+    /// text's own characters name a language. Does nothing by default.
+    fn set_language(&self, language: Option<&str>) {
+        let _ = language;
+    }
+
+    /// Replace what is told of a character that no font can draw. By default
+    /// it is printed to standard error. Development builds only.
+    fn set_missing_glyph_hook(&self, hook: MissingGlyphHook) {
+        let _ = hook;
+    }
+
+    /// Whether `font_id` is a face of the system, which has outlines or
+    /// pictures but no [`SfntFace`].
+    fn is_system_face(&self, font_id: FontId) -> bool {
+        let _ = font_id;
+        false
+    }
+
+    /// The picture of a [`GlyphFormat::ColorBitmap`] glyph of a system face,
+    /// made for `size_px` pixels per em.
+    fn system_picture(&self, font_id: FontId, glyph: u32, size_px: u32) -> Option<SystemPicture> {
+        let _ = (font_id, glyph, size_px);
         None
     }
 

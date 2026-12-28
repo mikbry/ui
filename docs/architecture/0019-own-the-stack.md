@@ -39,6 +39,10 @@ external dependency in a library crate needs either an entry in this ADR (an
 exception, with a reason and an exit) or a place in one of the groups of
 point 5. Adding one without that is a review finding.
 
+The text services of the operating system (finding a font, shaping with it,
+its outlines and pictures) are used through the system's own interface, and
+only for characters that the application's fonts lack.
+
 ### 2. Scope (proposed)
 
 The rule applies to the library crates under `crates/`. Examples, test-only
@@ -140,6 +144,7 @@ the library crates. It is proposed and awaits the maintainer.
 | Operating-system bindings | `windows` and `windows-core` `=0.62.2` (`mikui-graphics`, Windows, optional, feature `windows-accessibility`); `libc` 0.2 (`mikui-c`) | Bindings to the system API, not functionality. | None. |
 | Language bindings | `pyo3` 0.29.0 (`mikui-py`); `cbindgen` 0.29.2 (`mikui-c`, build); `pyo3-build-config` 0.29.0 (`mikui-py`, build) | The Python and C bindings. | None. |
 | Formats | `png` 0.17.16 and `image-webp` 0.2 (`mikui-core`): image decoding for the Image component. `roxmltree` 0.21 (`mikui-vector2d-svg`): XML tokenising for the sanitised SVG subset; value parsing is owned, and `svgtypes` and `usvg` are banned in `deny.toml`. `serde` 1.0 (`mikui-runtime`; optional in `mikui-core`) and `serde_json` 1.0 (`mikui-runtime`, `mikui-core`, `mikui-layout`, `mikui-console`, `mikui-graphics`, `mikui-web`): serialisation, and the JSON props of the untyped extension node | Standard formats whose decoders are long and security-sensitive. | `png` and `image-webp`: replace by owned decoders for the subset the Image component accepts, if the decoders are ever a cost. `roxmltree`: none planned. `serde`, `serde_json`: none planned; revisit if the snapshot and props formats are narrowed. |
+| Unicode text | `unicode-segmentation` 1.13 (`mikui-core`, `mikui-graphics`, `mikui-text`): grapheme cluster boundaries | A Unicode algorithm with its data tables, without other functionality. | Owned boundary tables generated from the Unicode data, as the bidi tables are. |
 | Errors | `thiserror` 1.0 (`mikui-text`, `mikui-core`, `mikui-console`, `mikui-web`, `mikui-vector2d`, `mikui-vector2d-svg`) | The exception already recorded in ADR 0002: typed errors, no functionality. | Hand-written `Display` and `Error` implementations, if it ever costs anything. |
 | Test-only | `ttf-parser` 0.25 (`mikui-text`, independent oracle for the text tests); `wasm-bindgen-test` 0.3 (`mikui-web`); `toml` 0.9 (`mikui-py`) | Outside the rule (point 2). | Not applicable. |
 
