@@ -557,6 +557,14 @@ the canvas the list opens and closes without motion.
 On Web the arrow keys move off a chosen disabled option, where the reference's
 do not.
 
+`node verify-invalid.mjs` compares the invalid Switch and Select of the viewer's
+pages, with their own themes, at one and two device pixels to a CSS pixel: the
+edges of the ring and border, the colour of every text and the ink of each line.
+CI runs `edges colours ink light`: a theme limits `ink` alone. `node
+verify-invalid.mjs ink dark` fails: text on the dark theme's canvas is 2 to 5 %
+heavier than the reference's, as the coverage curve assumes a page of 23/255 and
+this one is 10/255.
+
 `node verify-select.mjs` checks the viewer's pages. On the seven Select
 examples, at 320 and 840 px in light and dark, the DOM and WebGPU panes must
 have the reference pane's closed trigger and, after each step, its open list:

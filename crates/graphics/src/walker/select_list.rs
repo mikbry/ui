@@ -225,7 +225,10 @@ pub(super) fn trigger(
         TextStyle {
             font_size_px: select_list::ITEM_FONT_SIZE,
             line_height_px: select_trigger::ROOT_LINE_HEIGHT,
-            color: shown(over(select_trigger::root_text_color(ink), fill)),
+            color: shown(over(
+                select_trigger::root_text_color(ink, super::in_invalid_field(tree, id)),
+                fill,
+            )),
             align: if rtl {
                 TextAlign::End
             } else {

@@ -472,6 +472,10 @@ impl Affine2 {
         ty: 0.0,
     };
 
+    pub(crate) fn is_identity(&self) -> bool {
+        *self == Self::IDENTITY
+    }
+
     /// Rotate by `rotation` radians (clockwise-positive) and uniformly
     /// scale by `scale`, anchored at `pivot` rather than the origin — a
     /// point exactly at `pivot` maps to itself.

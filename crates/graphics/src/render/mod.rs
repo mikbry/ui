@@ -93,7 +93,7 @@ use shared::{ApplicationGpu, SharedImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::tessellation::tessellate_primitives_with_scale;
+use crate::tessellation::{snap_stroked_quads, tessellate_primitives_with_scale};
 use crate::types::QuadAA;
 use crate::types::Rect;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2116,8 +2116,14 @@ impl NativeFrame {
                               transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
-            let triangles = tessellate_primitives_with_scale(
+            let snapped = snap_stroked_quads(
                 &primitives[range],
+                device_pixel_ratio,
+                device_pixel_ratio_y,
+                transform.as_ref(),
+            );
+            let triangles = tessellate_primitives_with_scale(
+                &snapped,
                 text_system,
                 device_pixel_ratio,
                 node_scale,

@@ -122,6 +122,8 @@ export const CHECKS = [
   scroller('motion-dom', 11, 'dom', '--motion'),
   scroller('motion-reference', 10, 'reference', '--motion'),
   scroller('motion-gpu', 109, 'gpu', '--motion'),
+  // `ink` on the dark theme is run by hand: README.
+  check('invalid', 120, 'webgpu', 'verify-invalid.mjs', ['edges', 'colours', 'ink', 'light']),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),

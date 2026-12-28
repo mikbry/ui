@@ -5481,6 +5481,22 @@ fn walk_node_dispatch(
     Ok(())
 }
 
+fn is_invalid_field(tree: &AppTree, id: NodeId) -> bool {
+    matches!(
+        tree.field_slot(id),
+        Some(mikui_runtime::FieldSlot::Field { invalid: true, .. })
+    )
+}
+
+/// Whether `id` is inside an invalid `Field`, whose colour a control's own
+/// text takes, as the reference's inherits `text-destructive`.
+pub(crate) fn in_invalid_field(tree: &AppTree, id: NodeId) -> bool {
+    std::iter::successors(tree.get(id).and_then(|node| node.parent), |&at| {
+        tree.get(at).and_then(|node| node.parent)
+    })
+    .any(|at| is_invalid_field(tree, at))
+}
+
 /// Seeds [`WgpuRenderCtx::current_foreground`] for the whole walk (#589) —
 /// the exact value [`walk_app_tree`]'s own `WgpuRenderCtx` construction uses
 /// (`options.theme.body_style().color`), pulled out so
@@ -5911,7 +5927,13 @@ fn render_view(
     } else if let Some((_, foreground)) = bubble {
         foreground
     } else {
-        view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
+        // An invalid `Field` colours what has no colour of its own.
+        let inherited = if is_invalid_field(tree, node.id) {
+            ctx.theme.tokens.destructive
+        } else {
+            ctx.current_foreground
+        };
+        view_ambient_foreground(style, ctx.theme, inherited)
     };
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
@@ -9062,6 +9084,8 @@ pub(crate) struct TextFieldStyleInput<'a> {
     pub viewport_width: f32,
     pub blend_space: BlendSpace,
     pub backdrop: Color,
+    /// The text colour of an ancestor, over the theme's own.
+    pub inherited: Option<Color>,
 }
 
 /// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
@@ -9162,6 +9186,18 @@ pub(crate) fn resolve_text_field_style(
     } else {
         base_style
     };
+    // A class's own colour wins over the inherited one.
+    let base_style = match input
+        .inherited
+        .filter(|_| input.resolved.foreground.is_none())
+    {
+        Some(color) => InputStyle {
+            text_color: color,
+            caret_color: color,
+            ..base_style
+        },
+        None => base_style,
+    };
     if input.disabled {
         let dimmed = InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
@@ -9246,6 +9282,10 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
+            // A grouped editor has the group's colours.
+            inherited: (in_invalid_field(tree, node.id)
+                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
+            .then_some(theme.tokens.destructive),
         },
     );
 

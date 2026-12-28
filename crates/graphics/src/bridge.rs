@@ -1016,6 +1016,7 @@ pub mod builtins {
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.blend_space,
                     backdrop: ctx.current_background,
+                    inherited: None,
                 },
             );
             let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);
@@ -3116,13 +3117,20 @@ pub mod builtins {
             let base_style =
                 ctx.theme
                     .input_and_blend_space(focused, ctx.blend_space, ctx.current_background);
-            let base_style = crate::walker::input_group::area_style(
+            let mut base_style = crate::walker::input_group::area_style(
                 ctx.tree,
                 node,
                 ctx.theme,
                 ctx.viewport_width,
                 base_style,
             );
+            if crate::walker::in_invalid_field(ctx.tree, node.id)
+                && node.resolved.foreground.is_none()
+                && mikui_core::components::input_group::slot_parent(ctx.tree, node).is_none()
+            {
+                base_style.text_color = ctx.theme.tokens.destructive;
+                base_style.caret_color = ctx.theme.tokens.destructive;
+            }
             let line_height = base_style
                 .text_style
                 .line_height_px

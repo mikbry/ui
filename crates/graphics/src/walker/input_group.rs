@@ -98,6 +98,7 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
+            inherited: None,
         },
     );
     let spacing = &ctx.theme.tokens.spacing;

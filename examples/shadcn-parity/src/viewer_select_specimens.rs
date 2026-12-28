@@ -1,7 +1,7 @@
 //! Every combination of the Select for `measured/`: closed triggers, lists to
 //! open, and the one list whose position is measured. It is not an example: no
 //! viewer list names it.
-use mikui_core::components::{Select, SelectOption, View};
+use mikui_core::components::{Field, Select, SelectOption, View};
 
 const FRUITS: [(&str, &str); 3] = [
     ("apple", "Apple"),
@@ -14,6 +14,9 @@ const FLAGS: [(&str, bool); 2] = [("false", false), ("true", true)];
 
 /// The data attributes of a specimen, and its Select.
 type Specimen = (Vec<(&'static str, String)>, Select);
+
+/// A trigger's specimen, and whether it stands in an invalid `Field`.
+type Trigger = (Specimen, bool);
 
 fn entries(long: bool) -> Select {
     let option =
@@ -44,28 +47,34 @@ fn specimen(data: Vec<(&'static str, String)>, select: Select) -> Specimen {
     (data, select)
 }
 
-fn triggers() -> Vec<Specimen> {
+fn triggers() -> Vec<Trigger> {
     let mut list = Vec::new();
     for (size, small) in [("default", false), ("sm", true)] {
         for (value, chosen) in [("chosen", true), ("placeholder", false)] {
             for (disabled_name, disabled) in FLAGS {
                 for (invalid_name, invalid) in FLAGS {
-                    let mut select = entries(false)
-                        .small(small)
-                        .disabled(disabled)
-                        .invalid(invalid);
-                    if chosen {
-                        select = select.selected(1);
+                    // A `Field` passes its invalid state on to the control, so a
+                    // valid trigger in an invalid field cannot be built.
+                    for (field_name, field) in &FLAGS[..if invalid { 2 } else { 1 }] {
+                        let mut select = entries(false)
+                            .small(small)
+                            .disabled(disabled)
+                            .invalid(invalid);
+                        if chosen {
+                            select = select.selected(1);
+                        }
+                        let built = specimen(
+                            vec![
+                                ("data-trigger-size", size.into()),
+                                ("data-trigger-value", value.into()),
+                                ("data-trigger-disabled", disabled_name.into()),
+                                ("data-trigger-invalid", invalid_name.into()),
+                                ("data-trigger-field", (*field_name).into()),
+                            ],
+                            select,
+                        );
+                        list.push((built, *field));
                     }
-                    list.push(specimen(
-                        vec![
-                            ("data-trigger-size", size.into()),
-                            ("data-trigger-value", value.into()),
-                            ("data-trigger-disabled", disabled_name.into()),
-                            ("data-trigger-invalid", invalid_name.into()),
-                        ],
-                        select,
-                    ));
                 }
             }
         }
@@ -167,8 +176,14 @@ fn page(content: View) -> View {
 
 pub(super) fn examples() -> View {
     let mut column = View::new().class("flex flex-col gap-12 p-12");
-    for (_, select) in triggers() {
-        column = column.child(View::new().class("flex h-10").child(select));
+    for ((_, select), in_field) in triggers() {
+        let row = View::new().class("flex h-10");
+        column = column.child(if in_field {
+            // As wide as its trigger, as the reference's wrapper is.
+            row.child(View::new().child(Field::new("", select).invalid(true)))
+        } else {
+            row.child(select)
+        });
     }
     // With room above and below, so that no side is flipped.
     for (_, select) in lists() {
@@ -217,7 +232,11 @@ pub(super) fn mount(placed_only: bool) -> Result<(), wasm_bindgen::JsValue> {
     let specimens = if placed_only {
         vec![placed()]
     } else {
-        triggers().into_iter().chain(lists()).collect()
+        triggers()
+            .into_iter()
+            .map(|(specimen, _)| specimen)
+            .chain(lists())
+            .collect()
     };
     for (data, _) in specimens {
         let name = data

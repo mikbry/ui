@@ -1,5 +1,5 @@
 //! Generated from the measured select-trigger of shadcn-nova; do not edit.
-//! Source: shadcn-nova/select-trigger.json, sha256 11e6727496d7416fb97b87463920c12dcb92c2ce6c4f28e70306513656b0355e
+//! Source: shadcn-nova/select-trigger.json, sha256 2a06860e829e951b638e7cac416211ec77b562f70e6b60c9ef486554a2a61a55
 
 use crate::element::{Edges, Paint, Radius, Shadow};
 use crate::motion::Transition;
@@ -51,13 +51,21 @@ pub const ROOT_GAP: f32 = 6.0;
 
 pub const ROOT_LINE_HEIGHT: f32 = 20.0;
 
-pub const fn root_text_color(value: Value) -> Paint {
-    match value {
-        Value::Chosen => Paint::Themed {
+pub const fn root_text_color(value: Value, field: bool) -> Paint {
+    match (value, field) {
+        (Value::Chosen, false) => Paint::Themed {
             light: Color::Token(Token::Foreground),
             dark: Color::Token(Token::Foreground),
         },
-        Value::Placeholder => Paint::Themed {
+        (Value::Chosen, true) => Paint::Themed {
+            light: Color::Token(Token::Destructive),
+            dark: Color::Token(Token::Destructive),
+        },
+        (Value::Placeholder, false) => Paint::Themed {
+            light: Color::Token(Token::MutedForeground),
+            dark: Color::Token(Token::MutedForeground),
+        },
+        (Value::Placeholder, true) => Paint::Themed {
             light: Color::Token(Token::MutedForeground),
             dark: Color::Token(Token::MutedForeground),
         },

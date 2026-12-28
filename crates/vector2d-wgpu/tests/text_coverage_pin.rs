@@ -6,8 +6,8 @@
 //! non-text entry points must keep drawing raw coverage.
 
 use mikui_color::{
-    TEXT_COVERAGE_DARK_BACKDROP, TEXT_COVERAGE_LIGHT_BACKDROP, TEXT_COVERAGE_POLARITY_EDGE_HIGH,
-    TEXT_COVERAGE_POLARITY_EDGE_LOW,
+    TEXT_COVERAGE_DARK_BACKDROP, TEXT_COVERAGE_LIGHT_BACKDROP, TEXT_COVERAGE_MIN_SPREAD,
+    TEXT_COVERAGE_POLARITY_EDGE_HIGH, TEXT_COVERAGE_POLARITY_EDGE_LOW,
 };
 
 const SLUG: &str = include_str!("../src/slug.wgsl");
@@ -65,6 +65,11 @@ fn wgsl_text_coverage_matches_mikui_color() {
             "f32",
             lit(TEXT_COVERAGE_POLARITY_EDGE_HIGH),
         ),
+        (
+            "TEXT_COVERAGE_MIN_SPREAD",
+            "f32",
+            lit(TEXT_COVERAGE_MIN_SPREAD),
+        ),
         ("TEXT_COVERAGE_FLAG", "u32", "2u".to_string()),
     ] {
         let line = format!("const {name}: {ty} = {value};");
@@ -83,26 +88,23 @@ fn wgsl_text_coverage_matches_mikui_color() {
                 if (coverage <= 0.0 || coverage >= 1.0) {
                     return coverage;
                 }
-                let luminance = dot(text_linear_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                let text = linear_to_srgb(vec3<f32>(luminance)).x;
-                let polarity = smoothstep(TEXT_COVERAGE_POLARITY_EDGE_LOW, TEXT_COVERAGE_POLARITY_EDGE_HIGH, text);
+                let lightness = vec3<f32>(0.2126, 0.7152, 0.0722);
+                let luminance = dot(text_linear_rgb, lightness);
+                let encoded = linear_to_srgb(vec3<f32>(luminance)).x;
+                let polarity = smoothstep(TEXT_COVERAGE_POLARITY_EDGE_LOW, TEXT_COVERAGE_POLARITY_EDGE_HIGH, encoded);
                 let backdrop = mix(TEXT_COVERAGE_LIGHT_BACKDROP, TEXT_COVERAGE_DARK_BACKDROP, polarity);
-                let target_encoded = mix(backdrop, text, coverage);
-                let target_linear = srgb_to_linear(vec3<f32>(target_encoded)).x;
                 let backdrop_linear = srgb_to_linear(vec3<f32>(backdrop)).x;
-                let denominator = luminance - backdrop_linear;
-                if (abs(denominator) < 1.1920929e-7) {
+                let span = text_linear_rgb - vec3<f32>(backdrop_linear);
+                let weighted = lightness * lightness * span;
+                let spread = dot(weighted, span);
+                if (spread <= TEXT_COVERAGE_MIN_SPREAD) {
                     return coverage;
                 }
-                return clamp((target_linear - backdrop_linear) / denominator, 0.0, 1.0);
+                let target_linear = srgb_to_linear(mix(vec3<f32>(backdrop), linear_to_srgb(text_linear_rgb), coverage));
+                return clamp(dot(weighted, target_linear - vec3<f32>(backdrop_linear)) / spread, 0.0, 1.0);
             }"
         ),
         "slug.wgsl text_coverage_curve"
-    );
-    assert_eq!(
-        1.1920929e-7_f32,
-        f32::EPSILON,
-        "the guard is mikui_color's `f32::EPSILON`"
     );
 }
 

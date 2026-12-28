@@ -183,6 +183,11 @@
   :where([data-slot="field-label"]) { font-size: 0.875rem; font-weight: 500; }
   :where([data-slot="field-label"][data-weight="normal"]) { font-weight: 400; }
   :where([data-slot="field-content"]) { flex: 1 1 auto; gap: 0.5rem; }
+  /* What has no colour of its own takes the invalid field's. A choice card is
+     its own field, and keeps its colour while its content takes it. */
+  :where([data-slot="field"][data-invalid]:not(.field-option), [data-slot="field"][data-invalid].field-option > *) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
   :where([data-slot="field-description"], [data-slot="field-error"]) {
     font-size: 0.875rem;
     color: var(--muted-foreground, oklch(0.556 0 0));
@@ -1159,6 +1164,11 @@
   :where(.textarea:disabled) {
     --mikui-disabled-opacity: 0.5;
     pointer-events: auto;
+  }
+  /* Text fields have a colour of their own: in an invalid field they inherit
+     the field's. A grouped one keeps the group's. */
+  :where([data-slot="field"][data-invalid] :is(input, textarea, select):is([data-slot="field-control"], [data-field-control]):not(.input-group *)) {
+    color: inherit;
   }
 
   /* Input Group owns the editor chrome. Only explicit block slots stack. */
@@ -3889,7 +3899,7 @@
 }
 
 /* generated: select-trigger, start */
-/* From shadcn-nova/select-trigger.json, sha256 11e6727496d7416fb97b87463920c12dcb92c2ce6c4f28e70306513656b0355e. Do not edit. */
+/* From shadcn-nova/select-trigger.json, sha256 2a06860e829e951b638e7cac416211ec77b562f70e6b60c9ef486554a2a61a55. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] button.select-trigger > .select-icon) {
     box-sizing: border-box;
@@ -3971,10 +3981,16 @@
     border-radius: min(calc(var(--radius, 10px) * 0.8), 10px);
     height: 28px;
   }
-  :where([data-mikui-root] button.select-trigger:not([data-placeholder])) {
+  :where([data-mikui-root] button.select-trigger:not([data-placeholder]):not(:is([data-slot=field][data-invalid] *))) {
     color: var(--foreground, oklch(0.145 0 0));
   }
-  :where([data-mikui-root] button.select-trigger[data-placeholder]) {
+  :where([data-mikui-root] button.select-trigger:not([data-placeholder]):is([data-slot=field][data-invalid] *)) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where([data-mikui-root] button.select-trigger[data-placeholder]:not(:is([data-slot=field][data-invalid] *))) {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] button.select-trigger[data-placeholder]:is([data-slot=field][data-invalid] *)) {
     color: var(--muted-foreground, oklch(0.556 0 0));
   }
   :where([data-mikui-root] button.select-trigger:not(:disabled)) {

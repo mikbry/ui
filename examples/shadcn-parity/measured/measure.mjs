@@ -698,7 +698,9 @@ async function measurePage(tools, page, system, spec, address, targets, instance
     };
 
     // Every instance of every cell, and what each state reads on them.
-    const instances = page.axes.map(axis => ({
+    // A combination that no state reaches is not on the page.
+    const axes = page.axes.filter(axis => page.cells.some(c => c.axis === axis && !c.unreachable));
+    const instances = axes.map(axis => ({
       axis,
       pointer: fill(spec.drive?.pointer ?? '', axis),
       focus: fill(spec.drive?.focus ?? '', axis),
