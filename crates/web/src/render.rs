@@ -8097,6 +8097,7 @@ impl InputSelection {
     /// A browser takes an offset inside a surrogate pair, and `byte_offsets`
     /// moves it up. Move a start down first, so that a range takes the whole
     /// character and a caret goes to its start.
+    #[cfg(feature = "webgpu")]
     pub(crate) fn whole_characters(mut self, value: &str) -> Self {
         let unit = value.encode_utf16().nth(self.start as usize);
         if unit.is_some_and(|unit| (0xDC00..0xE000).contains(&unit)) {

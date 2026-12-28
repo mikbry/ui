@@ -19157,6 +19157,7 @@ mod tests {
             state: crate::text_edit::TextEditState::new(""),
             show_caret: true,
             visible: true,
+            emptied: false,
         });
         app.appkit_command_key(V);
         assert_eq!(value(&app, field), "yo");
