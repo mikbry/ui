@@ -222,6 +222,10 @@ mod select_all_tests;
 #[path = "macos_ime.rs"]
 pub(crate) mod macos_ime;
 
+#[cfg(all(winit_shell, target_os = "linux"))]
+#[path = "wayland_ime.rs"]
+pub(crate) mod wayland_ime;
+
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
 #[cfg(any(
@@ -262,6 +266,8 @@ fn native_accessibility_tree(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod ime_purpose;
 #[cfg(not(target_arch = "wasm32"))]
 mod preedit;
 #[cfg(not(target_arch = "wasm32"))]
@@ -506,6 +512,17 @@ pub struct WgpuApp {
     pending_ime_target: Option<Option<NodeId>>,
     #[cfg(not(target_arch = "wasm32"))]
     ime_session_active: bool,
+    /// Whether events of a session can still come after the window's own
+    /// `Ime::Enabled` of the next one, as winit orders them on Wayland.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_events_trail: bool,
+    /// The system the input method's events come from: on Linux "x11" or
+    /// "wayland" once there is a window. Tests name others.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_platform: &'static str,
+    /// Whether the window was last told that its editor is a password.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_password: bool,
     #[cfg(not(target_arch = "wasm32"))]
     preedit: Option<TextFieldPreedit>,
     /// Compositions of a tree that was swapped out before they could end.
@@ -1147,6 +1164,12 @@ impl WgpuApp {
             pending_ime_target: None,
             #[cfg(not(target_arch = "wasm32"))]
             ime_session_active: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_events_trail: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_platform: std::env::consts::OS,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_password: false,
             #[cfg(not(target_arch = "wasm32"))]
             comboboxes: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -4046,6 +4069,10 @@ impl WgpuApp {
             #[cfg(all(winit_shell, target_os = "macos"))]
             if !on {
                 macos_ime::discard_marked_text(&state.window);
+            }
+            #[cfg(all(winit_shell, target_os = "linux"))]
+            if !on {
+                wayland_ime::finish_session(&state.window);
             }
         }
     }
@@ -7423,6 +7450,19 @@ impl WgpuApp {
         })
     }
 
+    /// Whether an input method may write in the editor `node`: a read-only one
+    /// starts no composition, and finishes an open one (ADR 0026).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn takes_composition(&self, node: NodeId) -> bool {
+        self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.is_composing(node)
+                || !mikui_core::text_access::editor_state(tree, node)
+                    .is_some_and(|editor| editor.read_only)
+        })
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn is_textarea(&self, node: NodeId) -> bool {
         self.core.as_ref().is_some_and(|core| {
@@ -7440,7 +7480,9 @@ impl WgpuApp {
     fn sync_native_text_field_ime(&mut self) {
         let target = self.input_editor_target();
         let requested_target = self.pending_ime_target.unwrap_or(self.ime_target);
-        let node = target.map(|(node, _)| node);
+        let node = target
+            .map(|(node, _)| node)
+            .filter(|&node| self.takes_composition(node));
         let live_target = match &self.state {
             Some(state) => live_ime_target(std::env::consts::OS, state.window.has_focus(), node),
             None => node.filter(|node| requested_target == Some(*node)),
@@ -7457,10 +7499,11 @@ impl WgpuApp {
     fn reset_native_text_field_ime(&mut self, target: Option<NodeId>) {
         self.drop_preedit();
         // A new session announces itself with Ime::Enabled: one of AppKit's
-        // marked text, or each composition on Windows. Ignore queued events of
-        // the previous session during handoff. On Windows winit only takes the
-        // input context off the window, and no call here drops its composing
-        // text: this flag is what keeps those events out of the next field.
+        // marked text, each composition on Windows, or all the compositions of
+        // a field on X11 and Wayland. Ignore queued events of the previous
+        // session during handoff. On Windows winit only takes the input context
+        // off the window, and no call here drops its composing text: this flag
+        // is what keeps those events out of the next field.
         self.ime_session_active = false;
         self.pending_ime_target = Some(target);
     }
@@ -7482,21 +7525,34 @@ impl WgpuApp {
         // state, or from one Windows message. Touch the native input context
         // only after they are both in.
         let Some(target) = self.pending_ime_target.take() else {
+            // A field's kind can change under the focus.
+            if let Some(node) = self.ime_target {
+                self.tell_ime_purpose(node, false);
+            }
             // A clear with no corresponding commit in this turn was a cancel.
             if self
                 .preedit
                 .as_ref()
-                .is_some_and(|preedit| !preedit.visible)
+                .is_some_and(|preedit| !preedit.visible && !preedit.emptied)
             {
                 self.drop_preedit();
                 self.redraw_requested = true;
             }
             return;
         };
-        if self.ime_target.is_some() {
+        if self.ime_target.take().is_some() {
             self.set_window_ime(false);
+            // The next turn delivers what is left of the old session. It is
+            // ignored while the target is pending, and only then does the
+            // input method go on again.
+            if target.is_some() && self.ime_events_trail {
+                self.pending_ime_target = Some(target);
+                self.redraw_requested = true;
+                return;
+            }
         }
-        if target.is_some() {
+        if let Some(node) = target {
+            self.tell_ime_purpose(node, true);
             self.set_window_ime(true);
         }
         self.ime_target = target;
@@ -7570,7 +7626,8 @@ impl WgpuApp {
             self.ime_session_active = true;
             return false;
         }
-        if !self.ime_session_active {
+        // An event can come before the window hears of a read-only editor.
+        if !self.ime_session_active || !self.takes_composition(node) {
             return false;
         }
         if self
@@ -7585,11 +7642,23 @@ impl WgpuApp {
         // winit sends an empty preedit immediately before a commit, and
         // also when the user cancels. In either case restore the display
         // of the committed value and keep the original insertion point.
-        if matches!(&event, Ime::Preedit(text, _) if text.is_empty()) {
-            return self.hide_preedit();
+        if let Ime::Preedit(text, cursor) = &event {
+            if text.is_empty() {
+                let hidden = self.hide_preedit();
+                // X11 gives an update to nothing with a range, and the end of
+                // the composition without one. On Wayland there is no other
+                // end: a cancel can come with a range too.
+                if let Some(preedit) = &mut self.preedit {
+                    preedit.emptied = cursor.is_some() && self.ime_platform == "x11";
+                }
+                return hidden;
+            }
         }
 
-        if matches!(&event, Ime::Commit(text) if text.is_empty()) {
+        // X11 also commits what a key gives that the input method passes on
+        // while composing: a Backspace or a Return is no text.
+        if matches!(&event, Ime::Commit(text) if text.chars().all(|c| c.is_control() && c != '\n'))
+        {
             return self.drop_preedit();
         }
         if self.is_textarea(node) {
@@ -7656,6 +7725,7 @@ impl WgpuApp {
                     node,
                     range: (from, from + text.len()),
                     selection: cursor.map(|(start, end)| (from + start, from + end)),
+                    show_caret: cursor.is_some(),
                 });
             }
             Ime::Commit(text) => {
@@ -8376,7 +8446,7 @@ impl WgpuApp {
 /// [`std::env::consts::OS`].
 #[cfg(not(target_arch = "wasm32"))]
 fn live_ime_target(platform: &str, has_focus: bool, target: Option<NodeId>) -> Option<NodeId> {
-    target.filter(|_| has_focus && matches!(platform, "macos" | "windows"))
+    target.filter(|_| has_focus && matches!(platform, "macos" | "windows" | "linux"))
 }
 
 /// Whether the input method consumed this key press. Windows still names the
@@ -9031,6 +9101,13 @@ impl WgpuApp {
                 // clear_color`'s own doc comment.
                 let mut renderer = renderer;
                 renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
+                #[cfg(target_os = "linux")]
+                {
+                    let wayland = wayland_ime::is_wayland(&window);
+                    self.ime_platform = if wayland { "wayland" } else { "x11" };
+                    // A host that runs through a `Platform` has asked for the wait.
+                    self.ime_events_trail |= wayland;
+                }
                 self.state = Some(WgpuAppState {
                     _vibrancy_handle: vibrancy_handle,
                     window,
@@ -9083,6 +9160,11 @@ impl WgpuApp {
             if taken_by_input_method(&event.logical_key, event.state))
         {
             return;
+        }
+        if matches!(&event, WindowEvent::KeyboardInput { event, .. }
+            if event.state == ElementState::Pressed)
+        {
+            self.end_cleared_preedit(std::env::consts::OS);
         }
         if self.route_toast(&event)
             || self.route_resizable(&event)
@@ -19075,6 +19157,7 @@ mod tests {
             state: crate::text_edit::TextEditState::new(""),
             show_caret: true,
             visible: true,
+            emptied: false,
         });
         app.appkit_command_key(V);
         assert_eq!(value(&app, field), "yo");

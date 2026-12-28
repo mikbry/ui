@@ -690,6 +690,109 @@ async fn a_tool_writes_the_value_and_the_selection() {
     assert!(!page.host.inner_html().contains("hunter2"));
 }
 
+/// As on the desktop: a selection that a tool makes takes whole clusters.
+#[wasm_bindgen_test]
+async fn a_tools_selection_inside_a_cluster_takes_the_whole_of_it() {
+    let page = mount(Mikui::new().child(TextField::new("e\u{301}x"))).await;
+    let editor = page.editors()[0];
+    let element = page
+        .host
+        .query_selector("[data-mikui-canvas-text-input]")
+        .unwrap()
+        .expect("a proxy");
+    let select = |start: u32, end: u32| {
+        script(
+            "el.setSelectionRange(a, b); el.dispatchEvent(new Event('selectionchange'))",
+            &element,
+            &start.into(),
+            &end.into(),
+        );
+        let tree = page
+            .handle
+            .inspect(|tree, _| match &tree.get(editor).unwrap().kind {
+                NodeKind::TextField(field) => (field.caret, field.anchor),
+                _ => unreachable!(),
+            });
+        let shown = script(
+            "return [el.selectionStart, el.selectionEnd].join()",
+            &element,
+            &JsValue::NULL,
+            &JsValue::NULL,
+        );
+        (tree, shown.as_string().unwrap())
+    };
+    // In bytes in the tree, in UTF-16 in the element.
+    assert_eq!(select(1, 2), ((3, Some(0)), "0,2".to_owned()));
+    assert_eq!(select(0, 0), ((0, None), "0,0".to_owned()));
+    // The tree has the caret there already, and the element is put back.
+    assert_eq!(select(1, 1), ((0, None), "0,0".to_owned()));
+}
+
+/// A tool may name an offset inside a surrogate pair: a selection takes the
+/// whole character, and a caret goes to its start.
+#[wasm_bindgen_test]
+async fn a_tools_selection_inside_a_surrogate_pair_takes_the_whole_character() {
+    let core = Mikui::new()
+        .child(TextField::new("a\u{1F600}b"))
+        .child(Textarea::new("x\r\n\u{1F600}y"));
+    let page = mount(core).await;
+    let editors = page.editors();
+    let proxies = page
+        .host
+        .query_selector_all("[data-mikui-canvas-text-input]")
+        .unwrap();
+    // The bytes of the emoji in the tree and its UTF-16 units in the element.
+    for (index, bytes, units) in [(0, (1, 5), (1, 3)), (1, (3, 7), (2, 4))] {
+        let element: Element = proxies.item(index).unwrap().dyn_into().unwrap();
+        let select = |start: u32, end: u32, direction: &str| {
+            script(
+                "el.setSelectionRange(a[0], a[1], b);
+                 el.dispatchEvent(new Event('selectionchange'))",
+                &element,
+                &js_sys::Array::of2(&start.into(), &end.into()),
+                &direction.into(),
+            );
+            let tree = page.handle.inspect(|tree, _| {
+                match &tree.get(editors[index as usize]).unwrap().kind {
+                    NodeKind::TextField(field) => (field.caret, field.anchor),
+                    NodeKind::Custom { props, .. } => (
+                        props["caret"].as_u64().unwrap() as usize,
+                        props["anchor"].as_u64().map(|at| at as usize),
+                    ),
+                    _ => unreachable!(),
+                }
+            });
+            let shown = script(
+                "return [el.selectionStart, el.selectionEnd].join()",
+                &element,
+                &JsValue::NULL,
+                &JsValue::NULL,
+            );
+            (tree, shown.as_string().unwrap())
+        };
+        let whole = format!("{},{}", units.0, units.1);
+        let inside = units.0 + 1;
+        // Each end alone inside the pair, and one unit over both halves.
+        for (start, end) in [(units.0, inside), (inside, units.1)] {
+            assert_eq!(
+                select(start, end, "forward"),
+                ((bytes.1, Some(bytes.0)), whole.clone()),
+                "{index}: {start}..{end}"
+            );
+            assert_eq!(
+                select(start, end, "backward"),
+                ((bytes.0, Some(bytes.1)), whole.clone()),
+                "{index}: {start}..{end} backward"
+            );
+        }
+        assert_eq!(
+            select(inside, inside, "forward"),
+            ((bytes.0, None), format!("{0},{0}", units.0)),
+            "{index}: a caret"
+        );
+    }
+}
+
 #[wasm_bindgen_test]
 async fn the_focused_editor_is_the_one_textbox_and_tab_goes_through() {
     let reports = Reports::default();

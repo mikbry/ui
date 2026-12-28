@@ -29,6 +29,8 @@ pub(super) struct TextFieldPreedit {
     pub(super) state: TextEditState,
     pub(super) show_caret: bool,
     pub(super) visible: bool,
+    /// Hidden by an update to nothing, not by an end: the turn's end keeps it.
+    pub(super) emptied: bool,
 }
 
 pub(super) struct AreaPreedit {
@@ -137,6 +139,14 @@ impl WgpuApp {
                 )
             }
         };
+        // A read-only field took no composition, so it shows what it holds.
+        // The input method composes all the same, so the guards stay.
+        let (state, show_caret) = match &base {
+            Some((value, caret, anchor)) if !composing => {
+                (TextEditState::from_parts(value, *caret, *anchor), true)
+            }
+            _ => (state, show_caret),
+        };
         tree.set_text_composition_preedit(node, shown_edit(&state));
         self.preedit = Some(TextFieldPreedit {
             node,
@@ -147,6 +157,7 @@ impl WgpuApp {
             state,
             show_caret,
             visible: true,
+            emptied: false,
         });
     }
 
@@ -167,6 +178,7 @@ impl WgpuApp {
             Composing {
                 range: (written.1, written.1),
                 selection: None,
+                show_caret: true,
                 ..mark
             }
         };
@@ -179,6 +191,7 @@ impl WgpuApp {
             state: TextEditState::new(""),
             show_caret: true,
             visible: true,
+            emptied: false,
         });
     }
 
@@ -244,6 +257,17 @@ impl WgpuApp {
             }
             owner.strong_count() > 0
         });
+    }
+
+    /// Before a key press: end a composition whose marked text was just
+    /// cleared. On Linux the key can come in the same turn, X11 having ended
+    /// the composition, and it is the editor's. macOS can forward the very key
+    /// that cleared the text, so there it stays held until the turn ends.
+    pub(super) fn end_cleared_preedit(&mut self, platform: &str) {
+        if platform == "linux" && self.preedit.as_ref().is_some_and(|p| !p.visible) {
+            self.drop_preedit();
+            self.redraw_requested = true;
+        }
     }
 
     /// The one way to drop the marked text: its composition ends with it.

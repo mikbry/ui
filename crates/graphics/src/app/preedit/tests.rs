@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use mikui_core::components::input_otp::InputOtp;
 use mikui_core::components::view_input::EditorProjection;
-use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
+use mikui_core::components::{Combobox, Mikui, TextField, Textarea, ViewUpdate};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use super::super::*;
@@ -258,9 +258,9 @@ fn leaving_the_field_ends_the_composition_and_shows_the_held_text() {
 fn a_read_only_field_takes_a_composition_only_if_it_began_before() {
     let mut app = host("Rocket");
     app.tree(|tree| tree.set_class(app.field, "readonly").unwrap());
-    app.preedit("東京");
-    assert!(!app.composing());
-    app.commit("東京");
+    assert!(!app.ime(Ime::Preedit("東京".into(), Some((6, 6)))));
+    assert!(app.app.preedit.is_none() && !app.composing());
+    assert!(!app.ime(Ime::Commit("東京".into())));
     assert_eq!(app.value(app.field), "Rocket");
     assert!(app.reports().is_empty());
 
@@ -270,6 +270,40 @@ fn a_read_only_field_takes_a_composition_only_if_it_began_before() {
     app.commit("東京");
     assert_eq!(app.value(app.field), "Rocket東京");
     assert_eq!(app.reports(), ["Rocket東京"]);
+}
+
+/// The window's input method is for an editor that can start a composition.
+#[test]
+fn a_read_only_editor_has_no_input_method_but_finishes_its_composition() {
+    for multiline in [false, true] {
+        let mut app = if multiline {
+            area("a", "")
+        } else {
+            host("Rocket")
+        };
+        let read_only = |app: &mut Host, on: bool| {
+            let class = if on { "readonly" } else { "" };
+            app.tree(|tree| tree.set_class(app.field, class).unwrap());
+            app.app.sync_native_text_field_ime();
+            app.app.flush_native_text_field_ime();
+        };
+        assert_eq!(app.app.ime_target, Some(app.field));
+        read_only(&mut app, true);
+        assert_eq!(app.app.ime_target, None, "multiline {multiline}");
+        assert!(!app.app.takes_composition(app.field));
+        read_only(&mut app, false);
+        assert!(app.app.takes_composition(app.field));
+        // With no window, only a focus asks for the target again.
+        app.focus(app.field);
+        app.preedit("東京");
+        read_only(&mut app, true);
+        assert_eq!(app.app.ime_target, Some(app.field), "it composes");
+        app.commit("東京");
+        assert!(app.value(app.field).ends_with("東京"));
+        app.app.sync_native_text_field_ime();
+        app.app.flush_native_text_field_ime();
+        assert_eq!(app.app.ime_target, None);
+    }
 }
 
 #[test]
@@ -833,9 +867,14 @@ fn a_textareas_candidate_window_follows_the_painted_caret_of_a_scrolled_line() {
 }
 
 #[test]
-fn a_live_window_turns_its_input_method_on_on_macos_and_windows() {
+fn a_live_window_turns_its_input_method_on_on_desktop_systems() {
     let editor = host("").field;
-    for (platform, on) in [("macos", true), ("windows", true), ("linux", false)] {
+    for (platform, on) in [
+        ("macos", true),
+        ("windows", true),
+        ("linux", true),
+        ("freebsd", false),
+    ] {
         let expected = on.then_some(editor);
         assert_eq!(
             live_ime_target(platform, true, Some(editor)),
@@ -992,15 +1031,25 @@ impl Host {
 
 #[test]
 fn the_windows_sequences_write_and_report_each_commit_once() {
-    let scripts = [
-        ("twice", twice as fn() -> Vec<Message>),
-        ("commit then next", commit_then_next),
-        ("korean", korean),
-        ("cancel", cancel),
-    ];
+    assert_scripts(
+        "windows",
+        &[
+            ("twice", twice),
+            ("commit then next", commit_then_next),
+            ("korean", korean),
+            ("cancel", cancel),
+        ],
+    );
+}
+
+type Script = fn() -> Vec<Message>;
+
+/// Run the scripts on a field and on a textarea that hold "R".
+fn assert_scripts(system: &'static str, scripts: &[(&str, Script)]) {
     for (name, script) in scripts {
         for multiline in [false, true] {
             let mut app = if multiline { area_host("R") } else { host("R") };
+            app.app.ime_platform = system;
             for (step, expected) in script().into_iter().enumerate() {
                 let at = format!("{name}, multiline {multiline}, step {step}");
                 app.message(expected.events);
@@ -1015,6 +1064,341 @@ fn the_windows_sequences_write_and_report_each_commit_once() {
             }
         }
     }
+}
+
+/// An empty preedit: the start and the end of an X11 composition, and what
+/// Wayland clears with.
+fn empty() -> Ime {
+    Ime::Preedit(String::new(), None)
+}
+
+/// X11: one `Enabled` for the session. A commit comes from its key event, and
+/// the end of the composition in that turn or a later one.
+fn x11_twice() -> Vec<Message> {
+    let mut with_end = result("ほ").to_vec();
+    with_end.push(empty());
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![empty()], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(result("に").to_vec(), "Rに", "", &["Rに"], false),
+        message(vec![empty()], "Rに", "", &["Rに"], false),
+        message(vec![empty()], "Rに", "", &["Rに"], false),
+        message(vec![marked("ほ")], "Rに", "ほ", &["Rに"], true),
+        message(with_end, "Rにほ", "", &["Rに", "Rにほ"], false),
+    ]
+}
+
+/// X11, with the end before the commit's own turn. The turn between cancels,
+/// and the commit writes once all the same.
+fn x11_end_first() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled, empty()], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![empty()], "R", "", &[], false),
+        message(result("に").to_vec(), "Rに", "", &["Rに"], false),
+    ]
+}
+
+/// An update to no marked text, as winit gives it on X11 and Wayland.
+fn nothing() -> Ime {
+    Ime::Preedit(String::new(), Some((0, 0)))
+}
+
+/// X11: all marked text is deleted and typed again, then given up.
+fn x11_emptied() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled, empty()], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![nothing()], "R", "", &[], true),
+        message(vec![marked("ほ")], "R", "ほ", &[], true),
+        message(vec![nothing()], "R", "", &[], true),
+        message(vec![empty()], "R", "", &[], false),
+    ]
+}
+
+#[test]
+fn the_x11_sequences_write_and_report_each_commit_once() {
+    assert_scripts(
+        "x11",
+        &[
+            ("twice", x11_twice),
+            ("end first", x11_end_first),
+            ("emptied", x11_emptied),
+        ],
+    );
+}
+
+/// Wayland: `Enabled` on `Enter` and again when the window allows it. Each
+/// `Done` gives the empty preedit, the commit and the next preedit, and only
+/// the preedit when nothing else changes.
+fn wayland_twice() -> Vec<Message> {
+    let mut both = result("に").to_vec();
+    both.push(marked("ほ"));
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![Ime::Enabled], "R", "に", &[], true),
+        message(vec![Ime::Preedit("に".into(), None)], "R", "に", &[], true),
+        message(both, "Rに", "ほ", &["Rに"], true),
+        message(result("ほ").to_vec(), "Rにほ", "", &["Rに", "Rにほ"], false),
+    ]
+}
+
+/// Wayland: a bare clear cancels, and `Leave` ends the session until the next
+/// `Enter`.
+fn wayland_cancel_and_leave() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![empty()], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![Ime::Disabled], "R", "", &[], false),
+        message(result("に").to_vec(), "R", "", &[], false),
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("ほ")], "R", "ほ", &[], true),
+        message(result("ほ").to_vec(), "Rほ", "", &["Rほ"], false),
+    ]
+}
+
+/// Wayland: a `Done` with an empty preedit and a cursor. An input method cancels
+/// this way too, and nothing else says so.
+fn wayland_cleared() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![nothing()], "R", "", &[], false),
+        message(vec![marked("ほ")], "R", "ほ", &[], true),
+        message(result("ほ").to_vec(), "Rほ", "", &["Rほ"], false),
+    ]
+}
+
+#[test]
+fn the_wayland_sequences_write_and_report_each_commit_once() {
+    assert_scripts(
+        "wayland",
+        &[
+            ("twice", wayland_twice),
+            ("cancel and leave", wayland_cancel_and_leave),
+            ("cleared", wayland_cleared),
+        ],
+    );
+}
+
+#[test]
+fn a_commit_with_no_marked_text_writes_once() {
+    // A dead key or Compose on X11, and an on-screen keyboard on Wayland.
+    for mut app in [host("R"), area_host("R")] {
+        app.message(vec![Ime::Enabled]);
+        app.message(result("é").to_vec());
+        assert_eq!(app.value(app.field), "Ré");
+        assert_eq!(app.reports(), ["Ré"]);
+        assert!(!app.composing());
+    }
+}
+
+#[test]
+fn a_commit_replaces_the_selection_after_the_composition_ended_first() {
+    for mut app in [host("Rocket"), area_host("Rocket")] {
+        if app.app.is_textarea(app.field) {
+            app.tree(|tree| {
+                mikui_core::components::textarea::edit(tree, app.field, |state| {
+                    *state =
+                        mikui_core::headless::TextareaEditState::from_parts("Rocket", 6, Some(0));
+                });
+            });
+        } else {
+            assert!(app.app.select_all_text_field());
+        }
+        app.message(vec![Ime::Enabled, empty()]);
+        app.message(vec![marked("に")]);
+        app.message(vec![empty()]);
+        app.message(result("に").to_vec());
+        assert_eq!(app.value(app.field), "に");
+        assert_eq!(app.reports(), ["に"]);
+    }
+}
+
+#[test]
+fn a_control_character_from_a_key_is_not_committed() {
+    // X11 commits what a key gives that reaches the program while composing.
+    for key in ["\r", "\u{8}", "\u{1b}", "\u{7f}", "\t"] {
+        for mut app in [host("R"), area_host("R")] {
+            app.message(vec![Ime::Enabled, empty()]);
+            app.message(vec![marked("に")]);
+            app.message(result(key).to_vec());
+            assert_eq!(app.value(app.field), "R", "{key:?}");
+            assert!(app.reports().is_empty() && !app.composing(), "{key:?}");
+        }
+    }
+    // A committed line break stays one.
+    let mut app = area_host("R");
+    app.message(vec![Ime::Enabled]);
+    app.message(result("\n").to_vec());
+    assert_eq!(app.value(app.field), "R\n");
+}
+
+#[test]
+fn without_a_text_input_keys_still_write() {
+    // Wayland with no text input, and X11 with no input method: no `Enabled`.
+    for mut app in [host("R"), area_host("R")] {
+        app.app.ime_session_active = false;
+        let multiline = app.app.is_textarea(app.field);
+        let typed = if multiline {
+            app.app
+                .apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a"))
+        } else {
+            app.app
+                .apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a"))
+        };
+        assert!(typed);
+        assert_eq!(app.value(app.field), "Ra");
+        assert!(!app.ime(Ime::Commit("b".into())));
+        // A late one opens the session.
+        app.message(vec![Ime::Enabled]);
+        app.message(result("b").to_vec());
+        assert_eq!(app.value(app.field), "Rab");
+    }
+}
+
+#[test]
+fn a_preedit_with_no_range_hides_the_caret_of_a_field() {
+    let mut app = host("R");
+    assert!(app.ime(Ime::Preedit("に".into(), None)));
+    assert!(!app.app.preedit.as_ref().unwrap().show_caret);
+    assert!(app.ime(Ime::Preedit("に".into(), Some((0, 0)))));
+    assert!(app.app.preedit.as_ref().unwrap().show_caret);
+}
+
+/// The carets that the desktop walk painted: the thin upright quads.
+fn carets(app: &WgpuApp) -> usize {
+    use crate::types::Primitive;
+
+    let color = app.theme.input(true).caret_color;
+    app.scene()
+        .primitives
+        .iter()
+        .filter(|primitive| {
+            matches!(primitive, Primitive::Quad(q) if q.fill == color && q.rect.size.width == 1.5)
+        })
+        .count()
+}
+
+#[test]
+fn a_preedit_with_no_range_hides_the_caret_of_a_textarea() {
+    let mut app = area_host("R");
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(carets(&app.app), 1);
+    assert!(app.ime(Ime::Preedit("に".into(), None)));
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(carets(&app.app), 0);
+    // The candidate window still has a place to follow.
+    assert!(app.app.caret_rect.is_some());
+    assert!(app.ime(Ime::Preedit("に".into(), Some((3, 3)))));
+    app.app.rebuild_scene_from_tree();
+    assert_eq!(carets(&app.app), 1);
+}
+
+#[test]
+fn a_reversed_preedit_range_commits_once() {
+    for mut app in [host("R"), area_host("R")] {
+        app.message(vec![Ime::Enabled]);
+        app.message(vec![Ime::Preedit("にほ".into(), Some((6, 0)))]);
+        app.app.rebuild_scene_from_tree();
+        app.message(result("にほ").to_vec());
+        assert_eq!(app.value(app.field), "Rにほ");
+        assert_eq!(app.reports(), ["Rにほ"]);
+    }
+}
+
+#[test]
+fn the_window_losing_focus_on_linux_leaves_nothing_behind() {
+    // Wayland's `Leave` can come before or after the window's own event.
+    for leave_first in [true, false] {
+        for mut app in [host("R"), area_host("R")] {
+            app.message(vec![Ime::Enabled, marked("に")]);
+            let blur = |app: &mut Host| {
+                app.app
+                    .own_window_event(WindowEvent::Focused(false), &mut None);
+            };
+            if leave_first {
+                app.message(vec![Ime::Disabled]);
+                blur(&mut app);
+            } else {
+                blur(&mut app);
+                app.message(vec![Ime::Disabled]);
+            }
+            late(&mut app);
+            assert_eq!(app.value(app.field), "R", "{leave_first}");
+            assert!(app.reports().is_empty() && !app.composing());
+
+            app.app.reset_native_text_field_ime(Some(app.field));
+            app.app.flush_native_text_field_ime();
+            // What X11 and Wayland send after off and on.
+            app.message(vec![Ime::Disabled, Ime::Enabled]);
+            app.message(vec![marked("ほ")]);
+            app.message(result("ほ").to_vec());
+            assert_eq!(app.value(app.field), "Rほ");
+            assert_eq!(app.reports(), ["Rほ"]);
+        }
+    }
+}
+
+#[test]
+fn a_key_right_after_the_marked_text_was_cleared_reaches_the_editor() {
+    for mut app in [host("R"), area_host("R")] {
+        app.message(vec![Ime::Enabled, marked("に")]);
+        let multiline = app.app.is_textarea(app.field);
+        // The same turn: nothing was flushed yet.
+        assert!(app.ime(empty()));
+        app.app.end_cleared_preedit("linux");
+        assert!(app.app.preedit.is_none() && !app.composing(), "{multiline}");
+        let key = PhysicalKey::Code(KeyCode::Backspace);
+        assert!(if multiline {
+            app.app.apply_focused_textarea_key(key, None)
+        } else {
+            app.app.apply_focused_text_field_key(key, None)
+        });
+        app.app.flush_native_text_field_ime();
+        assert_eq!(app.value(app.field), "", "{multiline}");
+        assert_eq!(app.reports(), [""], "{multiline}");
+    }
+
+    // macOS can forward the key that cleared the text: it stays held.
+    let mut app = area_host("R");
+    app.message(vec![Ime::Enabled, marked("に")]);
+    assert!(app.ime(empty()));
+    app.app.end_cleared_preedit("macos");
+    assert!(app.app.preedit.is_some());
+    // Marked text on screen is left to its input method.
+    let mut app = host("R");
+    app.message(vec![Ime::Enabled, marked("に")]);
+    app.app.end_cleared_preedit("linux");
+    assert!(app.app.preedit.is_some() && app.composing());
+}
+
+#[test]
+fn a_key_that_arrives_while_composing() {
+    // A textarea leaves it to the input method.
+    let mut app = area_host("R");
+    app.message(vec![Ime::Enabled, marked("に")]);
+    assert!(app
+        .app
+        .apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Backspace), None));
+    assert_eq!(app.value(app.field), "Rに");
+    assert!(app.composing());
+
+    // In a field it is a user's edit, which drops the marked text.
+    let mut app = host("Ra");
+    app.message(vec![Ime::Enabled, marked("に")]);
+    assert!(app
+        .app
+        .apply_focused_text_field_key(PhysicalKey::Code(KeyCode::Backspace), None));
+    app.app.rebuild_scene_from_tree();
+    assert!(app.app.preedit.is_none() && !app.composing());
+    assert_eq!(app.value(app.field), "R");
+    assert_eq!(app.reports(), ["R"]);
 }
 
 /// What the window was told of its input method, in order.
@@ -1059,6 +1443,61 @@ fn a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field() {
         app.message(result("ほ").to_vec());
         assert_eq!(app.value(app.other), "otherほ");
         assert_eq!(app.value(app.field), "R");
+
+        // X11 and Wayland send both after off and on.
+        app.app.reset_native_text_field_ime(Some(app.other));
+        app.app.flush_native_text_field_ime();
+        app.message(vec![Ime::Disabled, Ime::Enabled]);
+        app.message(vec![marked("に")]);
+        app.message(result("に").to_vec());
+        assert_eq!(app.value(app.other), "otherほに");
+    }
+}
+
+/// One turn of winit's loop on Wayland: first what the window itself says of
+/// the switches made in the turn before, then what the compositor sent. Gives
+/// the switches of this turn.
+fn wayland_turn(app: &mut Host, before: &[bool], compositor: Vec<Ime>) -> Vec<bool> {
+    let own = |&on: &bool| if on { Ime::Enabled } else { Ime::Disabled };
+    app.message(before.iter().map(own).chain(compositor).collect());
+    switches(&app.app)
+}
+
+#[test]
+fn a_late_commit_on_wayland_never_reaches_the_next_field() {
+    for mut app in [host("R"), area_host("R")] {
+        app.app.outbox = Some(Default::default());
+        app.app.ime_events_trail = true;
+        app.message(vec![Ime::Enabled, marked("に")]);
+        app.app.handle_text_field_focus_click(Some(app.other));
+        app.app.reset_native_text_field_ime(Some(app.other));
+        app.app.redraw_requested = false;
+
+        let off = wayland_turn(&mut app, &[], vec![]);
+        // The old editor's commit comes after the window's own events.
+        let on = wayland_turn(&mut app, &off, result("に").to_vec());
+        assert_eq!(app.value(app.other), "other");
+        assert_eq!(app.value(app.field), "R");
+        assert!(app.reports().is_empty() && !app.composing());
+        // Off alone first, and a turn was asked for to go on again.
+        assert_eq!((off, on.clone()), (vec![false], vec![true]));
+        assert!(app.app.redraw_requested);
+
+        // The new session starts with its `Enabled`, and a commit that nothing
+        // was marked for is its own.
+        let none = wayland_turn(&mut app, &on, result("ほ").to_vec());
+        assert!(none.is_empty());
+        assert_eq!(app.value(app.other), "otherほ");
+        assert_eq!(app.value(app.field), "R");
+
+        // The focus moves on while the window waits: only the last one counts.
+        app.app.reset_native_text_field_ime(Some(app.field));
+        let off = wayland_turn(&mut app, &[], vec![]);
+        assert_eq!(off, [false]);
+        app.app.reset_native_text_field_ime(None);
+        let none = wayland_turn(&mut app, &off, result("に").to_vec());
+        assert!(none.is_empty() && app.app.ime_target.is_none());
+        assert_eq!(app.value(app.other), "otherほ");
     }
 }
 
@@ -1116,6 +1555,126 @@ fn the_first_enabled_counts_only_after_the_turn_that_turned_the_input_method_on(
             app.message(vec![marked("ほ")]);
             app.message(result("ほ").to_vec());
             assert_eq!(app.value(app.field), format!("{value}ほ"));
+        }
+    }
+}
+
+/// As [`host`], with the editor of a `Combobox` first.
+fn combo_host() -> Host {
+    let core = Mikui::new()
+        .child(Combobox::new("Fruit").item("Apple"))
+        .child(TextField::new("other"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_surface_size(480, 320, 1.);
+    app.rebuild_scene_from_tree();
+    let order = app.focus_order();
+    let mut host = Host {
+        app,
+        field: order[0],
+        other: order[1],
+        seen: Seen::default(),
+    };
+    host.focus(host.field);
+    host
+}
+
+impl Host {
+    /// A program's write of the first editor, a field or a textarea.
+    fn write(&self, text: &str) {
+        if !self.app.is_textarea(self.field) {
+            return self.program(text);
+        }
+        self.tree(|tree| {
+            let NodeKind::Custom { props, .. } = &tree.get(self.field).unwrap().kind else {
+                panic!("a textarea")
+            };
+            let mut props = props.clone();
+            props["value"] = text.into();
+            tree.set_custom_props(self.field, &props);
+        });
+    }
+}
+
+/// Each kind of editor with the text it starts with.
+type Editors = [(fn() -> Host, &'static str); 3];
+
+fn editors() -> Editors {
+    [
+        (|| host("R"), "R"),
+        (|| area_host("R"), "R"),
+        (combo_host, ""),
+    ]
+}
+
+#[test]
+fn an_emptied_composition_on_x11_holds_a_write_until_its_end() {
+    for (editor, start) in editors() {
+        for commits in [true, false] {
+            let mut app = editor();
+            app.app.ime_platform = "x11";
+            app.message(vec![Ime::Enabled, marked("に")]);
+            app.message(vec![nothing()]);
+            app.write("Tokyo");
+            app.message(Vec::new());
+            assert!(app.composing(), "{start:?} {commits}");
+            assert_eq!(app.value(app.field), start, "held");
+            assert!(!app.app.preedit.as_ref().unwrap().visible);
+
+            // A commit wins over the held write; the real end lets it show.
+            app.message(if commits {
+                result("に").to_vec()
+            } else {
+                vec![empty()]
+            });
+            let expected = if commits {
+                format!("{start}に")
+            } else {
+                "Tokyo".to_owned()
+            };
+            assert_eq!(app.value(app.field), expected);
+            assert!(app.app.preedit.is_none() && !app.composing());
+        }
+    }
+}
+
+#[test]
+fn what_else_ends_an_emptied_composition() {
+    for (editor, start) in editors() {
+        // The session ends, or the focus moves.
+        for moves in [false, true] {
+            let mut app = editor();
+            app.app.ime_platform = "x11";
+            app.message(vec![Ime::Enabled, marked("に"), nothing()]);
+            assert!(app.composing());
+            if moves {
+                app.app.reset_native_text_field_ime(Some(app.other));
+                app.message(Vec::new());
+            } else {
+                app.message(vec![Ime::Disabled]);
+            }
+            assert!(app.app.preedit.is_none() && !app.composing());
+            assert_eq!(app.value(app.field), start);
+        }
+        // A key that reaches the editor, in a later turn.
+        let mut app = editor();
+        app.app.ime_platform = "x11";
+        app.message(vec![Ime::Enabled, marked("に"), nothing()]);
+        assert!(app.composing());
+        app.app.end_cleared_preedit("linux");
+        assert!(app.app.preedit.is_none() && !app.composing());
+    }
+}
+
+#[test]
+fn an_emptied_composition_ends_with_the_turn_outside_x11() {
+    for system in ["macos", "windows", "wayland"] {
+        for (editor, start) in editors() {
+            let mut app = editor();
+            app.app.ime_platform = system;
+            app.message(vec![Ime::Enabled, marked("に")]);
+            app.message(vec![nothing()]);
+            assert!(app.app.preedit.is_none() && !app.composing(), "{system}");
+            assert_eq!(app.value(app.field), start);
         }
     }
 }

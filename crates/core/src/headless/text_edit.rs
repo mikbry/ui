@@ -646,7 +646,7 @@ pub(super) fn backspace_range(s: &str, at: usize) -> std::ops::Range<usize> {
 
 /// `start..end` with each end that is inside a cluster moved out of it: what a
 /// deletion of that selection takes, so that no half of a character stays.
-pub(super) fn whole_clusters(s: &str, (start, end): (usize, usize)) -> (usize, usize) {
+pub(crate) fn whole_clusters(s: &str, (start, end): (usize, usize)) -> (usize, usize) {
     let start = if splits_cluster(s, start) {
         prev_cluster_boundary(s, start)
     } else {

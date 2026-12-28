@@ -29,7 +29,7 @@ pub(in crate::app) struct EditorText {
 #[cfg_attr(
     not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),
     allow(dead_code)
-)] // Linux has no text interface yet.
+)] // AT-SPI needs the changed span, which its mapping finds.
 pub(in crate::app) struct TextChange {
     pub(in crate::app) text: bool,
     /// The selected part or the caret.

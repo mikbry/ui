@@ -1,7 +1,9 @@
 use super::super::retained_accessibility::tests::{
     avatar_fixture, find, fixture, heading_fixture, SIZE,
 };
+use super::super::retained_accessibility::writes::{MAX_TEXT, MAX_WRITES};
 use super::*;
+use mikui_core::components::{Mikui, TextField, TextFieldKind, Textarea};
 
 #[test]
 fn avatar_alternatives_are_passive_labels() {
@@ -198,4 +200,330 @@ fn rebinding_and_successful_omission_retire_exported_paths() {
     .unwrap()
     .unwrap();
     assert!(restored > replaced);
+}
+
+/// A presented frame, after what its window was told before.
+fn told(owner: &mut Owner, clients: &mut Told) -> Vec<Node> {
+    let (mut frame, shown) = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                let frame = nodes(snapshot, walk, providers, SIZE, "Title", true, None);
+                (frame, elements::shown(snapshot, &providers.details))
+            },
+        )
+        .unwrap();
+    clients.apply(&mut frame, shown);
+    let providers = &owner.published.as_ref().unwrap().providers;
+    owner.inbox.lock().unwrap().publish(providers);
+    frame
+}
+
+fn editors(core: Mikui) -> Owner {
+    let registry = crate::WgpuRendererRegistry::with_defaults();
+    Owner::new(WgpuApp::with_app_tree(core, registry)).unwrap()
+}
+
+fn editor<'a>(frame: &'a [Node], name: &str) -> (&'a Node, &'a Text) {
+    let node = frame.iter().find(|node| node.name == name).unwrap();
+    (node, node.text.as_ref().unwrap())
+}
+
+/// Ask as a client of the last presented frame does.
+fn ask(owner: &Owner, id: u64, asked: Asked<'_>) -> bool {
+    let providers = &owner.published.as_ref().unwrap().providers;
+    let generation = providers.admissions.clone();
+    let mut inbox = owner.inbox.lock().unwrap();
+    admit(&mut inbox, None, Some(&generation), id, asked)
+}
+
+fn changed(text: &Text) -> (u32, u32, u32) {
+    (text.at, text.deleted, text.inserted)
+}
+
+#[test]
+fn text_offsets_are_counted_in_code_points() {
+    let shown = "e\u{301} 👨‍👩‍👧\nمرحبا بك";
+    let mut owner = editors(
+        Mikui::new()
+            .child(Textarea::new(shown).accessible_name("Area"))
+            .child(TextField::new("").accessible_name("Empty")),
+    );
+    let mut clients = Told::default();
+    let frame = told(&mut owner, &mut clients);
+    let (area, text) = editor(&frame, "Area");
+    assert_eq!(&*text.shown, shown);
+    // The accent is one code point and the family five.
+    assert_eq!(&*text.words, [0, 3, 8, 9, 15]);
+    assert_eq!(&*text.paragraphs, [0, 9]);
+    let states = flag::EDITABLE | flag::MULTI_LINE | flag::SELECTABLE_TEXT;
+    assert_eq!(area.flags, states);
+    assert_eq!(changed(text), (0, 0, 0));
+    assert!(!text.selection_moved && !text.caret_moved);
+    let (_, empty) = editor(&frame, "Empty");
+    assert_eq!((&*empty.words, &*empty.paragraphs), (&[0][..], &[0][..]));
+    assert_eq!((empty.selection, empty.caret), ((0, 0), 0));
+
+    let id = area.id;
+    assert!(ask(&owner, id, Asked::Select { start: 8, end: 3 }));
+    let frame = told(&mut owner, &mut clients);
+    let (_, text) = editor(&frame, "Area");
+    assert_eq!((text.selection, text.caret), ((3, 8), 8));
+    assert!(text.selection_moved);
+    assert_eq!(changed(text), (0, 0, 0));
+
+    // Two bytes of the text are its first character. The caret ends after it,
+    // as after typing.
+    let insert = Asked::Insert {
+        position: 9,
+        text: "é!",
+        length: 2,
+    };
+    assert!(ask(&owner, id, insert));
+    let frame = told(&mut owner, &mut clients);
+    let (_, text) = editor(&frame, "Area");
+    assert_eq!(changed(text), (9, 0, 1));
+    assert_eq!((text.selection, text.caret), ((10, 10), 10));
+    // The selection went, and the caret moved.
+    assert!(text.selection_moved && text.caret_moved);
+    assert_eq!(&*text.words, [0, 3, 8, 9, 16]);
+
+    // The same frame again says nothing.
+    let frame = told(&mut owner, &mut clients);
+    let (_, text) = editor(&frame, "Area");
+    assert_eq!(changed(text), (0, 0, 0));
+    assert!(!text.selection_moved && !text.caret_moved);
+}
+
+#[test]
+fn a_password_is_bullets_and_a_new_one_of_the_same_length_is_a_change() {
+    let mut owner = editors(
+        Mikui::new().child(
+            TextField::new("hush")
+                .kind(TextFieldKind::Password)
+                .accessible_name("Secret"),
+        ),
+    );
+    let mut clients = Told::default();
+    let frame = told(&mut owner, &mut clients);
+    let (secret, text) = editor(&frame, "Secret");
+    assert_eq!((&*text.shown, secret.role), ("••••", Role::PasswordText));
+    assert_eq!(secret.value, None);
+    assert!(secret.flags & flag::SINGLE_LINE != 0);
+    assert!(ask(&owner, secret.id, Asked::SetValue("calm")));
+    let frame = told(&mut owner, &mut clients);
+    let (_, text) = editor(&frame, "Secret");
+    assert_eq!(&*text.shown, "••••");
+    assert_eq!(changed(text), (0, 4, 4));
+}
+
+#[test]
+fn a_write_held_by_a_composition_is_said_once_at_its_end() {
+    use crate::platform::Ime;
+
+    let mut owner = editors(Mikui::new().child(TextField::new("one").accessible_name("Field")));
+    let mut clients = Told::default();
+    let id = editor(&told(&mut owner, &mut clients), "Field").0.id;
+    let field = {
+        let core = Mikui::new().child(TextField::new("one"));
+        core.tree().get(core.tree().root()).unwrap().children[0]
+    };
+    owner.change(|app| {
+        app.handle_text_field_focus_click(Some(field));
+        app.set_focused_node(Some(field));
+        app.sync_native_text_field_ime();
+        app.flush_native_text_field_ime();
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("ka".into(), Some((2, 2)))));
+    });
+    let said = |owner: &mut Owner, clients: &mut Told| {
+        let frame = told(owner, clients);
+        let text = editor(&frame, "Field").1;
+        (text.shown.to_string(), changed(text), text.caret_moved)
+    };
+    // The focus moved the caret, perhaps; what is composing is not said.
+    said(&mut owner, &mut clients);
+    let quiet = |text: &str| (text.to_owned(), (0, 0, 0), false);
+    assert_eq!(said(&mut owner, &mut clients), quiet("one"));
+    assert!(ask(&owner, id, Asked::SetValue("one!")));
+    assert_eq!(said(&mut owner, &mut clients), quiet("one"));
+    // It ends with no change of its own, so the held write is shown.
+    owner.change(|app| {
+        let core = app.core().unwrap().clone();
+        core.borrow_mut().tree_mut().cancel_text_composition(field);
+    });
+    let at_the_end = ("one!".to_owned(), (3, 0, 1), true);
+    assert_eq!(said(&mut owner, &mut clients), at_the_end);
+    assert_eq!(said(&mut owner, &mut clients), quiet("one!"));
+}
+
+#[test]
+fn the_changed_span_is_the_smallest_one() {
+    let text = |shown: &str, caret, selection| Text {
+        shown: shown.into(),
+        caret,
+        selection,
+        ..Text::default()
+    };
+    let after = |before: &Text, mut now: Text| {
+        now.compare(before);
+        (changed(&now), now.selection_moved, now.caret_moved)
+    };
+    let before = text("aa", 2, (2, 2));
+    // Repeated characters are counted once, not as a start and as an end.
+    let now = text("aaa", 3, (3, 3));
+    assert_eq!(after(&before, now), ((2, 0, 1), false, true));
+    let now = text("a", 1, (1, 1));
+    assert_eq!(after(&before, now), ((1, 1, 0), false, true));
+    let now = text("éa", 2, (0, 2));
+    assert_eq!(after(&before, now), ((0, 1, 1), true, false));
+    let selected = text("aa", 2, (0, 2));
+    assert_eq!(after(&selected, before.clone()), ((0, 0, 0), true, false));
+}
+
+#[test]
+fn a_call_becomes_the_write_it_asks_for() {
+    let replaced = |asked| match written(&asked) {
+        Some(Write::ReplaceRange {
+            start,
+            end,
+            text,
+            unit: TextUnit::Chars,
+        }) => Some((start, end, text)),
+        None => None,
+        _ => panic!("another write"),
+    };
+    let insert = |position, length| {
+        replaced(Asked::Insert {
+            position,
+            text: "aé",
+            length,
+        })
+    };
+    let at_two = |text: &str| Some((2, 2, text.to_owned()));
+    // The length counts bytes, and no character is cut.
+    assert_eq!(insert(2, 3), at_two("aé"));
+    assert_eq!(insert(2, 100), at_two("aé"));
+    assert_eq!(insert(2, -1), at_two("aé"));
+    assert_eq!(insert(2, 2), at_two("a"));
+    assert_eq!(insert(2, 0), at_two(""));
+    assert_eq!(insert(-1, 3), None);
+    let delete = |start, end| replaced(Asked::Delete { start, end });
+    assert_eq!(delete(1, -1), Some((1, usize::MAX, String::new())));
+    assert_eq!(delete(-1, 2), None);
+    assert_eq!(delete(1, -2), None);
+    let max = i32::MAX as usize;
+    assert_eq!(delete(0, i32::MAX), Some((0, max, String::new())));
+
+    let selected = |start, end| match written(&Asked::Select { start, end }) {
+        Some(Write::Select {
+            location,
+            length,
+            unit: TextUnit::Chars,
+        }) => Some((location, length)),
+        None => None,
+        _ => panic!("another write"),
+    };
+    assert_eq!(selected(5, 2), Some((2, 3)));
+    assert_eq!(selected(0, -1), Some((0, usize::MAX)));
+    assert_eq!(selected(-1, -1), None);
+}
+
+#[test]
+fn writes_name_the_last_frame_and_actions_the_one_in_place() {
+    let mut owner = editors(
+        Mikui::new().child(
+            TextField::new("kept")
+                .read_only(true)
+                .accessible_name("Kept"),
+        ),
+    );
+    let frame = told(&mut owner, &mut Told::default());
+    let (kept, _) = editor(&frame, "Kept");
+    assert!(kept.flags & flag::READ_ONLY != 0 && kept.flags & flag::EDITABLE == 0);
+    let providers = &owner.published.as_ref().unwrap().providers;
+    let generation = providers.admissions.clone();
+    let mut inbox = owner.inbox.lock().unwrap();
+    // An action goes to the frame in place, and a field has no press.
+    let acting = Some(&generation);
+    assert!(!admit(&mut inbox, acting, None, kept.id, Asked::Press));
+    assert!(admit(&mut inbox, acting, None, kept.id, Asked::Focus));
+    // A key or an event takes the frame back from actions, not from writes.
+    inbox.fence();
+    let writing = Some(&generation);
+    let select = || Asked::Select { start: 0, end: 1 };
+    assert!(admit(&mut inbox, None, writing, kept.id, select()));
+    assert!(!admit(
+        &mut inbox,
+        None,
+        writing,
+        kept.id,
+        Asked::SetValue("x")
+    ));
+    assert!(!admit(&mut inbox, None, writing, kept.id, Asked::Focus));
+    assert!(!admit(&mut inbox, None, None, kept.id, select()));
+    inbox.invalidate();
+    assert!(!admit(&mut inbox, None, writing, kept.id, select()));
+}
+
+/// The bridge refuses what the queue would, before it copies it.
+#[test]
+fn the_bridge_has_the_limits_of_the_queue() {
+    let bridge = include_str!("bridge.c");
+    for line in [
+        format!("#define MAX_REQUESTS {MAX_WRITES}\n"),
+        format!("#define MAX_TEXT {MAX_TEXT}\n"),
+    ] {
+        assert!(bridge.contains(&line), "{line}");
+    }
+}
+
+/// An editor has one selection, and both calls see what the writes queued
+/// before them leave.
+#[test]
+fn a_selection_is_added_and_removed_in_the_order_of_the_queue() {
+    let mut owner = editors(Mikui::new().child(TextField::new("abcd").accessible_name("Name")));
+    let mut clients = Told::default();
+    let id = editor(&told(&mut owner, &mut clients), "Name").0.id;
+    let mut shown = |owner: &mut Owner| {
+        let frame = told(owner, &mut clients);
+        let (_, text) = editor(&frame, "Name");
+        (text.selection, text.caret)
+    };
+    let select = |start, end| Asked::Select { start, end };
+    let add = |start, end, selected| Asked::AddSelection {
+        start,
+        end,
+        selected,
+    };
+    let remove = |selected| Asked::RemoveSelection { selected };
+
+    // Nothing is selected and nothing waits: the frame answers.
+    assert!(!ask(&owner, id, remove(false)));
+    // The caret is the one the editor has when the request runs.
+    assert!(ask(&owner, id, select(0, 2)));
+    assert!(ask(&owner, id, remove(false)));
+    assert_eq!(shown(&mut owner), ((2, 2), 2));
+
+    // Queued, and nothing to do by then: there is a selection.
+    assert!(ask(&owner, id, select(1, 3)));
+    assert!(ask(&owner, id, add(0, 4, false)));
+    assert_eq!(shown(&mut owner), ((1, 3), 3));
+    assert!(!ask(&owner, id, add(0, 4, true)));
+
+    assert!(ask(&owner, id, remove(true)));
+    assert!(ask(&owner, id, add(0, 1, true)));
+    assert_eq!(shown(&mut owner), ((0, 1), 1));
+    assert!(ask(&owner, id, remove(true)));
+    assert_eq!(shown(&mut owner), ((1, 1), 1));
+
+    // A write that is made and not yet shown leaves the frame out of date too.
+    assert!(ask(&owner, id, select(0, 3)));
+    owner.change(|_| {});
+    assert!(ask(&owner, id, remove(false)));
+    assert_eq!(shown(&mut owner), ((3, 3), 3));
 }

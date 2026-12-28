@@ -67,9 +67,8 @@ static void close_pair(gboolean peer_first) {
     mikui_atspi_commit(bus);
     if (peer_first) {
         close(pair[1]);
-        uint64_t id;
         for (int i = 0; i < 1000 && !bus->closed; i++) {
-            mikui_atspi_poll(bus, TRUE, &id);
+            mikui_atspi_poll(bus, TRUE);
             g_usleep(1000);
         }
         g_assert_true(bus->closed);
@@ -127,15 +126,15 @@ static void dispatch_limits(void) {
     bus->context = g_main_context_new();
     Burst burst = { .bus = bus };
     for (int i = 0; i < 64; i++) ready(bus, try_action, &burst);
-    uint64_t id;
-    g_assert_cmpint(mikui_atspi_poll(bus, TRUE, &id), ==, 2);
-    g_assert_cmpuint(id, ==, 1);
+    g_assert_cmpint(mikui_atspi_poll(bus, TRUE), ==, 1);
+    g_assert_cmpuint(mikui_atspi_request(bus, 0)->kind, ==, ASK_PRESS);
+    g_assert_cmpuint(mikui_atspi_request(bus, 0)->id, ==, 1);
     g_assert_cmpint(burst.calls, ==, 64);
     g_assert_cmpint(burst.accepted, ==, 1);
 
     int iterations = 0;
     ready(bus, repeat, &iterations);
-    g_assert_cmpint(mikui_atspi_poll(bus, TRUE, &id), ==, 0);
+    g_assert_cmpint(mikui_atspi_poll(bus, TRUE), ==, 0);
     g_assert_cmpint(iterations, ==, 32);
     mikui_atspi_close(bus);
 }
@@ -585,7 +584,7 @@ static void attach_thread_fails(void) { attach_fails(THREAD_FAILS); }
 enum {
     FRAME, PANEL, LABEL, BUTTON, PROGRESS, MENU, MENU_BAR, MENU_ITEM, CHECK_ITEM,
     RADIO_ITEM, LIST_BOX, LIST_ITEM, COMBO_BOX, DIALOG, ALERT, TOOL_TIP, LINK,
-    LANDMARK, NOTIFICATION, STATUS_BAR, HEADING,
+    LANDMARK, NOTIFICATION, STATUS_BAR, HEADING, IMAGE, ENTRY, PASSWORD,
 };
 
 static void add(Bus *bus, MikuiAtspiNode node) {
@@ -598,15 +597,15 @@ static void add(Bus *bus, MikuiAtspiNode node) {
 
 // A bridge on the session bus with its objects registered, as attach does, and
 // no registry: a client on a second connection reads it.
-static Bus *exported(GDBusConnection **peer) {
+static Bus *export_on(GMainContext *context, GDBusConnection *connection) {
     static const GDBusSubtreeVTable subtree = {
         .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
     };
     static const GDBusInterfaceVTable cache = { .method_call = method_call };
     Bus *bus = g_new0(Bus, 1);
     bus->title = g_strdup("Test");
-    bus->context = g_main_context_new();
-    own_connection(bus, connect_bus(bus->context));
+    bus->context = context;
+    own_connection(bus, connection);
     g_assert_nonnull(bus->connection);
     g_assert_true(teardown_acquire(bus));
     bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
@@ -622,8 +621,38 @@ static Bus *exported(GDBusConnection **peer) {
     g_main_context_pop_thread_default(bus->context);
     g_assert_true(bus->registration && bus->cache_registration);
     bus->desktop = g_variant_ref_sink(g_variant_new("(so)", "", ATSPI_DBUS_PATH_NULL));
+    return bus;
+}
+
+static Bus *exported(GDBusConnection **peer) {
+    GMainContext *context = g_main_context_new();
+    Bus *bus = export_on(context, connect_bus(context));
     *peer = connect_bus(g_main_context_default());
     g_assert_nonnull(*peer);
+    return bus;
+}
+
+static GDBusConnection *peer_end(int fd) {
+    g_autoptr(GSocket) socket = g_socket_new_from_fd(fd, NULL);
+    g_assert_nonnull(socket);
+    g_autoptr(GSocketConnection) stream =
+        g_socket_connection_factory_create_connection(socket);
+    GDBusConnection *connection = g_dbus_connection_new_sync(G_IO_STREAM(stream), NULL,
+        G_DBUS_CONNECTION_FLAGS_NONE, NULL, NULL, NULL);
+    g_assert_nonnull(connection);
+    return connection;
+}
+
+// As `exported`, with the client on a link of its own: no daemon is needed.
+static Bus *paired(GDBusConnection **peer) {
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+    GMainContext *context = g_main_context_new();
+    g_main_context_push_thread_default(context);
+    GDBusConnection *connection = peer_end(pair[0]);
+    g_main_context_pop_thread_default(context);
+    Bus *bus = export_on(context, connection);
+    *peer = peer_end(pair[1]);
     return bus;
 }
 
@@ -647,19 +676,42 @@ static void on_reply(GObject *source, GAsyncResult *result, gpointer data) {
 static int asked;
 static uint64_t asked_of;
 
+// Every call that was taken, in order, as "kind id start end length text", and
+// what a write is answered with.
+static GPtrArray *taken;
+static gboolean accepts = TRUE;
+
+// Poll once and answer what was taken, as bridge.rs does.
+static void take(Bus *bus) {
+    int count = mikui_atspi_poll(bus, TRUE);
+    for (int i = 0; i < count; i++) {
+        const MikuiAtspiRequest *request = mikui_atspi_request(bus, i);
+        if (request->kind == ASK_FOCUS || request->kind == ASK_PRESS) {
+            asked = request->kind;
+            asked_of = request->id;
+        }
+        if (taken)
+            g_ptr_array_add(taken, g_strdup_printf("%u %u %d %d %d %s", request->kind,
+                (guint)request->id, request->start, request->end, request->length,
+                request->text ? request->text : ""));
+        mikui_atspi_answer(bus, i, accepts);
+    }
+}
+
+static void send_call(Bus *bus, GDBusConnection *peer, const char *path, const char *interface,
+                 const char *method, GVariant *args, Reply *reply) {
+    const char *name = unique(bus); // A bare peer link has none.
+    g_dbus_connection_call(peer, *name ? name : NULL, path, interface, method, args, NULL,
+        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_reply, reply);
+}
+
 // A client's call. The bridge answers on this thread, so both sides are pumped.
 static Reply call_bus(Bus *bus, GDBusConnection *peer, const char *path,
                       const char *interface, const char *method, GVariant *args) {
     Reply reply = { 0 };
-    g_dbus_connection_call(peer, unique(bus), path, interface, method, args, NULL,
-        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_reply, &reply);
+    send_call(bus, peer, path, interface, method, args, &reply);
     while (!reply.done) {
-        uint64_t id;
-        int action = mikui_atspi_poll(bus, TRUE, &id);
-        if (action) {
-            asked = action;
-            asked_of = id;
-        }
+        take(bus);
         while (g_main_context_iteration(NULL, FALSE));
         g_usleep(1000);
     }
@@ -1086,6 +1138,479 @@ static void attribute_events(void) {
     g_ptr_array_unref(seen.seen);
 }
 
+#define EDITOR_FLAGS (EDITABLE | SELECTABLE_TEXT | MULTI_LINE)
+
+// An editor with a selection, and one with no text and none.
+static void publish_editors(Bus *bus) {
+    // a é space man joiner woman space x . \n z \n
+    static const uint32_t words[] = { 0, 3, 7, 8, 9, 10, 11 };
+    static const uint32_t paragraphs[] = { 0, 10, 12 };
+    static const uint32_t start[] = { 0 };
+    const MikuiAtspiText full = {
+        .text = "a\xc3\xa9 \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9 x.\nz\n",
+        .words = words, .words_len = G_N_ELEMENTS(words),
+        .paragraphs = paragraphs, .paragraphs_len = G_N_ELEMENTS(paragraphs),
+        .selection_start = 1, .selection_end = 3, .caret = 3 };
+    const MikuiAtspiText empty = { .text = "", .words = start, .words_len = 1,
+        .paragraphs = start, .paragraphs_len = 1 };
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = ENTRY, .editor = &full,
+        .flags = EDITOR_FLAGS, AT(10, 20, 100, 30) });
+    add(bus, (MikuiAtspiNode){ .id = 2, .role = PASSWORD, .editor = &empty,
+        .flags = READ_ONLY | SELECTABLE_TEXT | SINGLE_LINE });
+    add(bus, (MikuiAtspiNode){ .id = 3, .role = BUTTON, .states = HAS_PRESS });
+    mikui_atspi_commit(bus);
+}
+
+// The reply of a call to the first editor, printed.
+static char *text_of(Bus *bus, GDBusConnection *peer, const char *method, GVariant *args) {
+    g_autoptr(GVariant) reply = ask(bus, peer, NODE(1), TEXT, method, args);
+    return g_variant_print(reply, FALSE);
+}
+
+static void assert_reply(Bus *bus, GDBusConnection *peer, const char *method, GVariant *args,
+                         const char *expected) {
+    g_autofree char *said = text_of(bus, peer, method, args);
+    g_assert_cmpstr(said, ==, expected);
+}
+
+// A part of the text, with where it starts and ends.
+static void assert_part(Bus *bus, GDBusConnection *peer, const char *method, int offset,
+                        guint kind, const char *expected, int start, int end) {
+    g_autoptr(GVariant) reply = ask(bus, peer, NODE(1), TEXT, method,
+        g_variant_new("(iu)", offset, kind));
+    const char *part;
+    int from, to;
+    g_variant_get(reply, "(&sii)", &part, &from, &to);
+    g_assert_cmpstr(part, ==, expected);
+    g_assert_cmpint(from, ==, start);
+    g_assert_cmpint(to, ==, end);
+}
+
+static void assert_slice(Bus *bus, GDBusConnection *peer, int start, int end,
+                         const char *expected) {
+    g_autoptr(GVariant) reply = ask(bus, peer, NODE(1), TEXT, "GetText",
+        g_variant_new("(ii)", start, end));
+    const char *part;
+    g_variant_get(reply, "(&s)", &part);
+    g_assert_cmpstr(part, ==, expected);
+}
+
+static int number_of(Bus *bus, GDBusConnection *peer, const char *path, const char *key) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", TEXT, key));
+    g_autoptr(GVariant) boxed = NULL;
+    g_variant_get(reply, "(v)", &boxed);
+    return g_variant_get_int32(boxed);
+}
+
+static void text_reads(void) {
+    GDBusConnection *peer;
+    Bus *bus = paired(&peer);
+    publish_editors(bus);
+    g_assert_cmpint(number_of(bus, peer, NODE(1), "CharacterCount"), ==, 12);
+    g_assert_cmpint(number_of(bus, peer, NODE(1), "CaretOffset"), ==, 3);
+    g_assert_cmpint(number_of(bus, peer, NODE(2), "CharacterCount"), ==, 0);
+
+    const char *whole = "a\xc3\xa9 \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9 x.\nz\n";
+    assert_slice(bus, peer, 0, -1, whole);
+    assert_slice(bus, peer, -5, 100, whole);
+    assert_slice(bus, peer, 1, 3, "\xc3\xa9 ");
+    assert_slice(bus, peer, 5, 2, "");
+    assert_slice(bus, peer, G_MAXINT, -1, "");
+    assert_slice(bus, peer, G_MININT, 1, "a");
+    assert_reply(bus, peer, "GetCharacterAtOffset", g_variant_new("(i)", 1), "(233,)");
+    assert_reply(bus, peer, "GetCharacterAtOffset", g_variant_new("(i)", 3), "(128104,)");
+    assert_reply(bus, peer, "GetCharacterAtOffset", g_variant_new("(i)", -1), "(0,)");
+    assert_reply(bus, peer, "GetCharacterAtOffset", g_variant_new("(i)", 12), "(0,)");
+    assert_reply(bus, peer, "GetCharacterAtOffset", g_variant_new("(i)", G_MAXINT), "(0,)");
+
+    const char *get = "GetStringAtOffset";
+    assert_part(bus, peer, get, 4, ATSPI_TEXT_GRANULARITY_CHAR, "\xe2\x80\x8d", 4, 5);
+    assert_part(bus, peer, get, 12, ATSPI_TEXT_GRANULARITY_CHAR, "", 12, 12);
+    assert_part(bus, peer, get, 4, ATSPI_TEXT_GRANULARITY_WORD,
+                "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9 ", 3, 7);
+    assert_part(bus, peer, get, -3, ATSPI_TEXT_GRANULARITY_WORD, "a\xc3\xa9 ", 0, 3);
+    assert_part(bus, peer, get, 12, ATSPI_TEXT_GRANULARITY_WORD, "\n", 11, 12);
+    assert_part(bus, peer, get, 10, ATSPI_TEXT_GRANULARITY_LINE, "z\n", 10, 12);
+    assert_part(bus, peer, get, 10, ATSPI_TEXT_GRANULARITY_PARAGRAPH, "z\n", 10, 12);
+    assert_part(bus, peer, get, 12, ATSPI_TEXT_GRANULARITY_PARAGRAPH, "", 12, 12);
+    assert_part(bus, peer, get, G_MAXINT, ATSPI_TEXT_GRANULARITY_SENTENCE, "", 12, 12);
+    assert_part(bus, peer, get, 1, 99, "", 0, 0);
+    const char *at = "GetTextAtOffset";
+    assert_part(bus, peer, at, 8, ATSPI_TEXT_BOUNDARY_CHAR, ".", 8, 9);
+    assert_part(bus, peer, at, 7, ATSPI_TEXT_BOUNDARY_WORD_START, "x", 7, 8);
+    assert_part(bus, peer, at, 7, ATSPI_TEXT_BOUNDARY_WORD_END, "x", 7, 8);
+    assert_part(bus, peer, at, 11, ATSPI_TEXT_BOUNDARY_LINE_END, "z\n", 10, 12);
+    assert_part(bus, peer, at, 1, 99, "", 0, 0);
+    const char *before = "GetTextBeforeOffset", *after = "GetTextAfterOffset";
+    assert_part(bus, peer, before, 4, ATSPI_TEXT_BOUNDARY_WORD_START, "a\xc3\xa9 ", 0, 3);
+    assert_part(bus, peer, before, 0, ATSPI_TEXT_BOUNDARY_WORD_START, "", 0, 0);
+    assert_part(bus, peer, before, 12, ATSPI_TEXT_BOUNDARY_CHAR, "\n", 11, 12);
+    assert_part(bus, peer, after, 4, ATSPI_TEXT_BOUNDARY_WORD_START, "x", 7, 8);
+    assert_part(bus, peer, after, 11, ATSPI_TEXT_BOUNDARY_WORD_START, "", 12, 12);
+    assert_part(bus, peer, after, 12, ATSPI_TEXT_BOUNDARY_CHAR, "", 12, 12);
+
+    assert_reply(bus, peer, "GetNSelections", NULL, "(1,)");
+    assert_reply(bus, peer, "GetSelection", g_variant_new("(i)", 0), "(1, 3)");
+    assert_reply(bus, peer, "GetSelection", g_variant_new("(i)", 1), "(0, 0)");
+    assert_reply(bus, peer, "GetSelection", g_variant_new("(i)", -1), "(0, 0)");
+    assert_reply(bus, peer, "GetAttributes", g_variant_new("(i)", 0), "({}, 0, 12)");
+    assert_reply(bus, peer, "GetAttributeRun", g_variant_new("(ib)", 0, TRUE), "({}, 0, 12)");
+    assert_reply(bus, peer, "GetDefaultAttributes", NULL, "({},)");
+    assert_reply(bus, peer, "GetDefaultAttributeSet", NULL, "({},)");
+    assert_reply(bus, peer, "GetAttributeValue", g_variant_new("(is)", 0, "size"), "('',)");
+    assert_reply(bus, peer, "GetCharacterExtents",
+        g_variant_new("(iu)", 0, ATSPI_COORD_TYPE_WINDOW), "(10, 20, 100, 30)");
+    assert_reply(bus, peer, "GetCharacterExtents",
+        g_variant_new("(iu)", 0, ATSPI_COORD_TYPE_PARENT), "(10, 20, 100, 30)");
+    assert_reply(bus, peer, "GetCharacterExtents",
+        g_variant_new("(iu)", 0, ATSPI_COORD_TYPE_SCREEN), "(-2147483648, -2147483648, 100, 30)");
+    const int outside[] = { -1, 12, G_MAXINT };
+    for (guint i = 0; i < G_N_ELEMENTS(outside); i++)
+        assert_reply(bus, peer, "GetCharacterExtents",
+            g_variant_new("(iu)", outside[i], ATSPI_COORD_TYPE_WINDOW), "(0, 0, 0, 0)");
+    assert_reply(bus, peer, "GetRangeExtents",
+        g_variant_new("(iiu)", 0, -1, ATSPI_COORD_TYPE_WINDOW), "(10, 20, 100, 30)");
+    assert_reply(bus, peer, "GetRangeExtents",
+        g_variant_new("(iiu)", 3, 3, ATSPI_COORD_TYPE_WINDOW), "(0, 0, 0, 0)");
+    assert_reply(bus, peer, "GetOffsetAtPoint",
+        g_variant_new("(iiu)", 11, 21, ATSPI_COORD_TYPE_WINDOW), "(-1,)");
+    assert_reply(bus, peer, "GetBoundedRanges",
+        g_variant_new("(iiiiuuu)", 0, 0, 9, 9, 0, 0, 0), "([],)");
+    assert_reply(bus, peer, "ScrollSubstringTo", g_variant_new("(iiu)", 0, 1, 0), "(false,)");
+    assert_reply(bus, peer, "ScrollSubstringToPoint",
+        g_variant_new("(iiuii)", 0, 1, 0, 0, 0), "(false,)");
+
+    guint64 editor = states_of(bus, peer, NODE(1)), kept = states_of(bus, peer, NODE(2));
+    g_assert_true(has(editor, ATSPI_STATE_EDITABLE) && has(editor, ATSPI_STATE_MULTI_LINE) &&
+                  has(editor, ATSPI_STATE_SELECTABLE_TEXT));
+    g_assert_false(has(editor, ATSPI_STATE_READ_ONLY) || has(editor, ATSPI_STATE_SINGLE_LINE));
+    g_assert_true(has(kept, ATSPI_STATE_READ_ONLY) && has(kept, ATSPI_STATE_SINGLE_LINE));
+    g_assert_false(has(kept, ATSPI_STATE_EDITABLE) || has(kept, ATSPI_STATE_MULTI_LINE));
+    unexport(bus, peer);
+}
+
+static void assert_error(Bus *bus, GDBusConnection *peer, const char *path,
+                         const char *interface, const char *method, GVariant *args, int code) {
+    Reply reply = call_bus(bus, peer, path, interface, method, args);
+    g_assert_error(reply.error, G_DBUS_ERROR, code);
+    g_clear_error(&reply.error);
+}
+
+// Both text interfaces are on editors alone, and answer their own methods only.
+static void text_interfaces(void) {
+    GDBusConnection *peer;
+    Bus *bus = paired(&peer);
+    publish_editors(bus);
+    const char *paths[] = { NODE(1), NODE(2), NODE(3) };
+    for (int i = 0; i < 3; i++) {
+        g_autoptr(GVariant) names = ask(bus, peer, paths[i], ACCESSIBLE, "GetInterfaces", NULL);
+        g_autofree char *listed = g_variant_print(names, FALSE);
+        g_autoptr(GVariant) reply = ask(bus, peer, paths[i],
+            "org.freedesktop.DBus.Introspectable", "Introspect", NULL);
+        const char *introspected;
+        g_variant_get(reply, "(&s)", &introspected);
+        const char *wanted[] = { TEXT, EDITABLE_TEXT };
+        for (int w = 0; w < 2; w++) {
+            g_assert_cmpint(strstr(listed, wanted[w]) != NULL, ==, i < 2);
+            g_assert_cmpint(strstr(introspected, wanted[w]) != NULL, ==, i < 2);
+        }
+    }
+    assert_error(bus, peer, NODE(1), TEXT, "GetRole", NULL, G_DBUS_ERROR_UNKNOWN_METHOD);
+    assert_error(bus, peer, NODE(1), TEXT, "SetTextContents", g_variant_new("(s)", "x"),
+                 G_DBUS_ERROR_UNKNOWN_METHOD);
+    assert_error(bus, peer, NODE(1), EDITABLE_TEXT, "GetAttributes", NULL,
+                 G_DBUS_ERROR_UNKNOWN_METHOD);
+    assert_error(bus, peer, NODE(1), EDITABLE_TEXT, "Nothing", NULL,
+                 G_DBUS_ERROR_UNKNOWN_METHOD);
+    assert_error(bus, peer, NODE(1), TEXT, "GetText", g_variant_new("(s)", "0"),
+                 G_DBUS_ERROR_INVALID_ARGS);
+    assert_error(bus, peer, NODE(1), EDITABLE_TEXT, "InsertText",
+                 g_variant_new("(is)", 0, "x"), G_DBUS_ERROR_INVALID_ARGS);
+    // No text on a button, and nothing on an object that is gone.
+    Reply none = call_bus(bus, peer, NODE(3), TEXT, "GetText", g_variant_new("(ii)", 0, -1));
+    g_assert_nonnull(none.error);
+    g_clear_error(&none.error);
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    mikui_atspi_commit(bus);
+    g_autoptr(GPtrArray) calls = g_ptr_array_new_with_free_func(g_free);
+    taken = calls;
+    Reply retired = call_bus(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents",
+                             g_variant_new("(s)", "x"));
+    g_assert_nonnull(retired.error);
+    g_clear_error(&retired.error);
+    g_assert_cmpuint(calls->len, ==, 0);
+    taken = NULL;
+    unexport(bus, peer);
+}
+
+// What a write call hands to the caller, or NULL where it refuses at once.
+static void assert_asked(Bus *bus, GDBusConnection *peer, const char *path,
+                         const char *interface, const char *method, GVariant *args,
+                         const char *expected) {
+    g_ptr_array_set_size(taken, 0);
+    g_assert_cmpint(boolean(bus, peer, path, interface, method, args), ==, expected != NULL);
+    g_assert_cmpuint(taken->len, ==, expected != NULL);
+    if (expected) g_assert_cmpstr(g_ptr_array_index(taken, 0), ==, expected);
+}
+
+static void text_writes(void) {
+    GDBusConnection *peer;
+    Bus *bus = paired(&peer);
+    publish_editors(bus);
+    g_autoptr(GPtrArray) calls = g_ptr_array_new_with_free_func(g_free);
+    taken = calls;
+    // Kinds: 3 set, 4 insert, 5 delete, 6 select, 7 add and 8 remove a selection.
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents",
+                 g_variant_new("(s)", "h\xc3\xa9"), "3 1 0 0 0 h\xc3\xa9");
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "InsertText",
+                 g_variant_new("(isi)", 2, "ab", 1), "4 1 2 0 1 ab");
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "DeleteText",
+                 g_variant_new("(ii)", 1, -1), "5 1 1 -1 0 ");
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "DeleteText",
+                 g_variant_new("(ii)", G_MININT, G_MAXINT), "5 1 -2147483648 2147483647 0 ");
+    assert_asked(bus, peer, NODE(1), TEXT, "SetCaretOffset",
+                 g_variant_new("(i)", 4), "6 1 4 4 0 ");
+    assert_asked(bus, peer, NODE(1), TEXT, "SetSelection",
+                 g_variant_new("(iii)", 0, 5, 2), "6 1 5 2 0 ");
+    assert_asked(bus, peer, NODE(1), TEXT, "SetSelection",
+                 g_variant_new("(iii)", 1, 0, 1), NULL);
+    assert_asked(bus, peer, NODE(1), TEXT, "SetSelection",
+                 g_variant_new("(iii)", -1, 0, 1), NULL);
+    // Whether there is a selection is the caller's to decide, in the order of its
+    // queue: each call is handed over, with what the frame shows as its length.
+    assert_asked(bus, peer, NODE(1), TEXT, "AddSelection",
+                 g_variant_new("(ii)", 0, 1), "7 1 0 1 1 ");
+    assert_asked(bus, peer, NODE(2), TEXT, "AddSelection",
+                 g_variant_new("(ii)", 0, 1), "7 2 0 1 0 ");
+    assert_asked(bus, peer, NODE(1), TEXT, "RemoveSelection",
+                 g_variant_new("(i)", 0), "8 1 0 0 1 ");
+    assert_asked(bus, peer, NODE(2), TEXT, "RemoveSelection",
+                 g_variant_new("(i)", 0), "8 2 0 0 0 ");
+    assert_asked(bus, peer, NODE(1), TEXT, "RemoveSelection", g_variant_new("(i)", 1), NULL);
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "CutText",
+                 g_variant_new("(ii)", 0, 1), NULL);
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "PasteText", g_variant_new("(i)", 0), NULL);
+    assert_error(bus, peer, NODE(1), EDITABLE_TEXT, "CopyText", g_variant_new("(ii)", 0, 1),
+                 G_DBUS_ERROR_NOT_SUPPORTED);
+
+    // The longest text a call may carry, and one byte more.
+    g_autofree char *longest = g_strnfill(MAX_TEXT, 'x');
+    g_autofree char *longer = g_strnfill(MAX_TEXT + 1, 'x');
+    g_ptr_array_set_size(calls, 0);
+    g_assert_true(boolean(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents",
+                          g_variant_new("(s)", longest)));
+    g_assert_cmpuint(calls->len, ==, 1);
+    g_assert_cmpuint(strlen(g_ptr_array_index(calls, 0)), ==, strlen("3 1 0 0 0 ") + MAX_TEXT);
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents",
+                 g_variant_new("(s)", longer), NULL);
+    assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "InsertText",
+                 g_variant_new("(isi)", 0, longer, 1), NULL);
+
+    // What the caller refuses answers false.
+    accepts = FALSE;
+    g_assert_false(boolean(bus, peer, NODE(2), EDITABLE_TEXT, "SetTextContents",
+                           g_variant_new("(s)", "x")));
+    accepts = TRUE;
+
+    // Writes and an action are taken in the order they came in.
+    g_ptr_array_set_size(calls, 0);
+    Reply replies[3] = { { 0 } };
+    send_call(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents", g_variant_new("(s)", "a"),
+         &replies[0]);
+    send_call(bus, peer, NODE(3), ACTION, "DoAction", g_variant_new("(i)", 0), &replies[1]);
+    send_call(bus, peer, NODE(1), EDITABLE_TEXT, "InsertText", g_variant_new("(isi)", 1, "b", 1),
+         &replies[2]);
+    while (!replies[0].done || !replies[1].done || !replies[2].done) {
+        take(bus);
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(calls->len, ==, 3);
+    g_assert_cmpstr(g_ptr_array_index(calls, 0), ==, "3 1 0 0 0 a");
+    g_assert_cmpstr(g_ptr_array_index(calls, 1), ==, "2 3 0 0 0 ");
+    g_assert_cmpstr(g_ptr_array_index(calls, 2), ==, "4 1 1 0 1 b");
+    for (int i = 0; i < 3; i++) {
+        g_assert_no_error(replies[i].error);
+        g_variant_unref(replies[i].value);
+    }
+
+    // A selection and its removal before the next frame, on an editor whose
+    // frame shows none: both reach the caller, in order.
+    g_ptr_array_set_size(calls, 0);
+    Reply both[2] = { { 0 } };
+    send_call(bus, peer, NODE(2), TEXT, "SetSelection", g_variant_new("(iii)", 0, 0, 1), &both[0]);
+    send_call(bus, peer, NODE(2), TEXT, "RemoveSelection", g_variant_new("(i)", 0), &both[1]);
+    while (!both[0].done || !both[1].done) {
+        take(bus);
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(calls->len, ==, 2);
+    g_assert_cmpstr(g_ptr_array_index(calls, 0), ==, "6 2 0 1 0 ");
+    g_assert_cmpstr(g_ptr_array_index(calls, 1), ==, "8 2 0 0 0 ");
+    for (int i = 0; i < 2; i++) {
+        g_assert_no_error(both[i].error);
+        g_variant_unref(both[i].value);
+    }
+    taken = NULL;
+    unexport(bus, peer);
+}
+
+// Run the bridge's context as a poll does, or as the close does, until
+// `reply` came or `count` calls wait. Nothing takes them.
+static void run_until(Bus *bus, const Reply *reply, int count) {
+    for (int i = 0; i < 2000 && !(reply && reply->done) && !(count && bus->count >= count); i++) {
+        while (g_main_context_iteration(bus->context, FALSE));
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(1000);
+    }
+}
+
+static void assert_answer(Reply *reply, gboolean expected) {
+    g_assert_true(reply->done);
+    g_assert_no_error(reply->error);
+    gboolean value;
+    g_variant_get(reply->value, "(b)", &value);
+    g_assert_cmpint(value, ==, expected);
+    g_clear_pointer(&reply->value, g_variant_unref);
+}
+
+static void send_write(Bus *bus, GDBusConnection *peer, Reply *reply) {
+    send_call(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents", g_variant_new("(s)", "x"), reply);
+}
+
+static void full_queue(void) {
+    GDBusConnection *peer;
+    Bus *bus = paired(&peer);
+    publish_editors(bus);
+    bus->polling = TRUE;
+    Reply replies[MAX_REQUESTS + 1] = { { 0 } };
+    for (int i = 0; i <= MAX_REQUESTS; i++) send_write(bus, peer, &replies[i]);
+    run_until(bus, &replies[MAX_REQUESTS], 0);
+    // The one that found no room is refused; the others still wait.
+    assert_answer(&replies[MAX_REQUESTS], FALSE);
+    g_assert_cmpint(bus->count, ==, MAX_REQUESTS);
+    g_assert_false(replies[0].done);
+    for (int i = 0; i < MAX_REQUESTS; i++) mikui_atspi_answer(bus, i, TRUE);
+    bus->polling = FALSE;
+    for (int i = 0; i < MAX_REQUESTS; i++) {
+        run_until(bus, &replies[i], 0);
+        assert_answer(&replies[i], TRUE);
+    }
+
+    // Outside a poll nothing would answer a write, so it is refused.
+    bus->count = 0;
+    Reply late = { 0 };
+    send_write(bus, peer, &late);
+    run_until(bus, &late, 0);
+    assert_answer(&late, FALSE);
+    g_assert_cmpint(bus->count, ==, 0);
+    unexport(bus, peer);
+}
+
+// A write that waits when the link goes, or when the bridge closes, is let go
+// of, and the connection with it.
+static void close_with_a_write(void) {
+    for (int peer_first = 0; peer_first < 2; peer_first++) {
+        GDBusConnection *peer;
+        Bus *bus = paired(&peer);
+        publish_editors(bus);
+        int before = g_atomic_int_get(&finalized);
+        g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+        bus->polling = TRUE;
+        Reply waiting = { 0 };
+        send_write(bus, peer, &waiting);
+        run_until(bus, NULL, 1);
+        bus->polling = FALSE;
+        g_assert_cmpint(bus->count, ==, 1);
+        if (peer_first) {
+            g_dbus_connection_close_sync(peer, NULL, NULL);
+            for (int i = 0; i < 2000 && !bus->closed; i++) {
+                while (g_main_context_iteration(bus->context, FALSE));
+                g_usleep(1000);
+            }
+            g_assert_true(bus->closed);
+            g_assert_cmpint(bus->count, ==, 0);
+        }
+        g_clear_pointer(&bus->desktop, g_variant_unref);
+        mikui_atspi_close(bus);
+        for (int i = 0; i < 2000 && !waiting.done; i++) {
+            while (g_main_context_iteration(NULL, FALSE));
+            g_usleep(1000);
+        }
+        g_assert_true(waiting.done);
+        g_clear_error(&waiting.error);
+        g_clear_pointer(&waiting.value, g_variant_unref);
+        wait_finalized(before);
+        if (!peer_first) g_dbus_connection_close_sync(peer, NULL, NULL);
+        g_object_unref(peer);
+    }
+}
+
+static void on_text_signal(GDBusConnection *connection, const char *sender, const char *path,
+                           const char *interface, const char *name, GVariant *parameters,
+                           gpointer data) {
+    Seen *seen = data;
+    const char *detail;
+    int first, second;
+    g_autoptr(GVariant) value = NULL;
+    g_variant_get(parameters, "(&siiv@a{sv})", &detail, &first, &second, &value, NULL);
+    g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%d:%d:%s", name, detail, first, second,
+        g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)
+            ? g_variant_get_string(value, NULL) : ""));
+}
+
+static void publish_text(Bus *bus, uint64_t id, const MikuiAtspiText *text, uint32_t flags) {
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = id, .role = ENTRY, .editor = text, .flags = flags });
+    mikui_atspi_commit(bus);
+}
+
+static void text_events(void) {
+    GDBusConnection *peer;
+    Bus *bus = paired(&peer);
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint object = g_dbus_connection_signal_subscribe(peer, NULL,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+        on_text_signal, &seen, NULL);
+    MikuiAtspiText text = { .text = "abc", .caret = 3 };
+    publish_text(bus, 1, &text, EDITABLE);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_ptr_array_set_size(seen.seen, 0);
+
+    // "b" became two characters of two bytes each.
+    text = (MikuiAtspiText){ .text = "a\xc3\xa9\xc3\xa9" "c", .caret = 3,
+        .selection_start = 1, .selection_end = 3, .at = 1, .deleted = 1, .inserted = 2,
+        .selection_moved = 1, .caret_moved = 1 };
+    publish_text(bus, 1, &text, READ_ONLY);
+    const char *changed[] = {
+        "StateChanged:editable:0:0:", "StateChanged:read-only:1:0:",
+        "TextChanged:delete:1:1:b", "TextChanged:insert:1:2:\xc3\xa9\xc3\xa9",
+        "TextSelectionChanged::0:0:", "TextCaretMoved::3:0:",
+    };
+    assert_events(bus, &seen, changed, G_N_ELEMENTS(changed));
+
+    // A new object says nothing of its text.
+    publish_text(bus, 2, &text, READ_ONLY);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, >, 0); // the tree changed
+    for (guint i = 0; i < seen.seen->len; i++)
+        g_assert_false(g_str_has_prefix(g_ptr_array_index(seen.seen, i), "Text"));
+
+    g_dbus_connection_signal_unsubscribe(peer, object);
+    unexport(bus, peer);
+    g_ptr_array_unref(seen.seen);
+}
+
 // Run in a fresh process with its own descriptor limit, so exhausting the table
 // cannot affect the suite or the host: after the attachment has acquired its
 // teardown owner, every further open fails. Any synchronous GLib call, or any
@@ -1129,5 +1654,11 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/overlay-events", overlay_events);
     g_test_add_func("/atspi/deselect-requests", deselect_requests);
     g_test_add_func("/atspi/attribute-events", attribute_events);
+    g_test_add_func("/atspi/text-reads", text_reads);
+    g_test_add_func("/atspi/text-interfaces", text_interfaces);
+    g_test_add_func("/atspi/text-writes", text_writes);
+    g_test_add_func("/atspi/text-full-queue", full_queue);
+    g_test_add_func("/atspi/text-close-with-a-write", close_with_a_write);
+    g_test_add_func("/atspi/text-events", text_events);
     return g_test_run();
 }

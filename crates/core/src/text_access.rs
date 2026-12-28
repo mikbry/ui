@@ -13,6 +13,7 @@ use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
 use crate::components::textarea;
 use crate::components::view_input::{EditorInput, EditorProjection};
+use crate::headless::text_edit::whole_clusters;
 use crate::headless::{TextEditState, TextareaEditState};
 
 /// What a tool asks of an editor. Offsets are bytes, and are clamped to char
@@ -25,6 +26,13 @@ pub enum TextAccess<'a> {
     SetSelection { anchor: usize, caret: usize },
     /// Type over the selection, or insert at the caret.
     ReplaceSelection(&'a str),
+    /// Replace from `start` to `end`, as one write, and leave the caret after
+    /// `text`. An empty range that takes no text changes nothing.
+    ReplaceRange {
+        start: usize,
+        end: usize,
+        text: &'a str,
+    },
 }
 
 impl std::fmt::Debug for TextAccess<'_> {
@@ -37,6 +45,11 @@ impl std::fmt::Debug for TextAccess<'_> {
                 .field("caret", caret)
                 .finish(),
             Self::ReplaceSelection(_) => f.debug_tuple("ReplaceSelection").finish_non_exhaustive(),
+            Self::ReplaceRange { start, end, .. } => f
+                .debug_struct("ReplaceRange")
+                .field("start", start)
+                .field("end", end)
+                .finish_non_exhaustive(),
         }
     }
 }
@@ -97,6 +110,16 @@ impl TextUnit {
             counted += self.of(ch);
         }
         (counted == units).then_some(text.len())
+    }
+
+    /// As [`Self::byte`], but what is past the end is the end.
+    fn byte_or_end(self, text: &str, units: usize) -> Option<usize> {
+        let len: usize = text.chars().map(|ch| self.of(ch)).sum();
+        if units > len {
+            Some(text.len())
+        } else {
+            self.byte(text, units)
+        }
     }
 }
 
@@ -159,7 +182,11 @@ pub fn editor_state(tree: &AppTree, id: NodeId) -> Option<EditorState> {
 
 /// Select `length` units from `location`, as a platform counts them, in the
 /// text that a write would change: what is pending during a composition, else
-/// the editor's own. Else as [`edit_text`] with a selection.
+/// the editor's own. An end inside a cluster moves to its boundary, outward
+/// for a range and back for a caret. A count in chars stops at the end of the
+/// text; one in UTF-16 that does not fit is refused. A password counts its
+/// bullets, one a char, whatever the unit. Else as [`edit_text`] with a
+/// selection.
 pub fn select_range(
     tree: &mut AppTree,
     id: NodeId,
@@ -168,16 +195,125 @@ pub fn select_range(
     unit: TextUnit,
 ) -> Result<TextAccessOutcome, TextAccessRefusal> {
     let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
-    let text = tree.pending_text(id).map_or(editor.text, |(text, ..)| text);
-    let range = location
-        .checked_add(length)
-        .and_then(|end| Some((unit.byte(&text, location)?, unit.byte(&text, end)?)));
+    let clamp = unit == TextUnit::Chars;
+    let end = if clamp {
+        Some(location.saturating_add(length))
+    } else {
+        location.checked_add(length)
+    };
+    let range = end.and_then(|end| editor.bytes(tree, id, (location, end), unit, clamp));
     let (anchor, caret) = match range {
         // A disabled editor is refused as such.
         None if !editor.disabled => return Err(TextAccessRefusal::OutOfRange),
         range => range.unwrap_or_default(),
     };
     edit_text(tree, id, TextAccess::SetSelection { anchor, caret })
+}
+
+/// Select from `anchor` to `caret`, in bytes, moved to clusters as by
+/// [`select_range`]: for a selection that a tool makes. [`edit_text`] keeps the
+/// offsets it is given, as a caret that typing left inside a cluster must stay.
+pub fn select_clusters(
+    tree: &mut AppTree,
+    id: NodeId,
+    anchor: usize,
+    caret: usize,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
+    let text = tree.pending_text(id).map_or(editor.text, |(text, ..)| text);
+    // On char boundaries, and in the text.
+    let (_, to, from) = clamped(editor.multiline, (&text, caret, Some(anchor)));
+    let (from, to) = (from.unwrap_or(to), to);
+    let (start, end) = if editor.password {
+        (from.min(to), from.max(to))
+    } else {
+        clusters(&text, (from.min(to), from.max(to)))
+    };
+    let (anchor, caret) = if from <= to {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    edit_text(tree, id, TextAccess::SetSelection { anchor, caret })
+}
+
+/// [`select_range`] where nothing is selected, as an editor has one selection:
+/// else nothing changes.
+pub fn add_selection(
+    tree: &mut AppTree,
+    id: NodeId,
+    location: usize,
+    length: usize,
+    unit: TextUnit,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let (caret, anchor) = pending_selection(tree, id)?;
+    if caret != anchor {
+        return Ok(TextAccessOutcome::Unchanged);
+    }
+    select_range(tree, id, location, length, unit)
+}
+
+/// Collapse the selection to the caret. Without one, nothing changes.
+pub fn remove_selection(
+    tree: &mut AppTree,
+    id: NodeId,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let (caret, anchor) = pending_selection(tree, id)?;
+    if caret == anchor {
+        return Ok(TextAccessOutcome::Unchanged);
+    }
+    let access = TextAccess::SetSelection {
+        anchor: caret,
+        caret,
+    };
+    edit_text(tree, id, access)
+}
+
+/// Caret and anchor, in bytes, of the text that a write would change.
+fn pending_selection(tree: &AppTree, id: NodeId) -> Result<(usize, usize), TextAccessRefusal> {
+    let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
+    let (text, caret, anchor) =
+        tree.pending_text(id)
+            .unwrap_or((editor.text, editor.caret, editor.anchor));
+    let (_, caret, anchor) = clamped(editor.multiline, (&text, caret, anchor));
+    Ok((caret, anchor.unwrap_or(caret)))
+}
+
+/// Replace from `start` to `end` with `text`, counted and moved to clusters as
+/// by [`select_range`]. Ends past the text are its end, and ends given the
+/// other way round are swapped. The range is of the text that the editor holds
+/// now, so call this when the write is made, not when it is asked for.
+///
+/// During a composition the range is of the pending text and the write is
+/// held: a composition that commits a change drops it, and any other end shows
+/// and reports it, as for every held write.
+pub fn replace_range(
+    tree: &mut AppTree,
+    id: NodeId,
+    start: usize,
+    end: usize,
+    text: &str,
+    unit: TextUnit,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
+    let range = editor.bytes(tree, id, (start.min(end), start.max(end)), unit, true);
+    let (start, end) = match range {
+        // A disabled or read-only editor is refused as such.
+        None if !editor.disabled && !editor.read_only => return Err(TextAccessRefusal::OutOfRange),
+        range => range.unwrap_or_default(),
+    };
+    edit_text(tree, id, TextAccess::ReplaceRange { start, end, text })
+}
+
+/// The whole clusters of `text` that `start..end` touches. A caret stays one,
+/// at the start of its cluster.
+fn clusters(text: &str, (start, end): (usize, usize)) -> (usize, usize) {
+    let whole = whole_clusters(text, (start, end));
+    if start == end {
+        (whole.0, whole.0)
+    } else {
+        whole
+    }
 }
 
 /// What a `TextField` or textarea shows and allows.
@@ -192,6 +328,34 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
+    /// The bytes of `start..end`, which are in order, in the text that a write
+    /// would change. `clamp` takes what is past the end for the end.
+    fn bytes(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        (start, end): (usize, usize),
+        unit: TextUnit,
+        clamp: bool,
+    ) -> Option<(usize, usize)> {
+        let pending = tree.pending_text(id);
+        let text = pending.as_ref().map_or(&self.text, |(text, ..)| text);
+        let unit = if self.password { TextUnit::Chars } else { unit };
+        let byte = |units| {
+            if clamp {
+                unit.byte_or_end(text, units)
+            } else {
+                unit.byte(text, units)
+            }
+        };
+        let (from, to) = (byte(start)?, byte(end)?);
+        // Each char of a password is a bullet of its own.
+        if self.password {
+            return Some((from, to));
+        }
+        Some(clusters(text, (from, to)))
+    }
+
     /// `None` for anything else, a file input too: a platform picker owns it.
     pub(crate) fn read(tree: &AppTree, id: NodeId) -> Option<Self> {
         let node = tree.get(id)?;
@@ -269,19 +433,15 @@ fn clamped(
     }
 }
 
-/// The state after `inserted` replaced the selection, or the whole text.
+/// The state after `inserted` replaced the selection.
 fn replaced(
     multiline: bool,
     (text, caret, anchor): (&str, usize, Option<usize>),
     inserted: &str,
-    all: bool,
 ) -> (String, usize, Option<usize>) {
     macro_rules! replace {
         ($state:ty) => {{
             let mut state = <$state>::from_parts(text, caret, anchor);
-            if all {
-                state.select_all();
-            }
             state.insert_str(inserted);
             (state.text().to_owned(), state.caret(), state.anchor())
         }};
@@ -325,16 +485,35 @@ pub fn edit_text(
             let (_, caret, anchor) = clamped(editor.multiline, (&before.0, caret, Some(anchor)));
             (before.0.clone(), caret, anchor)
         }
-        TextAccess::SetValue(text) | TextAccess::ReplaceSelection(text) => {
-            let all = matches!(access, TextAccess::SetValue(_));
-            let next = replaced(editor.multiline, state, text, all);
-            if all && next.0 == before.0 {
+        TextAccess::SetValue(text)
+        | TextAccess::ReplaceSelection(text)
+        | TextAccess::ReplaceRange { text, .. } => {
+            // What the text takes the place of; `None` for the selection.
+            let range = match access {
+                TextAccess::SetValue(_) => Some((0, before.0.len())),
+                TextAccess::ReplaceRange { start, end, .. } => {
+                    let (_, end, start) = clamped(editor.multiline, (&before.0, end, Some(start)));
+                    Some((start.unwrap_or(end), end))
+                }
+                _ => None,
+            };
+            let from = match range {
+                Some((anchor, caret)) => (state.0, caret, Some(anchor)),
+                None => state,
+            };
+            let next = replaced(editor.multiline, from, text);
+            // The same value moves no caret, nor does nothing put nowhere.
+            let nothing = match access {
+                TextAccess::SetValue(_) => true,
+                _ => range.is_some_and(|(start, end)| start == end),
+            };
+            if nothing && next.0 == before.0 {
                 return Ok(TextAccessOutcome::Unchanged);
             }
             // A control with rules of its own, such as a one-time code.
             let taken = Cell::new(true);
             let input = EditorInput::Replace {
-                range: all.then_some((0, before.0.len())),
+                range,
                 text,
                 taken: &taken,
             };

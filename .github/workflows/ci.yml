@@ -437,7 +437,7 @@ jobs:
             app::windows_accessibility::mapping_tests::every_overlay_form_maps_to_its_own_roles \
             app::windows_accessibility::mapping_tests::every_overlay_form_maps_its_states_relations_and_highlight \
             app::windows_accessibility::mapping_tests::a_select_and_its_list_map_their_choice \
-            app::preedit::tests::a_live_window_turns_its_input_method_on_on_macos_and_windows \
+            app::preedit::tests::a_live_window_turns_its_input_method_on_on_desktop_systems \
             app::preedit::tests::only_a_press_the_input_method_took_is_left_alone \
             app::preedit::tests::the_windows_sequences_write_and_report_each_commit_once \
             app::preedit::tests::a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field \
