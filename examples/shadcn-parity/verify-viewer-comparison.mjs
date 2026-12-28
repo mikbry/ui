@@ -8,13 +8,14 @@ import { join } from 'node:path';
 import { runComparison } from './compare-viewer.mjs';
 import { closeServer } from './measure-input-text.mjs';
 import { paneUrls } from './viewer.mjs';
+import { describeFinding } from './viewer-structure.mjs';
 
 const outDir = mkdtempSync(join(tmpdir(), 'viewer-comparison-'));
 const reference = (component, theme) => paneUrls({ component, theme })[1];
 const style = css => `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: ${JSON.stringify(css)} })));`;
-const run = ({ dom = {}, webgpu, ...options }) => runComparison({
-  outDir, themes: ['light'], states: [], log: () => {},
-  ...options, panes: { dom: { url: reference, ...dom }, ...(webgpu && { webgpu }) },
+const run = ({ dom = {}, webgpu, expected, ...options }) => runComparison({
+  outDir, themes: ['light'], states: [], log: () => {}, jobs: 3,
+  ...options, panes: { ...(expected && { reference: expected }), dom: { url: reference, ...dom }, ...(webgpu && { webgpu }) },
 });
 const of = (list, renderer, component) => list.filter(r => r.renderer === renderer && (!component || r.component === component));
 const differing = list => list.filter(r => r.result.differs)
@@ -46,6 +47,34 @@ try {
     }
     const canvas = of(got.rows, 'webgpu', 'alert');
     assert.ok(canvas.length && canvas.every(r => r.result.status === 'measured'), unmeasured(canvas).join('\n'));
+  });
+
+  await check('the reference against itself has no finding in structure or text, after choosing too', async () => {
+    const got = await run({ components: ['alert', 'select'], states: ['open'] });
+    const list = of(got.structure, 'dom');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
+    assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
+    for (const state of ['rest', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+  });
+
+  await check('a wrong font size and text colour, a moved control and a removed text are reported', async () => {
+    const got = await run({
+      components: ['alert'],
+      dom: {
+        script: style('[data-slot="alert-title"] { font-size: 15px !important } [data-slot="alert-description"] { color: rgb(200, 0, 0) !important }'
+          + ' [data-slot="alert-action"] { transform: translateX(12px) }')
+          + `new MutationObserver(() => document.querySelector('[data-example="basic"] [data-slot="alert-title"]')?.remove()).observe(document, { childList: true, subtree: true });`,
+      },
+    });
+    const list = of(got.structure, 'dom');
+    const found = (example, test) => {
+      const findings = list.find(r => r.example === example)?.findings ?? [];
+      assert.ok(findings.some(test), `${example}:\n${findings.map(describeFinding).join('\n') || 'no finding'}`);
+    };
+    found('demo', f => f.property === 'font size' && f.expected !== 15 && f.actual === 15);
+    found('demo', f => f.property === 'colour' && f.actual === 'rgb(200 0 0)');
+    found('action', f => (f.property === 'x' && f.actual - f.expected === 12) || (f.property === 'place' && f.actual === 'moved 12 right, 0 down'));
+    found('basic', f => f.property === 'presence' && f.actual === 'missing' && f.part.startsWith('text '));
   });
 
   await check('a component taller than the largest texture is measured in batches', async () => {
@@ -118,6 +147,27 @@ try {
   await check('a pane that does not load is not measured', async () => {
     const got = await run({ components: ['alert'], states: ['hover'], loadTimeout: 8000, dom: { url: () => './no-such-pane.html' } });
     allUnmeasured(got, 'dom', 'pane did not load in time');
+  });
+
+  await check('a reference that cannot be opened is listed with its reason in structure and text', async () => {
+    const openOf = (got, list, renderer) => of(list, renderer).filter(r => r.state === 'open');
+    const listed = async (expected, reason) => {
+      const got = await run({ components: ['alert-dialog'], states: ['open'], loadTimeout: 8000, expected });
+      for (const renderer of ['dom', 'webgpu']) {
+        const open = openOf(got, got.structure, renderer);
+        const unopened = openOf(got, got.states, renderer).filter(r => r.result.status === 'not-measured');
+        assert.ok(unopened.length, `${renderer}: the reference opened`);
+        assert.deepEqual(open.map(r => r.example).sort(), unopened.map(r => r.example).sort());
+        assert.deepEqual(open.map(r => r.reason), open.map(() => reason));
+      }
+      return got;
+    };
+    const lost = await listed({ url: () => './no-such-pane.html' }, 'reference: pane did not load in time');
+    const rest = of(lost.structure, 'dom').filter(r => r.state === 'rest');
+    assert.deepEqual(rest.map(r => r.example).sort(), [...lost.registered['alert-dialog']].sort());
+    assert.deepEqual(rest.map(r => r.reason), rest.map(() => 'reference: pane did not load in time'));
+    // Loads, and only opening fails.
+    await listed({ script: "Object.defineProperty(window, '__before', { set() { throw new Error('closed'); } });" }, 'reference: capture failed');
   });
 
   await check('a row removed from the DOM is not measured', async () => {

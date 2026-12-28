@@ -5,6 +5,7 @@
 // opacity with that of everything around it, and by its place in the first
 // part, counted from the side lines start on.
 import { fill } from './measure.mjs';
+import { paintedStyle } from './style.mjs';
 
 // How far a place may be from the reference's, in CSS pixels.
 export const PLACE = 0.05;
@@ -14,7 +15,7 @@ export const targets = (spec, specimen, side) => Object.entries(spec.verify.cont
   .map(([name, item]) => [name, fill(item[side], { specimen })]);
 
 // Runs in the page.
-function read(root, list, mirrored) {
+function read(paintedStyle, root, list, mirrored) {
   const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   const bytes = color => {
     context.clearRect(0, 0, 1, 1);
@@ -28,15 +29,12 @@ function read(root, list, mirrored) {
     const found = document.querySelectorAll(selector);
     if (found.length !== 1) return [name, { count: found.length }];
     const box = found[0].getBoundingClientRect();
-    let opacity = 1;
-    for (let node = found[0]; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+    const style = paintedStyle(found[0]);
     return [name, {
       count: 1,
       text: found[0].textContent,
-      color: bytes(getComputedStyle(found[0]).color),
-      size: parseFloat(getComputedStyle(found[0]).fontSize),
-      weight: Number(getComputedStyle(found[0]).fontWeight),
-      opacity,
+      ...style,
+      color: bytes(style.color),
       start: mirrored ? around.right - box.right : box.x - around.x,
       y: box.y - around.y,
       width: box.width,
@@ -46,4 +44,4 @@ function read(root, list, mirrored) {
 }
 
 export const contentOf = (cdp, evaluate, root, list, mirrored) =>
-  evaluate(cdp, `(${read})(${JSON.stringify(root)}, ${JSON.stringify(list)}, ${mirrored})`);
+  evaluate(cdp, `(${read})(${paintedStyle}, ${JSON.stringify(root)}, ${JSON.stringify(list)}, ${mirrored})`);

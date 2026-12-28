@@ -266,6 +266,35 @@ without a result fails. The tests of the tool (`viewer-diff.test.mjs`,
 `verify-viewer-comparison.mjs`, `verify-viewer-example.mjs`) are among the
 checks above.
 
+### Structure and text (#1426)
+
+The same run also reads what each example has, and names the parts that differ,
+with the value expected and the value found. It reports only.
+
+It reads at rest and open, in both themes, and where the reference opens a list
+of options, once more after choosing the next one (not in the RTL examples).
+The DOM reader takes the visible texts, the value or placeholder of each field
+and the controls and `data-slot` parts; the WebGPU pane is what its canvas
+paints together with the page's elements over it. What is for screen readers
+only, and what a scroll container clips away, is left out on both sides.
+
+Compared, relative to the example's row: which texts and controls exist, reading
+order, rows, columns and alignment, the box of each control, the place of each
+text, font size and weight, text colour, and the border of a control. A place or
+size up to 1 px is the same, up to 3 px `small` and more `wrong`; a colour up to
+3 of 255, up to 16 and more. Any other font size or weight is `wrong`, as is a
+missing or extra part. Texts that a renderer cuts differently are joined first,
+and what moved together is one finding. A value one side cannot state is listed
+as not compared: the border of a control on the canvas, menu items there, and an
+edge drawn as a shadow. The rules are in
+[viewer-structure.mjs](viewer-structure.mjs).
+
+`table.md` has the counts per component and the worst findings in words, and
+`result.json` every finding in `structure`. `--reads` writes what was read to
+`<out>/reads/`; the fixtures of
+[viewer-structure.test.mjs](viewer-structure.test.mjs) are such files, and it
+needs no browser.
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for
