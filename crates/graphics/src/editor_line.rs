@@ -62,10 +62,7 @@ impl<'a> EditorLine<'a> {
                     spec.line_height_px,
                     &source_clusters(&clusters),
                 );
-                for (index, (at, _)) in rest.char_indices().enumerate() {
-                    line.offsets[lead_chars + index] = lines.x_of(at);
-                }
-                line.offsets[lead_chars + rest.chars().count()] = lines.x_of(rest.len());
+                line.offsets[lead_chars..].copy_from_slice(&lines.offsets(rest));
                 line.clusters = Some(lines);
             }
             None => {

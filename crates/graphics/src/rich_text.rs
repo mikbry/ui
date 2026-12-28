@@ -11,6 +11,7 @@ use mikui_text::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::text_selection::pen_edges;
 use crate::types::{FontWeight, TextAlign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -270,8 +271,11 @@ impl PreparedRichText {
                 run.line_y_baseline_px = baseline;
             }
             let pad = usize::from(pad);
+            // Characters counted so far: clusters come in source order.
+            let (mut counted, mut before) = (0, 0);
             for cluster in clusters.iter() {
-                let before = source[..cluster.bytes.start].chars().count();
+                before += source[counted..cluster.bytes.start].chars().count();
+                counted = cluster.bytes.start;
                 let count = source[cluster.bytes.clone()].chars().count();
                 if let Some(first) = before.checked_sub(pad) {
                     let first = offset + first;
@@ -306,7 +310,11 @@ impl PreparedRichText {
             self.runs.push((run, extents));
         }
         for glyphs in &mut self.glyphs[offset..offset + char_count] {
-            let left = glyphs.iter().fold(f32::MAX, |left, g| left.min(g.1.x_px));
+            // The pen where the cluster starts: a later glyph can be left of it.
+            let edges = glyphs.iter().fold(None, |edges, (_, g)| {
+                Some(pen_edges(edges, (g.x_px, g.x_px + g.x_advance_px)))
+            });
+            let left = edges.map_or(0.0, |edges| edges.0);
             for (_, glyph) in glyphs {
                 glyph.x_px -= left;
             }

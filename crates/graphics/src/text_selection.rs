@@ -43,6 +43,14 @@ pub(crate) fn source_clusters(clusters: &[mikui_text::TextCluster]) -> Vec<Sourc
         .collect()
 }
 
+/// The edges of a cluster with its next glyph in visual order, each given as
+/// the pen before and after it. A cluster goes from the pen before its first
+/// glyph to the pen after its last: not from the smallest x to the largest, as
+/// a mark can move the pen back.
+pub(crate) fn pen_edges(cluster: Option<(f32, f32)>, glyph: (f32, f32)) -> (f32, f32) {
+    (cluster.map_or(glyph.0, |edges| edges.0), glyph.1)
+}
+
 /// The glyphs of one cluster on one line.
 #[derive(Debug, Clone)]
 struct Piece {
@@ -161,8 +169,8 @@ impl TextLines {
             pieces.dedup_by(|next, piece| {
                 let same = next.cluster == piece.cluster;
                 if same {
-                    piece.left = piece.left.min(next.left);
-                    piece.right = piece.right.max(next.right);
+                    (piece.left, piece.right) =
+                        pen_edges(Some((piece.left, piece.right)), (next.left, next.right));
                 }
                 same
             });
@@ -245,11 +253,62 @@ impl TextLines {
         Self::with_clusters(source, &runs, line_height, &clusters)
     }
 
-    /// Where the caret is for `offset` on a line that is not wrapped: at the
-    /// edge a click gives it for, so that it stays where one clicked. Else,
-    /// as at the other side of a change of direction, before the character
-    /// there, else after the one before it.
-    pub(crate) fn x_of(&self, offset: usize) -> f32 {
+    /// Where the caret is before each character of `source`, and after the
+    /// last, on a line that is not wrapped: at the edge a click gives the
+    /// offset for, so that it stays where one clicked. Else, as at the other
+    /// side of a change of direction, before the character there, else after
+    /// the one before it.
+    pub(crate) fn offsets(&self, source: &str) -> Vec<f32> {
+        let Some(line) = self.lines.first() else {
+            return vec![0.0; source.chars().count() + 1];
+        };
+        let bytes = |piece: &Piece| &self.clusters[piece.cluster].bytes;
+        // By byte offset: the edge of a slot, else of the piece there.
+        let mut at_offset: Vec<Option<f32>> = vec![None; source.len() + 1];
+        if let Some(last) = line.pieces.last() {
+            for (slot, &offset) in line.slots.iter().enumerate() {
+                let x = line.pieces.get(slot).map_or(last.right, |piece| piece.left);
+                at_offset[offset].get_or_insert(x);
+            }
+        }
+        // The far edge of the piece whose bytes end at an offset.
+        let mut after: Vec<Option<f32>> = vec![None; source.len() + 1];
+        for piece in &line.pieces {
+            let (leading, trailing) = self.reading_edges(piece);
+            for offset in bytes(piece).clone() {
+                at_offset[offset].get_or_insert(leading);
+            }
+            after[bytes(piece).end] = Some(trailing);
+        }
+        let first = line
+            .pieces
+            .iter()
+            .min_by_key(|piece| bytes(piece).start)
+            .map_or(0.0, |piece| self.reading_edges(piece).0);
+        let mut before = None;
+        let mut offsets = Vec::new();
+        for (offset, (x, end)) in at_offset.into_iter().zip(after).enumerate() {
+            before = end.or(before);
+            if source.is_char_boundary(offset) {
+                offsets.push(x.or(before).unwrap_or(first));
+            }
+        }
+        offsets
+    }
+
+    /// The edge of `piece` that is read first, then the other one.
+    fn reading_edges(&self, piece: &Piece) -> (f32, f32) {
+        if self.clusters[piece.cluster].level.is_multiple_of(2) {
+            (piece.left, piece.right)
+        } else {
+            (piece.right, piece.left)
+        }
+    }
+
+    /// One of [`Self::offsets`], found by itself: what they are checked
+    /// against.
+    #[cfg(test)]
+    fn x_of(&self, offset: usize) -> f32 {
         let Some(line) = self.lines.first() else {
             return 0.0;
         };
@@ -262,17 +321,8 @@ impl TextLines {
             }
         }
         let bytes = |piece: &Piece| &self.clusters[piece.cluster].bytes;
-        let leading_is_right =
-            |piece: &Piece| !self.clusters[piece.cluster].level.is_multiple_of(2);
-        let leading = |piece: &Piece| {
-            if leading_is_right(piece) {
-                piece.right
-            } else {
-                piece.left
-            }
-        };
         if let Some(piece) = line.pieces.iter().find(|p| bytes(p).contains(&offset)) {
-            return leading(piece);
+            return self.reading_edges(piece).0;
         }
         let before = line
             .pieces
@@ -280,16 +330,12 @@ impl TextLines {
             .filter(|piece| bytes(piece).end <= offset)
             .max_by_key(|piece| bytes(piece).end);
         if let Some(piece) = before {
-            return if leading_is_right(piece) {
-                piece.left
-            } else {
-                piece.right
-            };
+            return self.reading_edges(piece).1;
         }
         line.pieces
             .iter()
             .min_by_key(|piece| bytes(piece).start)
-            .map_or(0.0, leading)
+            .map_or(0.0, |piece| self.reading_edges(piece).0)
     }
 
     /// The right edge of the widest line.
@@ -452,8 +498,7 @@ fn divided(
                 continue;
             };
             let left = run.origin_x_px + glyph.x_px;
-            let right = left + glyph.x_advance_px;
-            *found = Some(found.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
+            *found = Some(pen_edges(*found, (left, left + glyph.x_advance_px)));
             model.get_or_insert((run, *glyph));
         }
     }

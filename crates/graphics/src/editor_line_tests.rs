@@ -362,6 +362,7 @@ fn the_fonts_of_macos_edit_the_same_way() {
     crate::attach_system_fonts(&fonts.text_system);
     check_rich(&fonts.text_system, faces);
     check_rich_paragraphs(&fonts.text_system, faces);
+    check_vowels(&fonts.text_system, faces);
 }
 
 /// Rich text in two styles, with fonts of the system.
@@ -590,4 +591,186 @@ fn rich_text_keeps_a_no_break_space_with_its_neighbors() {
     // Both groups are whole at the width of the widest.
     let markup = "10\u{202f}km 日\u{2007}本";
     assert_eq!(count(markup, prepare(markup).min_content_width()), 2);
+}
+
+/// Arabic letters with vowel marks, which Core Text places with a mark before
+/// its base: the mark moves the pen back, and is drawn away from it.
+const VOWELLED: &str = "مُحَمَّد";
+
+/// As [`Scripted`], with a second glyph for a cluster that has marks: before
+/// its base, with a negative advance and an offset.
+struct Marked;
+
+impl SystemFonts for Marked {
+    fn line_breaks(&self, _text: &str, _language: Option<&str>) -> Option<Vec<usize>> {
+        None
+    }
+
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
+        let glyph = |c: char, byte: usize, advance, x_offset| SystemGlyph {
+            glyph_id: c as u32,
+            byte: byte as u32,
+            advance,
+            x_offset,
+            y_offset: 0.0,
+        };
+        let mut clusters: Vec<Vec<SystemGlyph>> = request
+            .text
+            .grapheme_indices(true)
+            .map(|(byte, grapheme)| {
+                let mut chars = grapheme.chars();
+                let base = chars.next().unwrap_or(' ');
+                match chars.next() {
+                    Some(mark) => vec![glyph(mark, byte, -0.25, 0.5), glyph(base, byte, 1.25, 0.0)],
+                    None => vec![glyph(base, byte, 1.0, 0.0)],
+                }
+            })
+            .collect();
+        if request.rtl {
+            clusters.reverse();
+        }
+        SystemShaped {
+            runs: vec![SystemRun {
+                face: SystemFaceKey(1),
+                color: false,
+                glyphs: clusters.concat(),
+            }],
+            uncovered: Vec::new(),
+        }
+    }
+
+    fn outline(&self, _face: SystemFaceKey, _glyph: u32) -> Option<GlyphOutline> {
+        None
+    }
+
+    fn picture(&self, _face: SystemFaceKey, _glyph: u32, _size_px: u32) -> Option<SystemPicture> {
+        None
+    }
+
+    fn language(&self) -> Option<String> {
+        None
+    }
+}
+
+/// `(glyph, character, x of the pen, x where it is drawn)` of each glyph.
+fn placed(runs: &[mikui_text::LayoutRun]) -> Vec<(u32, u32, f32, f32)> {
+    runs.iter()
+        .flat_map(|run| {
+            run.glyphs.iter().map(|glyph| {
+                let x = run.origin_x_px + glyph.x_px;
+                (glyph.glyph_id, glyph.cluster, x, x + glyph.x_offset_px)
+            })
+        })
+        .collect()
+}
+
+/// Rich text puts each glyph where plain text does, and the clusters' boxes
+/// meet and fill the line, the caret going one way through them.
+fn check_vowels(system: &CompositeTextSystem, faces: crate::rich_text::TextFaces) {
+    use mikui_runtime::rich_text::RichText;
+
+    let font = faces.regular.expect("a font");
+    let theme = WgpuTheme::default();
+    let style = theme.input(true).text_style;
+    let spec = mikui_text::LayoutSpec {
+        font_id: font,
+        font_size_px: 16.0,
+        line_height_px: 24.0,
+        ..mikui_text::LayoutSpec::default()
+    };
+    for text in [VOWELLED, "ab مُحَمَّد cd", "مُحَمَّد مُحَمَّد"] {
+        let prepared = crate::rich_text::PreparedRichText::new(
+            &RichText::from_markup(text),
+            system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        );
+        let rich = placed(&prepared.layout(None, crate::types::TextAlign::Start).runs);
+        let plain = placed(&system.layout(text, &spec, None));
+        assert_eq!(rich.len(), plain.len(), "{text}");
+        for (rich, plain) in rich.iter().zip(&plain) {
+            assert_eq!((rich.0, rich.1), (plain.0, plain.1), "{text}");
+            assert!(
+                (rich.2 - plain.2).abs() < 0.01,
+                "{text}: {rich:?} {plain:?}"
+            );
+            assert!(
+                (rich.3 - plain.3).abs() < 0.01,
+                "{text}: {rich:?} {plain:?}"
+            );
+        }
+    }
+
+    let line = EditorLine::measure(system, VOWELLED, font, &style);
+    let stops = boundaries(VOWELLED);
+    let xs: Vec<f32> = stops.iter().map(|&at| line.x(at)).collect();
+    assert!(xs.windows(2).all(|pair| pair[1] < pair[0]), "{xs:?}");
+    // Right to left: each box ends where the one before it starts.
+    let boxes: Vec<(f32, f32)> = stops
+        .windows(2)
+        .map(|pair| line.spans(pair[0], pair[1])[0])
+        .collect();
+    for pair in boxes.windows(2) {
+        assert!((pair[1].1 - pair[0].0).abs() < 0.01, "{boxes:?}");
+    }
+    let total: f32 = boxes.iter().map(|(left, right)| right - left).sum();
+    let advances: f32 = system
+        .layout(VOWELLED, &crate::components::line_spec(font, &style), None)
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| glyph.x_advance_px)
+        .sum();
+    assert!((total - advances).abs() < 0.01, "{total} {advances}");
+    assert!((line.width() - advances).abs() < 0.01);
+}
+
+#[test]
+fn a_mark_that_moves_the_pen_back_keeps_its_cluster_in_place() {
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Marked));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    check_vowels(&fonts.text_system, faces);
+}
+
+/// A cluster of rich text is that of the system, whatever the styles,
+/// paragraphs and lengths of the characters before it.
+#[test]
+fn rich_text_counts_the_characters_of_each_cluster() {
+    use mikui_runtime::rich_text::RichText;
+
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Marked));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    let rich = RichText::from_markup("é 日本\u{2029}<b>مُحَمَّد 👨\u{200d}👩</b> x\nहिन्दी لا");
+    let text = rich.as_str();
+    let layout = crate::rich_text::PreparedRichText::new(
+        &rich,
+        &fonts.text_system,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    )
+    .layout(None, crate::types::TextAlign::Start);
+    let bytes: Vec<_> = layout
+        .clusters
+        .expect("clusters")
+        .iter()
+        .map(|cluster| cluster.bytes.clone())
+        .collect();
+    let expected: Vec<_> = text
+        .grapheme_indices(true)
+        .map(|(at, grapheme)| at..at + grapheme.len())
+        .collect();
+    assert_eq!(bytes, expected);
 }
