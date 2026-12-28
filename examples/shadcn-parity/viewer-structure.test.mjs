@@ -67,6 +67,25 @@ test('a day and its button, named differently on the two sides, move together', 
   assert.ok(!findings.some(f => f.part.startsWith('button "Sunday, December 6th') && f.property !== 'place'));
 });
 
+test('a calendar that is taller, and so stands higher above its control', () => {
+  for (const [example, state] of [['natural-language', 'open'], ['rtl', 'open-own']]) {
+    const findings = faults(`date-picker/${example}`, state, 'webgpu');
+    has(findings, 'panel', 'height', 258.3, example === 'rtl' ? 354 : 386);
+    assert.deepEqual(findings.filter(f => f.part === 'panel' && ['side', 'gap', 'alignment', 'offset'].includes(f.property)), []);
+    assert.ok(findings.some(f => f.property === 'arrangement' && f.actual === 'in a column'), 'a fault inside the panel is not named');
+    // Neither what lies under the panel nor its own box is a second finding.
+    assert.deepEqual(findings.filter(f => f.actual === 'in one row' || f.part.startsWith('dialog ')), []);
+  }
+});
+
+test('a calendar that opens above its control, where the reference has it below', () => {
+  has(faults('date-picker/time', 'open', 'webgpu'), 'panel', 'side', 'below', 'above');
+});
+
+test('a calendar that does not overhang its control as far', () => {
+  for (const pane of ['dom', 'webgpu']) has(faults('date-picker/input', 'open', pane), 'panel', 'offset', 8.2, 0);
+});
+
 test('a read against itself has no finding', () => {
   const names = readdirSync(folder);
   assert.ok(names.length >= 8);
@@ -351,4 +370,43 @@ test('the table counts per component and says the worst in words, and parts join
   // A part without the list still joins.
   const joined = joinRuns([part('input', [entry]), part('alert', undefined)], { components: ['input', 'alert'] });
   assert.deepEqual(joined.structure, [entry]);
+});
+
+// ---- panels ----
+
+const box = (x, y, width, height) => ({ x, y, width, height });
+/** A read of one open example: a control, its panel and a word in the panel, moved with it. */
+const opened = (panel, { control = box(100, 200, 80, 32), window = box(0, 0, 640, 600) } = {}) => ({
+  rows: [{ id: 'demo', ...box(0, 0, 640, 300) }], controls: [], opened: control, window, panel,
+  texts: [{ ...text('Word', panel.x + 10, panel.y + 10), inPanel: true }],
+});
+const ofPanels = (a, b) => compareStructure(a, b).findings.map(f => [f.part, f.property, f.expected, f.actual, f.level]);
+const below = box(100, 236, 200, 100);
+
+test('a displaced panel is one finding, and its content is compared within it', () => {
+  assert.deepEqual(ofPanels(opened(below), opened(box(112, 236, 200, 100))), [['panel', 'offset', 0, 12, 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(100, 256, 200, 100))), [['panel', 'gap', 4, 24, 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(100, 96, 200, 100))), [['panel', 'side', 'below', 'above', 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(-20, 236, 200, 100))), [
+    ['panel', 'window', 'inside', 'over its left', 'wrong'], ['panel', 'alignment', 'start', 'end', 'wrong']]);
+});
+
+test('a panel is aligned by the edge it shares with its control', () => {
+  assert.deepEqual(ofPanels(opened(below), opened(box(-20, 236, 200, 100), { window: box(-40, 0, 640, 600) })),
+    [['panel', 'alignment', 'start', 'end', 'wrong']]);
+  // As wide as its control, where every edge is shared.
+  const narrow = box(100, 236, 80, 100);
+  assert.deepEqual(ofPanels(opened(narrow), opened(box(112, 236, 80, 100))), [['panel', 'offset', 0, 12, 'wrong']]);
+  // Wider, and still on the same edge: only the width differs.
+  assert.deepEqual(ofPanels(opened(narrow), opened(box(90, 236, 90, 100))), [['panel', 'width', 80, 90, 'wrong']]);
+});
+
+test('a panel that the window places does not follow its control, and one in a window of another size is not placed', () => {
+  for (const placed of [box(170, 200, 300, 200), box(440, 0, 200, 600)]) {
+    assert.deepEqual(ofPanels(opened(placed), opened(placed, { control: box(120, 200, 80, 32) })), []);
+  }
+  // Any other panel does, also where it stays and its control does not.
+  assert.deepEqual(ofPanels(opened(below), opened(below, { control: box(112, 200, 80, 32) })), [['panel', 'offset', 0, -12, 'wrong']]);
+  const other = compareStructure(opened(below), opened(box(100, 96, 200, 100), { window: box(0, 0, 640, 700) }));
+  assert.deepEqual(other, { findings: [], notCompared: [{ reason: 'the two panes had windows of another size', count: 1 }] });
 });

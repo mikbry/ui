@@ -78,19 +78,88 @@ export function exampleRead(page, id, before = null) {
   const row = page.rows.find(r => r.id === id);
   if (!row) return null;
   const seen = before && seenIn(before);
-  const own = item => {
-    if (seen && !seen(page.rows, item)) return true;
-    return ownerOf(page.rows, item) === row && cy(item) - row.y >= THRESHOLDS.titlePx;
-  };
-  const relative = item => ({ ...item, x: round(item.x - row.x), y: round(item.y - row.y), width: round(item.width), height: round(item.height) });
+  const fresh = item => Boolean(seen) && !seen(page.rows, item);
+  const own = item => fresh(item) || (ownerOf(page.rows, item) === row && cy(item) - row.y >= THRESHOLDS.titlePx);
+  const box = item => ({ x: round(item.x - row.x), y: round(item.y - row.y), width: round(item.width), height: round(item.height) });
+  // What appeared inside the panel is its content.
+  const relative = item => ({ ...item, ...box(item), ...(page.panel && fresh(item) && ownerOf([page.panel], item) && { inPanel: true }) });
   return {
     ...(page.canvas && { canvas: true }),
     background: page.background,
+    // The control that was opened, its panel and the window, placed as the rest.
+    ...(page.opened && { opened: box(page.opened), window: box({ x: 0, y: 0, ...page.window }), ...(page.panel && { panel: box(page.panel) }) }),
     rows: [{ id, x: 0, y: 0, width: round(row.width), height: round(row.height) }],
     texts: page.texts.filter(own).map(relative),
     controls: page.controls.filter(own).map(relative),
     ...(page.unnamed && { unnamed: page.unnamed.filter(own).map(relative) }),
   };
+}
+
+// ---- a panel against the control that opened it ----
+
+/** The side of the control that the panel is on; `over` where they overlap. */
+function sideOf(panel, control) {
+  if (panel.y >= control.y + control.height - PLACE_SMALL) return 'below';
+  if (panel.y + panel.height <= control.y + PLACE_SMALL) return 'above';
+  if (panel.x >= control.x + control.width - PLACE_SMALL) return 'right';
+  return panel.x + panel.width <= control.x + PLACE_SMALL ? 'left' : 'over';
+}
+
+/** From the control to the panel on that side; over it, from top to top. */
+const gapOf = (side, p, c) => (side === 'below' ? p.y - c.y - c.height : side === 'above' ? c.y - p.y - p.height
+  : side === 'right' ? p.x - c.x - c.width : side === 'left' ? c.x - p.x - p.width : p.y - c.y);
+/** Along the edge that the two share: from edge to edge at the start and the end, and between the centres. */
+function offsetsOf(panel, control, side) {
+  const [at, size] = side === 'left' || side === 'right' ? ['y', 'height'] : ['x', 'width'];
+  const start = panel[at] - control[at], end = start + panel[size] - control[size];
+  return { start, centre: (start + end) / 2, end };
+}
+const closest = offsets => Object.keys(offsets).reduce((a, b) => (Math.abs(offsets[b]) < Math.abs(offsets[a]) - PLACE_SAME ? b : a));
+/** The edges of the window that the panel is over. */
+const leaves = ({ panel: p, window: w }) => [['left', w.x - p.x], ['top', w.y - p.y],
+  ['right', p.x + p.width - w.x - w.width], ['bottom', p.y + p.height - w.y - w.height]].filter(([, by]) => by > PLACE_SAME).map(([edge]) => edge);
+
+/** Whether the window places the panel, and not the control: in its middle as a dialog, or along a whole side as a sheet. */
+const ofWindow = ({ panel, window: w }) => ['width', 'height'].some(size => panel[size] >= w[size] - PLACE_SAME)
+  || (Math.abs(cx(panel) - cx(w)) <= PLACE_SMALL && Math.abs(cy(panel) - cy(w)) <= PLACE_SMALL);
+
+/** Where the panel is, against its control. */
+function placePanel(reference, pane, add, notCompared) {
+  if (!reference.opened) return;
+  if (!reference.panel || !pane.panel) return notCompared(`${reference.panel ? 'the pane' : 'the reference'} states no panel`);
+  // Room decides the side a panel takes.
+  if (['width', 'height'].some(size => reference.window[size] !== pane.window[size])) return notCompared('the two panes had windows of another size');
+  const out = leaves(pane);
+  if (out.length && !leaves(reference).length) add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
+  // A panel above its control stands higher for being higher: the size says why.
+  for (const size of ['width', 'height']) add('panel', size, reference.panel[size], pane.panel[size], placeLevel(pane.panel[size] - reference.panel[size]));
+  if (ofWindow(reference) && ofWindow(pane)) return;
+  const [side, now] = [reference, pane].map(read => sideOf(read.panel, read.opened));
+  add('panel', 'side', side, now, side === now ? null : 'wrong');
+  if (side === now) add('panel', 'gap', ...[reference, pane].map(read => round(gapOf(side, read.panel, read.opened))), placeLevel(gapOf(side, pane.panel, pane.opened) - gapOf(side, reference.panel, reference.opened)));
+  // On sides that do not face each other, the two do not share an edge.
+  if (side !== now && ![side, now].every(s => s === 'above' || s === 'below') && ![side, now].every(s => s === 'left' || s === 'right')) return;
+  const [here, there] = [reference, pane].map(read => offsetsOf(read.panel, read.opened, side));
+  // As wide as its control, a panel shares every edge with it: the one that the pane keeps counts.
+  const shared = Object.keys(here).filter(edge => Math.abs(here[edge]) <= PLACE_SAME);
+  const aligned = shared.length ? shared.reduce((a, b) => (Math.abs(there[b]) < Math.abs(there[a]) ? b : a)) : closest(here);
+  const other = placeLevel(there[aligned] - here[aligned]) === 'wrong' ? closest(there) : aligned;
+  // Start is on the right in a right-to-left script.
+  const mirrored = side !== 'left' && side !== 'right' && reference.texts.some(t => t.inPanel && rtl(t.text));
+  const word = edge => (mirrored ? { start: 'end', end: 'start' }[edge] ?? edge : edge);
+  if (other !== aligned) add('panel', 'alignment', word(aligned), word(other), 'wrong');
+  else add('panel', 'offset', round(here[aligned]), round(there[aligned]), placeLevel(there[aligned] - here[aligned]));
+}
+
+/** Whether the box of a part is that of the panel, whose size the panel's findings state. */
+const isPanel = (item, panel) => Boolean(panel) && ['x', 'y', 'width', 'height'].every(side => Math.abs(item[side] - panel[side]) <= PLACE_SAME);
+
+/** The pane with the content of its panel where that of the reference's is: it is compared within the panel. */
+function withinPanel(reference, pane) {
+  if (!reference.panel || !pane.panel) return pane;
+  const [dx, dy] = ['x', 'y'].map(at => reference.panel[at] - pane.panel[at]);
+  const moved = list => list?.map(item => (item.inPanel ? { ...item, x: round(item.x + dx), y: round(item.y + dy), } : item));
+  return { ...pane, panel: { ...pane.panel, x: reference.panel.x, y: reference.panel.y }, texts: moved(pane.texts), controls: moved(pane.controls), ...(pane.unnamed && { unnamed: moved(pane.unnamed) }) };
 }
 
 // ---- pairing ----
@@ -480,13 +549,15 @@ function alignment(pairs, explained, add) {
  * one state, `level` being `small` or `wrong`, and what was not compared, as
  * `{ reason, count }`.
  */
-export function compareStructure(reference, pane) {
+export function compareStructure(reference, read) {
+  const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
   const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
   const [row] = reference.rows, [paneRow] = pane.rows;
   add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
+  placePanel(reference, read, add, notCompared);
 
   const wrapped = pairWrapped(...pairClipped(reference.texts, pane.texts, pane.canvas, notCompared));
   const equal = pairEqual(wrapped.reference, wrapped.pane);
@@ -503,8 +574,14 @@ export function compareStructure(reference, pane) {
   for (const t of cut.reference) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
   for (const t of cut.pane) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
 
-  const explained = arrangement(texts, add);
-  alignment(texts, explained, add);
+  // A panel lies over its page: rows and edges are those of one of the two.
+  const explained = new Set();
+  for (const layer of [true, false]) {
+    const own = texts.filter(([a]) => Boolean(a.inPanel) === layer);
+    const found = arrangement(own, add);
+    alignment(own, found, add);
+    for (const a of found) explained.add(a);
+  }
   for (const [a, b] of texts) {
     const name = textName(a);
     if (!explained.has(a)) {
@@ -538,7 +615,8 @@ export function compareStructure(reference, pane) {
     const resized = ['width', 'height'].some(size => placeLevel(b[size] - a[size]) === 'wrong');
     const interactive = INTERACTIVE.has(part.kind);
     places.push({ name, label, alone: interactive && resized, moves: [['x', a.x, b.x], ['y', a.y, b.y]] });
-    for (const size of ['width', 'height']) {
+    const whole = isPanel(a, reference.panel) && isPanel(b, pane.panel);
+    for (const size of whole ? [] : ['width', 'height']) {
       const how = placeLevel(b[size] - a[size]);
       if (interactive) add(name, size, a[size], b[size], how);
       else if (how) sizes.push({ name, label, property: size, expected: a[size], actual: b[size], level: how });

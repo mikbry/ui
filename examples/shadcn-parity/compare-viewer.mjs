@@ -93,6 +93,7 @@ function domControls(ids) {
         : { a: 'link', select: 'combobox', textarea: 'textbox' }[tag] ?? tag);
       out.push({
         row: id, index: window.__controls.push(el) - 1, acts, slot, native: tag === 'select',
+        picker: el.matches('[data-name=language-selector],[id$=language-selector]'),
         focusable: el.tabIndex >= 0,
         label: el.getAttribute('aria-label') || el.textContent.trim() || el.placeholder || el.value || el.title || '',
         kind: role ?? (tag === 'input' ? `input:${el.type}` : tag),
@@ -221,7 +222,7 @@ async function openBrowser({ withPage, evaluate }, deadline) {
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, { component, theme, rows: heights, split }) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -235,7 +236,8 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
 
   const width = options.width;
-  let height = heights.reduce((sum, row) => sum + row.height, 0);
+  // A `fixed` height is that of another pane, for a popup to have the same room in both.
+  let height = fixed ?? heights.reduce((sum, row) => sum + row.height, 0);
   const resize = () => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await resize();
   await park(page);
@@ -268,7 +270,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   await settle();
   let rows = await readRows();
   const bottom = Math.ceil(Math.max(0, ...rows.map(row => row.y + row.height)));
-  if (bottom > height) {
+  if (!fixed && bottom > height) {
     height = bottom;
     await resize();
     await settle();
@@ -379,6 +381,14 @@ function targetsOf(rows, controls, states) {
   }
   return targets;
 }
+
+/** Where the first popup control of a right-to-left example picks the language, the example's own, opened for structure only. */
+const ownPopups = (rows, controls) => rows.filter(row => row.id.includes('rtl')).flatMap(row => {
+  const own = controls.filter(c => c.row === row.id);
+  const popups = own.filter(c => c.popup);
+  const control = popups[0]?.picker && popups.find(c => !c.picker);
+  return control ? [{ state: 'open-own', n: 0, row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control) }] : [];
+});
 
 /** The control box grown by 10 px, clipped to the pane. */
 function regionAround(control, pane) {
@@ -521,9 +531,9 @@ const pictured = (context, results) => results.some(result => (context.options.p
 
 // ---- structure and text ----
 
-/** `{ page }` or `{ reason }`: a read that fails costs no pixel result. */
-async function pageOf(pane, before = null) {
-  try { return { page: await readPage(pane, pane.rows), before }; }
+/** `{ page }` or `{ reason }`: a read that fails costs no pixel result. `control` is the one that was opened. */
+async function pageOf(pane, before = null, control = null) {
+  try { return { page: await readPage(pane, pane.rows, control), before }; }
   catch (error) { return { reason: reasonOf(error, pane.where) }; }
 }
 
@@ -537,7 +547,10 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
   const reason = reference.reason ? `reference: ${reference.reason}` : pane.reason
     ?? (reads[0] ? (reads[1] ? null : `row missing in ${PANE_NAMES[renderer]}`) : 'row missing in reference');
-  out.structure.push({ ...entry, ...(reason ? { reason } : compareStructure(...reads)) });
+  // The window of an opened pane, and that of the pane where it is another.
+  const [had, has] = [reference, pane].map(read => read.page?.window);
+  const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
+  out.structure.push({ ...entry, ...windows, ...(reason ? { reason } : compareStructure(...reads)) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
@@ -684,11 +697,12 @@ async function openJob(context, worker, job, out) {
   const { component, theme } = job;
   const where = `${component} ${theme} open:`;
   const push = (example, renderer, result) => out.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
-  const load = async pane => loadPane(context, await worker.page(), pane, job);
+  const load = async (pane, window) => loadPane(context, await worker.page(), pane, { ...job, window });
   let targets, loaded;
   try {
     loaded = await load('reference');
-    targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
+    const controls = await loaded.controls();
+    targets = [...targetsOf(loaded.rows, controls, ['open']), ...ownPopups(loaded.rows, controls)];
   } catch (error) {
     const reason = reasonOf(error, where);
     for (const renderer of job.renderers) {
@@ -701,7 +715,9 @@ async function openJob(context, worker, job, out) {
     const id = target.row.id;
     const renderers = job.renderers.filter(renderer => context.wants(renderer, component, id, theme, 'open-0'));
     if (!renderers.length) continue;
-    let reference, popup, expectedOpen, expectedChosen = null;
+    // The example's own popup of a right-to-left example has no pixel result.
+    const measures = target.state === 'open';
+    let reference, popup, height, expectedOpen, expectedChosen = null;
     try {
       if (!loaded) loaded = await load('reference');
       const controls = await loaded.controls();
@@ -712,12 +728,13 @@ async function openJob(context, worker, job, out) {
       const before = await pageOf(loaded);
       reference = { rest, state: await openedPane(loaded, component, control, rest) };
       popup = await loaded.page.evaluate(POPUP_BOX);
-      expectedOpen = before.reason ? before : await pageOf(loaded, before.page);
+      height = loaded.height;
+      expectedOpen = before.reason ? before : await pageOf(loaded, before.page, control);
     } catch (error) {
       const reason = reasonOf(error, where);
       for (const renderer of renderers) {
-        push(id, renderer, notMeasured(`reference: ${reason}`));
-        structureOf(context, out, job, id, 'open', renderer, { reason }, {});
+        if (measures) push(id, renderer, notMeasured(`reference: ${reason}`));
+        structureOf(context, out, job, id, target.state, renderer, { reason }, {});
       }
       loaded = null;
       continue;
@@ -727,7 +744,7 @@ async function openJob(context, worker, job, out) {
     if (opened.status !== 'not-applicable' && isList(id, expectedOpen)) expectedChosen = await chosenOf(loaded, expectedOpen.before);
     loaded = null;
     if (opened.status === 'not-applicable') {
-      for (const renderer of renderers) push(id, renderer, opened);
+      if (measures) for (const renderer of renderers) push(id, renderer, opened);
       continue;
     }
     const images = { reference: reference.state };
@@ -735,17 +752,23 @@ async function openJob(context, worker, job, out) {
     for (const renderer of renderers) {
       let result, pane = null, read = null, before = null;
       try {
-        pane = await load(renderer);
-        const control = findControl(target, pane, await pane.controls());
+        pane = await load(renderer, height);
+        let control = findControl(target, pane, await pane.controls());
+        // Below that window it cannot be pressed: the pane has its own, and the panels are not compared.
+        if (control && centre(control).y >= pane.height) {
+          pane = await load(renderer);
+          control = findControl(target, pane, await pane.controls());
+        }
         if (!control) throw new PaneError(`control not found in ${PANE_NAMES[renderer]}`);
         // The browser draws this popup outside the page: no capture can show it.
         if (control.native) throw new PaneError('a native select opens outside the page');
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
+        await pane.page.evaluate(MARK_VISIBLE);
         const rest = await pane.stable(wholeOf(pane));
         if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
         before = await pageOf(pane);
         const state = fit(await openedPane(pane, component, control, rest));
-        read = before.reason ? before : await pageOf(pane, before.page);
+        read = before.reason ? before : await pageOf(pane, before.page, control);
         images[renderer] = state;
         const own = { rest: fit(rest), state };
         result = compareState('open', reference, own, popup);
@@ -756,13 +779,13 @@ async function openJob(context, worker, job, out) {
       } catch (error) {
         result = notMeasured(reasonOf(error, where));
       }
-      push(id, renderer, result);
+      if (measures) push(id, renderer, result);
       // A pane that could not be opened says so in place of its read.
       read ??= { reason: result.reason ?? 'not reached' };
-      structureOf(context, out, job, id, 'open', renderer, expectedOpen, read);
+      structureOf(context, out, job, id, target.state, renderer, expectedOpen, read);
       if (expectedChosen) structureOf(context, out, job, id, 'chosen', renderer, expectedChosen, read.page ? await chosenOf(pane, before.page) : read);
     }
-    if (pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
+    if (measures && pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
   }
 }
 

@@ -18,7 +18,7 @@ export function domRows(ids) {
 }
 
 // Runs in the page, on its elements.
-function readDom(parse, paintedStyle, skip) {
+function readDom(parse, paintedStyle, skip, opened) {
   const colour = (value, opacity) => {
     const [r, g, b, a] = parse([value])[0];
     return [...[r, g, b].map(v => Math.round(v * 255)), Math.round(a * opacity * 1000) / 1000];
@@ -261,8 +261,23 @@ function readDom(parse, paintedStyle, skip) {
     const r = placed(el);
     if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
   }
+  // The panel of the control `opened`: of what paints and was not visible before (`__before`), the
+  // largest of the outermost, without what covers the window and what is within the control.
+  let panel = null;
+  if (opened) {
+    const within = r => r.x >= opened.x - 2 && r.y >= opened.y - 2 && r.right <= opened.x + opened.width + 2 && r.bottom <= opened.y + opened.height + 2;
+    const found = new Set([...document.querySelectorAll('body *')].filter(el => {
+      if (window.__before.has(el) || el.ownerSVGElement) return false;
+      const r = placed(el);
+      return r && !within(r) && r.width * r.height < 0.9 * innerWidth * innerHeight && shown(el) && paints(el);
+    }));
+    const outermost = el => { for (let node = el.parentElement; node; node = node.parentElement) if (found.has(node)) return false; return true; };
+    for (const r of [...found].filter(outermost).map(el => el.getBoundingClientRect())) {
+      if (r.width * r.height > (panel ? panel.width * panel.height : 0)) panel = box(r);
+    }
+  }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, ...(opened && { panel }) };
 }
 
 // Runs in the canvas page: what the canvas paints.
@@ -302,22 +317,34 @@ function readCanvas(api) {
     }
   }
   const rows = JSON.parse(api.debug_example_rows()).map(place);
-  return { rows, texts, controls };
+  // The panel of what is open: the front overlay, or the open list of a Select.
+  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
+  const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
+    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0];
+  return { rows, texts, controls, panel: overlay ? place(overlay) : null };
 }
 
-const DOM = skip => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)})`;
+const DOM = (skip, opened) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)})`;
 // The rows with the texts and controls: opening or choosing can move and grow a row.
-const DOM_PAGE = ids => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('')} })`;
+const DOM_PAGE = (ids, opened) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened)} })`;
 
 /**
  * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
- * the pane when it was loaded, of which only the ids are used.
+ * the pane when it was loaded, of which only the ids are used. With `control`, the
+ * box of the control that was opened, it also states that box, the box of its
+ * `panel` and the `window`.
  */
-export async function readPage(pane, rows) {
-  if (!pane.canvas) return pane.page.evaluate(DOM_PAGE(rows.map(row => row.id)));
+export async function readPage(pane, rows, control = null) {
+  const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
+  const open = opened && { opened, window: { width: pane.width, height: pane.height } };
+  if (!pane.canvas) return { ...await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened)), ...open };
   const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
-  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN));
-  return { canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls] };
+  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened));
+  return {
+    canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls],
+    // What the canvas has no overlay for is the page's own, as the calendar of a Date Picker.
+    ...(open && { ...open, panel: canvas.panel ?? over.panel }),
+  };
 }

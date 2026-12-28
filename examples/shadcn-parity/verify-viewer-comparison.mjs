@@ -186,6 +186,28 @@ try {
     allUnmeasured(got, 'dom', 'pane did not load in time');
   });
 
+  // The reference as the pane, its panel moved.
+  const panelOf = async css => {
+    const got = await run({ components: ['popover'], states: ['open'], dom: css ? { script: style(`[data-slot="popover-content"] { ${css} }`) } : {} });
+    const open = of(got.structure, 'dom').find(r => r.example === 'demo' && r.state === 'open');
+    assert.ok(open?.findings, open?.reason ?? 'the popover was not opened');
+    assert.ok(open.window && !open.paneWindow, 'the two panes had other windows');
+    return open.findings.filter(f => f.part === 'panel');
+  };
+
+  await check('a panel moved to the other side of its control is named', async () => {
+    assert.deepEqual(await panelOf(''), []);
+    // Above the first row it leaves the window too.
+    const side = (await panelOf('translate: 0 calc(-100% - 44px)')).find(f => f.property === 'side');
+    assert.deepEqual([side?.property, side?.expected, side?.actual, side?.level], ['side', 'below', 'above', 'wrong']);
+  });
+
+  await check('a panel moved 12 px along its control is named, and its parts are compared within it', async () => {
+    const found = await panelOf('translate: 12px 0');
+    assert.ok(found.length === 1 && found[0].property === 'offset' && Math.round(found[0].actual - found[0].expected) === 12 && found[0].level === 'wrong',
+      found.map(describeFinding).join('\n') || 'no finding');
+  });
+
   await check('a reference that cannot be opened is listed with its reason in structure and text', async () => {
     const openOf = (got, list, renderer) => of(list, renderer).filter(r => r.state === 'open');
     const listed = async (expected, reason) => {

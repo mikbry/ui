@@ -311,6 +311,29 @@ element paints behind it is not seen. A field's value that the field itself cuts
 is stated whole. The rules are in
 [viewer-structure.mjs](viewer-structure.mjs).
 
+Opened, both sides also state the box of the control that was opened and that of
+its panel: the largest of the outermost new boxes that paint something, without
+what covers the window; on the canvas the front overlay or the open list of a
+Select, and without one the same of the page's elements over the canvas. Named are the side of the control
+that the panel is on (above, below, left, right, over), its alignment (start,
+centre, end), the gap, the offset along the shared edge and the size of the
+panel: one that opens above and is higher than the reference's also stands
+higher, with the same gap. Another side or
+alignment is `wrong`; a distance has the tolerances of places. A panel over an
+edge of the window is `wrong` where the reference's is not. What appeared inside
+a panel is compared relative to the panel, so a displaced panel is one finding
+and not one for each of its parts. A panel that the window places on both sides,
+in its middle as a dialog or along a whole side as a sheet, does not follow its
+control: its size is compared, and its parts. The pane gets the window of the
+reference, stated as `window` in the result, because the room decides the side a
+panel takes. Where the control lies below that window the pane has its own,
+stated as `paneWindow`, and the panels are not placed.
+
+The first popup of a right-to-left example picks the language. The example's own
+popup is also opened, as the state `open-own`, for structure and text only: it has
+no pixel result and no key in the lock. That is one more page load of the
+reference and of each renderer, per such example and theme.
+
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of
