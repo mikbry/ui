@@ -69,6 +69,8 @@ const SET_VALUE: u32 = 3;
 const INSERT: u32 = 4;
 const DELETE: u32 = 5;
 const SELECT: u32 = 6;
+const ADD_SELECTION: u32 = 7;
+const REMOVE_SELECTION: u32 = 8;
 
 /// The bits of `RawNode::states`, in the order `bridge.c` names them.
 const DISABLED: u32 = 1 << 0;
@@ -144,6 +146,14 @@ impl Bus {
                     }),
                     DELETE => Some(Asked::Delete { start, end }),
                     SELECT => Some(Asked::Select { start, end }),
+                    ADD_SELECTION => Some(Asked::AddSelection {
+                        start,
+                        end,
+                        selected: request.length != 0,
+                    }),
+                    REMOVE_SELECTION => Some(Asked::RemoveSelection {
+                        selected: request.length != 0,
+                    }),
                     _ => None,
                 });
                 let accepted = asked.is_some_and(|asked| take(request.id, asked));

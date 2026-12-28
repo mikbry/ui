@@ -191,6 +191,16 @@ pub(super) enum Asked<'a> {
         start: i32,
         end: i32,
     },
+    /// Select, where there is no selection. `selected` is what the frame shows.
+    AddSelection {
+        start: i32,
+        end: i32,
+        selected: bool,
+    },
+    /// Collapse the selection to the caret.
+    RemoveSelection {
+        selected: bool,
+    },
 }
 
 /// The offsets stay as they were asked: they are of the text that the write
@@ -229,12 +239,23 @@ fn written(asked: &Asked<'_>) -> Option<Write> {
             replace(at, at, &text[..taken])
         }
         Asked::Delete { start, end: to } => replace(offset(start)?, end(to)?, ""),
-        Asked::Select { start, end: to } => {
+        Asked::RemoveSelection { .. } => Write::RemoveSelection,
+        Asked::Select { start, end: to } | Asked::AddSelection { start, end: to, .. } => {
             let (start, to) = (offset(start)?, end(to)?);
-            Write::Select {
-                location: start.min(to),
-                length: start.abs_diff(to),
-                unit: TextUnit::Chars,
+            let (location, length) = (start.min(to), start.abs_diff(to));
+            let unit = TextUnit::Chars;
+            if matches!(asked, Asked::Select { .. }) {
+                Write::Select {
+                    location,
+                    length,
+                    unit,
+                }
+            } else {
+                Write::AddSelection {
+                    location,
+                    length,
+                    unit,
+                }
             }
         }
     })
@@ -258,6 +279,16 @@ pub(super) fn admit(
             let (Some(generation), Some(write)) = (writing, written(&asked)) else {
                 return false;
             };
+            // The frame's own "no" holds while nothing asked of the editor
+            // is still to show: else the write decides when it is made.
+            let nothing_to_do = matches!(
+                asked,
+                Asked::AddSelection { selected: true, .. }
+                    | Asked::RemoveSelection { selected: false }
+            );
+            if nothing_to_do && !inbox.awaits(generation, id) {
+                return false;
+            }
             // The caller asks for the frame that will make the write.
             return inbox.write(generation, id, write, || true).is_ok();
         }

@@ -481,3 +481,49 @@ fn the_bridge_has_the_limits_of_the_queue() {
         assert!(bridge.contains(&line), "{line}");
     }
 }
+
+/// An editor has one selection, and both calls see what the writes queued
+/// before them leave.
+#[test]
+fn a_selection_is_added_and_removed_in_the_order_of_the_queue() {
+    let mut owner = editors(Mikui::new().child(TextField::new("abcd").accessible_name("Name")));
+    let mut clients = Told::default();
+    let id = editor(&told(&mut owner, &mut clients), "Name").0.id;
+    let mut shown = |owner: &mut Owner| {
+        let frame = told(owner, &mut clients);
+        let (_, text) = editor(&frame, "Name");
+        (text.selection, text.caret)
+    };
+    let select = |start, end| Asked::Select { start, end };
+    let add = |start, end, selected| Asked::AddSelection {
+        start,
+        end,
+        selected,
+    };
+    let remove = |selected| Asked::RemoveSelection { selected };
+
+    // Nothing is selected and nothing waits: the frame answers.
+    assert!(!ask(&owner, id, remove(false)));
+    // The caret is the one the editor has when the request runs.
+    assert!(ask(&owner, id, select(0, 2)));
+    assert!(ask(&owner, id, remove(false)));
+    assert_eq!(shown(&mut owner), ((2, 2), 2));
+
+    // Queued, and nothing to do by then: there is a selection.
+    assert!(ask(&owner, id, select(1, 3)));
+    assert!(ask(&owner, id, add(0, 4, false)));
+    assert_eq!(shown(&mut owner), ((1, 3), 3));
+    assert!(!ask(&owner, id, add(0, 4, true)));
+
+    assert!(ask(&owner, id, remove(true)));
+    assert!(ask(&owner, id, add(0, 1, true)));
+    assert_eq!(shown(&mut owner), ((0, 1), 1));
+    assert!(ask(&owner, id, remove(true)));
+    assert_eq!(shown(&mut owner), ((1, 1), 1));
+
+    // A write that is made and not yet shown leaves the frame out of date too.
+    assert!(ask(&owner, id, select(0, 3)));
+    owner.change(|_| {});
+    assert!(ask(&owner, id, remove(false)));
+    assert_eq!(shown(&mut owner), ((3, 3), 3));
+}

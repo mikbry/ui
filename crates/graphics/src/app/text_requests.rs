@@ -4,8 +4,8 @@
 use mikui_core::components::view_input::EditorProjection;
 use mikui_core::components::ViewUpdate;
 use mikui_core::text_access::{
-    edit_text, editor_state, replace_range, select_range, ShownText, TextAccess, TextAccessOutcome,
-    TextUnit,
+    add_selection, edit_text, editor_state, remove_selection, replace_range, select_range,
+    ShownText, TextAccess, TextAccessOutcome, TextUnit,
 };
 use mikui_runtime::NodeId;
 
@@ -25,6 +25,23 @@ pub(super) enum TextWrite<'a> {
         length: usize,
         unit: TextUnit,
     },
+    /// `Select`, unless there is a selection by then.
+    // AT-SPI alone asks for this and the next.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    AddSelection {
+        location: usize,
+        length: usize,
+        unit: TextUnit,
+    },
+    /// Collapse the selection that there is by then to its caret.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    RemoveSelection,
     /// Replace a range, counted as for `Select`, as one write.
     // Only a host's queue asks for it, and the AppKit host has none.
     #[cfg_attr(
@@ -74,6 +91,12 @@ impl WgpuApp {
                     length,
                     unit,
                 } => select_range(tree, node, location, length, unit),
+                TextWrite::AddSelection {
+                    location,
+                    length,
+                    unit,
+                } => add_selection(tree, node, location, length, unit),
+                TextWrite::RemoveSelection => remove_selection(tree, node),
                 TextWrite::ReplaceRange {
                     start,
                     end,

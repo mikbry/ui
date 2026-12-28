@@ -580,7 +580,7 @@ fn the_input_method_is_switched_off_and_on_in_order_with_a_logical_caret() {
     let areas = Rc::new(RefCell::new(Vec::new()));
     let laid_out = Rc::clone(&areas);
     let mut platform = TestPlatform::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         platform.push_event(PlatformEvent::Waiting);
     }
     let calls = run(
@@ -613,7 +613,8 @@ fn the_input_method_is_switched_off_and_on_in_order_with_a_logical_caret() {
                     core.borrow_mut().tree_mut().focus_text_field(second);
                     app.reset_native_text_field_ime(Some(second));
                 }),
-                3 => act(shell, &mut context, calls, |app| {
+                // Linux takes the turn between for the second field.
+                4 => act(shell, &mut context, calls, |app| {
                     app.reset_native_text_field_ime(None);
                 }),
                 _ => {}
@@ -854,6 +855,8 @@ fn the_platform_is_told_of_a_password_before_its_input_method_goes_on() {
                     let field = field_at(core.borrow().tree(), nth);
                     app.pending_ime_target = Some(Some(field));
                     app.flush_native_text_field_ime();
+                    // The next turn, for a system that waits one.
+                    app.flush_native_text_field_ime();
                 });
             }
         }),
@@ -871,4 +874,74 @@ fn the_platform_is_told_of_a_password_before_its_input_method_goes_on() {
         told,
         ["normal", "on", "off", "password", "on", "off", "normal", "on"]
     );
+}
+
+/// What the window was told of its input method and of frames, in order.
+fn ime_calls(calls: &Calls) -> Vec<&'static str> {
+    std::mem::take(&mut *calls.borrow_mut())
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Ime(_, true) => Some("on"),
+            Call::Ime(_, false) => Some("off"),
+            Call::Redraw => Some("redraw"),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_hosted_window_on_linux_waits_a_turn_between_two_sessions() {
+    for (system, waits) in [("linux", true), ("macos", false), ("windows", false)] {
+        let mut shell = Shell::for_platform(system).expect("a host");
+        let calls = Calls::default();
+        let seen = Rc::clone(&calls);
+        let application = Application::new().window(field_window(&Rc::default()));
+        application
+            .run_on(&mut TestPlatform::new(), move |mut context| {
+                if *context.event != PlatformEvent::Started {
+                    return;
+                }
+                // What the loop's waiting turn runs.
+                let turn = |app: &mut WgpuApp| {
+                    app.on_about_to_wait_tick();
+                };
+                let focus = |app: &mut WgpuApp, nth: usize| {
+                    let core = app.core().expect("core");
+                    let field = field_at(core.borrow().tree(), nth);
+                    core.borrow_mut().tree_mut().focus_text_field(field);
+                    app.reset_native_text_field_ime(Some(field));
+                };
+                act(&mut shell, &mut context, &seen, |app| {
+                    focus(app, 0);
+                    turn(app);
+                });
+                assert!(ime_calls(&seen).contains(&"on"), "{system}");
+
+                act(&mut shell, &mut context, &seen, |app| {
+                    focus(app, 1);
+                    turn(app);
+                });
+                let mut moved = ime_calls(&seen);
+                moved.retain(|&call| call != "redraw" || waits);
+                if !waits {
+                    // The new field's caret area follows.
+                    assert_eq!(moved[..2], ["off", "on"], "{system}");
+                    return;
+                }
+                // Off alone, and a frame asked for, which brings the next turn.
+                assert_eq!(moved, ["off", "redraw"], "{system}");
+                // That frame tells no caret, which would turn it on again.
+                act(&mut shell, &mut context, &seen, |app| {
+                    app.own_window_event(WindowEvent::RedrawRequested, &mut None);
+                });
+                assert!(!ime_calls(&seen).contains(&"on"), "{system}");
+                act(&mut shell, &mut context, &seen, |app| {
+                    // The commit of the editor that was left.
+                    assert!(!app.apply_text_field_ime(Ime::Commit("late".into())));
+                    turn(app);
+                });
+                assert!(ime_calls(&seen).contains(&"on"), "{system}");
+            })
+            .expect("run");
+    }
 }

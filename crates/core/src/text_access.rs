@@ -237,6 +237,48 @@ pub fn select_clusters(
     edit_text(tree, id, TextAccess::SetSelection { anchor, caret })
 }
 
+/// [`select_range`] where nothing is selected, as an editor has one selection:
+/// else nothing changes.
+pub fn add_selection(
+    tree: &mut AppTree,
+    id: NodeId,
+    location: usize,
+    length: usize,
+    unit: TextUnit,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let (caret, anchor) = pending_selection(tree, id)?;
+    if caret != anchor {
+        return Ok(TextAccessOutcome::Unchanged);
+    }
+    select_range(tree, id, location, length, unit)
+}
+
+/// Collapse the selection to the caret. Without one, nothing changes.
+pub fn remove_selection(
+    tree: &mut AppTree,
+    id: NodeId,
+) -> Result<TextAccessOutcome, TextAccessRefusal> {
+    let (caret, anchor) = pending_selection(tree, id)?;
+    if caret == anchor {
+        return Ok(TextAccessOutcome::Unchanged);
+    }
+    let access = TextAccess::SetSelection {
+        anchor: caret,
+        caret,
+    };
+    edit_text(tree, id, access)
+}
+
+/// Caret and anchor, in bytes, of the text that a write would change.
+fn pending_selection(tree: &AppTree, id: NodeId) -> Result<(usize, usize), TextAccessRefusal> {
+    let editor = Editor::read(tree, id).ok_or(TextAccessRefusal::NotAnEditor)?;
+    let (text, caret, anchor) =
+        tree.pending_text(id)
+            .unwrap_or((editor.text, editor.caret, editor.anchor));
+    let (_, caret, anchor) = clamped(editor.multiline, (&text, caret, anchor));
+    Ok((caret, anchor.unwrap_or(caret)))
+}
+
 /// Replace from `start` to `end` with `text`, counted and moved to clusters as
 /// by [`select_range`]. Ends past the text are its end, and ends given the
 /// other way round are swapped. The range is of the text that the editor holds

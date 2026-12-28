@@ -189,7 +189,7 @@ fn read(editor: &NativeEditor) -> Option<(String, usize, Option<usize>)> {
         ),
         NativeEditor::Area(area) => (area.value(), render::read_textarea_selection(area).ok()?),
     };
-    let (caret, anchor) = selection.byte_offsets(&value);
+    let (caret, anchor) = selection.whole_characters(&value).byte_offsets(&value);
     Some((value, caret, anchor))
 }
 

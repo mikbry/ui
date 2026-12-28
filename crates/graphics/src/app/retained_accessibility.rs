@@ -146,6 +146,7 @@ impl Inbox {
             self.admissions = Some(providers.admissions.clone());
             let editors = providers.editors.clone();
             self.writes.editors = Some((providers.admissions.clone(), editors));
+            self.writes.published();
         }
     }
 

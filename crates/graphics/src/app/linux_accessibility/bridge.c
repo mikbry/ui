@@ -217,7 +217,8 @@ _Static_assert(sizeof(MikuiAtspiRequest) ==
                "MikuiAtspiRequest differs from RawRequest in bridge.rs");
 
 // The kinds, as bridge.rs names them.
-enum { ASK_FOCUS = 1, ASK_PRESS, ASK_SET_VALUE, ASK_INSERT, ASK_DELETE, ASK_SELECT };
+enum { ASK_FOCUS = 1, ASK_PRESS, ASK_SET_VALUE, ASK_INSERT, ASK_DELETE, ASK_SELECT,
+       ASK_ADD_SELECTION, ASK_REMOVE_SELECTION };
 
 // One object of a frame as the caller hands it over. Everything it points to is
 // copied before mikui_atspi_add returns. An ID of 0, the frame's, is no
@@ -972,13 +973,15 @@ static void text_call(Bus *bus, Node *node, const char *method, GVariant *params
         else defer_select(bus, node, start, end, invocation);
     } else if (EQ(method, "AddSelection")) {
         g_variant_get(params, "(ii)", &start, &end);
-        // There is one selection only.
-        if (selected) return_boolean(invocation, FALSE);
-        else defer_select(bus, node, start, end, invocation);
+        // There is one selection only. Whether there is one now is the
+        // caller's to say, who knows what still waits; `length` is the frame's.
+        defer(bus, node, (MikuiAtspiRequest){ .kind = ASK_ADD_SELECTION, .start = start,
+              .end = end, .length = selected }, invocation);
     } else if (EQ(method, "RemoveSelection")) {
         g_variant_get(params, "(i)", &n);
-        if (n || !selected) return_boolean(invocation, FALSE);
-        else defer_select(bus, node, node->caret, node->caret, invocation);
+        if (n) return_boolean(invocation, FALSE);
+        else defer(bus, node, (MikuiAtspiRequest){ .kind = ASK_REMOVE_SELECTION,
+                   .length = selected }, invocation);
     } else if (EQ(method, "GetText")) {
         g_variant_get(params, "(ii)", &start, &end);
         g_autofree char *part = slice(node, start, end == -1 ? (gint64)node->length : end);

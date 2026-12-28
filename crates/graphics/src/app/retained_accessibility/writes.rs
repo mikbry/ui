@@ -3,7 +3,7 @@
 //! [`WgpuApp::write_editor_text`].
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -38,6 +38,23 @@ pub(in crate::app) enum Write {
         length: usize,
         unit: TextUnit,
     },
+    /// `Select`, unless the editor has a selection when this is made. AT-SPI
+    /// alone asks for this and the next.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    AddSelection {
+        location: usize,
+        length: usize,
+        unit: TextUnit,
+    },
+    /// Collapse the selection to the caret that the editor has then.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )]
+    RemoveSelection,
     /// Replace from `start` to `end`, counted as for `Select` in the text that
     /// the editor holds when the write is made: an earlier write in the queue
     /// has changed it by then. During a composition it is held, so a
@@ -71,6 +88,16 @@ impl Write {
                 length,
                 unit,
             },
+            &Self::AddSelection {
+                location,
+                length,
+                unit,
+            } => TextWrite::AddSelection {
+                location,
+                length,
+                unit,
+            },
+            Self::RemoveSelection => TextWrite::RemoveSelection,
             &Self::ReplaceRange {
                 start,
                 end,
@@ -149,6 +176,8 @@ pub(super) struct Writes {
     /// the next frame. An empty tree or a closed window drops them.
     pub(super) editors: Option<(Arc<Admissions>, Arc<Editors>)>,
     queue: VecDeque<Queued>,
+    /// Editors with a write that the last published frame may not show.
+    unshown: HashSet<NodeId>,
     /// How many writes came before the pending action.
     pub(super) before_action: usize,
 }
@@ -161,10 +190,30 @@ impl Writes {
     pub(super) fn clear(&mut self) {
         self.editors = None;
         self.queue.clear();
+        self.unshown.clear();
+    }
+
+    /// A frame is published: it shows all but what still waits.
+    pub(super) fn published(&mut self) {
+        self.unshown = self.queue.iter().map(|queued| queued.node).collect();
     }
 }
 
 impl Inbox {
+    /// Whether the frame `generation` may be out of date for the editor `id`.
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "linux-accessibility"))),
+        allow(dead_code)
+    )] // AT-SPI alone asks.
+    pub(in crate::app) fn awaits(&self, generation: &Arc<Admissions>, id: u64) -> bool {
+        self.writes
+            .editors
+            .as_ref()
+            .filter(|(current, _)| Arc::ptr_eq(current, generation))
+            .and_then(|(_, editors)| editors.0.get(&id))
+            .is_some_and(|editor| self.writes.unshown.contains(&editor.node))
+    }
+
     /// Queue `write` for the editor `id` of the frame `generation`, and wake
     /// the owner. Nothing stays queued when this refuses.
     #[cfg_attr(
@@ -198,7 +247,7 @@ impl Inbox {
             return Err(WriteRefusal::Disabled);
         }
         match &write {
-            Write::Select { .. } => {}
+            Write::Select { .. } | Write::AddSelection { .. } | Write::RemoveSelection => {}
             _ if !editor.writable => return Err(WriteRefusal::ReadOnly),
             Write::SetValue(text)
             | Write::ReplaceSelection(text)
@@ -217,11 +266,13 @@ impl Inbox {
             node: editor.node,
             write,
         };
+        let node = queued.node;
         self.writes.queue.push_back(queued);
         if !wake() {
             self.writes.queue.pop_back();
             return Err(WriteRefusal::WakeFailed);
         }
+        self.writes.unshown.insert(node);
         Ok(())
     }
 }

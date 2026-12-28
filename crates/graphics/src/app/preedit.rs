@@ -29,6 +29,8 @@ pub(super) struct TextFieldPreedit {
     pub(super) state: TextEditState,
     pub(super) show_caret: bool,
     pub(super) visible: bool,
+    /// Hidden by an update to nothing, not by an end: the turn's end keeps it.
+    pub(super) emptied: bool,
 }
 
 pub(super) struct AreaPreedit {
@@ -155,6 +157,7 @@ impl WgpuApp {
             state,
             show_caret,
             visible: true,
+            emptied: false,
         });
     }
 
@@ -188,6 +191,7 @@ impl WgpuApp {
             state: TextEditState::new(""),
             show_caret: true,
             visible: true,
+            emptied: false,
         });
     }
 

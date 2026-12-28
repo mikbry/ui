@@ -1363,7 +1363,7 @@ static void text_writes(void) {
     publish_editors(bus);
     g_autoptr(GPtrArray) calls = g_ptr_array_new_with_free_func(g_free);
     taken = calls;
-    // Kinds: 3 set, 4 insert, 5 delete, 6 select.
+    // Kinds: 3 set, 4 insert, 5 delete, 6 select, 7 add and 8 remove a selection.
     assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "SetTextContents",
                  g_variant_new("(s)", "h\xc3\xa9"), "3 1 0 0 0 h\xc3\xa9");
     assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "InsertText",
@@ -1380,13 +1380,17 @@ static void text_writes(void) {
                  g_variant_new("(iii)", 1, 0, 1), NULL);
     assert_asked(bus, peer, NODE(1), TEXT, "SetSelection",
                  g_variant_new("(iii)", -1, 0, 1), NULL);
-    assert_asked(bus, peer, NODE(1), TEXT, "AddSelection", g_variant_new("(ii)", 0, 1), NULL);
+    // Whether there is a selection is the caller's to decide, in the order of its
+    // queue: each call is handed over, with what the frame shows as its length.
+    assert_asked(bus, peer, NODE(1), TEXT, "AddSelection",
+                 g_variant_new("(ii)", 0, 1), "7 1 0 1 1 ");
     assert_asked(bus, peer, NODE(2), TEXT, "AddSelection",
-                 g_variant_new("(ii)", 0, 1), "6 2 0 1 0 ");
+                 g_variant_new("(ii)", 0, 1), "7 2 0 1 0 ");
     assert_asked(bus, peer, NODE(1), TEXT, "RemoveSelection",
-                 g_variant_new("(i)", 0), "6 1 3 3 0 ");
+                 g_variant_new("(i)", 0), "8 1 0 0 1 ");
+    assert_asked(bus, peer, NODE(2), TEXT, "RemoveSelection",
+                 g_variant_new("(i)", 0), "8 2 0 0 0 ");
     assert_asked(bus, peer, NODE(1), TEXT, "RemoveSelection", g_variant_new("(i)", 1), NULL);
-    assert_asked(bus, peer, NODE(2), TEXT, "RemoveSelection", g_variant_new("(i)", 0), NULL);
     assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "CutText",
                  g_variant_new("(ii)", 0, 1), NULL);
     assert_asked(bus, peer, NODE(1), EDITABLE_TEXT, "PasteText", g_variant_new("(i)", 0), NULL);
@@ -1432,6 +1436,25 @@ static void text_writes(void) {
     for (int i = 0; i < 3; i++) {
         g_assert_no_error(replies[i].error);
         g_variant_unref(replies[i].value);
+    }
+
+    // A selection and its removal before the next frame, on an editor whose
+    // frame shows none: both reach the caller, in order.
+    g_ptr_array_set_size(calls, 0);
+    Reply both[2] = { { 0 } };
+    send_call(bus, peer, NODE(2), TEXT, "SetSelection", g_variant_new("(iii)", 0, 0, 1), &both[0]);
+    send_call(bus, peer, NODE(2), TEXT, "RemoveSelection", g_variant_new("(i)", 0), &both[1]);
+    while (!both[0].done || !both[1].done) {
+        take(bus);
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(calls->len, ==, 2);
+    g_assert_cmpstr(g_ptr_array_index(calls, 0), ==, "6 2 0 1 0 ");
+    g_assert_cmpstr(g_ptr_array_index(calls, 1), ==, "8 2 0 0 0 ");
+    for (int i = 0; i < 2; i++) {
+        g_assert_no_error(both[i].error);
+        g_variant_unref(both[i].value);
     }
     taken = NULL;
     unexport(bus, peer);

@@ -208,6 +208,8 @@ impl State {
                 // after the input method is off.
                 #[cfg(target_os = "macos")]
                 crate::app::macos_ime::discard_marked_text(&window);
+                #[cfg(target_os = "linux")]
+                crate::app::wayland_ime::finish_session(&window);
             }
         }
         // A caret that is being left stays where it was.

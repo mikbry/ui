@@ -8,8 +8,9 @@ use mikui_core::components::view_input::EditorProjection;
 use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
 use mikui_core::platform::{apply_composition, CompositionEvent};
 use mikui_core::text_access::{
-    edit_text, editor_state, replace_range, select_clusters, select_range, ShownText, TextAccess,
-    TextAccessOutcome as Outcome, TextAccessRefusal as Refusal, TextUnit,
+    add_selection, edit_text, editor_state, remove_selection, replace_range, select_clusters,
+    select_range, ShownText, TextAccess, TextAccessOutcome as Outcome,
+    TextAccessRefusal as Refusal, TextUnit,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
@@ -684,5 +685,40 @@ fn a_tools_selection_in_bytes_takes_whole_clusters_and_keeps_its_direction() {
             })
             .unwrap();
         assert_eq!(editor.selected(), 1..1, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_selection_is_added_only_where_there_is_none_and_removed_to_the_caret() {
+    for kind in EDITORS {
+        for composing in [false, true] {
+            let mut editor = editor(kind, "abcd", false, "");
+            if composing {
+                editor.compose("abcdに");
+            }
+            let made = if composing {
+                Outcome::Held
+            } else {
+                Outcome::Changed
+            };
+            let id = editor.id;
+            let add = |editor: &mut Editor, at, length| {
+                add_selection(editor.app.tree_mut(), id, at, length, TextUnit::Chars)
+            };
+            assert_eq!(add(&mut editor, 1, 2), Ok(made), "{kind:?} {composing}");
+            // There is one selection only.
+            assert_eq!(add(&mut editor, 0, 4), Ok(Outcome::Unchanged));
+            assert_eq!(remove_selection(editor.app.tree_mut(), id), Ok(made));
+            assert_eq!(
+                remove_selection(editor.app.tree_mut(), id),
+                Ok(Outcome::Unchanged)
+            );
+            // The caret stayed at the end of the selection.
+            editor.write(TextAccess::ReplaceSelection("!")).unwrap();
+            if composing {
+                editor.end(false);
+            }
+            assert_eq!(editor.text(), "abc!d", "{kind:?} {composing}");
+        }
     }
 }

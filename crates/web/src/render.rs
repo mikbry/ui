@@ -8094,6 +8094,20 @@ impl InputSelection {
         }
     }
 
+    /// A browser takes an offset inside a surrogate pair, and `byte_offsets`
+    /// moves it up. Move a start down first, so that a range takes the whole
+    /// character and a caret goes to its start.
+    pub(crate) fn whole_characters(mut self, value: &str) -> Self {
+        let unit = value.encode_utf16().nth(self.start as usize);
+        if unit.is_some_and(|unit| (0xDC00..0xE000).contains(&unit)) {
+            if self.end == self.start {
+                self.end -= 1;
+            }
+            self.start -= 1;
+        }
+        self
+    }
+
     pub(crate) fn byte_offsets(&self, value: &str) -> (usize, Option<usize>) {
         let start = utf16_offset_to_byte_offset(value, self.start as usize);
         let end = utf16_offset_to_byte_offset(value, self.end as usize);

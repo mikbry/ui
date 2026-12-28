@@ -71,9 +71,15 @@ Input methods are for single-line and multi-line fields alike.
     `a_preedit_with_no_range_hides_the_caret_of_a_textarea`,
     `a_reversed_preedit_range_commits_once`,
     `a_live_window_turns_its_input_method_on_on_desktop_systems`,
+    `a_late_commit_on_wayland_never_reaches_the_next_field`,
+    `an_emptied_composition_on_x11_holds_a_write_until_its_end`,
+    `what_else_ends_an_emptied_composition`,
+    `an_emptied_composition_ends_with_the_turn_outside_x11`,
     `the_window_losing_focus_on_linux_leaves_nothing_behind` and
     `a_key_right_after_the_marked_text_was_cleared_reaches_the_editor` in
-    `crates/graphics/src/app/preedit/tests.rs`, and
+    `crates/graphics/src/app/preedit/tests.rs`,
+    `a_hosted_window_on_linux_waits_a_turn_between_two_sessions` in
+    `crates/graphics/src/app/shell_platform_tests.rs`, and
     `the_linux_sequences_write_the_query_once_and_choose_nothing` and
     `an_enter_right_after_the_marked_text_was_cleared_chooses_the_option` in
     `crates/graphics/src/app/combobox/tests.rs`: winit's events as it sends them on
@@ -92,7 +98,16 @@ Notes:
   nothing to the editor [11].
 - **Input methods on Linux** are for X11 and Wayland. A request of the input
   method to delete text around the caret does nothing on Wayland, as winit does
-  not handle it.
+  not handle it. When the focus moves to another editor on Wayland, the input
+  method goes off, the window waits for the compositor's answer, and the input
+  method goes on one turn of the event loop later: a commit still on its way to
+  the editor that was left is dropped (`crates/graphics/src/wayland_ime.rs`).
+  A window run through a `Platform` waits that turn on X11 too.
+- **Marked text that becomes empty on X11.** An update to nothing hides the
+  marked text and keeps the composition open, so a held write stays held. It ends
+  with a commit, the input method's own end, the end of its session, a move of
+  focus, or a key that reaches the editor. On Wayland empty marked text is a
+  cancel, as winit gives no other sign of one.
 - **A key while marked text shows.** A key that reaches the window is left to the
   input method by a textarea or a `Combobox`. In a plain field it is the user's
   edit, which drops the marked text (`a_key_that_arrives_while_composing` in
@@ -125,7 +140,8 @@ Notes:
   is not focused, and focus stays where it is.
 - **Selections by a tool**, on the desktop and on the canvas, take whole
   characters: an end inside one moves outward, and a caret moves to its start
-  [3] (`a_tools_selection_inside_a_cluster_takes_the_whole_of_it` in
+  [3] (`a_tools_selection_inside_a_cluster_takes_the_whole_of_it` and
+  `a_tools_selection_inside_a_surrogate_pair_takes_the_whole_character` in
   `crates/web/tests/text_input_canvas.rs`). In a password each code point is one
   bullet.
 - **Tool writes on macOS** reach the editors of an owned AppKit window through
@@ -185,6 +201,11 @@ Notes:
   - The `length` of `InsertText` counts bytes, as at-spi2-core documents. A
     character is never cut, and a negative length is the whole text.
   - A range grows to whole characters.
+  - There is one selection. `AddSelection` makes one where there is none, and
+    `RemoveSelection` collapses it to the caret; both look at the editor when
+    they run. False means that the frame shows there is nothing to do, and that no
+    write to the editor was queued since that frame or still waits; else true means
+    queued. Another index than 0 is false.
   - Writes and actions run in the order they came in. During a composition a write
     is held: it is dropped when the composition commits a change, and otherwise
     shows at its end.

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use mikui_core::components::input_otp::InputOtp;
 use mikui_core::components::view_input::EditorProjection;
-use mikui_core::components::{Mikui, TextField, Textarea, ViewUpdate};
+use mikui_core::components::{Combobox, Mikui, TextField, Textarea, ViewUpdate};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use super::super::*;
@@ -1031,21 +1031,25 @@ impl Host {
 
 #[test]
 fn the_windows_sequences_write_and_report_each_commit_once() {
-    assert_scripts(&[
-        ("twice", twice),
-        ("commit then next", commit_then_next),
-        ("korean", korean),
-        ("cancel", cancel),
-    ]);
+    assert_scripts(
+        "windows",
+        &[
+            ("twice", twice),
+            ("commit then next", commit_then_next),
+            ("korean", korean),
+            ("cancel", cancel),
+        ],
+    );
 }
 
 type Script = fn() -> Vec<Message>;
 
 /// Run the scripts on a field and on a textarea that hold "R".
-fn assert_scripts(scripts: &[(&str, Script)]) {
+fn assert_scripts(system: &'static str, scripts: &[(&str, Script)]) {
     for (name, script) in scripts {
         for multiline in [false, true] {
             let mut app = if multiline { area_host("R") } else { host("R") };
+            app.app.ime_platform = system;
             for (step, expected) in script().into_iter().enumerate() {
                 let at = format!("{name}, multiline {multiline}, step {step}");
                 app.message(expected.events);
@@ -1096,26 +1100,33 @@ fn x11_end_first() -> Vec<Message> {
     ]
 }
 
+/// An update to no marked text, as winit gives it on X11 and Wayland.
+fn nothing() -> Ime {
+    Ime::Preedit(String::new(), Some((0, 0)))
+}
+
 /// X11: all marked text is deleted and typed again, then given up.
 fn x11_emptied() -> Vec<Message> {
-    let nothing = || Ime::Preedit(String::new(), Some((0, 0)));
     vec![
         message(vec![Ime::Enabled, empty()], "R", "", &[], false),
         message(vec![marked("に")], "R", "に", &[], true),
-        message(vec![nothing()], "R", "", &[], false),
+        message(vec![nothing()], "R", "", &[], true),
         message(vec![marked("ほ")], "R", "ほ", &[], true),
-        message(vec![nothing()], "R", "", &[], false),
+        message(vec![nothing()], "R", "", &[], true),
         message(vec![empty()], "R", "", &[], false),
     ]
 }
 
 #[test]
 fn the_x11_sequences_write_and_report_each_commit_once() {
-    assert_scripts(&[
-        ("twice", x11_twice),
-        ("end first", x11_end_first),
-        ("emptied", x11_emptied),
-    ]);
+    assert_scripts(
+        "x11",
+        &[
+            ("twice", x11_twice),
+            ("end first", x11_end_first),
+            ("emptied", x11_emptied),
+        ],
+    );
 }
 
 /// Wayland: `Enabled` on `Enter` and again when the window allows it. Each
@@ -1151,12 +1162,28 @@ fn wayland_cancel_and_leave() -> Vec<Message> {
     ]
 }
 
+/// Wayland: a `Done` with an empty preedit and a cursor. An input method cancels
+/// this way too, and nothing else says so.
+fn wayland_cleared() -> Vec<Message> {
+    vec![
+        message(vec![Ime::Enabled], "R", "", &[], false),
+        message(vec![marked("に")], "R", "に", &[], true),
+        message(vec![nothing()], "R", "", &[], false),
+        message(vec![marked("ほ")], "R", "ほ", &[], true),
+        message(result("ほ").to_vec(), "Rほ", "", &["Rほ"], false),
+    ]
+}
+
 #[test]
 fn the_wayland_sequences_write_and_report_each_commit_once() {
-    assert_scripts(&[
-        ("twice", wayland_twice),
-        ("cancel and leave", wayland_cancel_and_leave),
-    ]);
+    assert_scripts(
+        "wayland",
+        &[
+            ("twice", wayland_twice),
+            ("cancel and leave", wayland_cancel_and_leave),
+            ("cleared", wayland_cleared),
+        ],
+    );
 }
 
 #[test]
@@ -1427,6 +1454,53 @@ fn a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field() {
     }
 }
 
+/// One turn of winit's loop on Wayland: first what the window itself says of
+/// the switches made in the turn before, then what the compositor sent. Gives
+/// the switches of this turn.
+fn wayland_turn(app: &mut Host, before: &[bool], compositor: Vec<Ime>) -> Vec<bool> {
+    let own = |&on: &bool| if on { Ime::Enabled } else { Ime::Disabled };
+    app.message(before.iter().map(own).chain(compositor).collect());
+    switches(&app.app)
+}
+
+#[test]
+fn a_late_commit_on_wayland_never_reaches_the_next_field() {
+    for mut app in [host("R"), area_host("R")] {
+        app.app.outbox = Some(Default::default());
+        app.app.ime_events_trail = true;
+        app.message(vec![Ime::Enabled, marked("に")]);
+        app.app.handle_text_field_focus_click(Some(app.other));
+        app.app.reset_native_text_field_ime(Some(app.other));
+        app.app.redraw_requested = false;
+
+        let off = wayland_turn(&mut app, &[], vec![]);
+        // The old editor's commit comes after the window's own events.
+        let on = wayland_turn(&mut app, &off, result("に").to_vec());
+        assert_eq!(app.value(app.other), "other");
+        assert_eq!(app.value(app.field), "R");
+        assert!(app.reports().is_empty() && !app.composing());
+        // Off alone first, and a turn was asked for to go on again.
+        assert_eq!((off, on.clone()), (vec![false], vec![true]));
+        assert!(app.app.redraw_requested);
+
+        // The new session starts with its `Enabled`, and a commit that nothing
+        // was marked for is its own.
+        let none = wayland_turn(&mut app, &on, result("ほ").to_vec());
+        assert!(none.is_empty());
+        assert_eq!(app.value(app.other), "otherほ");
+        assert_eq!(app.value(app.field), "R");
+
+        // The focus moves on while the window waits: only the last one counts.
+        app.app.reset_native_text_field_ime(Some(app.field));
+        let off = wayland_turn(&mut app, &[], vec![]);
+        assert_eq!(off, [false]);
+        app.app.reset_native_text_field_ime(None);
+        let none = wayland_turn(&mut app, &off, result("に").to_vec());
+        assert!(none.is_empty() && app.app.ime_target.is_none());
+        assert_eq!(app.value(app.other), "otherほ");
+    }
+}
+
 #[test]
 fn a_window_that_loses_focus_turns_the_input_method_off_and_on_again() {
     for mut app in [host("R"), area_host("R")] {
@@ -1481,6 +1555,126 @@ fn the_first_enabled_counts_only_after_the_turn_that_turned_the_input_method_on(
             app.message(vec![marked("ほ")]);
             app.message(result("ほ").to_vec());
             assert_eq!(app.value(app.field), format!("{value}ほ"));
+        }
+    }
+}
+
+/// As [`host`], with the editor of a `Combobox` first.
+fn combo_host() -> Host {
+    let core = Mikui::new()
+        .child(Combobox::new("Fruit").item("Apple"))
+        .child(TextField::new("other"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_surface_size(480, 320, 1.);
+    app.rebuild_scene_from_tree();
+    let order = app.focus_order();
+    let mut host = Host {
+        app,
+        field: order[0],
+        other: order[1],
+        seen: Seen::default(),
+    };
+    host.focus(host.field);
+    host
+}
+
+impl Host {
+    /// A program's write of the first editor, a field or a textarea.
+    fn write(&self, text: &str) {
+        if !self.app.is_textarea(self.field) {
+            return self.program(text);
+        }
+        self.tree(|tree| {
+            let NodeKind::Custom { props, .. } = &tree.get(self.field).unwrap().kind else {
+                panic!("a textarea")
+            };
+            let mut props = props.clone();
+            props["value"] = text.into();
+            tree.set_custom_props(self.field, &props);
+        });
+    }
+}
+
+/// Each kind of editor with the text it starts with.
+type Editors = [(fn() -> Host, &'static str); 3];
+
+fn editors() -> Editors {
+    [
+        (|| host("R"), "R"),
+        (|| area_host("R"), "R"),
+        (combo_host, ""),
+    ]
+}
+
+#[test]
+fn an_emptied_composition_on_x11_holds_a_write_until_its_end() {
+    for (editor, start) in editors() {
+        for commits in [true, false] {
+            let mut app = editor();
+            app.app.ime_platform = "x11";
+            app.message(vec![Ime::Enabled, marked("に")]);
+            app.message(vec![nothing()]);
+            app.write("Tokyo");
+            app.message(Vec::new());
+            assert!(app.composing(), "{start:?} {commits}");
+            assert_eq!(app.value(app.field), start, "held");
+            assert!(!app.app.preedit.as_ref().unwrap().visible);
+
+            // A commit wins over the held write; the real end lets it show.
+            app.message(if commits {
+                result("に").to_vec()
+            } else {
+                vec![empty()]
+            });
+            let expected = if commits {
+                format!("{start}に")
+            } else {
+                "Tokyo".to_owned()
+            };
+            assert_eq!(app.value(app.field), expected);
+            assert!(app.app.preedit.is_none() && !app.composing());
+        }
+    }
+}
+
+#[test]
+fn what_else_ends_an_emptied_composition() {
+    for (editor, start) in editors() {
+        // The session ends, or the focus moves.
+        for moves in [false, true] {
+            let mut app = editor();
+            app.app.ime_platform = "x11";
+            app.message(vec![Ime::Enabled, marked("に"), nothing()]);
+            assert!(app.composing());
+            if moves {
+                app.app.reset_native_text_field_ime(Some(app.other));
+                app.message(Vec::new());
+            } else {
+                app.message(vec![Ime::Disabled]);
+            }
+            assert!(app.app.preedit.is_none() && !app.composing());
+            assert_eq!(app.value(app.field), start);
+        }
+        // A key that reaches the editor, in a later turn.
+        let mut app = editor();
+        app.app.ime_platform = "x11";
+        app.message(vec![Ime::Enabled, marked("に"), nothing()]);
+        assert!(app.composing());
+        app.app.end_cleared_preedit("linux");
+        assert!(app.app.preedit.is_none() && !app.composing());
+    }
+}
+
+#[test]
+fn an_emptied_composition_ends_with_the_turn_outside_x11() {
+    for system in ["macos", "windows", "wayland"] {
+        for (editor, start) in editors() {
+            let mut app = editor();
+            app.app.ime_platform = system;
+            app.message(vec![Ime::Enabled, marked("に")]);
+            app.message(vec![nothing()]);
+            assert!(app.app.preedit.is_none() && !app.composing(), "{system}");
+            assert_eq!(app.value(app.field), start);
         }
     }
 }
