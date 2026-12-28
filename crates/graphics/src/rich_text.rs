@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use mikui_runtime::rich_text::{InlineStyle, RichText};
-use mikui_text::bidi::{reorder_visual, BaseDirection, BidiInfo};
+use mikui_text::bidi::{bidi_class, reorder_visual, BaseDirection, BidiClass, BidiInfo};
 use mikui_text::wrap::{is_rich_wrap_whitespace, wrap_rich_width_based};
 use mikui_text::{
     may_break_before, wrap_clusters, FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextCluster,
@@ -104,6 +104,12 @@ impl LineExtents {
             below: line_height.max(baseline) - baseline,
         }
     }
+}
+
+/// Whether `ch` ends a paragraph of clustered text, as in [`BidiInfo`]: a
+/// newline or U+2029. [`RichText`] drops the others, which are controls.
+fn ends_paragraph(ch: char) -> bool {
+    bidi_class(ch) == BidiClass::B
 }
 
 /// One stream of styled advances, with the provider's routed runs retained
@@ -224,7 +230,7 @@ impl PreparedRichText {
             prepared.bidi = Some(BidiInfo::new(source, BaseDirection::Auto));
             // Asked of whole paragraphs: a style does not end a word.
             let mut before = 0;
-            for paragraph in source.split('\n') {
+            for paragraph in source.split(ends_paragraph) {
                 for &byte in system.system_line_breaks(paragraph).iter() {
                     if let Some(head) = paragraph.get(..byte) {
                         prepared.breaks.insert(before + head.chars().count());
@@ -254,8 +260,15 @@ impl PreparedRichText {
             text
         };
         let char_count = text.chars().count();
-        let (runs, clusters) = system.layout_with_clusters(source, spec, None);
+        let (mut runs, clusters) = system.layout_with_clusters(source, spec, None);
         if let Some(clusters) = clusters {
+            // Paragraphs in the fragment came as lines one below the other.
+            // `layout` places the lines, so each run goes back to the first.
+            let baseline = runs.first().map_or(0.0, |run| run.line_y_baseline_px);
+            for run in &mut runs {
+                run.origin_y_px += baseline - run.line_y_baseline_px;
+                run.line_y_baseline_px = baseline;
+            }
             let pad = usize::from(pad);
             for cluster in clusters.iter() {
                 let before = source[..cluster.bytes.start].chars().count();
@@ -375,7 +388,7 @@ impl PreparedRichText {
         let mut start = 0;
         loop {
             let end = (start..clusters.len())
-                .find(|&at| first(at) == '\n')
+                .find(|&at| ends_paragraph(first(at)))
                 .unwrap_or(clusters.len());
             for line in wrap_clusters(
                 end - start,

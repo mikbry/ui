@@ -361,6 +361,7 @@ fn the_fonts_of_macos_edit_the_same_way() {
     };
     crate::attach_system_fonts(&fonts.text_system);
     check_rich(&fonts.text_system, faces);
+    check_rich_paragraphs(&fonts.text_system, faces);
 }
 
 /// Rich text in two styles, with fonts of the system.
@@ -435,6 +436,64 @@ fn rich_text_keeps_clusters_whole_and_in_order() {
         medium: Some(fonts.medium),
     };
     check_rich(&fonts.text_system, faces);
+}
+
+/// U+2029 starts a new line, as a newline does.
+fn check_rich_paragraphs(system: &CompositeTextSystem, faces: crate::rich_text::TextFaces) {
+    use mikui_runtime::rich_text::RichText;
+
+    let prepare = |markup: &str| {
+        let rich = RichText::from_markup(markup);
+        let prepared = crate::rich_text::PreparedRichText::new(
+            &rich,
+            system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        );
+        (rich.as_str().to_owned(), prepared)
+    };
+    for template in [
+        "日|本",
+        "<b>日</b>|本",
+        "日本語|",
+        "|日",
+        "日||本",
+        "<b>ab|cd</b>日",
+        "ab مرحبا|日本 cd",
+    ] {
+        let (_, newline) = prepare(&template.replace('|', "\n"));
+        let (text, prepared) = prepare(&template.replace('|', "\u{2029}"));
+        assert!(text.contains('\u{2029}'), "{text:?}");
+        let (narrowest, expected) = (prepared.min_content_width(), newline.min_content_width());
+        assert!((narrowest - expected).abs() < 0.01, "{text:?}");
+        for width in [None, Some(20.0)] {
+            let layout = prepared.layout(width, crate::types::TextAlign::Start);
+            let expected = newline.layout(width, crate::types::TextAlign::Start);
+            assert_eq!(layout.lines, expected.lines, "{text:?} {width:?}");
+            assert_eq!(layout.line_boxes, expected.line_boxes, "{text:?} {width:?}");
+            assert!((layout.width - expected.width).abs() < 0.01, "{text:?}");
+            let mut at = 0;
+            for cluster in layout.clusters.expect("clusters").iter() {
+                assert_eq!(cluster.bytes.start, at, "{text:?}");
+                at = cluster.bytes.end;
+            }
+            assert_eq!(at, text.len(), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn rich_text_starts_a_line_after_a_paragraph_separator() {
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    check_rich_paragraphs(&fonts.text_system, faces);
 }
 
 #[cfg(native_shell)]
