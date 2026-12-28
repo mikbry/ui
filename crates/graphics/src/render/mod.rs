@@ -1661,7 +1661,10 @@ impl DebugFrame {
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let application = ApplicationRenderer::default();
         let instance = application.instance(wgpu::Instance::default);
-        let (adapter, shared) = pollster::block_on(application.gpu(instance, None))?;
+        let present = application
+            .open(application.now(), instance, None)?
+            .ok_or_else(|| MikuiError::initialization("the graphics device is lost"))?;
+        let (adapter, shared) = (&present.adapter, &present.gpu);
         let sample_count = pick_sample_count(
             adapter
                 .get_texture_format_features(INTERMEDIATE_FORMAT)
