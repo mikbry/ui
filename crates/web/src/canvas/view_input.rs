@@ -7,7 +7,7 @@ use mikui_graphics::{
     components::ScrollAreaViewport,
     rect_contains, slider_input,
     types::{Affine2, CornerRadii},
-    HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
+    view_rounded_clip, HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
 };
 use mikui_runtime::{
     view_geometry::{is_overlay, ElementAttributes, ViewGeometry},
@@ -191,13 +191,19 @@ impl HitGeometry<'_> {
                 if let Some(scroll) = self.scroll_viewports.get(&id) {
                     clip = clip.intersect(scroll.rect);
                     rounded.push((scroll.rect, CornerRadii::all(scroll.corner_radius)));
-                } else if let Some(bounds) = bounds.filter(|_| {
-                    ancestor.class.scrolls_horizontally()
-                        || tree
-                            .presentation::<ViewGeometry>(id)
-                            .is_some_and(|style| style.clip)
-                }) {
-                    clip = clip.intersect(bounds);
+                } else if let Some(bounds) = bounds {
+                    let clips = tree
+                        .presentation::<ViewGeometry>(id)
+                        .is_some_and(|style| style.clip);
+                    let round = clips
+                        .then(|| view_rounded_clip(tree, id, bounds, self.theme))
+                        .flatten();
+                    if let Some((inner, radii)) = round {
+                        clip = clip.intersect(inner);
+                        rounded.push((inner, radii));
+                    } else if clips || ancestor.class.scrolls_horizontally() {
+                        clip = clip.intersect(bounds);
+                    }
                 }
             }
             if is_overlay(tree, id) {
@@ -815,6 +821,32 @@ mod tests {
         assert!(hit_test(&hits, Point::new(90.0, 12.0)).is_none());
         assert!(hit_test(&hits, Point::new(40.0, 40.0)).is_none());
         assert_eq!(super::super::focus_order(tree, &layouts), vec![first]);
+
+        // With a radius, hits are cut to the round inside of the border.
+        tree.set_presentation(
+            container,
+            mikui_style::element::Surface {
+                fill: mikui_style::element::Paint::Background,
+                radius: 12.0,
+                stroke: Some((mikui_style::element::Paint::Border, 2.0)),
+            },
+        );
+        let mut round = Vec::new();
+        project_hits(
+            tree,
+            &layouts,
+            &mut round,
+            &HashMap::new(),
+            rect(0.0, 0.0, 200.0, 100.0),
+            &WgpuTheme::default(),
+        );
+        assert_eq!(
+            hit_test(&round, Point::new(10.0, 12.0)).unwrap().node,
+            first
+        );
+        // In the corner of the box, and on the border.
+        assert!(hit_test(&round, Point::new(3.0, 3.0)).is_none());
+        assert!(hit_test(&round, Point::new(1.0, 12.0)).is_none());
 
         assert!(ViewInput::dispatch(
             tree,

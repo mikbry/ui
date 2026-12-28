@@ -5824,6 +5824,71 @@ fn thumb_ring(
     )
 }
 
+/// The corners of a View's box.
+fn view_radii(tree: &AppTree, node: &mikui_runtime::Node, theme: &WgpuTheme) -> CornerRadii {
+    let style = &node.resolved;
+    let Some(surface) = tree.presentation::<mikui_style::element::Surface>(node.id) else {
+        let card = style.rounded_lg && style.background.is_some();
+        return CornerRadii::all(if card {
+            theme.card().corner_radius
+        } else {
+            0.0
+        });
+    };
+    tree.presentation::<mikui_style::element::InlineRadii>(node.id)
+        .map_or_else(
+            || CornerRadii::all(surface.radius),
+            |r| {
+                let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+                    (r.end, r.start)
+                } else {
+                    (r.start, r.end)
+                };
+                CornerRadii {
+                    top_left: left,
+                    bottom_left: left,
+                    top_right: right,
+                    bottom_right: right,
+                }
+            },
+        )
+}
+
+/// What a clipped View with a radius cuts its contents to, as
+/// `overflow: hidden` does: the inside of its border. `None` without a radius.
+#[doc(hidden)]
+pub fn view_rounded_clip(
+    tree: &AppTree,
+    id: NodeId,
+    rect: Rect,
+    theme: &WgpuTheme,
+) -> Option<(Rect, CornerRadii)> {
+    let node = tree.get(id)?;
+    let surface = tree.presentation::<mikui_style::element::Surface>(id);
+    let corners = tree
+        .presentation::<mikui_style::element::CornerRadius>(id)
+        .filter(|_| surface.is_none())
+        .map_or_else(
+            || view_radii(tree, node, theme),
+            |radius| CornerRadii::all(radius.0),
+        );
+    (corners != CornerRadii::all(0.0)).then(|| {
+        let border = surface
+            .and_then(|surface| surface.stroke)
+            .map_or(0.0, |(_, width)| width);
+        let inner = |radius: f32| (radius - border).max(0.0);
+        (
+            rect.expand(-border),
+            CornerRadii {
+                top_left: inner(corners.top_left),
+                top_right: inner(corners.top_right),
+                bottom_right: inner(corners.bottom_right),
+                bottom_left: inner(corners.bottom_left),
+            },
+        )
+    })
+}
+
 /// Insert a native input region before its children so the walker gives it
 /// the same transforms, clips, and paint order. Canvas projects these Views
 /// through its existing browser pointer adapter.
@@ -5897,34 +5962,7 @@ fn render_view(
         surface.map_or(0.0, |surface| surface.radius),
         ctx.hits,
     );
-    let radius = surface.map_or_else(
-        || {
-            if style.rounded_lg && style.background.is_some() {
-                ctx.theme.card().corner_radius
-            } else {
-                0.0
-            }
-        },
-        |surface| surface.radius,
-    );
-    let radii = surface
-        .and_then(|_| tree.presentation::<mikui_style::element::InlineRadii>(node.id))
-        .map_or_else(
-            || CornerRadii::all(radius),
-            |r| {
-                let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
-                    (r.end, r.start)
-                } else {
-                    (r.start, r.end)
-                };
-                CornerRadii {
-                    top_left: left,
-                    bottom_left: left,
-                    top_right: right,
-                    bottom_right: right,
-                }
-            },
-        );
+    let radii = view_radii(tree, node, ctx.theme);
     #[cfg(not(target_arch = "wasm32"))]
     project_view_input_hit(tree, node.id, rect, radii, ctx.hits);
     // What the view's contents are painted on, when it paints a surface.
@@ -6165,8 +6203,14 @@ fn render_view(
         || tree
             .presentation::<mikui_runtime::view_geometry::ViewGeometry>(node.id)
             .is_some_and(|geometry| geometry.clip);
+    let round = (clip && !attachment_group)
+        .then(|| view_rounded_clip(tree, node.id, rect, ctx.theme))
+        .flatten();
+    let bounds = round.map_or(rect, |(bounds, _)| bounds);
     let first_hit = ctx.hits.len();
-    if clip {
+    if let Some((bounds, radii)) = round {
+        ctx.scene.push_clip_rounded(bounds, radii);
+    } else if clip {
         ctx.scene.push_clip(rect);
     }
     let walked = walk_children(
@@ -6190,7 +6234,14 @@ fn render_view(
         ctx.scene.pop_clip();
         if !attachment_group {
             for hit in &mut ctx.hits[first_hit..] {
-                hit.clip_rect = Some(hit.clip_rect.map_or(rect, |inner| rect.intersect(inner)));
+                hit.clip_rect = Some(
+                    hit.clip_rect
+                        .map_or(bounds, |inner| bounds.intersect(inner)),
+                );
+                if let Some(round) = round {
+                    let clips = hit.rounded_clip.get_or_insert_with(Default::default);
+                    std::sync::Arc::make_mut(clips).push(round);
+                }
             }
         }
     }

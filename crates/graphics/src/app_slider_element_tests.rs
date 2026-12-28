@@ -517,3 +517,172 @@ fn a_disabled_thumb_is_shown_held_until_the_release() {
     assert!(app.handle_mouse_release(Point::new(1., 1.)));
     assert_eq!(held(&app), None);
 }
+
+/// One and two thumbs across, upright and right to left.
+fn each_direction(mut check: impl FnMut(&str, WgpuApp)) {
+    for (name, values) in [("one", &[60.0][..]), ("two", &[25.0, 75.0])] {
+        for upright in [false, true] {
+            for rtl in [false, true] {
+                let mut slider = Slider::new().max(100.0).step(1.0).values(values.to_vec());
+                if upright {
+                    slider = slider.orientation(slider::Orientation::Vertical);
+                }
+                let mut app = placed(slider);
+                if rtl {
+                    let root = {
+                        let core = app.core().unwrap().borrow();
+                        core.tree().get(core.tree().root()).unwrap().children[0]
+                    };
+                    app.core()
+                        .unwrap()
+                        .borrow_mut()
+                        .tree_mut()
+                        .set_direction(root, Some(Direction::Rtl));
+                    app.rebuild_scene_from_tree();
+                }
+                check(&format!("{name} upright={upright} rtl={rtl}"), app);
+            }
+        }
+    }
+}
+
+#[test]
+fn what_lies_over_the_track_is_clipped_to_its_round_ends() {
+    each_direction(|name, mut app| {
+        let at = thumbs(&app)[0].1.center();
+        hover(&mut app, at);
+        ring_width(&mut app, 0);
+        let track = found(&app, slider::SliderPart::Track)[0].1;
+        let range = found(&app, slider::SliderPart::Range)[0].1;
+        let rounded = (track, crate::CornerRadii::all(2.0));
+        let mut clips = Vec::new();
+        let (mut ranges, mut patches) = (0, 0);
+        for primitive in &app.scene().primitives {
+            match primitive {
+                Primitive::PushClip(_) => clips.push(None),
+                Primitive::PushClipRounded(rect, radii) => clips.push(Some((*rect, *radii))),
+                Primitive::PopClip => {
+                    clips.pop();
+                }
+                Primitive::Quad(q) if q.rect == range => {
+                    ranges += 1;
+                    assert!(clips.contains(&Some(rounded)), "{name}: {clips:?}");
+                }
+                // The thumb's ring again, over the track and the range.
+                Primitive::Quad(q)
+                    if q.rect.size.width > 12.0 && q.rect.center() == at && !clips.is_empty() =>
+                {
+                    patches += 1;
+                    assert!(clips.contains(&Some(rounded)), "{name}: {clips:?}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((ranges, patches), (1, 2), "{name}");
+        // The thumbs are beside the track, so nothing cuts what hits them.
+        for (thumb, _) in thumbs(&app) {
+            let hit = app.hit_tests.iter().find(|hit| hit.node == thumb).unwrap();
+            assert_eq!((hit.clip_rect, &hit.rounded_clip), (None, &None), "{name}");
+        }
+    });
+}
+
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn the_painted_ends_of_the_range_are_round() {
+    use crate::{capture_scene_rgba_with_slug_weights, Color, OffscreenRenderer};
+    use mikui_text::BitmapTextSystem;
+
+    let backend = if cfg!(target_os = "macos") {
+        wgpu::Backend::Metal
+    } else {
+        wgpu::Backend::Vulkan
+    };
+    let target = OffscreenRenderer::with_backends(backend.into(), 400, 400).expect("adapter");
+    let text = BitmapTextSystem::new();
+    each_direction(|name, app| {
+        // The ends of two thumbs' range lie under them.
+        if name.starts_with("two") {
+            return;
+        }
+        let frame = capture_scene_rgba_with_slug_weights(
+            &target,
+            app.scene(),
+            &text,
+            None,
+            None,
+            None,
+            Some(Color::TRANSPARENT),
+        )
+        .expect("readback");
+        let pixel = |x: f32, y: f32| {
+            let offset = (y as usize * 400 + x as usize) * 4;
+            <[u8; 4]>::try_from(&frame[offset..offset + 4]).unwrap()
+        };
+        let range = found(&app, slider::SliderPart::Range)[0].1;
+        let track = found(&app, slider::SliderPart::Track)[0].1;
+        let (left, top) = (range.origin.x, range.origin.y);
+        let (right, bottom) = (range.width_end() - 1.0, range.height_end() - 1.0);
+        // The two corners of the end that the range shares with the track.
+        let corners = if name.contains("upright=true") {
+            assert_eq!(range.height_end(), track.height_end(), "{name}");
+            [(left, bottom), (right, bottom)]
+        } else if name.contains("rtl=true") {
+            assert_eq!(range.width_end(), track.width_end(), "{name}");
+            [(right, top), (right, bottom)]
+        } else {
+            assert_eq!(range.origin.x, track.origin.x, "{name}");
+            [(left, top), (left, bottom)]
+        };
+        let middle = pixel(range.center().x, range.center().y);
+        for (x, y) in corners {
+            let corner = pixel(x, y);
+            assert!(
+                corner[3] < middle[3] - 64,
+                "{name} ({x}, {y}): {corner:?} as the middle {middle:?}"
+            );
+        }
+    });
+}
+
+/// The track's rule on any clipped View: inside the border, and for hits too.
+#[test]
+fn a_clipped_view_with_a_radius_cuts_to_the_inside_of_its_border() {
+    use crate::CornerRadii;
+    use mikui_core::components::Button;
+    use mikui_runtime::view_geometry::ViewGeometry;
+    use mikui_style::element::{Paint, Surface};
+
+    let core = Mikui::new().child(View::new().child(Button::new("Save")));
+    let outer = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut app = app(core);
+    {
+        let mut core = app.core().unwrap().borrow_mut();
+        let tree = core.tree_mut();
+        tree.set_presentation(
+            outer,
+            ViewGeometry {
+                clip: true,
+                ..Default::default()
+            },
+        );
+        tree.set_presentation(
+            outer,
+            Surface {
+                fill: Paint::Background,
+                radius: 12.0,
+                stroke: Some((Paint::Border, 2.0)),
+            },
+        );
+    }
+    app.rebuild_scene_from_tree();
+    let rect = app.layouts.iter().find(|l| l.node == outer).unwrap().rect;
+    let inner = (rect.expand(-2.0), CornerRadii::all(10.0));
+    assert!(app
+        .scene()
+        .primitives
+        .contains(&Primitive::PushClipRounded(inner.0, inner.1)));
+    let hit = &app.hit_tests[0];
+    assert_eq!(hit.clip_rect, Some(inner.0));
+    assert_eq!(hit.rounded_clip.as_deref(), Some(&vec![inner]));
+}

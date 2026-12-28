@@ -28,9 +28,25 @@ const SIDES = ['x', 'y', 'width', 'height'];
 // halves of the track.
 const MARGIN = 8;
 
+const CORNER = "the range's end, corner";
+// At one device pixel to a CSS pixel the track's edge crosses a corner's pixel,
+// and a linear target mixes such a pixel lighter than the page does.
+const onEdge = (name, mode, scale) => name.startsWith(CORNER) && mode.linear && scale === 1;
+
+// The two corners of the end that the range shares with the track, which the
+// track clips round: the points furthest into them.
+function corners(track, range, vertical) {
+  const [along, length] = vertical ? ['y', 'height'] : ['x', 'width'];
+  const [across, size] = vertical ? ['x', 'width'] : ['y', 'height'];
+  const atStart = Math.abs(range[along] - track[along]) <= BOX;
+  const end = atStart ? range[along] + 0.25 : range[along] + range[length] - 0.25;
+  return [range[across] + 0.25, range[across] + range[size] - 0.25]
+    .map(side => vertical ? [side, end] : [end, side]);
+}
+
 // Where pixels are compared, from the root: the thumb, its ring beside the
-// track and over each half of it, and the halves themselves.
-function spots({ 'slider/thumb': thumb, 'slider/range': range }, vertical) {
+// track and over each half of it, the halves themselves and the range's end.
+function spots({ 'slider/thumb': thumb, 'slider/track': track, 'slider/range': range }, vertical) {
   const middle = box => [box.x + box.width / 2, box.y + box.height / 2];
   const [x, y] = middle(thumb.box);
   const [rx, ry] = middle(range.box);
@@ -42,6 +58,8 @@ function spots({ 'slider/thumb': thumb, 'slider/range': range }, vertical) {
     'the ring after': vertical ? [x, top + height + 1.5] : [left + width + 1.5, y],
     'the range': [rx, ry],
     'the track': [2 * x - rx, 2 * y - ry],
+    ...Object.fromEntries(corners(track.box, range.box, vertical)
+      .map((at, i) => [`${CORNER} ${i + 1}`, at])),
   };
 }
 
@@ -74,6 +92,25 @@ const ENDED = `(async () => {
   }
 })()`;
 
+// A screenshot with the state held and the thumb's ring still, before it and
+// after. A capture beyond the viewport would resize the page, which drops the
+// hover while the picture is drawn: the specimens are all inside it.
+async function stillShot(cdp, thumb, holds, clip) {
+  const look = () => evaluate(cdp, `(async () => {
+    await ${settle};
+    return (${JSON.stringify(holds)}).every(([s, state, expected]) => document.querySelector(s).matches(state) === expected)
+      && !document.getAnimations().some(a => a.playState !== 'finished')
+      && getComputedStyle(document.querySelector(${JSON.stringify(thumb)})).boxShadow;
+  })()`, { awaitPromise: true });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await evaluate(cdp, ENDED, { awaitPromise: true });
+    const before = await look();
+    const { data } = await cdp.send('Page.captureScreenshot', { clip: { ...clip, scale: 1 } });
+    if (before !== false && await look() === before) return data;
+  }
+  throw new Error(`the reference: ${thumb} never held its state still`);
+}
+
 async function readReference(url, spec, instances, scale, state, read) {
   const root = spec.parts['slider/root'].selector;
   await withPage(url, async cdp => {
@@ -85,14 +122,13 @@ async function readReference(url, spec, instances, scale, state, read) {
       pointer: fill(spec.drive.pointer, { specimen: instance.specimen }),
       focus: fill(spec.drive.focus, { specimen: instance.specimen }),
     }));
-    const missed = await drive(cdp, evaluate, state, list, async instance => {
-      await evaluate(cdp, ENDED, { awaitPromise: true });
+    const missed = await drive(cdp, evaluate, state, list, async (instance, holds) => {
       const box = await evaluate(cdp, `(() => {
         const box = document.querySelector(${JSON.stringify(fill(root, { specimen: instance.specimen }))}).getBoundingClientRect();
         return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
       })()`);
       const clip = around(box);
-      const { data } = await cdp.send('Page.captureScreenshot', { captureBeyondViewport: true, clip: { ...clip, scale: 1 } });
+      const data = await stillShot(cdp, instance.pointer, holds, clip);
       read.pixels.set(`${scale} ${state} ${instance.id}`, await evaluate(cdp, `(async () => {
         const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
         const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
@@ -298,6 +334,7 @@ async function readCanvas(url, mode, scale, state, { ids, instances, page, refer
       })()`, { awaitPromise: true });
       tally.reads++;
       for (const [name, color] of Object.entries(reference.pixels.get(`${scale} ${reference.shownAs(state)} ${instance.id}`))) {
+        if (onEdge(name, mode, scale)) continue;
         const difference = apart(color, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
@@ -365,7 +402,10 @@ export function canvasCheck({ origin, system, spec, data, page, report }) {
         }
       }
     }
-    const expected = tally.reads * Object.keys(instances[0].spots).length;
+    const names = Object.keys(instances[0].spots);
+    const edges = MODES.flatMap(mode => SCALES.flatMap(scale => [...tally.cells[mode.name]]
+      .filter(key => key.endsWith(` ${scale}`)).flatMap(() => names.filter(name => onEdge(name, mode, scale)))));
+    const expected = tally.reads * names.length - edges.length;
     if (tally.pixels !== expected) differ(ids[0], `${page.theme} ${page.dir}`, 'pixels', expected, tally.pixels);
     return tally;
   };
