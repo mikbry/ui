@@ -1571,6 +1571,114 @@ fn surface_frame(
     Ok((config, frame))
 }
 
+/// A window's frame over an ordinary texture, so that the `table_redraw`
+/// example can time the CPU side of a draw while no window can be shown.
+#[doc(hidden)]
+#[cfg(native_shell)]
+#[derive(Debug)]
+pub struct DebugFrame {
+    frame: NativeFrame,
+    target: wgpu::Texture,
+}
+
+#[cfg(native_shell)]
+impl DebugFrame {
+    /// The format, sample count and default faces that an opaque window of
+    /// `width` by `height` physical pixels takes on Metal.
+    pub fn new(width: u32, height: u32) -> Result<Self, MikuiError> {
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let application = ApplicationRenderer::default();
+        let instance = application.instance(wgpu::Instance::default);
+        let (adapter, shared) = pollster::block_on(application.gpu(instance, None))?;
+        let sample_count = pick_sample_count(
+            adapter
+                .get_texture_format_features(INTERMEDIATE_FORMAT)
+                .flags,
+            MSAA_SAMPLE_COUNT_PREF,
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING),
+        );
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        let intermediate = pick_intermediate_format(
+            &config,
+            false,
+            adapter.get_info().backend,
+            sample_count,
+            adapter.get_texture_format_features(OPAQUE_INTERMEDIATE_FORMAT),
+        );
+        #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
+        let mut frame = NativeFrame::with_shared(
+            shared,
+            format,
+            false,
+            intermediate,
+            sample_count,
+            (width, height),
+        );
+        #[cfg(feature = "slug")]
+        {
+            let ids = crate::default_fonts::shared().1;
+            frame.slug_font_id = Some(ids.regular);
+            frame.slug_font_id_bold = Some(ids.bold);
+            frame.slug_font_id_medium = Some(ids.medium);
+        }
+        let target = shared.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("debug frame"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        Ok(Self { frame, target })
+    }
+
+    /// Draw `scene`. Returns the time that builds the commands and their
+    /// buffers, the time that submits them, and the time that frees them once
+    /// the GPU is done. A window pays the last one in a later frame. No wait
+    /// for the GPU is in any of the three.
+    pub fn draw(
+        &mut self,
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+    ) -> [std::time::Duration; 3] {
+        let view = self
+            .target
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let start = std::time::Instant::now();
+        let commands = self.frame.encode(scene, text_system, &view);
+        let encoded = start.elapsed();
+        self.frame.queue.submit([commands]);
+        let submitted = start.elapsed() - encoded;
+        // Long enough for the GPU to finish, so that the poll only frees.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let start = std::time::Instant::now();
+        let _ = self.frame.device.poll(wgpu::PollType::Poll);
+        let freed = start.elapsed();
+        // So that no work of this frame is left for the next one to wait on.
+        let _ = self.frame.device.poll(wgpu::PollType::wait_indefinitely());
+        [encoded, submitted, freed]
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeFrame {
     #[cfg(all(test, feature = "gpu-tests"))]

@@ -226,6 +226,9 @@ pub use render::embedded::{
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
+#[cfg(native_shell)]
+#[doc(hidden)]
+pub use render::DebugFrame;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::RenderOutcome;
 #[cfg(native_shell)]
