@@ -560,10 +560,12 @@ impl TextSelectionFrame {
         Some((entry.node, offset))
     }
 
-    /// The position in `container` nearest to `point`, for a drag. Above the
+    /// The position in `container` nearest to `point`, for a drag. In the
+    /// topmost of its texts that are under the point, if any. Else above the
     /// container it is the start of its first mounted text and below it the end
-    /// of its last. Otherwise it is in the nearest visible text, by the vertical
-    /// distance and then the horizontal one. Only that text is laid out.
+    /// of its last, and otherwise it is in the nearest visible text, by the
+    /// vertical distance and then the horizontal one. Only that text is laid
+    /// out.
     /// `bounds` is the rectangle of the container.
     #[cfg_attr(not(native_shell), allow(dead_code, reason = "no window reads it"))]
     pub(crate) fn position_in(
@@ -580,30 +582,40 @@ impl TextSelectionFrame {
                 .iter()
                 .filter_map(|node| self.by_node.get(node).map(|&at| &self.texts[at].0))
         };
-        if let Some(bounds) = bounds {
-            // A transformed container moves with its texts.
-            let transform = entries().next().and_then(|entry| entry.transform);
-            let bounds = visible(bounds, transform, None);
-            if point.y < bounds.origin.y {
-                return TextPosition::at(tree, container, *texts.first()?, 0);
+        // In paint order, the last one is on top.
+        let under = entries()
+            .filter(|entry| crate::pointer::entry_local_cursor(entry, point).is_some())
+            .max_by_key(|entry| self.by_node.get(&entry.node));
+        let entry = match under {
+            Some(entry) => entry,
+            None => {
+                if let Some(bounds) = bounds {
+                    // A transformed container moves with its texts.
+                    let transform = entries().next().and_then(|entry| entry.transform);
+                    let bounds = visible(bounds, transform, None);
+                    if point.y < bounds.origin.y {
+                        return TextPosition::at(tree, container, *texts.first()?, 0);
+                    }
+                    if point.y > bounds.height_end() {
+                        return TextPosition::at(tree, container, *texts.last()?, usize::MAX);
+                    }
+                }
+                let away = |at: f32, from: f32, to: f32| (from - at).max(at - to).max(0.0);
+                entries()
+                    .filter_map(|entry| {
+                        let area = visible(entry.rect, entry.transform, entry.clip_rect);
+                        (area.size.width > 0.0 && area.size.height > 0.0).then(|| {
+                            let distance = (
+                                away(point.y, area.origin.y, area.height_end()),
+                                away(point.x, area.origin.x, area.width_end()),
+                            );
+                            (entry, distance)
+                        })
+                    })
+                    .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))?
+                    .0
             }
-            if point.y > bounds.height_end() {
-                return TextPosition::at(tree, container, *texts.last()?, usize::MAX);
-            }
-        }
-        let away = |at: f32, from: f32, to: f32| (from - at).max(at - to).max(0.0);
-        let (entry, _) = entries()
-            .filter_map(|entry| {
-                let area = visible(entry.rect, entry.transform, entry.clip_rect);
-                (area.size.width > 0.0 && area.size.height > 0.0).then(|| {
-                    let distance = (
-                        away(point.y, area.origin.y, area.height_end()),
-                        away(point.x, area.origin.x, area.width_end()),
-                    );
-                    (entry, distance)
-                })
-            })
-            .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))?;
+        };
         let local = match entry.transform {
             Some(transform) => transform.inverse()?.apply(point),
             None => point,

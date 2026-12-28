@@ -420,8 +420,13 @@ impl WgpuApp {
     }
 
     pub(super) fn overlay_allows_point(&self, cursor: Point) -> bool {
+        self.overlay_allows_point_beside(cursor, self.has_open_alert_dialog())
+    }
+
+    /// The same, for a caller that knows whether an alert dialog is open.
+    pub(super) fn overlay_allows_point_beside(&self, cursor: Point, alert_dialog: bool) -> bool {
         // The legacy modal's own pointer gate already restricted this gesture.
-        if self.has_open_alert_dialog() {
+        if alert_dialog {
             return true;
         }
         let Some(core) = &self.core else { return true };

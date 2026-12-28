@@ -133,6 +133,10 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- Selecting ordinary text with the pointer in a native window (#1373):
+  - The text of an open `Dialog`, `AlertDialog` or `Drawer` inside a `View::selectable(true)` can be selected, and neither a drag nor Select all reaches the page behind it. `mikui_core::text_selection::selection_container` returns the panel there.
+  - Where selectable texts overlap, a drag starts and ends in the one on top.
+  - A press or a Shift press no longer selects from an old position when the text it began in has changed; `InteractionState::extend` returns `false` then.
 - On the web canvas a press on an open menu that lies over a real Select no longer opens the Select's list under it. (#1367)
 - **The canvas survives the loss of the graphics device (#1409).** A browser takes it away on a driver update, sleep or a crashed graphics process. The canvas panicked and stayed dead until the page was loaded again. It now asks for a new device and draws the same picture, with state, focus, typed text, selection, scroll position and open overlays kept. It tries five times, after 0, 500, 1000, 2000 and 4000 ms, then dispatches a cancellable `mikui-graphics-lost` event from the canvas and, unless that is cancelled, shows a plain message. No buffer is mapped at creation on the web, the call that threw.
 - **A read-only field turns no input method on in a desktop window and shows no composing text**; a composition open when it became read-only still finishes. In an owned AppKit window the input method can still open there. (#1394)

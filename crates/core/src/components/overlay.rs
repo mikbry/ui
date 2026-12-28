@@ -465,6 +465,17 @@ pub fn navigation_panel(tree: &AppTree) -> Option<NodeId> {
         })
 }
 
+/// Whether `panel` is the panel of an open modal, the topmost or not.
+pub(crate) fn is_open_modal(tree: &AppTree, panel: NodeId) -> bool {
+    tree.binding::<OverlayStack>(tree.root())
+        .is_some_and(|stack| {
+            stack
+                .entries()
+                .filter(|entry| entry.modal)
+                .any(|entry| parts(tree, entry.node).is_some_and(|(_, id)| id == panel))
+        })
+}
+
 /// The subtree available for sequential navigation on a non-spatial host.
 pub fn modal_panel(tree: &AppTree) -> Option<NodeId> {
     tree.binding::<OverlayStack>(tree.root())?

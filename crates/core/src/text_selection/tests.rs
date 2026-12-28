@@ -910,3 +910,166 @@ fn nested_collections_name_the_outer_one() {
         Some("0.0\n0.1\n1.0\n1.1")
     );
 }
+
+/// A selectable View around a dialog, or a drawer, that is open.
+fn open_modal(drawer: bool, inside: View, between: Option<bool>) -> (AppTree, NodeId) {
+    use crate::components::{alert_dialog, dialog, overlay, Dialog, Drawer};
+
+    let mut middle = View::new();
+    middle = if drawer {
+        middle.child(Drawer::new(Button::new("open"), "title").child(inside))
+    } else {
+        middle.child(Dialog::new("open", "title").child(inside))
+    };
+    if let Some(selectable) = between {
+        middle = middle.selectable(selectable);
+    }
+    let mut app = Mikui::new().child(
+        View::new()
+            .selectable(true)
+            .child(Text::new("page"))
+            .child(middle),
+    );
+    let mut tree = std::mem::take(app.tree_mut());
+    let trigger = tree
+        .nodes()
+        .map(|node| node.id)
+        .find(|&id| overlay::is_trigger(&tree, id) || dialog::is_dialog(&tree, id))
+        .unwrap();
+    let panel = if drawer {
+        let viewport = overlay::Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        overlay::activate(&mut tree, trigger, viewport);
+        overlay::modal_panel(&tree).expect("an open drawer")
+    } else {
+        assert!(alert_dialog::open_alert_dialog(&mut tree, trigger));
+        dialog::panel(&tree, trigger).unwrap()
+    };
+    (tree, panel)
+}
+
+#[test]
+fn an_open_modal_panel_in_a_selectable_view_is_the_container() {
+    let inside = || View::new().child(Text::new("body text"));
+    for (drawer, between) in [(false, None), (false, Some(true)), (true, None)] {
+        let name = (drawer, between);
+        let (mut tree, panel) = open_modal(drawer, inside(), between);
+        let body = text(&tree, "body text");
+        assert_eq!(selection_container(&tree, body), Some(panel), "{name:?}");
+        assert_eq!(container_at(&tree, panel), Some(panel), "{name:?}");
+        let mut state = InteractionState::default();
+        state.bind(&tree);
+        assert!(state.select_word(&mut tree, body, 0));
+        assert_eq!(state.text_selection(&tree).unwrap().container, panel);
+        assert!(state.select_all(&mut tree, panel));
+        assert_eq!(
+            state.copied_text(&tree).as_deref(),
+            Some("title\nbody text")
+        );
+        // The page stays its own container.
+        let outer = first_child(&tree);
+        assert_eq!(selection_container(&tree, text(&tree, "page")), Some(outer));
+    }
+}
+
+#[test]
+fn an_opt_out_above_a_modal_panel_still_wins() {
+    for drawer in [false, true] {
+        let inside = View::new().child(Text::new("body text"));
+        let (tree, _) = open_modal(drawer, inside, Some(false));
+        assert_eq!(selection_container(&tree, text(&tree, "body text")), None);
+        // A View inside that sets it again keeps its own container.
+        let inside = View::new().selectable(true).child(Text::new("body text"));
+        let (tree, _) = open_modal(drawer, inside, Some(false));
+        let body = text(&tree, "body text");
+        assert_eq!(
+            selection_container(&tree, body),
+            tree.get(body).unwrap().parent,
+            "{drawer}"
+        );
+    }
+}
+
+#[test]
+fn a_selection_without_a_range_ends_when_its_container_is_hidden() {
+    let mut tree = AppTree::new();
+    let container = tree.push_view(tree.root(), "").unwrap();
+    tree.set_selectable(container, Some(true));
+    let node = tree
+        .push_text(container, "text", TextVariant::Body, "")
+        .unwrap();
+    let mut state = InteractionState::default();
+    state.bind(&tree);
+    assert!(state.set_text_selection(&mut tree, container, at(node, 1), at(node, 1)));
+    state.refresh_text_selection(&tree);
+    assert!(state.text_selection(&tree).is_some());
+    state.viewport_width = Some(500.0);
+    let hidden = tree.push_view(tree.root(), "md:hidden").unwrap();
+    tree.set_selectable(hidden, Some(true));
+    let other = tree
+        .push_text(hidden, "other", TextVariant::Body, "")
+        .unwrap();
+    assert!(state.set_text_selection(&mut tree, hidden, at(other, 1), at(other, 1)));
+    state.refresh_text_selection(&tree);
+    assert!(state.text_selection(&tree).is_some(), "shown at this width");
+    state.viewport_width = Some(1000.0);
+    state.refresh_text_selection(&tree);
+    assert!(state.text_selection(&tree).is_none());
+}
+
+#[test]
+fn an_extension_is_refused_when_the_anchor_text_changed() {
+    let mut tree = AppTree::new();
+    let container = tree.push_view(tree.root(), "").unwrap();
+    tree.set_selectable(container, Some(true));
+    let first = tree
+        .push_text(container, "first", TextVariant::Body, "")
+        .unwrap();
+    let second = tree
+        .push_text(container, "second", TextVariant::Body, "")
+        .unwrap();
+    let mut state = InteractionState::default();
+    state.bind(&tree);
+    for drag_back in [false, true] {
+        tree.set_text(first, "first");
+        assert!(state.set_text_selection(&mut tree, container, at(first, 2), at(first, 2)));
+        if drag_back {
+            assert!(state.extend(&mut tree, at(second, 3)));
+            assert!(state.extend(&mut tree, at(first, 2)));
+        }
+        state.refresh_text_selection(&tree);
+        assert!(state.extend(&mut tree, at(first, 2)), "the same text");
+        tree.set_text(first, "other");
+        state.refresh_text_selection(&tree);
+        assert!(state.text_selection(&tree).is_some(), "kept for Select all");
+        assert!(!state.extend(&mut tree, at(second, 3)), "{drag_back}");
+        let selection = state.text_selection(&tree).unwrap();
+        assert_eq!(selection.anchor, at(first, 2));
+        assert_eq!(selection.focus, at(first, 2));
+    }
+}
+
+#[test]
+fn an_anchor_in_a_row_that_is_away_can_still_be_extended() {
+    let (mut tree, container, area, _) = collection(100);
+    tree.sync_windowed_rows(area, 0..5).unwrap();
+    let mut state = InteractionState::default();
+    state.bind(&tree);
+    let anchor = row_position(area, 1, 0, 2);
+    assert!(state.set_text_selection(&mut tree, container, anchor, anchor));
+    tree.sync_windowed_rows(area, 10..15).unwrap();
+    state.prune(&tree);
+    state.refresh_text_selection(&tree);
+    let name = text(&tree, "name 11");
+    assert!(state.extend(&mut tree, at(name, 2)));
+    // Back, with another text at the anchor.
+    tree.sync_windowed_rows(area, 0..5).unwrap();
+    let node = text(&tree, "name 1");
+    tree.set_text(node, "another");
+    let to = text(&tree, "name 3");
+    assert!(!state.extend(&mut tree, at(to, 1)));
+}
