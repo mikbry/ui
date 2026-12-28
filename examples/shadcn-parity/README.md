@@ -552,8 +552,8 @@ on the page: our list cannot be asked for another.
 `select-trigger` and `select-list` also name the WebGPU renderer. The canvas is
 read from what it was given to draw and from the pixels of its texture
 (`measured/verify-panel-canvas.mjs`); the run names what it cannot compare
-there. `select-motion` is compared in the DOM only. In native windows and on
-the canvas the list opens and closes without motion.
+there. `select-motion` is compared there in the DOM only; the canvas's motion
+is compared by `verify-motion.mjs`.
 On Web the arrow keys move off a chosen disabled option, where the reference's
 do not.
 
@@ -581,7 +581,19 @@ the language with real input on it, through `language-picker.mjs`.
 reference's Select and on ours and compares the state after every step: open,
 highlight, choice, text shown, focus, form value and where the list is. With
 `webgpu` as argument it runs the same steps on the canvas, without the outline
-of forced colours and without motion.
+of forced colours; the motion is compared by the next check.
+
+`node verify-motion.mjs` compares how the Switch and Select move on the canvas
+with the reference at the same times of each motion: the thumb, the colours, the
+ring and border, both sizes and directions, a return in the middle, reduced
+motion and the first paint, and for the list beside its trigger the opacity and
+place as it opens, closes and opens again. The canvas is held at a time with
+`debug_set_motion_time`, and native windows share the code, which their tests
+drive with a clock of their own. The web canvas does not group a moving list, so
+it fades shape by shape there. Drawn directly that looks as the reference's
+group does; blended in linear light, the partly covered pixels of its text fade
+more slowly. A disabled Switch changed from code fades but is not compared, as
+the canvas page cannot disable one. A change of theme is painted at once.
 
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
@@ -740,10 +752,10 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
-| switch | [`Switch`](../../crates/core/src/components/switch.rs), with [measured values](#measured-components-1367); in Graphics the thumb does not slide and the ring does not fade (#1353) | Partial | Yes | Partial | Yes |
+| switch | [`Switch`](../../crates/core/src/components/switch.rs), with [measured values](#measured-components-1367) | Yes | Yes | Yes | Yes |
 | toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs` (#662) | Yes | Yes | Yes | Yes |
-| select | `Select`, with [measured values](#select); in Graphics and on the canvas the list has no motion; the console draws its own popup | Partial | Yes | Partial | Yes |
+| select | `Select`, with [measured values](#select); the console draws its own popup | Yes | Yes | Yes | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |

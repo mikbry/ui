@@ -3442,7 +3442,9 @@ fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTrans
 /// [`crate::types::DisabledLayerMarker`]. Both backdrop variants require
 /// their own composite pass and cannot be drawn into the layer's scratch
 /// target. [`Renderer::render`] validates before acquiring a surface frame.
-fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(), MikuiError> {
+pub(crate) fn validate_layer_primitives(
+    primitives: &[crate::types::Primitive],
+) -> Result<(), MikuiError> {
     use crate::types::Primitive;
     let mut open_at: Option<usize> = None;
     for (index, primitive) in primitives.iter().enumerate() {

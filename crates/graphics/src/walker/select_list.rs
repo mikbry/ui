@@ -3,10 +3,15 @@
 
 use super::*;
 use crate::components::shadow::{emit_shadow, painter_falloff};
-use mikui_core::components::overlay::Bounds;
+use crate::components::{composite_over, BlendSpace};
+use crate::fade::Fade;
+use crate::transitions::{Channel, ListMove, Placed};
+use crate::types::Primitive;
+use mikui_core::components::overlay::{Bounds, Layer};
 use mikui_core::components::select::{self, position::ListSide, ListMetrics, ListState};
 use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_style::element::{Paint, Radius};
+use mikui_style::measured::shadcn_nova::select_motion::{self, Side};
 use mikui_style::measured::shadcn_nova::{select_list, select_trigger};
 
 /// The chevron's box, and that of a scroll arrow's.
@@ -177,7 +182,34 @@ pub(super) fn trigger(
             crate::theme::srgb_over(color.with_alpha(opacity), page)
         }
     };
-    let fill = over(select_trigger::root_fill(hover), page);
+    let ink = if select::is_placeholder(props) {
+        select_trigger::Value::Placeholder
+    } else {
+        select_trigger::Value::Chosen
+    };
+    let (fill, border, ink) = {
+        let mut motion = ctx.registry.transitions.borrow_mut();
+        motion.list(tree, id, props["open"] == true);
+        let mut moving = |property, paint| {
+            motion.color(
+                Channel::new(tree, id, "trigger", property),
+                resolve(paint, ctx.theme),
+                &select_trigger::ROOT_TRANSITION,
+            )
+        };
+        (
+            moving("background-color", select_trigger::root_fill(hover)),
+            moving(
+                "border-color",
+                select_trigger::root_border_color(invalid, focus),
+            ),
+            moving(
+                "color",
+                select_trigger::root_text_color(ink, super::in_invalid_field(tree, id)),
+            ),
+        )
+    };
+    let fill = crate::theme::srgb_over(fill, page);
     if layered {
         let ring = select_trigger::root_shadows(invalid, focus)
             .first()
@@ -191,10 +223,7 @@ pub(super) fn trigger(
         fill: shown(fill),
         corner_radii: CornerRadii::all(radius),
         stroke: Some(Stroke {
-            color: shown(over(
-                select_trigger::root_border_color(invalid, focus),
-                fill,
-            )),
+            color: shown(crate::theme::srgb_over(border, fill)),
             width: select_trigger::ROOT_BORDER_WIDTH,
         }),
     });
@@ -212,11 +241,6 @@ pub(super) fn trigger(
     }
 
     let value = value_box(rect, rtl);
-    let ink = if select::is_placeholder(props) {
-        select_trigger::Value::Placeholder
-    } else {
-        select_trigger::Value::Chosen
-    };
     ctx.scene.push_clip(value);
     crate::components::label(
         ctx.scene,
@@ -225,10 +249,7 @@ pub(super) fn trigger(
         TextStyle {
             font_size_px: select_list::ITEM_FONT_SIZE,
             line_height_px: select_trigger::ROOT_LINE_HEIGHT,
-            color: shown(over(
-                select_trigger::root_text_color(ink, super::in_invalid_field(tree, id)),
-                fill,
-            )),
+            color: shown(crate::theme::srgb_over(ink, fill)),
             align: if rtl {
                 TextAlign::End
             } else {
@@ -274,7 +295,7 @@ pub(super) fn trigger(
 }
 
 /// The panel's shadows, ring and fill.
-pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect) {
+pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect, see_through: bool) {
     let radius = pixels(select_list::PANEL_RADIUS);
     let page = ctx.current_background.with_alpha(1.);
     ctx.scene.push_clip(visible);
@@ -284,26 +305,41 @@ pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect) {
         let color = crate::theme::css_neutral_fill(color, page, ctx.blend_space);
         if shadow.blur == 0. {
             // A ring.
+            let (fill, stroke) = if see_through {
+                let stroke = Stroke {
+                    color,
+                    width: shadow.spread,
+                };
+                (Color::TRANSPARENT, Some(stroke))
+            } else {
+                (color, None)
+            };
             ctx.scene.quad(Quad {
                 rect: rect.expand(shadow.spread),
-                fill: color,
+                fill,
                 corner_radii: CornerRadii::all(radius + shadow.spread),
-                stroke: None,
+                stroke,
             });
         } else {
             let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
-            emit_shadow(
-                ctx.scene,
-                crate::types::Shadow {
-                    rect,
-                    blur_radius,
-                    spread,
-                    corner_radii: CornerRadii::all(radius),
-                    color,
-                    offset_x: shadow.x,
-                    offset_y: shadow.y,
-                },
-            );
+            let shadow = crate::types::Shadow {
+                rect,
+                blur_radius,
+                spread,
+                corner_radii: CornerRadii::all(radius),
+                color,
+                offset_x: shadow.x,
+                offset_y: shadow.y,
+            };
+            if see_through {
+                for band in around(rect) {
+                    ctx.scene.push_clip(band);
+                    emit_shadow(ctx.scene, shadow);
+                    ctx.scene.pop_clip();
+                }
+            } else {
+                emit_shadow(ctx.scene, shadow);
+            }
         }
     }
     let fill = resolve(select_list::PANEL_FILL, ctx.theme);
@@ -314,6 +350,71 @@ pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect) {
         stroke: None,
     });
     ctx.scene.pop_clip();
+}
+
+/// Give each colour of `painted` the alpha that shows it over `under` as CSS
+/// `opacity` would. A linear target blends in proportion to alpha, so what
+/// counts is how the colour looks at rest, through the opacity it already has
+/// from a transform above it, as a disabled item's does.
+pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space: BlendSpace) {
+    let mut above = vec![1.];
+    for primitive in painted {
+        let rest = above.last().copied().unwrap_or(1.);
+        let faded = |color: Color| {
+            let seen = composite_over(color.multiply_alpha(rest), under, space).with_alpha(1.);
+            let factor = Fade {
+                fill: seen,
+                backdrop: under,
+                space,
+            }
+            .painted(opacity);
+            // A colour that looks as what is under it has no alpha to solve for.
+            color.multiply_alpha(if factor.is_finite() { factor } else { opacity })
+        };
+        match primitive {
+            Primitive::PushTransform(transform) => above.push(rest * transform.opacity),
+            Primitive::PopTransform => {
+                above.pop();
+            }
+            Primitive::Shadow(shadow) => shadow.color = faded(shadow.color),
+            Primitive::Quad(quad) => {
+                quad.fill = faded(quad.fill);
+                if let Some(stroke) = &mut quad.stroke {
+                    stroke.color = faded(stroke.color);
+                }
+            }
+            Primitive::Text(text) => text.style.color = faded(text.style.color),
+            Primitive::PositionedText { color, .. } => *color = faded(*color),
+            Primitive::Icon(icon) => icon.tint = faded(icon.tint),
+            #[cfg(feature = "slug")]
+            Primitive::VectorPath(path) => {
+                path.stroke_color = faded(path.stroke_color);
+                path.fill_color = path.fill_color.map(faded);
+            }
+            #[cfg(feature = "slug")]
+            Primitive::SlugGlyph(glyph) => {
+                let [r, g, b, a] = glyph.color;
+                let color = faded(Color::rgba(r, g, b, a));
+                glyph.color = [color.r, color.g, color.b, color.a];
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Four strips that cover what a panel's shadows reach, and not the panel.
+fn around(rect: Rect) -> [Rect; 4] {
+    const REACH: f32 = 64.;
+    let (x, y) = (rect.origin.x, rect.origin.y);
+    let (width, height) = (rect.size.width, rect.size.height);
+    let wide = Size::new(width + 2. * REACH, REACH);
+    let tall = Size::new(REACH, height);
+    [
+        Rect::new(Point::new(x - REACH, y - REACH), wide),
+        Rect::new(Point::new(x - REACH, y + height), wide),
+        Rect::new(Point::new(x - REACH, y), tall),
+        Rect::new(Point::new(x + width, y), tall),
+    ]
 }
 
 /// The colour the list's text takes, and its panel's.
@@ -447,4 +548,133 @@ pub(super) fn scroll_arrows(
             transform: None,
         });
     }
+}
+
+/// Keep where the open list of `layer` was put, for the frame it closes in.
+pub(super) fn note_placed(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    layer: &Layer,
+    lists: &[(NodeId, ListState)],
+    geometry: &mikui_layout::LayoutResult,
+    offsets: &HashMap<NodeId, f32>,
+) {
+    let Some(&(_, state)) = lists.iter().rev().find(|(at, _)| *at == layer.panel) else {
+        return;
+    };
+    let Some(anchor) = node_rect(geometry, layer.trigger) else {
+        return;
+    };
+    let align = tree.get(layer.trigger).is_some_and(
+        |node| matches!(&node.kind, NodeKind::Custom { props, .. } if props["align_item"] == true),
+    );
+    let viewport = tree.get(layer.panel).and_then(|node| node.children.first());
+    registry.transitions.borrow_mut().place_list(
+        tree,
+        Placed {
+            layer: *layer,
+            state,
+            anchor: bounds(anchor),
+            align,
+            scroll: viewport
+                .and_then(|id| offsets.get(id))
+                .copied()
+                .unwrap_or(state.placement.scroll),
+        },
+    );
+}
+
+/// The lists that have just closed and still show, each where it was beside
+/// its trigger.
+pub(super) fn leaving(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    geometry: &mikui_layout::LayoutResult,
+) -> Vec<Placed> {
+    let mut motion = registry.transitions.borrow_mut();
+    let mut found = Vec::new();
+    for mut placed in motion.placed_lists(tree) {
+        let id = placed.layer.trigger;
+        let closed = tree.get(id).is_some_and(
+            |node| matches!(&node.kind, NodeKind::Custom { props, .. } if props["open"] != true),
+        );
+        let Some(anchor) = node_rect(geometry, id).filter(|_| closed) else {
+            continue;
+        };
+        if motion.list(tree, id, false).is_none() || tree.get(placed.layer.panel).is_none() {
+            continue;
+        }
+        placed.layer.rect.x += anchor.origin.x - placed.anchor.x;
+        placed.layer.rect.y += anchor.origin.y - placed.anchor.y;
+        found.push(placed);
+    }
+    found
+}
+
+/// What the keyframes of a moving list make of its panel.
+pub(super) struct Frame {
+    pub(super) opacity: f32,
+    pub(super) transform: NodeTransform,
+}
+
+/// How the list of `layer` shows now, when it is not at rest.
+pub(super) fn frame_of(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    layer: &Layer,
+    state: &ListState,
+    rect: Rect,
+) -> Option<Frame> {
+    let open = tree.get(layer.trigger).is_some_and(
+        |node| matches!(&node.kind, NodeKind::Custom { props, .. } if props["open"] == true),
+    );
+    let ListMove { closing, elapsed } =
+        registry
+            .transitions
+            .borrow_mut()
+            .list(tree, layer.trigger, open)?;
+    // Only a list beside its trigger has keyframes.
+    let side = match state.placement.side {
+        ListSide::Top => Side::Top,
+        _ => Side::Bottom,
+    };
+    let (opacity, scale, x, y) = if closing {
+        (
+            select_motion::panel_leave_opacity(false),
+            select_motion::panel_leave_scale(false),
+            // The reference's closing list only fades and shrinks.
+            None,
+            None,
+        )
+    } else {
+        (
+            select_motion::panel_enter_opacity(false),
+            select_motion::panel_enter_scale(false),
+            select_motion::panel_enter_translate_x(false, side),
+            select_motion::panel_enter_translate_y(false, side),
+        )
+    };
+    let value = |animation: Option<mikui_style::motion::Animation>, own| {
+        animation.map_or(own, |animation| animation.value_at(elapsed, own))
+    };
+    let scale = value(scale, 1.);
+    let (x, y) = (value(x, 0.), value(y, 0.));
+    let mut pivot = Point::new(
+        rect.origin.x + state.placement.origin.0,
+        rect.origin.y + state.placement.origin.1,
+    );
+    // A move and a scale about one point are a scale about another.
+    if (1. - scale).abs() > 1e-4 {
+        pivot.x += x / (1. - scale);
+        pivot.y += y / (1. - scale);
+    }
+    Some(Frame {
+        opacity: value(opacity, 1.),
+        transform: NodeTransform {
+            pivot,
+            rotation: 0.,
+            scale,
+            opacity: 1.,
+        },
+    })
 }

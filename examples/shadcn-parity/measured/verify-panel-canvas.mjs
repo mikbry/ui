@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
+import { CANVAS_API, CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint } from '../canvas-paint.mjs';
 import { evaluate, withPage } from '../measure-input-text.mjs';
 import { raceTimeout } from '../start-browser.mjs';
 import { act, close, expand, fill, matches, open } from './measure.mjs';
@@ -34,8 +34,11 @@ async function load(cdp, url) {
   await evaluate(cdp, `document.fonts.ready.then(() => ${frames})`, { awaitPromise: true });
 }
 
-const asked = (cdp, call) => evaluate(cdp,
-  `(async () => { const api = ${CANVAS_API}; return JSON.parse(api.${call}()); })()`, { awaitPromise: true });
+// What the canvas says once nothing of it moves.
+const asked = async (cdp, call) => {
+  await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
+  return evaluate(cdp, `(async () => { const api = ${CANVAS_API}; return JSON.parse(api.${call}()); })()`, { awaitPromise: true });
+};
 
 const box = rect => rect && { x: rect[0], y: rect[1], width: rect[2], height: rect[3] };
 

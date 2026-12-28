@@ -752,6 +752,10 @@ struct CanvasApp {
     /// `CanvasApp` nor a `window` to exercise the rAF scheduling calls
     /// themselves directly; see the module header comment).
     focus_ring_fade_raf_handle: Option<i32>,
+    /// The time transitions are shown at, when a test sets it.
+    motion_time_ms: Option<f64>,
+    /// The time of the frame being laid out.
+    frame_time: std::time::Duration,
     /// A weak handle back to this `CanvasApp`'s own `Rc<RefCell<_>>`
     /// wrapper (set once, in [`mount`], right after that `Rc` is created —
     /// before that, `Weak::new()`, which always upgrades to `None` and is
@@ -1067,7 +1071,7 @@ impl CanvasApp {
     /// same "idle means no polling cost" invariant `tick_caret_blink` keeps
     /// once nothing is focused.
     fn tick_focus_ring_fade(&self) -> bool {
-        self.focus_ring_fade_anchor_ms.is_some()
+        self.focus_ring_fade_anchor_ms.is_some() || self.registry.motion_running()
     }
 
     /// Schedules the first `requestAnimationFrame` tick of the focus-ring
@@ -1131,6 +1135,9 @@ impl CanvasApp {
     /// `focus_ring_fade_anchor_ms` to `None`, whether or not a loop
     /// happened to be running) or no `window`.
     fn disarm_focus_ring_fade_frame(&mut self) {
+        if self.registry.motion_running() {
+            return;
+        }
         let Some(handle) = self.focus_ring_fade_raf_handle.take() else {
             return;
         };
@@ -1181,11 +1188,18 @@ impl CanvasApp {
         // never clears and input paths need no bind of their own.
         let replaced = self.interaction.bind(self.core.tree());
         debug_assert!(!replaced, "the canvas tree cannot be replaced");
+        let now = self.motion_time_ms.unwrap_or_else(now_ms).max(0.);
+        self.frame_time = std::time::Duration::from_secs_f64(now / 1000.);
         let text_walk = self.text_owner.walk(self.text_system.as_ref());
         let frame = self.layout_scene(2);
         // No scene, so not all that is shown was asked for: nothing ages.
         if frame.is_some() {
             text_walk.finish();
+            self.registry.commit_frame();
+            // Transitions and the ring's fade share one loop.
+            if self.registry.motion_running() {
+                self.arm_focus_ring_fade_frame();
+            }
         }
         // Last, after the focus repairs that read a dead id.
         self.interaction.prune(self.core.tree());
@@ -1399,6 +1413,7 @@ impl CanvasApp {
             }
         });
         let output = loop {
+            self.registry.begin_frame(self.frame_time);
             match walk_app_tree_windowed_with_focus(
                 &mut self.retired.scope(self.core.tree_mut()),
                 &self.registry,
@@ -5175,6 +5190,8 @@ impl CanvasApp {
 
     fn set_theme(&mut self, theme: WgpuTheme) {
         self.theme = theme;
+        // A new theme is shown as it is.
+        self.registry.settle_motion();
         self.rebuild_and_render();
         self.place_graphics_message();
     }
@@ -8013,6 +8030,20 @@ impl CanvasHandle {
         self.inner.borrow().active_render_mode
     }
 
+    /// Test/debug: show transitions at `milliseconds` of a clock the test
+    /// moves, or at the browser's time again.
+    pub fn debug_set_motion_time(&self, milliseconds: Option<f64>) {
+        CanvasApp::update(&self.inner, |app| {
+            app.motion_time_ms = milliseconds.filter(|time| time.is_finite());
+            app.rebuild_and_render();
+        });
+    }
+
+    /// Test/debug: whether a transition asks for another frame.
+    pub fn debug_motion_running(&self) -> bool {
+        self.inner.borrow().registry.motion_running()
+    }
+
     /// Advance animated paint, or restore a static frame for reduced motion.
     pub fn set_animation_time(&self, seconds: Option<f32>) {
         CanvasApp::update(&self.inner, |app| {
@@ -8630,6 +8661,8 @@ pub async fn mount_with_render_mode(
         // either — `arm_focus_ring_fade_frame` only ever runs from a real
         // focus transition after this point.
         focus_ring_fade_raf_handle: None,
+        motion_time_ms: None,
+        frame_time: std::time::Duration::ZERO,
         // `Weak::new()` here always upgrades to `None`, a harmless no-op
         // anywhere it's read — real below, once this `CanvasApp` actually
         // has an `Rc<RefCell<_>>` of its own to point back to.
@@ -8670,6 +8703,8 @@ pub async fn mount_with_render_mode(
     let document = canvas
         .owner_document()
         .ok_or_else(|| CanvasError("canvas has no owner document".into()))?;
+    // Transitions stop when the user asks for less motion.
+    crate::renderer::connect_reduced_motion(&document);
     let parent = canvas.parent_node().ok_or_else(|| {
         CanvasError("canvas has no parent element to insert focus sentinels into".into())
     })?;
@@ -9416,13 +9451,17 @@ fn focus_ring_fade_poll_decision(
 /// that call; rescheduling anyway here would re-arm a loop that call just
 /// stopped).
 fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFrameClosureCell) {
-    if !app.borrow().tick_focus_ring_fade() {
+    let stop = || {
         let _ = cell.borrow_mut().take();
+        app.borrow_mut().focus_ring_fade_raf_handle = None;
+    };
+    if !app.borrow().tick_focus_ring_fade() {
+        stop();
         return;
     }
     CanvasApp::update(app, CanvasApp::rebuild_and_render);
     if !app.borrow().tick_focus_ring_fade() {
-        let _ = cell.borrow_mut().take();
+        stop();
         return;
     }
     let next_handle = web_sys::window().and_then(|window| {

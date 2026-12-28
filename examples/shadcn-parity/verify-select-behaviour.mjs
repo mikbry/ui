@@ -7,7 +7,7 @@
 // a single Select in the middle of the window. With "webgpu" ours is the
 // canvas page, whose state is what CanvasHandle::debug_select_lists says.
 import { setTimeout as delay } from 'node:timers/promises';
-import { CANVAS_API } from './canvas-paint.mjs';
+import { CANVAS_API, CANVAS_STILL } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
@@ -288,6 +288,7 @@ async function runOnce(name, steps, align, dir, list = 'groups') {
       // A busy machine can still be animating.
       await evaluate(cdp, 'Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))',
         { awaitPromise: true });
+      if (canvas) await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
       const read = () => evaluate(cdp, `(${canvas ? canvasState : state})()`, { awaitPromise: true });
       let found = await read();
       // A list takes and gives back the focus a moment after it opens or
@@ -357,7 +358,7 @@ try {
   const differences = done.flatMap(one => one.differences);
   if (CANVAS) {
     console.log('not compared in WebGPU: the outline with forced colours, which a canvas has no style to read; '
-      + 'the opening and closing motion, which the canvas does not draw');
+      + 'the opening and closing motion, which verify-motion.mjs compares');
   }
   for (const line of differences) console.error(line);
   const steps = done.reduce((sum, one) => sum + one.steps, 0);

@@ -310,6 +310,37 @@ impl LayoutResult {
         .expect("read-only layout cannot build rows");
     }
 
+    /// As [`Self::insert_fixed`], for a panel that has just been hidden and is
+    /// painted while it goes: the panel's own `hidden` is not read.
+    pub fn insert_leaving(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+    ) {
+        let parent = tree.get(id).and_then(|node| node.parent);
+        if !is_out_of_flow(tree, id)
+            || parent.is_some_and(|parent| tree.is_hidden_at_viewport(parent, viewport_width))
+        {
+            return;
+        }
+        self.insert_fixed_subtree(
+            LayoutTree::Read(tree),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            false,
+        )
+        .expect("read-only layout cannot build rows");
+        // The panel takes the bounds it had, whatever its own size says.
+        if let Some(rect) = self.rects.get_mut(&id) {
+            *rect = bounds;
+        }
+    }
+
     /// Insert a fixed View and materialize the visible rows of nested collections.
     pub fn insert_windowed_fixed(
         &mut self,

@@ -128,6 +128,7 @@ pub mod theme;
 pub mod toast;
 pub mod toast_stack;
 pub mod tooltip;
+pub(crate) mod transitions;
 pub mod types;
 pub mod walker;
 

@@ -194,6 +194,9 @@ mod menu_list_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_toggle_keyboard_tests.rs"]
 mod toggle_keyboard_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_transition_tests.rs"]
+mod transition_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_windowed_tab_tests.rs"]
@@ -1586,6 +1589,10 @@ impl WgpuApp {
             return;
         }
         self.theme = theme;
+        // A new theme is shown as it is.
+        if let Some(registry) = &self.registry {
+            registry.settle_motion();
+        }
         // #549 review: keep a live window's real clear color (and the
         // disabled-dim root backdrop it feeds — see
         // `root_backdrop_for_window_state`) tracking whatever theme is
@@ -2299,6 +2306,9 @@ impl WgpuApp {
                 delta
             }
         };
+        // One time for the frame, however often it is walked.
+        #[cfg(not(target_arch = "wasm32"))]
+        let frame_time = self.clock.now().saturating_duration_since(self.list_epoch);
         for _ in 0..MAX_HOVER_RECONCILE_PASSES {
             // Re-borrowed fresh each pass (not hoisted above the loop):
             // `self.update_hovered_node()` below needs `&mut self`, and a
@@ -2391,6 +2401,8 @@ impl WgpuApp {
             let mut shaped_view_labels = Vec::new();
             // Row builders and evicted handlers may read the owner on drop.
             let mut retired = mikui_runtime::tree::Retired::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            registry.begin_frame(frame_time);
             // The retained transforms belong to this particular scene only.
             registry.animation_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
@@ -2581,12 +2593,15 @@ impl WgpuApp {
             let pixel = surface.map_or(1.0, |(w, h)| {
                 (self.scene.viewport.width / w as f32).max(self.scene.viewport.height / h as f32)
             });
+            registry.commit_frame();
             self.animations.mount(
                 registry.animation_slots.take().unwrap_or_default(),
                 &mut self.scene,
                 pixel,
                 self.clock.now(),
             );
+            self.animations
+                .set_moving(registry.motion_running(), self.clock.now());
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
                 self.shaped_view_labels = shaped_view_labels;
@@ -2694,6 +2709,7 @@ impl WgpuApp {
     /// dirty in that case, so the next frame's call retries).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_frame(&mut self) -> bool {
+        self.tree_repaint |= self.animations.motion_due(self.clock.now());
         self.refresh_toasts(self.clock.now());
         #[cfg(feature = "slug")]
         self.apply_font_preference();
@@ -9703,7 +9719,8 @@ impl WgpuApp {
                     // elapsed time, not an edge-triggered flag — rebuild
                     // every tick it's still running so each repaint picks
                     // up a fresh interpolated color.
-                    || self.focus_ring_fade_in_progress();
+                    || self.focus_ring_fade_in_progress()
+                    || self.animations.motion_due(self.clock.now());
                 if needs_rebuild {
                     self.rebuild_scene_from_tree();
                     self.caret_blink_redraw_pending = false;
@@ -9809,7 +9826,12 @@ impl WgpuApp {
         let now = self.clock.now();
         let (hover_changed, hover_deadline) = self.update_timed_surfaces(now);
         let list_stepped = self.list_tick();
-        let mut due = list_stepped || hover_changed || std::mem::take(&mut self.redraw_requested);
+        let moved = !self.surface_occluded
+            && !self.device_loss.lost()
+            && self.animations.motion_due(now);
+        self.tree_repaint |= moved;
+        let mut due =
+            moved || list_stepped || hover_changed || std::mem::take(&mut self.redraw_requested);
         due |= !self.surface_occluded && self.skipped_frames.take_due(now);
         due |= !self.surface_occluded && self.device_loss.take_due(now);
         // An expired retry is consumed here, as in the winit tick, so a frame
@@ -9890,10 +9912,15 @@ impl WgpuApp {
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = self.clock.now();
-        let animation_changed = !self.surface_occluded
+        let shows = !self.surface_occluded
             && !self.device_loss.lost()
-            && self.retry_deadline().is_none()
-            && self.animations.tick(&mut self.scene, now);
+            && self.retry_deadline().is_none();
+        // A transition is painted by walking the tree again.
+        let moved = shows && self.animations.motion_due(now);
+        if moved {
+            self.tree_repaint = true;
+        }
+        let animation_changed = shows && (self.animations.tick(&mut self.scene, now) || moved);
         if animation_changed {
             self.skipped_frames.changed();
         }

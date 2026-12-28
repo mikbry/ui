@@ -2141,6 +2141,21 @@ mod canvas_demo {
         })
     }
 
+    /// Show transitions at `milliseconds` of a clock the test moves.
+    #[wasm_bindgen]
+    pub fn debug_set_motion_time(milliseconds: Option<f64>) {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            if let Some(canvas) = slot.as_ref() {
+                canvas.debug_set_motion_time(milliseconds);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_motion_running() -> Option<bool> {
+        CANVAS_HANDLE.with_borrow(|slot| slot.as_ref().map(|canvas| canvas.debug_motion_running()))
+    }
+
     /// Each custom node's properties, box, hit rects and painted shapes.
     #[wasm_bindgen]
     pub fn debug_painted_shapes() -> String {

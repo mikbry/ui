@@ -817,15 +817,18 @@ pub(crate) fn project(tree: &mut AppTree, id: NodeId) {
                 end: pixels(end),
             },
         );
-        tree.set_presentation(
-            control,
-            Surface {
-                fill: select_list::item_fill(current),
-                radius: radius(select_list::ITEM_RADIUS),
-                stroke: None,
-            },
-        );
-        tree.set_presentation(control, Foreground(select_list::item_text_color(current)));
+        // A list that closes keeps the look it had while it goes.
+        if open {
+            tree.set_presentation(
+                control,
+                Surface {
+                    fill: select_list::item_fill(current),
+                    radius: radius(select_list::ITEM_RADIUS),
+                    stroke: None,
+                },
+            );
+            tree.set_presentation(control, Foreground(select_list::item_text_color(current)));
+        }
         let opacity = select_list::item_opacity(match () {
             () if disabled => select_list::Item::Disabled,
             () if selected == Some(index) => select_list::Item::Chosen,

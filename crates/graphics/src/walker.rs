@@ -4090,6 +4090,14 @@ fn walk_app_tree_inner_with_snapshot(
         {
             continue;
         }
+        select_list::note_placed(
+            source.tree(),
+            registry,
+            layer,
+            &stats.select_lists,
+            &layout_result,
+            options.scroll_offsets,
+        );
         let offsets = select_list::offsets(
             source.tree(),
             layer.panel,
@@ -4389,6 +4397,14 @@ fn walk_app_tree_inner_with_snapshot(
                     {
                         continue;
                     }
+                    select_list::note_placed(
+                        tree,
+                        registry,
+                        layer,
+                        &stats.select_lists,
+                        &layout_result,
+                        options.scroll_offsets,
+                    );
                     let offsets = select_list::offsets(
                         tree,
                         layer.panel,
@@ -4637,6 +4653,71 @@ fn walk_app_tree_inner_with_snapshot(
                 );
             }
             lists_within!(|trigger| parts.contains(tree, trigger));
+        }
+        // Above everything, taking no input: nothing of these is kept.
+        for placed in select_list::leaving(tree, registry, &layout_result) {
+            let layer = placed.layer;
+            let mut geometry = mikui_layout::LayoutResult::default();
+            geometry.insert_leaving(
+                tree,
+                &registered_measure,
+                viewport.width,
+                layer.panel,
+                fixed_layers::layout_rect(layer.rect),
+            );
+            let mut offsets = options.scroll_offsets.clone();
+            if let Some(&area) = tree.get(layer.panel).and_then(|node| node.children.first()) {
+                offsets.insert(area, placed.scroll);
+            }
+            let nodes = subtree_node_ids(tree, layer.panel, false)
+                .into_iter()
+                .chain(std::iter::once(layer.panel));
+            let (offsets, lengths, viewports) =
+                apply_scroll_offsets(tree, &mut geometry, nodes, &offsets, 0., 0.);
+            stats.select_lists.push((layer.panel, placed.state));
+            let painted = fixed_layers::paint(
+                tree,
+                std::slice::from_ref(&layer),
+                layer_viewport,
+                &mut WgpuRenderCtx {
+                    tree: ctx.tree,
+                    registry: ctx.registry,
+                    scene: &mut *ctx.scene,
+                    theme: ctx.theme,
+                    hits: &mut Vec::new(),
+                    viewport_width: ctx.viewport_width,
+                    cursor_y: ctx.cursor_y,
+                    content_x: ctx.content_x,
+                    resolved_size: ctx.resolved_size,
+                    current_foreground: ctx.current_foreground,
+                    current_background: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                    supports_disabled_layers: ctx.supports_disabled_layers,
+                    text_system: ctx.text_system,
+                    scroll_offsets: &offsets,
+                    scroll_content_lens: &lengths,
+                    scroll_viewports: &viewports,
+                    hovered_node: None,
+                    armed_node: None,
+                    highlighted_node: None,
+                    focused_node: None,
+                    slug_font_id: ctx.slug_font_id,
+                    caret_visible: ctx.caret_visible,
+                    focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+                },
+                &WalkLayout {
+                    geometry: &geometry,
+                    text_offsets,
+                    text_measure: &measure,
+                    labels,
+                    selection: selected,
+                },
+                &mut Vec::new(),
+                &mut stats,
+                scrim_in_alpha,
+            );
+            stats.select_lists.pop();
+            painted?;
         }
         paint_automatic_tooltip(
             tree,
@@ -4912,6 +4993,7 @@ fn walk_node_or_cached(
     stats.counts.walked += 1;
     let saved_saw_custom = stats.saw_custom;
     stats.saw_custom = false;
+    let asked = ctx.registry.transitions.borrow().asked();
     let primitives_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
@@ -4929,6 +5011,7 @@ fn walk_node_or_cached(
         stats,
     )?;
 
+    stats.saw_custom |= ctx.registry.transitions.borrow().asked() != asked;
     let subtree_saw_custom = stats.saw_custom;
     stats.saw_custom = saved_saw_custom || subtree_saw_custom;
 
@@ -16881,6 +16964,7 @@ mod tests {
                 .filter(|p| matches!(p, Primitive::Quad(_)))
                 .count()
         };
+        let _lock = crate::transitions::tests::preference();
         for reduced_motion in [false, true] {
             mikui_runtime::set_reduced_motion(reduced_motion);
             let hidden = paint(Some(false), false);

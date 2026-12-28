@@ -11,7 +11,8 @@
 //! draws whatever the caller holds.
 //!
 //! With `slug`, the thumb and a whole-pixel track use Card's rounded path; the
-//! boxes are the same as without it. The thumb does not slide.
+//! boxes are the same as without it. What moves between two states is kept by
+//! [`crate::transitions`].
 
 use crate::components::BlendSpace;
 use crate::tessellation::map_align;
@@ -125,6 +126,21 @@ pub fn toggle_state(
     state: ToggleState,
     style: &ToggleStyle,
 ) -> ToggleRegions {
+    let on = if state.checked { 1. } else { 0. };
+    let ring = state.invalid || state.focused;
+    paint(scene, rect, state, style, on, ring)
+}
+
+/// As [`toggle_state`], with the thumb the share `on` of its way to the checked
+/// place, and the ring asked for on its own: both may be on their way.
+pub(crate) fn paint(
+    scene: &mut Scene,
+    rect: Rect,
+    state: ToggleState,
+    style: &ToggleStyle,
+    on: f32,
+    ring: bool,
+) -> ToggleRegions {
     let ToggleState {
         checked,
         invalid,
@@ -160,10 +176,16 @@ pub fn toggle_state(
     // where the measured translation takes it, on a track of any width.
     let size = style.thumb_size;
     let translation = measured::thumb_translation(right_to_left, checked);
-    let thumb_x = if checked != right_to_left {
-        rect.width_end() - border - size
+    let (left, right) = (rect.origin.x + border, rect.width_end() - border - size);
+    let (from, to) = if right_to_left {
+        (right, left)
     } else {
-        rect.origin.x + border
+        (left, right)
+    };
+    let thumb_x = if on >= 1. {
+        to
+    } else {
+        from + (to - from) * on
     };
     let thumb_rect = Rect::new(
         Point::new(
@@ -189,7 +211,7 @@ pub fn toggle_state(
         },
     );
 
-    if invalid || focused {
+    if ring {
         let color = if invalid {
             style.invalid_ring
         } else {
