@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {changeLanguage} from './language-picker.mjs';
 import {PANES, compare, presses, snapshot} from './switch-page.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
@@ -132,10 +133,7 @@ try {
     await read(`${input('demo')}.labels[0].click()`);
     assert.equal(await read(`${input('demo')}.checked`), true);
     await read(`${input('rtl')}.click()`);
-    const previous = await read('performance.timeOrigin');
-    await read(`(() => {const s = document.querySelector('#language-selector select');
-      s.value = 'he'; s.dispatchEvent(new Event('change', {bubbles: true}));})()`);
-    await waitForPaneReload(cdp, previous, 'he');
+    await changeLanguage(cdp, 'he');
     assert.equal(await read(`${input('rtl')}.checked`), true);
   });
   console.log('Verified Switch');

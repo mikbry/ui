@@ -83,7 +83,7 @@ async function verify(cdp, host, language) {
           return {text:row.textContent,images:images.map(rect),
             descriptions:[...row.querySelectorAll('[data-slot=item-description]')].map(rect),
             title:rect(row.querySelector('[data-slot=item-title],.mikui-item-title')),
-            action:rect(row.querySelector('button')),items:[...row.querySelectorAll('[data-slot=item]')].map(rect).filter(r=>r.width>0)};
+            action:rect(row.querySelector('button:not([data-name=language-selector],[id$=language-selector])')),items:[...row.querySelectorAll('[data-slot=item]')].map(rect).filter(r=>r.width>0)};
         })()`);
         if (host==='dom' && id==='image') {
           const linksInList = await read(`document.querySelector(${where(id)}).querySelectorAll('[role=list] > [role=listitem] > a[href="#"]').length`);
@@ -123,7 +123,7 @@ async function verify(cdp, host, language) {
     if (gpu) {
       const {controls} = await api('debug_dropdown_menus');
       const elements = await api('debug_example_elements');
-      return {text:elements.map(e=>e.text).join(' '), controls:controls.map(c=>({
+      return {text:elements.map(e=>e.text).join(' '), controls:controls.filter(c=>c.slot!=='select-trigger').map(c=>({
         ...c,x:c.x-c.width/2,y:c.y-c.height/2
       }))};
     }

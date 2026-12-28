@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {changeLanguage, languagePicker} from './language-picker.mjs';
 
 const component = 'navigation-menu';
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
@@ -39,7 +40,6 @@ const targets = {
     .map(name => '/docs/primitives/' + name),
   icons: ['#', '#', '#'],
 };
-const languages = {he: 'Hebrew (עברית)', en: 'English'};
 const keys = {Tab: 9, Home: 36, End: 35, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40};
 const normalize = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 const matches = (entry, name) => entry?.name === name || entry?.name.startsWith(name + ' ');
@@ -223,53 +223,8 @@ async function verify(cdp, host, width, scenario = 'menu') {
     return {bounds, items};
   }
 
-  async function languagePicker() {
-    if (gpu) {
-      const {picker, origin, focus} = await canvas(`({
-        picker: JSON.parse(m.debug_example_controls()).find(item=>item.id==='language-selector'),
-        origin: document.querySelector('canvas').getBoundingClientRect().toJSON(),
-        focus: Array.from(m.debug_focused_control_center()),
-      })`);
-      const rect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
-      return picker && {...rect(picker), rows: picker.rows?.map(rect),
-        focused: Math.abs(focus[0] - picker.x - picker.width / 2) <= 1 &&
-          Math.abs(focus[1] - picker.y - picker.height / 2) <= 1};
-    }
-    const selector = reference ? '[data-name="language-selector"]' : '#language-selector select';
-    return read(`(() => {
-      const picker = document.querySelector(${JSON.stringify(selector)});
-      return picker && {...picker.getBoundingClientRect().toJSON(), focused: picker === document.activeElement};
-    })()`);
-  }
-
   async function switchLanguage(language) {
-    const previousOrigin = reference ? null : await read('performance.timeOrigin');
-    const name = languages[language];
-    const picker = await until(languagePicker, item => item?.width > 0, 'language picker');
-    if (gpu) {
-      await click(center(picker));
-      const opened = await until(languagePicker, item => item?.rows?.some(row => row.label === name), name);
-      await click(center(opened.rows.find(row => row.label === name)));
-    } else if (reference) {
-      await click(center(picker));
-      const option = await until(() => read(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        const node=Array.from(document.querySelectorAll('[role="option"]'))
-          .find(node=>node.textContent.trim()===${JSON.stringify(name)});
-        const rect=node?.getBoundingClientRect();
-        done(rect && node.contains(document.elementFromPoint(rect.x+rect.width/2, rect.y+rect.height/2)) ? rect.toJSON() : null);
-      })))`),
-      bounds => bounds?.width > 0, name);
-      await move(center(option));
-      await click(center(option));
-    } else {
-      await read('document.querySelector("#language-selector select").focus()');
-      const letter = name[0].toLowerCase();
-      for (const type of ['keyDown', 'keyUp']) {
-        await cdp.send('Input.dispatchKeyEvent', {type, key: letter, code: 'Key' + name[0],
-          windowsVirtualKeyCode: name.charCodeAt(0), text: type === 'keyDown' ? letter : undefined});
-      }
-    }
-    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
+    await changeLanguage(cdp, language);
     await assertBar('rtl', language);
   }
 
@@ -287,7 +242,7 @@ async function verify(cdp, host, width, scenario = 'menu') {
     const tail = width >= 768 ? [components, icons, docs] : [icons, docs];
     const tabToLanguage = async () => {
       await key('Tab');
-      await until(languagePicker, picker => picker?.focused, 'Tab leaves the nav and focuses Language');
+      await until(() => languagePicker(cdp), picker => picker?.focused, 'Tab leaves the nav and focuses Language');
       await closed();
     };
 

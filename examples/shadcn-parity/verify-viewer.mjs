@@ -213,20 +213,6 @@ async function verifyCombobox(cdp) {
   }
 }
 
-// The native Select popup is OS-owned and cannot be driven via CDP
-// on macOS. Commit the option through the same input/change listeners.
-async function commitNativeOption(cdp, selector, index) {
-  await evaluate(cdp, `(() => {
-    const doc = document.querySelector('iframe').contentDocument;
-    const select = doc.querySelector(${JSON.stringify(selector)});
-    select.focus();
-    select.selectedIndex = ${index};
-    for (const type of ['input', 'change']) {
-      select.dispatchEvent(new doc.defaultView.Event(type, { bubbles: true }));
-    }
-  })()`);
-}
-
 async function verifySelect(cdp) {
   const option = '[data-slot=select-content][data-open] [role=option]';
   for (const [pane, demo] of [[0, '.sample-id-demo'], [1, '[data-example=demo]']]) {
@@ -245,18 +231,18 @@ async function verifySelect(cdp) {
 }
 
 async function verifyLanguages(cdp) {
-  const language = '[aria-label="Language"]';
+  const language = '[data-name=language-selector], [id$=language-selector]';
   for (const pane of [0, 1]) {
     await until(cdp, pane, "doc.querySelector('[dir=rtl]')?.textContent.includes('إرسال')");
   }
-  await commitNativeOption(cdp, language, 2);
-  await until(cdp, 0, "doc.querySelector('[dir=rtl]')?.textContent.includes('כפתור')");
-  await click(cdp, 1, language);
-  await until(cdp, 1, "doc.querySelectorAll('[role=option]').length === 3");
-  // The list is still being placed when its options appear.
-  await delay(200);
-  await click(cdp, 1, '[role=option]:last-child');
-  await until(cdp, 1, "doc.querySelector('[dir=rtl]')?.textContent.includes('כפתור')");
+  for (const pane of [0, 1]) {
+    await click(cdp, pane, language);
+    await until(cdp, pane, "doc.querySelectorAll('[data-slot=select-content][data-open] [role=option]').length === 3");
+    // The list is still being placed when its options appear.
+    await delay(200);
+    await click(cdp, pane, '[data-slot=select-content][data-open] [role=option]:last-child');
+    await until(cdp, pane, "doc.querySelector('[dir=rtl]')?.textContent.includes('כפתור')");
+  }
 }
 
 async function verify(cdp) {

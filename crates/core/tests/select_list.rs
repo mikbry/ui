@@ -353,6 +353,61 @@ fn a_view_that_runs_again_keeps_the_open_list() {
 }
 
 #[test]
+fn a_reset_does_not_take_another_kind_of_item_for_the_built_one() {
+    let valued = |value: &str, label: &str| SelectOption::new(value, label);
+    let without = SelectOption::without_value;
+    let positional = || Select::new().option("A").option("B").selected(1);
+    for (under, built_with, next) in [
+        (
+            "a placeholder replaced by a valued option",
+            Select::new().item(valued("a", "A")).item(without("Any")),
+            Select::new()
+                .item(valued("a", "A"))
+                .item(valued("b", "B"))
+                .selected(0),
+        ),
+        (
+            "a placeholder replaced by an option of the same label",
+            Select::new().item(valued("a", "A")).item(without("Any")),
+            Select::new()
+                .item(valued("a", "A"))
+                .option("Any")
+                .selected(0),
+        ),
+        (
+            "a positional option replaced by a placeholder",
+            positional(),
+            Select::new().option("A").item(without("Any")).selected(0),
+        ),
+        (
+            "a positional option replaced by one of the same label without a value",
+            positional(),
+            Select::new().option("A").item(without("B")).selected(0),
+        ),
+        (
+            "a positional option replaced by a valued one",
+            positional(),
+            Select::new().option("A").item(valued("c", "C")).selected(0),
+        ),
+    ] {
+        let screen = Screen::new(built_with);
+        let id = triggers(&screen.live.borrow())[0];
+        screen.run(next).unwrap();
+        select::reset(&mut screen.live.borrow_mut(), id);
+        assert_eq!(at(&screen.live.borrow(), id).0, Some(0), "{under}");
+    }
+
+    // A renamed option named by its place keeps it.
+    let screen = Screen::new(positional());
+    let id = triggers(&screen.live.borrow())[0];
+    screen
+        .run(Select::new().option("A").option("Bee").selected(0))
+        .unwrap();
+    select::reset(&mut screen.live.borrow_mut(), id);
+    assert_eq!(at(&screen.live.borrow(), id).0, Some(1));
+}
+
+#[test]
 fn options_that_go_away_take_the_choice_with_them() {
     let screen = Screen::new(fruit().selected(3));
     let id = triggers(&screen.live.borrow())[0];

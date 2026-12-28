@@ -157,15 +157,20 @@ fn select_language_with_query(index: usize, update: impl FnOnce(&str) -> String)
 fn select_language_with_query(_index: usize, _update: impl FnOnce(&str) -> String) {}
 
 fn selector(index: usize, id: &'static str, on_change: impl Fn(usize) + 'static) -> Select {
-    LANGUAGES.iter().fold(
-        Select::native("Language")
-            .id(id)
-            .class("w-36")
-            .small(true)
-            .selected(index)
-            .on_change(on_change),
-        |select, language| select.item(SelectOption::new(language.code, language.name)),
-    )
+    Select::new()
+        .aria_label("Language")
+        .id(id)
+        // One group without a heading, as the reference has it.
+        .group(
+            "",
+            LANGUAGES
+                .iter()
+                .map(|language| SelectOption::new(language.code, language.name)),
+        )
+        .class("w-36")
+        .small(true)
+        .selected(index)
+        .on_change(on_change)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -238,7 +243,10 @@ mod noto_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{select::selected_value, Mikui};
+    use mikui_core::components::{
+        select::{is_native, selected_value},
+        Mikui,
+    };
     use mikui_runtime::NodeKind;
 
     #[cfg(feature = "webgpu-canvas")]
@@ -435,6 +443,7 @@ mod tests {
                     NodeKind::Custom { type_name, props } if type_name == "select" => {
                         assert_eq!(tree.direction(node.id), Direction::Ltr);
                         assert_eq!(props["label"], "Language");
+                        assert!(!is_native(props));
                         selected = selected_value(props);
                     }
                     _ => {}

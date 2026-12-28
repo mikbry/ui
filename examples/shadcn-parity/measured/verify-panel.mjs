@@ -37,8 +37,10 @@ function hold() {
   sheet.textContent = '*, *::before, *::after { animation-play-state: paused !important; }';
 }
 
-// Runs in the page: what animates the panel, then runs it to its end.
-function caught(selector, leaving) {
+// Runs in the page: what animates the panel, then runs it to its end. `expected`
+// are the reference's animations, whose opacity and transform are compared with
+// what ours computes at each of their offsets.
+function caught(selector, leaving, expected) {
   const read = done => {
     if (leaving) {
       document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -49,9 +51,26 @@ function caught(selector, leaving) {
       const { duration, iterations, delay } = a.effect.getTiming();
       return { duration, delay, iterations, frames: a.effect.getKeyframes().map(k => [k.computedOffset, k.easing]) };
     });
+    const values = found.flatMap((a, i) => {
+      const { duration } = a.effect.getTiming();
+      // So that the last frame holds at the end.
+      a.effect.updateTiming({ fill: 'both' });
+      return (expected[i]?.keyframes ?? []).flatMap(({ offset, properties }) => {
+        a.currentTime = offset * duration;
+        const style = getComputedStyle(a.effect.target);
+        return ['opacity', 'transform'].filter(name => name in properties).map(name => {
+          const wanted = properties[name].own ?? properties[name];
+          const numbers = text => name === 'opacity' ? [Number(text)]
+            : Array.from(new DOMMatrixReadOnly(text === 'none' ? undefined : text).toFloat64Array());
+          const theirs = numbers(wanted);
+          const same = numbers(style[name]).every((number, at) => Math.abs(number - theirs[at]) <= 1e-3);
+          return { offset, name, same, wanted, found: style[name] };
+        });
+      });
+    });
     for (const a of found) a.finish();
     document.querySelector('style[data-hold]')?.remove();
-    done({ timing });
+    done({ timing, values });
   };
   // An opening panel is there a frame or two after the press.
   return new Promise(done => leaving ? read(done)
@@ -102,9 +121,26 @@ async function cellsOf(tools, data, page) {
       list: parts.filter(part => matches(part.when, axis))
         .map(part => ({ part, selector: fill(placed(part.selector), axis), pseudo: null })),
     }));
+    // A list opens above its trigger only where there is no room below.
+    const low = spec.verify.nearLowerEdge;
+    const lowered = axis => !!low && Object.entries(low).every(([name, value]) => axis[name] === value);
+    for (const instance of instances.filter(instance => lowered(instance.axis))) {
+      await evaluate(cdp, inPage(press => {
+        const box = document.querySelector(press).parentElement.parentElement;
+        Object.assign(box.style, { position: 'fixed', left: '48px', bottom: '8px' });
+      }, instance.opening.press));
+    }
+    const sided = async instance => {
+      if (!lowered(instance.axis)) return;
+      const side = await evaluate(cdp, `document.querySelector(${JSON.stringify(instance.opening.panel)}).dataset.side`);
+      if (side !== instance.axis.side) {
+        differ({ component: data.component, part: '', cell: `side=${instance.axis.side}` }, 'dom', 'side of the panel', instance.axis.side, side);
+      }
+    };
     const opened = async (instance, job) => {
       await open(cdp, evaluate, instance.opening);
       await settle(cdp);
+      await sided(instance);
       await job();
       await close(cdp, evaluate, instance.opening);
     };
@@ -169,15 +205,22 @@ async function cellsOf(tools, data, page) {
         const { key } = page.cells.find(c => c.state === 'rest' && c.axis === instance.axis);
         const cell = part.cells.get(key);
         const here = { component: data.component, part: part.id, cell: key };
+        const compare = (phase, ours) => {
+          const at = { ...here, cell: `${key} ${phase}` };
+          compareTiming(at, { animations: cell[phase] }, ours);
+          for (const { offset, name, same, wanted, found } of ours.values) {
+            if (!same) differ(at, 'dom', `${name} at ${offset}`, wanted, found);
+          }
+        };
         await evaluate(cdp, inPage(hold));
         await open(cdp, evaluate, instance.opening);
-        compareTiming({ ...here, cell: `${key} enter` }, { animations: cell.enter }, await evaluate(cdp, inPage(caught, selector), { awaitPromise: true }));
+        compare('enter', await evaluate(cdp, inPage(caught, selector, false, cell.enter), { awaitPromise: true }));
         await settle(cdp);
+        await sided(instance);
         await evaluate(cdp, inPage(hold));
         // The key and the reading in one go: a panel whose closing never runs
         // is removed a moment later.
-        compareTiming({ ...here, cell: `${key} leave` }, { animations: cell.leave },
-          await evaluate(cdp, inPage(caught, selector, true), { awaitPromise: true }));
+        compare('leave', await evaluate(cdp, inPage(caught, selector, true, cell.leave), { awaitPromise: true }));
         await settle(cdp);
       }
     }

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::position::{place_list, ListInput, ListPlacement, ListSide};
 use super::{is_list, rows, selected_index, trigger_label, Row};
 use crate::components::overlay::{self, AnchorSpec, Bounds, CloseOnFocusExit, Input};
-use crate::components::{Icon, IconLabel, LowerToTree, LoweringRegistry};
+use crate::components::{Icon, IconLabel, Identities, Identity, LowerToTree, LoweringRegistry};
 
 /// How long after the last character a search starts over.
 const SEARCH_RESET_MS: f64 = 750.;
@@ -54,6 +54,103 @@ impl RemapIds for ListPanel {
     fn remap_ids(&self, ids: &Ids) -> Self {
         Self(ids.node(self.0))
     }
+}
+
+/// Which option stands at one place of a list, as a press remembers it.
+#[derive(Clone, PartialEq)]
+pub struct ListItem {
+    pub index: usize,
+    identity: Identity,
+    /// The equal options before it.
+    before: usize,
+}
+
+/// The option at `index` of the Select `id`. A release chooses only while the
+/// same one still stands where the press found it.
+pub fn list_item(tree: &AppTree, id: NodeId, index: usize) -> Option<ListItem> {
+    let all = &tree.binding::<Identities>(id)?.0;
+    let identity = all.get(index)?.clone();
+    let before = all[..index]
+        .iter()
+        .filter(|&item| *item == identity)
+        .count();
+    Some(ListItem {
+        index,
+        identity,
+        before,
+    })
+}
+
+/// The choice a Select with a list of its own was built with, which a reset
+/// restores whatever the view says later.
+#[derive(Clone, PartialEq)]
+pub(super) struct Built {
+    item: Option<ListItem>,
+    /// What the item was, which its identity does not say.
+    positional: bool,
+    unselected: bool,
+    /// How many options there were.
+    of: usize,
+}
+
+/// Where the built choice is now. `None` for a node without one.
+pub(super) fn built_choice(tree: &AppTree, id: NodeId) -> Option<Option<usize>> {
+    let built = tree.binding::<Built>(id)?;
+    let Some(item) = &built.item else {
+        return Some(None);
+    };
+    let props = props(tree, id)?;
+    let is = |at: usize, kind: &str| props["option_meta"][at][kind] == true;
+    // An item without a value is never the same as an option with one.
+    let found = tree.binding::<Identities>(id).and_then(|all| {
+        (all.0.iter().enumerate())
+            .filter(|&(_, now)| *now == item.identity)
+            .nth(item.before)
+            .map(|(at, _)| at)
+            .filter(|&at| is(at, "unselected") == built.unselected)
+    });
+    // An option named by its place, or an item without a value, may have a new
+    // label while their number is the same, if it is still one. A choice that
+    // is gone gives way to the view's start value.
+    let still = |was: bool, kind: &str| was && is(item.index, kind);
+    let renamed = built.of == count(props)
+        && (still(built.positional, "positional") || still(built.unselected, "unselected"));
+    Some(
+        found
+            .or(renamed.then_some(item.index))
+            .or_else(|| index_of(&props["default_selected"])),
+    )
+}
+
+/// Remember the choice of a freshly lowered list, once its items are known.
+pub(super) fn keep_built(tree: &mut AppTree, id: NodeId) {
+    let item = choice(tree, id).0.and_then(|at| list_item(tree, id, at));
+    let props = props(tree, id);
+    let is = |kind: &str| {
+        (props.zip(item.as_ref()))
+            .is_some_and(|(props, item)| props["option_meta"][item.index][kind] == true)
+    };
+    let built = Built {
+        positional: is("positional"),
+        unselected: is("unselected"),
+        of: props.map_or(0, count),
+        item,
+    };
+    tree.set_binding(id, built);
+    tree.declare_own::<Built>(id);
+}
+
+/// The value a reset of the Select `id` gives its form, and whether that is a
+/// choice to submit.
+pub fn built_value(tree: &AppTree, id: NodeId) -> (String, bool) {
+    let built = built_choice(tree, id).flatten();
+    props(tree, id)
+        .zip(built)
+        .map_or_else(Default::default, |(props, at)| {
+            let meta = &props["option_meta"][at];
+            let value = meta["value"].as_str().unwrap_or_default();
+            (value.to_owned(), meta["unselected"] != true)
+        })
 }
 
 /// What a renderer measured of an open list, for [`list_placement`].

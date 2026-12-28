@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CANVAS_API} from './canvas-paint.mjs';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {changeLanguage} from './language-picker.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
 const PAGES = {reference: 'viewer-reference/index.html', dom: 'mikui.html', webgpu: 'webgpu.html'};
@@ -17,14 +18,13 @@ const height = rows.reduce((total, row) => total + row.height, 0) + 32;
 const ids = rows.map(row => row.id);
 const NAMES = {demo: 'Fruit', 'align-item': 'Fruit', groups: 'Produce', scrollable: 'Timezone',
   disabled: 'Fruit', invalid: 'Fruit', rtl: 'اختر فاكهة'};
-const PICKER = 'Hebrew (עברית)';
 // Pages at once, one browser each.
 const BESIDE = 6;
 const TOLERANCE = 0.5;
 
 // Runs in a DOM page. `root` holds one example.
 function domState(root) {
-  const trigger = document.querySelector(`${root} [data-slot=select-trigger]:not([data-name=language-selector])`);
+  const trigger = document.querySelector(`${root} [data-slot=select-trigger]:not([data-name=language-selector], [id$=language-selector])`);
   if (!trigger) return {missing: true};
   const open = trigger.getAttribute('aria-expanded') === 'true';
   const panel = open ? document.querySelector('[data-slot=select-content][data-open]') : null;
@@ -120,8 +120,8 @@ function tools(cdp, side) {
     };
     const found = await still();
     // A list takes and gives back the focus later still, on a busy machine
-    // after it looks still.
-    if (found.open ? found.focus !== 'trigger' : !/^(option|list$)/.test(found.focus)) return found;
+    // after it looks still. In between nothing has it.
+    if (found.open === (found.focus !== 'trigger')) return found;
     await delay(700);
     return still();
   }
@@ -163,7 +163,7 @@ async function nameOf(cdp, page, id) {
   }
   const {root} = await cdp.send('DOM.getDocument', {depth: 0});
   const {nodeId} = await cdp.send('DOM.querySelector', {nodeId: root.nodeId,
-    selector: `${page.root(id)} [data-slot=select-trigger]:not([data-name=language-selector])`});
+    selector: `${page.root(id)} [data-slot=select-trigger]:not([data-name=language-selector], [id$=language-selector])`});
   const {nodes} = await cdp.send('Accessibility.getPartialAXTree', {nodeId, fetchRelatives: false});
   return nodes[0].name?.value ?? '';
 }
@@ -258,37 +258,7 @@ async function language(cdp, page, record) {
   await page.settled(id);
   await page.key('Enter');
   record('rtl: chosen before the language change', await page.settled(id));
-  const before = await page.read('performance.timeOrigin');
-  const center = element => `(() => {
-    const {x, y, width, height} = ${element}.getBoundingClientRect();
-    return [x, y, width, height];
-  })()`;
-  if (page.canvas) {
-    const picker = () => page.read(`(async () => {
-      const part = JSON.parse((${CANVAS_API}).debug_example_controls()).find(p => p.id === 'language-selector');
-      const frame = document.querySelector('canvas').getBoundingClientRect();
-      const box = r => [r.x + frame.x, r.y + frame.y, r.width, r.height];
-      const row = part.rows?.find(row => row.label === ${JSON.stringify(PICKER)});
-      return {trigger: box(part), row: row && box(row)};
-    })()`);
-    await page.press((await picker()).trigger);
-    await delay(300);
-    await page.press((await picker()).row);
-    await waitForPaneReload(cdp, before, 'he');
-  } else if (await page.read("!!document.querySelector('#language-selector select')")) {
-    await page.read(`(() => {
-      const select = document.querySelector('#language-selector select');
-      select.value = 'he';
-      select.dispatchEvent(new Event('change', {bubbles: true}));
-    })()`);
-    await waitForPaneReload(cdp, before, 'he');
-  } else {
-    await page.press(await page.read(center("document.querySelector('[data-example=rtl] [data-name=language-selector]')")));
-    await delay(400);
-    await page.press(await page.read(center(`[...document.querySelectorAll('[role=option]')]
-      .find(o => o.textContent.trim() === ${JSON.stringify(PICKER)})`)));
-    await delay(400);
-  }
+  await changeLanguage(cdp, 'he');
   record('rtl: after the language change', await page.settled(id));
   record('rtl: open after the language change', await press());
   await page.key('Escape');

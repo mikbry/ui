@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {LANGUAGE_NAMES, changeLanguage} from './language-picker.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-progress-rows.json', import.meta.url)));
@@ -12,7 +13,6 @@ const locale = {
   ar: {label: 'تقدم الرفع', value: '٥٦%', direction: 'rtl'},
   he: {label: 'התקדמות העלאה', value: '56%', direction: 'rtl'},
 };
-const languages = {en: 'English', he: 'Hebrew (עברית)'};
 const codes = {Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39};
 const rowSelector = row => `[data-example="${row}"], .sample-id-${row}`;
 
@@ -207,34 +207,8 @@ async function verify(cdp, host, width, theme) {
   }
 
   async function chooseLanguage(language) {
-    const previousOrigin = reference ? null : await read('performance.timeOrigin');
-    const name = languages[language];
-    if (gpu) {
-      const picker = () => canvas(`(() => {
-        const item=JSON.parse(m.debug_example_controls()).find(item=>item.id==='language-selector');
-        if (!item) return null;
-        const origin=document.querySelector('canvas').getBoundingClientRect();
-        const rect=r=>({...r,x:r.x+origin.x,y:r.y+origin.y});
-        return {...rect(item),rows:item.rows?.map(rect)};
-      })()`);
-      await click(center(await until(picker, item => item?.width > 0, 'language picker')));
-      const opened = await until(picker, item => item?.open && item.rows?.some(row => row.label === name), `language option ${name}`);
-      await click(center(opened.rows.find(row => row.label === name)));
-    } else if (reference) {
-      const picker = await read('document.querySelector("[data-name=language-selector]")?.getBoundingClientRect().toJSON()');
-      await click(center(picker));
-      const option = await until(() => read(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        const node=Array.from(document.querySelectorAll('[role="option"]'))
-          .find(node=>node.textContent.trim()===${JSON.stringify(name)});
-        const rect=node?.getBoundingClientRect();
-        done(rect && node.contains(document.elementFromPoint(rect.x+rect.width/2, rect.y+rect.height/2)) ? rect.toJSON() : null);
-      })))`), rect => rect?.width > 0, `language option ${name}`);
-      await click(center(option));
-    } else {
-      await read('document.querySelector("select#language-selector, #language-selector select").focus()');
-      await key(name[0].toLowerCase());
-    }
-    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
+    const name = LANGUAGE_NAMES[language];
+    await changeLanguage(cdp, language);
     await until(() => state('rtl'), item => item?.label?.text === locale[language].label &&
       item.direction === locale[language].direction, `${name} shows the translated label and direction`);
     await checkBar('rtl', 56, language);
