@@ -90,8 +90,10 @@ fn presets() -> Card {
     ] {
         calendar = calendar.preset(label, now.checked_add_days(days).unwrap());
     }
+    // The reference's card is 300 px wide: its footer's presets fill it.
     Card::new()
         .size(CardSize::Sm)
+        .class("w-75 text-sm")
         .content(CardContent::new().child(calendar))
 }
 
@@ -106,6 +108,7 @@ fn date_and_time() -> Card {
         .child(time_field("End Time", "time-to", "12:30:00"));
     Card::new()
         .size(CardSize::Sm)
+        .class("text-sm")
         .content(CardContent::new().child(calendar))
         .footer(CardFooter::new().class("border-t").child(times))
 }
@@ -126,7 +129,7 @@ fn time_field(label: &str, id: &str, value: &str) -> View {
 
 fn card(calendar: Calendar) -> Card {
     Card::new()
-        .class("p-0")
+        .class("p-0 text-sm")
         .content(CardContent::new().class("p-0").child(calendar))
 }
 
@@ -150,6 +153,7 @@ fn custom_days() -> Card {
             .caption_dropdown(visible_years())
             .long_month_names(true)
             .cell_size(40)
+            .wide_cell_size(48)
             .weekday_annotations(["$100", "$100", "$100", "$100", "$100", "$120", "$120"]),
     )
 }

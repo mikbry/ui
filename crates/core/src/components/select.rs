@@ -408,6 +408,7 @@ impl Select {
     }
 
     /// Keep a composite's pre-existing trigger sizing and paint order.
+    #[cfg(test)]
     pub(crate) fn legacy_geometry(mut self) -> Self {
         self.legacy_geometry = true;
         self

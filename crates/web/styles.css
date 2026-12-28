@@ -2682,10 +2682,21 @@
 }
 
 @layer mikui-defaults {
+  :where(.date-picker-calendar-panel) {
+    border-radius: var(--radius, .625rem);
+    background: var(--popover, var(--background, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--foreground, oklch(.145 0 0)));
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground, oklch(.145 0 0)) 10%, transparent), 0 4px 6px -1px rgb(0 0 0 / .1), 0 2px 4px -2px rgb(0 0 0 / .1);
+    font-size: .875rem;
+    line-height: calc(1.25 / .875);
+  }
+  :where(.date-picker-calendar-panel) > :where([data-mikui-root]) { line-height: inherit; }
   :where([data-slot="calendar"]) {
+    --mikui-calendar-cell: var(--mikui-calendar-cell-narrow, 28px);
     display: flex;
     flex-direction: column;
-    inline-size: var(--mikui-calendar-width, max-content);
+    gap: 1rem;
+    inline-size: fit-content;
     max-inline-size: 100%;
     padding: var(--mikui-calendar-padding, .5rem);
     box-sizing: border-box;
@@ -2694,19 +2705,50 @@
   }
   :where([data-slot="calendar"].calendar-bordered) { border: 1px solid var(--border, oklch(.922 0 0)); }
   @media (min-width: 768px) {
-    :where([data-slot="calendar"].calendar-multimonth) { inline-size: calc(2 * var(--mikui-calendar-width)); }
+    :where([data-slot="calendar"]) { --mikui-calendar-cell: var(--mikui-calendar-cell-wide, var(--mikui-calendar-cell-narrow, 28px)); }
+    :where([data-slot="calendar"].calendar-multimonth) { flex-direction: row; }
   }
-  :where([data-slot="calendar-month"]) { display: flex; flex-direction: column; }
-  :where([data-slot="calendar"] .calendar-header) { align-items: flex-start; margin-block-end: .5rem; }
-  :where([data-slot="calendar-caption"]) { align-self: center; margin: 0; }
-  :where([data-slot="calendar-weekday"], [data-slot="calendar-week-number"]) {
+  :where([data-slot="calendar-month"]) { display: flex; flex-direction: column; gap: .5rem; }
+  :where([data-slot="calendar"] .calendar-header) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-block-end: .5rem;
+  }
+  :where([data-slot="calendar"] .calendar-pickers) { display: flex; align-items: center; justify-content: center; gap: .375rem; }
+  :where([data-slot="calendar"] .calendar-spacer) {
     flex: none;
     inline-size: var(--mikui-calendar-cell, 28px);
-    text-align: center;
-    margin: 0;
+    block-size: var(--mikui-calendar-cell, 28px);
   }
+  :where([data-slot="calendar-caption"]) { align-self: center; margin: 0; text-align: center; }
+  :where([data-slot="calendar-caption"].flex-1) { flex: 1; }
+  /* The row takes the grid's width and does not set it. */
+  :where([data-slot="calendar"] .calendar-weekdays) { display: flex; align-items: center; inline-size: 0; min-inline-size: 100%; }
+  :where([data-slot="calendar-weekday"], .calendar-week-number-heading) {
+    margin: 0;
+    font-size: .8rem;
+    text-align: center;
+    color: var(--muted-foreground, oklch(.556 0 0));
+  }
+  :where([data-slot="calendar-weekday"]) { flex: 1 1 0%; }
+  :where([data-slot="calendar"] .calendar-week-number-heading) { flex: none; inline-size: var(--mikui-calendar-cell, 28px); }
+  :where([data-slot="calendar-week-number"]) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--mikui-calendar-cell, 28px);
+    block-size: var(--mikui-calendar-cell, 28px);
+    font-size: .8rem;
+  }
+  :where([data-slot="calendar-week-number-text"]) { margin: 0; font-size: .8rem; color: var(--muted-foreground, oklch(.556 0 0)); }
+  :where([data-slot="calendar-week"]) { display: flex; align-items: center; }
   :where([data-slot="calendar-week"][hidden]) { display: none; }
+  /* The presets wrap inside the grid's width instead of widening it. */
+  :where([data-slot="calendar"] .calendar-presets) { display: flex; flex-wrap: wrap; gap: .5rem; inline-size: 0; min-inline-size: 100%; }
   :where(button[data-slot="calendar-day"], button[data-slot="calendar-previous-month"], button[data-slot="calendar-next-month"]) {
+    flex: none;
     padding: 0;
     inline-size: var(--mikui-calendar-cell, 28px);
     min-inline-size: var(--mikui-calendar-cell, 28px);
@@ -2714,6 +2756,7 @@
     min-block-size: var(--mikui-calendar-cell, 28px);
     font-weight: 400;
   }
+  :where(button.calendar-blank) { visibility: hidden; }
   :where(button[data-slot="calendar-day"]) { flex-direction: column; gap: .15rem; line-height: 1; }
   :where(button.calendar-outside) { color: var(--muted-foreground, oklch(.556 0 0)); }
   :where(button.calendar-today:not(.calendar-selected):not(.calendar-range-middle)) {
@@ -2727,14 +2770,13 @@
   }
   :where(button.calendar-unavailable:disabled) { opacity: 1; text-decoration: line-through; color: var(--muted-foreground, oklch(.556 0 0)); }
   :where([data-slot="calendar-annotation"]) { opacity: .7; font-size: .75rem; }
-  :where([data-slot="calendar-month-picker"], [data-slot="calendar-year-picker"]) { flex: none; }
+  :where([data-slot="calendar-month-picker"], [data-slot="calendar-year-picker"]) { position: relative; flex: none; }
+  /* As wide as the chosen label. */
   :where([data-slot="calendar-month-picker"] select, [data-slot="calendar-year-picker"] select) {
-    min-block-size: 1.625rem;
-    block-size: 1.625rem;
-    padding-inline: .375rem 1.25rem;
-    font-size: .875rem;
+    field-sizing: content;
+    inline-size: auto;
+    font-weight: 500;
   }
-  :where([data-slot="calendar-month-picker"] [data-slot="native-select-icon"], [data-slot="calendar-year-picker"] [data-slot="native-select-icon"]) { inset-inline-end: .375rem; }
   :where(input.text-field[type="time"])::-webkit-calendar-picker-indicator { display: none; }
   :where(input.text-field[type="file"])::file-selector-button {
     margin-inline-end: 0.5rem;

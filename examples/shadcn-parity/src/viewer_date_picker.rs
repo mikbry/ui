@@ -379,8 +379,8 @@ mod host {
             }
             Example::Dob | Example::Time | Example::Natural => {
                 let years = CalendarRange::new(
-                    CalendarDate::new(1920, 1, 1).unwrap(),
-                    today.checked_add_months(120).unwrap(),
+                    CalendarDate::new(today.year().saturating_sub(100).max(1), 1, 1).unwrap(),
+                    CalendarDate::new(today.year(), 12, 31).unwrap(),
                 )
                 .unwrap();
                 calendar = calendar.caption_dropdown(years);

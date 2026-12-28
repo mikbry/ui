@@ -1,0 +1,319 @@
+// The Calendar's layout against the reference, live: every Calendar example and
+// the calendar in every Date Picker panel, DOM and canvas, at both widths.
+// Boxes are relative to the calendar's own top left corner.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
+
+const paths = { reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html' };
+const widths = [420, 1000];
+const ids = async page => JSON.parse(await readFile(new URL(`./viewer-${page}-rows.json`, import.meta.url))).map(row => row.id);
+const examples = { calendar: await ids('calendar'), 'date-picker': await ids('date-picker') };
+const TOLERANCE = 0.5;
+
+// The same day in every pane and in every year. Time still passes.
+const clock = `(() => {
+  const Real = Date;
+  const offset = new Real(2026, 11, 21, 12).getTime() - Real.now();
+  globalThis.Date = class extends Real {
+    constructor(...args) { super(...(args.length ? args : [Real.now() + offset])); }
+    static now() { return Real.now() + offset; }
+  };
+})()`;
+
+// Runs in the page. Reads one calendar of the DOM, ours or the reference's.
+function readDom(calendar, reference) {
+  const origin = calendar.getBoundingClientRect();
+  const box = b => [b.x - origin.x, b.y - origin.y, b.width, b.height];
+  const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const all = (mine, theirs) => [...calendar.querySelectorAll(reference ? theirs : mine)].filter(visible);
+  const slot = name => `[data-slot="calendar-${name}"]`;
+  const months = all(slot('month'), '.rdp-month');
+  const textBox = e => {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return box(range.getBoundingClientRect());
+  };
+  const styled = e => {
+    const style = getComputedStyle(e);
+    return { font: parseFloat(style.fontSize), line: parseFloat(style.lineHeight) };
+  };
+  const pickers = all(`${slot('month-picker')}, ${slot('year-picker')}`, '.rdp-dropdown_root');
+  const style = getComputedStyle(calendar);
+  return {
+    left: origin.x,
+    top: origin.y,
+    size: [origin.width, origin.height],
+    monthsBottom: Math.max(...months.map(m => m.getBoundingClientRect().bottom)) - origin.y
+      + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth),
+    previous: all(slot('previous-month'), '.rdp-button_previous').map(e => box(e.getBoundingClientRect())),
+    next: all(slot('next-month'), '.rdp-button_next').map(e => box(e.getBoundingClientRect())),
+    captions: pickers.length ? [] : all(slot('caption'), '.rdp-caption_label').map(e => {
+      const b = textBox(e);
+      return { name: e.textContent.trim(), x: b[0], width: b[2], middle: b[1] + b[3] / 2 };
+    }),
+    pickers: pickers.map(e => {
+      const select = e.querySelector('select');
+      return { name: select.selectedOptions[0]?.textContent, box: box(e.getBoundingClientRect()) };
+    }),
+    weekdays: all(slot('weekday'), '.rdp-weekday').filter(e => e.textContent.trim())
+      .map(e => ({ name: e.textContent.trim(), box: box(e.getBoundingClientRect()), ...styled(e) })),
+    numbers: all(slot('week-number'), '.rdp-week_number')
+      .map(e => ({ name: e.textContent.trim(), box: box(e.getBoundingClientRect()), font: styled(e).font })),
+    days: all(`${slot('day')}[data-day]`, 'td.rdp-day button').map(e => ({
+      month: months.findIndex(m => m.contains(e)),
+      name: e.textContent.trim(),
+      box: box(e.getBoundingClientRect()),
+    })),
+  };
+}
+
+// Runs in the page. The same record from the canvas, by example.
+async function readCanvas() {
+  const module = await import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href);
+  const controls = JSON.parse(module.debug_calendars());
+  const texts = JSON.parse(module.debug_texts());
+  const inside = (outer, x, y) => x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
+  const painted = (control, name = control.name) => texts.find(text => text.text === name
+    && inside(control, text.x + text.width / 2, text.y + text.height / 2));
+  const result = {};
+  for (const root of controls.filter(c => c.slot === 'calendar')) {
+    const mine = controls.filter(c => c.sample === root.sample);
+    const of = (...slots) => mine.filter(c => slots.includes(c.slot));
+    const box = c => [c.x - root.x, c.y - root.y, c.width, c.height];
+    const months = of('calendar-month');
+    const pickers = of('calendar-month-picker', 'calendar-year-picker');
+    const type = c => {
+      const text = painted(c);
+      return { font: text?.size ?? null, line: text?.height ?? null };
+    };
+    result[root.sample] = {
+      left: root.x + document.querySelector('canvas').getBoundingClientRect().x,
+      top: root.y + document.querySelector('canvas').getBoundingClientRect().y,
+      size: [root.width, root.height],
+      monthsBottom: Math.max(...months.map(m => m.y + m.height)) - root.y,
+      previous: of('calendar-previous-month').map(box),
+      next: of('calendar-next-month').map(box),
+      captions: pickers.length ? [] : of('calendar-caption').map(c => {
+        const text = painted(c);
+        const left = text?.lines[0]?.[1], right = text?.lines[0]?.[2];
+        return { name: c.name, x: left - root.x, width: right - left, middle: text?.y + text?.height / 2 - root.y };
+      }),
+      pickers: pickers.map(c => ({ name: c.name, box: box(c) })),
+      weekdays: of('calendar-weekday').filter(c => c.name).map(c => ({ name: c.name, box: box(c), ...type(c) })),
+      numbers: of('calendar-week-number').map(c => ({ name: c.name, box: box(c), font: type(c).font })),
+      days: of('calendar-day').filter(c => c.date && c.name).map(c => ({
+        month: months.findIndex(m => inside(m, c.x + c.width / 2, c.y + c.height / 2)),
+        name: c.name.replace('\n', ''),
+        box: box(c),
+      })),
+    };
+  }
+  return result;
+}
+
+// Runs in the page. The frame of an open Date Picker panel.
+function readPanel(calendar) {
+  const panel = calendar.closest('[data-slot=popover-content], .date-picker-popup');
+  const style = getComputedStyle(panel);
+  const bounds = panel.getBoundingClientRect();
+  // Tailwind composes its shadow with empty layers, which paint nothing.
+  const shadow = style.boxShadow.split(/,(?![^(]*\))/).map(layer => layer.trim())
+    .filter(layer => !/(rgba\(0, 0, 0, 0\)|\/ 0\)) 0px 0px 0px 0px$/.test(layer)).sort().join(', ');
+  return {
+    size: [bounds.width, bounds.height],
+    border: style.borderTopWidth,
+    radius: style.borderTopLeftRadius,
+    shadow,
+  };
+}
+
+async function until(read, what) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const value = await read();
+    if (value) return value;
+    await delay(25);
+  }
+  throw new Error(`Timed out: ${what}`);
+}
+
+async function load(cdp, pane, page, width, height) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  // A new query string makes each load a new document.
+  const url = `http://127.0.0.1:${port}/${paths[pane]}?component=${page}&theme=light&width=${width}`;
+  await cdp.send('Page.navigate', { url });
+  await until(() => evaluate(cdp, `location.href === ${JSON.stringify(url)}
+    && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false), url);
+  await evaluate(cdp, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
+  await delay(400);
+}
+
+const scope = (pane, id) => pane === 'reference' ? `[data-example="${id}"]` : `.sample-id-${id}`;
+
+// Previous makes the pickers choose other labels, here a long month name too,
+// and brings days of a neighbouring month back.
+const turned = ['caption', 'custom-days'];
+
+async function click(cdp, at) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+  }
+}
+
+async function calendarPage(cdp, pane, width) {
+  await load(cdp, pane, 'calendar', width, 4600);
+  const read = () => pane === 'gpu' ? evaluate(cdp, `(${readCanvas})()`, { awaitPromise: true }) : evaluate(cdp, `Object.fromEntries(${JSON.stringify(examples.calendar)}.flatMap(id => {
+    const example = document.querySelector(${JSON.stringify(scope(pane, '__'))}.replace('__', id));
+    const calendar = example?.querySelector('[data-slot=calendar]');
+    return calendar ? [[id, (${readDom})(calendar, ${pane === 'reference'})]] : [];
+  }))`);
+  const result = await read();
+  for (const id of turned) {
+    const { left, top, previous: [[x, y, width, height]] } = result[id];
+    await click(cdp, { x: left + x + width / 2, y: top + y + height / 2 });
+    // Away from the arrow, so that no hover or tooltip stays.
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    await delay(250);
+    const next = (await read())[id];
+    assert.notDeepStrictEqual(next.days, result[id].days, `${pane} ${id}: Previous did not turn the month`);
+    result[`${id} after Previous`] = next;
+  }
+  return result;
+}
+
+const openCalendar = '[...document.querySelectorAll("[data-slot=calendar]")].find(e => e.getClientRects().length)';
+
+async function datePickerPage(cdp, pane, width) {
+  // Tall enough for every trigger and the panel below it.
+  await load(cdp, pane, 'date-picker', width, 2400);
+  const result = {};
+  for (const id of examples['date-picker']) {
+    // The trigger is the example's last button.
+    const at = await until(() => evaluate(cdp, pane === 'gpu'
+      ? `import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href).then(module => {
+          const canvas = document.querySelector('canvas').getBoundingClientRect();
+          const found = JSON.parse(module.debug_example_controls())
+            .filter(c => c.example === '${id}' && c.kind === 'button').at(-1);
+          return found && { x: canvas.x + found.x + found.width / 2, y: canvas.y + found.y + found.height / 2 };
+        })`
+      : `(() => {
+          const button = [...document.querySelector('${scope(pane, id)}').querySelectorAll('button')]
+            .filter(b => b.getClientRects().length).at(-1);
+          const b = button?.getBoundingClientRect();
+          return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        })()`, { awaitPromise: true }), `${pane} ${width} ${id}: trigger`);
+    await click(cdp, at);
+    await until(() => evaluate(cdp, `!!(${openCalendar})`), `${pane} ${width} ${id}: panel`);
+    // Past the reference's entry animation.
+    await delay(250);
+    result[id] = await evaluate(cdp, `(() => {
+      const calendar = ${openCalendar};
+      return { ...(${readDom})(calendar, ${pane === 'reference'}), panel: (${readPanel})(calendar) };
+    })()`);
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    await until(() => evaluate(cdp, `!(${openCalendar})`), `${pane} ${width} ${id}: closed panel`);
+  }
+  return result;
+}
+
+function compare(report, where, expected, actual) {
+  const differ = (part, want, got) => report.push({ ...where, part, expected: want, found: got });
+  const value = (part, want, got, tolerance = TOLERANCE) => {
+    const number = typeof want === 'number';
+    if (number ? !(Math.abs(want - got) <= tolerance) : want !== got) {
+      differ(part, number ? +want.toFixed(2) : want, number && typeof got === 'number' ? +got.toFixed(2) : got);
+    }
+  };
+  const box = (part, want, got) => {
+    if (want.some((side, i) => !(Math.abs(side - got[i]) <= TOLERANCE))) {
+      differ(part, want.map(n => +n.toFixed(2)).join(' '), got.map(n => +n.toFixed(2)).join(' '));
+    }
+  };
+  // Our presets stand inside the calendar, the reference's in the card's footer:
+  // the months end where its calendar ends.
+  const presets = where.example === 'presets';
+  // Where the page puts the calendar. A panel's place is another check's.
+  if (!expected.panel) value('calendar left', expected.left, actual.left);
+  value('calendar width', expected.size[0], actual.size[0]);
+  value('calendar height', expected.size[1], presets ? actual.monthsBottom : actual.size[1]);
+  for (const part of ['previous', 'next']) {
+    value(`${part} count`, expected[part].length, actual[part].length);
+    expected[part].forEach((want, i) => actual[part][i] && box(part, want, actual[part][i]));
+  }
+  for (const part of ['captions', 'pickers', 'weekdays', 'numbers', 'days']) {
+    // Days go by month and text (a number may stand twice in one month), so a
+    // missing day is not mistaken for a moved one. Other parts go by order.
+    const keyed = list => new Map(list.map((entry, i) => [part !== 'days' ? i
+      : `${entry.month}:${entry.name}:${list.slice(0, i).filter(o => o.month === entry.month && o.name === entry.name).length}`, entry]));
+    const want = keyed(expected[part]), got = keyed(actual[part]);
+    for (const [key, entry] of want) {
+      const label = `${part} ${entry.name}`;
+      const found = got.get(key);
+      if (!found) {
+        differ(label, 'present', 'missing');
+        continue;
+      }
+      value(`${label} text`, entry.name, found.name);
+      if (entry.box) box(label, entry.box, found.box);
+      for (const field of ['x', 'width', 'middle', 'font', 'line']) {
+        // A DOM text range is the font's box, which stands half a pixel off the
+        // middle of the line that the canvas reports.
+        const tolerance = field === 'middle' && where.pane === 'gpu' ? 1 : TOLERANCE;
+        if (field in entry) value(`${label} ${field}`, entry[field], found[field], tolerance);
+      }
+    }
+    for (const [key, entry] of got) {
+      if (!want.has(key)) differ(`${part} ${entry.name}`, 'absent', 'present');
+    }
+  }
+  if (expected.panel) {
+    box('panel size', expected.panel.size, actual.panel.size);
+    for (const field of ['border', 'radius', 'shadow']) value(`panel ${field}`, expected.panel[field], actual.panel[field]);
+  }
+}
+
+async function pane(name) {
+  return withPage('data:text/html,<html data-smoke="pass"></html>', async cdp => {
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: clock });
+    const result = {};
+    for (const width of widths) {
+      result[width] = {
+        calendar: await calendarPage(cdp, name, width),
+        'date-picker': await datePickerPage(cdp, name, width),
+      };
+    }
+    return result;
+  }, { coldStart: true });
+}
+
+try {
+  const [reference, dom, gpu] = await Promise.all(Object.keys(paths).map(pane));
+  const differences = [];
+  for (const width of widths) {
+    for (const [page, list] of Object.entries(examples)) {
+      for (const id of page === 'calendar' ? [...list, ...turned.map(id => `${id} after Previous`)] : list) {
+        const expected = reference[width][page][id];
+        assert.ok(expected?.days.length > 27 && expected.weekdays.length >= 7 && expected.previous.length === 1, `reference ${page} ${id} at ${width}`);
+        for (const [name, read] of [['dom', dom], ['gpu', gpu]]) {
+          const where = { pane: name, width, example: `${page} ${id}` };
+          const actual = read[width][page][id];
+          if (actual) compare(differences, { ...where, example: id === 'presets' ? id : where.example }, expected, actual);
+          else differences.push({ ...where, part: 'calendar', expected: 'present', found: 'missing' });
+        }
+      }
+    }
+  }
+  for (const d of differences) {
+    console.log(`${d.pane} ${d.width} ${d.example} | ${d.part}: expected ${d.expected}, found ${d.found}`);
+  }
+  const count = name => differences.filter(d => d.pane === name).length;
+  assert.equal(differences.length, 0, `${differences.length} differences (DOM ${count('dom')}, canvas ${count('gpu')})`);
+  console.log('Verified Calendar layout in DOM and canvas');
+} finally {
+  closeServer();
+}

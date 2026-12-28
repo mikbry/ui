@@ -621,9 +621,14 @@ impl WebDatePicker {
         }
         p.calendar.element().set_hidden(true);
         p.clear.set_hidden(true);
+        // The panel takes the Popover's frame from the stylesheet: a ring and a
+        // shadow outside, so the content has the whole panel.
         let style = p.popup.style();
         style.set_property("padding", "0")?;
-        style.set_property("background", "var(--popover,var(--background))")?;
+        for name in ["border", "border-radius", "background", "color"] {
+            style.remove_property(name)?;
+        }
+        p.popup.class_list().add_1("date-picker-calendar-panel")?;
         p.popup.append_child(&content)?;
         p.custom_content = Some(content);
         p.place()

@@ -2853,11 +2853,16 @@ pub mod builtins {
             } else {
                 list_top
             };
+            // A trigger as narrow as its label still opens a readable list.
+            let list_width = ctx
+                .tree
+                .presentation::<mikui_style::element::ListMinWidth>(node.id)
+                .map_or(width, |min| width.max(min.0));
             let whole_top = y.min(list_top);
             let whole_rect = Rect::new(
                 Point::new(x, whole_top),
                 Size::new(
-                    width,
+                    if open { list_width } else { width },
                     trigger_rect.height_end().max(list_top + list_height) - whole_top,
                 ),
             );
@@ -2935,6 +2940,9 @@ pub mod builtins {
                     });
                 }
             }
+            if mikui_core::components::calendar::is_picker(node) {
+                trigger_style.text_style.weight = crate::types::FontWeight::Medium;
+            }
             if disabled {
                 trigger_style = dim_input_style(
                     trigger_style,
@@ -2973,6 +2981,7 @@ pub mod builtins {
                 selected,
                 &trigger_style,
                 &list_style,
+                list_width,
                 select::is_native(props),
                 icon,
                 recipe.is_some() && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
@@ -3006,7 +3015,7 @@ pub mod builtins {
             // puts it over the trigger, hit testing still distinguishes them.
             let popup = recipe
                 .filter(|_| open)
-                .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height)));
+                .map(|_| Rect::new(Point::new(x, list_top), Size::new(list_width, list_height)));
             let mut add_hit = |rect, radius, value_rect| {
                 ctx.hits.push(HitTestEntry {
                     rect,

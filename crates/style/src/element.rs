@@ -422,6 +422,11 @@ pub struct LabelBox {
     pub height: f32,
 }
 
+/// The least width of a choice field's list, for one whose trigger is only
+/// as wide as its chosen label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListMinWidth(pub f32);
+
 /// Paint this element above the other elements in its current layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Raised(pub bool);

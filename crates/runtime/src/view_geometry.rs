@@ -160,6 +160,23 @@ pub struct CornerAdornment(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Square(pub u32);
 
+/// CSS `width: fit-content` for a View in a column: as wide as its content, up
+/// to the column, and placed as the column aligns its children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContentWidth;
+
+/// CSS `flex: 1` for a row's child: an equal share of what the other children
+/// leave, but never less than its content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EqualShare;
+
+/// The side that replaces [`Square`]'s from the viewport width `from`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WideSquare {
+    pub from: f32,
+    pub side: u32,
+}
+
 /// Space a View takes on one side of a viewport width, on top of its class.
 /// `gap`, `height` and `ratio` replace what the class would give.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

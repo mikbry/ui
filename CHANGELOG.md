@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **The Calendar's layout is the reference's (#1429).** It lays out its rows without utility classes, a border adds to its width, weekday names and week numbers are 0.8rem, the month and year pickers are as wide as their label, two months have one Previous and one Next, and days beyond the first or last reachable month are not drawn; `Calendar::wide_cell_size` sets larger cells from 768 px. A Date Picker's Calendar panel has the Popover's ring and shadow. `mikui_core::components::calendar::narrow_width` is replaced by `cell_sides`, and `mikui_runtime::ResolvedStyle` gains the field `text_rem_08`, so a struct literal of it must set it.
 - `mikui_graphics::render::SurfaceRenderer::device` and `queue` (also through `Renderer` and `AppKitRenderer`) return an `Option`, `None` while the graphics device is lost. A host makes its textures again on the new device and registers them; an old handle draws nothing. `RenderOutcome` gains `DeviceLost`; the enum is `#[non_exhaustive]`. (#1422)
 - `mikui_graphics::types::ImageSource` gains `Pixels` and `mikui_graphics::slug_text::SlugRunResult` gains `pictures` (#1431), so an exhaustive `match` on the first and a struct literal of the second need them.
 - `mikui_core::components::view_input::EditorInput` gains `Replace`, so exhaustive matches need a new arm. (#1394)

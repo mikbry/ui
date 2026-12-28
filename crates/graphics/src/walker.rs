@@ -1508,6 +1508,14 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         let Some(metrics) = tree.presentation::<mikui_style::element::LabelBox>(id) else {
             return self.measure_custom(type_name, props, style, max_width_px);
         };
+        let picker = tree
+            .get(id)
+            .is_some_and(mikui_core::components::calendar::is_picker);
+        let weight = if picker {
+            crate::types::FontWeight::Medium
+        } else {
+            crate::types::FontWeight::Regular
+        };
         let width = mikui_layout::explicit_width_px(style).unwrap_or_else(|| {
             let label = metrics
                 .labels
@@ -1519,7 +1527,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         metrics.line_height,
                         TextAlign::Start,
                         None,
-                        crate::types::FontWeight::Regular,
+                        weight,
                     )
                     .size
                     .width
@@ -1527,7 +1535,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .fold(0., f32::max);
             // A list's trigger is as wide as its label, not the next whole
             // pixel; the margin keeps the label from being cut by rounding.
-            let label = if type_name == "select" && mikui_core::components::select::is_list(props) {
+            let exact = picker || mikui_core::components::select::is_list(props);
+            let label = if type_name == "select" && exact {
                 label + 0.01
             } else {
                 label.ceil()
@@ -9473,6 +9482,9 @@ fn text_border_insets_px(style: &ResolvedStyle, hairline_px: f32) -> (f32, f32) 
 /// `render_text`/`WgpuLeafMeasure::measure_text_inner` do — one source of
 /// truth, not a second copy that could drift from it.
 pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
+    if style.text_rem_08 {
+        return 12.8;
+    }
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
@@ -9509,7 +9521,18 @@ pub(crate) fn resolved_line_height_px(
 ) -> f32 {
     let factor = paragraph
         .map(|paragraph| paragraph.line_height_em)
-        .or_else(|| style.leading_variant().map(|leading| leading.factor()));
+        .or_else(|| style.leading_variant().map(|leading| leading.factor()))
+        .or_else(|| {
+            // The ratio of the size around it, as CSS inherits a ratio.
+            style.text_rem_08.then(|| {
+                let around = ResolvedStyle {
+                    text_rem_08: false,
+                    ..style.clone()
+                };
+                let size = text_font_size_px(TextVariant::Body, &around);
+                paired_line_height_px(size) / size
+            })
+        });
     let line = factor.map_or_else(
         || paired_line_height_px(font_size),
         |factor| font_size * factor,

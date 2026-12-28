@@ -443,6 +443,10 @@ pub struct ResolvedStyle {
     pub font_bold: bool,
     pub text_center: bool,
     pub tracking_tight: bool,
+    /// `text-[0.8rem]`: 12.8 px text. It has no line height of its own, so
+    /// it keeps the ratio around it: `text_size` and `leading` still inherit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_rem_08: bool,
     /// Whether `leading-none` is the winning `leading-*` token.
     pub leading_none: bool,
     /// The winning `leading-*` token; read it through [`Self::leading_variant`].
@@ -744,6 +748,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "max-w-4xl" => out.max_w_4xl = true,
         "w-full" => set_width_fraction(out, 60),
         "aspect-video" => out.aspect_video = true,
+        "text-[0.8rem]" => out.text_rem_08 = true,
         "text-xs" => out.text_size = Some(TextSize::Xs),
         "text-sm" => out.text_size = Some(TextSize::Sm),
         "text-base" => out.text_size = Some(TextSize::Base),

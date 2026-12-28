@@ -41,16 +41,15 @@ pub(super) fn project(
     )?;
     element.set_attribute(NODE, &key(node.id))?;
     if calendar::is_root(node) {
-        if let Some(width) = calendar::narrow_width(tree, node.id) {
-            let element = element.unchecked_ref::<HtmlElement>();
-            element
-                .style()
-                .set_property("--mikui-calendar-width", &format!("{width}px"))?;
-            if let Some(padding) = calendar::padding_width(tree, node.id) {
-                element
-                    .style()
-                    .set_property("--mikui-calendar-padding", &format!("{padding}px"))?;
+        let style = element.unchecked_ref::<HtmlElement>().style();
+        if let Some((narrow, wide)) = calendar::cell_sides(tree, node.id) {
+            style.set_property("--mikui-calendar-cell-narrow", &format!("{narrow}px"))?;
+            if wide != narrow {
+                style.set_property("--mikui-calendar-cell-wide", &format!("{wide}px"))?;
             }
+        }
+        if let Some(padding) = calendar::padding_width(tree, node.id) {
+            style.set_property("--mikui-calendar-padding", &format!("{padding}px"))?;
         }
         element.set_attribute("role", "group")?;
         element.set_attribute("aria-label", "Calendar")?;
@@ -63,12 +62,6 @@ pub(super) fn project(
 }
 
 fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
-    if let Some(side) = calendar::cell_width(node) {
-        let element = element.unchecked_ref::<HtmlElement>();
-        element
-            .style()
-            .set_property("--mikui-calendar-cell", &format!("{side}px"))?;
-    }
     if let Some(button) = element.dyn_ref::<HtmlButtonElement>() {
         let NodeKind::Button(props) = &node.kind else {
             return Ok(());
@@ -91,12 +84,23 @@ fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
                 .as_ref()
                 .and_then(|details| details.accessible_name.as_deref())
                 .unwrap_or_default();
+            // An empty cell is hidden by the stylesheet, and is not a day.
+            let blank = calendar::has_token(node, "calendar-blank");
+            element
+                .class_list()
+                .toggle_with_force("calendar-blank", blank)?;
             element.set_attribute("aria-label", name)?;
             element.set_attribute(
                 "aria-pressed",
                 &(props.variant != ButtonVariant::Ghost).to_string(),
             )?;
-            element.set_attribute("data-day", name)?;
+            if blank {
+                element.set_attribute("aria-hidden", "true")?;
+                element.remove_attribute("data-day")?;
+            } else {
+                element.remove_attribute("aria-hidden")?;
+                element.set_attribute("data-day", name)?;
+            }
             if calendar::has_token(node, "calendar-today") {
                 element.set_attribute("aria-current", "date")?;
             } else {

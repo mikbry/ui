@@ -25,8 +25,14 @@ impl CanvasHandle {
                 let Some(parent) = section.parent.and_then(|id| tree.get(id)) else { break "" };
                 section = parent;
             };
+            // A week number's cell holds its text.
+            let text_child = node.children.first().and_then(|&id| tree.get(id));
             let name = match &node.kind {
                 NodeKind::Text(text) => text.content.as_str(),
+                NodeKind::View(_) if slot == "calendar-week-number" => match text_child.map(|c| &c.kind) {
+                    Some(NodeKind::Text(text)) => text.content.as_str(),
+                    _ => "",
+                },
                 NodeKind::Button(button) => button.label.as_str(),
                 NodeKind::Custom { props, .. } if calendar::is_picker(node) => select::trigger_label(props),
                 _ => "",
