@@ -52,11 +52,11 @@ thread_local! {
 #[derive(Default)]
 struct ScrollLock {
     count: u32,
-    saved: Option<(HtmlElement, [(String, String); 3])>,
+    saved: Option<(HtmlElement, Vec<Declaration>)>,
 }
 
-/// What the lock writes on the root element.
-const LOCKED: [&str; 3] = ["overflow-x", "overflow-y", "scrollbar-gutter"];
+/// A property of an inline style: its name, value and priority.
+type Declaration = (&'static str, String, String);
 
 fn lock_scroll(document: &Document) {
     SCROLL_LOCK.with_borrow_mut(|lock| {
@@ -78,12 +78,18 @@ fn lock_scroll(document: &Document) {
                 .is_some_and(|width| width > f64::from(root.client_width()))
         });
         let style = root.style();
-        let own = LOCKED.map(|name| {
-            (
-                style.get_property_value(name).unwrap_or_default(),
-                style.get_property_priority(name),
-            )
-        });
+        let read = |name: &'static str| {
+            let value = style.get_property_value(name).unwrap_or_default();
+            (name, value, style.get_property_priority(name))
+        };
+        // Written with a variable, only the shorthand reads back; written apart,
+        // the axes may read back only by themselves.
+        let overflow = read("overflow");
+        let mut own = match overflow.1.is_empty() {
+            true => vec![read("overflow-x"), read("overflow-y")],
+            false => vec![overflow],
+        };
+        own.push(read("scrollbar-gutter"));
         lock.saved = Some((root, own));
         // Keep the width of the page when its scrollbar goes away.
         if scrollbar {
@@ -101,8 +107,11 @@ fn unlock_scroll() {
         }
         if let Some((root, own)) = lock.saved.take() {
             let style = root.style();
-            for (name, (value, priority)) in LOCKED.into_iter().zip(own) {
+            // What the lock wrote; the shorthand takes both axes with it.
+            for name in ["overflow", "scrollbar-gutter"] {
                 let _ = style.remove_property(name);
+            }
+            for (name, value, priority) in own {
                 if !value.is_empty() {
                     let _ = style.set_property_with_priority(name, &value, &priority);
                 }
@@ -178,6 +187,8 @@ struct Host {
     chosen: Cell<bool>,
     /// A reset leaves it with one.
     built_chosen: Cell<bool>,
+    /// The input had a name when the reset under way began.
+    named_at_reset: Cell<bool>,
     /// The highlight that focus last followed, while the list is open.
     focused: Cell<Option<Option<usize>>>,
     classes: RefCell<String>,
@@ -304,6 +315,7 @@ pub(super) fn render(
         press: RefCell::default(),
         chosen: Cell::new(false),
         built_chosen: Cell::new(false),
+        named_at_reset: Cell::new(false),
         focused: Cell::new(None),
         classes: RefCell::new(node.class.raw().to_owned()),
         name: RefCell::default(),
@@ -821,10 +833,23 @@ impl Host {
         if event.target().as_ref() != Some(form.as_ref()) {
             return;
         }
+        self.named_at_reset.set(self.input.has_attribute("name"));
+        // A form's listener may keep the event from the window. One added to the
+        // form now runs after those it already has.
+        let weak = Rc::downgrade(self);
+        let at_form = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+            if let Some(host) = weak.upgrade() {
+                host.reset_name(&event);
+            }
+        });
+        let _ = form.add_event_listener_with_callback("reset", at_form.as_ref().unchecked_ref());
         let weak = Rc::downgrade(self);
         let event = event.clone();
         // A task, so that the form's own listeners can still cancel.
         let restore = Closure::once_into_js(move || {
+            // Also when the event never reached the form.
+            let _ =
+                form.remove_event_listener_with_callback("reset", at_form.as_ref().unchecked_ref());
             let Some(host) = weak.upgrade() else { return };
             if event.default_prevented() || host.input.form().as_ref() != Some(&form) {
                 // Cancelled after the name was set for the reset.
@@ -843,11 +868,15 @@ impl Host {
     }
 
     /// The browser restores the value in the reset itself, but not the name,
-    /// which only a choice has.
+    /// which only a choice has. A later listener may still cancel.
     fn reset_name(&self, event: &Event) {
         let form = self.input.form();
-        if !event.default_prevented() && event.target() == form.map(Into::into) {
-            let _ = self.project_name(self.built_chosen.get());
+        if event.target() == form.map(Into::into) {
+            let chosen = match event.default_prevented() {
+                true => &self.named_at_reset,
+                false => &self.built_chosen,
+            };
+            let _ = self.project_name(chosen.get());
         }
     }
 

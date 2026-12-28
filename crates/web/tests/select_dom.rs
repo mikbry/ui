@@ -554,6 +554,82 @@ async fn a_reset_brings_back_the_name_and_a_cancelled_one_changes_nothing() {
 }
 
 #[wasm_bindgen_test]
+async fn a_reset_whose_propagation_is_stopped_is_sent_at_once() {
+    let page = Page::new(empties().selected(2));
+    let form = in_form(&page);
+    let cancel = Rc::new(Cell::new(false));
+    let cancelled = cancel.clone();
+    let stop = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(
+        move |event: web_sys::Event| {
+            event.stop_propagation();
+            if cancelled.get() {
+                event.prevent_default();
+            }
+        },
+    );
+    form.add_event_listener_with_callback("reset", stop.as_ref().unchecked_ref())
+        .unwrap();
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    form.reset();
+    assert_eq!(sent_by(&form).as_deref(), Some("apple"), "stopped");
+    wait(10).await;
+
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    cancel.set(true);
+    form.reset();
+    assert_eq!(sent_by(&form), None, "stopped and cancelled");
+    wait(10).await;
+    assert_eq!(sent_by(&form), None);
+    assert_eq!(page.shown_value(), "Choose");
+}
+
+#[wasm_bindgen_test]
+async fn a_reset_cancelled_above_the_form_changes_nothing_at_once() {
+    let page = Page::new(empties().selected(2));
+    let form = in_form(&page);
+    let cancel =
+        wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.prevent_default();
+        });
+    page.host
+        .add_event_listener_with_callback("reset", cancel.as_ref().unchecked_ref())
+        .unwrap();
+    press(&page.trigger());
+    press(&page.item("Choose"));
+    form.reset();
+    assert_eq!(sent_by(&form), None);
+    wait(10).await;
+    assert_eq!(sent_by(&form), None);
+}
+
+#[wasm_bindgen_test]
+fn an_open_list_gives_back_an_overflow_written_with_a_variable() {
+    let root: HtmlElement = document().document_element().unwrap().unchecked_into();
+    let before = root.get_attribute("style");
+    let style = root.style();
+    style
+        .set_property_with_priority("overflow", "var(--page-overflow)", "important")
+        .unwrap();
+    let page = Page::new(fruit());
+    press(&page.trigger());
+    let locked = style.get_property_value("overflow-y").unwrap();
+    press(&page.trigger());
+    let after = style.get_property_value("overflow").unwrap();
+    let priority = style.get_property_priority("overflow");
+    match before {
+        Some(before) => root.set_attribute("style", &before).unwrap(),
+        None => root.remove_attribute("style").unwrap(),
+    }
+    assert_eq!(locked, "hidden");
+    assert_eq!(
+        (after.as_str(), priority.as_str()),
+        ("var(--page-overflow)", "important")
+    );
+}
+
+#[wasm_bindgen_test]
 async fn a_row_press_does_not_choose_what_a_view_moved_under_it() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let view = |labels: [&str; 3]| {

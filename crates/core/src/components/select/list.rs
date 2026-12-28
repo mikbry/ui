@@ -86,6 +86,9 @@ pub fn list_item(tree: &AppTree, id: NodeId, index: usize) -> Option<ListItem> {
 #[derive(Clone, PartialEq)]
 pub(super) struct Built {
     item: Option<ListItem>,
+    /// What the item was, which its identity does not say.
+    positional: bool,
+    unselected: bool,
     /// How many options there were.
     of: usize,
 }
@@ -97,14 +100,21 @@ pub(super) fn built_choice(tree: &AppTree, id: NodeId) -> Option<Option<usize>> 
         return Some(None);
     };
     let props = props(tree, id)?;
-    let found = (0..count(props)).find(|&at| {
-        list_item(tree, id, at)
-            .is_some_and(|now| now.identity == item.identity && now.before == item.before)
+    let is = |at: usize, kind: &str| props["option_meta"][at][kind] == true;
+    // An item without a value is never the same as an option with one.
+    let found = tree.binding::<Identities>(id).and_then(|all| {
+        (all.0.iter().enumerate())
+            .filter(|&(_, now)| *now == item.identity)
+            .nth(item.before)
+            .map(|(at, _)| at)
+            .filter(|&at| is(at, "unselected") == built.unselected)
     });
-    // As for the current choice: an option named by its label alone may have a
-    // new one while their number is the same, and a choice that is gone gives
-    // way to the view's start value.
-    let renamed = matches!(item.identity, Identity::Label(_)) && built.of == count(props);
+    // An option named by its place, or an item without a value, may have a new
+    // label while their number is the same, if it is still one. A choice that
+    // is gone gives way to the view's start value.
+    let still = |was: bool, kind: &str| was && is(item.index, kind);
+    let renamed = built.of == count(props)
+        && (still(built.positional, "positional") || still(built.unselected, "unselected"));
     Some(
         found
             .or(renamed.then_some(item.index))
@@ -115,8 +125,18 @@ pub(super) fn built_choice(tree: &AppTree, id: NodeId) -> Option<Option<usize>> 
 /// Remember the choice of a freshly lowered list, once its items are known.
 pub(super) fn keep_built(tree: &mut AppTree, id: NodeId) {
     let item = choice(tree, id).0.and_then(|at| list_item(tree, id, at));
-    let of = props(tree, id).map_or(0, count);
-    tree.set_binding(id, Built { item, of });
+    let props = props(tree, id);
+    let is = |kind: &str| {
+        (props.zip(item.as_ref()))
+            .is_some_and(|(props, item)| props["option_meta"][item.index][kind] == true)
+    };
+    let built = Built {
+        positional: is("positional"),
+        unselected: is("unselected"),
+        of: props.map_or(0, count),
+        item,
+    };
+    tree.set_binding(id, built);
     tree.declare_own::<Built>(id);
 }
 
