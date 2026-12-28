@@ -6223,6 +6223,20 @@ mod tests {
             && b.1 + b.3 <= ancestor.1 + ancestor.3
     }
 
+    /// The pixels of `start..end` to look at on one axis: `start`, and each
+    /// of `edges` inside. No box begins or ends between two of them, so the
+    /// boxes that cover one of these cover all pixels up to the next, and
+    /// the first pixel with a fault is always one of them.
+    fn sweep_samples(start: u32, end: u32, edges: impl Iterator<Item = u32>) -> Vec<u32> {
+        let mut samples: Vec<u32> = std::iter::once(start)
+            .chain(edges)
+            .filter(|pixel| (start..end).contains(pixel))
+            .collect();
+        samples.sort_unstable();
+        samples.dedup();
+        samples
+    }
+
     /// #504 sixth follow-up review, fourth round: the required
     /// parameterized sweep — a fourth round of point tests each finding
     /// one new counterexample is what this replaces (see this review
@@ -6263,9 +6277,10 @@ mod tests {
     /// ancestor's, (b) the five passes are pairwise disjoint and their
     /// union is exactly the ancestor (checked on a small physical-pixel
     /// window around the highlight's own bounds — the only place a
-    /// seam could ever occur; a full-ancestor-extent raster would be
-    /// needlessly slow), and (c) the `Selected` pass's own resolved
-    /// pixels are a subset of the highlight's pixel-center set (Rule 2).
+    /// seam could ever occur — at one pixel for each run of pixels that
+    /// the same boxes cover, see [`sweep_samples`]), and (c) the
+    /// `Selected` pass's own resolved pixels are a subset of the
+    /// highlight's pixel-center set (Rule 2).
     /// Invariant (d) — scissor ⊆ outward-rounded logical intersection —
     /// is deliberately *not* checked here: at 1.25x an ancestor edge at
     /// `23.05` floors to physical `28` while the highlight's own left
@@ -6450,11 +6465,14 @@ mod tests {
                             .ceil()
                             .min((ancestor_box.1 + ancestor_box.3) as f32)
                             as u32;
-                        for py in win_y0..win_y1 {
-                            for px in win_x0..win_x1 {
-                                let coverage = pass_boxes
-                                    .iter()
-                                    .flatten()
+                        let boxes = || pass_boxes.iter().flatten();
+                        let xs =
+                            sweep_samples(win_x0, win_x1, boxes().flat_map(|b| [b.0, b.0 + b.2]));
+                        let ys =
+                            sweep_samples(win_y0, win_y1, boxes().flat_map(|b| [b.1, b.1 + b.3]));
+                        for &py in &ys {
+                            for &px in &xs {
+                                let coverage = boxes()
                                     .filter(|b| {
                                         px >= b.0 && px < b.0 + b.2 && py >= b.1 && py < b.1 + b.3
                                     })
