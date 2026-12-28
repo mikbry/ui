@@ -718,6 +718,7 @@ mod windows {
             send(send(send(view, c"layer"), c"sublayers"), c"count") as usize
         }
 
+        #[cfg(feature = "appkit-host")]
         unsafe fn title_key() -> Id {
             let make: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
                 std::mem::transmute(objc_msgSend as *const c_void);
@@ -730,6 +731,7 @@ mod windows {
 
         /// Observe the window's title, which does not change here. Returns
         /// the observer.
+        #[cfg(feature = "appkit-host")]
         pub unsafe fn observe(window: Id) -> Id {
             let observer = send(objc_getClass(c"NSObject".as_ptr()), c"new");
             let add: unsafe extern "C" fn(Id, Sel, Id, Id, usize, Id) =
@@ -747,6 +749,7 @@ mod windows {
 
         /// Raises when the window no longer has the class that observing it
         /// gave it.
+        #[cfg(feature = "appkit-host")]
         pub unsafe fn stop_observing(window: Id, observer: Id) {
             let remove: unsafe extern "C" fn(Id, Sel, Id, Id) =
                 std::mem::transmute(objc_msgSend as *const c_void);
@@ -767,6 +770,7 @@ mod windows {
         /// As [`report_visible`], for every window of the class and for good.
         /// A window that is shown needs this one: AppKit gives a window that
         /// it observes another class, which must stay until it is let go.
+        #[cfg(feature = "appkit-host")]
         pub unsafe fn report_class_visible(window: Id) {
             // Not `object_getClass`, which gives the class of the observing.
             let class = send(window, c"class");
