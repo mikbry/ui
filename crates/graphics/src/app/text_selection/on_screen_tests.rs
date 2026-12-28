@@ -1340,6 +1340,33 @@ fn an_edit_in_a_dialog_leaves_the_selection_around_it() {
     assert_eq!(w.copy(), None, "its own text still ends it");
 }
 
+/// A dialog in a row of a collection: an edit of any text of the rows, that of
+/// the dialog included, ends the selection.
+#[test]
+fn an_edit_in_a_row_ends_the_selection_with_a_dialog_open_in_another() {
+    for edited in ["row 2", "inside"] {
+        let area = ScrollArea::windowed(3, NonZeroU32::new(40).unwrap(), |index| {
+            let row = View::new()
+                .class("flex flex-col")
+                .child(Text::new(format!("row {index}")));
+            if index == 1 {
+                row.child(Dialog::new("open", "title").child(Text::new("inside")))
+            } else {
+                row
+            }
+        })
+        .class("h-48");
+        let mut w = window(Mikui::new().child(column().child(area)));
+        w.drag(w.start("row 0"), w.at("row 2", 200.0));
+        let trigger = w.node("open");
+        assert!(w.app.open_alert_dialog_if_trigger(trigger));
+        w.app.rebuild_scene_from_tree();
+        assert_eq!(w.selected().as_deref(), Some("row 0\nrow 1\nrow 2"));
+        change(&mut w, edited, "changed");
+        assert_eq!(w.selected(), None, "{edited}");
+    }
+}
+
 /// The text of a dialog that opens over a selection around it is not of it.
 #[test]
 fn a_dialog_that_opens_adds_nothing_to_the_selection_around_it() {

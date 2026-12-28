@@ -251,8 +251,9 @@ struct Kept {
     ends: [Option<String>; 2],
     /// The selected bytes of each mounted text.
     ranges: HashMap<NodeId, Range<usize>>,
-    /// The texts and the collections in a modal panel that is open between the
-    /// two ends. They are not of the selection until it closes.
+    /// The texts, outside collections, in a modal panel that is open between
+    /// the two ends. They are not of the selection until it closes. A row is
+    /// compared whole, because its positions count all of its texts.
     modal: HashSet<NodeId>,
 }
 
@@ -1015,9 +1016,8 @@ fn keep(tree: &AppTree, selection: &TextSelection, sight: Sight<'_>) -> Option<K
     }
     for piece in &selected.pieces {
         let text = source(tree, piece.node)?;
-        if in_inner_modal(tree, piece.node, selection.container) {
-            kept.modal
-                .insert(piece.row.map_or(piece.node, |(area, _)| area));
+        if piece.row.is_none() && in_inner_modal(tree, piece.node, selection.container) {
+            kept.modal.insert(piece.node);
         }
         match piece.row {
             Some(row) => kept.rows.get_mut(&row)?.push(text.to_owned()),
@@ -1047,9 +1047,6 @@ fn carry(tree: &AppTree, old: &Kept, mut new: Kept) -> Option<Kept> {
         return None;
     }
     for (&(area, row), texts) in &old.rows {
-        if modal(&area) {
-            continue;
-        }
         match new.rows.get(&(area, row)) {
             Some(now) if now != texts => return None,
             Some(_) => {}
