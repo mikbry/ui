@@ -1,6 +1,6 @@
 // The rules of the viewer comparison for structure and text, without a browser.
-// A read is `{ rows, texts, controls }` of a page (structure-read.mjs), or what
-// `exampleRead` keeps of it for one example. A value one side cannot state is
+// A read is `{ rows, texts, controls, unnamed }` of a page (structure-read.mjs),
+// or what `exampleRead` keeps of it for one example. A value one side cannot state is
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
 
@@ -15,6 +15,12 @@ export const COLOUR_SAME = 3;
 export const COLOUR_SMALL = 16;
 // Controls with other names, and no text to tell them by, are the same one only this close.
 const PAIR_NEAR = 48;
+// What is drawn without a name is a part only this close: room for a line that stands some
+// pixels off, and less than from a part to the next of its kind, so that it takes no neighbour's place.
+const DRAWN_NEAR = 24;
+// Its width and height differ by no more than this, or a fifth of the larger: enough to report
+// a size, and a line is never a box.
+const DRAWN_SIZE = 4;
 // Texts whose vertical centres are this close are on one line.
 const LINE = 3;
 // From this many, equal shifts or equal differences are one finding.
@@ -52,7 +58,7 @@ function seenIn(before) {
     const row = ownerOf(rows, item);
     return { row: row?.id, x: item.x - (row?.x ?? 0), y: item.y - (row?.y ?? 0) };
   };
-  for (const item of [...before.texts, ...before.controls]) {
+  for (const item of [...before.texts, ...before.controls, ...before.unnamed ?? []]) {
     const key = identity(item);
     if (!places.has(key)) places.set(key, []);
     places.get(key).push(placed(before.rows, item));
@@ -83,6 +89,7 @@ export function exampleRead(page, id, before = null) {
     rows: [{ id, x: 0, y: 0, width: round(row.width), height: round(row.height) }],
     texts: page.texts.filter(own).map(relative),
     controls: page.controls.filter(own).map(relative),
+    ...(page.unnamed && { unnamed: page.unnamed.filter(own).map(relative) }),
   };
 }
 
@@ -112,11 +119,11 @@ const grouped = (items, key) => {
 
 const distance = (a, b) => Math.hypot(cx(a) - cx(b), cy(a) - cy(b));
 
-/** Pairs by nearest centre and size; what has no partner stays. */
-function nearest(left, right, pairs, limit = Infinity) {
+/** Pairs by nearest centre and size, of those that `fits`; what has no partner stays. */
+function nearest(left, right, pairs, limit = Infinity, fits = () => true) {
   const apart = (a, b) => distance(a, b) + Math.abs(a.width - b.width) + Math.abs(a.height - b.height);
   const candidates = left.flatMap(a => right.map(b => ({ a, b, d: apart(a, b) })))
-    .filter(({ a, b }) => distance(a, b) <= limit).sort((p, q) => p.d - q.d);
+    .filter(({ a, b }) => distance(a, b) <= limit && fits(a, b)).sort((p, q) => p.d - q.d);
   const taken = new Set();
   for (const { a, b } of candidates) {
     if (taken.has(a) || taken.has(b)) continue;
@@ -335,8 +342,13 @@ function pairOtherKinds(a, b) {
   return found;
 }
 
-/** Controls of each kind, then what is left over across kinds. */
-function pairControls(reference, pane, texts, canvas, notCompared) {
+const sameSize = (a, b) => ['width', 'height'].every(side => Math.abs(a[side] - b[side]) <= Math.max(DRAWN_SIZE, a[side] / 5, b[side] / 5));
+
+/**
+ * Controls of each kind, then what is left over across kinds, and then with what
+ * the other side draws without a name: `unnamed` holds that of the pane and of the reference.
+ */
+function pairControls(reference, pane, texts, canvas, notCompared, unnamed) {
   const pairs = [], missing = [], extra = [];
   const slotted = canvas ? [] : pairSlots(reference, pane);
   pairs.push(...slotted);
@@ -368,6 +380,15 @@ function pairControls(reference, pane, texts, canvas, notCompared) {
       // Only a slot names a part in both DOM panes: a cell or a status by its role does not.
       else if (!c.slot) notCompared(`a "${c.kind}" part with a role and no slot has no partner`);
       else list.push(c);
+    }
+  }
+  // A part that does not act may be drawn there, only without its name.
+  for (const [i, list] of canvas ? [] : [missing, extra].entries()) {
+    const found = [];
+    nearest(list.filter(c => !INTERACTIVE.has(c.kind)), unnamed[i] ?? [], found, DRAWN_NEAR, sameSize);
+    for (const [part, drawn] of found) {
+      list.splice(list.indexOf(part), 1);
+      pairs.push(i ? [drawn, part] : [part, drawn]);
     }
   }
   return { pairs, missing, extra };
@@ -505,20 +526,22 @@ export function compareStructure(reference, pane) {
     else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
-  const controls = pairControls(reference.controls, pane.controls, texts, pane.canvas, notCompared);
+  const controls = pairControls(reference.controls, pane.controls, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed]);
   // Sizes of containers and labels, by the difference they share.
   const sizes = [];
   for (const c of controls.missing) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
   for (const c of controls.extra) absent.push({ kind: 'controls', name: controlName(c, pane.controls), label: c.label || c.kind, expected: MISSING, actual: PRESENT });
   for (const [a, b] of controls.pairs) {
-    const name = controlName(a, reference.controls);
+    // Of a part and what is drawn without a name, the part says what it is.
+    const [part, list] = a.kind ? [a, reference.controls] : [b, pane.controls];
+    const name = controlName(part, list), label = part.label || part.kind;
     const resized = ['width', 'height'].some(size => placeLevel(b[size] - a[size]) === 'wrong');
-    const interactive = INTERACTIVE.has(a.kind);
-    places.push({ name, label: a.label || a.kind, alone: interactive && resized, moves: [['x', a.x, b.x], ['y', a.y, b.y]] });
+    const interactive = INTERACTIVE.has(part.kind);
+    places.push({ name, label, alone: interactive && resized, moves: [['x', a.x, b.x], ['y', a.y, b.y]] });
     for (const size of ['width', 'height']) {
       const how = placeLevel(b[size] - a[size]);
       if (interactive) add(name, size, a[size], b[size], how);
-      else if (how) sizes.push({ name, label: a.label || a.kind, property: size, expected: a[size], actual: b[size], level: how });
+      else if (how) sizes.push({ name, label, property: size, expected: a[size], actual: b[size], level: how });
     }
     if (!a.border || !b.border) {
       notCompared(`${a.border ? 'the pane' : 'the reference'} cannot state the border of a control`);

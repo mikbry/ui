@@ -81,7 +81,10 @@ try {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">
       <div style="width:100px;overflow:hidden;white-space:nowrap;font:14px monospace;color:rgba(255,255,255,0.5)">shown words and hidden ones</div>
-      <div data-slot="rule" role="none" style="width:200px;height:1px;background:rgb(9,9,9)"></div></div>`;
+      <div data-slot="rule" role="none" style="width:200px;height:1px;background:rgb(9,9,9)"></div>
+      <div style="width:120px;height:2px;background:rgb(9,9,9)"></div>
+      <svg role="status" width="13" height="13"><g><rect width="9" height="9"/></g></svg>
+      <div style="width:110px;height:5px"></div></div>`;
     const added = `addEventListener('DOMContentLoaded', () => new MutationObserver((_, observer) => {
       const row = document.querySelector('[data-example="demo"]');
       if (!row) return;
@@ -100,6 +103,9 @@ try {
     assert.ok(clipped.full[1] > 100, 'the whole of a clipped line has no extent');
     assert.ok(rest.controls.some(c => c.kind === 'rule'), 'a part with a slot and no role of its own is left out');
     assert.deepEqual(clipped.ground, [0, 0, 100]);
+    // What is painted and has no name, of an svg the outer element, in a list of its own.
+    const drawn = (width, height) => rest.unnamed.filter(c => c.width === width && c.height === height).length;
+    assert.deepEqual([drawn(120, 2), drawn(13, 13), drawn(9, 9), drawn(110, 5), drawn(200, 1)], [1, 1, 0, 0, 0]);
     assert.ok(of(got.structure, 'dom').some(r => r.example === 'demo' && r.state === 'open' && r.findings?.some(f => f.part === 'example' && f.property === 'height')),
       'the grown row is not reported');
     // The line that the reference draws between two rows hides nothing of the page behind them.

@@ -224,6 +224,30 @@ test('a slot names a part before a role does', () => {
   assert.deepEqual(words([[], [popup('select-content', 'select-content'), popup('listbox', '', 14)]], [[], [popup('listbox', 'select-content')]]), []);
 });
 
+test('a part that is drawn without a name is compared, and is not missing', () => {
+  const line = (y, more) => ({ x: 10, y, width: 200, height: 1, border: { width: 0, color: null }, ...more });
+  const separator = control('separator', 10, line(40));
+  const got = (parts, unnamed, canvas) => compare([[], parts], [[], [], { unnamed, ...(canvas && { canvas }) }]).findings.map(describeFinding);
+  assert.deepEqual(got([separator], [line(40)]), []);
+  assert.deepEqual(got([separator], [line(48)]), ['separator 1: y is 48, in the reference 40']);
+  assert.deepEqual(got([separator], [line(40, { width: 170 })]), ['separator 1: width is 170, in the reference 200']);
+  // Also the other way round, with the name that the pane gives.
+  const icon = control('native-select-icon', 10, { width: 16, height: 16 });
+  const svg = x => ({ x, y: 40, width: 16, height: 16, border: { width: 0, color: null } });
+  assert.deepEqual(compare([[], [], { unnamed: [svg(18)] }], [[], [icon]]).findings.map(describeFinding), ['native-select-icon 1: x is 10, in the reference 18']);
+  // Too far away, or of another size.
+  for (const other of [line(90), line(40, { width: 100 }), line(40, { height: 20 })]) assert.deepEqual(got([separator], [other]), ['separator 1 is missing']);
+  // A line that is not there at all.
+  assert.deepEqual(got([separator], []), ['separator 1 is missing']);
+  assert.deepEqual(got([separator], [line(70)]), ['separator 1 is missing']);
+  // Each element is one part, the nearest.
+  assert.deepEqual(got([separator, control('separator', 10, line(56))], [line(55)]), ['separator 1 is missing']);
+  // What acts has its name, and the canvas pane states no such list.
+  assert.deepEqual(got([control('button', 10)], [{ x: 10, y: 40, width: 100, height: 32 }]), ['button 1 is missing']);
+  const two = [separator, control('separator', 10, line(56))];
+  assert.deepEqual(compare([[], two], [[], [separator], { canvas: true, unnamed: [line(56)] }]).findings.map(describeFinding), ['separator 2 is missing']);
+});
+
 test('wrappers of one kind, one inside the other, are paired by their boxes', () => {
   const group = (y, height, label) => control('field-group', 10, { y, height, label, bare: true });
   const got = compare([[], [group(40, 160, 'NameEmailSubmit')]], [[], [group(168, 32, 'Submit'), group(40, 160, 'Name Email Submit ')]]);
@@ -310,6 +334,11 @@ test('an example has its row below the title, and after opening what appeared', 
   const open = { rows: [rows[0], { ...rows[1], y: 130 }], texts: [...before.texts.slice(0, 2), text('Other', 10, 170), text('Option', 10, 150)], controls: [] };
   assert.deepEqual(names(exampleRead(open, 'one', before)), ['Trigger 40', 'Option 150']);
   assert.equal(exampleRead(before, 'three'), null);
+  // What is drawn without a name is of its row too, and was there before opening.
+  const drawn = (x, y) => ({ x, y, width: 16, height: 16 });
+  const was = { ...before, unnamed: [drawn(10, 40), drawn(10, 140)] };
+  assert.deepEqual(exampleRead(was, 'two').unnamed, [drawn(10, 40)]);
+  assert.deepEqual(exampleRead({ ...open, unnamed: [drawn(10, 40), drawn(10, 170), drawn(60, 150)] }, 'one', was).unnamed, [drawn(10, 40), drawn(60, 150)]);
 });
 
 test('the table counts per component and says the worst in words, and parts join', () => {

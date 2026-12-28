@@ -294,8 +294,10 @@ moved together is one finding, with the worst severity and the largest move.
 Both DOM panes name parts by `data-slot`, so a named part that one of them lacks
 is a finding. A part that paints nothing of its own and does not act is a
 wrapper: without a partner it is not compared, nor is a part that only a role
-names, such as a table cell. A part drawn without a `data-slot`, such as a line
-or an icon, counts as missing. What the two panes name
+names, such as a table cell. Between the two DOM panes, a part that does not act
+and has no partner is paired with an element of about its size, close by, that is
+drawn without a name, such as a line or an icon: it is compared like any other
+and counts as missing or extra only without one. What the two panes name
 differently is paired by slot or by box. Of a line that is clipped in part, the
 words whose middle is visible are compared. A colour with alpha is laid on the
 surface behind its item before it is compared with a solid one.

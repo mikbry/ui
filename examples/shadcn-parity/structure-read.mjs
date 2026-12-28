@@ -211,21 +211,23 @@ function readDom(parse, paintedStyle, skip) {
   }
 
   const ACTS = { a: 'link', button: 'button', select: 'select', textarea: 'input', summary: 'button' };
-  const controls = [];
-  for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
+  // What an element is, by its role, its tag or its slot; empty without a name.
+  const kindOf = el => {
     const tag = el.localName, role = el.getAttribute('role'), slot = el.dataset.slot ?? '';
-    if (el instanceof SVGElement && !slot) continue;
     const typed = tag === 'input' ? { checkbox: 'checkbox', radio: 'radio', range: 'slider', button: 'button', submit: 'button' }[el.type] ?? 'input' : null;
     let kind = role ?? typed ?? ACTS[tag] ?? slot;
     if (role === 'combobox') kind = tag === 'input' ? 'input' : 'select';
     if (role === 'textbox') kind = 'input';
-    // A transparent native select over what is seen is still the control.
-    const unseenSelect = tag === 'select' && !shown(el) && !skipped(el) && el.checkVisibility({ visibilityProperty: true }) && !unseen(el);
     // A role that says "nothing here" does not take a part its name.
-    if (['presentation', 'none', 'generic', 'img'].includes(kind)) kind = slot;
-    if (!kind || !(unseenSelect || shown(el))) continue;
+    return ['presentation', 'none', 'generic', 'img'].includes(kind) ? slot : kind;
+  };
+  // The box of a part that is large enough to see and not clipped away.
+  const placed = el => {
     const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el.parentElement))) continue;
+    return r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el.parentElement)) ? null : r;
+  };
+  // The box of `el`, its four edges and the surface behind it.
+  const drawn = (el, r) => {
     const s = getComputedStyle(el);
     const edges = ['Top', 'Right', 'Bottom', 'Left'].map(side => {
       const width = s[`border${side}Style`] === 'none' ? 0 : parseFloat(s[`border${side}Width`]) || 0;
@@ -235,14 +237,32 @@ function readDom(parse, paintedStyle, skip) {
     // An edge that is a shadow is not a border, and not the lack of one.
     const ring = !edges.some(edge => edge.width) && shadows(s).some(({ lengths: [x, y, blur, spread], color }) => x === 0 && y === 0 && blur === 0 && spread > 0 && painted(color));
     const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
+    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ground: surfaceOf(el) };
+  };
+  const controls = [];
+  for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
+    const tag = el.localName, slot = el.dataset.slot ?? '';
+    if (el instanceof SVGElement && !slot) continue;
+    const kind = kindOf(el);
+    // A transparent native select over what is seen is still the control.
+    const unseenSelect = tag === 'select' && !shown(el) && !skipped(el) && el.checkVisibility({ visibilityProperty: true }) && !unseen(el);
+    if (!kind || !(unseenSelect || shown(el))) continue;
+    const r = placed(el);
+    if (!r) continue;
     controls.push({
       kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
-      ...box(r), border: unseenSelect ? 'unseen' : ring ? 'ring' : alike ? edges[0] : { edges },
-      ground: surfaceOf(el), ...(!paints(el) && { bare: true }),
+      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true }),
     });
   }
+  // What is drawn without a name: of an svg the outer element, which only a slot names.
+  const unnamed = [];
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.ownerSVGElement || (el instanceof SVGElement ? el.dataset.slot : kindOf(el))) continue;
+    const r = placed(el);
+    if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
+  }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed };
 }
 
 // Runs in the canvas page: what the canvas paints.
