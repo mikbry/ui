@@ -333,6 +333,7 @@ impl Editor {
                     node: self.node,
                     range: (marked.start, marked.end),
                     selection: Some((selection.start, selection.end)),
+                    show_caret: true,
                 });
             } else {
                 let previous = app.preedit.take();

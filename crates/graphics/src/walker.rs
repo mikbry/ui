@@ -626,6 +626,8 @@ pub struct Composing {
     pub range: (usize, usize),
     /// The clause the input method has selected, inside `range`.
     pub selection: Option<(usize, usize)>,
+    /// Off while the input method asks for no caret. Read by a textarea.
+    pub show_caret: bool,
 }
 
 /// What the text editors of one walk read and give back, kept on the registry

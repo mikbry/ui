@@ -175,6 +175,7 @@ impl WgpuApp {
             Composing {
                 range: (written.1, written.1),
                 selection: None,
+                show_caret: true,
                 ..mark
             }
         };
@@ -252,6 +253,17 @@ impl WgpuApp {
             }
             owner.strong_count() > 0
         });
+    }
+
+    /// Before a key press: end a composition whose marked text was just
+    /// cleared. On Linux the key can come in the same turn, X11 having ended
+    /// the composition, and it is the editor's. macOS can forward the very key
+    /// that cleared the text, so there it stays held until the turn ends.
+    pub(super) fn end_cleared_preedit(&mut self, platform: &str) {
+        if platform == "linux" && self.preedit.as_ref().is_some_and(|p| !p.visible) {
+            self.drop_preedit();
+            self.redraw_requested = true;
+        }
     }
 
     /// The one way to drop the marked text: its composition ends with it.

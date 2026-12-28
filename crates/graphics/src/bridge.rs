@@ -3164,12 +3164,14 @@ pub mod builtins {
                 ctx.scene
                     .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
             }
-            let composing = ctx
+            let mark = ctx
                 .registry
                 .editor
                 .borrow()
                 .composing
-                .filter(|mark| focused && mark.node == node.id && !value.is_empty())
+                .filter(|mark| focused && mark.node == node.id);
+            let composing = mark
+                .filter(|_| !value.is_empty())
                 .map(|mark| crate::walker::clamped_range(value, mark.range));
             let caret_rect = crate::components::textarea_composing(
                 ctx.scene,
@@ -3181,6 +3183,7 @@ pub mod builtins {
                 ctx.text_system,
                 ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
                 composing,
+                mark.is_none_or(|mark| mark.show_caret),
             );
             if let Some(caret_rect) = caret_rect {
                 crate::walker::record_caret(ctx, node.id, caret_rect);

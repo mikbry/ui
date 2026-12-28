@@ -750,6 +750,7 @@ impl CanvasApp {
                 node: id,
                 range: composed_range(start, text),
                 selection: anchor.map(|anchor| (anchor.min(caret), anchor.max(caret))),
+                show_caret: true,
             },
         );
     }

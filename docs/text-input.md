@@ -46,7 +46,7 @@ Input methods are for single-line and multi-line fields alike.
 9. `crates/native/tests/macos_window_text.rs`: the elements alone.
 10. `crates/graphics/src/app/text_requests/tests.rs`.
 11. `the_windows_sequences_write_and_report_each_commit_once`,
-    `a_live_window_turns_its_input_method_on_on_macos_and_windows`,
+    `a_live_window_turns_its_input_method_on_on_desktop_systems`,
     `only_a_press_the_input_method_took_is_left_alone`,
     `a_move_of_focus_ends_the_session_and_nothing_of_it_reaches_the_next_field`,
     `a_window_that_loses_focus_turns_the_input_method_off_and_on_again` and

@@ -7460,10 +7460,11 @@ impl WgpuApp {
     fn reset_native_text_field_ime(&mut self, target: Option<NodeId>) {
         self.drop_preedit();
         // A new session announces itself with Ime::Enabled: one of AppKit's
-        // marked text, or each composition on Windows. Ignore queued events of
-        // the previous session during handoff. On Windows winit only takes the
-        // input context off the window, and no call here drops its composing
-        // text: this flag is what keeps those events out of the next field.
+        // marked text, each composition on Windows, or all the compositions of
+        // a field on X11 and Wayland. Ignore queued events of the previous
+        // session during handoff. On Windows winit only takes the input context
+        // off the window, and no call here drops its composing text: this flag
+        // is what keeps those events out of the next field.
         self.ime_session_active = false;
         self.pending_ime_target = Some(target);
     }
@@ -7593,7 +7594,10 @@ impl WgpuApp {
             return self.hide_preedit();
         }
 
-        if matches!(&event, Ime::Commit(text) if text.is_empty()) {
+        // X11 also commits what a key gives that the input method passes on
+        // while composing: a Backspace or a Return is no text.
+        if matches!(&event, Ime::Commit(text) if text.chars().all(|c| c.is_control() && c != '\n'))
+        {
             return self.drop_preedit();
         }
         if self.is_textarea(node) {
@@ -7660,6 +7664,7 @@ impl WgpuApp {
                     node,
                     range: (from, from + text.len()),
                     selection: cursor.map(|(start, end)| (from + start, from + end)),
+                    show_caret: cursor.is_some(),
                 });
             }
             Ime::Commit(text) => {
@@ -8380,7 +8385,7 @@ impl WgpuApp {
 /// [`std::env::consts::OS`].
 #[cfg(not(target_arch = "wasm32"))]
 fn live_ime_target(platform: &str, has_focus: bool, target: Option<NodeId>) -> Option<NodeId> {
-    target.filter(|_| has_focus && matches!(platform, "macos" | "windows"))
+    target.filter(|_| has_focus && matches!(platform, "macos" | "windows" | "linux"))
 }
 
 /// Whether the input method consumed this key press. Windows still names the
@@ -9087,6 +9092,11 @@ impl WgpuApp {
             if taken_by_input_method(&event.logical_key, event.state))
         {
             return;
+        }
+        if matches!(&event, WindowEvent::KeyboardInput { event, .. }
+            if event.state == ElementState::Pressed)
+        {
+            self.end_cleared_preedit(std::env::consts::OS);
         }
         if self.route_toast(&event)
             || self.route_resizable(&event)

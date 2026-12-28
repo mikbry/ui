@@ -1455,3 +1455,68 @@ fn the_windows_sequences_write_the_query_once_and_choose_nothing() {
         }
     }
 }
+
+#[test]
+fn the_linux_sequences_write_the_query_once_and_choose_nothing() {
+    let marked = |text: &str| Ime::Preedit(text.into(), Some((text.len(), text.len())));
+    let empty = || Ime::Preedit(String::new(), None);
+    let result = |text: &str| vec![empty(), Ime::Commit(text.into())];
+    // Each turn of the event loop: the query and whether it composes.
+    let x11 = vec![
+        (vec![Ime::Enabled, empty()], "", false),
+        (vec![marked("に")], "", true),
+        ([result("に"), vec![empty()]].concat(), "に", false),
+        (vec![empty()], "に", false),
+        (vec![marked("ほ")], "に", true),
+        (vec![empty()], "に", false),
+        (result("ほ"), "にほ", false),
+        (result("é"), "にほé", false),
+    ];
+    let wayland = vec![
+        (vec![Ime::Enabled], "", false),
+        (vec![Ime::Enabled], "", false),
+        (vec![marked("に")], "", true),
+        (vec![Ime::Preedit("に".into(), None)], "", true),
+        ([result("に"), vec![marked("ほ")]].concat(), "に", true),
+        (vec![empty()], "に", false),
+        (vec![marked("ほ")], "に", true),
+        (vec![Ime::Disabled], "に", false),
+        (vec![Ime::Enabled], "に", false),
+        (result("ほ"), "にほ", false),
+    ];
+    for (script, turns) in [x11, wayland].into_iter().enumerate() {
+        let mut f = Fixture::new();
+        f.tab();
+        f.key(KeyCode::ArrowDown);
+        f.app.ime_target = Some(f.editor);
+        for (step, (events, query, composing)) in turns.into_iter().enumerate() {
+            let at = format!("script {script}, step {step}");
+            for event in events {
+                f.app
+                    .own_window_event(winit::event::WindowEvent::Ime(event), &mut None);
+            }
+            f.app.flush_native_text_field_ime();
+            assert_eq!(f.field().value, query, "{at}");
+            assert_eq!(f.state().model.query(), query, "{at}");
+            let core = f.app.core().unwrap().borrow();
+            assert_eq!(core.tree().is_composing(f.editor), composing, "{at}");
+            drop(core);
+            assert!(f.hits.borrow().is_empty(), "{at}");
+            assert!(f.state().model.is_open(), "{at}");
+        }
+    }
+}
+
+#[test]
+fn an_enter_right_after_the_marked_text_was_cleared_chooses_the_option() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.compose();
+    assert!(f
+        .app
+        .apply_text_field_ime(Ime::Preedit(String::new(), None)));
+    f.app.end_cleared_preedit("linux");
+    f.key(KeyCode::Enter);
+    assert_eq!(f.hits.borrow().len(), 1);
+}
