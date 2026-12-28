@@ -39,16 +39,10 @@ mikui-runtime = { path = "../runtime" }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
 
 # One test removes the Direct3D 12 device under a window: wgpu for the device,
-# and the `windows` crate of the version wgpu-hal uses for the call. The other
-# features are for the report of a crash.
+# and the `windows` crate of the version wgpu-hal uses for the call.
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 wgpu = { workspace = true }
-windows = { version = "=0.62.2", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Direct3D12",
-    "Win32_System_Diagnostics_Debug",
-    "Win32_System_Kernel",
-] }
+windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D12"] }
 
 [features]
 # `slug` default-on (#311), mirroring `mikui-graphics`'s own default (#285) one

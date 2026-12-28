@@ -94,8 +94,6 @@ mod cases {
             lost_for_good,
         ),
         #[cfg(target_os = "windows")]
-        ("a_removed_idle_device_is_replaced", removed_idle),
-        #[cfg(target_os = "windows")]
         ("a_removed_device_is_replaced", removed),
     ];
 
@@ -887,31 +885,23 @@ mod cases {
         assert_eq!(told.get(), 1);
     }
 
-    /// The device is removed for real, as by a driver that restarts.
-    #[cfg(target_os = "windows")]
-    fn removed() {
-        remove_device(false);
-    }
-
-    /// As [`removed`], once all submitted work has finished.
-    #[cfg(target_os = "windows")]
-    fn removed_idle() {
-        remove_device(true);
-    }
-
+    /// The device is removed for real, as by a driver that restarts, three
+    /// times.
+    ///
+    /// Each time once the submitted work has finished. wgpu frees what a
+    /// removed device held without a wait, and the software adapter, which the
+    /// CI machines have, goes on drawing with it on threads of its own: an
+    /// access violation in the adapter ends the process.
     #[cfg(target_os = "windows")]
     #[allow(unsafe_code)]
-    fn remove_device(idle: bool) {
+    fn removed() {
         use windows::core::Interface as _;
-        use windows::Win32::Foundation::{
-            EXCEPTION_ACCESS_VIOLATION, EXCEPTION_ILLEGAL_INSTRUCTION,
-        };
         use windows::Win32::Graphics::Direct3D12::ID3D12Device5;
-        use windows::Win32::System::Diagnostics::Debug::{
-            AddVectoredExceptionHandler, EXCEPTION_POINTERS,
-        };
 
         fn remove(device: wgpu::Device) {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("the submitted work ends");
             // SAFETY: only the raw device is read, under wgpu's own guard.
             let hal = unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }.expect("Direct3D 12");
             let raw: ID3D12Device5 = hal.raw_device().cast().expect("ID3D12Device5");
@@ -920,61 +910,27 @@ mod cases {
             // Both go here: a device that is held stops the next one.
         }
 
-        /// Say where a crash is, which otherwise ends the process in silence.
-        unsafe extern "system" fn crashed(info: *mut EXCEPTION_POINTERS) -> i32 {
-            const CONTINUE_SEARCH: i32 = 0;
-            // SAFETY: Windows gives a valid record for the length of the call.
-            let record = unsafe { &*(*info).ExceptionRecord };
-            let code = record.ExceptionCode;
-            // Others are part of normal work: a Rust panic, a debug message.
-            if code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION {
-                eprintln!(
-                    "winit_state: exception {:#010x} at {:?} on thread {:?}\n{}",
-                    code.0,
-                    record.ExceptionAddress,
-                    thread::current().name(),
-                    std::backtrace::Backtrace::force_capture(),
-                );
-            }
-            CONTINUE_SEARCH
-        }
-        // SAFETY: the handler is a function, there as long as the process.
-        unsafe { AddVectoredExceptionHandler(1, Some(crashed)) };
-
         mikui_graphics::__debug_backends_of_next_run(wgpu::Backends::DX12);
-        let mut frames = 0;
         let program = || {
             use mikui::prelude::*;
 
             mikui::run(Text::new("here"))
         };
-        drive(
-            program,
-            vec![
-                until(|window| window.host.frames() > 0),
-                once(move |window| {
-                    eprintln!("winit_state: removing the device");
-                    let device = window.host.device().expect("a device");
-                    if idle {
-                        device
-                            .poll(wgpu::PollType::wait_indefinitely())
-                            .expect("the submitted work ends");
-                    }
-                    remove(device);
-                    eprintln!("winit_state: removed the device");
-                }),
+        let mut steps = vec![until(|window| window.host.frames() > 0)];
+        for _ in 0..3 {
+            let mut frames = 0;
+            steps.extend([
+                once(|window| remove(window.host.device().expect("a device"))),
                 until(move |window| {
                     if window.host.device_lost() {
-                        if frames == 0 {
-                            eprintln!("winit_state: the window saw the loss");
-                        }
                         frames = window.host.frames();
                         return false;
                     }
                     // A frame on the new device, after the loss was seen.
                     frames > 0 && window.host.frames() > frames
                 }),
-            ],
-        );
+            ]);
+        }
+        drive(program, steps);
     }
 }
