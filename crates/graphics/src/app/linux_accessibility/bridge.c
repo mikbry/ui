@@ -186,6 +186,10 @@ static const struct { uint32_t flag; guint state; const char *detail; } states[]
 enum { CHOOSE_REFUSE, CHOOSE_NOTHING, CHOOSE_PRESS };
 enum { CHOOSE_MASK = 3, DESELECT_SHIFT = 2 };
 
+// The size of a struct whose fields take `sum` bytes: its end is padded to its
+// alignment, which a 32-bit target can need.
+#define PADDED(type, sum) (((sum) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
+
 // What an editor holds, as the caller hands it over. Offsets are in characters
 // (code points). `words` and `paragraphs` say where those units start, in
 // order. `deleted` characters at `at` of the last frame's text were replaced by
@@ -196,7 +200,8 @@ typedef struct {
     uint32_t words_len, paragraphs_len, selection_start, selection_end, caret;
     uint32_t at, deleted, inserted, selection_moved, caret_moved;
 } MikuiAtspiText;
-_Static_assert(sizeof(MikuiAtspiText) == 3 * sizeof(void *) + 10 * 4,
+_Static_assert(sizeof(MikuiAtspiText) ==
+               PADDED(MikuiAtspiText, 3 * sizeof(void *) + 10 * 4),
                "MikuiAtspiText differs from RawText in bridge.rs");
 
 // A call that waits for the caller: `kind` says what, of the object `id`.
@@ -207,7 +212,8 @@ typedef struct {
     uint32_t kind;
     int32_t start, end, length;
 } MikuiAtspiRequest;
-_Static_assert(sizeof(MikuiAtspiRequest) == 2 * 8 + 4 * 4,
+_Static_assert(sizeof(MikuiAtspiRequest) ==
+               PADDED(MikuiAtspiRequest, sizeof(uint64_t) + sizeof(void *) + 4 * 4),
                "MikuiAtspiRequest differs from RawRequest in bridge.rs");
 
 // The kinds, as bridge.rs names them.
@@ -225,7 +231,7 @@ typedef struct {
     int32_t bounds[4];
 } MikuiAtspiNode;
 _Static_assert(sizeof(MikuiAtspiNode) ==
-               4 * sizeof(uint64_t) + 5 * sizeof(void *) + 12 * 4,
+               PADDED(MikuiAtspiNode, 4 * sizeof(uint64_t) + 5 * sizeof(void *) + 12 * 4),
                "MikuiAtspiNode differs from RawNode in bridge.rs");
 
 typedef struct Node {

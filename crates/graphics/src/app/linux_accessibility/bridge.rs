@@ -78,14 +78,19 @@ const FOCUSED: u32 = 1 << 3;
 const LIVE: u32 = 1 << 4;
 const ACTIVE: u32 = 1 << 5;
 
+/// The size of a struct whose fields take `sum` bytes: its end is padded to its
+/// alignment, which a 32-bit target can need.
+const fn padded<T>(sum: usize) -> usize {
+    sum.next_multiple_of(std::mem::align_of::<T>())
+}
+
+const POINTER: usize = std::mem::size_of::<*const u8>();
 // The same sizes are asserted in `bridge.c`.
-const _: () = assert!(
-    std::mem::size_of::<RawNode>()
-        == 4 * std::mem::size_of::<u64>() + 5 * std::mem::size_of::<*const u8>() + 12 * 4
-);
 const _: () =
-    assert!(std::mem::size_of::<RawText>() == 3 * std::mem::size_of::<*const u8>() + 10 * 4);
-const _: () = assert!(std::mem::size_of::<RawRequest>() == 2 * 8 + 4 * 4);
+    assert!(std::mem::size_of::<RawNode>() == padded::<RawNode>(4 * 8 + 5 * POINTER + 12 * 4));
+const _: () = assert!(std::mem::size_of::<RawText>() == padded::<RawText>(3 * POINTER + 10 * 4));
+const _: () =
+    assert!(std::mem::size_of::<RawRequest>() == padded::<RawRequest>(8 + POINTER + 4 * 4));
 
 unsafe extern "C" {
     fn mikui_atspi_connect(title: *const c_char) -> *mut c_void;
