@@ -6958,6 +6958,7 @@ impl WgpuApp {
         if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
         }
+        let pressed_text = self.text_gesture.is_some();
         if let Some(changed) = self.release_selectable_text(cursor) {
             return changed;
         }
@@ -6965,7 +6966,11 @@ impl WgpuApp {
         // dialog. Clear its arm without firing or changing modal focus.
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             self.pointer.cancel();
-            return self.update_armed_node();
+            // A click on the text of the dialog leaves a field, as anywhere.
+            let blurred = pressed_text
+                && (self.sync_focused_node_on_click(None)
+                    | self.handle_text_field_focus_click(None));
+            return self.update_armed_node() || blurred;
         }
         if !self.overlay_allows_point(cursor) {
             return self.cancel_pending_gestures();

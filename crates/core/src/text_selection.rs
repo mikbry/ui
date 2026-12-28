@@ -262,7 +262,6 @@ struct Kept {
 /// AlertDialog or Drawer: when the node is in one and the panel is where text
 /// can be selected, the panel is the container.
 pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
-    let modal = overlay::modal_panel(tree);
     let mut current = tree.get(node)?;
     let mut view = None;
     let mut text = None;
@@ -273,9 +272,7 @@ pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
             Some(true) => text = Some(current.id),
             None => {}
         }
-        if (modal == Some(current.id) || is_open_dialog_panel(tree, current))
-            && tree.selectable_scope(current.id) == Some(true)
-        {
+        if is_open_modal_panel(tree, current) && tree.selectable_scope(current.id) == Some(true) {
             return Some(current.id);
         }
         let Some(parent) = current.parent else { break };
@@ -284,8 +281,11 @@ pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
     view.or_else(|| text.filter(|&id| takes_part(tree, id)))
 }
 
-/// Whether `node` is the panel of an open Dialog or AlertDialog.
-fn is_open_dialog_panel(tree: &AppTree, node: &Node) -> bool {
+/// Whether `node` is the panel of an open Dialog, AlertDialog or modal Drawer.
+fn is_open_modal_panel(tree: &AppTree, node: &Node) -> bool {
+    if overlay::is_open_modal(tree, node.id) {
+        return true;
+    }
     let root = node.parent.and_then(|root| tree.get(root));
     matches!(
         root.map(|root| root.children.as_slice()),
@@ -1230,7 +1230,9 @@ fn hidden(tree: &AppTree, node: &Node, sight: Sight<'_>) -> bool {
         })
 }
 
-/// Whether neither `node` nor a node between it and `root` is hidden.
+/// Whether neither `node` nor a node between it and `root` is hidden, and no
+/// open modal panel around `node` is inside `root`: its text is not of the page
+/// behind it.
 fn shown(tree: &AppTree, node: NodeId, root: NodeId, sight: Sight<'_>) -> bool {
     let mut current = tree.get(node);
     while let Some(node) = current {
@@ -1239,6 +1241,9 @@ fn shown(tree: &AppTree, node: NodeId, root: NodeId, sight: Sight<'_>) -> bool {
         }
         if node.id == root {
             break;
+        }
+        if is_open_modal_panel(tree, node) {
+            return false;
         }
         current = node.parent.and_then(|parent| tree.get(parent));
     }
@@ -1389,6 +1394,7 @@ fn holds_collection(tree: &AppTree, root: NodeId, sight: Sight<'_>) -> bool {
             return false;
         };
         if hidden(tree, node, sight)
+            || is_open_modal_panel(tree, node)
             || tree.local_selectable(child) == Some(false)
             || is_control(tree, node)
         {

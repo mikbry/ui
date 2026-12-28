@@ -69,8 +69,9 @@ impl WgpuApp {
                 return press;
             }
             // Refused, as when the text at the anchor changed: an ordinary
-            // press.
+            // press, and the first of a double click.
             self.text_gesture = None;
+            self.last_press = None;
         }
         if let Some((node, offset)) = found {
             let count = self.press_click_count(Some(node), cursor, now);
@@ -193,14 +194,14 @@ impl WgpuApp {
         Some(press.changed)
     }
 
-    /// Whether the open modals let a selection be in `node`.
-    fn modal_allows_text(&self, tree: &AppTree, node: NodeId) -> bool {
-        if !self.overlay_allows(tree, node) {
-            return false;
-        }
-        let open = alert_dialog::open_trigger_ids(tree);
-        open.is_empty()
-            || alert_dialog::trigger_for(tree, node).is_some_and(|trigger| open.contains(&trigger))
+    /// Whether the open modals let a selection be in `node`. `dialogs` are the
+    /// triggers of the open dialogs; to find them the whole tree is visited, so
+    /// a caller that asks for many nodes does it once.
+    fn modal_allows_text(&self, tree: &AppTree, dialogs: &[NodeId], node: NodeId) -> bool {
+        self.overlay_allows(tree, node)
+            && (dialogs.is_empty()
+                || alert_dialog::trigger_for(tree, node)
+                    .is_some_and(|trigger| dialogs.contains(&trigger)))
     }
 
     pub(super) fn drop_text_selection(&mut self) -> bool {
@@ -286,16 +287,17 @@ impl WgpuApp {
     pub(super) fn select_all_container(&self) -> Option<NodeId> {
         let core = self.core.as_ref()?.borrow();
         let tree = core.tree();
+        let dialogs = alert_dialog::open_trigger_ids(tree);
         let focused = self
             .interaction
             .focused_node
             .and_then(|node| selection_container(tree, node))
-            .filter(|&container| self.modal_allows_text(tree, container));
+            .filter(|&container| self.modal_allows_text(tree, &dialogs, container));
         let selected = self
             .interaction
             .text_selection(tree)
             .map(|selection| selection.container)
-            .filter(|&container| self.modal_allows_text(tree, container));
+            .filter(|&container| self.modal_allows_text(tree, &dialogs, container));
         if self.text_selection.press_after_focus {
             selected.or(focused)
         } else {
@@ -342,7 +344,8 @@ impl WgpuApp {
         let lasts = self.core.as_ref().is_some_and(|core| {
             let core = core.borrow();
             let tree = core.tree();
-            self.modal_allows_text(tree, container)
+            let dialogs = alert_dialog::open_trigger_ids(tree);
+            self.modal_allows_text(tree, &dialogs, container)
                 && self
                     .interaction
                     .text_selection(tree)
@@ -398,19 +401,22 @@ impl WgpuApp {
     /// The container that a press at `cursor` starts a selection in: that of
     /// the text there, else that of the node under an empty part of it.
     fn container_under(&self, cursor: Point, text: Option<NodeId>) -> Option<NodeId> {
-        if !self.overlay_allows_point(cursor) {
-            return None;
-        }
         let core = self.core.as_ref()?.borrow();
         let tree = core.tree();
+        let dialogs = alert_dialog::open_trigger_ids(tree);
+        if !self.overlay_allows_point_beside(cursor, !dialogs.is_empty()) {
+            return None;
+        }
         if let Some(text) = text {
             return selection_container(tree, text);
         }
         let node = match crate::pointer::hit_entry(&self.hit_tests, cursor) {
             Some(hit) => hit.node,
-            None => self.node_under(tree, cursor)?,
+            None => self.node_under(tree, &dialogs, cursor)?,
         };
-        if !self.modal_allows_text(tree, node) || self.input_group_addon_target(node).is_some() {
+        if !self.modal_allows_text(tree, &dialogs, node)
+            || self.input_group_addon_target(node).is_some()
+        {
             return None;
         }
         container_at(tree, node)
@@ -418,7 +424,7 @@ impl WgpuApp {
 
     /// The node painted on top at `cursor`, for a point that no hit entry
     /// covers. An open modal hides the nodes around it.
-    fn node_under(&self, tree: &AppTree, cursor: Point) -> Option<NodeId> {
+    fn node_under(&self, tree: &AppTree, dialogs: &[NodeId], cursor: Point) -> Option<NodeId> {
         let ancestors = |id| std::iter::successors(tree.get(id), |node| tree.get(node.parent?));
         // A scroll area shows its content inside its own box only.
         let in_view = |id| {
@@ -437,7 +443,7 @@ impl WgpuApp {
             if rect_contains(layout.rect, cursor)
                 && !top.is_some_and(|top| ancestors(top).any(|node| node.id == layout.node))
                 && in_view(layout.node)
-                && self.modal_allows_text(tree, layout.node)
+                && self.modal_allows_text(tree, dialogs, layout.node)
             {
                 top = Some(layout.node);
             }
@@ -456,15 +462,16 @@ impl WgpuApp {
     /// the start of the character there. `None` where something is over the text, or
     /// where an open overlay keeps the pointer from it.
     pub(crate) fn text_at(&self, point: Point) -> Option<(NodeId, usize)> {
-        if !self.overlay_allows_point(point) {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        let dialogs = alert_dialog::open_trigger_ids(tree);
+        if !self.overlay_allows_point_beside(point, !dialogs.is_empty()) {
             return None;
         }
         self.count_text_lookup();
-        let core = self.core.as_ref()?.borrow();
-        let tree = core.tree();
         self.text_selection
             .text_at(tree, self.text_system.as_ref(), &self.hit_tests, point)
-            .filter(|&(node, _)| self.modal_allows_text(tree, node))
+            .filter(|&(node, _)| self.modal_allows_text(tree, &dialogs, node))
     }
 
     /// The position in `container` nearest to `point`, for a drag.

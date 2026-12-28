@@ -1280,6 +1280,70 @@ fn the_text_of_a_dialog_in_a_plain_page_is_not_selectable() {
     assert!(w.interaction.text_selection.is_none());
 }
 
+#[test]
+fn a_click_on_the_text_of_a_dialog_leaves_a_field_in_it() {
+    let field = || body().child(TextField::new("typed"));
+    let mut w = dialog(field());
+    w.click(w.at("typed", 8.0));
+    assert!(w.editor_focused());
+    w.click(w.start("b one"));
+    assert!(!w.editor_focused());
+    w.select_all();
+    assert_eq!(w.copy().as_deref(), Some("title\nb one\nb two"));
+    // Tab stays in the dialog.
+    assert!(w.app.apply_tab_press(false));
+    let inside = {
+        let core = w.core.as_ref().unwrap().borrow();
+        let focused = w.focused_node.expect("a Tab stop");
+        mikui_core::components::alert_dialog::trigger_for(core.tree(), focused)
+    };
+    assert_eq!(inside, Some(w.node("open")));
+}
+
+/// The text of a dialog that opens over a selection around it is not of it.
+#[test]
+fn a_dialog_that_opens_adds_nothing_to_the_selection_around_it() {
+    let mut w = page_around(Dialog::new("open", "title").child(body()));
+    w.drag(w.start("page above"), w.end("page below"));
+    let page = Some("page above\npage below");
+    assert_eq!(w.copy().as_deref(), page);
+    let trigger = w.node("open");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.selected().as_deref(), page);
+    assert_eq!((w.copy().as_deref(), w.highlights()), (page, 2));
+
+    let inner = Dialog::new("inner", "inner title").child(Text::new("inner body"));
+    let mut w = drawer(
+        View::new()
+            .class("flex flex-col")
+            .child(Text::new("b one"))
+            .child(inner)
+            .child(Text::new("b two")),
+    );
+    w.click(w.start("b one"));
+    w.select_all();
+    let all = Some("title\nb one\nb two");
+    assert_eq!(w.copy().as_deref(), all);
+    let trigger = w.node("inner");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.copy().as_deref(), all);
+}
+
+#[test]
+fn a_refused_shift_press_is_the_first_of_a_double_click() {
+    let mut w = three();
+    let at = w.start("one two");
+    w.click(at);
+    change(&mut w, "one two", "another");
+    w.app.shift_held = true;
+    w.press_again(at);
+    assert!(matches!(w.text_gesture, Some(TextGesture::Pending { .. })));
+    assert_eq!(w.selected(), None);
+    w.release(at);
+}
+
 fn alert_dialogs() -> [(&'static str, AlertDialog); 2] {
     let plain = AlertDialog::new("open")
         .title("alert title")
