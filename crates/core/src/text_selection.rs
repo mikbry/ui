@@ -251,6 +251,9 @@ struct Kept {
     ends: [Option<String>; 2],
     /// The selected bytes of each mounted text.
     ranges: HashMap<NodeId, Range<usize>>,
+    /// The texts and the collections in a modal panel that is open between the
+    /// two ends. They are not of the selection until it closes.
+    modal: HashSet<NodeId>,
 }
 
 /// The container of a selection that starts on `node`: the outermost View
@@ -1012,6 +1015,10 @@ fn keep(tree: &AppTree, selection: &TextSelection, sight: Sight<'_>) -> Option<K
     }
     for piece in &selected.pieces {
         let text = source(tree, piece.node)?;
+        if in_inner_modal(tree, piece.node, selection.container) {
+            kept.modal
+                .insert(piece.row.map_or(piece.node, |(area, _)| area));
+        }
         match piece.row {
             Some(row) => kept.rows.get_mut(&row)?.push(text.to_owned()),
             None => kept.texts.push((piece.node, text.to_owned())),
@@ -1028,10 +1035,21 @@ fn keep(tree: &AppTree, selection: &TextSelection, sight: Sight<'_>) -> Option<K
 
 /// `new`, if what was selected before and is still mounted did not change.
 fn carry(tree: &AppTree, old: &Kept, mut new: Kept) -> Option<Kept> {
-    if old.texts != new.texts {
+    // An edit in a dialog, or its opening, leaves the selection around it.
+    let modal = |node: &NodeId| old.modal.contains(node) || new.modal.contains(node);
+    let own = |(node, _): &&(NodeId, String)| !modal(node);
+    if !old
+        .texts
+        .iter()
+        .filter(own)
+        .eq(new.texts.iter().filter(own))
+    {
         return None;
     }
     for (&(area, row), texts) in &old.rows {
+        if modal(&area) {
+            continue;
+        }
         match new.rows.get(&(area, row)) {
             Some(now) if now != texts => return None,
             Some(_) => {}
@@ -1248,6 +1266,13 @@ fn shown(tree: &AppTree, node: NodeId, root: NodeId, sight: Sight<'_>) -> bool {
         current = node.parent.and_then(|parent| tree.get(parent));
     }
     true
+}
+
+/// Whether an open modal panel is around `node` and inside `root`.
+fn in_inner_modal(tree: &AppTree, node: NodeId, root: NodeId) -> bool {
+    ancestors(tree, node)
+        .take_while(|node| node.id != root)
+        .any(|node| is_open_modal_panel(tree, node))
 }
 
 fn hidden_around(tree: &AppTree, node: NodeId, sight: Sight<'_>) -> bool {

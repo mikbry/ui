@@ -5617,7 +5617,16 @@ impl WgpuApp {
                     _ => false,
                 })
         });
-        if let Some(sidebar) = self.sidebar.as_ref().filter(|sidebar| sidebar.is_modal()) {
+        // A dialog over the drawer keeps the focus from the drawer's button.
+        let in_drawer = |sidebar: &&crate::sidebar::MountedSidebar| {
+            sidebar.is_modal()
+                && !self.has_open_alert_dialog()
+                && self
+                    .core
+                    .as_ref()
+                    .is_none_or(|core| self.overlay_allows(core.borrow().tree(), sidebar.close))
+        };
+        if let Some(sidebar) = self.sidebar.as_ref().filter(in_drawer) {
             if new_focus.is_none() {
                 // A blank click blurs an editor. Keep keyboard focus in
                 // the drawer without leaving it on the blurred field.

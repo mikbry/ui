@@ -1300,6 +1300,46 @@ fn a_click_on_the_text_of_a_dialog_leaves_a_field_in_it() {
     assert_eq!(inside, Some(w.node("open")));
 }
 
+#[test]
+fn a_click_on_the_text_of_a_dialog_in_a_sidebar_keeps_the_focus_from_the_sidebar() {
+    for drag in [false, true] {
+        let content = body().child(TextField::new("typed"));
+        let mut w = open_sidebar(column().child(Dialog::new("open", "title").child(content)));
+        let trigger = w.node("open");
+        assert!(w.app.open_alert_dialog_if_trigger(trigger));
+        w.app.rebuild_scene_from_tree();
+        w.click(w.at("typed", 8.0));
+        assert!(w.editor_focused());
+        if drag {
+            w.drag(w.start("b one"), w.end("b two"));
+        } else {
+            w.click(w.start("b one"));
+        }
+        assert!(!w.editor_focused());
+        let close = w.sidebar.as_ref().unwrap().close;
+        assert_ne!(w.focused_node, Some(close), "drag {drag}");
+    }
+}
+
+#[test]
+fn an_edit_in_a_dialog_leaves_the_selection_around_it() {
+    let mut w = page_around(Dialog::new("open", "title").child(body()));
+    w.drag(w.start("page above"), w.end("page below"));
+    let trigger = w.node("open");
+    assert!(w.app.open_alert_dialog_if_trigger(trigger));
+    w.app.rebuild_scene_from_tree();
+    change(&mut w, "b one", "changed");
+    let gone = w.node("b two");
+    w.edit_tree(|tree| assert!(tree.remove_node(gone).is_some()));
+    let page = Some("page above\npage below");
+    assert_eq!(w.copy().as_deref(), page);
+    assert!(w.app.apply_escape_press());
+    w.app.rebuild_scene_from_tree();
+    assert_eq!(w.copy().as_deref(), page, "closed");
+    change(&mut w, "page below", "other");
+    assert_eq!(w.copy(), None, "its own text still ends it");
+}
+
 /// The text of a dialog that opens over a selection around it is not of it.
 #[test]
 fn a_dialog_that_opens_adds_nothing_to_the_selection_around_it() {
