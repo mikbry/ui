@@ -76,6 +76,8 @@
 mod model;
 pub use model::*;
 
+pub mod system_text;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
