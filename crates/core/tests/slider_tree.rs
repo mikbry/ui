@@ -225,6 +225,34 @@ fn shift_and_the_page_keys_move_the_large_step() {
     }
 }
 
+/// With `step="any"` a browser's increment can be smaller than the step.
+#[test]
+fn a_set_value_that_snaps_back_moves_one_step_its_way() {
+    for (max, step, start, value, wanted) in [
+        (100.0, 10.0, &[50.0][..], 51.0, 60.0),
+        (100.0, 10.0, &[50.0], 49.0, 40.0),
+        (100.0, 10.0, &[50.0], 50.0, 50.0),
+        // The last interval is shorter than a step.
+        (11.0, 4.0, &[11.0], 10.9, 8.0),
+        // The neighbour holds the thumb.
+        (100.0, 10.0, &[50.0, 50.0], 51.0, 50.0),
+    ] {
+        let screen = Screen::new(
+            Slider::new()
+                .max(max)
+                .step(step)
+                .values(start.iter().copied()),
+        );
+        let mut tree = screen.live.borrow_mut();
+        let root = slider_root(&tree);
+        let thumb = slider::read(&tree, root).unwrap().thumbs[0];
+        let event = ViewEvent::Value(thumb, value);
+        assert!(ViewInput::dispatch(&mut tree, root, event, 320.0));
+        let values = slider::read(&tree, root).unwrap().values;
+        assert_eq!(values[0], wanted, "{start:?} {value}");
+    }
+}
+
 #[test]
 fn a_hand_pushed_custom_node_is_read_and_changed_by_the_same_functions() {
     let mut tree = AppTree::new();

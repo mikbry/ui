@@ -587,6 +587,24 @@ pub(crate) fn update<T>(
     Some(result)
 }
 
+/// A value that differs from the thumb's and snaps back to it moves one step
+/// its way: assistive technology may step by less than the slider does.
+fn set_from_outside(model: &mut SliderValues, index: usize, value: f32) {
+    match model.values().get(index) {
+        Some(&shown) if value != shown && model.snap(value) == shown => {
+            let key = if value > shown {
+                "ArrowRight"
+            } else {
+                "ArrowLeft"
+            };
+            model.key(index, key, false);
+        }
+        _ => {
+            model.set(index, value);
+        }
+    }
+}
+
 /// A drag on the control or a key on a thumb.
 pub(crate) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>) -> bool {
     let (Some((config, _)), Some(parts)) = (current(tree, root), tree.binding::<Parts>(root))
@@ -625,10 +643,7 @@ pub(crate) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>) -> 
                 .iter()
                 .position(|&thumb| thumb == id)
                 .filter(|&index| {
-                    update(tree, root, |model| {
-                        model.set(index, value);
-                    })
-                    .is_some()
+                    update(tree, root, |model| set_from_outside(model, index, value)).is_some()
                 })
         }
         ViewEvent::Key(id, key) => {

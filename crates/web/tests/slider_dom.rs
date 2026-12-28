@@ -190,6 +190,18 @@ fn an_input_event_from_outside_reaches_the_tree_and_the_elements() {
     assert_eq!(page.values(), ["80", "80"]);
 }
 
+/// Assistive technology's increment can be smaller than the step.
+#[wasm_bindgen_test]
+fn a_change_smaller_than_the_step_moves_one_step() {
+    let page = Page::new(percent(100.0).value(20.0));
+    let input = &page.inputs()[0];
+    for (given, shown) in [("21", "25"), ("24", "20")] {
+        set_input(input, given);
+        assert_eq!(page.values(), [shown], "{given}");
+        assert_eq!(input.value(), shown, "{given}");
+    }
+}
+
 #[wasm_bindgen_test]
 fn a_controlled_progress_follows_its_sliders_input() {
     let page = Page::new(ControlledProgress::new(

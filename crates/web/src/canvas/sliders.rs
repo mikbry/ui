@@ -111,7 +111,8 @@ impl CanvasApp {
             // The limits come first: an input keeps its value inside them.
             set_attribute(input, "min", Some(&thumb.min.to_string()));
             set_attribute(input, "max", Some(&thumb.max.to_string()));
-            set_attribute(input, "step", Some(&thumb.step.to_string()));
+            // Not the step: the browser would move an end that is off its grid.
+            set_attribute(input, "step", Some("any"));
             let value = thumb.value.to_string();
             if input.value() != value {
                 input.set_value(&value);
