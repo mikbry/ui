@@ -6730,7 +6730,16 @@ impl WgpuApp {
             }
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return self.cancel_pending_gestures() || key_cancelled || had_preedit;
+            let changed = self.cancel_pending_gestures() || key_cancelled || had_preedit;
+            // The plain text of the dialog has no hit entry, and can be
+            // selected.
+            return match self.press_dialog_text(cursor, now) {
+                Some(selected) => {
+                    self.left_press = LeftPress::Active;
+                    selected || changed
+                }
+                None => changed,
+            };
         }
         // The Combobox popup paints above the preview and owns its release.
         if self.combobox_press(cursor, had_preedit) {

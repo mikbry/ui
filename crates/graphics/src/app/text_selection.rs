@@ -7,7 +7,7 @@
 
 use std::{rc::Rc, time::Instant};
 
-use mikui_core::components::view_input::EditorProjection;
+use mikui_core::components::{alert_dialog, view_input::EditorProjection};
 use mikui_core::interaction::InteractionState;
 use mikui_core::text_selection::{container_at, selection_container, TextPosition};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
@@ -62,10 +62,15 @@ impl WgpuApp {
                     .is_some_and(|selection| selection.container == container)
             });
         if extends {
-            self.pointer.cancel();
             self.text_gesture = Some(TextGesture::Dragging { container });
             press.changed = self.extend_text_selection(container, cursor);
-            return press;
+            if self.dragging_text() {
+                self.pointer.cancel();
+                return press;
+            }
+            // Refused, as when the text at the anchor changed: an ordinary
+            // press.
+            self.text_gesture = None;
         }
         if let Some((node, offset)) = found {
             let count = self.press_click_count(Some(node), cursor, now);
@@ -163,15 +168,39 @@ impl WgpuApp {
         let Some(cursor) = self.pointer.present_cursor(scale) else {
             return false;
         };
-        // These popups take the press first.
-        if self.over_combobox_popup(cursor)
+        !self.over_text_popup(cursor) && self.text_at(cursor).is_some()
+    }
+
+    /// Whether a popup that takes the press first is at `cursor`.
+    fn over_text_popup(&self, cursor: Point) -> bool {
+        self.over_combobox_popup(cursor)
             || self.context_panel_at(cursor).is_some()
             || self.rich_menus.contains(cursor)
             || self.over_menubar(cursor)
-        {
+    }
+
+    /// A press that an open Dialog or AlertDialog keeps from everything else.
+    /// On the selectable text of the dialog it still selects. `None` when it
+    /// is not there.
+    pub(super) fn press_dialog_text(&mut self, cursor: Point, now: Instant) -> Option<bool> {
+        if !self.text_selection.has_texts() || self.over_text_popup(cursor) {
+            return None;
+        }
+        let found = self.text_at(cursor);
+        self.container_under(cursor, found.map(|(node, _)| node))?;
+        let press = self.press_selectable_text(cursor, now);
+        self.last_press = press.counted;
+        Some(press.changed)
+    }
+
+    /// Whether the open modals let a selection be in `node`.
+    fn modal_allows_text(&self, tree: &AppTree, node: NodeId) -> bool {
+        if !self.overlay_allows(tree, node) {
             return false;
         }
-        self.text_at(cursor).is_some()
+        let open = alert_dialog::open_trigger_ids(tree);
+        open.is_empty()
+            || alert_dialog::trigger_for(tree, node).is_some_and(|trigger| open.contains(&trigger))
     }
 
     pub(super) fn drop_text_selection(&mut self) -> bool {
@@ -261,12 +290,12 @@ impl WgpuApp {
             .interaction
             .focused_node
             .and_then(|node| selection_container(tree, node))
-            .filter(|&container| self.overlay_allows(tree, container));
+            .filter(|&container| self.modal_allows_text(tree, container));
         let selected = self
             .interaction
             .text_selection(tree)
             .map(|selection| selection.container)
-            .filter(|&container| self.overlay_allows(tree, container));
+            .filter(|&container| self.modal_allows_text(tree, container));
         if self.text_selection.press_after_focus {
             selected.or(focused)
         } else {
@@ -313,24 +342,30 @@ impl WgpuApp {
         let lasts = self.core.as_ref().is_some_and(|core| {
             let core = core.borrow();
             let tree = core.tree();
-            self.overlay_allows(tree, container)
+            self.modal_allows_text(tree, container)
                 && self
                     .interaction
                     .text_selection(tree)
                     .is_some_and(|selection| selection.container == container)
         });
         if !lasts {
-            // Its text changed, or something now covers it. The rest of the
-            // press does nothing.
+            // Its selected text changed, or something now covers it. The rest
+            // of the press does nothing.
             self.text_gesture = Some(TextGesture::Held);
             return false;
         }
         let Some(position) = self.text_position_in(container, cursor) else {
             return false;
         };
-        self.change_text_selection(|selection, tree| {
-            selection.extend(tree, position);
-        })
+        let mut refused = false;
+        let changed = self.change_text_selection(|selection, tree| {
+            refused = !selection.extend(tree, position);
+        });
+        if refused {
+            // The text at the anchor changed.
+            self.text_gesture = Some(TextGesture::Held);
+        }
+        changed
     }
 
     /// Run `change` on the selection, and ask for a repaint when what is
@@ -375,14 +410,14 @@ impl WgpuApp {
             Some(hit) => hit.node,
             None => self.node_under(tree, cursor)?,
         };
-        if !self.overlay_allows(tree, node) || self.input_group_addon_target(node).is_some() {
+        if !self.modal_allows_text(tree, node) || self.input_group_addon_target(node).is_some() {
             return None;
         }
         container_at(tree, node)
     }
 
     /// The node painted on top at `cursor`, for a point that no hit entry
-    /// covers.
+    /// covers. An open modal hides the nodes around it.
     fn node_under(&self, tree: &AppTree, cursor: Point) -> Option<NodeId> {
         let ancestors = |id| std::iter::successors(tree.get(id), |node| tree.get(node.parent?));
         // A scroll area shows its content inside its own box only.
@@ -402,6 +437,7 @@ impl WgpuApp {
             if rect_contains(layout.rect, cursor)
                 && !top.is_some_and(|top| ancestors(top).any(|node| node.id == layout.node))
                 && in_view(layout.node)
+                && self.modal_allows_text(tree, layout.node)
             {
                 top = Some(layout.node);
             }
@@ -428,7 +464,7 @@ impl WgpuApp {
         let tree = core.tree();
         self.text_selection
             .text_at(tree, self.text_system.as_ref(), &self.hit_tests, point)
-            .filter(|&(node, _)| self.overlay_allows(tree, node))
+            .filter(|&(node, _)| self.modal_allows_text(tree, node))
     }
 
     /// The position in `container` nearest to `point`, for a drag.

@@ -11,6 +11,8 @@
 //! A selection belongs to one container (see [`selection_container`]) and is
 //! kept in [`InteractionState`]. Offsets are byte offsets in the source of a
 //! text (for rich text, `RichText::as_str()`), on a character boundary.
+//! A selection with no range stays when its text changes, for Select all, but
+//! it is not extended from there.
 //!
 //! A host calls [`InteractionState::refresh_text_selection`] after each view
 //! run, after it changes the mounted rows of a collection, and when the
@@ -27,8 +29,8 @@ use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind};
 use mikui_style::element::PreformattedText;
 
-use crate::components::popover;
 use crate::components::view_input::{EditorProjection, ViewInput};
+use crate::components::{alert_dialog, overlay, popover};
 use crate::headless::text_edit::{line_range, word_range};
 use crate::interaction::InteractionState;
 
@@ -255,7 +257,12 @@ struct Kept {
 /// around it, or itself, that sets `selectable(true)`, without crossing a
 /// `selectable(false)`. A selectable Text with no such View is its own
 /// container. `None` when the node is in neither.
+///
+/// A selection does not reach past a modal panel, that of an open Dialog,
+/// AlertDialog or Drawer: when the node is in one and the panel is where text
+/// can be selected, the panel is the container.
 pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
+    let modal = overlay::modal_panel(tree);
     let mut current = tree.get(node)?;
     let mut view = None;
     let mut text = None;
@@ -266,10 +273,25 @@ pub fn selection_container(tree: &AppTree, node: NodeId) -> Option<NodeId> {
             Some(true) => text = Some(current.id),
             None => {}
         }
+        if (modal == Some(current.id) || is_open_dialog_panel(tree, current))
+            && tree.selectable_scope(current.id) == Some(true)
+        {
+            return Some(current.id);
+        }
         let Some(parent) = current.parent else { break };
         current = tree.get(parent)?;
     }
     view.or_else(|| text.filter(|&id| takes_part(tree, id)))
+}
+
+/// Whether `node` is the panel of an open Dialog or AlertDialog.
+fn is_open_dialog_panel(tree: &AppTree, node: &Node) -> bool {
+    let root = node.parent.and_then(|root| tree.get(root));
+    matches!(
+        root.map(|root| root.children.as_slice()),
+        Some(&[trigger, panel, ..])
+            if panel == node.id && alert_dialog::is_alert_dialog_open(tree, trigger)
+    )
 }
 
 /// The container of a selection that starts on an empty part of `node`, one
@@ -576,13 +598,25 @@ impl InteractionState {
         true
     }
 
-    /// Move the focus end of the selection, keeping its anchor.
+    /// Move the focus end of the selection, keeping its anchor. Returns
+    /// `false`, and changes nothing, also when the text at a mounted anchor is
+    /// no longer the one that was selected there.
     pub fn extend(&mut self, tree: &mut AppTree, position: TextPosition) -> bool {
         let Some(selection) = self.text_selection(tree) else {
             return false;
         };
         let (container, anchor) = (selection.container, selection.anchor);
         let text = selection.kept.ends[0].clone();
+        // A selection without a range is not cleared by a refresh.
+        let now = anchor
+            .mounted(tree)
+            .and_then(|(node, _)| source(tree, node));
+        if now
+            .zip(text.as_deref())
+            .is_some_and(|(now, was)| now != was)
+        {
+            return false;
+        }
         if !self.set_text_selection(tree, container, anchor, position) {
             return false;
         }
@@ -700,7 +734,8 @@ impl InteractionState {
     /// being selectable, or a text was added to or removed from the selection.
     /// Rows that came into view are added to it and rows that left are
     /// dropped. Only the mounted part of the tree between the two ends is
-    /// visited; with nothing selected there is no work.
+    /// visited. With nothing selected the selection only ends when its
+    /// container is hidden.
     pub fn refresh_text_selection(&mut self, tree: &AppTree) {
         let reads = self.reads(tree);
         let sight = Sight {
@@ -710,7 +745,14 @@ impl InteractionState {
         let Some(selection) = &mut self.text_selection else {
             return;
         };
-        if !reads || selection.is_empty() {
+        if !reads {
+            return;
+        }
+        if selection.is_empty() {
+            // It still names its container, for Select all.
+            if hidden_around(tree, selection.container, sight) {
+                self.text_selection = None;
+            }
             return;
         }
         match keep(tree, selection, sight).and_then(|new| carry(tree, &selection.kept, new)) {
