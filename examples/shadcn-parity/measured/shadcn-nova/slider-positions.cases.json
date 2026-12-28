@@ -10,7 +10,9 @@
     "min",
     "max",
     "step",
-    "orientation"
+    "orientation",
+    "width",
+    "height"
   ],
   "inputs": [
     {
@@ -37,9 +39,9 @@
       "orientation": [
         "horizontal"
       ],
-      "place": [
-        "wide",
-        "narrow"
+      "width": [
+        "320",
+        "200"
       ]
     },
     {
@@ -66,9 +68,9 @@
       "orientation": [
         "vertical"
       ],
-      "place": [
-        "tall",
-        "short"
+      "height": [
+        "320",
+        "200"
       ]
     },
     {
@@ -88,9 +90,9 @@
       "orientation": [
         "horizontal"
       ],
-      "place": [
-        "wide",
-        "narrow"
+      "width": [
+        "320",
+        "200"
       ]
     },
     {
@@ -110,9 +112,9 @@
       "orientation": [
         "vertical"
       ],
-      "place": [
-        "tall",
-        "short"
+      "height": [
+        "320",
+        "200"
       ]
     },
     {
@@ -134,9 +136,9 @@
       "orientation": [
         "horizontal"
       ],
-      "place": [
-        "wide",
-        "narrow"
+      "width": [
+        "320",
+        "200"
       ]
     },
     {
@@ -158,9 +160,9 @@
       "orientation": [
         "vertical"
       ],
-      "place": [
-        "tall",
-        "short"
+      "height": [
+        "320",
+        "200"
       ]
     },
     {
@@ -179,9 +181,9 @@
       "orientation": [
         "horizontal"
       ],
-      "place": [
-        "wide",
-        "narrow"
+      "width": [
+        "320",
+        "200"
       ]
     },
     {
@@ -200,9 +202,9 @@
       "orientation": [
         "vertical"
       ],
-      "place": [
-        "tall",
-        "short"
+      "height": [
+        "320",
+        "200"
       ]
     },
     {
@@ -221,9 +223,9 @@
       "orientation": [
         "horizontal"
       ],
-      "place": [
-        "wide",
-        "narrow"
+      "width": [
+        "320",
+        "200"
       ]
     },
     {
@@ -242,27 +244,12 @@
       "orientation": [
         "vertical"
       ],
-      "place": [
-        "tall",
-        "short"
+      "height": [
+        "320",
+        "200"
       ]
     }
   ],
-  "placed": "[data-placed]",
-  "places": {
-    "wide": {
-      "width": "320px"
-    },
-    "narrow": {
-      "width": "200px"
-    },
-    "tall": {
-      "height": "320px"
-    },
-    "short": {
-      "height": "200px"
-    }
-  },
   "parts": {
     "control": "[data-placed] [data-slot=slider] > :first-child",
     "track": "[data-placed] [data-slot=slider-track]",

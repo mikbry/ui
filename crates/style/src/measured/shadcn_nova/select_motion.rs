@@ -1,5 +1,5 @@
 //! Generated from the measured select-motion of shadcn-nova; do not edit.
-//! Source: shadcn-nova/select-motion.json, sha256 ed7e0c0006f64c92ad55168b1edd8c5441a58dc7876ba40b32174b42a9e280f2
+//! Source: shadcn-nova/select-motion.json, sha256 193ffc00e3369106c74be20920987e18bc2991d3d647eba1ab3e20f2965f9a50
 
 use crate::motion::{Animation, Iterations, Keyframe};
 use std::time::Duration;

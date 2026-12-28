@@ -3479,7 +3479,7 @@
 [data-mikui-action-hover] .combobox-field button[data-action="clear"]:enabled:hover { color: var(--foreground); }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 77514d7b25ac7155ef07a7568c205f1f75123639e603fce81a88dfc68a4e29f7. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 cec415e661312afd6c5208d95ad816f88cba596fd50fc306dcf024c4787d8614. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3500,7 +3500,7 @@
 /* generated: skeleton, end */
 
 /* generated: choice-card, start */
-/* From shadcn-nova/choice-card.json, sha256 f9cd238be4738a09a3840f842a6e25fa02bc6facd22e554283e7f550ca0a91a6. Do not edit. */
+/* From shadcn-nova/choice-card.json, sha256 bad8e1a47042e0b4ba1765081f88ea99a9f8d604f1736bb18f41a20c88e22506. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled))) {
     background-color: transparent;
@@ -3610,7 +3610,7 @@
 }
 
 /* generated: switch, start */
-/* From shadcn-nova/switch.json, sha256 9b84bb37193d88d35ccd6db5f31811d555a1234bc9c4997ad91e2aa62e285966. Do not edit. */
+/* From shadcn-nova/switch.json, sha256 3d253ed263aa375352772157f0b6272b73c05a3a660f2ffdf5e59f24ff811dab. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] input.switch[role=switch])::after {
     border-bottom-style: solid;
@@ -3889,7 +3889,7 @@
 }
 
 /* generated: select-trigger, start */
-/* From shadcn-nova/select-trigger.json, sha256 b1c57da480500225ab6fe674b47006b92b689c6e7f37f2f15ac8c303d4c06f38. Do not edit. */
+/* From shadcn-nova/select-trigger.json, sha256 11e6727496d7416fb97b87463920c12dcb92c2ce6c4f28e70306513656b0355e. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] button.select-trigger > .select-icon) {
     box-sizing: border-box;
@@ -4025,7 +4025,7 @@
 /* generated: select-trigger, end */
 
 /* generated: select-list, start */
-/* From shadcn-nova/select-list.json, sha256 3b04a70801960d30989bc929220d76405f4cca0a210159076d044f233248c99d. Do not edit. */
+/* From shadcn-nova/select-list.json, sha256 ab38b4045bce8f6c657ce1ea5041759562f6135d1362e779c6594255ab2af55f. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .select-group) {
     box-sizing: border-box;
@@ -4185,7 +4185,7 @@
 /* generated: select-list, end */
 
 /* generated: select-motion, start */
-/* From shadcn-nova/select-motion.json, sha256 ed7e0c0006f64c92ad55168b1edd8c5441a58dc7876ba40b32174b42a9e280f2. Do not edit. */
+/* From shadcn-nova/select-motion.json, sha256 193ffc00e3369106c74be20920987e18bc2991d3d647eba1ab3e20f2965f9a50. Do not edit. */
 @layer mikui-defaults {
   @keyframes mikui-select-motion-panel-enter {
     0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(0px, -8px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
@@ -4241,7 +4241,7 @@
 /* generated: select-motion, end */
 
 /* generated: slider, start */
-/* From shadcn-nova/slider.json, sha256 570b858a2fc43f537711a2014dd1cc83b68981cb48c051b5ef4036898f8712a6. Do not edit. */
+/* From shadcn-nova/slider.json, sha256 8724e223c5aeb9bdfb339bd2b23b9a372bd50bd71b0e61c03f378e4253bab35d. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .slider-control) {
     align-items: center;

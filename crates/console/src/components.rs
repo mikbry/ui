@@ -24,6 +24,7 @@
 //! never baked into a `Line` at walk time.
 
 use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
+use mikui_core::components::slider;
 use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
     tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
@@ -1759,6 +1760,26 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Button(index));
+            }
+            // A Slider's parts draw nothing here: each thumb is one row.
+            NodeKind::View(_) if slider_root(tree, *child_id).is_some() => {
+                let Some(reading) = slider_root(tree, *child_id) else {
+                    continue;
+                };
+                for (&thumb, &value) in reading.thumbs.iter().zip(&reading.values) {
+                    let index = selectables.len();
+                    selectables.push(Selectable::Slider(ConsoleSlider {
+                        node: thumb,
+                        min: reading.min,
+                        max: reading.max,
+                        step: reading.step,
+                        value,
+                        disabled: reading.disabled,
+                        dimmed: opacity < 1.0,
+                        scroll_area: area_id,
+                    }));
+                    layout.push(Line::Slider(index));
+                }
             }
             NodeKind::View(props) => {
                 if project_view_control(
@@ -3640,6 +3661,34 @@ fn table_cell_text(tree: &AppTree, cell: NodeId, viewport: f32, columns: usize) 
     sanitize_cell_text(&cell_display_text(tree, cell, &local_width))
 }
 
+fn slider_root(tree: &AppTree, id: NodeId) -> Option<slider::SliderReading> {
+    let reading = slider::read(tree, id)?;
+    let control = tree.get(*reading.thumbs.first()?)?.parent?;
+    (tree.get(control)?.parent == Some(id)).then_some(reading)
+}
+
+/// The text that stands for a `Slider`'s parts in a table cell.
+pub(crate) fn slider_text(tree: &AppTree, id: NodeId) -> Option<String> {
+    let reading = slider_root(tree, id)?;
+    let text = |&value| crate::high_level::slider_plain_text(reading.min, reading.max, value);
+    Some(
+        reading
+            .values
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// The name of a thumb that shares its slider with others.
+pub(crate) fn thumb_name(tree: &AppTree, id: NodeId) -> Option<&str> {
+    let reading = slider::read(tree, id)?;
+    (reading.thumbs.len() > 1)
+        .then(|| mikui_runtime::explicit_accessible_name(tree, id))
+        .flatten()
+}
+
 /// Flatten an arbitrary `TableCell` subtree into one display string (#274)
 /// — a `Table`'s acceptance criterion is "cell content as arbitrary child
 /// nodes, not just strings" (issue #274). Console formats a single string
@@ -3678,6 +3727,9 @@ fn cell_display_text(
     node_id: NodeId,
     local_width: &impl Fn(NodeId) -> usize,
 ) -> String {
+    if let Some(text) = slider_text(tree, node_id) {
+        return text;
+    }
     let Some(node) = tree.get(node_id) else {
         return String::new();
     };

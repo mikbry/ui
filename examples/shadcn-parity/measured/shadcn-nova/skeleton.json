@@ -1368,7 +1368,7 @@
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "784532c5f2b57632af2aa5f45a9f649ba4c4739f3bd811b3177f527e0431b1bb",
+  "served": "20a478fad5aeeca5486078d336a7e4266b157debb84ec21bb03b62a94683790a",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

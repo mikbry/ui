@@ -1,5 +1,5 @@
 //! Generated from the measured slider of shadcn-nova; do not edit.
-//! Source: shadcn-nova/slider.json, sha256 570b858a2fc43f537711a2014dd1cc83b68981cb48c051b5ef4036898f8712a6
+//! Source: shadcn-nova/slider.json, sha256 8724e223c5aeb9bdfb339bd2b23b9a372bd50bd71b0e61c03f378e4253bab35d
 
 use crate::element::{Edges, Paint, Radius, Shadow};
 use crate::motion::Transition;

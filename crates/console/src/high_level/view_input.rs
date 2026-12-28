@@ -1,7 +1,8 @@
 //! Translate terminal input for controls that share a Core ViewInput binding.
 use super::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mikui, Selectable};
 use crate::components::SelectableId;
-use mikui_core::components::view_input::{ViewEvent, ViewInput, ViewResponse};
+use mikui_core::components::slider;
+use mikui_core::components::view_input::{shifted_key, ViewEvent, ViewInput, ViewResponse};
 use mikui_runtime::{AppTree, NodeId};
 
 // Terminal columns do not represent CSS pixels. Match the walker's visibility probe.
@@ -28,12 +29,42 @@ impl Mikui {
         Some((id, ViewInput::owner(tree, id, false)?))
     }
 
+    /// Send `key` to the owner of `id`, if it has one that takes it.
+    pub(super) fn press_on_owner(&mut self, id: NodeId, key: &str) -> bool {
+        let Some(root) = ViewInput::owner(self.core.tree(), id, false) else {
+            return false;
+        };
+        self.dispatch_view_input(id, root, ViewEvent::Key(id, key))
+    }
+
     pub(super) fn handle_view_input_key(&mut self, event: KeyEvent) -> bool {
         let Some((id, root)) = self.selected_view_input() else {
             return false;
         };
         if event.kind == KeyEventKind::Release {
             return false;
+        }
+        // The row of a slider's only thumb keeps the keys of any slider row;
+        // among several, the plain arrows adjust or move the cursor too. A
+        // composition that owns a thumb takes its keys as any control does.
+        if let Some(Selectable::Slider(row)) = self.selectables.get(self.app.selected_index()) {
+            let tree = self.core.tree();
+            let arrow = matches!(
+                event.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right
+            );
+            let above = |id| tree.get(id).and_then(|node| node.parent);
+            let plain = above(row.node).and_then(above) == Some(root);
+            let keeps = slider::read(tree, row.node).is_some_and(|read| {
+                if read.thumbs.len() == 1 {
+                    plain
+                } else {
+                    arrow && event.modifiers.is_empty()
+                }
+            });
+            if keeps {
+                return false;
+            }
         }
         let mut character = [0; 4];
         let key = match (event.code, event.modifiers) {
@@ -66,7 +97,11 @@ impl Mikui {
         {
             return true;
         }
-        self.dispatch_view_input(id, root, ViewEvent::Key(id, key))
+        let shifted = (event.modifiers == KeyModifiers::SHIFT)
+            .then(|| shifted_key(key))
+            .flatten();
+        shifted.is_some_and(|key| self.dispatch_view_input(id, root, ViewEvent::Key(id, key)))
+            || self.dispatch_view_input(id, root, ViewEvent::Key(id, key))
     }
 
     pub(super) fn activate_view_input(&mut self) -> bool {
@@ -173,5 +208,79 @@ mod tests {
         assert!(app.handle_view_input_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
         assert_eq!(selected(&app), "Before");
         assert_eq!(&*changes.borrow(), &["a", "b"]);
+    }
+
+    #[test]
+    fn every_thumb_of_a_slider_has_a_row_that_keys_move() {
+        use mikui_core::components::{slider, Slider};
+        let mut app = Mikui::new().unwrap().child(
+            Slider::new()
+                .max(100.0)
+                .step(1.0)
+                .values([20.0, 50.0, 80.0]),
+        );
+        app.handle_resize((80, 24));
+        let ids: Vec<_> = app
+            .selectables
+            .iter()
+            .filter_map(|item| match item {
+                Selectable::Slider(slider) => Some(slider.node),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids.len(), 3);
+        let values = |app: &Mikui| slider::read(app.core.tree(), ids[0]).unwrap().values;
+        let press = |app: &mut Mikui, code, modifiers| {
+            app.handle_view_input_key(KeyEvent::new(code, modifiers))
+        };
+        // Plain Up and Down stay with the cursor.
+        assert!(!press(&mut app, KeyCode::Down, KeyModifiers::NONE));
+        assert!(press(&mut app, KeyCode::Tab, KeyModifiers::NONE));
+        assert!(press(&mut app, KeyCode::Right, KeyModifiers::SHIFT));
+        assert_eq!(values(&app), [20.0, 60.0, 80.0]);
+        assert!(press(&mut app, KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(values(&app), [20.0, 80.0, 80.0]);
+        app.adjust_selected(false);
+        assert_eq!(values(&app), [20.0, 79.0, 80.0]);
+        let rows = app.selectables.iter().filter_map(|item| match item {
+            Selectable::Slider(slider) => Some(slider.value),
+            _ => None,
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), [20.0, 79.0, 80.0]);
+    }
+
+    #[test]
+    fn a_controlled_progress_follows_its_slider_row() {
+        use mikui_core::components::{ControlledProgress, Progress, Slider};
+        let mut app = Mikui::new().unwrap().child(ControlledProgress::new(
+            Progress::new("Upload").show_value(true),
+            Slider::new().max(100.0).step(1.0).value(20.0),
+        ));
+        app.handle_resize((80, 24));
+        // The progress owns the thumb, so every arrow still moves it.
+        assert!(app.handle_view_input_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
+        app.adjust_selected(false);
+        app.adjust_selected(true);
+        let tree = app.core.tree();
+        let shows = tree.nodes().any(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Text(text) if text.content.contains("21"))
+        });
+        assert!(shows, "the progress follows");
+    }
+
+    #[test]
+    fn a_single_thumbs_row_leaves_every_key_to_the_screen() {
+        use mikui_core::components::Slider;
+        let mut app = Mikui::new().unwrap().child(Slider::new().value(0.5));
+        app.handle_resize((80, 24));
+        for (code, modifiers) in [
+            (KeyCode::Tab, KeyModifiers::NONE),
+            (KeyCode::Home, KeyModifiers::NONE),
+            (KeyCode::Up, KeyModifiers::SHIFT),
+            (KeyCode::Right, KeyModifiers::SHIFT),
+            (KeyCode::Down, KeyModifiers::NONE),
+        ] {
+            assert!(!app.handle_view_input_key(KeyEvent::new(code, modifiers)));
+        }
     }
 }

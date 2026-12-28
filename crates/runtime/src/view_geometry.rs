@@ -251,3 +251,79 @@ pub struct FillFrom(pub f32);
 /// Other Views keep the height of theirs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShrinkToFit;
+
+/// An [`OutOfFlow`] child placed along its parent's main axis and centred
+/// across it, such as a slider's thumb and filled range. The parent's inline
+/// axis runs from its start edge, so right to left is mirrored, and a vertical
+/// one from the bottom. Places are fractions of a scale, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Along {
+    pub vertical: bool,
+    pub part: AlongPart,
+    /// The length of the point that travels the scale. Its centre stops half of
+    /// this inside each end.
+    pub point: f32,
+    /// The child's size across the axis.
+    pub across: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AlongPart {
+    /// The travelling point itself.
+    Point(f32),
+    /// From the start edge, or the point's centre at `from`, to its centre at `to`.
+    Span { from: Option<f32>, to: f32 },
+}
+
+impl Along {
+    /// The distance from the start of the axis to the child, and the child's
+    /// length, on an axis `length` long.
+    pub fn extent(&self, length: f32) -> (f32, f32) {
+        let center = |at: f32| self.point / 2. + (length - self.point) * at;
+        match self.part {
+            AlongPart::Point(at) => (center(at) - self.point / 2., self.point),
+            AlongPart::Span { from, to } => {
+                let start = from.map_or(0., center);
+                (start, (center(to) - start).max(0.))
+            }
+        }
+    }
+
+    /// [`extent`](Self::extent) as CSS lengths, where `100%` is the axis.
+    pub fn css(&self) -> (String, String) {
+        let half = self.point / 2.;
+        let travel = format!("(100% - {}px)", self.point);
+        match self.part {
+            AlongPart::Point(at) => (
+                format!("calc({travel} * {at})"),
+                format!("{}px", self.point),
+            ),
+            AlongPart::Span { from: None, to } => {
+                ("0px".into(), format!("calc({half}px + {travel} * {to})"))
+            }
+            AlongPart::Span {
+                from: Some(from),
+                to,
+            } => (
+                format!("calc({half}px + {travel} * {from})"),
+                format!("calc({travel} * {})", (to - from).max(0.)),
+            ),
+        }
+    }
+
+    /// The fraction of the scale that has a point's centre `position` along an
+    /// axis `length` long: the inverse of [`extent`](Self::extent). It is not
+    /// clamped, so that a caller can first take off a grab offset.
+    pub fn fraction_at(position: f32, length: f32, point: f32) -> f32 {
+        let travel = length - point;
+        if travel > 0. {
+            (position - point / 2.) / travel
+        } else {
+            position / length
+        }
+    }
+}
+
+/// Paint and hit this element above its siblings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OnTop(pub bool);

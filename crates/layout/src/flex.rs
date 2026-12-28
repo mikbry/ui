@@ -1582,6 +1582,11 @@ fn natural_width(
     {
         return layer_size(node).width;
     }
+    if matches!(node.kind, NodeKind::View(_)) {
+        if let Some(width) = measure.measure_view_alternative(tree, node.id) {
+            return width;
+        }
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): a `Table`'s own intrinsic width must
@@ -1800,6 +1805,11 @@ fn min_content_width(
     }
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
         return 0.0;
+    }
+    if matches!(node.kind, NodeKind::View(_)) {
+        if let Some(width) = measure.measure_view_alternative(tree, node.id) {
+            return width;
+        }
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
@@ -2890,12 +2900,61 @@ fn layout_container(
         }
     }
 
+    let size = Size::new(box_width, own_height);
+    place_along(tree, viewport_width, node, size, &mut children);
+
     ComputedNode {
-        size: Size::new(box_width, own_height),
+        size,
         children,
         text_content_width: None,
         text_wrap_width: None,
         custom_content_offset: custom_insets.map(|_| content_offset),
+    }
+}
+
+/// Place the [`geometry::Along`] children against the parent's finished box,
+/// those [`geometry::OnTop`] last. [`flatten`] mirrors them right to left.
+/// Such a child has no content of its own.
+fn place_along(
+    tree: &AppTree,
+    viewport_width: f32,
+    node: &Node,
+    size: Size,
+    children: &mut Vec<(NodeId, Point, ComputedNode)>,
+) {
+    let on_top = |id| {
+        tree.presentation::<geometry::OnTop>(id)
+            .is_some_and(|top| top.0)
+    };
+    let mut placed: Vec<_> = node
+        .children
+        .iter()
+        .filter_map(|&id| {
+            let along = *tree.presentation::<geometry::Along>(id)?;
+            let child = tree.get(id)?;
+            (is_out_of_flow(tree, id) && !tree.is_node_hidden_at(child, viewport_width))
+                .then_some((id, along))
+        })
+        .collect();
+    placed.sort_by_key(|&(id, _)| on_top(id));
+    for (id, along) in placed {
+        let (at, box_size) = if along.vertical {
+            let (start, length) = along.extent(size.height);
+            (
+                Point::new(
+                    (size.width - along.across) / 2.,
+                    size.height - start - length,
+                ),
+                Size::new(along.across, length),
+            )
+        } else {
+            let (start, length) = along.extent(size.width);
+            (
+                Point::new(start, (size.height - along.across) / 2.),
+                Size::new(length, along.across),
+            )
+        };
+        children.push((id, at, ComputedNode::leaf(box_size)));
     }
 }
 

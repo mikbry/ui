@@ -1,7 +1,6 @@
 // Every combination of the Slider for ../measured, each with one thumb since
-// more change no style, and one Slider that the
-// positions and behaviour scripts place and drive. It is not an example: no
-// viewer list names it.
+// more change no style, and one Slider that the positions and behaviour scripts
+// size and drive. It is not an example: no viewer list names it.
 import { DirectionProvider } from "@base-ui/react/direction-provider"
 import type { ReactNode } from "react"
 
@@ -49,8 +48,8 @@ export function SliderPlaced() {
   const values = (query.get("values") ?? "50").split(",").map(Number)
   return (
     <Directed>
-      {/* The scripts move and size this box. */}
-      <div data-placed style={{ position: "fixed", top: 200, left: 400, display: "flex", alignItems: "center", width: 320, height: 240 }}>
+      {/* Sized from the start: the Slider keeps its thumbs' percentages when its box is resized. */}
+      <div data-placed style={{ position: "fixed", top: 200, left: 400, display: "flex", alignItems: "center", width: number("width", 320), height: number("height", 240) }}>
         <Slider dir={direction()} defaultValue={values} min={number("min", 0)} max={number("max", 100)}
           step={number("step", 1)} disabled={query.get("disabled") === "true"}
           orientation={query.get("orientation") === "vertical" ? "vertical" : "horizontal"}

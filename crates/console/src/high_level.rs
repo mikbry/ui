@@ -1013,6 +1013,11 @@ impl Mikui {
             }
             Selectable::Slider(slider) => {
                 let node = slider.node;
+                // A thumb's owner updates what else shows the value.
+                let key = if forward { "ArrowRight" } else { "ArrowLeft" };
+                if self.press_on_owner(node, key) {
+                    return;
+                }
                 if forward {
                     mikui_core::components::slider::increment(self.core.tree_mut(), node);
                 } else {
@@ -2220,10 +2225,14 @@ impl Mikui {
                 Line::Slider(index) => {
                     if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
+                        let name = crate::components::thumb_name(self.core.tree(), slider.node);
                         output.print_styled(
                             4,
                             current_row,
-                            dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
+                            dim_if(
+                                slider_styled_content(slider, name, is_selected),
+                                slider.dimmed,
+                            ),
                         )?;
                     }
                 }
@@ -3023,8 +3032,15 @@ pub(crate) fn slider_plain_text(min: f32, max: f32, value: f32) -> String {
     format!("[{bar}] {value}")
 }
 
-fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
-    let text = slider_plain_text(slider.min, slider.max, slider.value);
+fn slider_styled_content(
+    slider: &ConsoleSlider,
+    name: Option<&str>,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let mut text = slider_plain_text(slider.min, slider.max, slider.value);
+    if let Some(name) = name {
+        text = format!("{text}  {name}");
+    }
 
     if slider.disabled {
         return if is_selected {

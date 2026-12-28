@@ -605,7 +605,9 @@ itself scrolls.
 
 ### Slider
 
-No renderer draws Slider from its measured values yet. `slider.spec.json` and
+The core `Slider` is built from the reference's parts, and the layout engine
+places them as `slider-positions.json` has them. No renderer is finished: the
+DOM, canvas, graphics and native windows are to follow. `slider.spec.json` and
 `slider-positions.cases.json` hold what the reference shows, and the generator
 writes `measured/shadcn_nova/slider.rs` and the `.slider-*` rules. Sizes that
 layout decides (the length of the root, control and track, and of the range)
@@ -623,6 +625,8 @@ What the reference does:
 - A press on a thumb or its hit area moves nothing. A press on the track moves
   the nearest thumb, the later one of two as near.
 - Arrows left and right follow the reading direction, also when vertical.
+- A Slider whose box is resized keeps its thumbs at the percentages of the old
+  size, up to 2 px off, until its value changes. Ours are placed again.
 
 ## Capture fixture
 
@@ -976,14 +980,8 @@ The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
 values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
 in steps of one. The first starts at 60 and the disabled one stays at 30.
 
-- **Native WGPU** — choose **Inputs → Slider** or run `cargo run -p components -- slider`.
-  Tab or click to focus. Arrows adjust by one step, Page Up and Page Down
-  by ten steps, and Home and End reach the endpoints. The 6 px track and
-  16 px thumb share a 24 px target at default spacing. The thumb and focus
-  halo stay inside the control. Slug and bitmap use the same geometry.
-- **DOM** — choose **Components → Slider**. Both controls use native range
-  inputs. The pinned shadcn pane is a static geometry reference. Its thumb
-  shadow and browser-specific range styling are outside this comparison.
+- **Native WGPU and DOM** — the elements are not yet drawn from the measured
+  values.
 - **Console** — page down to **Inputs → Slider** or use `--slider`.
   Left and Right adjust the enabled row. Up and Down navigate.
 

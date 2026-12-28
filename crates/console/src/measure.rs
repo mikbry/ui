@@ -140,6 +140,14 @@ impl LeafMeasure for ConsoleMeasure {
         )
     }
 
+    fn measure_view_alternative(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: mikui_runtime::NodeId,
+    ) -> Option<f32> {
+        crate::components::slider_text(tree, id).map(|text| display_width(&text) as f32 * COLUMN_PX)
+    }
+
     fn measure_image_alt(&self, alt: &str) -> Option<f32> {
         Some(display_width(&sanitize_cell_text(alt)) as f32 * COLUMN_PX)
     }

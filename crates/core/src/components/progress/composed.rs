@@ -53,6 +53,24 @@ struct Parts {
 #[derive(Clone, Copy, PartialEq)]
 struct Owner(NodeId);
 
+impl mikui_runtime::reconcile::RemapIds for Owner {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
+impl mikui_runtime::reconcile::RemapIds for Parts {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            bar: ids.node(self.bar),
+            indicator: ids.node(self.indicator),
+            remainder: ids.node(self.remainder),
+            readout: self.readout.map(|id| ids.node(id)),
+            ..self.clone()
+        }
+    }
+}
+
 impl Parts {
     fn outputs(&self) -> Vec<NodeId> {
         let mut ids = vec![self.bar, self.indicator, self.remainder];
@@ -141,6 +159,7 @@ pub(super) fn lower(
     };
     project(tree, &parts);
     tree.set_binding(bar, Owner(owner));
+    tree.declare_ids::<Owner>(bar);
     if let Some((delay, _)) = options.delayed {
         tree.set_binding(
             owner,
@@ -162,6 +181,7 @@ pub(super) fn lower(
         DelayedTick::request_passive(tree, owner, delay);
     }
     tree.set_binding(owner, parts);
+    tree.declare_ids::<Parts>(owner);
     Ok(owner)
 }
 
