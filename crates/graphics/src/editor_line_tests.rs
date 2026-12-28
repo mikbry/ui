@@ -437,6 +437,7 @@ fn rich_text_keeps_clusters_whole_and_in_order() {
     check_rich(&fonts.text_system, faces);
 }
 
+#[cfg(native_shell)]
 #[test]
 fn the_language_is_kept_for_a_new_text_system_and_lays_out_again() {
     let revision = |app: &crate::app::WgpuApp| app.text_system().font_registry_revision();
