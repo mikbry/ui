@@ -32,6 +32,20 @@ async function open(cdp, id) {
   await until(cdp, `!!${calendar}`);
 }
 
+// The popup must be closed within the usual limit. The reference then removes it
+// after an exit animation, which advances only with the page's frames: these can
+// stop for over a second with software drawing, so they are counted, not timed.
+async function closed(cdp) {
+  await until(cdp, `(() => {
+    const calendar = ${calendar};
+    return !calendar || !!calendar.closest('[data-closed]');
+  })()`);
+  assert.ok(await evaluate(cdp, `(async () => {
+    for (let frame = 0; frame < 30 && ${calendar}; frame++) await new Promise(requestAnimationFrame);
+    return !${calendar};
+  })()`, { awaitPromise: true }), 'the closed popup is removed within 30 frames');
+}
+
 async function verify(cdp, host) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 320, height: 820, deviceScaleFactor: 1, mobile: false,
@@ -62,13 +76,13 @@ async function verify(cdp, host) {
     return box.x >= 0 && box.right <= innerWidth;
   })()`), 'range popup fits the narrow viewport');
   await press(cdp, 'Escape', 27);
-  await until(cdp, `!${calendar}`);
+  await closed(cdp);
 
   await open(cdp, 'dob');
   const nativeDropdowns = `${calendar}.querySelectorAll('select').length`;
   assert.equal(await evaluate(cdp, nativeDropdowns), 2);
   await press(cdp, 'Escape', 27);
-  await until(cdp, `!${calendar}`);
+  await closed(cdp);
 
   await evaluate(cdp, `(() => {
     const input = document.getElementById('date-optional');
@@ -85,7 +99,7 @@ async function verify(cdp, host) {
   await press(cdp, 'ArrowDown', 40);
   await until(cdp, `!!${calendar}`);
   await evaluate(cdp, `${calendar}.querySelector('[data-day] button:not([disabled]), button[data-day]:not([disabled])').click()`);
-  await until(cdp, `!${calendar}`);
+  await closed(cdp);
   assert.notEqual(await evaluate(cdp, 'document.getElementById("date-optional").value'), 'Tomorrow');
 }
 
