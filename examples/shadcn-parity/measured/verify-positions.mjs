@@ -35,8 +35,9 @@ async function readPainted(api, report, names) {
     ? found.thumbs.map(thumb => rect(thumb, true)) : rect(found[name], name !== 'control')]));
 }
 
-// Differences as lines, and the number of cases compared.
-export async function verifyPositions(system, folder, { data, parts, painted, exactly = {} }, renderer = 'dom') {
+// Differences as lines, and the number of cases compared. Each browser is
+// opened under the caller's limit.
+export async function verifyPositions(system, folder, { data, parts, painted, exactly = {} }, renderer, pooled) {
   const pane = renderer === 'dom' ? 'mikui.html' : 'webgpu.html';
   const json = file => JSON.parse(readFileSync(join(folder, file), 'utf8'));
   const { cases } = json(`${data}.json`);
@@ -52,7 +53,7 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
   await Promise.all(Object.keys(system.directions).map(dir => {
     const mine = cases.filter(one => one.dir === dir);
     const start = `http://127.0.0.1:${port}/${pane}?component=${config.page}`;
-    return withPage(start, async cdp => {
+    return pooled(() => withPage(start, async cdp => {
       await cdp.send('Emulation.setDeviceMetricsOverride', { ...config.viewport, deviceScaleFactor: 1, mobile: false });
       for (const one of mine) {
         const url = new URL(fill(system.url, { component: config.page, ...system.themes[config.theme], ...system.directions[dir] }),
@@ -84,7 +85,7 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
           }
         });
       }
-    });
+    }));
   }));
   return { differences, compared, cases: cases.length };
 }

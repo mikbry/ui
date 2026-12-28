@@ -96,7 +96,8 @@ async function verify(cdp, host) {
     : `document.querySelector('${range}').textContent`);
   assert.match(description, /Set your budget range \(\$10\s*-\s*990\)\./, `${host} updates the description`);
 
-  if (host !== 'reference') {
+  // A gesture that loses its capture is over.
+  {
     const [thumb] = await handles();
     await press(thumb);
     assert.equal(await captured(), true, `${host} can capture a new gesture`);
@@ -106,7 +107,13 @@ async function verify(cdp, host) {
       .releasePointerCapture(window.fieldPointerId)`);
     await mouse('mouseMoved', middle, true);
     await mouse('mouseReleased', middle, false);
-    assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
+    // The reference listens on the document and follows the pointer on; ours
+    // end the gesture.
+    if (host === 'reference') {
+      assert.deepEqual(await values(), [moved, 990], `${host} keeps dragging after losing capture`);
+    } else {
+      assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
+    }
     assert.equal(await focused(), 0, `${host} retains focus after losing capture`);
   }
 

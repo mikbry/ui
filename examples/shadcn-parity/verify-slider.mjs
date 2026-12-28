@@ -43,8 +43,14 @@ async function verify(cdp, path, width, theme) {
         rect: t.closest('.slider-control').getBoundingClientRect().toJSON()};
     })`,
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
-      .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
-        rect: s.getBoundingClientRect().toJSON()})))`,
+      .flatMap(s => [...s.querySelectorAll('[data-slot=slider-thumb]')].map(t => {
+        const inputs = t.querySelectorAll('input[type=range]');
+        if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
+            document.querySelectorAll('[data-example=${id}] [role=slider]').length) throw Error('thumb structure');
+        const e = inputs[0];
+        return {value: +e.value, disabled: e.disabled, thumb: t.getBoundingClientRect().toJSON(),
+          rect: s.getBoundingClientRect().toJSON()};
+      }))`,
     // The painted thumbs; each has one native range input over it for
     // assistive technology. The track spans the control around them.
     'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
@@ -69,9 +75,7 @@ async function verify(cdp, path, width, theme) {
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
   await delay(500);
-  if (path !== 'webgpu.html') {
-    assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
-  }
+  assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
   for (const [id, expected] of Object.entries(values)) {
     const found = await state(id);
@@ -100,39 +104,35 @@ async function verify(cdp, path, width, theme) {
     await delay(120);
   };
   // Two thumbs stay ordered; the Controlled readout follows them.
-  const ranges = {};
-  if (path !== 'viewer-reference/index.html') {
-    await click((await state('range'))[0]);
-    await key('ArrowRight');
-    assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
-    await key('End');
-    assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
-    await click((await state('controlled'))[1]);
-    await key('ArrowRight');
-    assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
-    ranges.readout = await read(path === 'mikui.html'
-      ? "document.querySelector('.sample-id-controlled [role=group]').textContent"
-      : "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_example_elements())" +
-        ".filter(e => e.kind === 'text').map(e => e.text).find(text => /^[\\d.]+, [\\d.]+$/.test(text)))");
-    assert.match(ranges.readout, /0\.3, 0\.8/, context);
-  }
+  await click((await state('range'))[0]);
+  await key('ArrowRight');
+  assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
+  await key('End');
+  assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
+  await click((await state('controlled'))[1]);
+  await key('ArrowRight');
+  assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
+  const readout = await read({
+    'mikui.html': "document.querySelector('.sample-id-controlled [role=group]').textContent",
+    'viewer-reference/index.html': "document.querySelector('[data-example=controlled]').textContent",
+    'webgpu.html': "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_example_elements())" +
+      ".filter(e => e.kind === 'text').map(e => e.text).find(text => /^[\\d.]+, [\\d.]+$/.test(text)))",
+  }[path]);
+  assert.match(readout, /0\.3, 0\.8/, context);
   let [demo] = await state('demo');
   await drag(demo.rect, 0.5, 0.2);
   // Hosts inset the thumb path differently, so the pointer mapping is near.
   assert.ok(Math.abs(await value('demo') - 20) <= 5, `${context} drag ${await value('demo')}`);
-  const stepped = [];
-  if (path !== 'viewer-reference/index.html') {
-    // The pointer press focused the thumb; arrows move by one step.
-    const start = await value('demo');
-    await key('ArrowRight');
-    assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
-    await key('PageUp');
-    stepped.push(await value('demo') - start - 1);
-    await key('Home');
-    assert.equal(await value('demo'), 0, context);
-    await key('End');
-    assert.equal(await value('demo'), 100, context);
-  }
+  // The pointer press focused the thumb; arrows move by one step, pages by ten.
+  const start = await value('demo');
+  await key('ArrowRight');
+  assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
+  await key('PageUp');
+  assert.ok(near(await value('demo'), start + 11), `${context} PageUp ${await value('demo')}`);
+  await key('Home');
+  assert.equal(await value('demo'), 0, context);
+  await key('End');
+  assert.equal(await value('demo'), 100, context);
   const [disabled] = await state('disabled');
   await drag(disabled.rect, 0.5, 0.9);
   assert.equal(await value('disabled'), 50, `${context} disabled ignores input`);
@@ -141,7 +141,7 @@ async function verify(cdp, path, width, theme) {
   await drag(rtl.rect, 0.5, 0.2);
   const mirrored = await value('rtl');
   assert.ok(Math.abs(mirrored - 80) <= 6, `${context} rtl ${mirrored}`);
-  return {stepped, mirrored, ...ranges};
+  return {mirrored, readout};
 }
 
 try {

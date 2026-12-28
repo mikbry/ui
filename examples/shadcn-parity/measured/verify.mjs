@@ -889,7 +889,7 @@ async function main(args) {
           for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
             if (!spec.verify.renderers.includes(renderer)) continue;
             specimens.push(async () => {
-              const found = await verifyPositions(system, folder, positions, renderer);
+              const found = await verifyPositions(system, folder, positions, renderer, pooled);
               found.differences.forEach(line => differences.add(`${component} ${renderer} position ${line}`));
               if (found.compared !== found.cases) differences.add(`${component} ${renderer} positions: compared ${found.compared} of ${found.cases}`);
               console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}`);
