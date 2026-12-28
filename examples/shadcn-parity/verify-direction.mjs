@@ -14,7 +14,7 @@ try {
         if(host==='webgpu.html'){
           assert.equal(await evaluate(cdp,"document.querySelector('[data-mikui-canvas-link]').getAttribute('aria-label')"),label);
         } else {
-          assert.equal(await evaluate(cdp,`document.querySelector('[dir=${dir}]').textContent.includes(${JSON.stringify(label)})`),true);
+          assert.equal(await evaluate(cdp,`document.querySelector('[dir=${dir}]:not(.select-positioner,.select-content)').textContent.includes(${JSON.stringify(label)})`),true);
         }
       });
     }

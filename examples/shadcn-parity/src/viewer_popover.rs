@@ -136,7 +136,8 @@ fn all_panels_mount_closed_with_independent_editors() {
         tree.nodes()
             .filter(|n| overlay::anchored(tree, n.id))
             .count(),
-        12
+        // Twelve popovers and the list of the language picker.
+        13
     );
     let ids = tree
         .nodes()

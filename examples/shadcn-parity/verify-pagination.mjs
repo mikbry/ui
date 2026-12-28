@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {LANGUAGE_NAMES, changeLanguage} from './language-picker.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-pagination-rows.json', import.meta.url)));
@@ -13,7 +14,6 @@ const copies = {
   he: {previous: 'הקודם', next: 'הבא', numbers: ['1', '2', '3']},
 };
 const names = {previous: 'Go to previous page', next: 'Go to next page'};
-const languages = {en: 'English', he: 'Hebrew (עברית)'};
 const sizes = ['10', '25', '50', '100'];
 const keys = {Tab: 9, Enter: 13, Escape: 27, End: 35, ArrowDown: 40};
 const directionOf = name => Object.keys(names).find(direction => names[direction] === name);
@@ -178,12 +178,11 @@ async function verify(cdp, host, width, theme) {
     }
   }
 
-  async function select(picker = false) {
-    const id = picker ? 'language-selector' : 'select-rows-per-page';
+  async function select() {
+    const id = 'select-rows-per-page';
     if (gpu) {
-      const {part, list, origin, focus, elements} = await canvas(`({
-        // One real Select on this page: the page sizes. The picker is native.
-        list: JSON.parse(m.debug_select_lists())[0],
+      const {part, lists, origin, focus, elements} = await canvas(`({
+        lists: JSON.parse(m.debug_select_lists()),
         part: JSON.parse(m.debug_example_controls()).find(item=>item.id===${JSON.stringify(id)} && item.kind==='select'),
         origin: document.querySelector('canvas').getBoundingClientRect().toJSON(),
         focus: Array.from(m.debug_focused_control_center()),
@@ -191,13 +190,13 @@ async function verify(cdp, host, width, theme) {
       })`);
       if (!part) return null;
       const rect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
+      const list = lists.find(item => Math.abs(item.trigger[0] - part.x) < 1 && Math.abs(item.trigger[1] - part.y) < 1);
       const items = list?.items.map(({label, rect: [x, y, width, height]}) => ({label, x, y, width, height}));
-      return {...rect(part), rows: (picker ? part.rows : items)?.map(rect), options: part.options?.map(opt => opt.value),
+      return {...rect(part), rows: items?.map(rect), options: part.options?.map(opt => opt.value),
         focus: Math.abs(focus[0] - part.x - part.width / 2) <= 1 && Math.abs(focus[1] - part.y - part.height / 2) <= 1,
         label: elements.find(item => item.kind === 'text' && item.text === 'Rows per page')?.text};
     }
-    const selector = !picker ? '#' + id
-      : reference ? '[data-name="language-selector"]' : '#language-selector select';
+    const selector = '#' + id;
     return read(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
@@ -244,22 +243,20 @@ async function verify(cdp, host, width, theme) {
     closed => closed, 'the Select list closes');
 
   async function chooseLanguage(language) {
-    const previousOrigin = reference ? null : await read('performance.timeOrigin');
-    const name = languages[language];
-    const control = await until(() => select(true), part => part?.width > 0, 'locale selector');
-    if (gpu) {
-      await click(control);
-      const opened = await until(() => select(true), part => part?.open && part.rows?.some(row => row.label === name), `locale ${name}`);
-      const option = opened.rows.find(row => row.label === name);
+    const name = LANGUAGE_NAMES[language];
+    // The open list lies over the Pagination links: it takes the press.
+    await changeLanguage(cdp, language, async ({items}) => {
+      if (!gpu) return;
+      const option = items.find(item => item.label === name);
       const x = option.x + option.width / 2;
       const y = option.y + option.height / 2;
       const coveringLink = await read(`document.elementFromPoint(${x}, ${y})?.closest('a')?.getAttribute('aria-label')`);
       assert.ok(!coveringLink, `${context} ${name} option hit target is covered by pagination link ${coveringLink}`);
-      if (language === 'en' && width >= 640) {
+      if (language === 'he' && width >= 640) {
         const {links} = await pagination('rtl');
         assert.ok(links.some(link => x > link.x && x < link.x + link.width && y > link.y && y < link.y + link.height),
           `${context} selected option geometrically overlaps a pagination link`);
-        const clear = links.find(link => !opened.rows.some(row => {
+        const clear = links.find(link => !items.some(row => {
           const centerX = link.x + link.width / 2;
           const centerY = link.y + link.height / 2;
           return centerX >= row.x && centerX <= row.x + row.width && centerY >= row.y && centerY <= row.y + row.height;
@@ -267,20 +264,11 @@ async function verify(cdp, host, width, theme) {
         assert.ok(clear, `${context} another pagination link is outside the open selector`);
         const clearX = clear.x + clear.width / 2;
         const clearY = clear.y + clear.height / 2;
-        assert.equal(await read(`document.elementFromPoint(${clearX}, ${clearY})?.closest('a')?.getAttribute('aria-label')`),
-          clear.name, `${context} ${clear.name} remains hittable outside the selector`);
+        // The Select is modal, as the reference's: its backdrop takes the press.
+        assert.ok(await read(`!document.elementFromPoint(${clearX}, ${clearY})?.closest('a')`),
+          `${context} ${clear.name} is pressable beside the open list`);
       }
-      await click(option);
-    } else if (reference) {
-      await click(control);
-      const options = await until(openOptions, items => items?.some(item => item.label === name && item.width > 0), name);
-      await click(options.find(item => item.label === name));
-      await listClosed();
-    } else {
-      await read('document.querySelector("select#language-selector, #language-selector select").focus()');
-      await key(name[0].toLowerCase());
-    }
-    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
+    });
     await until(() => pagination('rtl'), part => part?.links.some(item => item.name === names.previous &&
       item.direction === (language === 'en' ? 'ltr' : 'rtl')) && part.links.some(item => item.name === copies[language].numbers[1]), `${name} live switch`);
     // Base Button transitions physical padding when direction changes.

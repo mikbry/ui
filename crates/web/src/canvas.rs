@@ -2371,7 +2371,8 @@ impl CanvasApp {
                 self.popovers.close();
                 self.rebuild_and_render();
             }
-            if self.list_press(precheck_cursor, pointer_id, touch) {
+            // A menu lies over the Select that is under it.
+            if !over_dropdown && self.list_press(precheck_cursor, pointer_id, touch) {
                 self.key_pressed_button = None;
                 self.pointer.update_cursor_raw(x, y);
                 self.rebuild_and_render();

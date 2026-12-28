@@ -81,7 +81,7 @@ function pageBoxes(reference) {
   const describe = element => {
     const {x, width, height} = element.getBoundingClientRect();
     return {slot: element.dataset.slot, class: element.getAttribute('class') ?? '',
-      select: element.dataset.slot === 'native-select-wrapper', box: [x, width, height],
+      select: ['native-select-wrapper', 'select-trigger'].includes(element.dataset.slot), box: [x, width, height],
       // Icons are left out: a turning one's box never stops changing.
       children: boxed(element).map(describe)};
   };
@@ -111,7 +111,8 @@ const canvasBoxes = `import('./pkg-canvas/shadcn_parity.js').then(m => {
 // A right-to-left example of ours sits under its language picker and the boxes
 // that centre it.
 function exampleRoot(example) {
-  if (!example.children[0]?.select) return example;
+  const picker = example.children[0];
+  if (!picker?.select && !picker?.children.some(child => child.select)) return example;
   let root = example.children.at(-1);
   while (/\bitems-center\b/.test(root.class) && /\bw-full\b/.test(root.class) && !/\bmax-w-/.test(root.class)) {
     root = root.children[0];

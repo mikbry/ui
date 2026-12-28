@@ -25,6 +25,7 @@ if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
   process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
 }
 const { closeServer, evaluate, port, waitForPaneReload, withPage } = await import('./measure-input-text.mjs');
+const { languagePicker } = await import('./language-picker.mjs');
 
 const pages = { reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html' };
 const languages = ['ar', 'he'];
@@ -404,28 +405,21 @@ async function readPane(cdp, pane, root, where, styles) {
   return texts;
 }
 
-// Opens the language picker and reads its options. A native select's list is
-// drawn by the system, so the DOM pane has none to read.
+// Opens the language picker and reads its options.
 async function picker(cdp, pane, where, styles) {
-  const point = pane === 'gpu'
-    ? await evaluate(cdp, `import('./pkg-canvas/shadcn_parity.js').then(m => {
-        const select = JSON.parse(m.debug_example_controls()).find(el => el.kind === 'select');
-        const canvas = document.querySelector('canvas').getBoundingClientRect();
-        return { x: canvas.x + select.x + select.width / 2, y: canvas.y + select.y + select.height / 2 };
-      })`, { awaitPromise: true })
-    : await evaluate(cdp, `(() => { const r = document.querySelector('[data-name="language-selector"]').getBoundingClientRect();
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  const trigger = await languagePicker(cdp);
+  const point = { x: trigger.x + trigger.width / 2, y: trigger.y + trigger.height / 2 };
+  await Promise.all(['mousePressed', 'mouseReleased'].map(type =>
+    cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })));
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
   await new Promise(done => setTimeout(done, 500));
   await settle(cdp);
-  let texts = await readPane(cdp, pane, pane === 'gpu' ? null : '[role="listbox"]', where, styles);
+  let texts = await readPane(cdp, pane, pane === 'gpu' ? null : '[data-slot=select-content][data-open]', where, styles);
   if (pane === 'gpu') {
     // The open list's rows, not the trigger or the page around it.
-    const rows = await evaluate(cdp, `import('./pkg-canvas/shadcn_parity.js').then(m =>
-      JSON.parse(m.debug_example_controls()).find(el => el.kind === 'select').rows)`, { awaitPromise: true });
-    assert.ok(rows.length, 'the canvas list did not open');
-    texts = texts.filter(item => rows.some(row => item.x + 1 >= row.x && item.x < row.x + row.width
+    const { items } = await languagePicker(cdp);
+    assert.ok(items.length, 'the canvas list did not open');
+    texts = texts.filter(item => items.some(row => item.x + 1 >= row.x && item.x < row.x + row.width
       && item.y + item.height / 2 >= row.y && item.y + item.height / 2 < row.y + row.height));
   }
   return texts.filter(item => ['English', 'Arabic (العربية)', 'Hebrew (עברית)'].includes(normal(item.text)));
@@ -468,7 +462,7 @@ async function collect(pane, others = []) {
         }
       }
     }
-    if (pane !== 'dom' && components.includes('accordion')) {
+    if (components.includes('accordion')) {
       for (const language of languages) {
         await read(`picker ${language}`, async () => {
           await load(cdp, pane, 'accordion', language, 640);
@@ -498,7 +492,7 @@ try {
     }
   }
   for (const [key, shown] of dom) {
-    if (!key.startsWith('picker') && gpu.has(key)) comparePanes(key, shown, gpu.get(key));
+    if (gpu.has(key)) comparePanes(key, shown, gpu.get(key));
   }
   console.log(`dom against canvas: ${direct.compared} texts alike, ${direct.listed} listed differences`);
   const missingCanvas = components.filter(id => noCanvasHost.has(id));
