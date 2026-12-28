@@ -628,7 +628,11 @@ const DEFAULT_MAX_HINTED_BLOBS: usize = 2048;
 struct CachedBlob {
     blob: Arc<SlugGlyph>,
     last_used: u64,
+    units_per_em: f32,
 }
+
+/// Keys remembered as having nothing to store, before all are forgotten.
+const MAX_GLYPHS_WITHOUT_BLOB: usize = 4096;
 
 /// Size-independent outline-blob cache. Owns one immutable [`SlugConfig`]; all
 /// blobs in a given cache share that config's namespace. A different config
@@ -647,6 +651,8 @@ pub struct SlugBlobCache {
     /// Eviction cap for hinted entries only — see
     /// [`DEFAULT_MAX_HINTED_BLOBS`].
     max_hinted_blobs: usize,
+    /// Keys with no blob, and whether that is because making one failed.
+    without_blob: HashMap<SlugGlyphKey, bool>,
 }
 
 impl SlugBlobCache {
@@ -667,6 +673,7 @@ impl SlugBlobCache {
             misses: 0,
             tick: 0,
             max_hinted_blobs,
+            without_blob: HashMap::new(),
         }
     }
 
@@ -747,6 +754,7 @@ impl SlugBlobCache {
             CachedBlob {
                 blob: Arc::clone(&blob),
                 last_used: self.tick,
+                units_per_em,
             },
         );
         self.misses += 1;
@@ -785,6 +793,7 @@ impl SlugBlobCache {
             CachedBlob {
                 blob: Arc::clone(&blob),
                 last_used: self.tick,
+                units_per_em,
             },
         );
         self.misses += 1;
@@ -799,6 +808,27 @@ impl SlugBlobCache {
     /// `encode*` traffic only.
     pub fn get(&self, key: &SlugGlyphKey) -> Option<Arc<SlugGlyph>> {
         self.blobs.get(key).map(|entry| Arc::clone(&entry.blob))
+    }
+
+    /// [`Self::get`], with the units per em the blob was encoded with.
+    pub fn get_with_units_per_em(&self, key: &SlugGlyphKey) -> Option<(Arc<SlugGlyph>, f32)> {
+        self.blobs
+            .get(key)
+            .map(|entry| (Arc::clone(&entry.blob), entry.units_per_em))
+    }
+
+    /// Remember that `key` has no blob: a blank glyph, or a `failed` one, so
+    /// that its outline is not asked for again. Not counted by [`Self::len`].
+    pub fn remember_without_blob(&mut self, key: SlugGlyphKey, failed: bool) {
+        if self.without_blob.len() >= MAX_GLYPHS_WITHOUT_BLOB {
+            self.without_blob.clear();
+        }
+        self.without_blob.insert(key, failed);
+    }
+
+    /// `Some(failed)` if [`Self::remember_without_blob`] was told of `key`.
+    pub fn without_blob(&self, key: &SlugGlyphKey) -> Option<bool> {
+        self.without_blob.get(key).copied()
     }
 
     /// Number of blobs served from cache.

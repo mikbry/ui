@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(crate) use chars::is_ignorable;
 pub(crate) use state::SystemState;
 
 use crate::bidi::{reorder_visual, BaseDirection, BidiInfo};
@@ -26,13 +27,20 @@ use crate::{
 };
 use units::{Fonts, Glyph, Unit};
 
-/// Lay out `text` with the system's help, or `None` for the regular path.
+/// Lay out `text` with the system's help, or `None` to keep what the regular
+/// path made of it. `lacking`: that path met a character without a face.
 pub(crate) fn layout(
     system: &CompositeTextSystem,
     text: &str,
     spec: &LayoutSpec,
     max_width_px: Option<f32>,
+    lacking: bool,
 ) -> Option<(Vec<LayoutRun>, Arc<[TextCluster]>)> {
+    // The bitmap face asks no one, so its text is always looked at. U+FE0F
+    // may ask for the emoji form of a character that has a face.
+    if !lacking && system.sfnt_face(spec.font_id).is_some() && !text.contains('\u{fe0f}') {
+        return None;
+    }
     let fonts = Fonts { system, spec };
     let Some(attached) = system.system.attached() else {
         // Drawn as before; a development build still names what has no font.
@@ -49,7 +57,6 @@ pub(crate) fn layout(
     if system.sfnt_face(spec.font_id).is_none() && !system.is_bitmap(spec.font_id) {
         return None;
     }
-    // Covered text costs the resolver's cached decision, and nothing else.
     let lacking = text.chars().any(|c| fonts.lacks(c))
         || (text.contains('\u{fe0f}') && text.graphemes(true).any(|g| fonts.needs_system(g)));
     if !lacking {

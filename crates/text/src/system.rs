@@ -566,6 +566,11 @@ pub trait TextSystem: Send + Sync + 'static {
         false
     }
 
+    /// Whether fonts of the system are attached.
+    fn has_system_fonts(&self) -> bool {
+        false
+    }
+
     /// The picture of a [`GlyphFormat::ColorBitmap`] glyph of a system face,
     /// made for `size_px` pixels per em.
     fn system_picture(&self, font_id: FontId, glyph: u32, size_px: u32) -> Option<SystemPicture> {

@@ -274,6 +274,14 @@ pub mod default_fonts;
 #[cfg(feature = "slug")]
 pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
 
+// Fonts of the operating system, for characters the text system's lack.
+#[cfg(not(target_arch = "wasm32"))]
+mod system_fonts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use system_fonts::attach_system_fonts;
+#[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
+mod system_text_tests;
+
 // Low-level types
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,

@@ -58,7 +58,7 @@ fn is_mark(c: char) -> bool {
 }
 
 impl SystemFonts for Scripted {
-    fn shape(&self, request: &SystemRequest<'_>) -> Vec<SystemRun> {
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
         self.shapes.fetch_add(1, Ordering::Relaxed);
         self.requests.lock().unwrap().push((
             request.text.to_owned(),
@@ -67,6 +67,7 @@ impl SystemFonts for Scripted {
             request.weight,
         ));
         let mut glyphs: Vec<(u64, SystemGlyph)> = Vec::new();
+        let mut uncovered = Vec::new();
         let mut previous = ' ';
         for (byte, c) in request.text.char_indices() {
             let joined = previous == '\u{200d}'
@@ -75,7 +76,16 @@ impl SystemFonts for Scripted {
                     && ('\u{1f1e6}'..='\u{1f1ff}').contains(&previous))
                 || (previous == '\u{644}' && c == '\u{627}');
             previous = if joined { ' ' } else { c };
-            if joined || c >= '\u{10fffb}' || matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{200b}') {
+            if c >= '\u{10fffb}' || c == '\u{1ab1}' || c == '7' {
+                uncovered.push(byte as u32);
+                continue;
+            }
+            // Joiners are listed as a real provider may list them.
+            if matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{200b}') {
+                uncovered.push(byte as u32);
+                continue;
+            }
+            if joined {
                 continue;
             }
             let mark = is_mark(c);
@@ -104,7 +114,7 @@ impl SystemFonts for Scripted {
                 }),
             }
         }
-        runs
+        SystemShaped { runs, uncovered }
     }
 
     fn outline(&self, _face: SystemFaceKey, glyph: u32) -> Option<GlyphOutline> {
@@ -532,6 +542,39 @@ fn what_no_font_has_is_one_box_named_once() {
     if cfg!(debug_assertions) {
         assert_eq!(*named.lock().unwrap(), [(NO_FONT, "unlisted script")]);
     }
+}
+
+#[test]
+fn an_uncovered_mark_makes_its_whole_cluster_one_box() {
+    let (system, spec, provider) = attached(Scripted::default());
+    let text = "A日\u{1ab1}B";
+    let (runs, clusters) = system.layout_with_clusters(text, &spec, None);
+    assert_covers(text, &clusters.unwrap());
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].font_id, FontId::BITMAP);
+    assert_eq!(runs[1].glyphs.len(), 1);
+    assert_eq!(runs[1].glyphs[0].fallback_char, Some('\u{1ab1}'));
+    assert_eq!(provider.shapes.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn covered_text_asks_the_resolver_no_more_than_before() {
+    let (system, spec, _) = attached(Scripted::default());
+    let questions = || system.fallback.questions.load(Ordering::Relaxed);
+    let text = "AV To\nsecond line";
+    system.layout(text, &spec, Some(60.0));
+    // One for each character, the line break too.
+    assert_eq!(questions(), text.chars().count());
+}
+
+#[test]
+fn a_digit_without_an_emoji_form_stays_with_the_text_face() {
+    // The provider has no `7`.
+    let (system, spec, _) = attached(Scripted::default());
+    let runs = system.layout("7\u{fe0f}", &spec, None);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].font_id, spec.font_id);
+    assert_eq!(runs[0].glyphs.len(), 1);
 }
 
 #[test]

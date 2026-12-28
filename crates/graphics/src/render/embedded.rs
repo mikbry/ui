@@ -971,6 +971,7 @@ impl EmbeddedRenderer {
         let expanded_primitives = (slug_font_id.is_some()
             || slug_font_id_bold.is_some()
             || slug_font_id_medium.is_some()
+            || text_system.has_system_fonts()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text(

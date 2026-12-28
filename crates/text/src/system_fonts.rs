@@ -39,6 +39,16 @@ pub struct SystemRun {
     pub glyphs: Vec<SystemGlyph>,
 }
 
+/// A shaped span.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SystemShaped {
+    /// In visual order.
+    pub runs: Vec<SystemRun>,
+    /// Byte offsets of the characters that no font has. A character that only
+    /// shares a glyph with its neighbors, as in a ligature, is not listed.
+    pub uncovered: Vec<u32>,
+}
+
 /// One span of text to shape: a single direction, on one line.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemRequest<'a> {
@@ -69,9 +79,12 @@ pub struct SystemPicture {
 ///
 /// Calls may come from several threads. No lock of the caller is held.
 pub trait SystemFonts: Send + Sync {
-    /// Shape `request`. The runs are in visual order. A part that no font has
-    /// is simply not covered by any glyph.
-    fn shape(&self, request: &SystemRequest<'_>) -> Vec<SystemRun>;
+    /// Shape `request`. A part that no font has is in no run, and listed.
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped;
+
+    /// Get ready for use. May take milliseconds; a host calls it once, on a
+    /// thread of its own, when it attaches the provider.
+    fn warm(&self) {}
 
     /// The outline of a glyph. An outline with no commands is a blank glyph,
     /// such as a space; `None` is a failure.

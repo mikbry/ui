@@ -77,12 +77,17 @@ pictures, never font files. A bare `CompositeTextSystem::new()` has none, so
 its output is the same on every machine.
 
 Text whose characters the application's fonts have is laid out as described
-above, with no call to the provider. Otherwise:
+above, with no call to the provider and no question to the resolver beyond
+those that layout asks. `shape` returns the runs and the characters no font has;
+`warm` lets a provider get ready off the main thread. Otherwise:
 
 - The unit is the grapheme cluster. If one character of a cluster is missing,
   the system draws the whole cluster. U+FE0F on a symbol or digit asks for the
   emoji form. With the bitmap face as primary, what it draws counts as
   covered.
+- A cluster with a character that no font has, a mark too, is one box. A
+  cluster without a glyph of its own, none of whose characters is listed,
+  belongs to the cluster before it.
 - Neighboring system clusters of one direction are shaped together. Each line
   is put in visual order by the owned bidi rules, with the direction of the
   first strong character.
@@ -106,6 +111,24 @@ serve it. Shaped spans (1024 entries and 256 KiB of text), line breaks (the
 same) and pictures (8 MiB) are stored, the oldest out first.
 
 The opt-in bidi labels, when they take a text, come before all of this.
+
+### Drawing and hosts
+
+With the `slug` feature on macOS, `WgpuApp`, `Mikui` and the AppKit hosts attach
+the system's fonts to whatever text system they hold. A host that embeds the
+renderer with its own text system calls
+`mikui_graphics::attach_system_fonts`. Offscreen capture attaches nothing
+itself, but uses what the text system given to it has: with that of a
+`WgpuApp`, such characters are drawn with the fonts of the machine.
+
+A face of the system has one stored outline for all sizes, without hinting. A
+glyph that cannot be drawn is one box for its cluster. Pictures are drawn as
+images, made at the first of a few sizes (24 to 1024 pixels per em) that is not
+smaller than the text, and take only the alpha of the text color. Up to 16 MiB
+of them stay on the GPU; those of the current frame are never thrown out.
+
+Without the `slug` feature no host attaches them, and such characters are drawn
+as the box of the bitmap face, as before.
 
 ## Coverage and shaping handoff
 

@@ -1240,7 +1240,7 @@ impl CompositeTextSystem {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
-    ) -> Vec<LayoutRun> {
+    ) -> (Vec<LayoutRun>, bool) {
         // Reverse-map the public FontId to its owning provider + local face.
         // layout is infallible: an unknown id — which the FontId opacity (#61)
         // makes callers unable to forge — degrades to the bitmap face rather
@@ -1276,7 +1276,7 @@ impl CompositeTextSystem {
         // generation)` tuple is derived from the registry's `FaceRecord` — the
         // single source of truth — never from provider-supplied values. The
         // router never invents a FontId.
-        routed
+        let runs = routed
             .into_iter()
             .map(|RoutedLayoutRun { routing, mut run }| {
                 let (font_id, render_class, font_generation) = match routing {
@@ -1300,7 +1300,8 @@ impl CompositeTextSystem {
                 run.font_generation = font_generation;
                 run
             })
-            .collect()
+            .collect();
+        (runs, resolver.met_lacking())
     }
 }
 
@@ -1367,9 +1368,12 @@ impl TextSystem for CompositeTextSystem {
         {
             return (runs, Some(clusters));
         }
-        match crate::system_layout::layout(self, text, spec, max_width_px) {
+        // The regular path first: it has asked for every character already,
+        // so covered text costs nothing more.
+        let (runs, lacking) = self.routed_layout(text, spec, max_width_px);
+        match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
             Some((runs, clusters)) => (runs, Some(clusters)),
-            None => (self.routed_layout(text, spec, max_width_px), None),
+            None => (runs, None),
         }
     }
 
@@ -1391,6 +1395,10 @@ impl TextSystem for CompositeTextSystem {
 
     fn is_system_face(&self, font_id: FontId) -> bool {
         self.system.face_key(font_id).is_some()
+    }
+
+    fn has_system_fonts(&self) -> bool {
+        self.system.is_attached()
     }
 
     fn system_picture(&self, font_id: FontId, glyph: u32, size_px: u32) -> Option<SystemPicture> {

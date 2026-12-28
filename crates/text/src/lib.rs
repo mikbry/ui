@@ -81,7 +81,7 @@ pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use fallback::FallbackError;
 pub use font_id::{FontId, FontIdAllocator};
 pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};
-pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
+pub use outline::{cubic_to_quadratics, GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
     FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
@@ -90,5 +90,5 @@ pub use system::{
 };
 pub use system_fonts::{
     MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture,
-    SystemRequest, SystemRun,
+    SystemRequest, SystemRun, SystemShaped,
 };

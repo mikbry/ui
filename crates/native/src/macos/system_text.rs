@@ -79,7 +79,7 @@ const DELETED_GLYPH: u16 = 0xFFFF;
 /// The size of every kept font, so its lengths are thousandths of an em.
 const EM: f64 = 1000.0;
 /// Colour fonts do not scale linearly; this is the size their advances are
-/// read at.
+/// read at, and where their pictures are placed.
 const COLOR_ADVANCE_SIZE: f64 = 16.0;
 const MAX_PICTURE_SIZE: u32 = 1024;
 const MAX_PICTURE_SIDE: f64 = 4096.0;
@@ -674,28 +674,37 @@ pub(crate) fn outline(id: FaceId, glyph: u32) -> Option<Vec<PathCommand>> {
     }
 }
 
+/// A copy of `font` at `size` and the box of `glyph` in it; `None` for a
+/// glyph with nothing to draw.
+///
+/// # Safety
+///
+/// `font` must be a live `CTFont`.
+unsafe fn font_and_bounds(font: CFTypeRef, glyph: u16, size: f64) -> Option<(Cf, CGRect)> {
+    let font = Cf::owned(CTFontCreateCopyWithAttributes(font, size, null(), null()))?;
+    let mut bounds = CGRect::default();
+    CTFontGetBoundingRectsForGlyphs(font.get(), 0, &glyph, &mut bounds, 1);
+    (bounds.size.width > 0.0 && bounds.size.height > 0.0).then_some((font, bounds))
+}
+
 pub(crate) fn picture(id: FaceId, glyph: u32, size_px: u32) -> Option<Picture> {
     let face = face(id)?;
     let glyph = glyph_of(face, glyph)?;
     if size_px == 0 {
         return None;
     }
-    let size = f64::from(size_px.min(MAX_PICTURE_SIZE));
+    let wanted = f64::from(size_px.min(MAX_PICTURE_SIZE));
     // SAFETY: the registered font is never released; every object made here
     // is owned by a `Cf`. `rgba` has `height` rows of `width * 4` bytes, as
     // the context is told, and is declared before it so it outlives it.
     unsafe {
-        let font = Cf::owned(CTFontCreateCopyWithAttributes(
-            face.font,
-            size,
-            null(),
-            null(),
-        ))?;
-        let mut bounds = CGRect::default();
-        CTFontGetBoundingRectsForGlyphs(font.get(), 0, &glyph, &mut bounds, 1);
-        if !(bounds.size.width > 0.0 && bounds.size.height > 0.0) {
-            return None;
-        }
+        // The glyph's box in em where its advance was read, and the size at
+        // which it has that many pixels for each em of the text.
+        let (_, placed) = font_and_bounds(face.font, glyph, COLOR_ADVANCE_SIZE)?;
+        let (_, plain) = font_and_bounds(face.font, glyph, wanted)?;
+        let grown = (placed.size.width / COLOR_ADVANCE_SIZE) / (plain.size.width / wanted);
+        let size = (wanted * grown).min(f64::from(MAX_PICTURE_SIZE));
+        let (font, bounds) = font_and_bounds(face.font, glyph, size)?;
         // Whole pixels around the bounds, and one clear pixel more.
         let left = bounds.origin.x.floor() - 1.0;
         let bottom = bounds.origin.y.floor() - 1.0;
@@ -724,13 +733,18 @@ pub(crate) fn picture(id: FaceId, glyph: u32, size_px: u32) -> Option<Picture> {
             CTFontDrawGlyphs(font.get(), &glyph, &position, 1, context.get());
         }
         unpremultiply(&mut rgba);
+        // Em of the text for each pixel of the picture.
+        let across = placed.size.width / COLOR_ADVANCE_SIZE / bounds.size.width;
+        let up = placed.size.height / COLOR_ADVANCE_SIZE / bounds.size.height;
+        let x = placed.origin.x / COLOR_ADVANCE_SIZE;
+        let y = placed.origin.y / COLOR_ADVANCE_SIZE;
         Some(Picture {
             width: columns as u32,
             height: rows as u32,
-            left: (left / size) as f32,
-            top: ((bottom + height) / size) as f32,
-            em_width: (width / size) as f32,
-            em_height: (height / size) as f32,
+            left: (x + (left - bounds.origin.x) * across) as f32,
+            top: (y + (bottom + height - bounds.origin.y) * up) as f32,
+            em_width: (width * across) as f32,
+            em_height: (height * up) as f32,
             rgba,
         })
     }

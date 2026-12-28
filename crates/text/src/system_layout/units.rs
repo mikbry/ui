@@ -9,7 +9,7 @@ use super::state::Attached;
 use crate::bidi::{bidi_class, l4_mirror, BidiClass, BidiInfo};
 use crate::bitmap::{bitmap_glyph, bitmap_scale, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX};
 use crate::bitmap::{is_fallback_glyph, normalize_bitmap_char};
-use crate::system_fonts::{SystemRequest, SystemRun};
+use crate::system_fonts::SystemRequest;
 use crate::TextSystem;
 use crate::{CompositeTextSystem, FontId, GlyphFormat, LayoutSpec, TextRenderClass};
 
@@ -141,6 +141,8 @@ struct Shaped {
     glyphs: Vec<Glyph>,
     /// A glyph stands for its first visible character, not only for marks.
     has_base: bool,
+    /// Its first character that no font has.
+    uncovered: Option<char>,
 }
 
 /// What the system gave for each cluster of a span.
@@ -162,8 +164,7 @@ fn shape_span(
         language,
         rtl,
     };
-    let runs: std::sync::Arc<Vec<SystemRun>> =
-        system.system.shape(attached.provider.as_ref(), &request);
+    let shaped = system.system.shape(attached.provider.as_ref(), &request);
     let mut clusters = vec![Shaped::default(); starts.len()];
     let bases: Vec<usize> = starts
         .iter()
@@ -174,16 +175,30 @@ fn shape_span(
             start + visible.map_or(0, |(at, _)| at)
         })
         .collect();
-    for run in runs.iter() {
+    let cluster_of = |byte: usize| {
+        starts
+            .partition_point(|&start| start <= byte)
+            .saturating_sub(1)
+    };
+    for &byte in &shaped.uncovered {
+        // Joiners and selectors draw nothing, with a glyph or without.
+        let c = text
+            .get(byte as usize..)
+            .and_then(|rest| rest.chars().next());
+        if let Some(c) = c.filter(|&c| !is_ignorable(c)) {
+            clusters[cluster_of(byte as usize)]
+                .uncovered
+                .get_or_insert(c);
+        }
+    }
+    for run in shaped.runs.iter() {
         let Some(font_id) = system.system.face_id(run.face, system.allocator()) else {
             continue;
         };
         for glyph in &run.glyphs {
             // A mark may name a byte inside its cluster.
             let byte = glyph.byte as usize;
-            let at = starts
-                .partition_point(|&start| start <= byte)
-                .saturating_sub(1);
+            let at = cluster_of(byte);
             clusters[at].has_base |= byte <= bases[at];
             clusters[at].glyphs.push(Glyph {
                 font_id,
@@ -271,39 +286,39 @@ pub(super) fn units(
             let Shaped {
                 mut glyphs,
                 has_base,
+                uncovered,
             } = shaped;
             let bytes = at..at + cluster.len();
             let chars = cluster.chars().count() as u32;
-            if !has_base && !cluster.chars().all(is_ignorable) {
-                // Either no font has it, or a glyph of the cluster before
-                // stands for it too. Shaped alone, only the second has it.
-                let joined = units.len() > span_first
-                    && shape_span(fonts, attached, cluster, &[0], language, rtl)[0].has_base;
-                if joined {
-                    let previous = units.last_mut().expect("span has a unit");
-                    previous.bytes.end = bytes.end;
-                    // Its marks stay, in visual order.
-                    let place = if rtl { 0 } else { previous.glyphs.len() };
-                    previous.glyphs.splice(place..place, glyphs);
-                    scalar += chars;
-                    continue;
+            let glyphless = !has_base && !cluster.chars().all(is_ignorable);
+            if uncovered.is_none() && glyphless && units.len() > span_first {
+                // A glyph of the cluster before stands for this one too.
+                let previous = units.last_mut().expect("span has a unit");
+                previous.bytes.end = bytes.end;
+                // Its marks stay, in visual order.
+                let place = if rtl { 0 } else { previous.glyphs.len() };
+                previous.glyphs.splice(place..place, glyphs);
+                scalar += chars;
+                continue;
+            }
+            // The text's own face may have what was only asked in emoji form.
+            let lacking = uncovered
+                .or_else(|| cluster.chars().find(|&c| glyphless && fonts.lacks(c)))
+                .filter(|_| cluster.chars().any(|c| fonts.lacks(c)));
+            if let Some(c) = lacking {
+                // Parts of a cluster are no use: one box.
+                if !in_bitmap(c) {
+                    fonts.system.system.report_missing(c);
                 }
-                // Marks without their base are no use: one box.
-                glyphs.clear();
-                if let Some(c) = cluster.chars().find(|&c| fonts.lacks(c)) {
-                    if !in_bitmap(c) {
-                        fonts.system.system.report_missing(c);
-                    }
-                    let glyph_id = normalize_bitmap_char(c) as u32;
-                    glyphs.push(fonts.bitmap_glyph(glyph_id, Some(c)));
-                } else {
-                    // Only the emoji form was missing.
-                    glyphs = cluster
-                        .chars()
-                        .filter(|&c| !is_ignorable(c))
-                        .map(|c| fonts.own_glyph(c, true, level))
-                        .collect();
-                }
+                let glyph_id = normalize_bitmap_char(c) as u32;
+                glyphs = vec![fonts.bitmap_glyph(glyph_id, Some(c))];
+            } else if glyphless || uncovered.is_some() {
+                // Only the emoji form was missing.
+                glyphs = cluster
+                    .chars()
+                    .filter(|&c| !is_ignorable(c))
+                    .map(|c| fonts.own_glyph(c, true, level))
+                    .collect();
             }
             units.push(Unit {
                 bytes,

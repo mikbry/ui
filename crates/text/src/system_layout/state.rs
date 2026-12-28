@@ -13,7 +13,7 @@ use crate::sfnt::apply_transform;
 use crate::system::TextError;
 use crate::system_fonts::{
     MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemPicture, SystemRequest,
-    SystemRun,
+    SystemShaped,
 };
 
 pub(super) const MAX_SPANS: usize = 1024;
@@ -96,7 +96,7 @@ pub(crate) struct SystemState {
     language: RwLock<Option<String>>,
     /// Never thrown away: a run that a caller kept may name one.
     faces: Mutex<Faces>,
-    spans: Mutex<Bounded<SpanKey, Arc<Vec<SystemRun>>>>,
+    spans: Mutex<Bounded<SpanKey, Arc<SystemShaped>>>,
     breaks: Mutex<Bounded<BreakKey, Arc<Vec<usize>>>>,
     pictures: Mutex<Bounded<(FontId, u32, u32), Option<SystemPicture>>>,
     hook: RwLock<Option<MissingGlyphHook>>,
@@ -128,6 +128,10 @@ impl SystemState {
 
     pub(super) fn attached(&self) -> Option<&Attached> {
         self.attached.get()
+    }
+
+    pub(crate) fn is_attached(&self) -> bool {
+        self.attached.get().is_some()
     }
 
     /// Whether the application's language changed.
@@ -182,7 +186,7 @@ impl SystemState {
         &self,
         provider: &dyn SystemFonts,
         request: &SystemRequest<'_>,
-    ) -> Arc<Vec<SystemRun>> {
+    ) -> Arc<SystemShaped> {
         let key = SpanKey {
             text: request.text.to_owned(),
             weight: request.weight,
@@ -193,10 +197,10 @@ impl SystemState {
         if let Some(runs) = self.spans.lock().expect("spans poisoned").get(&key) {
             return runs;
         }
-        let runs = Arc::new(provider.shape(request));
+        let shaped = Arc::new(provider.shape(request));
         let mut spans = self.spans.lock().expect("spans poisoned");
-        spans.insert(key, Arc::clone(&runs), request.text.len());
-        runs
+        spans.insert(key, Arc::clone(&shaped), request.text.len());
+        shaped
     }
 
     pub(super) fn line_breaks(

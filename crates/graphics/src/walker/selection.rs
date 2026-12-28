@@ -170,7 +170,7 @@ impl TextBox {
 
             let spec = self.spec(font, line_height);
             let (runs, clusters) = system.layout_with_clusters(content, &spec, width);
-            if crate::slug_text::draws_outlines(&runs, self.rect.size.width) {
+            if crate::slug_text::draws_outlines(&runs, self.rect.size.width, system) {
                 let runs = runs
                     .into_iter()
                     .flat_map(|run| match run.render_class {

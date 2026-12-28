@@ -51,6 +51,10 @@ impl SharedImageTextures {
         lock(&self.0).unregister_host_texture(handle);
     }
 
+    pub(super) fn next_frame(&self) {
+        lock(&self.0).next_frame();
+    }
+
     pub(super) fn resolve(
         &self,
         device: &wgpu::Device,

@@ -24,6 +24,11 @@ use crate::types::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
 /// this cache is cold again within a frame or two if it ever is hit.
 pub(super) const DECODED_TEXTURE_CACHE_CAP: usize = 128;
 
+/// Limits on the glyph pictures kept on the GPU. A frame that draws more than
+/// this keeps them all; the next one makes room.
+const MAX_PICTURE_TEXTURES: usize = 512;
+const MAX_PICTURE_TEXTURE_BYTES: u64 = 16 * 1024 * 1024;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ImageVertex {
@@ -86,7 +91,11 @@ pub(crate) fn image_vertices(
     let width = width.max(1.0);
     let height = height.max(1.0);
     let r = placed.rect;
-    let alpha = transform.map_or(1.0, |t| t.opacity);
+    let own = match placed.source {
+        ImageSource::Pixels { opacity, .. } => opacity,
+        _ => 1.0,
+    };
+    let alpha = own * transform.map_or(1.0, |t| t.opacity);
 
     // Corner order: top-left, top-right, bottom-left, bottom-right.
     let corners = [
@@ -485,6 +494,32 @@ struct DecodedTexture {
     last_frame: u64,
 }
 
+type PictureKey = (mikui_text::FontId, u32, u32);
+
+/// Which of the pictures `(key, bytes, last_frame)` leave to make room for
+/// `incoming` bytes: the least recently drawn first, never one of `frame`.
+fn pictures_to_drop(
+    mut stored: Vec<(PictureKey, u64, u64)>,
+    incoming: u64,
+    frame: u64,
+    max_entries: usize,
+    max_bytes: u64,
+) -> Vec<PictureKey> {
+    let mut entries = stored.len();
+    let mut bytes: u64 = stored.iter().map(|entry| entry.1).sum();
+    stored.sort_unstable_by_key(|entry| entry.2);
+    let mut dropped = Vec::new();
+    for (key, size, last_frame) in stored {
+        if last_frame == frame || (entries < max_entries && bytes + incoming <= max_bytes) {
+            break;
+        }
+        entries -= 1;
+        bytes -= size;
+        dropped.push(key);
+    }
+    dropped
+}
+
 /// Resolves [`ImageSource`]s to drawable bind groups: decodes and caches an
 /// `Encoded` source's texture on first use (keyed by its `cache_key`), and
 /// looks up a `Host` source's already-registered texture by handle.
@@ -501,6 +536,7 @@ pub(crate) struct ImageTextures {
     // re-runs its full decode attempt every single frame forever instead of
     // once (#331).
     decoded: HashMap<u64, Option<DecodedTexture>>,
+    pictures: HashMap<PictureKey, DecodedTexture>,
     frame: u64,
     pub(super) allocated_bytes: u64,
     pub(super) referenced_bytes: u64,
@@ -521,6 +557,7 @@ impl ImageTextures {
             bind_group_layout: image_bind_group_layout(device),
             sampler: image_sampler(device),
             decoded: HashMap::new(),
+            pictures: HashMap::new(),
             frame: 0,
             allocated_bytes: 0,
             referenced_bytes: 0,
@@ -578,6 +615,63 @@ impl ImageTextures {
         self.host.remove(&handle);
     }
 
+    /// Start a frame without starting the byte counts again, for the
+    /// windowed renderer: textures of this frame are not thrown out.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // No window of its own.
+    pub(super) fn next_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    fn picture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        key: PictureKey,
+    ) -> Option<&wgpu::BindGroup> {
+        if !self.pictures.contains_key(&key) {
+            let max_side = device.limits().max_texture_dimension_2d;
+            let bytes = u64::from(width) * u64::from(height) * 4;
+            let fits = (1..=max_side).contains(&width) && (1..=max_side).contains(&height);
+            if !fits || rgba.len() as u64 != bytes {
+                return None;
+            }
+            let stored = self
+                .pictures
+                .iter()
+                .map(|(key, texture)| (*key, texture.bytes, texture.last_frame))
+                .collect();
+            for old in pictures_to_drop(
+                stored,
+                bytes,
+                self.frame,
+                MAX_PICTURE_TEXTURES,
+                MAX_PICTURE_TEXTURE_BYTES,
+            ) {
+                if let Some(texture) = self.pictures.remove(&old) {
+                    self.cached_bytes -= texture.bytes;
+                }
+            }
+            let view = upload_rgba8_srgb(device, queue, width, height, rgba);
+            let texture = DecodedTexture {
+                bind_group: self.build_bind_group(device, &view),
+                bytes,
+                last_frame: 0,
+            };
+            self.allocated_bytes += bytes;
+            self.cached_bytes += bytes;
+            self.pictures.insert(key, texture);
+        }
+        let texture = self.pictures.get_mut(&key)?;
+        if texture.last_frame != self.frame {
+            self.referenced_bytes += texture.bytes;
+            texture.last_frame = self.frame;
+        }
+        Some(&texture.bind_group)
+    }
+
     pub(super) fn begin_frame(&mut self) {
         self.frame += 1;
         self.allocated_bytes = 0;
@@ -604,6 +698,13 @@ impl ImageTextures {
     ) -> Option<&wgpu::BindGroup> {
         match source {
             ImageSource::Host(handle) => self.host.get(handle),
+            ImageSource::Pixels {
+                width,
+                height,
+                rgba,
+                cache_key,
+                ..
+            } => self.picture(device, queue, *width, *height, rgba, *cache_key),
             ImageSource::Encoded {
                 encoding,
                 bytes,
@@ -611,8 +712,9 @@ impl ImageTextures {
             } => {
                 if !self.decoded.contains_key(cache_key) {
                     if self.decoded.len() >= DECODED_TEXTURE_CACHE_CAP {
+                        let freed: u64 = self.decoded.values().flatten().map(|t| t.bytes).sum();
                         self.decoded.clear();
-                        self.cached_bytes = 0;
+                        self.cached_bytes -= freed;
                     }
                     let decoded =
                         decode_and_upload_image(device, queue, encoding, bytes).map(|view| {
@@ -694,6 +796,21 @@ mod tests {
             corner_radii: CornerRadii::all(radius),
             source: ImageSource::Host(1),
         }
+    }
+
+    #[test]
+    fn pictures_leave_oldest_first_and_never_from_the_current_frame() {
+        let ids = mikui_text::FontIdAllocator::new();
+        let face = ids.allocate().unwrap();
+        let key = |glyph| (face, glyph, 64);
+        let stored = vec![(key(1), 10, 3), (key(2), 10, 1), (key(3), 10, 4)];
+        assert_eq!(pictures_to_drop(stored.clone(), 10, 4, 8, 30), [key(2)]);
+        // Over the count: room is made for one more.
+        assert_eq!(
+            pictures_to_drop(stored.clone(), 1, 4, 2, 100),
+            [key(2), key(1)]
+        );
+        assert_eq!(pictures_to_drop(stored, 100, 4, 8, 30), [key(2), key(1)]);
     }
 
     #[test]

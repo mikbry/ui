@@ -1070,7 +1070,10 @@ struct WgpuAppState {
 fn default_text_system() -> Arc<dyn TextSystem> {
     #[cfg(feature = "slug")]
     {
-        crate::default_fonts::shared().0
+        let system = crate::default_fonts::shared().0;
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::attach_system_fonts(system.as_ref());
+        system
     }
     #[cfg(not(feature = "slug"))]
     {
@@ -1407,6 +1410,8 @@ impl WgpuApp {
     /// Pair a Slug system with its ids by calling
     /// [`WgpuApp::set_slug_font_id`] (and the bold/medium setters) afterwards.
     pub fn set_text_system(&mut self, text_system: Arc<dyn TextSystem>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::attach_system_fonts(text_system.as_ref());
         self.text_system = text_system;
         #[cfg(feature = "slug")]
         {

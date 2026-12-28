@@ -1779,10 +1779,13 @@ impl NativeFrame {
         // for its own hinting key, computed fresh every frame exactly like
         // every other per-frame use below.
         let device_pixel_ratio = width as f32 / scene.viewport.width.max(1.0);
+        // Glyph pictures drawn by this frame stay until the next one.
+        self.image_textures.next_frame();
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
             || self.slug_font_id_medium.is_some()
+            || text_system.has_system_fonts()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text_in(
