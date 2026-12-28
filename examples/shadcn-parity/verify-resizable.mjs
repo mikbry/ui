@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {changeLanguage} from './language-picker.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const rows = JSON.parse(readFileSync(new URL('./viewer-resizable-rows.json', import.meta.url)));
@@ -158,13 +159,7 @@ try {
   }
   await withPage(`${origin}/mikui.html?component=resizable`, async cdp => {
     await delay(350);
-    const previous = await evaluate(cdp, 'performance.timeOrigin');
-    await evaluate(cdp, `(() => {
-      const select = document.querySelector('.sample-id-rtl select');
-      select.value = 'en';
-      select.dispatchEvent(new Event('change', {bubbles: true}));
-    })()`);
-    await waitForPaneReload(cdp, previous, 'en');
+    await changeLanguage(cdp, 'en');
     assert.equal(await evaluate(cdp, `document.querySelector('.sample-id-rtl').textContent.includes('Three')`), true);
   });
 

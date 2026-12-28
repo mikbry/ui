@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {LANGUAGE_NAMES, changeLanguage} from './language-picker.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-native-select-rows.json', import.meta.url)));
@@ -12,7 +13,6 @@ const labels = {
   ar: ['اختر الحالة', 'مهام', 'قيد التنفيذ', 'منجز', 'ملغي'],
   he: ['בחר סטטוס', 'לעשות', 'בתהליך', 'הושלם', 'בוטל'],
 };
-const languageNames = {en: 'English', he: 'Hebrew (עברית)'};
 const statusOptions = language => ['', 'todo', 'in-progress', 'done', 'cancelled']
   .map((value, i) => [value, labels[language][i], null]);
 const fruits = first => [
@@ -81,15 +81,14 @@ async function verify(cdp, host, width, theme) {
     await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
   }
 
-  async function state(row, languageSelector = false) {
+  async function state(row) {
     if (gpu) {
       const {parts, origin, focus} = await canvas(`({
         parts: JSON.parse(m.debug_example_controls()),
         origin: document.querySelector('canvas').getBoundingClientRect().toJSON(),
         focus: Array.from(m.debug_focused_control_center()),
       })`);
-      const part = parts.find(part => part.kind === 'select' && part.example === row &&
-        (part.id === 'language-selector') === languageSelector);
+      const part = parts.find(part => part.kind === 'select' && part.example === row && part.id !== 'language-selector');
       if (!part) return null;
       const rect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
       return {
@@ -98,8 +97,7 @@ async function verify(cdp, host, width, theme) {
           Math.abs(focus[1] - part.y - part.height / 2) < 1,
       };
     }
-    const target = languageSelector ? (reference ? '[data-name="language-selector"]' : '#language-selector select')
-      : 'select[data-slot="native-select"]:not(#language-selector select)';
+    const target = 'select[data-slot="native-select"]';
     const selector = `[data-example="${row}"] ${target}, .sample-id-${row} ${target}`;
     return read(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
@@ -128,35 +126,16 @@ async function verify(cdp, host, width, theme) {
       : control.x + control.width - control.icon.x - control.icon.width;
     assert.ok(Math.abs(inset - 10) < 1, `${context} ${row} logical icon inset: ${inset}`);
   };
-  const focus = (row, selector = false) => until(() => state(row, selector), control => control?.focused, `${row} focus`);
+  const focus = row => until(() => state(row), control => control?.focused, `${row} focus`);
   const selected = (row, value) => until(() => state(row), control => control?.value === value, `${row} selects ${value}`);
-  const opened = (row, selector = false) => until(() => state(row, selector), control => control?.open && control.rows?.length > 0, `${row} popup`);
+  const opened = row => until(() => state(row), control => control?.open && control.rows?.length > 0, `${row} popup`);
   const highlighted = (row, index) => until(() => state(row), control => control?.open && control.highlighted === index,
     `${row} highlights option ${index}`);
   const option = (control, label) => control.rows.find(item => item.label === label);
 
-  async function changeLanguage(language) {
-    const previousOrigin = reference ? null : await read('performance.timeOrigin');
-    const name = languageNames[language];
-    const control = await until(() => state('rtl', true), part => part?.width > 0, 'language picker');
-    if (gpu) {
-      await click(control);
-      await click(option(await opened('rtl', true), name));
-    } else if (reference) {
-      await click(control);
-      const bounds = await until(() => read(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        const node = Array.from(document.querySelectorAll('[role="option"]'))
-          .find(node => node.textContent.trim() === ${JSON.stringify(name)});
-        const rect = node?.getBoundingClientRect();
-        done(rect && node.contains(document.elementFromPoint(rect.x+rect.width/2, rect.y+rect.height/2)) ? rect.toJSON() : null);
-      })))`),
-      rect => rect?.width > 0, `${name} option`);
-      await click(bounds);
-    } else {
-      await read('document.querySelector("#language-selector select").focus()');
-      await key(name[0].toLowerCase());
-    }
-    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
+  async function showLanguage(language) {
+    const name = LANGUAGE_NAMES[language];
+    await changeLanguage(cdp, language);
     const translated = await until(() => state('rtl'), part => part?.options?.[0]?.label === labels[language][0], `${name} live switch`);
     checkOptions(translated, statusOptions(language), 'rtl');
     checkDirection(translated, language === 'en' ? 'ltr' : 'rtl', name);
@@ -336,15 +315,15 @@ async function verify(cdp, host, width, theme) {
   assert.ok(!disabled.focused && !disabled.open, `${context} disabled control rejects pointer and keyboard`);
   if (gpu && (await state('invalid')).open) await key('Escape');
 
-  await changeLanguage('en');
+  await showLanguage('en');
   await pickEnglishStatus('Todo');
   await selected('rtl', 'todo');
-  assert.equal((await changeLanguage('he')).value, 'todo', `${context} selected value after changing locale`);
+  assert.equal((await showLanguage('he')).value, 'todo', `${context} selected value after changing locale`);
   await paneSettings();
-  assert.equal((await changeLanguage('en')).value, 'todo', `${context} selected value after switching back`);
+  assert.equal((await showLanguage('en')).value, 'todo', `${context} selected value after switching back`);
   await pickEnglishStatus('Select status');
   await selected('rtl', '');
-  assert.equal((await changeLanguage('he')).value, '', `${context} empty value survives a locale change`);
+  assert.equal((await showLanguage('he')).value, '', `${context} empty value survives a locale change`);
   await paneSettings();
   if (gpu && width === 840) {
     // Clip inside this document independently of the browser and iframe.

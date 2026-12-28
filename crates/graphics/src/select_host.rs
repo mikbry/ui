@@ -10,6 +10,8 @@ use mikui_core::components::select::{
 };
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 
+use crate::components::{scroll_area_regions, ScrollAreaViewport};
+use crate::scroll::ScrollState;
 use crate::types::{Point, Rect};
 use crate::walker::select_list::{arrow_rect, arrows};
 use crate::walker::NodeLayout;
@@ -50,7 +52,7 @@ struct Held {
     trigger: NodeId,
     from_trigger: bool,
     /// The item a press inside the list went down on.
-    item: Option<usize>,
+    item: Option<select::ListItem>,
     opening: bool,
     at_ms: f64,
     travel: f32,
@@ -61,6 +63,86 @@ struct Arrow {
     trigger: NodeId,
     up: bool,
     next_ms: f64,
+}
+
+/// A held scrollbar thumb of a list, for a host without one drag for every
+/// scroll area.
+pub struct ListThumb {
+    viewport: NodeId,
+    state: ScrollState,
+}
+
+impl ListThumb {
+    /// The thumb of the open list of `trigger` that is under `point`.
+    pub fn press(
+        tree: &AppTree,
+        trigger: NodeId,
+        viewports: &HashMap<NodeId, ScrollAreaViewport>,
+        frame: &ListFrame<'_>,
+        min_len: f32,
+        point: Point,
+    ) -> Option<Self> {
+        let viewport = viewport_of(tree, trigger)?;
+        if hides_scrollbar(tree, viewport) {
+            return None;
+        }
+        let area = viewports.get(&viewport)?;
+        let content = *frame.content_lens.get(&viewport)?;
+        let mut state = ScrollState::new(content, area.rect.size.height);
+        state.scroll_to(frame.offsets.get(&viewport).copied().unwrap_or(0.));
+        if !state.is_scrollable() {
+            return None;
+        }
+        let regions = scroll_area_regions(
+            area.rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            area.corner_radius,
+            &state,
+            min_len,
+        );
+        if !crate::types::rect_contains(regions.thumb_rect, point) {
+            return None;
+        }
+        let top = regions.track_rect.origin.y;
+        state.begin_drag(
+            point.y - top,
+            regions.thumb_rect.origin.y - top,
+            regions.thumb_rect.size.height,
+        );
+        Some(Self { viewport, state })
+    }
+
+    /// Scroll with the pointer at `point`. Returns whether the list is still
+    /// there to scroll.
+    pub fn drag(
+        &mut self,
+        viewports: &HashMap<NodeId, ScrollAreaViewport>,
+        frame: &mut ListFrame<'_>,
+        min_len: f32,
+        point: Point,
+    ) -> bool {
+        let (Some(area), Some(&content)) = (
+            viewports.get(&self.viewport),
+            frame.content_lens.get(&self.viewport),
+        ) else {
+            return false;
+        };
+        self.state.set_extent(content, area.rect.size.height);
+        let regions = scroll_area_regions(
+            area.rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            area.corner_radius,
+            &self.state,
+            min_len,
+        );
+        self.state.drag_to(
+            regions.track_rect.size.height,
+            regions.thumb_rect.size.height,
+            point.y - regions.track_rect.origin.y,
+        );
+        frame.offsets.insert(self.viewport, self.state.offset());
+        true
+    }
 }
 
 /// What a list remembers between two events.
@@ -395,7 +477,7 @@ impl ListHost {
         self.held = Some(Held {
             trigger,
             from_trigger,
-            item: item_at(tree, trigger, hit),
+            item: item_at(tree, trigger, hit).and_then(|at| select::list_item(tree, trigger, at)),
             opening,
             at_ms: now_ms,
             travel: 0.,
@@ -423,11 +505,11 @@ impl ListHost {
         let held = self.held.take()?;
         let trigger = held.trigger;
         if !held.from_trigger {
-            let over = hit.and_then(|hit| item_at(tree, trigger, hit));
-            return Some(
-                over.filter(|_| over == held.item)
-                    .and_then(|index| select::select(tree, trigger, index)),
-            );
+            // A view that ran again may have put another option there.
+            let over = hit
+                .and_then(|hit| item_at(tree, trigger, hit))
+                .filter(|&at| select::list_item(tree, trigger, at) == held.item);
+            return Some(over.and_then(|index| select::select(tree, trigger, index)));
         }
         if !held.opening || !is_open(tree, trigger) {
             return Some(None);

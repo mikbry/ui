@@ -453,8 +453,10 @@ entries, highlight, choice, place and size, pointer, keys, typeahead, Escape and
 focus, the Align Item switch and a language change. It compares geometry and
 state, not pixels. Where the reference leaves a trigger without a name, ours has
 one. CI runs it as a blocking check. The other examples with a Select are
-covered by their component's `verify-*.mjs`. The language picker is not this
-Select yet.
+covered by their component's `verify-*.mjs`.
+
+The language picker of the RTL examples is this Select too. The checks change
+the language with real input on it, through `language-picker.mjs`.
 
 `node verify-select-behaviour.mjs` runs the same keys and pointer input on the
 reference's Select and on ours and compares the state after every step: open,

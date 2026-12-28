@@ -135,7 +135,8 @@ All seven [rows](viewer-select-rows.json) are registered and use `Select::new()`
 - In Field RTL the reference's trigger shows the items' untranslated labels and its list the translated ones; ours shows the translated ones in both.
 - The reference leaves most triggers without a name; ours are named.
 - Pagination's page sizes cannot be asked to align to the start of the trigger, as the reference's do when the list is not over it.
-- The language picker is not this Select yet, and Message Scroller's Animation example shows a Dropdown Menu in its place, from inside its component.
+- The language picker of the RTL examples is this Select. A change of language still loads the DOM and WebGPU panes again, so the picker loses the focus there, which the reference's keeps.
+- Message Scroller's Animation example shows a Dropdown Menu in place of a Select, from inside its component.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
 
 ### Separator

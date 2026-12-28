@@ -112,6 +112,9 @@ export async function checkField({ evaluate, send, origin }) {
       assert(await evaluate('document.activeElement.value.includes("Hi\\nAda")'));
       await key('Tab', 9);
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
+      // From another control, so that the label itself has to move the focus.
+      await evaluate(`email.focus()`);
+      assert(await evaluate('document.activeElement === email'));
       await click('label[for=profile-language]');
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       const select = () => evaluate(`(() => {
@@ -119,6 +122,8 @@ export async function checkField({ evaluate, send, origin }) {
         return { open: trigger.getAttribute('aria-expanded') === 'true', shown: trigger.textContent.trim(),
           focused: document.activeElement === trigger };
       })()`);
+      const submitted = () => evaluate(
+        `host.querySelector('#profile-language').parentElement.querySelector('[data-slot=select-input]').value`);
       const before = await select();
       // Its label focuses a Select and leaves the list closed.
       assert.deepEqual(before, { open: false, shown: before.shown, focused: true });
@@ -129,6 +134,8 @@ export async function checkField({ evaluate, send, origin }) {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: letter, code, text: letter });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code });
       assert.deepEqual(await select(), { open: false, shown: next, focused: true });
+      // What a form would get is the option shown, whose value is its place.
+      assert.equal(await submitted(), String(['English', 'French'].indexOf(next)));
       await key('Tab', 9);
       assert(await evaluate('document.activeElement.matches("#profile-visibility input:checked")'));
       const radio = await evaluate('document.activeElement.labels[0].textContent');

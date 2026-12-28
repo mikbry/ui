@@ -24,7 +24,6 @@
   {"component": "input", "panes": ["dom"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 16px/400"]},
   {"component": "input-group", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12.8px/500 for 14px/500"]},
   {"component": "input-otp", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/500"]},
-  {"component": "picker", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["13px/400 for 14px/400"]},
   {"component": "input-otp", "panes": ["gpu"], "cause": "the digits are one text here; the reference draws each in its slot and its input is transparent", "texts": ["123456"]},
   {"component": "input-group", "panes": ["gpu"], "cause": "the column is as wide as its content, and a canvas text field counts as wide as its placeholder, not as a browser input does: 261 px here and 295 px in the reference, so this field is too narrow for its placeholder", "boxes": ["جاري حفظ التغييرات..."]},
   {"component": "combobox", "panes": ["dom-gpu"], "cause": "the canvas paints the placeholder twice", "texts": ["أضف فئات", "הוסף קטגוריות"]},

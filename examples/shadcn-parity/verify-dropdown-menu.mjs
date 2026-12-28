@@ -118,7 +118,8 @@ async function verify(cdp, host) {
   }
   async function open(id) {
     const current=await depth(0);
-    const triggers=controls(current,null);
+    // The language picker of the RTL row is a Select, not a menu.
+    const triggers=controls(current,null).filter(c=>c.slot!=='select-trigger');
     assert.equal(triggers.length,rows.length,host+' trigger count');
     await input(triggers[rows.findIndex(row=>row.id===id)]);
     const menu=await depth(1);

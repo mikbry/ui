@@ -4,7 +4,7 @@
 use super::{now_ms, CanvasApp};
 use mikui_core::components::overlay::{self, Input};
 use mikui_core::components::select;
-use mikui_graphics::select_host::{self, ListFrame, ListHost, Press};
+use mikui_graphics::select_host::{self, ListFrame, ListHost, ListThumb, Press};
 use mikui_graphics::Point;
 use mikui_runtime::{NodeId, NodeKind};
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -12,6 +12,8 @@ use wasm_bindgen::{closure::Closure, JsCast};
 #[derive(Default)]
 pub(super) struct Lists {
     host: ListHost,
+    /// The list's scrollbar thumb, while it is held.
+    thumb: Option<ListThumb>,
     /// The pointer whose press the list holds.
     pointer: Option<i32>,
     /// That pointer is a finger inside the list, which must not pan the page.
@@ -51,7 +53,12 @@ impl CanvasApp {
 
     /// A primary press. Returns whether it went no further than the list.
     pub(super) fn list_press(&mut self, point: Point, pointer: i32, touch: bool) -> bool {
-        if self.lists.host.holding() && self.lists.pointer != Some(pointer) {
+        if (self.lists.host.holding() || self.lists.thumb.is_some())
+            && self.lists.pointer != Some(pointer)
+        {
+            return true;
+        }
+        if self.list_thumb_press(point, pointer, touch) {
             return true;
         }
         let hit = self.list_hit(point);
@@ -82,6 +89,49 @@ impl CanvasApp {
         true
     }
 
+    /// A press on the open list's scrollbar thumb drags it and reaches no
+    /// option.
+    fn list_thumb_press(&mut self, point: Point, pointer: i32, touch: bool) -> bool {
+        let Some((trigger, _)) = self.open_list() else {
+            return false;
+        };
+        let min_len = self.theme.scrollbar().min_thumb_len;
+        let thumb = ListThumb::press(
+            self.core.tree(),
+            trigger,
+            &self.scroll_viewports,
+            &frame!(self),
+            min_len,
+            point,
+        );
+        if thumb.is_none() {
+            return false;
+        }
+        self.lists.host.cancel();
+        self.lists.thumb = thumb;
+        self.lists.pointer = Some(pointer);
+        self.lists.touching = touch;
+        let _ = self.canvas.set_pointer_capture(pointer);
+        true
+    }
+
+    /// Move a held thumb. Returns whether `pointer` holds one.
+    pub(super) fn list_drag(&mut self, point: Point, pointer: i32, buttons: u16) -> bool {
+        if self.lists.pointer != Some(pointer) {
+            return false;
+        }
+        let min_len = self.theme.scrollbar().min_thumb_len;
+        let Some(thumb) = self.lists.thumb.as_mut() else {
+            return false;
+        };
+        let held = buttons & 1 != 0
+            && thumb.drag(&self.scroll_viewports, &mut frame!(self), min_len, point);
+        if !held {
+            self.list_cancel();
+        }
+        true
+    }
+
     /// Whether `pointer` is the one whose press the list holds.
     pub(super) fn list_holds(&self, pointer: i32) -> bool {
         self.lists.pointer == Some(pointer)
@@ -92,6 +142,9 @@ impl CanvasApp {
         self.lists.pointer = None;
         self.lists.touching = false;
         let _ = self.canvas.release_pointer_capture(pointer);
+        if self.lists.thumb.take().is_some() {
+            return;
+        }
         // A finger that scrolled the list chooses nothing.
         if self.finish_overlay_gesture(point, pointer) {
             self.lists.host.cancel();
@@ -132,6 +185,7 @@ impl CanvasApp {
     /// Forget a gesture that will not end.
     pub(super) fn list_cancel(&mut self) {
         self.lists.host.cancel();
+        self.lists.thumb = None;
         self.lists.pointer = None;
         self.lists.touching = false;
     }

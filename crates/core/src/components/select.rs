@@ -18,9 +18,10 @@ mod list;
 pub mod position;
 
 pub use list::{
-    anchor_option, hover, is_placeholder, list_items, list_panel, list_placement, list_state,
-    list_touched, list_trigger, release_on_item, release_outside, resolve_list, set_list_metrics,
-    set_list_state, set_list_touch, ListMetrics, ListState,
+    anchor_option, built_value, hover, is_placeholder, list_item, list_items, list_panel,
+    list_placement, list_state, list_touched, list_trigger, release_on_item, release_outside,
+    resolve_list, set_list_metrics, set_list_state, set_list_touch, ListItem, ListMetrics,
+    ListState,
 };
 pub(crate) use list::{project, shown, ListPanel};
 
@@ -169,8 +170,10 @@ impl SelectOption {
     }
 
     /// A listed item without a value, such as "Select a fruit". Choosing it
-    /// shows its label as a placeholder and the form value is empty. On a
-    /// native Select it is an ordinary option with an empty value.
+    /// shows its label as a placeholder and is no choice: a form is sent
+    /// nothing for the Select. Use [`new`](Self::new) with an empty value to
+    /// send an empty one. On a native Select it is an ordinary option with an
+    /// empty value.
     pub fn without_value(label: impl Into<String>) -> Self {
         Self {
             unselected: true,
@@ -649,6 +652,9 @@ impl LowerToTree for Select {
             tree.declare_ids::<super::field::FieldTarget>(root);
         }
         declare(tree, id, given, identities);
+        if !native {
+            list::keep_built(tree, id);
+        }
         Ok(if native { id } else { root })
     }
 }
@@ -945,8 +951,12 @@ pub fn reset(tree: &mut AppTree, id: NodeId) {
     if type_name != "select" || props.get("default_selected").is_none() {
         return;
     }
+    let built = list::built_choice(tree, id);
     let mut props = props.clone();
-    props["selected"] = props["default_selected"].clone();
+    props["selected"] = match built {
+        Some(index) => json!(index),
+        None => props["default_selected"].clone(),
+    };
     props["highlighted"] = props["selected"].clone();
     props["open"] = json!(false);
     tree.set_custom_props(id, &props);
