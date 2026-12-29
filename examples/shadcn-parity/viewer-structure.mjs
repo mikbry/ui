@@ -32,7 +32,7 @@ const ALIKE = 4;
 const ABSENT = 6;
 // Parts that are a missing one without a partner even when they paint nothing;
 // and those that the canvas inspection can name, which names no other.
-const INTERACTIVE = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'tab', 'menuitem', 'option']);
+export const INTERACTIVE = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'tab', 'menuitem', 'option']);
 const CANVAS_NAMED = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'option']);
 // Wrappers that paint nothing of their own, by kind or as the read states it
 // (`bare`): one without a partner is not a missing part.
@@ -339,7 +339,7 @@ export function beyond(result, before) {
 
 // ---- pairing ----
 
-const reading = (a, b) => (Math.abs(cy(a) - cy(b)) > LINE ? cy(a) - cy(b) : a.x - b.x);
+export const reading = (a, b) => (Math.abs(cy(a) - cy(b)) > LINE ? cy(a) - cy(b) : a.x - b.x);
 
 function linesOf(texts) {
   const lines = [];
@@ -702,6 +702,26 @@ function pairControls(reference, pane, texts, canvas, notCompared, unnamed, know
   return { pairs, missing, extra };
 }
 
+/**
+ * The parts of two reads as `compareStructure` pairs them, each `[reference, pane, name]`,
+ * for a change in time. The canvas names no part that does not act, as the thumb of a
+ * switch: one is paired with what the canvas paints without a name, as between two DOM panes.
+ * `known` are pairs of controls that are certain, as the two that were clicked.
+ */
+export function partPairs(reference, pane, known = []) {
+  const silent = () => {};
+  const texts = pairTexts(reference.texts, pane.texts, pane.canvas, silent).pairs;
+  const { pairs } = pairControls(reference.controls, pane.controls, texts, pane.canvas, silent, [pane.unnamed, reference.unnamed], known);
+  if (pane.canvas) {
+    const taken = new Set(pairs.flat());
+    nearest(reference.controls.filter(c => !taken.has(c) && !INTERACTIVE.has(c.kind) && !c.bare), pane.unnamed ?? [], pairs, DRAWN_NEAR, sameSize);
+  }
+  return [
+    ...texts.map(([a, b]) => [a, b, textName(a)]),
+    ...pairs.map(([a, b]) => [a, b, controlName(a.kind ? a : b, a.kind ? reference.controls : pane.controls)]),
+  ];
+}
+
 // ---- findings ----
 
 const quoted = text => `"${text.length > 40 ? `${text.slice(0, 39)}…` : text}"`;
@@ -1028,6 +1048,9 @@ export function compareStructure(reference, read, ink = null) {
   return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
 }
 
+// The findings of viewer-motion.mjs, stated as what each side does.
+const IN_TIME = ['moves', 'duration', 'curve'];
+
 /** A finding in plain words. */
 export function describeFinding({ part, property, expected, actual }) {
   const is = /^\d/.test(part) ? 'are' : 'is';
@@ -1035,6 +1058,7 @@ export function describeFinding({ part, property, expected, actual }) {
   if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
   if (property === 'place') return `${part} ${actual}`;
   if (property === INK) return `${part} ${is} ${actual}`;
+  if (IN_TIME.includes(property)) return `${part} ${actual}; the reference ${expected}`;
   return `${part}: ${property} is ${actual}, in the reference ${expected}`;
 }
 

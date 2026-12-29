@@ -337,6 +337,50 @@ try {
     named(await barsOf(`${vertical} { width: 20px !important }`), 'thickness', f => f.actual === 2 * f.expected);
   });
 
+  // The reference as the pane, its switches changed: what is read after a click, on a clock that stands still.
+  const motionOf = async css => {
+    const got = await run({ components: ['switch'], renderers: ['dom'], reads: true, dom: css ? { script: style(css) } : {} });
+    const list = got.structure.filter(r => r.state === 'motion');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    const folder = join(got.outDir, 'reads', 'switch');
+    return {
+      findings: list.find(r => r.example === 'demo').findings.map(describeFinding),
+      all: list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)),
+      reads: readdirSync(folder).filter(name => name.includes('-motion-')).sort().map(name => [name, readFileSync(join(folder, name), 'utf8')]),
+    };
+  };
+  const PARTS = '[data-slot="switch"], [data-slot="switch-thumb"]';
+
+  check('a switch without its transition is named', async () => {
+    assert.deepEqual((await motionOf(`${PARTS} { transition: none !important }`)).findings, [
+      'switch 1, colour jumps to the end at once; the reference takes 150 ms',
+      'switch-thumb 1, place jumps to the end at once; the reference takes 150 ms',
+    ]);
+  });
+
+  check('a change that a script timer makes is not compared', async () => {
+    const late = `addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      setTimeout(() => event.target.click(), 200);
+    }, true);`;
+    const got = await run({ components: ['switch'], renderers: ['dom'], dom: { script: late } });
+    const demo = got.structure.find(r => r.state === 'motion' && r.example === 'demo');
+    assert.deepEqual([demo?.findings, demo?.reason], [undefined, 'the change is driven by script timers that the test clock does not reach']);
+  });
+
+  check('a switch that takes twice as long is named, and two runs give the same numbers', async () => {
+    const slow = () => motionOf(`${PARTS} { transition-duration: 300ms !important }`);
+    const [first, second] = [await slow(), await slow()];
+    assert.deepEqual(first.findings, [
+      'switch 1, colour takes 300 ms; the reference takes 150 ms',
+      'switch-thumb 1, place takes 300 ms; the reference takes 150 ms',
+    ]);
+    assert.ok(first.reads.length > 2);
+    assert.deepEqual(second.reads, first.reads);
+    assert.deepEqual(second.all, first.all);
+  });
+
   check('a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],

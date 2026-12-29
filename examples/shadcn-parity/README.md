@@ -417,6 +417,44 @@ part, property and difference) is listed. The
 reference's bar and thumb elements are compared as bars only, not as parts, so
 the bars inside an opened panel are not compared.
 
+#### Changes over time
+
+At rest in the light theme, the first control of each example that changes where
+it stands is clicked: a switch, checkbox, radio, toggle, tab, or accordion or
+collapsible trigger. It adds one load of each pane, no pictures, and results in
+the state `motion`. Controls that open a panel over the page are not yet
+compared, and are listed.
+
+Motion is not reduced for this read, and time only moves when told: the
+reference's and DOM's animations are held and set to each time, one that repeats
+for ever left out, and the canvas page's `performance.now` and frame times are
+replaced. Read are places, sizes and colours before the click, at 0, 25, 50, 75,
+100, 150, 200, 300 and 500 ms after it and at the end. The thumb of a switch,
+which the DOM pane draws with a pseudo-element and the canvas as a shape, is
+read for this state only. Border colours are not compared over time. A control
+that the two sides size too unlike to pair, as a radio that is a row with its
+label, is the same one in order among those that act alike in the example.
+The two that were clicked are always compared with each other, and where one side
+has no labels and both have as many, all of their kind in reading order.
+
+Listed as not compared: a change that a timer of the page's scripts makes, what
+moves and has no partner, and what is gone at the end, as what closes.
+
+A part moves when its place, size or colour at 0 ms differs from the end by more
+than the limits above. Where it moves in the reference or in the pane, each
+side's way is a share of its own, from 0 to 1: another start or end is for the
+other states. A part has at most one finding, the first of:
+
+- `moves`: only one side moves it.
+- `duration`: the first time from which it stays within 0.02 of the end differs.
+- `curve`: before the reference is at its end, the share is more than 0.1 outside
+  all that the reference had in the 16 ms before.
+
+The same transition read one frame late is 0.04 off, at its end in the same
+time. A linear one is 0.16 off, and 100 or 200 ms against 150 changes the
+duration. Both limits are widened by what a read rounds off. The rules are in
+[viewer-motion.mjs](viewer-motion.mjs).
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for

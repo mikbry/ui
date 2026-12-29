@@ -18,7 +18,7 @@ export function domRows(ids) {
 }
 
 // Runs in the page, on its elements.
-function readDom(parse, paintedStyle, skip, opened, overlay) {
+function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
   const colour = (value, opacity) => {
     const [r, g, b, a] = parse([value])[0];
     return [...[r, g, b].map(v => Math.round(v * 255)), Math.round(a * opacity * 1000) / 1000];
@@ -278,6 +278,24 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     const r = placed(el);
     if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
   }
+  // For a change in time: what a pseudo-element draws, as the thumb of a switch on the DOM pane. Its place
+  // is that of its own `left` and `top`, else at the start and in the middle, moved by its translation.
+  for (const el of motion ? document.querySelectorAll('body *') : []) {
+    if (el instanceof SVGElement || !placed(el) || !shown(el)) continue;
+    for (const pseudo of ['::before', '::after']) {
+      const s = getComputedStyle(el, pseudo), own = getComputedStyle(el);
+      if (['none', 'normal'].includes(s.content) || !painted(s.backgroundColor)) continue;
+      const r = el.getBoundingClientRect(), width = parseFloat(s.width), height = parseFloat(s.height);
+      const px = (value, of) => (value.match(/-?[\d.]+(px|%)/g) ?? []).reduce((sum, term, i, all) => sum + (term.endsWith('%') ? (parseFloat(term) / 100) * of : parseFloat(term))
+        * (i && value.includes(` - ${term.replace('-', '')}`) ? -1 : 1), 0);
+      const [across = '', down = ''] = s.translate === 'none' ? [] : s.translate.split(/\s+(?![^(]*\))/);
+      const shift = new DOMMatrix(s.transform === 'none' ? undefined : s.transform);
+      const at = (side, fallback) => (s[side].endsWith('px') ? parseFloat(s[side]) : fallback);
+      const x = r.x + at('left', parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft)) + px(across, width) + shift.e;
+      const y = r.y + at('top', (r.height - height) / 2) + px(down, height) + shift.f;
+      if (width > 0 && height > 0) unnamed.push({ x, y, width, height, border: null, ground: colour(s.backgroundColor, paintedStyle(el).opacity) });
+    }
+  }
   // The panel of the control `opened`: of what paints and was not visible before (`__before`), the
   // largest of the outermost, without what covers the window and what is within the control.
   let panel = null, field = null;
@@ -366,7 +384,7 @@ function barKind() {
 }
 
 // Runs in the canvas page: what the canvas paints.
-function readCanvas(api) {
+function readCanvas(api, motion) {
   const at = document.querySelector('canvas').getBoundingClientRect();
   const place = item => ({ ...item, x: item.x + at.x, y: item.y + at.y });
   const channel = v => Math.round(v * 255);
@@ -402,6 +420,19 @@ function readCanvas(api) {
     }
   }
   const rows = JSON.parse(api.debug_example_rows()).map(place);
+  // For a change in time: the shapes of the recipes. The one with the box of a control is its
+  // background; any other, as the thumb of a switch, is drawn without a name.
+  const unnamed = [];
+  (motion ? JSON.parse(api.debug_painted_shapes()) ?? [] : []).forEach((node, n) => node.shapes.forEach((shape, i) => {
+    const [x, y, width, height] = shape.rect;
+    const alpha = (shape.fill?.[3] ?? 0) * shape.opacity * shape.layers.reduce((all, layer) => all * layer.opacity, 1);
+    if (!(width > 0 && height > 0)) return;
+    const part = place({ x, y, width, height, border: null, label: `shape ${n + 1}.${i + 1}`, ground: alpha < 0.01 ? [0, 0, 0, 0] : [...shape.fill.slice(0, 3).map(channel), Math.round(alpha * 1000) / 1000] });
+    const control = controls.find(c => ['x', 'y', 'width', 'height'].every(side => Math.abs(c[side] - part[side]) <= 1));
+    // An empty fill is a colour too, as that of a box before it is checked.
+    if (control) control.ground = alpha < 0.01 ? control.ground ?? part.ground : part.ground;
+    else if (alpha >= 0.01) unnamed.push(part);
+  }));
   // The panel of what is open: the front overlay, the open list of a Select, or the open dialog.
   // No export states that of a Context Menu or a Combobox.
   const boxed = ([x, y, width, height]) => ({ x, y, width, height });
@@ -412,12 +443,12 @@ function readCanvas(api) {
   const scrolls = api.debug_scrollbars && JSON.parse(api.debug_scrollbars()).map(({ box, track, thumb }) => ({
     box: place(box), axis: track.height >= track.width ? 'y' : 'x', bar: true, track: place(track), thumb: place(thumb),
   }));
-  return { rows, texts, controls, scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
+  return { rows, texts, controls, ...(motion && { unnamed }), scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
 }
 
-const DOM = (skip, opened, overlay) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay})`;
+const DOM = (skip, opened, overlay, motion = false) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay}, ${motion})`;
 // The rows with the texts and controls: opening or choosing can move and grow a row.
-const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay)} })`;
+const DOM_PAGE = (ids, opened, overlay, motion) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay, motion)} })`;
 
 /**
  * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
@@ -426,25 +457,26 @@ const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringi
  * `panel` and the `window`, and `atPointer` of a control that opens at the pointer.
  * On the DOM the box is that of the control's field, as the canvas states it.
  * `scrolls` are the boxes that scroll and their bars. With `bars`, which needs a
- * browser that shows its own, it also states their `barKind`.
+ * browser that shows its own, it also states their `barKind`. With `motion`, it also states what
+ * pseudo-elements draw and the shapes that the canvas paints, for a change in time.
  */
-export async function readPage(pane, rows, control = null, { bars = false } = {}) {
+export async function readPage(pane, rows, control = null, { bars = false, motion = false } = {}) {
   const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
   const open = opened && { opened, ...(control.atPointer && { atPointer: true }), window: { width: pane.width, height: pane.height } };
   const kind = bars && await pane.page.evaluate(`(${barKind})()`);
   const overlay = kind === 'overlay';
   if (!pane.canvas) {
-    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay));
+    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay, motion));
     // A control that opens at the pointer was pressed in its own middle.
     return { ...page, ...open, ...(kind && { barKind: kind }), ...(field && !control.atPointer && { opened: field }) };
   }
-  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
+  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(api => (${readCanvas})(api, ${motion}))`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
   const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened, overlay));
   return {
     canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls],
-    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(kind && { barKind: kind }),
+    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(motion && { unnamed: canvas.unnamed }), ...(kind && { barKind: kind }),
     // What the canvas has no overlay for is the page's own, as the calendar of a Date Picker.
     ...(open && { ...open, panel: canvas.panel ?? over.panel }),
   };

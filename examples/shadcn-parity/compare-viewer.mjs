@@ -18,6 +18,7 @@ import {
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
 import { domRows, readPage } from './structure-read.mjs';
+import { compareMotion, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
@@ -235,7 +236,7 @@ async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = fals
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars, scale = 1 }) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars, clock = false, scale = 1 }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -246,6 +247,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const sources = canvas ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
   sources.push(TRACK_TIMERS);
   if (bars) sources.push(NO_PAGE_BAR);
+  if (clock && canvas) sources.push(CLOCK);
   if (override.script) sources.push(override.script);
   for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
 
@@ -527,6 +529,217 @@ async function openedPane(pane, component, control, rest) {
   return state;
 }
 
+// ---- a change in time ----
+
+// The canvas takes its time from the page: it stands still from `hold` and moves when told.
+// `asked` counts the frames that are still to come.
+const CLOCK = `{
+  const real = performance.now.bind(performance), frame = requestAnimationFrame.bind(window), cancel = cancelAnimationFrame.bind(window);
+  const waiting = new Set();
+  let held = null, from = 0, ahead = 0;
+  performance.now = () => held ?? real() + ahead;
+  window.requestAnimationFrame = run => {
+    const id = frame(() => { waiting.delete(id); run(performance.now()); });
+    waiting.add(id);
+    return id;
+  };
+  window.cancelAnimationFrame = id => { waiting.delete(id); cancel(id); };
+  window.__clock = {
+    asked: () => waiting.size,
+    hold() { held = from = performance.now(); },
+    at(ms) { held = from + ms; },
+    release() { if (held !== null) ahead = held - real(); held = null; },
+  };
+}`;
+
+const FRAMES = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
+// Each animation that started since the click, `ms` after it, or after the step that first saw it.
+// One that repeats for ever is left out. One that is over is finished: a page can wait for that before
+// it removes what closed, and a paused animation past its end is neither finished nor listed.
+// Says how many it moved or finished: with none, the page is as it was.
+const ANIMATIONS_AT = ms => `(() => {
+  const seen = window.__motion ??= new Map();
+  for (const a of document.getAnimations()) if (!seen.has(a) && a.effect?.getComputedTiming().iterations !== Infinity) seen.set(a, ${ms});
+  let moved = 0;
+  for (const [a, from] of seen) {
+    if (a.playState === 'finished') continue;
+    moved++;
+    if (${ms} - from >= a.effect?.getComputedTiming().endTime) a.finish();
+    else { a.pause(); a.currentTime = ${ms} - from; }
+  }
+  return moved;
+})()`;
+const ANIMATIONS_END = `(async () => {
+  for (let i = 0; i < 5; i++) {
+    for (const a of [...window.__motion?.keys() ?? [], ...document.getAnimations()]) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
+    await ${FRAMES};
+  }
+  window.__motion = null;
+})()`;
+
+// What a control does where it stands, or that it opens a panel over the page.
+const CHANGES = index => `(el => {
+  const is = name => el.getAttribute(name), role = is('role');
+  if (is('aria-haspopup') && is('aria-haspopup') !== 'false') return { panel: true };
+  const kind = role === 'switch' || role === 'checkbox' || el.type === 'checkbox' ? role ?? 'checkbox'
+    : role === 'radio' || el.type === 'radio' ? !(el.checked || is('aria-checked') === 'true') && 'radio'
+    : role === 'tab' ? is('aria-selected') !== 'true' && 'tab'
+    : is('aria-pressed') !== null ? 'toggle'
+    : is('aria-expanded') !== null || el.localName === 'summary' || /(accordion|collapsible)-trigger/.test(el.dataset.slot ?? '') ? 'disclosure' : null;
+  return { kind: kind || null };
+})(window.__controls[${index}])`;
+
+const PANEL_LATER = 'the control opens a panel over the page, which is not yet compared in time';
+
+/**
+ * What `pane` shows of the example `id` before the click on `control`, at each of
+ * `TIMES` after it and at the end, with a clock that only moves here. `{ reason }`
+ * where the clock does not reach what changes.
+ */
+async function framesOf(pane, id, control) {
+  const { page, canvas } = pane;
+  const at = centre(control);
+  let point = null;
+  const read = async () => {
+    const page = await readPage(pane, pane.rows, null, { motion: true });
+    const got = exampleRead(page, id);
+    if (!got) throw new PaneError('row missing');
+    const row = page.rows.find(r => r.id === id);
+    point ??= { x: at.x - row.x, y: at.y - row.y };
+    return got;
+  };
+  const wait = () => (canvas ? pane.settle() : page.evaluate(FRAMES));
+  const { x, y } = at;
+  await mouse(page, 'mouseMoved', x, y);
+  await sleep(60);
+  await pane.settle();
+  const before = await read();
+  try {
+    await (canvas ? page.evaluate('window.__clock.hold()') : page.send('Animation.setPlaybackRate', { playbackRate: 0 }));
+    for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) await mouse(page, type, x, y, { button: 'left', buttons, clickCount: 1 });
+    await wait();
+    // What a timer of the page's scripts changes would be read as motion, at whatever time the run is
+    // slow enough to meet it: the clock stands until the short timers have run.
+    const still = async () => JSON.stringify([await read(), canvas ? 0 : await page.evaluate('document.getAnimations().length')]);
+    const clicked = await still();
+    await sleep(100);
+    for (let i = 0; i < 18 && await page.evaluate('window.__timers.size'); i++) await sleep(50);
+    await wait();
+    if (await still() !== clicked) return { reason: SCRIPTED };
+    // With nothing left that the clock moves, a read would only repeat the one before.
+    const frames = [];
+    for (const ms of TIMES) {
+      const moves = await page.evaluate(canvas ? `window.__clock.at(${ms}), window.__clock.asked()` : ANIMATIONS_AT(ms));
+      if (moves || !ms) await wait();
+      frames.push(moves || !ms ? await read() : frames.at(-1));
+    }
+    await (canvas ? page.evaluate('window.__clock.at(5000)') : page.evaluate(ANIMATIONS_END));
+    await wait();
+    const end = await read();
+    // What a timer of the page's scripts still changes, the clock does not reach.
+    await sleep(SCRIPT_WAIT);
+    await wait();
+    if (JSON.stringify(await read()) !== JSON.stringify(end)) return { reason: SCRIPTED };
+    return { before, frames, end, clicked: point };
+  } finally {
+    await (canvas ? page.evaluate('window.__clock.release()') : page.send('Animation.setPlaybackRate', { playbackRate: 1 }));
+    await park(page);
+  }
+}
+const SCRIPT_WAIT = 300;
+const SCRIPTED = 'the change is driven by script timers that the test clock does not reach';
+
+/**
+ * The control of `pane` where its box is too unlike for `findControl`, as a radio that is a row with
+ * its label: the same one in order among those that act alike in the row, where both have as many.
+ */
+function inOrderControl({ row, acts, nth, of }, pane, controls) {
+  const paneRow = pane.rows.find(r => r.id === row.id);
+  const alike = controls.filter(c => (pane.canvas ? paneRow && contains(paneRow, centre(c)) && c.kind === (acts === 'switch' ? 'toggle' : acts) : c.row === row.id && c.acts === acts));
+  return alike.length === of ? alike[nth] : null;
+}
+
+/** The first control of each example that changes in place, clicked, in the light theme: one load of each pane. */
+async function motionJob(context, worker, job, out) {
+  const { component, theme, renderers, rows } = job;
+  const wanted = (renderer, id) => context.wants(renderer, component, id, theme, 'rest');
+  const targets = [], seen = new Map(), frames = new Map();
+  // A control that opens a panel is listed with whatever the example's result is.
+  const state = (renderer, id, result) => out.structure.push({ component, example: id, theme, renderer, state: MOTION, ...result,
+    ...(result.findings && seen.has(id) && { notCompared: [...result.notCompared, { reason: seen.get(id), count: 1 }] }) });
+  for (const pane of ['reference', ...renderers]) {
+    const reference = pane === 'reference';
+    const todo = reference ? targets : targets.filter(t => wanted(pane, t.row.id) && !frames.get(t).reason);
+    if (!reference && !todo.length) continue;
+    const page = await worker.page();
+    // Motion is reduced in every other read, and again once this one is done.
+    const motion = value => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+    try {
+      await motion('no-preference');
+      let loaded = null;
+      const load = async () => loadPane(context, page, pane, { ...job, clock: true });
+      try { loaded = await load(); }
+      catch (error) {
+        const reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${MOTION}:`);
+        if (reference) for (const renderer of renderers) for (const { id } of rows) { if (wanted(renderer, id)) state(renderer, id, { reason: `reference: ${reason}` }); }
+        else for (const t of todo) state(pane, t.row.id, { reason });
+        if (reference) return;
+        continue;
+      }
+      if (reference) {
+        const controls = await loaded.controls();
+        for (const row of loaded.rows) {
+          const own = controls.filter(c => c.row === row.id);
+          for (const control of own) {
+            const { kind, panel } = await page.evaluate(CHANGES(control.index));
+            if (panel) seen.set(row.id, PANEL_LATER);
+            if (!kind) continue;
+            const alike = own.filter(c => c.acts === control.acts);
+            targets.push({ row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control), acts: control.acts, nth: alike.indexOf(control), of: alike.length });
+            break;
+          }
+        }
+        for (const renderer of renderers) {
+          for (const id of seen.keys()) if (wanted(renderer, id) && !targets.some(t => t.row.id === id)) state(renderer, id, { findings: [], notCompared: [] });
+        }
+      }
+      for (const target of todo) {
+        if (context.expired()) {
+          if (reference) frames.set(target, { reason: BUDGET });
+          else state(pane, target.row.id, { reason: BUDGET });
+          continue;
+        }
+        const id = target.row.id;
+        let got;
+        try {
+          const find = async () => {
+            // An example that opened above it has moved the rows.
+            loaded.rows = (await readPage(loaded, loaded.rows)).rows;
+            const controls = await loaded.controls();
+            return findControl(target, loaded, controls) ?? inOrderControl(target, loaded, controls);
+          };
+          let control = await find();
+          // An example that opened above it can push it out of the window.
+          if (!control || centre(control).y >= loaded.height) {
+            loaded = await load();
+            control = await find();
+          }
+          if (!control) throw new PaneError(`control not found in ${PANE_NAMES[pane]}`);
+          got = await framesOf(loaded, id, control);
+        } catch (error) { got = { reason: reasonOf(error, loaded.where) }; }
+        if (context.options.reads && !got.reason) out.reads.set(`${component}/${id}-${theme}-${MOTION}-${pane}`, { component, example: id, theme, state: MOTION, pane, ...got });
+        if (reference) frames.set(target, got);
+        else state(pane, id, got.reason ? { reason: got.reason } : compareMotion(frames.get(target), got));
+      }
+      if (reference) {
+        for (const [target, got] of frames) {
+          if (got.reason) for (const renderer of renderers) { if (wanted(renderer, target.row.id)) state(renderer, target.row.id, { reason: `reference: ${got.reason}` }); }
+        }
+      }
+    } finally { if (!page.dead) await motion('reduce'); }
+  }
+}
+
 // ---- jobs ----
 
 /** What a result about every control in a job's pane is filed under. */
@@ -748,6 +961,8 @@ async function barsJob(context, worker, job, out) {
 /** The state of a read at this scale: at rest, in the light theme, for ink and edges alone. */
 const INK_SCALE = 2;
 const INK_STATE = `rest-${INK_SCALE}x`;
+/** The state of a read over time, after a click: at rest, in the light theme, without pictures. */
+const MOTION = 'motion';
 
 /** Rows at rest at two device pixels per CSS pixel: one more load of each pane, and no pictures. */
 async function inkJob(context, worker, job, out) {
@@ -973,6 +1188,10 @@ export async function runComparison(input = {}) {
         const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
         if (wanted.length) jobs.push({ run: inkJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
       }
+      for (const batch of batchRows(rows.filter(r => r.component === component))) {
+        const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
+        if (wanted.length) jobs.push({ run: motionJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
+      }
     }
   }
   const remaining = Object.fromEntries(options.components.map(c => [c, jobs.filter(j => j.component === c).length]));
@@ -1020,10 +1239,11 @@ export async function runComparison(input = {}) {
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
-            if (job.run === inkJob) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: INK_STATE, reason: result.reason });
+            const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : null;
+            if (own) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: own, reason: result.reason });
           }
           // Once more in a new browser when this one stopped.
-          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE].includes(r.state) && r.reason?.endsWith(STOPPED));
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE, MOTION].includes(r.state) && r.reason?.endsWith(STOPPED));
           if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);

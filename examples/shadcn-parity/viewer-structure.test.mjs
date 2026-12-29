@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
+import { compareMotion, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
@@ -117,7 +118,8 @@ test('a scrollbar on the right where the reference has it on the left', () => {
 });
 
 test('a read against itself has no finding', () => {
-  const names = readdirSync(folder).filter(name => name.endsWith('.json'));
+  // Those over time are read by their own rules.
+  const names = readdirSync(folder).filter(name => name.endsWith('.json') && !name.includes('-motion-'));
   assert.ok(names.length >= 8);
   for (const name of names) {
     const read = fixture(name.replace(/\.json$/, ''));
@@ -839,4 +841,84 @@ test('a panel that opened at the pointer in the middle of the window is compared
   // That it leaves the window is stated too.
   assert.deepEqual(ofPanels(at(centred, box(100, 200, 80, 32)), at(box(-20, 250, 300, 100), box(100, 200, 80, 32))).map(f => f.slice(0, 2)),
     [['panel', 'window'], ['panel', 'x side of the pointer']]);
+});
+
+// ---- a change in time ----
+
+const overTime = pane => fixture(`switch-demo-light-motion-${pane}`);
+const inTime = (reference, pane) => compareMotion(reference, pane).findings.map(describeFinding);
+
+test('a switch that jumps where the reference takes 150 ms is named', () => {
+  assert.deepEqual(inTime(overTime('reference'), overTime('webgpu')), [
+    'switch 1, colour jumps to the end at once; the reference takes 150 ms',
+    'switch-thumb 1, place jumps to the end at once; the reference takes 150 ms',
+  ]);
+  assert.deepEqual(compareMotion(overTime('reference'), overTime('reference')), { findings: [], notCompared: [] });
+});
+
+test('what moves without a partner is listed as not compared', () => {
+  const pane = overTime('webgpu');
+  const without = read => ({ ...read, unnamed: [] });
+  const got = compareMotion(overTime('reference'), { before: without(pane.before), frames: pane.frames.map(without), end: without(pane.end) });
+  assert.deepEqual(got.findings.map(f => f.part), ['switch 1, colour']);
+  assert.deepEqual(got.notCompared, [{ reason: 'a part that changes over time has no partner', count: 1 }]);
+});
+
+test('the control that was clicked is compared with the one clicked in the pane, also where its neighbour is nearer', () => {
+  const box = (y, checked) => ({ kind: 'checkbox', label: '', x: 0, y, width: 16, height: 16, border: null, ground: checked ? [0, 0, 0, 1] : [0, 0, 0, 0] });
+  // Three boxes, the second checked from the start; the click checks the first.
+  const side = (ys, clicked) => {
+    const read = first => ({ rows: [], texts: [], unnamed: [], background: [255, 255, 255], controls: ys.map((y, i) => box(y, i === 1 || (i === 0 && first))) });
+    return { before: read(false), frames: TIMES.map(() => read(true)), end: read(true), clicked };
+  };
+  const slow = side([40, 80, 120], { x: 8, y: 48 });
+  slow.frames = TIMES.map(time => {
+    const read = structuredClone(slow.end);
+    read.controls[0].ground[3] = EASE(Math.min(1, time / 150));
+    return read;
+  });
+  const higher = [0, 40, 80];
+  assert.deepEqual(inTime(slow, side(higher, { x: 8, y: 8 })), ['checkbox 1, colour jumps to the end at once; the reference takes 150 ms']);
+  // Without the clicked ones, the nearest would be taken: the box that was checked before.
+  assert.deepEqual(inTime(slow, side(higher)), ['checkbox 1, colour does not change; the reference takes 150 ms']);
+});
+
+/** The share of the way at `x`, from 0 to 1, of `cubic-bezier(x1, y1, x2, y2)`. */
+const bezier = (x1, y1, x2, y2) => x => {
+  const point = (t, a, b) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+  let low = 0, high = 1;
+  for (let i = 0; i < 40; i++) {
+    const t = (low + high) / 2;
+    if (point(t, x1, x2) < x) low = t; else high = t;
+  }
+  return point(low, y1, y2);
+};
+const EASE = bezier(0.4, 0, 0.2, 1);
+
+/** The reads of the reference's switch with only its thumb on the way, `share` of 14 px at each time. */
+function thumbOnly(share) {
+  const { end } = overTime('reference');
+  const at = part => ({ ...end, controls: end.controls.map(c => (c.slot === 'switch-thumb' ? { ...c, x: c.x - 14 * (1 - part) } : c)) });
+  return { before: at(0), frames: TIMES.map(time => at(share(time))), end: at(1) };
+}
+const transition = (curve, ms, late = 0) => thumbOnly(time => curve(Math.min(1, Math.max(0, (time - late) / ms))));
+const jumps = thumbOnly(() => 1);
+const WHOLE = transition(EASE, 150);
+const thumb = words => [`switch-thumb 1, place ${words}`];
+
+test('the same transition passes, also read one frame late', () => {
+  for (const late of [0, 16]) assert.deepEqual(inTime(WHOLE, transition(EASE, 150, late)), [], `${late} ms late`);
+});
+
+test('no movement, 100 ms, 200 ms and another curve against 150 ms each fail', () => {
+  assert.deepEqual(inTime(WHOLE, jumps), thumb('jumps to the end at once; the reference takes 150 ms'));
+  const never = thumbOnly(() => 0);
+  assert.deepEqual(inTime(WHOLE, { ...never, end: never.before }), thumb('does not change; the reference takes 150 ms'));
+  for (const ms of [100, 200]) assert.deepEqual(inTime(WHOLE, transition(EASE, ms)), thumb(`takes ${ms} ms; the reference takes 150 ms`));
+  assert.match(inTime(WHOLE, transition(x => x, 150)).join(), /^switch-thumb 1, place is \d+ % of the way after \d+ ms; the reference is \d+ %/);
+});
+
+test('a part that moves only in the pane is named, and one that moves in neither is not', () => {
+  assert.deepEqual(inTime(jumps, WHOLE), thumb('takes 150 ms; the reference jumps to the end at once'));
+  assert.deepEqual(inTime(jumps, jumps), []);
 });
