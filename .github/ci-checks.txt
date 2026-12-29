@@ -492,7 +492,7 @@ check message-scroller-motion-dom: node verify-message-scroller.mjs dom --motion
 check message-scroller-motion-reference: node verify-message-scroller.mjs reference --motion [webgpu]
 check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion [webgpu]
 check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
-check motion: node verify-motion.mjs [webgpu]
+check motion: node verify-motion.mjs [webgpu-pointer]
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]
