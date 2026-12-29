@@ -216,6 +216,12 @@ mod interaction_store_tests;
 #[path = "app/overlay_accessibility_tests.rs"]
 mod overlay_accessibility_tests;
 
+#[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
+mod layout_store_tests;
+
+#[cfg(all(test, feature = "gpu-tests", feature = "slug", native_shell))]
+mod layout_store_gpu_tests;
+
 // #1206: select-all follows the logical key and the host's chord.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod select_all_tests;
@@ -338,6 +344,9 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     animations: animation::Animations,
     text_system: Arc<dyn TextSystem>,
+    /// This application's part of the layouts the text system keeps.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_owner: mikui_text::LayoutOwner,
     /// Kept for a text system that replaces the current one.
     language: Option<String>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -1090,6 +1099,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             animations: Default::default(),
             text_system: default_text_system(),
+            #[cfg(not(target_arch = "wasm32"))]
+            text_owner: Default::default(),
             language: None,
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
@@ -1418,6 +1429,8 @@ impl WgpuApp {
         if let Some(language) = &self.language {
             text_system.set_language(Some(language));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.text_owner.release();
         self.text_system = text_system;
         #[cfg(feature = "slug")]
         {
@@ -2067,6 +2080,14 @@ impl WgpuApp {
         self.try_rebuild_scene_from_tree();
     }
 
+    /// Draw with this held, so that the text system knows whose layouts the
+    /// draw uses.
+    #[doc(hidden)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn text_draw_scope(&self) -> mikui_text::LayoutScope {
+        self.text_owner.draw(self.text_system.as_ref())
+    }
+
     /// Same work as [`WgpuApp::rebuild_scene_from_tree`], but reports
     /// whether the scene was actually replaced. `false` on a
     /// `walk_app_tree` error: the previous `scene` / `hit_tests` are left
@@ -2097,7 +2118,12 @@ impl WgpuApp {
         // selected text in a field since the last walk.
         self.yield_text_selection();
         self.text_selection.lend(&mut self.interaction);
+        let text_walk = self.text_owner.walk(self.text_system.as_ref());
         let rebuilt = self.walk_scene_with_snapshot(snapshot);
+        // A walk that failed has not asked for all it shows: nothing ages.
+        if rebuilt {
+            text_walk.finish();
+        }
         self.text_selection.give_back(&mut self.interaction);
         if let Some(core) = &self.core {
             self.interaction.prune(core.borrow().tree());
@@ -9680,6 +9706,7 @@ impl WgpuApp {
                     let Some(state) = self.state.as_mut() else {
                         return;
                     };
+                    let _text = self.text_owner.draw(self.text_system.as_ref());
                     match state.renderer.render(&self.scene, &*self.text_system) {
                         Ok(RenderOutcome::NeedsReconfigure) => {
                             let (w, h) = state.renderer.size();

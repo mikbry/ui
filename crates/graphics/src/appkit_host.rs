@@ -232,6 +232,7 @@ impl<'a> AppKitHost<'a> {
                 renderer.set_slug_font_bold(app.slug_font_id_bold());
                 renderer.set_slug_font_medium(app.slug_font_id_medium());
             }
+            let _text = app.text_draw_scope();
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
             app.note_renderer(&renderer, true);
             matches!(outcome, Ok(RenderOutcome::Drawn))
