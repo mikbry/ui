@@ -3,9 +3,10 @@
 use mikui_core::components::slider::{self, SliderPart};
 use mikui_runtime::{view_geometry::Along, AppTree, NodeId};
 use std::{cell::RefCell, rc::Rc};
-use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, HtmlElement, HtmlInputElement};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use web_sys::{Document, Element, HtmlElement, HtmlInputElement, Node, ShadowRoot};
 
+use super::windowed::{keep_listener, on_row_dispose};
 pub(super) use mikui_core::components::slider::part;
 
 /// The reference's hidden input, over its thumb instead of fixed to the page.
@@ -38,6 +39,83 @@ pub(super) fn ensure_fallback_stylesheet(document: &Document) -> Result<(), JsVa
     style.set_id(FALLBACK_STYLE_ID);
     style.set_text_content(Some(&format!("{FALLBACK_CSS}{FALLBACK_EXTRAS}")));
     head.insert_before(&style, head.first_child().as_ref())?;
+    Ok(())
+}
+
+/// Reduced motion inside a shadow root, where no rule sees the page's `:root`.
+const FALLBACK_SHADOW_EXTRAS: &str = "@layer mikui-slider-fallback{\
+    @media (prefers-reduced-motion:reduce){\
+    :where([data-mikui-root] .slider-thumb){transition-property:none}}}";
+
+/// The fallback for a shadow root, which no stylesheet of the document
+/// reaches: as its first child, so that the layer is the first there too.
+/// Returns whether the rules were added now.
+fn ensure_shadow_fallback(shadow: &ShadowRoot) -> Result<bool, JsValue> {
+    if shadow.get_element_by_id(FALLBACK_STYLE_ID).is_some() {
+        return Ok(false);
+    }
+    let Some(document) = shadow.owner_document() else {
+        return Ok(false);
+    };
+    let style = document.create_element("style")?;
+    style.set_id(FALLBACK_STYLE_ID);
+    style.set_text_content(Some(&format!(
+        "{FALLBACK_CSS}{FALLBACK_EXTRAS}{FALLBACK_SHADOW_EXTRAS}"
+    )));
+    shadow.insert_before(&style, shadow.first_child().as_ref())?;
+    Ok(true)
+}
+
+/// Bring the fallback along when a host puts the slider into a shadow root,
+/// at once or later: elements are made before they have a place.
+///
+/// The thumb has its size inline, so it has one in any layout, and the
+/// fallback's border takes 2px of its content box: the observer reports each
+/// arrival in a root without the rules, before the browser paints it.
+pub(super) fn follow_into_shadow_roots(control: &Element) -> Result<(), JsValue> {
+    let Some(thumb) = control.query_selector(":scope > .slider-thumb")? else {
+        return Ok(());
+    };
+    // Held as long as the slider is mounted.
+    let mounted = Rc::new(());
+    let alive = Rc::downgrade(&mounted);
+    let watched = thumb.clone();
+    let mut last: Option<Node> = None;
+    let arrived = Closure::<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>::new(
+        move |_, observer: web_sys::ResizeObserver| {
+            let root = watched.get_root_node();
+            if super::shadow_host(&root).is_none() {
+                last = None;
+                return;
+            }
+            // Unchecked: the root can be of another window.
+            let added = ensure_shadow_fallback(root.unchecked_ref()).unwrap_or_else(|error| {
+                web_sys::console::error_1(&error);
+                false
+            });
+            let moved = last.as_ref() != Some(&root);
+            last = Some(root);
+            if !(added || moved) {
+                return;
+            }
+            // The rules change the size observed here, which the browser would
+            // report as an error of the page: look again in the next frame.
+            observer.unobserve(&watched);
+            let (alive, watched) = (alive.clone(), watched.clone());
+            let again = Closure::once_into_js(move || {
+                if alive.upgrade().is_some() {
+                    observer.observe(&watched);
+                }
+            });
+            let _ = crate::utils::window().request_animation_frame(again.unchecked_ref());
+        },
+    );
+    let Ok(observer) = web_sys::ResizeObserver::new(arrived.as_ref().unchecked_ref()) else {
+        return Ok(());
+    };
+    observer.observe(&thumb);
+    on_row_dispose(move || observer.disconnect());
+    keep_listener((arrived, mounted));
     Ok(())
 }
 

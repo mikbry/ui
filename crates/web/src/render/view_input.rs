@@ -561,6 +561,7 @@ pub(super) fn wire(
     }
     if let Some((control, element)) = &p.slider {
         wire_thumbs(&p, *control, element)?;
+        super::slider::follow_into_shadow_roots(element)?;
         let projection = p.clone();
         let sync = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
             if event.target() == event.current_target() {

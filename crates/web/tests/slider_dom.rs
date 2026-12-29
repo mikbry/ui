@@ -540,3 +540,119 @@ fn any_rule_of_the_page_wins_over_the_fallback() {
     assert_eq!(fill(".slider-track"), "rgb(1, 2, 3)");
     assert_eq!(fill(".slider-range"), "rgb(4, 5, 6)");
 }
+
+async fn frames(count: usize) {
+    for _ in 0..count {
+        let painted = js_sys::Promise::new(&mut |done, _| {
+            web_sys::window()
+                .unwrap()
+                .request_animation_frame(&done)
+                .unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(painted).await.unwrap();
+    }
+}
+
+/// A shadow root in the page's host, with `css` as its only stylesheet.
+fn shadow_in(page: &Page, mode: web_sys::ShadowRootMode, css: &str) -> web_sys::ShadowRoot {
+    let outer = document().create_element("div").unwrap();
+    page.host.append_child(&outer).unwrap();
+    let shadow = outer
+        .attach_shadow(&web_sys::ShadowRootInit::new(mode))
+        .unwrap();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(css));
+    shadow.append_child(&style).unwrap();
+    shadow
+}
+
+/// The page's first slider is drawn, and a press at `percent` sets it.
+fn assert_drawn_and_dragged(page: &Page, shadow: &web_sys::ShadowRoot, percent: u8, case: &str) {
+    page.host.scroll_into_view();
+    let first = |selector| page.all(selector).remove(0);
+    let (control, thumb) = (first(".slider-control"), first(".slider-thumb"));
+    let rail = first(".slider-track").get_bounding_client_rect();
+    assert!(rail.width() > 100., "{case}: {}", rail.width());
+    assert_eq!(rail.height(), 4., "{case}");
+    for part in [".slider-track", ".slider-range", ".slider-thumb"] {
+        let fill = computed(&first(part), "background-color");
+        assert_ne!(fill, "rgba(0, 0, 0, 0)", "{case}: {part}");
+    }
+    let knob = thumb.get_bounding_client_rect();
+    assert_eq!((knob.width(), knob.height()), (12., 12.), "{case}");
+    let (x, y) = at(&control, f64::from(percent) / 100., false);
+    let hit = shadow
+        .element_from_point(x as f32, y as f32)
+        .expect("something under the pointer");
+    assert!(control.contains(Some(&hit)), "{case}: {}", hit.class_name());
+    slider_pointer(&hit, "pointerdown", x, y, "mouse");
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+    assert_eq!(page.values()[0], percent.to_string(), "{case}");
+}
+
+/// No stylesheet of the document reaches into a shadow root.
+#[wasm_bindgen_test]
+async fn without_the_stylesheet_a_slider_in_a_shadow_root_is_drawn_and_dragged() {
+    use web_sys::ShadowRootMode::{Closed, Open};
+    let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let heard = errors.clone();
+    let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+        let message = js_sys::Reflect::get(&event, &"message".into()).unwrap();
+        heard.borrow_mut().push(message.as_string());
+    });
+    let window = web_sys::window().unwrap();
+    window
+        .add_event_listener_with_callback("error", listener.as_ref().unchecked_ref())
+        .unwrap();
+    // In a flex row nothing but the rules gives a slider a width.
+    for css in ["", "[data-mikui-root]{display:flex}"] {
+        for (mode, shown_before) in [(Open, false), (Closed, false), (Closed, true)] {
+            let case = format!("{css:?} {mode:?}, shown before: {shown_before}");
+            // Two sliders: one brings the rules, which change the size of both.
+            let app = View::new()
+                .class("w-full")
+                .child(percent(100.0).value(20.0))
+                .child(percent(100.0).value(40.0));
+            let page = if css.is_empty() {
+                Page::styled(app, "")
+            } else {
+                Page::styled(percent(100.0).value(20.0), "")
+            };
+            if shown_before {
+                frames(3).await;
+            }
+            let shadow = shadow_in(&page, mode, css);
+            shadow.append_child(page.mount().root()).unwrap();
+            frames(3).await;
+            assert_drawn_and_dragged(&page, &shadow, 70, &case);
+            // From one shadow root to the next.
+            let next = shadow_in(&page, mode, css);
+            next.append_child(page.mount().root()).unwrap();
+            frames(3).await;
+            assert_drawn_and_dragged(&page, &next, 35, &format!("{case}, moved on"));
+            let styles = next.query_selector_all("style").unwrap();
+            assert_eq!(styles.length(), 2, "the host's and one fallback");
+        }
+    }
+    window
+        .remove_event_listener_with_callback("error", listener.as_ref().unchecked_ref())
+        .unwrap();
+    assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+}
+
+#[wasm_bindgen_test]
+async fn a_shadow_roots_own_rules_win_over_the_fallback() {
+    let page = Page::styled(percent(100.0).value(20.0), "");
+    let shadow = shadow_in(
+        &page,
+        web_sys::ShadowRootMode::Open,
+        "@layer mikui-defaults{:where(.slider-track){background-color:rgb(1,2,3)}}
+         :where(.slider-range){background-color:rgb(4,5,6)}",
+    );
+    shadow.append_child(page.mount().root()).unwrap();
+    frames(3).await;
+    let fill = |part| computed(&page.one(part), "background-color");
+    assert_eq!(fill(".slider-thumb"), "rgb(255, 255, 255)");
+    assert_eq!(fill(".slider-track"), "rgb(1, 2, 3)");
+    assert_eq!(fill(".slider-range"), "rgb(4, 5, 6)");
+}
