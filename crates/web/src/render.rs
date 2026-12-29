@@ -768,6 +768,10 @@ fn render_node(
             dialog::wire(document, tree, owner, node, &el)?;
             scroll_projection::wire(&el, tree, owner, id)?;
             view_input::wire(&el, tree, owner, id)?;
+            // With its thumbs in it, and whether or not it takes input.
+            if slider::part(tree, id) == Some(mikui_core::components::slider::SliderPart::Control) {
+                slider::follow_into_shadow_roots(&el)?;
+            }
             if let Some(parts) = node
                 .children
                 .first()

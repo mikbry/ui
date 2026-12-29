@@ -3,7 +3,8 @@
 
 use mikui_core::components::{
     slider::{self, SliderPart},
-    Component, ControlledProgress, Field, FieldOrientation, Progress, RangeSlider, Slider, SliderOrientation, View,
+    Component, ControlledProgress, Field, FieldOrientation, Progress, RangeSlider, Slider,
+    SliderOrientation, View,
 };
 use mikui_runtime::{Direction, NodeId};
 use mikui_web::{utils::document, DomMount};
@@ -571,11 +572,10 @@ fn shadow_in(page: &Page, mode: web_sys::ShadowRootMode, css: &str) -> web_sys::
     shadow
 }
 
-/// The page's first slider is drawn, and a press at `percent` sets it.
-fn assert_drawn_and_dragged(page: &Page, shadow: &web_sys::ShadowRoot, percent: u8, case: &str) {
-    page.host.scroll_into_view();
+/// The page's first slider is drawn.
+fn assert_drawn(page: &Page, case: &str) {
     let first = |selector| page.all(selector).remove(0);
-    let (control, thumb) = (first(".slider-control"), first(".slider-thumb"));
+    let thumb = first(".slider-thumb");
     let rail = first(".slider-track").get_bounding_client_rect();
     assert!(rail.width() > 100., "{case}: {}", rail.width());
     assert_eq!(rail.height(), 4., "{case}");
@@ -585,6 +585,13 @@ fn assert_drawn_and_dragged(page: &Page, shadow: &web_sys::ShadowRoot, percent: 
     }
     let knob = thumb.get_bounding_client_rect();
     assert_eq!((knob.width(), knob.height()), (12., 12.), "{case}");
+}
+
+/// The page's first slider is drawn, and a press at `percent` sets it.
+fn assert_drawn_and_dragged(page: &Page, shadow: &web_sys::ShadowRoot, percent: u8, case: &str) {
+    page.host.scroll_into_view();
+    assert_drawn(page, case);
+    let control = page.all(".slider-control").remove(0);
     let (x, y) = at(&control, f64::from(percent) / 100., false);
     let hit = shadow
         .element_from_point(x as f32, y as f32)
@@ -643,6 +650,61 @@ async fn without_the_stylesheet_a_slider_in_a_shadow_root_is_drawn_and_dragged()
         .remove_event_listener_with_callback("error", listener.as_ref().unchecked_ref())
         .unwrap();
     assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+}
+
+/// A slider that takes no input is drawn there too.
+#[wasm_bindgen_test]
+async fn without_the_stylesheet_a_disabled_slider_in_a_shadow_root_is_drawn() {
+    use web_sys::ShadowRootMode::{Closed, Open};
+    let off = || percent(100.0).value(20.0).disabled(true);
+    let mut failed = Vec::new();
+    for mode in [Open, Closed] {
+        for (name, page) in [
+            ("slider", Page::styled(off(), "")),
+            (
+                "controlled progress",
+                Page::styled(ControlledProgress::new(Progress::new("Upload"), off()), ""),
+            ),
+        ] {
+            let case = format!("{name} {mode:?}");
+            let shadow = shadow_in(&page, mode, "");
+            shadow.append_child(page.mount().root()).unwrap();
+            frames(3).await;
+            if shadow
+                .get_element_by_id("mikui-slider-fallback-style")
+                .is_none()
+            {
+                let track = page.one(".slider-track").get_bounding_client_rect();
+                let fill = computed(&page.one(".slider-track"), "background-color");
+                failed.push(format!(
+                    "{case}: no rules, track {}x{} {fill}",
+                    track.width(),
+                    track.height()
+                ));
+                continue;
+            }
+            assert_drawn(&page, &case);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A removed slider is watched no more.
+#[wasm_bindgen_test]
+async fn a_removed_slider_brings_no_rules_to_a_shadow_root() {
+    let off = percent(100.0).value(20.0).disabled(true);
+    for view in [percent(100.0).value(20.0), off] {
+        let mut page = Page::styled(view, "");
+        let root = page.mount().root().clone();
+        frames(3).await;
+        drop(page.mount.take());
+        let shadow = shadow_in(&page, web_sys::ShadowRootMode::Open, "");
+        shadow.append_child(&root).unwrap();
+        frames(3).await;
+        assert!(shadow
+            .get_element_by_id("mikui-slider-fallback-style")
+            .is_none());
+    }
 }
 
 #[wasm_bindgen_test]
