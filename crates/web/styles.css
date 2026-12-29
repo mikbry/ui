@@ -2151,7 +2151,6 @@
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   flex: none;
   height: 1.5rem;
   padding: 0 0.5rem;
@@ -2242,7 +2241,9 @@
   }
   :where(button.btn[data-size]) { cursor: default; }
   :where(.btn[data-rounded]) { border-radius: 9999px; }
+  :where(.input-group > div > button.btn) { justify-content: center; }
   :where(.btn[data-size] > [data-icon]) { flex: none; pointer-events: none; }
+  :where(.btn[data-icon-size] > [data-icon]) { width: var(--button-icon-size); height: var(--button-icon-size); }
   :where(.btn[data-size]:not(:disabled, [aria-haspopup], [aria-disabled="true"]):active) {
     transform: translateY(var(--button-pressed-offset));
   }
@@ -2745,6 +2746,7 @@
   :where([data-slot="calendar-weekday"], .calendar-week-number-heading) {
     margin: 0;
     font-size: .8rem;
+    font-weight: 400;
     text-align: center;
     color: var(--muted-foreground, oklch(.556 0 0));
   }

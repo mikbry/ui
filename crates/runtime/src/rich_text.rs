@@ -8,10 +8,11 @@ pub struct InlineStyle {
     pub emphasis: bool,
     pub strong: bool,
     pub small: bool,
+    pub medium: bool,
 }
 
 /// Visible text and its inline styles. Renderers insert the strings as text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RichText {
     text: String,
     runs: Vec<(Range<usize>, InlineStyle)>,
@@ -19,10 +20,12 @@ pub struct RichText {
 
 impl RichText {
     /// Parse `em`, `i`, `strong`, `b`, `p`, `br`, `small`, and `span`
-    /// from host-sanitized markup. Tag names are ASCII case-insensitive.
-    /// Attributes, comments, and unsupported tags are discarded. Text
+    /// from host-sanitized markup. A `span` of the class `font-medium` has
+    /// the medium weight. Tag names are ASCII case-insensitive.
+    /// Other attributes, comments, and unsupported tags are discarded. Text
     /// between tags is retained. Paragraph boundaries insert a blank line
-    /// between text blocks, `br` inserts a hard break, and `span` is a no-op.
+    /// between text blocks, `br` inserts a hard break, and any other `span`
+    /// is a no-op.
     ///
     /// Style tags have independent scopes by spelling, so an unmatched
     /// closing tag has no effect. Common escaped characters and numeric
@@ -34,6 +37,8 @@ impl RichText {
         };
         let mut depth = [0_usize; 5];
         let mut paragraph_break = false;
+        // Whether each open `span` is a medium one.
+        let mut spans = Vec::new();
         while !markup.is_empty() {
             if let Some(comment) = markup.strip_prefix("<!--") {
                 markup = comment.split_once("-->").map_or("", |(_, rest)| rest);
@@ -59,6 +64,12 @@ impl RichText {
                             depth[index] = depth[index].saturating_sub(1);
                         } else if !self_closing {
                             depth[index] += 1;
+                        }
+                    } else if name.eq_ignore_ascii_case("span") {
+                        if closing {
+                            spans.pop();
+                        } else if !self_closing {
+                            spans.push(has_class(tag, "font-medium"));
                         }
                     } else if name.eq_ignore_ascii_case("p") {
                         paragraph_break = true;
@@ -95,6 +106,7 @@ impl RichText {
                 emphasis: depth[0] > 0 || depth[1] > 0,
                 strong: depth[2] > 0 || depth[3] > 0,
                 small: depth[4] > 0,
+                medium: spans.contains(&true),
             };
             result.push_text(text, style);
         }
@@ -190,6 +202,16 @@ fn decode(reference: &str) -> Option<char> {
             char::from_u32(codepoint)
         }
     }
+}
+
+/// Whether the quoted `class` attribute of a tag names `class`.
+fn has_class(tag: &str, class: &str) -> bool {
+    tag.split_once("class=")
+        .and_then(|(_, value)| {
+            let quote = value.chars().next().filter(|&ch| ch == '"' || ch == '\'')?;
+            value[1..].split(quote).next()
+        })
+        .is_some_and(|names| names.split_ascii_whitespace().any(|name| name == class))
 }
 
 fn starts_tag(rest: &str) -> bool {
@@ -310,6 +332,19 @@ mod tests {
                 ("H", plain),
             ]
         );
+    }
+
+    #[test]
+    fn a_span_of_the_medium_class_is_medium_until_it_closes() {
+        let text = RichText::from_markup(
+            "a<span class='x font-medium'>b<span>c</span></span><span class=font-medium>d</span>",
+        );
+        let medium: Vec<_> = text
+            .runs()
+            .map(|(run, style)| (run, style.medium))
+            .collect();
+        // An unquoted value is not read.
+        assert_eq!(medium, [("a", false), ("bc", true), ("d", false)]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The panel of a Date Picker whose trigger is painted on a canvas.
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
-use mikui_core::components::{Button, Mikui, ScrollArea, View};
+use mikui_core::components::{Button, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{Calendar, CalendarDate, CalendarRange};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::{NodeId, NodeKind};
@@ -258,5 +258,27 @@ async fn a_right_to_left_panel_aligns_from_the_right_and_follows_the_scroll() {
     assert_start();
     page.assert_below();
     root.remove_attribute("dir").unwrap();
+    page.drop_from_page();
+}
+
+#[wasm_bindgen_test]
+async fn a_description_made_from_markup_keeps_its_formatting_on_update() {
+    let note = Text::from_markup(r#"on <span class="font-medium">May</span>"#);
+    let page = Page::new(Mikui::new().child(button()).child(note)).await;
+    let id = page.handle.inspect(|tree, _| {
+        tree.nodes()
+            .find(|node| matches!(node.kind, NodeKind::Text(_)))
+            .unwrap()
+            .id
+    });
+    let publish = page.handle.date_picker_binding(page.button, None, Some(id));
+    publish(None, Some(r#"on <span class="font-medium">June</span>"#));
+    let runs = page.handle.inspect(|tree, _| {
+        let text = tree.rich_text(id).expect("inline text");
+        text.runs()
+            .map(|(run, style)| (run.to_owned(), style.medium))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(runs, [("on ".into(), false), ("June".into(), true)]);
     page.drop_from_page();
 }

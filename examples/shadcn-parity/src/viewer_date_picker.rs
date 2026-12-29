@@ -105,7 +105,7 @@ fn range_label(start: CalendarDate, end: CalendarDate) -> String {
 
 fn note(date: CalendarDate) -> String {
     format!(
-        "Your post will be published on {}.",
+        r#"Your post will be published on <span class="font-medium">{}</span>."#,
         format_picker_date(date, false, true)
     )
 }
@@ -147,7 +147,11 @@ fn basic() -> View {
     column(
         "w-44",
         "Date",
-        trigger(Example::Basic, "Pick a date", "w-full justify-start"),
+        trigger(
+            Example::Basic,
+            "Pick a date",
+            "w-full justify-start font-normal",
+        ),
     )
 }
 
@@ -159,7 +163,7 @@ fn range() -> View {
         trigger(
             Example::Range,
             &range_label(start, end),
-            "w-full justify-start",
+            "w-full justify-start font-normal",
         ),
     )
 }
@@ -168,7 +172,11 @@ fn dob() -> View {
     column(
         "w-44",
         "Date of birth",
-        trigger(Example::Dob, "Select date", "w-full justify-start"),
+        trigger(
+            Example::Dob,
+            "Select date",
+            "w-full justify-start font-normal",
+        ),
     )
 }
 
@@ -247,8 +255,10 @@ fn natural_language() -> View {
         "w-full max-w-80",
     )
     .child(
-        Text::new(note(today().checked_add_days(2).expect("near-future date")))
-            .class("date-picker-note px-1 text-sm text-muted-foreground"),
+        Text::from_markup(&note(
+            today().checked_add_days(2).expect("near-future date"),
+        ))
+        .class("date-picker-note px-1 text-sm text-muted-foreground"),
     )
 }
 
@@ -574,7 +584,7 @@ mod host {
                     }
                 }
                 if let Some((note, summary)) = note.zip(summary.as_ref()) {
-                    summary.set_text_content(Some(note));
+                    summary.set_inner_html(note);
                 }
             });
             let (mut owner, update) = mount(&document, &layer, example, Some(trigger), publish)?;

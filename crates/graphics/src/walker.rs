@@ -8220,12 +8220,22 @@ impl SizedButton {
         })
     }
 
-    fn adornment_rect(&self, x: f32, rect: Rect) -> Rect {
+    /// Another icon side for a square button, which keeps its width.
+    fn set_icon(&mut self, icon: u32) {
+        let more = icon as f32 - self.metrics.icon as f32;
+        for side in [&mut self.start, &mut self.end] {
+            if *side > 0.0 {
+                *side += more;
+            }
+        }
+        self.metrics.icon = icon;
+    }
+
+    /// The icon's box, its top on a pixel row of the device as the browser's.
+    fn adornment_rect(&self, x: f32, rect: Rect, ratio: f32) -> Rect {
         let size = self.metrics.icon as f32;
-        Rect::new(
-            Point::new(x, rect.center().y - size / 2.0),
-            Size::new(size, size),
-        )
+        let top = ((rect.center().y - size / 2.0) * ratio).round() / ratio;
+        Rect::new(Point::new(x, top), Size::new(size, size))
     }
 }
 
@@ -8329,8 +8339,14 @@ fn render_button(
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
-    let sized = details
+    let mut sized = details
         .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure));
+    if let Some((parts, icon)) = sized.as_mut().zip(
+        ctx.tree
+            .presentation::<mikui_style::element::ButtonIconSize>(node.id),
+    ) {
+        parts.set_icon(icon.0);
+    }
     let (
         mut style,
         mut fill,
@@ -8831,7 +8847,7 @@ fn render_button(
             icon::render_document(
                 &indicator,
                 ctx.scene,
-                parts.adornment_rect(x, rect),
+                parts.adornment_rect(x, rect, ctx.registry.device_pixel_ratio),
                 text_color,
             );
         }
@@ -8886,7 +8902,7 @@ fn render_button(
             } else {
                 text_x + parts.label_width + parts.metrics.gap as f32
             };
-            let icon_rect = parts.adornment_rect(icon_x, rect);
+            let icon_rect = parts.adornment_rect(icon_x, rect, ctx.registry.device_pixel_ratio);
             if details.loading == Some(position) {
                 crate::components::spinner::paint(ctx, icon_rect, text_color);
             } else if let Some(icon) = icon {

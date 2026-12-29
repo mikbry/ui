@@ -2,12 +2,15 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mikui_core::components::{Mikui, Text};
+use mikui_core::components::{
+    Button, ButtonSize, InputGroup, InputGroupAlign, Mikui, Text, TextField,
+};
 use mikui_runtime::TextVariant;
 use mikui_web::{
     render::{render_tree, WebRendererRegistry},
     utils::{document, window},
 };
+use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -122,4 +125,51 @@ fn rich_labels_keep_leading_nonbreaking_spaces_after_paragraph_breaks() {
             wrapper.remove();
         }
     }
+}
+
+/// A caller's justification places a Button's content, in a right-to-left
+/// scope and in an Input Group too. The page's utility rule is injected here.
+#[wasm_bindgen_test]
+fn a_callers_justify_start_places_the_content_of_a_button() {
+    let document = document();
+    let style = document.create_element("style").unwrap();
+    style.set_text_content(Some(&format!(
+        "{}\n.justify-start {{ justify-content: flex-start; }} .wide {{ width: 200px; }}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    )));
+    document.body().unwrap().append_child(&style).unwrap();
+    let button = || {
+        Button::new("Go")
+            .size(ButtonSize::Default)
+            .class("wide justify-start")
+    };
+    let (tree, _) = Mikui::new()
+        .child(button())
+        .child(InputGroup::new(TextField::new("")).action(InputGroupAlign::InlineEnd, button()))
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &document,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    wrapper.set_attribute("dir", "rtl").unwrap();
+    document.body().unwrap().append_child(&wrapper).unwrap();
+    let buttons = wrapper.query_selector_all("button").unwrap();
+    assert_eq!(buttons.length(), 2);
+    for index in 0..2 {
+        let button: web_sys::Element = buttons.item(index).unwrap().dyn_into().unwrap();
+        let range = document.create_range().unwrap();
+        range.select_node_contents(&button).unwrap();
+        let gap =
+            button.get_bounding_client_rect().right() - range.get_bounding_client_rect().right();
+        // The start is at the right: the padding and the border, not half the
+        // button.
+        assert!(gap < 20.0, "button {index}: {gap}");
+    }
+    wrapper.remove();
+    style.remove();
 }

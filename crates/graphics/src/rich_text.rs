@@ -42,6 +42,10 @@ impl TextFaces {
         {
             use mikui_text::FontQuery;
 
+            let weight = match weight {
+                FontWeight::Regular if inline.medium => FontWeight::Medium,
+                weight => weight,
+            };
             let base = self.for_weight(weight).unwrap_or(FontId::BITMAP);
             let upright = if inline.strong {
                 self.bold.unwrap_or(base)
@@ -590,5 +594,36 @@ impl PreparedRichText {
             layout.line_boxes.push((baseline, top, layout.height));
         }
         layout
+    }
+}
+
+#[cfg(all(test, feature = "slug"))]
+mod medium_tests {
+    use super::*;
+
+    #[test]
+    fn a_medium_span_alone_is_shaped_with_the_medium_face() {
+        let fonts = crate::default_fonts();
+        let faces = TextFaces {
+            regular: Some(fonts.regular),
+            bold: Some(fonts.bold),
+            medium: Some(fonts.medium),
+        };
+        let rich = RichText::from_markup(r#"on <span class="font-medium">May</span>."#);
+        let prepared = PreparedRichText::new(
+            &rich,
+            &fonts.text_system,
+            faces,
+            FontWeight::Regular,
+            14.0,
+            20.0,
+        );
+        let used: Vec<_> = prepared
+            .layout(None, TextAlign::Start)
+            .runs
+            .iter()
+            .map(|run| run.font_id)
+            .collect();
+        assert_eq!(used, [fonts.regular, fonts.medium, fonts.regular]);
     }
 }

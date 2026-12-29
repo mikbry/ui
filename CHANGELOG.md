@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **An `icon-xs` button in an Input Group draws a 16 px icon (#1429),** as the reference's. A `span` of the class `font-medium` in `Text::from_markup` has the medium weight (`InlineStyle` gains the field `medium`), and `AppTree::set_rich_text` replaces inline text. In the DOM, a `justify-*` class of the caller wins for a button in a group, the calendar's weekday names state their weight, the Date Picker panel stands on the device's pixel grid, and a canvas draws a Button's icon on the device's pixel rows.
 - **An icon button in an Input Group is its own square on a canvas (#1429),** 24 px for `ButtonSize::IconXs` in place of 16. The new `InputGroup::nova` gives a group the reference's 32 px height and insets; the default look does not change.
 - **The Date Picker panel stands where the reference puts it (#1429).** It goes beside its trigger when there is no room above or below, follows a trigger painted on a canvas while the page or a scroll area moves, takes its direction from the page, and `WebDatePicker::set_align_offset` moves an aligned panel. An action button a picker adopted in an Input Group keeps its end margin.
 - **A shortcut or description tooltip pads its caption as the reference (#1429),** 12 px in place of 6 (6 stays on an edge with keys), and `mikui_style::tooltip::TooltipRecipe` gains the field `caption_padding`. On the web canvas, a press on a canvas partly out of view no longer scrolls the page and closes the list it opened.

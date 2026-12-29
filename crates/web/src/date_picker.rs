@@ -350,6 +350,13 @@ impl Projection {
         if rect.size.height + 0.5 >= viewport.size.height {
             rect.origin.y = viewport.origin.y;
         }
+        // On the device's pixel grid, as the reference's: between two pixels the
+        // rows paint one lower.
+        let ratio = document
+            .default_view()
+            .map_or(1.0, |window| window.device_pixel_ratio()) as f32;
+        rect.origin.x = (rect.origin.x * ratio).round() / ratio;
+        rect.origin.y = (rect.origin.y * ratio).round() / ratio;
         style.set_property("left", &format!("{}px", rect.origin.x))?;
         style.set_property("top", &format!("{}px", rect.origin.y))?;
         if self.layer.stack.borrow().top_node() == Some(self.node) {

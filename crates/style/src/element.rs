@@ -486,6 +486,10 @@ pub struct ChoiceField {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MirrorInRtl;
 
+/// The side of a sized Button's icon, over the one its size names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonIconSize(pub u32);
+
 /// Shared logical pixel inset and gap for a stack of related sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionSpacing(pub u32);

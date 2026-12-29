@@ -279,15 +279,35 @@ fn lower_slots(
                 let id = button.lower_to_tree(tree, parent, registry)?;
                 prepend_class(tree, id, recipe.action)?;
                 action_hover(tree, id);
+                action_icons(tree, id);
             }
             Slot::Content(component) => {
                 let id = registry.lower(&mut **component, tree, parent)?;
                 prepend_class(tree, id, recipe.content)?;
                 action_hover(tree, id);
+                action_icons(tree, id);
             }
         }
     }
     Ok(())
+}
+
+/// The icon size of the `icon-xs` buttons at or under an action slot.
+fn action_icons(tree: &mut AppTree, id: NodeId) {
+    use mikui_style::element::ButtonIconSize;
+    let Some(node) = tree.get(id) else { return };
+    let children = node.children.clone();
+    if matches!(&node.kind, NodeKind::Button(button) if button.details.as_ref()
+        .is_some_and(|details| details.size == Some(mikui_runtime::ButtonSize::IconXs)))
+    {
+        tree.set_presentation(
+            id,
+            ButtonIconSize(mikui_style::input_group::ICON_ACTION_ICON),
+        );
+    }
+    for child in children {
+        action_icons(tree, child);
+    }
 }
 
 /// The hover colours of the buttons at or under an action slot.

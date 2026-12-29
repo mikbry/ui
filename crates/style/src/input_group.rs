@@ -12,6 +12,9 @@ pub const PRIMARY_ACTION_HOVER_FILL: Paint = Paint::Themed {
 /// Marks a group that follows the Nova recipe.
 pub const NOVA_CLASS: &str = "input-group-nova";
 
+/// An `icon-xs` button in a group keeps the icon of the default size.
+pub const ICON_ACTION_ICON: u32 = 16;
+
 /// The geometry of an inline row, read by layout and canvas painting. The web
 /// stylesheet carries the same values.
 #[derive(Clone, Copy, Debug, PartialEq)]

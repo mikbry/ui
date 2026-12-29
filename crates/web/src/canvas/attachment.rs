@@ -1,6 +1,7 @@
 use super::{canvas_origin, CanvasApp, CanvasError, CanvasHandle};
 use crate::{date_picker::WebDatePicker, dialog::WebDialog};
 use mikui_graphics::{rect_contains, Point, Rect};
+use mikui_runtime::rich_text::RichText;
 use mikui_runtime::{NodeId, NodeKind, StyleClass};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -69,7 +70,8 @@ impl CanvasHandle {
         })
     }
 
-    /// Reflect a browser picker selection in the painted controls.
+    /// Reflect a browser picker selection in the painted controls. A
+    /// description made from markup reads the new message as markup too.
     pub fn date_picker_binding(
         &self,
         trigger: NodeId,
@@ -119,7 +121,11 @@ impl CanvasHandle {
                     }
                 }
                 if let Some((id, message)) = description.zip(note) {
-                    tree.set_text(id, message);
+                    if tree.rich_text(id).is_some() {
+                        tree.set_rich_text(id, RichText::from_markup(message));
+                    } else {
+                        tree.set_text(id, message);
+                    }
                 }
                 app.rebuild_and_render();
             });
