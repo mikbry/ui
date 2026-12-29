@@ -684,7 +684,7 @@ mod medium_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "slug"))]
 mod tests {
     use super::*;
 

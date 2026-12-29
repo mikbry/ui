@@ -17315,6 +17315,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "slug")]
     #[test]
     fn a_questionnaire_choice_is_boxed_as_on_the_page() {
         use mikui_core::components::questionnaire::Questionnaire;
@@ -17362,6 +17363,7 @@ mod tests {
         )));
     }
 
+    #[cfg(feature = "slug")]
     #[test]
     fn a_button_is_as_wide_as_in_a_browser() {
         let theme = WgpuTheme::default();

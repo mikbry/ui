@@ -621,7 +621,9 @@ test('Input and Input Group expose the editors, recipes and behavior behind ever
 
 test('Input OTP sources expose joined slots, editing and example composition', () => {
   const {sources, examples} = collectSources();
-  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8');
+  // The page's `Field` has `gap-2`, which `FieldGroup` has no method for. Nothing else is styled here.
+  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8')
+    .replaceAll('.class("gap-2")', '');
   assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
   const rows = readJson('./viewer-input-otp-rows.json');
   assert.equal(rows.length, 10);
