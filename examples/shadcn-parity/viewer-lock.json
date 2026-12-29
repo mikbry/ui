@@ -1559,7 +1559,6 @@
   "webgpu/menubar/icons/dark/rest",
   "webgpu/menubar/icons/light/hover-0",
   "webgpu/menubar/icons/light/rest",
-  "webgpu/menubar/radio/dark/hover-0",
   "webgpu/menubar/radio/light/hover-0",
   "webgpu/menubar/rtl/dark/hover-1",
   "webgpu/menubar/rtl/light/hover-1",
@@ -1714,7 +1713,9 @@
   "webgpu/switch/sizes/dark/rest",
   "webgpu/switch/sizes/light/rest"
  ],
- "removed": {},
+ "removed": {
+  "webgpu/menubar/radio/dark/hover-0": "the reference on Linux draws coloured letter edges, the canvas grey ones: 10 pixels differ, 6 are allowed; it comes back when the comparison can judge coloured letters"
+ },
  "notProtected": {
   "dom/accordion/rtl/dark/focus-0": "the control driven is the example's language picker",
   "dom/accordion/rtl/dark/hover-0": "the control driven is the example's language picker",
