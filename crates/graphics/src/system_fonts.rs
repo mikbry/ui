@@ -357,6 +357,9 @@ mod tests {
             "क\u{94d}\u{200c}ष",
             "م\u{200d}",
         ] {
+            if !has_font(text) {
+                continue;
+            }
             let runs = app.text_system().layout(text, &spec, None);
             assert!(
                 runs.iter()

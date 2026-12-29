@@ -888,10 +888,9 @@ impl State {
             .then_some(face)
     }
 
-    /// Choose the size to load glyphs at, and give its pixels per em. A font of
-    /// pictures has fixed sizes: the nearest that is not smaller.
-    fn set_size(&self, face: &Face, size_px: u32) -> Option<f32> {
-        let ft = &self.libraries.ft;
+    /// The fixed sizes of a font of pictures, the nearest that is not smaller
+    /// first; `None` alone for a font that has any size.
+    fn strikes(face: &Face, size_px: u32) -> Vec<Option<usize>> {
         let record = face.record();
         let sizes = if face.has(FT_FACE_FLAG_COLOR) && !record.available_sizes.is_null() {
             // SAFETY: FreeType holds that many sizes for as long as the face.
@@ -904,21 +903,53 @@ impl State {
         } else {
             &[]
         };
+        if sizes.is_empty() {
+            return vec![None];
+        }
         let wanted = c_long::from(size_px) * 64;
-        let strike = (0..sizes.len()).min_by_key(|&i| {
+        let mut order: Vec<usize> = (0..sizes.len()).collect();
+        order.sort_by_key(|&i| {
             let ppem = sizes[i].y_ppem;
             (ppem < wanted, (ppem - wanted).abs())
         });
+        order.into_iter().map(Some).collect()
+    }
+
+    /// Choose the size to load glyphs at, one of `strikes`, and give its pixels
+    /// per em.
+    fn set_size(&self, face: &Face, strike: Option<usize>, size_px: u32) -> Option<f32> {
+        let ft = &self.libraries.ft;
         // SAFETY: a live face and, for a strike, an index it has.
         unsafe {
             match strike {
                 Some(i) => ((ft.FT_Select_Size)(face.ft, i as c_int) == 0)
-                    .then_some(sizes[i].y_ppem as f32 / 64.0),
+                    .then(|| (*face.record().available_sizes.add(i)).y_ppem as f32 / 64.0),
                 None => {
                     ((ft.FT_Set_Pixel_Sizes)(face.ft, 0, size_px) == 0).then_some(size_px as f32)
                 }
             }
         }
+    }
+
+    /// Load the coloured bitmap of a glyph, and give its pixels per em. A font
+    /// may have a glyph in some of its sizes only, or in a format that FreeType
+    /// does not read; FreeType then gives the outline, often empty. The next
+    /// size is tried.
+    fn load_colored(
+        &self,
+        face: &Face,
+        glyph: u32,
+        size_px: u32,
+    ) -> Option<(*mut FtGlyphSlotRec, f32)> {
+        let flags = FT_LOAD_COLOR | FT_LOAD_RENDER | FT_LOAD_NO_HINTING;
+        Self::strikes(face, size_px).into_iter().find_map(|strike| {
+            let ppem = self.set_size(face, strike, size_px)?;
+            let slot = self.load(face, glyph, flags)?;
+            // SAFETY: the slot of a live face, just loaded.
+            let bitmap = unsafe { &(*slot).bitmap };
+            (bitmap.pixel_mode == FT_PIXEL_MODE_BGRA && bitmap.width > 0 && bitmap.rows > 0)
+                .then_some((slot, ppem))
+        })
     }
 
     /// Load a glyph into the face's slot.
@@ -940,12 +971,7 @@ impl State {
         if let Some(&known) = face.colored.get(&glyph) {
             return known;
         }
-        let colored = self.painted(face, glyph)
-            || self.set_size(face, 32).is_some()
-                && self
-                    .load(face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER)
-                    // SAFETY: the slot of a live face, just loaded.
-                    .is_some_and(|slot| unsafe { (*slot).bitmap.pixel_mode } == FT_PIXEL_MODE_BGRA);
+        let colored = self.painted(face, glyph) || self.load_colored(face, glyph, 32).is_some();
         self.faces[id as usize].colored.insert(glyph, colored);
         colored
     }
@@ -1057,10 +1083,17 @@ impl State {
         if self.painted(face, glyph) {
             return self.paint(face, glyph, size);
         }
-        let ppem = self.set_size(face, size)?;
         let ft = &self.libraries.ft;
         let synthetic = face.embolden || face.matrix.is_some();
-        let slot = if synthetic && !face.has(FT_FACE_FLAG_COLOR) {
+        let colored = if face.has(FT_FACE_FLAG_COLOR) {
+            self.load_colored(face, glyph, size)
+        } else {
+            None
+        };
+        let (slot, ppem) = if let Some(colored) = colored {
+            colored
+        } else if synthetic && !face.has(FT_FACE_FLAG_COLOR) {
+            let ppem = self.set_size(face, None, size)?;
             let slot = self.load(face, glyph, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING)?;
             // Embolden takes 64ths of a pixel.
             self.synthesize(face, slot, size * 64);
@@ -1068,13 +1101,11 @@ impl State {
             if unsafe { (ft.FT_Render_Glyph)(slot, 0) } != 0 {
                 return None;
             }
-            slot
+            (slot, ppem)
         } else {
-            self.load(
-                face,
-                glyph,
-                FT_LOAD_COLOR | FT_LOAD_RENDER | FT_LOAD_NO_HINTING,
-            )?
+            let ppem = self.set_size(face, Self::strikes(face, size)[0], size)?;
+            let flags = FT_LOAD_COLOR | FT_LOAD_RENDER | FT_LOAD_NO_HINTING;
+            (self.load(face, glyph, flags)?, ppem)
         };
         // SAFETY: the slot of a live face, whose bitmap stays until the next
         // load. Its rows are `pitch` apart, downwards from `buffer`.
@@ -1602,8 +1633,8 @@ mod machine_tests {
     }
 }
 
-/// A font with one glyph of COLR version 1, made here: no machine can be
-/// expected to have one.
+/// Fonts with one coloured glyph, made here: no machine can be expected to have
+/// them.
 #[cfg(test)]
 mod painted_font {
     use super::*;
@@ -1619,39 +1650,17 @@ mod painted_font {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
 
-    /// U+1F600 is glyph 1, which paints glyph 2, a square of one em, with a
-    /// gradient from red on the left to blue on the right.
-    fn font() -> Vec<u8> {
-        const UNITS: i32 = 2048;
+    const UNITS: i32 = 2048;
+
+    type Table = (&'static [u8; 4], Vec<u8>);
+
+    /// U+1F600 is glyph 1, which has no outline; glyph 2 is a square of one em.
+    /// `colors` are the tables that give glyph 1 its colours.
+    fn font(colors: Vec<Table>) -> Vec<u8> {
         let square = [
             words(&[1, 0, 0, UNITS, UNITS, 3, 0]),
             vec![1; 4],
             words(&[0, UNITS, 0, -UNITS, 0, 0, UNITS, 0]),
-        ]
-        .concat();
-        let colr = [
-            words(&[1, 0]),
-            longs(&[0, 0]),
-            words(&[0]),
-            longs(&[34, 0, 0, 0, 0]),
-            // One base glyph, with its paint just after this list.
-            longs(&[1]),
-            words(&[1]),
-            longs(&[10]),
-            // PaintGlyph of glyph 2, then PaintLinearGradient and its line.
-            vec![10, 0, 0, 6],
-            words(&[2]),
-            vec![4, 0, 0, 16],
-            words(&[0, 0, UNITS, 0, 0, UNITS]),
-            vec![0],
-            words(&[2, 0, 0, 0x4000, 0x4000, 1, 0x4000]),
-        ]
-        .concat();
-        let cpal = [
-            words(&[0, 2, 1, 2]),
-            longs(&[14]),
-            words(&[0]),
-            vec![0, 0, 255, 255, 255, 0, 0, 255],
         ]
         .concat();
         let cmap = [
@@ -1680,9 +1689,8 @@ mod painted_font {
             words(&[3, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]),
         ]
         .concat();
-        let tables: [(&[u8; 4], Vec<u8>); 9] = [
-            (b"COLR", colr),
-            (b"CPAL", cpal),
+        let mut tables = colors;
+        tables.extend([
             (b"cmap", cmap),
             (b"glyf", square),
             (b"head", head),
@@ -1690,8 +1698,16 @@ mod painted_font {
             (b"hmtx", hmtx),
             (b"loca", loca),
             (b"maxp", maxp),
-        ];
-        let mut font = [longs(&[0x0001_0000]), words(&[9, 128, 3, 16])].concat();
+        ]);
+        tables.sort_by_key(|table| table.0);
+        let count = tables.len() as i32;
+        let power = count.ilog2() as i32;
+        let range = 16 << power;
+        let mut font = [
+            longs(&[0x0001_0000]),
+            words(&[count, range, power, count * 16 - range]),
+        ]
+        .concat();
         let mut offset = 12 + 16 * tables.len();
         let mut data = Vec::new();
         for (tag, table) in &tables {
@@ -1705,6 +1721,113 @@ mod painted_font {
         font
     }
 
+    /// Glyph 1 paints glyph 2 with a gradient from red on the left to blue on
+    /// the right.
+    fn gradient() -> Vec<Table> {
+        let colr = [
+            words(&[1, 0]),
+            longs(&[0, 0]),
+            words(&[0]),
+            longs(&[34, 0, 0, 0, 0]),
+            // One base glyph, with its paint just after this list.
+            longs(&[1]),
+            words(&[1]),
+            longs(&[10]),
+            // PaintGlyph of glyph 2, then PaintLinearGradient and its line.
+            vec![10, 0, 0, 6],
+            words(&[2]),
+            vec![4, 0, 0, 16],
+            words(&[0, 0, UNITS, 0, 0, UNITS]),
+            vec![0],
+            words(&[2, 0, 0, 0x4000, 0x4000, 1, 0x4000]),
+        ]
+        .concat();
+        let cpal = [
+            words(&[0, 2, 1, 2]),
+            longs(&[14]),
+            words(&[0]),
+            vec![0, 0, 255, 255, 255, 0, 0, 255],
+        ]
+        .concat();
+        vec![(b"COLR", colr), (b"CPAL", cpal)]
+    }
+
+    /// One opaque red pixel.
+    #[rustfmt::skip]
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+        0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x01, 0x01, 0x05, 0x00, 0xfa, 0xff,
+        0x00, 0xff, 0x00, 0x00, 0xff, 0x05, 0x00, 0x01, 0xff, 0xfa, 0x5c, 0x88,
+        0xd1, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+        0x82,
+    ];
+
+    /// Glyph 1 is a picture at each of these pixels per em, in this format.
+    fn pictures(strikes: [(i32, &[u8; 4]); 2]) -> Vec<Table> {
+        // The size, the offsets of three glyphs and the end, and the picture.
+        let length = 20 + 8 + PNG.len() as u32;
+        let mut sbix = [words(&[1, 1]), longs(&[2, 16, 16 + length])].concat();
+        for (ppem, format) in strikes {
+            sbix.extend(words(&[ppem, 72]));
+            sbix.extend(longs(&[20, 20, length, length]));
+            sbix.extend(words(&[0, 0]));
+            sbix.extend_from_slice(format);
+            sbix.extend_from_slice(PNG);
+        }
+        vec![(b"sbix", sbix)]
+    }
+
+    /// The number of the face of such a font.
+    fn open(state: &mut State, name: &str, colors: Vec<Table>) -> u64 {
+        let file = format!("mikui-{name}-{}.ttf", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        std::fs::write(&path, font(colors)).expect("a font file");
+        let face = state.open(&FaceKey {
+            file: CString::new(path.to_str().expect("a path")).expect("a name"),
+            index: 0,
+            variations: CString::default(),
+            embolden: false,
+            matrix: None,
+        });
+        std::fs::remove_file(&path).ok();
+        state.faces.push(face.expect("a face"));
+        state.faces.len() as u64 - 1
+    }
+
+    /// The emoji font of a system may have a glyph in some sizes only, or in a
+    /// format of its own that FreeType does not read.
+    #[test]
+    fn a_picture_missing_in_one_size_is_taken_from_another() {
+        let Some(mut state) = state() else {
+            super::skip("sizes of pictures", "no libraries");
+            return;
+        };
+        for (name, strikes, ppem) in [
+            ("smaller", [(32, b"png "), (40, b"emjc")], 32.0f32),
+            ("larger", [(32, b"emjc"), (40, b"png ")], 40.0),
+        ] {
+            let id = open(&mut state, name, pictures(strikes));
+            assert!(state.colored(id, 1), "{name}");
+            assert!(state.draws(id, "😀", None), "{name}");
+            for size in [32, 40] {
+                let picture = state.picture(id, 1, size);
+                let picture = picture.unwrap_or_else(|| panic!("{name} at {size}"));
+                // One pixel of the size that has it, and the clear edge.
+                assert_eq!((picture.width, picture.height), (3, 3), "{name} at {size}");
+                let em = 3.0 / ppem.min(size as f32);
+                assert!((picture.em_width - em).abs() < 1e-6, "{name} at {size}");
+                assert!(picture.rgba.chunks(4).any(|p| p[0] == 255 && p[3] > 0));
+            }
+        }
+        // In no size: not coloured, and no picture.
+        let none = pictures([(32, b"emjc"), (40, b"emjc")]);
+        let id = open(&mut state, "none", none);
+        assert!(!state.colored(id, 1));
+        assert_eq!(state.picture(id, 1, 40), None);
+    }
+
     #[test]
     fn a_colr_version_1_glyph_is_painted() {
         let Some(mut state) = state() else {
@@ -1715,18 +1838,7 @@ mod painted_font {
             super::skip("COLR version 1", "HarfBuzz is older than 7.0");
             return;
         }
-        let path = std::env::temp_dir().join(format!("mikui-colr-{}.ttf", std::process::id()));
-        std::fs::write(&path, font()).expect("a font file");
-        let face = state.open(&FaceKey {
-            file: CString::new(path.to_str().expect("a path")).expect("a name"),
-            index: 0,
-            variations: CString::default(),
-            embolden: false,
-            matrix: None,
-        });
-        std::fs::remove_file(&path).ok();
-        state.faces.push(face.expect("a face"));
-        let id = state.faces.len() as u64 - 1;
+        let id = open(&mut state, "colr", gradient());
         assert!(state.colored(id, 1));
         assert!(!state.colored(id, 2));
         assert!(state.draws(id, "😀", None));

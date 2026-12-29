@@ -67,7 +67,8 @@ fn first_picture(text: &str, size: u32) -> Picture {
     let runs = shape(&request(text, None)).runs;
     let (run, glyph) = glyphs(&runs).next().expect("covered");
     assert!(run.color, "{text:?} is drawn with pictures");
-    picture(run.face, glyph.glyph_id, size).expect("a picture")
+    picture(run.face, glyph.glyph_id, size)
+        .unwrap_or_else(|| panic!("a picture of {text:?} at {size}"))
 }
 
 const SCRIPTS: &[(&str, &str, bool)] = &[
