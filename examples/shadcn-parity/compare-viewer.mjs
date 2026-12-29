@@ -553,13 +553,15 @@ const CLOCK = `{
 }`;
 
 const FRAMES = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
+// Whether an animation ends: one that follows a scroll position has no time, one can repeat for ever.
+const TIMED = `(a => a.timeline instanceof DocumentTimeline && a.effect?.getComputedTiming().iterations !== Infinity)`;
 // Each animation that started since the click, `ms` after it, or after the step that first saw it.
-// One that repeats for ever is left out. One that is over is finished: a page can wait for that before
-// it removes what closed, and a paused animation past its end is neither finished nor listed.
+// One that is over is finished: a page can wait for that before it removes what closed, and a paused
+// animation past its end is neither finished nor listed.
 // Says how many it moved or finished: with none, the page is as it was.
 const ANIMATIONS_AT = ms => `(() => {
   const seen = window.__motion ??= new Map();
-  for (const a of document.getAnimations()) if (!seen.has(a) && a.effect?.getComputedTiming().iterations !== Infinity) seen.set(a, ${ms});
+  for (const a of document.getAnimations()) if (!seen.has(a) && ${TIMED}(a)) seen.set(a, ${ms});
   let moved = 0;
   for (const [a, from] of seen) {
     if (a.playState === 'finished') continue;
@@ -571,7 +573,7 @@ const ANIMATIONS_AT = ms => `(() => {
 })()`;
 const ANIMATIONS_END = `(async () => {
   for (let i = 0; i < 5; i++) {
-    for (const a of [...window.__motion?.keys() ?? [], ...document.getAnimations()]) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
+    for (const a of [...window.__motion?.keys() ?? [], ...document.getAnimations()]) if (${TIMED}(a)) a.finish();
     await ${FRAMES};
   }
   window.__motion = null;
@@ -580,7 +582,8 @@ const ANIMATIONS_END = `(async () => {
 // What a control does where it stands, or that it opens a panel over the page.
 const CHANGES = index => `(el => {
   const is = name => el.getAttribute(name), role = is('role');
-  if (is('aria-haspopup') && is('aria-haspopup') !== 'false') return { panel: true };
+  // The panel of a navigation menu opens under the pointer, before any click.
+  if ((is('aria-haspopup') && is('aria-haspopup') !== 'false') || el.dataset.slot === 'navigation-menu-trigger') return { panel: true };
   const kind = role === 'switch' || role === 'checkbox' || el.type === 'checkbox' ? role ?? 'checkbox'
     : role === 'radio' || el.type === 'radio' ? !(el.checked || is('aria-checked') === 'true') && 'radio'
     : role === 'tab' ? is('aria-selected') !== 'true' && 'tab'

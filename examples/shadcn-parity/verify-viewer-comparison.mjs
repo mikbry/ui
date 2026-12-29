@@ -362,7 +362,8 @@ try {
     const late = `addEventListener('click', event => {
       if (!event.isTrusted) return;
       event.stopImmediatePropagation();
-      setTimeout(() => event.target.click(), 200);
+      // Later than the first read after the click, also on a slow machine.
+      setTimeout(() => event.target.click(), 800);
     }, true);`;
     const got = await run({ components: ['switch'], renderers: ['dom'], dom: { script: late } });
     const demo = got.structure.find(r => r.state === 'motion' && r.example === 'demo');
