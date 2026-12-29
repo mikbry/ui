@@ -5,6 +5,7 @@
 #[path = "canvas/link_clip.rs"]
 mod clip;
 use super::{CanvasApp, PendingKeyOp};
+use crate::render;
 use clip::{silhouette, uncovered, Polygon};
 use mikui_core::components::overlay;
 use mikui_graphics::{HitTestEntry, Point, Rect, Size};
@@ -379,7 +380,7 @@ impl Anchor {
                     Some(state.canvas.clone())
                 });
                 if let Some(canvas) = canvas {
-                    let _ = canvas.focus();
+                    let _ = canvas.focus_with_options(&render::in_place());
                 }
                 return;
             }
@@ -431,7 +432,7 @@ impl Anchor {
                 // Leave from the canvas's native Tab position so its two
                 // entry sentinels do not bounce focus back into the group.
                 let canvas = app.borrow().canvas.clone();
-                let _ = canvas.focus();
+                let _ = canvas.focus_with_options(&render::in_place());
             }
         })?;
         anchor.listen("keyup", owner, |app, event| {

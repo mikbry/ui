@@ -96,7 +96,6 @@ const canvasSkips = new Map([
 // Sizes that differ because the content differs, not the placement. They are
 // differences like every other one; this says where they come from.
 const contentSizes = [
-  ['kbd', 'kbd tooltip: 111 and 154 wide, 116.8 and 159.2 in the reference: its 12 px padding at the start is missing'],
 ];
 
 // The same day in every pane and in every year. Time still passes.

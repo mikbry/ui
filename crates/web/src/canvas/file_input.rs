@@ -1,7 +1,7 @@
 //! Position browser-owned file inputs on the corresponding canvas element bounds.
 
 use super::{links, CanvasApp};
-use crate::render::file_input;
+use crate::render::{self, file_input};
 use mikui_graphics::{HitTestEntry, Point, Rect, Size};
 use mikui_runtime::{
     AppTree, FieldSlot, Node, NodeId, NodeKind, TextFieldKind, TextFieldProps, TextVariant,
@@ -277,7 +277,7 @@ impl FileInput {
                         event.prevent_default();
                     } else {
                         let canvas = app.borrow().canvas.clone();
-                        let _ = canvas.focus();
+                        let _ = canvas.focus_with_options(&render::in_place());
                     }
                 }
                 "Escape" => {

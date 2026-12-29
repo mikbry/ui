@@ -11,6 +11,8 @@ pub struct TooltipRecipe {
     pub offset: f32,
     pub inset: f32,
     pub padding: u32,
+    /// Inline padding of a caption's edge; an edge with keys keeps `padding`.
+    pub caption_padding: u32,
     pub gap: u32,
 }
 
@@ -29,6 +31,7 @@ pub fn tooltip() -> TooltipRecipe {
         offset: 4.0,
         inset: 4.0,
         padding: 6,
+        caption_padding: 12,
         gap: 6,
     }
 }

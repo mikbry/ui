@@ -20,6 +20,12 @@ wasm_bindgen_test_configure!(run_in_browser);
         pointerId:1, isPrimary:true, pointerType:'mouse', button:0, buttons,
         clientX:rect.left+x, clientY:rect.top+y}));
 }
+export function list_scroll_partly_out(canvas) {
+    canvas.style.marginTop = '100vh';
+    canvas.style.marginBottom = '100vh';
+    window.scrollTo(0, 0);
+    window.scrollBy(0, canvas.getBoundingClientRect().top - (window.innerHeight - 150));
+}
 export function list_key(canvas, key) {
     const code = key === ' ' ? 'Space' : key.length === 1 ? 'Key' + key.toUpperCase() : key;
     canvas.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key, code}));
@@ -34,6 +40,7 @@ export function list_wheel(canvas, x, y, deltaY) {
 extern "C" {
     fn list_pointer(canvas: &HtmlCanvasElement, kind: &str, x: f32, y: f32, buttons: u16);
     fn list_key(canvas: &HtmlCanvasElement, key: &str);
+    fn list_scroll_partly_out(canvas: &HtmlCanvasElement);
     fn list_wheel(canvas: &HtmlCanvasElement, x: f32, y: f32, delta_y: f32);
 }
 
@@ -398,4 +405,33 @@ async fn the_thumb_of_a_list_drags_it_and_chooses_nothing() {
     settle().await;
     assert_eq!(page.item("Apple").1, kept, "the release let go");
     page.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_first_press_on_a_canvas_partly_out_of_view_does_not_move_the_page() {
+    let page = page(|chosen| Mikui::new().child(select(3, chosen, false))).await;
+    list_scroll_partly_out(&page.canvas);
+    settle().await;
+    let trigger = page.trigger();
+    let top = page.canvas.get_bounding_client_rect().top();
+    let scroll = web_sys::window().unwrap().scroll_y().unwrap();
+    assert!(scroll > 0., "the page is scrolled");
+    assert_ne!(
+        document().active_element().as_ref(),
+        Some(page.canvas.as_ref())
+    );
+    page.down(trigger);
+    settle().await;
+    // A pointer that stays still releases at the same place of the window.
+    let moved = (top - page.canvas.get_bounding_client_rect().top()) as f32;
+    page.up((trigger.0, trigger.1 - moved));
+    settle().await;
+    assert_eq!(web_sys::window().unwrap().scroll_y().unwrap(), scroll);
+    assert!(page.open(), "the list stays open");
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(page.canvas.as_ref())
+    );
+    page.remove();
+    web_sys::window().unwrap().scroll_to_with_x_and_y(0., 0.);
 }
