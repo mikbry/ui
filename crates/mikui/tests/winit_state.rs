@@ -1,21 +1,18 @@
-//! State, views and async work of ADR 0026 in real hidden windows on winit.
-//! The programs import `mikui` only; the harness drives their window with the
-//! input a user would give.
+//! State, views and async work of ADR 0026 in real windows: hidden ones on
+//! winit, where the build has it, and on macOS the AppKit window too. The
+//! programs import `mikui` only; the harness drives their window with the input
+//! a user would give.
 //!
-//! winit makes one event loop in a process, and some systems want it on the
-//! main thread, so each case runs in a child process of this binary. An
-//! argument runs only the cases whose names contain it. On Linux
-//! this needs a display, and every system needs a GPU adapter. Without them the
-//! test says that it was skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
-//! failure.
+//! An event loop is made once in a process, and some systems want it on the
+//! main thread, so each case runs in a child process of this binary, once for
+//! each window. An argument runs only the cases whose names contain it. On
+//! Linux this needs a display, and every system needs a GPU adapter. Without
+//! them the test says that it was skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes
+//! that a failure.
 
 #[cfg(all(
     feature = "wgpu",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 fn main() {
     cases::main();
@@ -23,36 +20,28 @@ fn main() {
 
 #[cfg(not(all(
     feature = "wgpu",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 )))]
 fn main() {
-    println!("winit_state: no winit window in this build; nothing was checked");
+    println!("winit_state: no window in this build; nothing was checked");
 }
 
 /// The example, with the view under test.
 #[cfg(all(
     feature = "wgpu",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 #[path = "../examples/live_table.rs"]
 #[allow(dead_code)]
 mod live_table;
 
+#[cfg(all(feature = "wgpu", target_os = "macos"))]
+#[path = "../../graphics/tests/common/visible.rs"]
+mod visible;
+
 #[cfg(all(
     feature = "wgpu",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod cases {
     use std::cell::Cell;
@@ -66,11 +55,17 @@ mod cases {
     use mikui::MikuiError;
     use mikui_core::application::EventContext;
     use mikui_core::platform::{PlatformEvent, TimerToken};
-    use mikui_graphics::winit_platform::DebugInput;
-    use mikui_graphics::DebugWindow;
+    #[cfg(target_os = "macos")]
+    use mikui_graphics::DebugApp;
+    #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+    use mikui_graphics::{winit_platform::DebugInput, DebugWindow};
+    #[cfg(target_os = "macos")]
+    use mikui_native::appkit::AppKitWindow;
     use mikui_runtime::{AppTree, NodeId, NodeKind};
 
     use super::live_table;
+    #[cfg(target_os = "macos")]
+    use super::visible::report_visible;
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_WINIT_CASE";
@@ -80,6 +75,22 @@ mod cases {
     const PATIENCE: Duration = Duration::from_secs(30);
     /// Brings the loop back to a step that waits.
     const AGAIN: TimerToken = TimerToken::new(100);
+    /// Names the window of a child process.
+    const WINDOW: &str = "MIKUI_WINIT_WINDOW";
+    /// The windows of this build.
+    const WINDOWS: &[&str] = &[
+        #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+        "winit",
+        #[cfg(target_os = "macos")]
+        "appkit",
+    ];
+    /// The exit code of a case whose window drew nothing.
+    const SKIPPED: i32 = 3;
+    /// How long the AppKit window has for its first frame.
+    #[cfg(target_os = "macos")]
+    const FIRST_FRAME: Duration = Duration::from_secs(20);
+    #[cfg(target_os = "macos")]
+    const DRAWN: TimerToken = TimerToken::new(101);
 
     const CASES: &[(&str, fn())] = &[
         ("state_a_view_a_row_a_resource_and_a_task", parts),
@@ -118,9 +129,21 @@ mod cases {
             .skip(1)
             .filter(|argument| !argument.starts_with('-'))
             .collect();
+        // macOS has two windows, so the name says which.
         let chosen: Vec<_> = CASES
             .iter()
-            .filter(|(name, _)| wanted.is_empty() || wanted.iter().any(|part| name.contains(part)))
+            .flat_map(|(name, _)| WINDOWS.iter().map(move |window| (*name, *window)))
+            .map(|(name, window)| {
+                let label = if cfg!(target_os = "macos") {
+                    format!("{name} [{window}]")
+                } else {
+                    name.to_string()
+                };
+                (label, name, window)
+            })
+            .filter(|(label, ..)| {
+                wanted.is_empty() || wanted.iter().any(|part| label.contains(part))
+            })
             .collect();
         assert!(
             !chosen.is_empty(),
@@ -128,8 +151,8 @@ mod cases {
         );
         let failed: Vec<_> = chosen
             .iter()
-            .filter(|(name, _)| !passes(name))
-            .map(|(name, _)| *name)
+            .filter(|(label, name, window)| !passes(label, name, window))
+            .map(|(label, ..)| label)
             .collect();
         assert!(failed.is_empty(), "winit_state failed: {failed:?}");
     }
@@ -138,39 +161,209 @@ mod cases {
         std::env::var("MIKUI_REQUIRE_DISPLAY").as_deref() == Ok("1")
     }
 
-    fn passes(name: &str) -> bool {
-        let mut child = Command::new(std::env::current_exe().expect("this binary"))
+    fn passes(label: &str, name: &str, window: &str) -> bool {
+        let mut command = Command::new(std::env::current_exe().expect("this binary"));
+        command
             .env(CASE, name)
+            .env(WINDOW, window)
+            .env_remove("HEADLESS");
+        if window == "winit" {
             // macOS opens the winit window only when asked.
-            .env("MIKUI_APPKIT", "winit")
-            .env_remove("HEADLESS")
-            .spawn()
-            .expect("a child process");
+            command.env("MIKUI_APPKIT", "winit");
+        }
+        let mut child = command.spawn().expect("a child process");
         let deadline = Instant::now() + DEADLINE;
         loop {
             if let Some(status) = child.try_wait().expect("the child's status") {
+                if status.code() == Some(SKIPPED) {
+                    println!("test {label} ... skipped, the window draws nothing");
+                    return !required();
+                }
                 if status.success() {
-                    println!("test {name} ... ok");
+                    println!("test {label} ... ok");
                 } else {
                     // A crash says nothing itself: its code is all there is.
-                    println!("test {name} ... FAILED: {status}");
+                    println!("test {label} ... FAILED: {status}");
                 }
                 return status.success();
             }
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                println!("test {name} ... FAILED: not done after {DEADLINE:?}");
+                println!("test {label} ... FAILED: not done after {DEADLINE:?}");
                 return false;
             }
             thread::sleep(Duration::from_millis(20));
         }
     }
 
+    /// What a user does to the window.
+    enum Input {
+        /// Move the pointer to this point of the content, in logical pixels.
+        Move {
+            x: f32,
+            y: f32,
+        },
+        Press,
+        Release,
+        /// Turn the wheel, towards the end of the content when positive.
+        Wheel {
+            lines: f32,
+        },
+        Type(String),
+        /// For a system that does not paint a hidden window.
+        Redraw,
+        Close,
+    }
+
+    /// Where the pointer of an AppKit window is: its events say the place.
+    #[cfg(target_os = "macos")]
+    #[derive(Clone, Copy, Default)]
+    struct Pointer {
+        x: f64,
+        y: f64,
+        down: bool,
+    }
+
+    /// The window the program opened.
+    enum Host<'a> {
+        #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+        Winit(&'a DebugWindow<'a>),
+        #[cfg(target_os = "macos")]
+        AppKit {
+            app: &'a DebugApp<'a>,
+            window: &'a AppKitWindow,
+            pointer: &'a Cell<Pointer>,
+        },
+    }
+
+    /// Ask both kinds of window the same.
+    macro_rules! ask {
+        ($host:expr, $app:ident => $ask:expr) => {
+            match $host {
+                #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+                Host::Winit($app) => $ask,
+                #[cfg(target_os = "macos")]
+                Host::AppKit { app: $app, .. } => $ask,
+            }
+        };
+    }
+
+    impl Host<'_> {
+        fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
+            ask!(self, app => app.rect(node))
+        }
+
+        fn frames(&self) -> u64 {
+            ask!(self, app => app.frames())
+        }
+
+        fn lose_device(&self) {
+            ask!(self, app => app.lose_device());
+        }
+
+        fn refuse_devices(&self, refuse: bool) {
+            ask!(self, app => app.refuse_devices(refuse));
+        }
+
+        fn device_lost(&self) -> bool {
+            ask!(self, app => app.device_lost())
+        }
+
+        #[cfg(target_os = "windows")]
+        fn device(&self) -> Option<wgpu::Device> {
+            let Host::Winit(host) = self;
+            host.device()
+        }
+
+        /// Whether a frame was presented after the first `frames`. macOS
+        /// presents no hidden winit window, so there it is not asked for.
+        fn presented(&self, frames: u64) -> bool {
+            match self {
+                #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+                Host::Winit(host) => cfg!(target_os = "macos") || host.frames() > frames,
+                #[cfg(target_os = "macos")]
+                Host::AppKit { app, .. } => app.frames() > frames,
+            }
+        }
+
+        fn send(&self, input: Input) {
+            match self {
+                #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+                Host::Winit(host) => host.send(match input {
+                    Input::Move { x, y } => DebugInput::Move { x, y },
+                    Input::Press => DebugInput::Press,
+                    Input::Release => DebugInput::Release,
+                    Input::Wheel { lines } => DebugInput::Wheel { lines },
+                    Input::Type(text) => DebugInput::Type(text),
+                    Input::Redraw => DebugInput::Redraw,
+                    Input::Close => DebugInput::Close,
+                }),
+                #[cfg(target_os = "macos")]
+                Host::AppKit {
+                    window, pointer, ..
+                } => post(window, pointer, input),
+            }
+        }
+    }
+
+    /// Put `input` in AppKit's own queue.
+    #[cfg(target_os = "macos")]
+    fn post(window: &AppKitWindow, pointer: &Cell<Pointer>, input: Input) {
+        let mut at = pointer.get();
+        match input {
+            Input::Move { x, y } => {
+                (at.x, at.y) = (f64::from(x), f64::from(y));
+                // Moved, or dragged with the left button.
+                window.__debug_post_mouse(if at.down { 6 } else { 5 }, at.x, at.y);
+            }
+            Input::Press | Input::Release => {
+                at.down = matches!(input, Input::Press);
+                window.__debug_post_mouse(if at.down { 1 } else { 2 }, at.x, at.y);
+            }
+            Input::Wheel { lines } => window.__debug_post_wheel(at.x, at.y, lines as i32),
+            // One key press for each character.
+            Input::Type(text) => {
+                for character in text.chars() {
+                    window.__debug_post_key(key_code(character), &character.to_string());
+                }
+            }
+            // AppKit draws a window that shows.
+            Input::Redraw => {}
+            Input::Close => window.close(),
+        }
+        pointer.set(at);
+    }
+
+    /// The key that types `character` on a US keyboard, for what the cases type.
+    #[cfg(target_os = "macos")]
+    fn key_code(character: char) -> u16 {
+        match character.to_ascii_lowercase() {
+            'a' => 0,
+            'b' => 11,
+            'c' => 8,
+            'd' => 2,
+            'e' => 14,
+            'f' => 3,
+            'g' => 5,
+            'h' => 4,
+            'i' => 34,
+            'm' => 46,
+            't' => 17,
+            'x' => 7,
+            'y' => 16,
+            '1' => 18,
+            '2' => 19,
+            '9' => 25,
+            ' ' => 49,
+            _ => panic!("no key for {character:?}"),
+        }
+    }
+
     /// The window as a step sees it.
     struct Window<'a, 'b> {
         context: &'a mut EventContext<'b>,
-        host: &'a DebugWindow<'a>,
+        host: Host<'a>,
     }
 
     impl Window<'_, '_> {
@@ -242,7 +435,7 @@ mod cases {
         /// to its middle.
         fn point_at(&mut self, node: NodeId, along: Option<f32>) {
             let [x, y, width, height] = self.host.rect(node).expect("laid out");
-            self.host.send(DebugInput::Move {
+            self.host.send(Input::Move {
                 x: x + along.unwrap_or(width / 2.0),
                 y: y + height / 2.0,
             });
@@ -250,14 +443,14 @@ mod cases {
 
         fn click(&mut self, node: NodeId, along: Option<f32>) {
             self.point_at(node, along);
-            self.host.send(DebugInput::Press);
-            self.host.send(DebugInput::Release);
+            self.host.send(Input::Press);
+            self.host.send(Input::Release);
         }
 
         fn wheel(&mut self, lines: f32) {
             let area = self.area().expect("a scroll area");
             self.point_at(area, None);
-            self.host.send(DebugInput::Wheel { lines });
+            self.host.send(Input::Wheel { lines });
         }
 
         /// Whether `node` can be hit, which needs a layout.
@@ -296,15 +489,17 @@ mod cases {
         })
     }
 
-    /// Run `program`, which opens one window, and take the steps in its window.
-    /// Then close it.
-    fn drive(program: impl FnOnce() -> Result<(), MikuiError>, steps: Vec<Step>) {
-        let total = steps.len();
-        let done = Rc::new(Cell::new(0));
-        let taken = Rc::clone(&done);
-        let mut steps = steps.into_iter().peekable();
-        let mut since = Instant::now();
-        mikui_graphics::__debug_observe_next_run(move |context, host| {
+    /// The steps of a case, and how far it is.
+    struct Run {
+        steps: std::iter::Peekable<std::vec::IntoIter<Step>>,
+        total: usize,
+        done: Rc<Cell<usize>>,
+        since: Instant,
+    }
+
+    impl Run {
+        /// Take the next step, as far as the window allows, at this event.
+        fn at(&mut self, context: &mut EventContext<'_>, host: Host<'_>) {
             if context
                 .windows
                 .get_mut(context.shared.window_ids()[0])
@@ -316,27 +511,28 @@ mod cases {
             let unpainted =
                 cfg!(target_os = "windows") && *context.event == PlatformEvent::Timer(AGAIN);
             if unpainted {
-                host.send(DebugInput::Redraw);
+                host.send(Input::Redraw);
             }
             let mut window = Window { context, host };
-            let Some(step) = steps.peek_mut() else {
+            let Some(step) = self.steps.peek_mut() else {
                 return;
             };
             let then = step(&mut window);
             match then {
                 Then::Next => {
-                    steps.next();
-                    taken.set(taken.get() + 1);
-                    since = Instant::now();
-                    if steps.peek().is_none() {
-                        host.send(DebugInput::Close);
+                    self.steps.next();
+                    self.done.set(self.done.get() + 1);
+                    self.since = Instant::now();
+                    if self.steps.peek().is_none() {
+                        window.host.send(Input::Close);
                         return;
                     }
                 }
                 Then::Again | Then::Wait => assert!(
-                    since.elapsed() < PATIENCE,
-                    "stuck at step {} of {total}",
-                    taken.get()
+                    self.since.elapsed() < PATIENCE,
+                    "stuck at step {} of {}",
+                    self.done.get(),
+                    self.total
                 ),
             }
             if !matches!(then, Then::Wait) {
@@ -346,10 +542,65 @@ mod cases {
                     .platform
                     .set_timer(Duration::from_millis(5), token);
             }
+        }
+    }
+
+    /// See the next run of this thread in the window of this process.
+    fn observe(mut run: Run) {
+        match std::env::var(WINDOW).expect("the parent names it").as_str() {
+            #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+            "winit" => mikui_graphics::__debug_observe_next_run(move |context, host| {
+                run.at(context, Host::Winit(host));
+            }),
+            #[cfg(target_os = "macos")]
+            "appkit" => {
+                let mut started = false;
+                let pointer = Cell::new(Pointer::default());
+                mikui_graphics::__debug_observe_next_appkit_run(move |context, app, window| {
+                    // Shown or not, the window takes input and draws.
+                    if !std::mem::replace(&mut started, true) {
+                        window.__debug_assume_shown();
+                        report_visible(window);
+                        context.platform.set_timer(FIRST_FRAME, DRAWN);
+                    }
+                    if *context.event == PlatformEvent::Timer(DRAWN) && app.frames() == 0 {
+                        std::process::exit(SKIPPED);
+                    }
+                    let pointer = &pointer;
+                    run.at(
+                        context,
+                        Host::AppKit {
+                            app,
+                            window,
+                            pointer,
+                        },
+                    );
+                    // A layout needs no frame, so a case could end without one.
+                    if run.steps.peek().is_none() && app.frames() == 0 {
+                        std::process::exit(SKIPPED);
+                    }
+                });
+            }
+            other => panic!("no window is named {other}"),
+        }
+    }
+
+    /// Run `program`, which opens one window, and take the steps in its window.
+    /// Then close it.
+    fn drive(program: impl FnOnce() -> Result<(), MikuiError>, steps: Vec<Step>) {
+        let total = steps.len();
+        let done = Rc::new(Cell::new(0));
+        observe(Run {
+            steps: steps.into_iter().peekable(),
+            total,
+            done: Rc::clone(&done),
+            since: Instant::now(),
         });
         if let Err(error) = program() {
             let error = error.to_string();
-            let no_gpu = error.contains("failed to initialize renderer");
+            // The second is the AppKit window's, which starts at its first frame.
+            let no_gpu = error.contains("failed to initialize renderer")
+                || error.contains("request_adapter failed");
             assert!(no_gpu && !required(), "run: {error}");
             println!("winit_state: skipped, {error}");
             return;
@@ -524,7 +775,7 @@ mod cases {
             let typed = &text[..at + character.len_utf8()];
             until(move |window| {
                 if !std::mem::replace(&mut sent, true) {
-                    window.host.send(DebugInput::Type(character.to_string()));
+                    window.host.send(Input::Type(character.to_string()));
                 }
                 window.typed().0 == typed
             })
@@ -691,12 +942,6 @@ mod cases {
         );
     }
 
-    /// Whether a frame was presented after the first `frames`. macOS presents
-    /// no hidden window, so there it is not asked for.
-    fn presented(window: &Window<'_, '_>, frames: u64) -> bool {
-        cfg!(target_os = "macos") || window.host.frames() > frames
-    }
-
     /// The caret and the other end of the field's selection.
     fn selection(window: &mut Window<'_, '_>) -> (usize, Option<usize>) {
         let id = window.field().expect("a field");
@@ -710,9 +955,9 @@ mod cases {
     fn drag(window: &mut Window<'_, '_>, from: f32, to: f32) {
         let field = window.field().expect("there");
         window.point_at(field, Some(from));
-        window.host.send(DebugInput::Press);
+        window.host.send(Input::Press);
         window.point_at(field, Some(to));
-        window.host.send(DebugInput::Release);
+        window.host.send(Input::Release);
     }
 
     /// A dialog with a text field, a list that scrolls and a button.
@@ -788,7 +1033,7 @@ mod cases {
             until(|window| window.host.device_lost()),
             once(move |window| {
                 scrolled.set(window.offset());
-                window.host.send(DebugInput::Type("XY".into()));
+                window.host.send(Input::Type("XY".into()));
                 window.wheel(2.0);
             }),
             until(|window| window.typed().0.contains("XY")),
@@ -810,7 +1055,7 @@ mod cases {
         steps.extend([
             until(move |window| {
                 let frames = noted.borrow().as_ref().expect("noted").4;
-                !window.host.device_lost() && presented(window, frames)
+                !window.host.device_lost() && window.host.presented(frames)
             }),
             once(move |window| {
                 let (typed, selected, offset, focused, _) = left.borrow().clone().expect("noted");
@@ -858,7 +1103,7 @@ mod cases {
         drive(
             program,
             vec![
-                until(|window| window.shows("here") && presented(window, 0)),
+                until(|window| window.shows("here") && window.host.presented(0)),
                 once(|window| {
                     window.host.refuse_devices(true);
                     window.host.lose_device();

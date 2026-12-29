@@ -3049,6 +3049,7 @@ dependencies = [
  "mikui-console",
  "mikui-core",
  "mikui-graphics",
+ "mikui-native",
  "mikui-runtime",
  "mikui-web",
  "tokio",

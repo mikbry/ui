@@ -12,7 +12,7 @@ use mikui_native::appkit::AppKitWindow;
 use mikui_runtime::NodeId;
 
 use super::super::*;
-use super::{rect_of, run_headless, Shell, ShellHost};
+use super::{debug, rect_of, run_headless, Shell, ShellHost};
 use crate::appkit_host::AppKitHost;
 use crate::appkit_platform::{AppKitPlatform, Native, Shared};
 
@@ -246,6 +246,47 @@ impl DebugApp<'_> {
     pub fn frames(&self) -> u64 {
         self.0.borrow().presented_frame_count()
     }
+
+    /// Lose the graphics device as a driver loss does.
+    pub fn lose_device(&self) {
+        debug::lose_device(&self.0.borrow());
+    }
+
+    /// Give no new graphics device until called with `false`.
+    pub fn refuse_devices(&self, refuse: bool) {
+        debug::refuse_devices(&self.0.borrow(), refuse);
+    }
+
+    /// Whether the window has no graphics device.
+    pub fn device_lost(&self) -> bool {
+        debug::device_lost(&self.0.borrow())
+    }
+}
+
+type Observer = Box<dyn FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow)>;
+
+thread_local! {
+    static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+}
+
+/// Run the next [`run_application`](crate::run_application) on this thread in
+/// the AppKit window, and let `observe` see each event, for tests.
+#[doc(hidden)]
+pub fn __debug_observe_next_appkit_run(
+    observe: impl FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow) + 'static,
+) {
+    OBSERVER.with(|next| *next.borrow_mut() = Some(Box::new(observe)));
+}
+
+/// Whether a test waits for the next run.
+pub(crate) fn appkit_run_observed() -> bool {
+    OBSERVER.with(|next| next.borrow().is_some())
+}
+
+/// The run the test waits for.
+pub(crate) fn run_observed(application: Application) -> Result<(), MikuiError> {
+    let observe = OBSERVER.with(RefCell::take).expect("a test waits");
+    run_shell(application, None, observe)
 }
 
 /// Run `application`, which has one window, on the AppKit loop, with `host`'s

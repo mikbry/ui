@@ -23,7 +23,9 @@ mod on_winit;
 mod on_appkit;
 
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-pub use on_appkit::{__debug_run_application_on_appkit, DebugApp};
+pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp};
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub(crate) use on_appkit::{appkit_run_observed, run_observed};
 
 #[cfg(winit_shell)]
 pub use on_winit::{
@@ -45,6 +47,24 @@ const TICK: TimerToken = TimerToken::new(0);
 /// that is minimised or hidden on some systems.
 const VIEWS: TimerToken = TimerToken::new(1);
 const VIEWS_PATIENCE: Duration = Duration::from_millis(250);
+
+/// What the debug windows of both hosts do to their app, for tests.
+#[cfg(any(winit_shell, all(target_os = "macos", feature = "appkit-host")))]
+mod debug {
+    use super::WgpuApp;
+
+    pub(super) fn lose_device(app: &WgpuApp) {
+        app.application_renderer.__debug_lose_device();
+    }
+
+    pub(super) fn refuse_devices(app: &WgpuApp, refuse: bool) {
+        app.application_renderer.__debug_refuse_devices(refuse);
+    }
+
+    pub(super) fn device_lost(app: &WgpuApp) -> bool {
+        app.device_loss.lost()
+    }
+}
 
 /// What differs between the window systems that run the shell.
 pub(super) trait ShellHost {

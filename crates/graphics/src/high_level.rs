@@ -711,6 +711,11 @@ fn apply_window(mut app: WgpuApp, title: Option<String>, size: Option<Size>) -> 
 #[cfg(native_shell)]
 #[doc(hidden)]
 pub fn runs_on_winit() -> Result<bool, MikuiError> {
+    // A test that waits for the run takes it through `run_application`.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    if crate::app::shell::appkit_run_observed() {
+        return Ok(true);
+    }
     #[cfg(all(winit_shell, target_os = "macos", feature = "appkit-host"))]
     if std::env::var_os("HEADLESS").is_none() {
         return appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
@@ -724,7 +729,14 @@ pub fn runs_on_winit() -> Result<bool, MikuiError> {
 /// Stands in where winit is not built: [`runs_on_winit`] is `false` there.
 #[cfg(all(native_shell, not(winit_shell)))]
 #[doc(hidden)]
-pub fn run_application(_: mikui_core::application::Application) -> Result<(), MikuiError> {
+pub fn run_application(
+    application: mikui_core::application::Application,
+) -> Result<(), MikuiError> {
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    if crate::app::shell::appkit_run_observed() {
+        return crate::app::shell::run_observed(application);
+    }
+    drop(application);
     Err(MikuiError::initialization("this build has no winit"))
 }
 
