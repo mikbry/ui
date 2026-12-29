@@ -56,6 +56,11 @@ const LOADED = `(async () => {
   for (let i = 0; i < 40 && window.__timers?.size; i++) await limit(50);
   await Promise.race([document.fonts.ready, limit(5000)]);
   await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => {}))), limit(5000)]);
+  // Base UI does not measure its bars again when an image widens what they scroll: their length would depend
+  // on the order in which images load. Only the reference is told to, a stale bar of ours is a fault to report.
+  if (/\\/viewer-reference\\/|\\/shadcn\\.html$/.test(location.pathname)) {
+    for (const el of document.querySelectorAll('[data-slot="scroll-area-viewport"]')) el.dispatchEvent(new Event('scroll'));
+  }
 })()`;
 
 const SETTLE = still => `(async () => {

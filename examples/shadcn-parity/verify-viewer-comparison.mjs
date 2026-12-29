@@ -252,8 +252,8 @@ try {
   });
 
   // The reference as the pane, its bars changed: what is read again with scrollbars.
-  const barsOf = async css => {
-    const got = await run({ components: ['scroll-area'], dom: css ? { script: style(css) } : {} });
+  const barsOf = async (css, script = css && style(css)) => {
+    const got = await run({ components: ['scroll-area'], dom: script ? { script } : {} });
     const list = of(got.structure, 'dom').filter(r => r.state === 'scrollbars');
     assert.deepEqual(list.map(r => r.example).sort(), [...got.registered['scroll-area']].sort());
     assert.deepEqual(list.filter(r => !r.findings).map(r => r.reason), []);
@@ -274,6 +274,20 @@ try {
     assert.ok(demo?.findings, demo?.reason ?? 'the canvas pane was not read with scrollbars');
     assert.ok(!demo.findings.some(f => f.part === 'vertical scrollbar' && f.property === 'presence'), demo.findings.map(describeFinding).join('\n'));
     assert.ok(!demo.notCompared.some(({ reason }) => reason === 'the pane states no scrollbars'), 'the canvas states no scrollbars');
+  });
+
+  // Base UI measures its bars again when the viewport is resized, not when an image widens what it holds.
+  check('an image that loads last changes no scrollbar of the reference', async () => {
+    const late = `new MutationObserver((_, seen) => {
+      const image = [...document.querySelectorAll('[data-example="horizontal-demo"] img')].at(-1);
+      if (!image) return;
+      seen.disconnect();
+      const src = image.getAttribute('src');
+      image.removeAttribute('src');
+      setTimeout(() => { image.src = src; }, 800);
+    }).observe(document, { childList: true, subtree: true });`;
+    const list = await barsOf(null, late);
+    assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)), []);
   });
 
   check('a removed scrollbar is named', async () => {
