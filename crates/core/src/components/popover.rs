@@ -235,9 +235,8 @@ pub fn place_popup(anchor: Rect, size: Size, viewport: Size, gap: f32) -> Rect {
         size.width.min(viewport.width),
         size.height.min(viewport.height),
     );
-    position
-        .place(anchor, size, Rect::new(Point::ZERO, viewport))
-        .rect
+    let frame = Rect::new(Point::ZERO, viewport);
+    position.place(anchor, size, frame).rect_inside(frame)
 }
 
 /// Match the catalogue's bottom/center placement, flipping before clamping.
@@ -262,6 +261,29 @@ mod tests {
         geometry::Point,
     };
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn a_popup_too_big_for_the_edge_padding_stays_in_the_window() {
+        let place = |trigger: (f32, f32), panel: (f32, f32), window: (f32, f32)| {
+            let anchor = Rect::new(Point::new(trigger.0, trigger.1), Size::new(95., 22.));
+            let rect = place_popup(
+                anchor,
+                Size::new(panel.0, panel.1),
+                Size::new(window.0, window.1),
+                4.,
+            );
+            (rect.origin.x, rect.origin.y)
+        };
+        // With room, the reference's five pixels from the edge.
+        assert_eq!(place((41., 319.), (288., 252.), (985., 660.)), (5., 345.));
+        // As wide as the window: from edge to edge.
+        assert_eq!(place((25., 99.), (245., 276.), (245., 660.)), (0., 125.));
+        // Nearly as wide: inside, with what is left of the padding.
+        assert_eq!(place((25., 99.), (240., 276.), (245., 660.)), (5., 125.));
+        assert_eq!(place((25., 99.), (243., 276.), (245., 660.)), (2., 125.));
+        // As tall as the window.
+        assert_eq!(place((400., 99.), (100., 300.), (985., 300.)).1, 0.);
+    }
 
     #[test]
     fn child_actions_survive_dismissal_and_retire_with_the_preview() {

@@ -494,7 +494,10 @@ pub fn placement(anchor: Rect, height: f32, viewport: Size) -> Option<Placed> {
     let mut position = PanelPosition::new(Side::Bottom, AnchorAlign::Center, 4.0);
     position.align_offset = mikui_style::hover_card::hover_card().align_offset;
     position.fallback_axis = true;
-    Some(position.place(anchor, size, Rect::new(Point::ZERO, viewport)))
+    let frame = Rect::new(Point::ZERO, viewport);
+    let mut placed = position.place(anchor, size, frame);
+    placed.rect = placed.rect_inside(frame);
+    Some(placed)
 }
 
 /// Timing for a single live trigger. The backend supplies monotonic instants
@@ -998,7 +1001,7 @@ mod tests {
         let above = placement(anchor, 96., Size::new(200., 120.)).unwrap();
         assert_eq!(
             above.rect,
-            Rect::new(Point::new(5., -40.), Size::new(200., 96.))
+            Rect::new(Point::new(0., -40.), Size::new(200., 96.))
         );
         assert_eq!(above.side, Side::Top);
         assert_eq!(placement(anchor, 96., Size::new(0., 120.)), None);
