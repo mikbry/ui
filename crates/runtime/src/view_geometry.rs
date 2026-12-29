@@ -49,11 +49,6 @@ pub struct GroupOpacity;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FullHeight;
 
-/// A `w-full` view with no content to be as wide as: as a row item too it
-/// starts from the row's width, as in CSS.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FullWidth;
-
 /// Intrinsic cross-axis sizing in a column, capped by the available width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitContent {

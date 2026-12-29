@@ -11,7 +11,7 @@ use crate::{
 };
 use mikui_runtime::{
     view_geometry::{
-        Along, AlongPart, ElementAttributes, FullHeight, FullWidth, GroupOpacity, OnTop, OutOfFlow,
+        Along, AlongPart, ElementAttributes, FullHeight, GroupOpacity, OnTop, OutOfFlow,
         ViewGeometry,
     },
     AccessRole, AccessSemantics, AppTree, ClassParseError, Direction, NodeId, NodeKind,
@@ -235,8 +235,6 @@ pub(crate) fn mount(
         );
         tree.set_presentation(control, VerticalDrag);
         tree.set_presentation(root, FullHeight);
-    } else {
-        tree.set_presentation(root, FullWidth);
     }
     tree.set_presentation(
         track,
