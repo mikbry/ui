@@ -1568,11 +1568,24 @@ fn render_node(
     // widget needs). Overwriting the whole attribute would silently wipe
     // those declarations out the moment the node's transform went
     // non-identity.
-    // A Slider's control has its opacity from the stylesheet.
-    if let Some(css) = transform_css(&node.transform).filter(|_| !slider::styled(tree, id)) {
+    let mut transform = node.transform;
+    let part = slider::part(tree, id);
+    // The stylesheet has the opacity a Slider declares for its control: only
+    // the application's is written there.
+    if part == Some(SliderPart::Control) {
+        transform.opacity = tree.animated_transform(id).map_or(1.0, |own| own.opacity);
+    }
+    if let Some(mut css) = transform_css(&transform) {
+        // Parts inside the control inherit its disabled opacity, which is
+        // theirs already.
+        if transform.opacity != 1.0
+            && !matches!(part, None | Some(SliderPart::Root | SliderPart::Control))
+        {
+            css.push_str(" --mikui-disabled-opacity:1;");
+        }
         let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
-        ensure_transformable_box(document, &element, &node.transform)?;
+        ensure_transformable_box(document, &element, &transform)?;
     }
     view_geometry::project(tree, id, &element)?;
     crate::live_update::record_node(owner, id, &element);

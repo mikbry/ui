@@ -57,6 +57,11 @@ impl Page {
 
     /// With `css` as the page's only stylesheet.
     fn styled(view: impl Component + 'static, css: &str) -> Self {
+        Self::of(mikui_core::components::Mikui::new().child(view), css)
+    }
+
+    /// Mount a tree that the test has already changed.
+    fn of(core: mikui_core::components::Mikui, css: &str) -> Self {
         let doc = document();
         let host = doc.create_element("div").unwrap();
         host.set_id("app");
@@ -66,9 +71,9 @@ impl Page {
         style.set_text_content(Some(css));
         doc.head().unwrap().append_child(&style).unwrap();
         doc.body().unwrap().append_child(&host).unwrap();
-        let app = mikui_web::prelude::Mikui::new().unwrap();
+        let app = mikui_web::prelude::Mikui::from_core(core).unwrap();
         host.remove_attribute("id").unwrap();
-        let mount = app.child(view).mount().unwrap();
+        let mount = app.mount().unwrap();
         Self {
             mount: Some(mount),
             host,
@@ -655,4 +660,79 @@ async fn a_shadow_roots_own_rules_win_over_the_fallback() {
     assert_eq!(fill(".slider-thumb"), "rgb(255, 255, 255)");
     assert_eq!(fill(".slider-track"), "rgb(1, 2, 3)");
     assert_eq!(fill(".slider-range"), "rgb(4, 5, 6)");
+}
+
+/// Mount `view` with `set` applied first to the node of `part`.
+fn transformed(
+    view: impl Component + 'static,
+    part: SliderPart,
+    set: impl Fn(&mut mikui_runtime::AppTree, NodeId),
+) -> Page {
+    let mut core = mikui_core::components::Mikui::new().child(view);
+    let tree = core.tree_mut();
+    let id = tree
+        .nodes()
+        .find(|node| slider::part(tree, node.id) == Some(part))
+        .unwrap()
+        .id;
+    set(tree, id);
+    Page::of(core, include_str!("../styles.css"))
+}
+
+fn inline(element: &Element) -> String {
+    element.get_attribute("style").unwrap_or_default()
+}
+
+#[wasm_bindgen_test]
+fn a_transform_and_opacity_set_on_a_part_are_written() {
+    for (part, selector) in [
+        (SliderPart::Root, ".slider-root"),
+        (SliderPart::Control, ".slider-control"),
+        (SliderPart::Track, ".slider-track"),
+        (SliderPart::Thumb, ".slider-thumb"),
+    ] {
+        let page = transformed(percent(100.0).value(20.0), part, |tree, id| {
+            tree.set_rotation(id, 1.0);
+            tree.set_scale(id, 2.0);
+            tree.set_opacity(id, 0.5);
+        });
+        let element = page.one(selector);
+        let check = |when| {
+            let style = inline(&element);
+            assert!(
+                style.contains("rotate(1rad) scale(2)"),
+                "{selector} {when}: {style}"
+            );
+            assert_eq!(computed(&element, "opacity"), "0.5", "{selector} {when}");
+        };
+        check("at mount");
+        let thumbs = page.thumbs();
+        page.mount().set_slider_value(thumbs[0], 60.0).unwrap();
+        assert_eq!(page.values(), ["60"]);
+        check("after a new value");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_sliders_opacity_is_the_stylesheets_times_the_applications() {
+    let off = || percent(100.0).value(20.0).disabled(true);
+    let page = Page::new(off());
+    let control = page.one(".slider-control");
+    assert_eq!(computed(&control, "opacity"), "0.5");
+    assert!(
+        !inline(&control).contains("opacity"),
+        "{}",
+        inline(&control)
+    );
+
+    let page = transformed(off(), SliderPart::Control, |tree, id| {
+        tree.set_opacity(id, 0.5);
+    });
+    assert_eq!(computed(&page.one(".slider-control"), "opacity"), "0.25");
+
+    // Inside the dimmed control, a part is not dimmed again.
+    let page = transformed(off(), SliderPart::Thumb, |tree, id| {
+        tree.set_opacity(id, 0.5);
+    });
+    assert_eq!(computed(&page.one(".slider-thumb"), "opacity"), "0.5");
 }
