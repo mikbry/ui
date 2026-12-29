@@ -50,6 +50,13 @@ name = "macos_run_loop_probe"
 harness = false
 path = "tests/macos_run_loop_probe.rs"
 
+# The standalone loop's timer and wake, on the real run loop. AppKit needs
+# process main.
+[[test]]
+name = "macos_run_loop_wake"
+harness = false
+path = "tests/macos_run_loop_wake.rs"
+
 [[test]]
 name = "macos_window_owner"
 harness = false

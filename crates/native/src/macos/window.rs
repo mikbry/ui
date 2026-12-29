@@ -23,7 +23,9 @@ pub use accessibility::{
     AccessibilityExtras, AccessibilityGeneration, AccessibilityNode, AccessibilityRole,
     AccessibilityTextRequest, AccessibilityValue,
 };
-pub use application::{AppKitApplication, AppKitEvent, AppKitEventRef, AppKitWake};
+pub use application::{
+    AppKitApplication, AppKitEvent, AppKitEventRef, AppKitRetainedEvent, AppKitWake,
+};
 pub use commands::{AppKitCommand, AppKitCommandAttachment};
 pub use text_input::{
     AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
