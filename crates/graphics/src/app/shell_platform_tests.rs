@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use super::effects::Effect;
+use super::WinitShell as Shell;
 use super::*;
 use crate::platform::{DeviceId, PhysicalPosition};
 use mikui_core::application::Window;

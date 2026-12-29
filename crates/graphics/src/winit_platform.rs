@@ -9,8 +9,6 @@
 //! The clipboard is the [`PlatformHost`] the platform is given; without one it
 //! reports [`PlatformError::Unsupported`]. So does share, and menus do nothing.
 
-mod turns;
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -32,8 +30,8 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
-use self::turns::{Step, Turns};
 use crate::frame_probe::{self, FrameOutcome};
+use crate::turns::{Step, Turns};
 
 /// The title and content size of a window whose options give none.
 const TITLE: &str = "mikui";
