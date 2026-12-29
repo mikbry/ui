@@ -154,27 +154,42 @@ fn a_bracket_alone_takes_the_direction_asked() {
 
 #[test]
 fn emoji_sequences_are_one_colour_glyph() {
-    // Skin tone, family, flag, keycap.
-    for text in ["👍🏽", "👨‍👩‍👧‍👦", "🇯🇵", "1️⃣", "😀"] {
+    // One character, skin tone, family, flag, keycaps.
+    for text in ["😀", "👍🏽", "👨‍👩‍👧‍👦", "🇯🇵", "1️⃣", "#️⃣"]
+    {
         // Windows has no pictures of flags: the two letters, in one font.
         if cfg!(target_os = "windows") && text == "🇯🇵" {
             let shaped = shape(&request(text, None));
-            assert_eq!(shaped.uncovered, [0u32; 0]);
+            assert_eq!(shaped.uncovered, [0u32; 0], "{shaped:?}");
             assert_eq!(shaped.runs.len(), 1, "{shaped:?}");
             continue;
         }
         let shaped = shape(&request(text, None));
+        // The fonts differ between versions of Windows: for the log.
+        if cfg!(target_os = "windows") {
+            println!("{text:?} {shaped:?}");
+        }
         let runs = shaped.runs;
         let all: Vec<_> = glyphs(&runs).collect();
         // Fonts of Windows may build a family or a keycap from several
         // glyphs: one face, something coloured, and nothing missing.
-        if cfg!(target_os = "windows") && ["👨‍👩‍👧‍👦", "1️⃣"].contains(&text) {
+        if cfg!(target_os = "windows") && ["👨‍👩‍👧‍👦", "1️⃣", "#️⃣"].contains(&text)
+        {
             assert_eq!(shaped.uncovered, [0u32; 0], "{text:?}");
-            assert!(runs.windows(2).all(|pair| pair[0].face == pair[1].face));
-            assert!(all
-                .iter()
-                .any(|(run, glyph)| run.color && picture(run.face, glyph.glyph_id, 40).is_some()));
-            assert!(all.iter().map(|(_, glyph)| glyph.advance).sum::<f32>() > 0.0);
+            assert!(
+                runs.windows(2).all(|pair| pair[0].face == pair[1].face),
+                "{text:?} {runs:?}"
+            );
+            assert!(
+                all.iter().any(
+                    |(run, glyph)| run.color && picture(run.face, glyph.glyph_id, 40).is_some()
+                ),
+                "{text:?} {runs:?}"
+            );
+            assert!(
+                all.iter().map(|(_, glyph)| glyph.advance).sum::<f32>() > 0.0,
+                "{text:?} {runs:?}"
+            );
             continue;
         }
         assert_eq!(all.len(), 1, "{text:?}");

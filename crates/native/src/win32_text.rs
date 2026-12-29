@@ -25,15 +25,16 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXTURE_ALIASED_1x1, DWriteCreateFactory, IDWriteFactory2, IDWriteFontFace,
-    IDWriteFontFace2, IDWriteFontFace5, IDWriteFontFallback, IDWriteNumberSubstitution,
-    IDWriteTextAnalysisSink, IDWriteTextAnalysisSink_Impl, IDWriteTextAnalysisSource,
-    IDWriteTextAnalysisSource_Impl, IDWriteTextAnalyzer, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
-    DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_LINE_BREAKPOINT, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_READING_DIRECTION, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
-    DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-    DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
+    IDWriteFontFace2, IDWriteFontFace5, IDWriteFontFallback, IDWriteFontFamily,
+    IDWriteNumberSubstitution, IDWriteTextAnalysisSink, IDWriteTextAnalysisSink_Impl,
+    IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl, IDWriteTextAnalyzer,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_LINE_BREAKPOINT,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_READING_DIRECTION,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
+    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_SCRIPT_ANALYSIS,
+    DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
     DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows_core::OutRef;
@@ -47,11 +48,14 @@ const EM: f32 = 1000.0;
 const MAX_PICTURE_SIZE: u32 = 1024;
 /// The palette index of a layer that takes the colour of the text.
 const TEXT_COLOR: u16 = 0xFFFF;
+const EMOJI_FAMILY: PCWSTR = windows::core::w!("Segoe UI Emoji");
 
 struct System {
     factory: IDWriteFactory2,
     fallback: IDWriteFontFallback,
     analyzer: IDWriteTextAnalyzer,
+    /// Segoe UI Emoji, if it is installed.
+    emoji: Option<IDWriteFontFamily>,
 }
 
 // SAFETY: these come from the shared DirectWrite factory, whose objects may be
@@ -70,14 +74,29 @@ fn system() -> Option<&'static System> {
                     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
                 let fallback = factory.GetSystemFontFallback().ok()?;
                 let analyzer = factory.CreateTextAnalyzer().ok()?;
+                let emoji = emoji_family(&factory);
                 Some(System {
                     factory,
                     fallback,
                     analyzer,
+                    emoji,
                 })
             }
         })
         .as_ref()
+}
+
+fn emoji_family(factory: &IDWriteFactory2) -> Option<IDWriteFontFamily> {
+    let (mut fonts, mut index, mut exists) = (None, 0, false.into());
+    // SAFETY: each result has its place.
+    unsafe {
+        factory.GetSystemFontCollection(&mut fonts, false).ok()?;
+        let fonts = fonts?;
+        fonts
+            .FindFamilyName(EMOJI_FAMILY, &mut index, &mut exists)
+            .ok()?;
+        exists.as_bool().then(|| fonts.GetFontFamily(index).ok())?
+    }
 }
 
 /// What makes two font face objects the same face.
@@ -332,6 +351,44 @@ struct Part {
     sequence: bool,
 }
 
+fn weight(request: &ShapeRequest<'_>) -> DWRITE_FONT_WEIGHT {
+    DWRITE_FONT_WEIGHT(i32::from(request.weight.clamp(1, 999)))
+}
+
+fn style(request: &ShapeRequest<'_>) -> DWRITE_FONT_STYLE {
+    if request.italic {
+        DWRITE_FONT_STYLE_ITALIC
+    } else {
+        DWRITE_FONT_STYLE_NORMAL
+    }
+}
+
+/// The emoji font, if it has every character of `sequence` that draws. It is
+/// asked by name: the fallback can give the digit of a keycap a font of text,
+/// in which the sequence is no picture.
+fn emoji_font(
+    system: &System,
+    sequence: &str,
+    request: &ShapeRequest<'_>,
+) -> Option<(IDWriteFontFace, f32)> {
+    // SAFETY: plain calls on live objects.
+    unsafe {
+        let font = system
+            .emoji
+            .as_ref()?
+            .GetFirstMatchingFont(weight(request), DWRITE_FONT_STRETCH_NORMAL, style(request))
+            .ok()?;
+        let whole = sequence
+            .chars()
+            .filter(|&c| !dwrite_text::is_ignorable(c))
+            .all(|c| font.HasCharacter(c.into()).is_ok_and(|has| has.as_bool()));
+        if !whole {
+            return None;
+        }
+        Some((font.CreateFontFace().ok()?, 1.0))
+    }
+}
+
 /// The fonts that cover the units `range`, in reading order.
 fn map(
     system: &System,
@@ -353,12 +410,8 @@ fn map(
                 (range.end - start) as u32,
                 None,
                 family,
-                DWRITE_FONT_WEIGHT(i32::from(request.weight.clamp(1, 999))),
-                if request.italic {
-                    DWRITE_FONT_STYLE_ITALIC
-                } else {
-                    DWRITE_FONT_STYLE_NORMAL
-                },
+                weight(request),
+                style(request),
                 DWRITE_FONT_STRETCH_NORMAL,
                 &mut length,
                 &mut font,
@@ -396,9 +449,12 @@ fn fonts(
     let mut parts = Vec::new();
     for (range, sequence) in dwrite_text::segments(request.text, utf16) {
         if sequence {
-            let family = windows::core::w!("Segoe UI Emoji");
-            let mapped = map(system, source, range.clone(), family, request);
-            let font = mapped.into_iter().find_map(|part| part.font);
+            let bytes = utf16.byte(range.start) as usize..utf16.byte(range.end) as usize;
+            let font = emoji_font(system, &request.text[bytes], request).or_else(|| {
+                map(system, source, range.clone(), EMOJI_FAMILY, request)
+                    .into_iter()
+                    .find_map(|part| part.font)
+            });
             parts.push(Part {
                 units: range,
                 font,
