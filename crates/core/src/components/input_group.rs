@@ -10,7 +10,7 @@ use mikui_runtime::{
     view_geometry::{DisabledScope, ViewGeometry},
     AppTree, ClassParseError, Node, NodeId, NodeKind, TextVariant,
 };
-use mikui_style::input_group::{input_group, InputGroupRecipe};
+use mikui_style::input_group::{input_group, InputGroupRecipe, NOVA_CLASS};
 
 /// Slot positions in visual and keyboard traversal order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,7 @@ pub struct InputGroup {
     class: String,
     disabled: bool,
     rounded: bool,
+    nova: bool,
     retired: Retired,
     origin: crate::origin::Origin,
 }
@@ -74,6 +75,7 @@ impl InputGroup {
             class: String::new(),
             disabled: false,
             rounded: false,
+            nova: false,
             retired: Retired::default(),
         }
     }
@@ -129,6 +131,14 @@ impl InputGroup {
         self
     }
 
+    /// Use the Nova recipe: 32px high, the large corner radius, and its insets
+    /// for the editor and for a button at either end. Text, icon and key
+    /// add-ons and block rows keep their spacing.
+    pub fn nova(mut self) -> Self {
+        self.nova = true;
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -163,6 +173,7 @@ impl LowerToTree for InputGroup {
             class,
             disabled,
             rounded,
+            nova,
             retired,
             origin: _,
         } = self;
@@ -172,9 +183,10 @@ impl LowerToTree for InputGroup {
             let group = tree.push_view(
                 parent,
                 format!(
-                    "{} {} {}",
+                    "{} {} {} {}",
                     recipe.group,
                     if disabled { recipe.disabled } else { "" },
+                    if *nova { NOVA_CLASS } else { "" },
                     class
                 ),
             )?;

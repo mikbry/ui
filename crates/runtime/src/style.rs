@@ -711,6 +711,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
             | "input-group-start"
             | "input-group-end"
             | "input-group-disabled"
+            | "input-group-nova"
             | "select-trigger"
             | "select-content"
             | "select-viewport"

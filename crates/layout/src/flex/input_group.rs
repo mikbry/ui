@@ -11,6 +11,13 @@ pub(super) fn row(node: &Node) -> bool {
         )
 }
 
+/// The side of a button sized as a square, such as an icon button.
+fn icon_side(button: &mikui_runtime::ButtonProps) -> Option<f32> {
+    let size = button.details.as_ref()?.size?;
+    let metrics = mikui_style::button::button(size.as_str());
+    metrics.square.then_some(metrics.height as f32)
+}
+
 pub(super) fn layout(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
@@ -23,6 +30,10 @@ pub(super) fn layout(
     let mut spacers = Vec::with_capacity(ids.len());
     let mut editor = None;
     let mut used = 0.0;
+    let metrics = node.parent.and_then(|group| tree.get(group)).map_or_else(
+        || mikui_style::input_group::metrics(""),
+        |group| mikui_style::input_group::metrics(group.class.raw()),
+    );
     for id in ids {
         let child = tree.get(id).expect("visible child");
         let spacer = tree
@@ -37,9 +48,19 @@ pub(super) fn layout(
         let computed = match &child.kind {
             _ if spacer.is_some() => ComputedNode::leaf(Size::new(0.0, 0.0)),
             NodeKind::Button(button) => {
-                let label =
-                    measure.measure_text(&button.label, TextVariant::Label, &child.resolved, None);
-                ComputedNode::leaf(Size::new(label.size.width + 16.0, 24.0))
+                let size = match square_side(tree, child, viewport).or_else(|| icon_side(button)) {
+                    Some(side) => Size::new(side, side),
+                    None => {
+                        let label = measure.measure_text(
+                            &button.label,
+                            TextVariant::Label,
+                            &child.resolved,
+                            None,
+                        );
+                        Size::new(label.size.width + 16.0, 24.0)
+                    }
+                };
+                ComputedNode::leaf(size)
             }
             NodeKind::Text(text) => {
                 let line = measure_node_text(tree, id, measure, text, &child.resolved, None);
@@ -78,7 +99,7 @@ pub(super) fn layout(
                             })
                             .unwrap_or((rows * leading + 24.0).max(64.0))
                     }
-                    _ => 36.0,
+                    _ => metrics.height,
                 };
                 ComputedNode::leaf(Size::new(0.0, h))
             }
@@ -93,7 +114,7 @@ pub(super) fn layout(
             .iter()
             .any(|(id, _, _)| matches!(tree.get(*id).unwrap().kind, NodeKind::Button(_)))
         {
-            13.0 - 7.2
+            metrics.button_inset
         } else {
             13.0
         }
@@ -157,7 +178,7 @@ pub(super) fn layout(
         (13.0, 6.0)
     } else if node.class.raw().starts_with("input-group-end ") {
         (6.0, 13.0)
-    } else if height > 36.0 {
+    } else if height > metrics.height {
         let group = tree.get(node.parent.unwrap()).unwrap();
         (
             if group.children.first() == Some(&node.id) {

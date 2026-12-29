@@ -12879,6 +12879,63 @@ mod tests {
         assert!((bounds.size.width - button.rect.size.width).abs() < 1e-3);
     }
 
+    #[test]
+    fn nova_input_group_centres_its_text_and_rounds_more() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        // (nova, height, padding at the edge, beside the button, radius)
+        for (nova, height, edge, beside, radius) in
+            [(false, 36.0, 12.0, 8.0, 8.0), (true, 32.0, 10.0, 6.0, 10.0)]
+        {
+            for (rtl, rounded) in [(false, false), (true, false), (false, true)] {
+                let group = InputGroup::new(TextField::new("").placeholder("Name"))
+                    .action(InlineEnd, Button::new("Go").on_press(|| {}))
+                    .rounded(rounded);
+                let group = if nova { group.nova() } else { group };
+                let mut core = CoreMikui::new().child(group);
+                let tree = core.tree_mut();
+                let group = tree.get(tree.root()).unwrap().children[0];
+                if rtl {
+                    tree.set_direction(group, Some(mikui_runtime::Direction::Rtl));
+                }
+                let editor =
+                    mikui_core::components::input_group::editor_id(tree, tree.get(group).unwrap())
+                        .unwrap();
+                let out = walk(&core);
+                let rect = |id| out.layouts.iter().find(|l| l.node == id).unwrap().rect;
+                let (frame, field) = (rect(group), rect(editor));
+                let case = format!("nova={nova} rtl={rtl} rounded={rounded}");
+                assert_eq!(frame.size.height, height, "{case}");
+                let text = out
+                    .scene
+                    .primitives
+                    .iter()
+                    .find_map(|primitive| match primitive {
+                        Primitive::Text(text) if text.content == "Name" => Some(text.rect),
+                        _ => None,
+                    })
+                    .expect("placeholder");
+                let left = if rtl { beside } else { edge };
+                assert_eq!(text.origin.x - field.origin.x, left, "{case}");
+                assert_eq!(text.size.width, field.size.width - edge - beside, "{case}");
+                assert_eq!(text.size.height, 20.0, "{case}");
+                assert_eq!(
+                    text.origin.y - frame.origin.y,
+                    (height - 20.0) / 2.0,
+                    "{case}"
+                );
+                let radius = if rounded { height / 2.0 } else { radius };
+                assert!(
+                    out.scene.primitives.iter().any(|primitive| matches!(
+                        primitive,
+                        Primitive::Quad(quad)
+                            if quad.rect == frame && quad.corner_radii == CornerRadii::all(radius)
+                    )),
+                    "{case}: group radius"
+                );
+            }
+        }
+    }
+
     /// The row-high action target must never reach into the next group: with
     /// a short (`h-8`) textarea row the strip is clipped to the row, and the
     /// real hit winner above the row is the neighbour, in both directions.

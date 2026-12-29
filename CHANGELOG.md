@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **An icon button in an Input Group is its own square on a canvas (#1429),** 24 px for `ButtonSize::IconXs` in place of 16. The new `InputGroup::nova` gives a group the reference's 32 px height and insets; the default look does not change.
 - **The Date Picker panel stands where the reference puts it (#1429).** It goes beside its trigger when there is no room above or below, follows a trigger painted on a canvas while the page or a scroll area moves, takes its direction from the page, and `WebDatePicker::set_align_offset` moves an aligned panel. An action button a picker adopted in an Input Group keeps its end margin.
 - **A shortcut or description tooltip pads its caption as the reference (#1429),** 12 px in place of 6 (6 stays on an edge with keys), and `mikui_style::tooltip::TooltipRecipe` gains the field `caption_padding`. On the web canvas, a press on a canvas partly out of view no longer scrolls the page and closes the list it opened.
 - **The Combobox panel stands and measures as the reference's (#1429).** It goes above its anchor when there is more room there, gives up list height in a short window, and opening it no longer scrolls the page. With the Nova look, in DOM and canvas, it stands against the input and is 28px wider than it, with 28px rows.

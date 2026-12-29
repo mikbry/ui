@@ -3649,6 +3649,58 @@ mod tests {
     }
 
     #[test]
+    fn input_group_icon_button_keeps_its_square_and_nova_sets_it_in_a_lower_group() {
+        use mikui_runtime::{ButtonDetails, ButtonSize, Direction, NodeKind};
+
+        // (marker, group height, button inset from the group's edge)
+        for (marker, height, inset) in [("", 36.0, 5.8), ("input-group-nova", 32.0, 4.2)] {
+            for (rtl, size, side) in [
+                (false, ButtonSize::IconXs, 24.0),
+                (true, ButtonSize::IconXs, 24.0),
+                (false, ButtonSize::IconSm, 28.0),
+            ] {
+                let mut tree = AppTree::new();
+                let group = tree
+                    .push_view(tree.root(), format!("input-group flex flex-col {marker}"))
+                    .unwrap();
+                if rtl {
+                    tree.set_direction(group, Some(Direction::Rtl));
+                }
+                let row = tree
+                    .push_view(group, "input-group-row flex items-center")
+                    .unwrap();
+                let field = tree
+                    .push_text_field(row, "", "Date", "", false, false, None)
+                    .unwrap();
+                let action = tree
+                    .push_button(row, "", ButtonVariant::Ghost, "", None)
+                    .unwrap();
+                let NodeKind::Button(button) = &mut tree.get_mut(action).unwrap().kind else {
+                    panic!()
+                };
+                button.details = Some(Box::new(ButtonDetails {
+                    size: Some(size),
+                    ..Default::default()
+                }));
+                let result = compute_layout(&tree, Size::new(192.0, 200.0), &FakeMeasure::new());
+                let (field, button) = (result.get(field).unwrap(), result.get(action).unwrap());
+                let case = format!("nova={} rtl={rtl} side={side}", !marker.is_empty());
+                assert_eq!(result.get(group).unwrap().size.height, height, "{case}");
+                assert_eq!(field.size.height, height, "{case}");
+                assert_eq!(button.size, Size::new(side, side), "{case}");
+                assert_eq!(
+                    button.origin.y - result.get(group).unwrap().origin.y,
+                    (height - side) / 2.0,
+                    "{case}"
+                );
+                let x = button.origin.x - result.get(group).unwrap().origin.x;
+                let want = if rtl { inset } else { 192.0 - inset - side };
+                assert!((x - want).abs() < 0.01, "{case}: x={x}, want {want}");
+            }
+        }
+    }
+
+    #[test]
     fn input_group_textarea_keeps_its_configured_rows_and_explicit_height() {
         use mikui_runtime::NodeKind;
         let mut tree = AppTree::new();

@@ -1264,6 +1264,17 @@
       padding-block: clamp(0px, calc((var(--textarea-height) - 1.25rem) / 2), 0.75rem);
     }
   }
+  /* `InputGroup::nova`: h-8, rounded-lg, the Input's px-2.5, and a button
+     3.2px inside the border (pe-2 with me-[-0.3rem]). */
+  :where(.input-group-nova) { border-radius: var(--radius-lg, .625rem); }
+  :where(.input-group-nova > .input-group-row:only-child:has(input)) { height: calc(2rem - 2px); }
+  :where(.input-group-nova > .input-group-row > input) { height: 2rem; padding-inline: 0.625rem; }
+  :where(.input-group-nova > .input-group-row > input:not(:first-child)) { padding-inline-start: 0.375rem; }
+  :where(.input-group-nova > .input-group-row > input:not(:last-child)) { padding-inline-end: 0.375rem; }
+  :where(.input-group-nova > .input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
+         .input-group-nova > .input-group-row > button:first-child) { margin-inline-start: 0.2rem; }
+  :where(.input-group-nova > .input-group-row > :is(input,textarea) ~ button:last-child,
+         .input-group-nova > .input-group-row > :is(input,textarea) ~ .mikui-date-picker:last-child > button:first-child) { margin-inline-end: 0.2rem; }
   :where(.input-group:has([data-slot="input-group-control"]:focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));
     box-shadow: 0 0 0 3px var(--group-ring), var(--group-shadow);

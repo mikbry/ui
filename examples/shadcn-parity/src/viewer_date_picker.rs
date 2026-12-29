@@ -174,16 +174,18 @@ fn dob() -> View {
 
 fn editor(kind: Example, label: &str, value: &str, placeholder: &str, class: &str) -> View {
     let id = kind.input_id().expect("text date picker");
-    let group = InputGroup::new(TextField::new(value).id(id).placeholder(placeholder)).action(
-        InputGroupAlign::InlineEnd,
-        Button::new("")
-            .accessible_name("Select date")
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconXs)
-            .icon(ButtonIconPosition::Start, document(CALENDAR))
-            .class(format!("date-picker-example date-picker-{}", kind.id()))
-            .on_press(|| {}),
-    );
+    let group = InputGroup::new(TextField::new(value).id(id).placeholder(placeholder))
+        .nova()
+        .action(
+            InputGroupAlign::InlineEnd,
+            Button::new("")
+                .accessible_name("Select date")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .icon(ButtonIconPosition::Start, document(CALENDAR))
+                .class(format!("date-picker-example date-picker-{}", kind.id()))
+                .on_press(|| {}),
+        );
     View::new()
         .class(format!("flex flex-col gap-2 {class}"))
         .child(

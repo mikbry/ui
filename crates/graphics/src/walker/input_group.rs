@@ -3,6 +3,7 @@
 use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
 use mikui_runtime::Node;
+use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
 
 pub(crate) fn editor_style(tree: &AppTree, node: &Node, mut style: InputStyle) -> InputStyle {
     if !matches!(slot_parent(tree, node), Some((_, true))) {
@@ -14,16 +15,26 @@ pub(crate) fn editor_style(tree: &AppTree, node: &Node, mut style: InputStyle) -
     style.stroke = Color::TRANSPARENT;
     let row = tree.get(node.parent.unwrap()).unwrap();
     if matches!(node.kind, NodeKind::TextField(_)) {
+        let class = row
+            .parent
+            .and_then(|id| tree.get(id))
+            .map(|g| g.class.raw());
+        let metrics = metrics_for(class.unwrap_or_default());
         let start = if row.children.first() == Some(&node.id) {
-            12.0
+            metrics.editor_pad
         } else {
-            8.0
+            metrics.editor_pad_beside
         };
         let end = if row.children.last() == Some(&node.id) {
-            12.0
+            metrics.editor_pad
         } else {
-            8.0
+            metrics.editor_pad_beside
         };
+        // The theme centres the line in the default height; a lower group
+        // takes the difference from both edges.
+        let trim = (metrics_for("").height - metrics.height) / 2.0;
+        style.padding.top = (style.padding.top - trim).max(0.0);
+        style.padding.bottom = (style.padding.bottom - trim).max(0.0);
         (style.padding.left, style.padding.right) =
             if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
                 (end, start)
@@ -82,10 +93,21 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
             backdrop: ctx.current_background,
         },
     );
+    let spacing = &ctx.theme.tokens.spacing;
+    let nova = group
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|t| t == NOVA_CLASS);
+    let default_radius = if nova {
+        spacing.radius_relaxed
+    } else {
+        spacing.radius_card
+    };
     let radius = ctx
         .tree
         .presentation::<mikui_style::element::CornerRadius>(group.id)
-        .map_or(ctx.theme.tokens.spacing.radius_card, |radius| radius.0)
+        .map_or(default_radius, |radius| radius.0)
         .clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
     ctx.scene.quad(Quad {
         rect,

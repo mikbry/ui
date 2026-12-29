@@ -9,6 +9,43 @@ pub const PRIMARY_ACTION_HOVER_FILL: Paint = Paint::Themed {
     dark: Color::Tint(Token::Primary, 0.8),
 };
 
+/// Marks a group that follows the Nova recipe.
+pub const NOVA_CLASS: &str = "input-group-nova";
+
+/// The geometry of an inline row, read by layout and canvas painting. The web
+/// stylesheet carries the same values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputGroupMetrics {
+    /// The group's height, border included.
+    pub height: f32,
+    /// From the group's outer edge to a button at either end.
+    pub button_inset: f32,
+    /// The editor's inline padding at an edge of the group.
+    pub editor_pad: f32,
+    /// The editor's inline padding on a side with an add-on.
+    pub editor_pad_beside: f32,
+}
+
+/// The metrics for a group with this class list.
+pub fn metrics(class: &str) -> InputGroupMetrics {
+    if class.split_whitespace().any(|token| token == NOVA_CLASS) {
+        // `h-8`, `pe-2 me-[-0.3rem]` inside the border, `px-2.5`, `pe-1.5`.
+        InputGroupMetrics {
+            height: 32.0,
+            button_inset: 4.2,
+            editor_pad: 10.0,
+            editor_pad_beside: 6.0,
+        }
+    } else {
+        InputGroupMetrics {
+            height: 36.0,
+            button_inset: 5.8,
+            editor_pad: 12.0,
+            editor_pad_beside: 8.0,
+        }
+    }
+}
+
 pub struct InputGroupRecipe {
     pub group: &'static str,
     pub disabled: &'static str,
