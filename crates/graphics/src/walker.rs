@@ -3595,12 +3595,11 @@ fn paint_alert_dialog_link(
         )
     };
     for run in runs {
+        let under = origin.y + run.line_y_baseline_px + 2.0;
         #[cfg(feature = "slug")]
-        let under =
-            painted.underline_top(origin, &run, mikui_style::element::Underline::offset(2.0));
-        #[cfg(not(feature = "slug"))]
-        let under: Option<f32> = None;
-        let under = under.unwrap_or(origin.y + run.line_y_baseline_px + 2.0);
+        let under = painted
+            .underline_top(origin, &run, mikui_style::element::Underline::offset(2.0))
+            .unwrap_or(under);
         // In right-to-left text the glyphs' order is not their clusters'.
         let mut extents = run
             .glyphs

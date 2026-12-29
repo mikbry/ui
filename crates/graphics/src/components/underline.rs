@@ -95,13 +95,11 @@ pub(crate) fn runs<'a>(
                     line.2 = line.2.max(right);
                 }
                 None => {
+                    let top = (baseline + underline.resolve(run.font_size_px).0).round();
                     #[cfg(feature = "slug")]
-                    let top = painted.underline_top(origin, run, underline);
-                    #[cfg(not(feature = "slug"))]
-                    let top: Option<f32> = None;
-                    let top = top.unwrap_or_else(|| {
-                        (baseline + underline.resolve(run.font_size_px).0).round()
-                    });
+                    let top = painted
+                        .underline_top(origin, run, underline)
+                        .unwrap_or(top);
                     lines.push((baseline, left, right, top, run.font_size_px));
                 }
             }
