@@ -348,6 +348,18 @@ async function verify(cdp, host, width, scenario = 'menu') {
       return document.elementFromPoint(point.x, point.y)?.closest('a') === link ? point : null;
     })()`);
     assert.equal(await visibleLink(destination), null, `${context} final Components link is initially clipped`);
+    // A lost tap leaves no other sign than the events that did or did not come.
+    await read(`(() => {
+      const events = window.touchEvents = [];
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'contextmenu', 'click']) {
+        window.addEventListener(type, event => {
+          const entry = {type, at: Math.round(event.timeStamp), seen: Math.round(performance.now()), pointer: event.pointerId,
+            target: event.target.getAttribute?.('href') ?? event.target.localName};
+          events.push(entry);
+          setTimeout(() => { entry.prevented = event.defaultPrevented; });
+        }, true);
+      }
+    })()`);
     for (let swipe = 0; swipe < 3; swipe++) {
       const candidates = (await Promise.all(targets.components.map(visibleLink))).filter(Boolean);
       const start = candidates.sort((a, b) => b.y - a.y)[0];
@@ -368,7 +380,8 @@ async function verify(cdp, host, width, scenario = 'menu') {
       const nowVisible = await visibleLink(destination);
       if (nowVisible) {
         await tap(nowVisible);
-        await until(() => read('location.pathname'), path => path === destination, 'a newly visible link still activates by touch');
+        await until(() => read('({path: location.pathname, events: window.touchEvents})'), page => page?.path === destination,
+          `a newly visible link still activates by touch at ${JSON.stringify(nowVisible)}`);
         return;
       }
     }

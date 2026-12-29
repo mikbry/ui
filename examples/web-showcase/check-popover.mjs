@@ -42,12 +42,14 @@ export async function checkPopover({ evaluate, send, origin }) {
     assert(await evaluate(`(() => {
       const r = panels[0].getBoundingClientRect();
       const anchor = triggers[0].getBoundingClientRect();
-      const left = Math.max(0, Math.min(document.documentElement.clientWidth - r.width, anchor.left + (anchor.width - r.width) / 2));
+      // Five pixels from the window's edge, as the reference; a panel without room for them stays inside.
+      const room = document.documentElement.clientWidth - r.width;
+      const left = Math.max(0, Math.min(room, Math.max(5, Math.min(room - 5, anchor.left + (anchor.width - r.width) / 2))));
       const top = anchor.bottom + 4 + r.height <= document.documentElement.clientHeight
         ? anchor.bottom + 4 : Math.max(0, anchor.top - 4 - r.height);
       return Math.abs(r.left - left) < 1 && Math.abs(r.top - top) < 1
         && r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= document.documentElement.clientHeight;
-    })()`));
+    })()`), `the panel stands below or above its trigger, inside the window at ${width}px`);
     assert.deepEqual(await evaluate(`(() => {
       const body = getComputedStyle(panels[0].firstElementChild);
       return [body.display, body.flexDirection, body.gap, body.padding];

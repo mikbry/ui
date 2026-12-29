@@ -33,6 +33,28 @@ pub struct Placed {
     pub available_height: f32,
 }
 
+impl Placed {
+    /// The reference lets a panel without room for the padding pass the edge.
+    /// One that was cut to the window stays inside it. Others do not move.
+    pub fn rect_inside(&self, frame: Rect) -> Rect {
+        let keep = |start: f32, length: f32, low: f32, space: f32| {
+            if length > space - 2. * COLLISION_PADDING && length <= space {
+                start.clamp(low, low + space - length)
+            } else {
+                start
+            }
+        };
+        let Rect { origin, size } = self.rect;
+        Rect::new(
+            Point::new(
+                keep(origin.x, size.width, frame.origin.x, frame.size.width),
+                keep(origin.y, size.height, frame.origin.y, frame.size.height),
+            ),
+            size,
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Edges {
     top: f32,
