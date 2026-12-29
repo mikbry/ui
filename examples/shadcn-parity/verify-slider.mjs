@@ -30,7 +30,7 @@ async function verify(cdp, path, width, theme) {
     await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: x(to), y, button: 'left', clickCount: 1});
     await delay(150);
   }
-  // Each pane reports an example's thumbs as {value, rect}.
+  // Each pane reports an example's thumbs, with the one that has the focus.
   const thumbs = {
     // Each thumb holds one native range input, which alone is the slider to
     // assistive technology. The pointer works the control around the thumbs.
@@ -39,7 +39,7 @@ async function verify(cdp, path, width, theme) {
       if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
           document.querySelectorAll('.sample-id-${id} [role=slider]').length) throw Error('thumb structure');
       const e = inputs[0];
-      return {value: +e.value, disabled: e.disabled, thumb: t.getBoundingClientRect().toJSON(),
+      return {value: +e.value, disabled: e.disabled, focused: e === document.activeElement, thumb: t.getBoundingClientRect().toJSON(),
         rect: t.closest('.slider-control').getBoundingClientRect().toJSON()};
     })`,
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
@@ -48,7 +48,7 @@ async function verify(cdp, path, width, theme) {
         if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
             document.querySelectorAll('[data-example=${id}] [role=slider]').length) throw Error('thumb structure');
         const e = inputs[0];
-        return {value: +e.value, disabled: e.disabled, thumb: t.getBoundingClientRect().toJSON(),
+        return {value: +e.value, disabled: e.disabled, focused: e === document.activeElement, thumb: t.getBoundingClientRect().toJSON(),
           rect: s.getBoundingClientRect().toJSON()};
       }))`,
     // The painted thumbs; each has one native range input over it for
@@ -64,7 +64,7 @@ async function verify(cdp, path, width, theme) {
       const off = (a, b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2);
       const tracks = mine.filter(p => p.slot === 'slider-track');
       return mine.filter(p => p.slot === 'slider-thumb').sort((a, b) => a.index - b.index)
-        .map(p => ({value: +p.value, disabled: !!p.disabled, thumb: box(p),
+        .map(p => ({value: +p.value, disabled: !!p.disabled, focused: !!p.focused, thumb: box(p),
           rect: box(tracks.reduce((best, track) => off(track, p) < off(best, p) ? track : best))}));
     })`,
   }[path];
@@ -103,13 +103,25 @@ async function verify(cdp, path, width, theme) {
     }
     await delay(120);
   };
+  // The reference focuses a pressed thumb some time after the press. A key sent
+  // before that goes to the page.
+  const focused = async (id, index) => {
+    const deadline = Date.now() + 10000;
+    do {
+      if ((await state(id))[index].focused) return;
+      await delay(30);
+    } while (Date.now() < deadline);
+    assert.fail(`${context} ${id} thumb ${index} does not take the focus`);
+  };
   // Two thumbs stay ordered; the Controlled readout follows them.
   await click((await state('range'))[0]);
+  await focused('range', 0);
   await key('ArrowRight');
   assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
   await key('End');
   assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
   await click((await state('controlled'))[1]);
+  await focused('controlled', 1);
   await key('ArrowRight');
   assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
   const readout = await read({
@@ -124,6 +136,7 @@ async function verify(cdp, path, width, theme) {
   // Hosts inset the thumb path differently, so the pointer mapping is near.
   assert.ok(Math.abs(await value('demo') - 20) <= 5, `${context} drag ${await value('demo')}`);
   // The pointer press focused the thumb; arrows move by one step, pages by ten.
+  await focused('demo', 0);
   const start = await value('demo');
   await key('ArrowRight');
   assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
