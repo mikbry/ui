@@ -203,9 +203,9 @@ pub use radio_group::{
     DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
 };
 pub use resizable::{ResizableRegions, WgpuResizable};
+pub(crate) use scroll_area::{paint_bar, AreaBar, BarAxis};
 #[doc(hidden)]
-pub use scroll_area::painted_scroll_areas;
-pub(crate) use scroll_area::{paint_bar, AreaBar};
+pub use scroll_area::{painted_scroll_areas, painted_scroll_bars};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub(crate) use segmented_select::segmented_select_quads;

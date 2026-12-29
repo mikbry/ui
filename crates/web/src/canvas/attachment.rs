@@ -430,6 +430,7 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
         app.on_wheel(
             f64::from(cursor.x) * dpr,
             f64::from(cursor.y) * dpr,
+            dx,
             dy,
             event.delta_mode(),
         )

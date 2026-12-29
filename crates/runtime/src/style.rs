@@ -728,6 +728,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
 
     match token {
         "overflow-x-auto" => {}
+        // Layout reads it from the class string.
+        "w-max" => {}
         "flex" => out.flex = true,
         "flex-1" => out.flex_grow = true,
         "flex-col" => out.flex_column = true,

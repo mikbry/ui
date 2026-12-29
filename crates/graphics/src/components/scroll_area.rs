@@ -58,7 +58,7 @@ impl ScrollAreaViewport {
 }
 
 std::thread_local! {
-    static PAINTED: std::cell::RefCell<Vec<ScrollAreaRegions>> =
+    static PAINTED: std::cell::RefCell<Vec<(bool, ScrollAreaRegions)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 const PAINTED_KEPT: usize = 256;
@@ -67,6 +67,15 @@ const PAINTED_KEPT: usize = 256;
 /// in the coordinates it was given, before any transform around them.
 #[doc(hidden)]
 pub fn painted_scroll_areas(paint: impl FnOnce()) -> Vec<ScrollAreaRegions> {
+    painted_scroll_bars(paint)
+        .into_iter()
+        .map(|(_, regions)| regions)
+        .collect()
+}
+
+/// [`painted_scroll_areas`], saying of each bar whether it is horizontal.
+#[doc(hidden)]
+pub fn painted_scroll_bars(paint: impl FnOnce()) -> Vec<(bool, ScrollAreaRegions)> {
     PAINTED.with_borrow_mut(Vec::clear);
     paint();
     PAINTED.with_borrow_mut(std::mem::take)
@@ -242,8 +251,6 @@ const REFERENCE_GAP_PX: f32 = 1.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BarAxis {
     Vertical,
-    // Painted with the horizontal bar (#1428).
-    #[cfg_attr(not(test), allow(dead_code))]
     Horizontal,
 }
 
@@ -366,6 +373,28 @@ impl AreaBar {
         }
     }
 
+    /// The horizontal bar; a built-in panel has none. With `both`, the
+    /// vertical bar is there too.
+    pub fn lay_across(
+        self,
+        viewport: ScrollAreaViewport,
+        state: &ScrollState,
+        both: bool,
+    ) -> Option<ScrollAreaRegions> {
+        match self {
+            Self::Frameless => None,
+            Self::Reference { rtl } => Some(reference_bar_regions(
+                viewport.rect,
+                BarAxis::Horizontal,
+                rtl,
+                both,
+                state.content_len(),
+                state.offset(),
+            )),
+        }
+    }
+
+    /// The vertical bar.
     pub fn lay(
         self,
         viewport: ScrollAreaViewport,
@@ -407,11 +436,16 @@ impl AreaBar {
 }
 
 /// Draws a bar and notes it for [`painted_scroll_areas`].
-pub(crate) fn paint_bar(scene: &mut Scene, regions: ScrollAreaRegions, style: &ScrollbarStyle) {
+pub(crate) fn paint_bar(
+    scene: &mut Scene,
+    axis: BarAxis,
+    regions: ScrollAreaRegions,
+    style: &ScrollbarStyle,
+) {
     scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
     PAINTED.with_borrow_mut(|painted| {
         if painted.len() < PAINTED_KEPT {
-            painted.push(regions);
+            painted.push((axis == BarAxis::Horizontal, regions));
         }
     });
 }
@@ -437,7 +471,7 @@ pub fn scroll_area(
         state,
         style.min_thumb_len,
     );
-    paint_bar(scene, regions, style);
+    paint_bar(scene, BarAxis::Vertical, regions, style);
     regions
 }
 

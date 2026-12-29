@@ -163,7 +163,7 @@ use mikui_graphics::types::ActiveTransform;
 use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
-    walk_app_tree_windowed_with_focus, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    walk_app_tree_windowed_with_scroll_x, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
     HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Primitive, Rect, Scene,
     ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
@@ -1399,7 +1399,7 @@ impl CanvasApp {
             }
         });
         let output = loop {
-            match walk_app_tree_windowed_with_focus(
+            match walk_app_tree_windowed_with_scroll_x(
                 &mut self.retired.scope(self.core.tree_mut()),
                 &self.registry,
                 &options,
@@ -1413,6 +1413,7 @@ impl CanvasApp {
                 self.dismissed_tooltip,
                 Some(&self.interaction.text_offsets),
                 self.composing,
+                Some(&self.interaction.scroll_offsets_x),
             ) {
                 Ok((output, _)) => {
                     // Linear group opacity is native-only. Walk again in the
@@ -1559,6 +1560,9 @@ impl CanvasApp {
         self.interaction
             .scroll_offsets
             .extend(output.scroll_offsets);
+        self.interaction
+            .scroll_offsets_x
+            .extend(output.scroll_offsets_x);
         // #416: same write-back-every-rebuild contract as `scroll_offsets`
         // above — [`CanvasApp::scroll_into_view`] always reads this frame's
         // fresh value, never a stale one from a resized/removed `ScrollArea`.
@@ -4914,7 +4918,14 @@ impl CanvasApp {
     /// (`self.scroll_offsets`), not the unbounded `ScrollState` below —
     /// that's what can legitimately stay pinned at an already-reached
     /// limit even though the raw wheel delta was nonzero.
-    fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) -> bool {
+    fn on_wheel(
+        &mut self,
+        cursor_x: f64,
+        cursor_y: f64,
+        delta_x: f64,
+        delta_y: f64,
+        delta_mode: u32,
+    ) -> bool {
         // #385 review round 5: a dialog has no scroll concept of its own
         // to feed this through (unlike pointer/keyboard, which always
         // route through `confirm_dialog` first) — nothing stops this from
@@ -5019,15 +5030,47 @@ impl CanvasApp {
         self.interaction
             .scroll_offsets
             .insert(scroll_id, state.offset());
+        // A wheel moves as the screen does: right to left, a negative delta
+        // goes away from the start.
+        let offset_x = |app: &Self| {
+            app.interaction
+                .scroll_offsets_x
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let before_x = offset_x(self);
+        let tree = self.core.tree();
+        if delta_x != 0.0
+            && tree
+                .presentation::<mikui_runtime::view_geometry::Frameless>(scroll_id)
+                .is_none()
+        {
+            let rtl = tree.direction(scroll_id) == mikui_runtime::Direction::Rtl;
+            let width = self
+                .scroll_viewports
+                .get(&scroll_id)
+                .map_or(scroll_rect.size.width, |area| area.rect.size.width);
+            let mut across = ScrollState::new(f32::MAX / 4.0, 0.0);
+            across.scroll_to(before_x);
+            across.apply_wheel(
+                Self::wheel_delta(if rtl { -delta_x } else { delta_x }, delta_mode, width),
+                Self::WHEEL_LINE_HEIGHT_PX,
+            );
+            self.interaction
+                .scroll_offsets_x
+                .insert(scroll_id, across.offset());
+        }
         self.list_wheeled();
         self.rebuild_and_render();
+        let moved_x = offset_x(self) != before_x;
         let after = self
             .interaction
             .scroll_offsets
             .get(&scroll_id)
             .copied()
             .unwrap_or(0.0);
-        modal.is_some() || list.is_some() || self.overlay_modal_open() || after != before
+        modal.is_some() || list.is_some() || self.overlay_modal_open() || after != before || moved_x
     }
 
     /// Converts a raw `WheelEvent` delta + its `deltaMode` into a
@@ -8079,6 +8122,18 @@ impl CanvasHandle {
             .unwrap_or_default()
     }
 
+    /// Test/debug: the horizontal offset of a scroll area, from its inline start.
+    #[doc(hidden)]
+    pub fn debug_scroll_offset_x(&self, id: NodeId) -> f32 {
+        self.inner
+            .borrow()
+            .interaction
+            .scroll_offsets_x
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Test/debug introspection only — whether a Slug font is currently
     /// selected (#374): `true` once [`mount`]'s caller passed a registered
     /// `FontId`, meaning component text routes through real SFNT glyphs
@@ -8095,7 +8150,7 @@ impl CanvasHandle {
     #[doc(hidden)]
     pub fn debug_scrollbars(&self) -> String {
         CanvasApp::update(&self.inner, |app| {
-            let painted = mikui_graphics::components::painted_scroll_areas(|| {
+            let painted = mikui_graphics::components::painted_scroll_bars(|| {
                 app.rebuild_scene();
             });
             let json = |rect: Rect| {
@@ -8108,11 +8163,12 @@ impl CanvasHandle {
             let bars: Vec<_> = painted
                 .iter()
                 .enumerate()
-                .filter(|(i, bar)| {
-                    let later = &painted[i + 1..];
-                    !later.iter().any(|l| l.viewport_rect == bar.viewport_rect)
+                .filter(|(i, (across, bar))| {
+                    !painted[i + 1..].iter().any(|(other, later)| {
+                        other == across && later.viewport_rect == bar.viewport_rect
+                    })
                 })
-                .map(|(_, bar)| {
+                .map(|(_, (_, bar))| {
                     serde_json::json!({
                         "box": json(bar.viewport_rect),
                         "track": json(bar.track_rect),

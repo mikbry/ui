@@ -1917,8 +1917,8 @@ mod canvas_demo {
                     let node=tree.get(layout.node)?;
                     let (kind,mut data)=match &node.kind {
                         NodeKind::Icon(_)=>("icon",json!({})),
-                        // `offsetX`: the horizontal offset, `null` while the canvas holds none (#1428).
-                        NodeKind::ScrollArea(_)=>("scroll-area",json!({"offset":canvas.debug_scroll_offset(node.id),"offsetX":null})),
+                        // `offsetX`: from the inline start, `null` for a `Frameless` area.
+                        NodeKind::ScrollArea(_)=>("scroll-area",json!({"offset":canvas.debug_scroll_offset(node.id),"offsetX":tree.presentation::<mikui_runtime::view_geometry::Frameless>(node.id).is_none().then(||canvas.debug_scroll_offset_x(node.id))})),
                         NodeKind::Image(image)=>("image",json!({"label":image.alt})),
                         NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
                         NodeKind::Button(b)=>("button",json!({

@@ -3856,6 +3856,12 @@ fn layout_column_children(
                 || view_geometry::for_node(tree, p.id).full_width
                 || class_has_token(child, "w-full");
             let resolved = child.resolved.at_viewport(viewport_width);
+            // As wide as its content, also past the column's width.
+            if class_has_token(child, "w-max") {
+                let cap = container_cap(tree, p.id, &resolved).unwrap_or(f32::INFINITY);
+                let content = natural_width(tree, measure, viewport_width, p.id);
+                return (content.min(cap), true);
+            }
             // `w-full` already fills the column for containers.
             let shared = (p.allotted && !has_width_property(&child.kind))
                 || (p.is_view && partial_share(&resolved));

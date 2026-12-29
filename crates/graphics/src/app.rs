@@ -2467,6 +2467,7 @@ impl WgpuApp {
                         },
                         WalkPaint {
                             text_offsets: None,
+                            scroll_offsets_x: Some(&self.interaction.scroll_offsets_x),
                             preedit,
                             composing,
                             menubars,
@@ -2612,6 +2613,9 @@ impl WgpuApp {
             self.interaction
                 .scroll_offsets
                 .extend(output.scroll_offsets);
+            self.interaction
+                .scroll_offsets_x
+                .extend(output.scroll_offsets_x);
             self.scroll_content_lens = output.scroll_content_lens;
             self.scroll_viewports = output.scroll_viewports;
             // #335: a `ScrollArea` being dragged can disappear from the
@@ -14153,6 +14157,26 @@ mod tests {
         app.pointer
             .cursor_logical(app.cursor_scale_factor())
             .unwrap()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_press_on_the_horizontal_thumb_does_not_drag_the_vertical_one() {
+        use mikui_core::components::{ScrollArea, View};
+
+        let core = mikui_core::components::Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-72")
+                .horizontal_scrollbar()
+                .child(View::new().class("w-125 h-150 shrink-0")),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let painted = crate::components::painted_scroll_bars(|| app.rebuild_scene_from_tree());
+        let [(false, _), (true, across)] = painted[..] else {
+            panic!("two bars: {painted:?}")
+        };
+        let cursor = move_cursor(&mut app, across.thumb_rect.center());
+        assert!(!app.begin_scroll_thumb_drag(cursor));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

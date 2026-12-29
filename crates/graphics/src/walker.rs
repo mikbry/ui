@@ -128,7 +128,7 @@ use crate::balance;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, disabled_stroke_color, emit_inset_focus_ring,
-    image as render_image_primitive, paint_bar, AreaBar, BlendSpace, ScrollAreaViewport,
+    image as render_image_primitive, paint_bar, AreaBar, BarAxis, BlendSpace, ScrollAreaViewport,
     StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
     MIN_TOUCH_TARGET_PX,
 };
@@ -175,6 +175,8 @@ mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
 pub(crate) mod preformatted;
+#[cfg(test)]
+mod scroll_x_tests;
 pub(crate) mod select_list;
 pub(crate) mod selection;
 mod shimmer;
@@ -557,6 +559,12 @@ pub struct WalkOutput {
     /// painted for drag/keyboard-paging hit-testing — same population rule
     /// as `scroll_offsets` (one entry per live `ScrollArea`).
     pub scroll_content_lens: HashMap<NodeId, f32>,
+    /// The clamped horizontal offset of each `ScrollArea` without
+    /// `Frameless`, from the inline start. A host keeps it as it does
+    /// [`Self::scroll_offsets`].
+    pub scroll_offsets_x: HashMap<NodeId, f32>,
+    /// The content width of each of those areas.
+    pub scroll_content_widths: HashMap<NodeId, f32>,
     /// Each live `ScrollArea`'s unified border-inset geometry (#513 review
     /// round 8) as of the last rebuild, from
     /// [`crate::components::ScrollAreaViewport`] — the single computation
@@ -703,6 +711,7 @@ pub(crate) struct PreeditPaint<'a> {
 #[derive(Default)]
 pub(crate) struct WalkPaint<'a> {
     pub text_offsets: Option<&'a HashMap<NodeId, [f32; 2]>>,
+    pub scroll_offsets_x: Option<&'a HashMap<NodeId, f32>>,
     pub popovers: Option<&'a mikui_core::components::popover::Popovers>,
     pub modal_viewport: Option<Rect>,
     pub dismissed_tooltip: Option<NodeId>,
@@ -2748,6 +2757,40 @@ pub fn walk_app_tree_windowed_with_focus(
     text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
     composing: Option<Composing>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_scroll_x(
+        tree,
+        registry,
+        options,
+        focus,
+        visible,
+        modal,
+        scrim_in_alpha,
+        popovers,
+        dismissed_tooltip,
+        text_offsets,
+        composing,
+        None,
+    )
+}
+
+/// [`walk_app_tree_windowed_with_focus`] for a host that scrolls areas on the
+/// horizontal axis: `scroll_offsets_x` counts from the inline start.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn walk_app_tree_windowed_with_scroll_x(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    focus: Option<NodeId>,
+    visible: Rect,
+    modal: Option<Rect>,
+    scrim_in_alpha: bool,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    dismissed_tooltip: Option<NodeId>,
+    text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
+    composing: Option<Composing>,
+    scroll_offsets_x: Option<&HashMap<NodeId, f32>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_windowed_with_snapshot(
         tree,
         registry,
@@ -2756,6 +2799,7 @@ pub fn walk_app_tree_windowed_with_focus(
         false,
         WalkPaint {
             text_offsets,
+            scroll_offsets_x,
             composing,
             modal_viewport: Some(modal.unwrap_or(visible)),
             anchor_viewport: Some(visible),
@@ -2831,6 +2875,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         supports_disabled_layers,
         WalkPaint {
             text_offsets: None,
+            scroll_offsets_x: None,
             popovers: None,
             modal_viewport: None,
             dismissed_tooltip: None,
@@ -3165,8 +3210,8 @@ impl WalkTree<'_> {
 /// information needed to recompute content length from it directly (the
 /// shift itself *is* the offset), so the clamped value has to travel
 /// forward from here, not be recomputed downstream.
-/// Returns `(clamped_offsets, content_lens)` — every `ScrollArea` in the
-/// tree gets an entry in both maps, not just the ones `scroll_offsets`
+/// Every `ScrollArea` in the tree gets an entry in both of
+/// [`Scrolled::offsets`] and [`Scrolled::lens`], not just the ones `scroll_offsets`
 /// (the host's live, possibly-empty input) happens to mention, so a
 /// never-yet-scrolled `ScrollArea` still reports its real content length
 /// on first paint (`raw_offset` defaults to `0.0` for one with no entry).
@@ -3180,24 +3225,24 @@ impl WalkTree<'_> {
 /// so `compute_layout` itself already places every descendant at the
 /// border-inset origin, on both axes — not the outer box's top-left —
 /// before this function ever runs. All this loop still does is undo the
-/// *scroll* amount (`-clamped`, vertical only — there is no horizontal
-/// scrolling) on top of that already-correct resting position, and size
+/// *scroll* amount on top of that already-correct resting position, and size
 /// `max_offset` so offset `0.0` aligns content's top with the clip's top
 /// and `max_offset` aligns content's bottom with the clip's bottom —
 /// exactly the CSS padding-box convention the clip itself already
-/// assumes.
+/// assumes. An area without `Frameless` scrolls on the horizontal axis too.
+/// `dialog`, the panel of a centred dialog, is in the layout before this and
+/// stays where it is on that axis.
+#[allow(clippy::too_many_arguments)]
 fn apply_scroll_offsets(
     tree: &AppTree,
     layout: &mut mikui_layout::LayoutResult,
     nodes: impl Iterator<Item = NodeId>,
     scroll_offsets: &HashMap<NodeId, f32>,
+    scroll_offsets_x: Option<&HashMap<NodeId, f32>>,
+    dialog: Option<NodeId>,
     border_width: f32,
     corner_radius: f32,
-) -> (
-    HashMap<NodeId, f32>,
-    HashMap<NodeId, f32>,
-    HashMap<NodeId, ScrollAreaViewport>,
-) {
+) -> Scrolled {
     // As layout does, an unbordered scroll area adds no pixel.
     let border_of = |id| {
         let unbordered = tree
@@ -3228,6 +3273,7 @@ fn apply_scroll_offsets(
     // only undo *its own* shift and not an inner nested `ScrollArea`'s.
     let mut clamped_offsets = HashMap::with_capacity(scroll_offsets.len());
     let mut content_lens = HashMap::with_capacity(scroll_offsets.len());
+    let mut across = HashMap::new();
     let mut pending_shifts: Vec<(Vec<NodeId>, mikui_layout::Point)> =
         Vec::with_capacity(scroll_offsets.len());
     for node in nodes.filter_map(|node| tree.get(node)) {
@@ -3323,14 +3369,39 @@ fn apply_scroll_offsets(
                     .fold(viewport_height, f32::max)
             };
         content_lens.insert(scroll_id, content_len);
+        if tree
+            .presentation::<mikui_runtime::view_geometry::Frameless>(scroll_id)
+            .is_none()
+        {
+            let rtl = layout.is_rtl(scroll_id);
+            let width = viewport.rect.size.width;
+            let mut extent = inline_extent(tree, layout, node, viewport.rect, rtl, dialog);
+            if extent - width < 0.5 {
+                extent = width;
+            }
+            let offset = scroll_offsets_x
+                .and_then(|offsets| offsets.get(&scroll_id))
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, (extent - width).max(0.0));
+            across.insert(scroll_id, [offset, extent]);
+            if offset != 0.0 {
+                let mut ids = descendant_ids.clone();
+                if let Some(dialog) = dialog {
+                    let fixed = subtree_node_ids(tree, dialog, false);
+                    ids.retain(|id| *id != dialog && !fixed.contains(id));
+                }
+                let x = if rtl { offset } else { -offset };
+                pending_shifts.push((ids, mikui_layout::Point::new(x, 0.0)));
+            }
+        }
         let max_offset = (content_len - viewport_height).max(0.0);
         let clamped = raw_offset.clamp(0.0, max_offset);
         clamped_offsets.insert(scroll_id, clamped);
         // #513 review round 9: children already rest at the border-inset
         // viewport's origin (both axes) straight out of `compute_layout` —
         // see `LeafMeasure::scroll_area_inset`'s doc comment — so only the
-        // live scroll amount itself needs undoing here, on the vertical
-        // axis only (there is no horizontal scrolling).
+        // live scroll amount itself needs undoing here.
         pending_shifts.push((descendant_ids, mikui_layout::Point::new(0.0, -clamped)));
     }
     for (descendant_ids, shift) in pending_shifts {
@@ -3371,7 +3442,71 @@ fn apply_scroll_offsets(
             );
         }
     }
-    (clamped_offsets, content_lens, viewports)
+    Scrolled {
+        offsets: clamped_offsets,
+        lens: content_lens,
+        across,
+        viewports,
+    }
+}
+
+/// What [`apply_scroll_offsets`] found and applied.
+#[derive(Default)]
+struct Scrolled {
+    offsets: HashMap<NodeId, f32>,
+    lens: HashMap<NodeId, f32>,
+    /// The clamped horizontal offset and the content width of each area
+    /// without `Frameless`.
+    across: HashMap<NodeId, [f32; 2]>,
+    viewports: HashMap<NodeId, ScrollAreaViewport>,
+}
+
+impl Scrolled {
+    fn extend(&mut self, other: Self) {
+        self.offsets.extend(other.offsets);
+        self.lens.extend(other.lens);
+        self.across.extend(other.across);
+        self.viewports.extend(other.viewports);
+    }
+}
+
+/// From the viewport's inline start to the furthest inline end of what the
+/// area shows. A box that scrolls or clips its own content counts, what it
+/// holds does not.
+fn inline_extent(
+    tree: &AppTree,
+    layout: &mikui_layout::LayoutResult,
+    area: &mikui_runtime::Node,
+    viewport: Rect,
+    rtl: bool,
+    dialog: Option<NodeId>,
+) -> f32 {
+    let mut extent = viewport.size.width;
+    let mut pending = area.children.clone();
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id).filter(|_| dialog != Some(id)) else {
+            continue;
+        };
+        if let Some(rect) = node_rect(layout, id) {
+            extent = extent.max(if rtl {
+                viewport.width_end() - rect.origin.x
+            } else {
+                rect.width_end() - viewport.origin.x
+            });
+        }
+        let holds = matches!(node.kind, NodeKind::ScrollArea(_))
+            || conversation::is_attachment_group(node)
+            || tree
+                .presentation::<mikui_runtime::view_geometry::ViewGeometry>(id)
+                .is_some_and(|geometry| geometry.clip)
+            || tree
+                .presentation::<mikui_style::element::SectionSpacing>(id)
+                .is_some();
+        if !holds {
+            pending.extend_from_slice(&node.children);
+        }
+    }
+    extent
 }
 
 /// The highest edge any node's rect reaches in `layouts`, excluding a
@@ -3823,6 +3958,8 @@ fn alpha_over_lowered_alpha(fill: Color, page: Color, scrim: f32) -> f32 {
 
 struct WalkLayout<'a> {
     text_offsets: Option<&'a HashMap<NodeId, [f32; 2]>>,
+    /// See [`Scrolled::across`].
+    across: &'a HashMap<NodeId, [f32; 2]>,
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
     labels: Option<&'a PreparedLabels<'a>>,
@@ -3899,6 +4036,7 @@ fn walk_app_tree_inner(
         supports_disabled_layers,
         WalkPaint {
             text_offsets: None,
+            scroll_offsets_x: None,
             popovers: None,
             modal_viewport: None,
             dismissed_tooltip: None,
@@ -3943,6 +4081,7 @@ fn walk_app_tree_inner_with_snapshot(
     supports_disabled_layers: bool,
     WalkPaint {
         text_offsets,
+        scroll_offsets_x,
         popovers,
         modal_viewport,
         dismissed_tooltip,
@@ -4060,15 +4199,17 @@ fn walk_app_tree_inner_with_snapshot(
     });
     let hairline = options.theme.tokens.spacing.stroke_width_hairline;
     let radius = options.theme.scroll_area_container().corner_radius;
-    let (mut clamped_scroll_offsets, mut scroll_content_lens, mut scroll_viewports) =
-        apply_scroll_offsets(
-            tree,
-            &mut layout_result,
-            tree.nodes().map(|node| node.id),
-            options.scroll_offsets,
-            hairline,
-            radius,
-        );
+    let dialog = generic_dialog.and_then(|_| alert_dialog_panel(tree).map(|(_, panel)| panel.id));
+    let mut scrolled = apply_scroll_offsets(
+        tree,
+        &mut layout_result,
+        tree.nodes().map(|node| node.id),
+        options.scroll_offsets,
+        scroll_offsets_x,
+        dialog,
+        hairline,
+        radius,
+    );
     for layer in &mut layers {
         // See `lists_within`.
         let card = alert_dialog_panel(source.tree())
@@ -4083,7 +4224,7 @@ fn walk_app_tree_inner_with_snapshot(
                 layer,
                 layer_viewport,
                 &layout_result,
-                &scroll_viewports,
+                &scrolled.viewports,
                 &registered_measure,
                 options.viewport.width,
                 &mut stats.select_lists,
@@ -4132,11 +4273,13 @@ fn walk_app_tree_inner_with_snapshot(
         let nodes = subtree_node_ids(tree, layer.panel, false)
             .into_iter()
             .chain(std::iter::once(layer.panel));
-        let (offsets, lengths, viewports) = apply_scroll_offsets(
+        let fixed = apply_scroll_offsets(
             tree,
             &mut layout_result,
             nodes,
             &offsets,
+            scroll_offsets_x,
+            dialog,
             // A list's viewport has no frame: its panel clips it.
             if select_list::is_panel(tree, layer.panel) {
                 0.
@@ -4149,16 +4292,14 @@ fn walk_app_tree_inner_with_snapshot(
                 radius
             },
         );
-        clamped_scroll_offsets.extend(offsets);
-        scroll_content_lens.extend(lengths);
-        scroll_viewports.extend(viewports);
+        scrolled.extend(fixed);
     }
     // A fixed panel can also materialize rows, retiring the old focus.
     let tree = source.tree();
     apply_paint_offsets(
         tree,
         &mut layout_result,
-        &mut scroll_viewports,
+        &mut scrolled.viewports,
         &mut stats.raised,
     );
     if let Some(end) = options.armed_node.and_then(|id| {
@@ -4218,7 +4359,7 @@ fn walk_app_tree_inner_with_snapshot(
         Some(cache)
     });
     // Scroll state of the lists that popovers hold, laid out while painting.
-    let mut nested = (HashMap::new(), HashMap::new(), HashMap::new());
+    let mut nested = Scrolled::default();
     // A custom renderer can walk another tree with this registry.
     let _faces = registry.enter_text_faces(measure.text_faces());
     let outer_editor = registry.editor.replace(EditorPaint {
@@ -4246,9 +4387,9 @@ fn walk_app_tree_inner_with_snapshot(
             // the caller doesn't know it.
             current_background: seed_ambient_background(&options.theme, options.root_backdrop),
             text_system: options.text_system,
-            scroll_offsets: &clamped_scroll_offsets,
-            scroll_content_lens: &scroll_content_lens,
-            scroll_viewports: &scroll_viewports,
+            scroll_offsets: &scrolled.offsets,
+            scroll_content_lens: &scrolled.lens,
+            scroll_viewports: &scrolled.viewports,
             hovered_node: options.hovered_node,
             armed_node: options.armed_node,
             highlighted_node,
@@ -4294,6 +4435,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &WalkLayout {
                     geometry: &layout_result,
                     text_offsets,
+                    across: &scrolled.across,
                     text_measure: &measure,
                     labels,
                     selection: selected,
@@ -4331,6 +4473,7 @@ fn walk_app_tree_inner_with_snapshot(
                     &WalkLayout {
                         geometry: &layout_result,
                         text_offsets,
+                        across: &scrolled.across,
                         text_measure: &measure,
                         labels,
                         selection: selected,
@@ -4352,7 +4495,7 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
-        painted_cards = hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
+        painted_cards = hover_card::paint(tree, &mut ctx, &measure, &layouts, &scrolled.viewports);
 
         fixed_layers::paint(
             tree,
@@ -4362,6 +4505,7 @@ fn walk_app_tree_inner_with_snapshot(
             &WalkLayout {
                 geometry: &layout_result,
                 text_offsets,
+                across: &scrolled.across,
                 text_measure: &measure,
                 labels,
                 selection: selected,
@@ -4382,7 +4526,7 @@ fn walk_app_tree_inner_with_snapshot(
                             layer,
                             layer_viewport,
                             &layout_result,
-                            &scroll_viewports,
+                            &scrolled.viewports,
                             &registered_measure,
                             options.viewport.width,
                             &mut stats.select_lists,
@@ -4406,19 +4550,25 @@ fn walk_app_tree_inner_with_snapshot(
                     let nodes = subtree_node_ids(tree, layer.panel, false)
                         .into_iter()
                         .chain(std::iter::once(layer.panel));
-                    let (offsets, lengths, viewports) =
-                        apply_scroll_offsets(tree, &mut layout_result, nodes, &offsets, 0., 0.);
+                    let list = apply_scroll_offsets(
+                        tree,
+                        &mut layout_result,
+                        nodes,
+                        &offsets,
+                        None,
+                        dialog,
+                        0.,
+                        0.,
+                    );
                     // The context lends the maps of the nodes already laid out;
                     // the list draws with its own added.
                     let mut all_offsets = ctx.scroll_offsets.clone();
                     let mut all_lengths = ctx.scroll_content_lens.clone();
                     let mut all_viewports = ctx.scroll_viewports.clone();
-                    all_offsets.extend(offsets.iter().map(|(&id, &at)| (id, at)));
-                    all_lengths.extend(lengths.iter().map(|(&id, &len)| (id, len)));
-                    all_viewports.extend(viewports.iter().map(|(&id, &area)| (id, area)));
-                    nested.0.extend(offsets);
-                    nested.1.extend(lengths);
-                    nested.2.extend(viewports);
+                    all_offsets.extend(list.offsets.iter().map(|(&id, &at)| (id, at)));
+                    all_lengths.extend(list.lens.iter().map(|(&id, &len)| (id, len)));
+                    all_viewports.extend(list.viewports.iter().map(|(&id, &area)| (id, area)));
+                    nested.extend(list);
                     fixed_layers::paint(
                         tree,
                         std::slice::from_ref(layer),
@@ -4452,6 +4602,7 @@ fn walk_app_tree_inner_with_snapshot(
                         &WalkLayout {
                             geometry: &layout_result,
                             text_offsets,
+                            across: &scrolled.across,
                             text_measure: &measure,
                             labels,
                             selection: selected,
@@ -4509,6 +4660,7 @@ fn walk_app_tree_inner_with_snapshot(
                     &WalkLayout {
                         geometry: &layout_result,
                         text_offsets,
+                        across: &scrolled.across,
                         text_measure: &measure,
                         labels,
                         selection: selected,
@@ -4620,6 +4772,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &WalkLayout {
                     geometry: &layout_result,
                     text_offsets,
+                    across: &scrolled.across,
                     text_measure: &measure,
                     labels,
                     selection: selected,
@@ -4656,9 +4809,7 @@ fn walk_app_tree_inner_with_snapshot(
         .caret
         .filter(|&(id, _)| hit_tests.iter().any(|hit| hit.node == id))
         .map(|(_, rect)| rect);
-    clamped_scroll_offsets.extend(nested.0);
-    scroll_content_lens.extend(nested.1);
-    scroll_viewports.extend(nested.2);
+    scrolled.extend(nested);
 
     if let Some(selection) = selection {
         selection.take_texts(&mut hit_tests);
@@ -4669,7 +4820,7 @@ fn walk_app_tree_inner_with_snapshot(
             frames: frames::FrameSnapshot::capture(
                 tree,
                 &layout_result,
-                &scroll_viewports,
+                &scrolled.viewports,
                 options.viewport,
                 registry,
                 #[cfg(native_shell)]
@@ -4697,10 +4848,12 @@ fn walk_app_tree_inner_with_snapshot(
             scene,
             hit_tests,
             layouts,
-            scroll_offsets: clamped_scroll_offsets,
+            scroll_offsets: scrolled.offsets,
             select_lists: stats.select_lists,
-            scroll_content_lens,
-            scroll_viewports,
+            scroll_content_lens: scrolled.lens,
+            scroll_offsets_x: scrolled.across.iter().map(|(&id, x)| (id, x[0])).collect(),
+            scroll_content_widths: scrolled.across.iter().map(|(&id, x)| (id, x[1])).collect(),
+            scroll_viewports: scrolled.viewports,
             caret_rect,
         },
         stats.counts,
@@ -6995,24 +7148,41 @@ fn render_scroll_area(
                 mikui_core::components::select::position::ListSide::Aligned(_)
             )
     });
-    if state.is_scrollable() && !aligned_list {
+    let bar = AreaBar::of(tree, node.id);
+    let mut style = scrollbar_style;
+    if bar != AreaBar::Frameless {
+        // A CSS colour, as the border above.
+        style.thumb_fill = crate::theme::stroke_for_blend_space(
+            style.thumb_fill,
+            ctx.theme.scroll_area_container().fill,
+            ctx.current_background,
+            ctx.blend_space,
+        );
+    }
+    let vertical = state.is_scrollable() && !aligned_list;
+    if vertical {
         // `viewport`, not the outer `rect`: the bar lies inside the border.
         // `AreaBar` gives the hit tests the same rectangles.
-        let bar = AreaBar::of(tree, node.id);
         let regions = bar
             .lay(viewport, &state, scrollbar_style.min_thumb_len)
             .regions;
-        let mut style = scrollbar_style;
-        if bar != AreaBar::Frameless {
-            // A CSS colour, as the border above.
-            style.thumb_fill = crate::theme::stroke_for_blend_space(
-                style.thumb_fill,
-                ctx.theme.scroll_area_container().fill,
-                ctx.current_background,
-                ctx.blend_space,
-            );
+        paint_bar(ctx.scene, BarAxis::Vertical, regions, &style);
+    }
+    if tree
+        .presentation::<mikui_runtime::view_geometry::HorizontalScrollbar>(node.id)
+        .is_some()
+    {
+        if let Some(&[offset, width]) = layout.across.get(&node.id) {
+            let mut across = ScrollState::new(width, viewport.rect.size.width);
+            across.scroll_to(offset);
+            let regions = across
+                .is_scrollable()
+                .then(|| bar.lay_across(viewport, &across, vertical))
+                .flatten();
+            if let Some(regions) = regions {
+                paint_bar(ctx.scene, BarAxis::Horizontal, regions, &style);
+            }
         }
-        paint_bar(ctx.scene, regions, &style);
     }
 
     // #390: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
