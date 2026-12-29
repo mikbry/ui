@@ -433,15 +433,17 @@ impl SfntProvider {
         }
     }
 
-    /// Fold each pair's kerning into the leading character's advance.
+    /// Fold the kerning of each pair whose second character is in `seconds`
+    /// into the leading character's advance.
     fn kern(
         &self,
         chars: &[char],
         shaped: &mut [Shaped],
+        seconds: impl Iterator<Item = usize>,
         spec: &LayoutSpec,
         resolver: &crate::fallback::Resolver<'_>,
     ) {
-        for i in 1..shaped.len() {
+        for i in seconds {
             if chars[i - 1] == '\n' || chars[i] == '\n' {
                 continue;
             }
@@ -759,8 +761,11 @@ impl FontProvider for SfntProvider {
         // one extra/missing kern pixel at a line break is negligible.
         let mut plain = shaped.clone();
         ligate(&chars, &mut shaped, spec, resolver);
-        self.kern(&chars, &mut plain, spec, resolver);
-        self.kern(&chars, &mut shaped, spec, resolver);
+        // The search for a pair is most of the work on a long text, so `plain`
+        // gets it only where it is read: at the letters of a ligature.
+        let letters = (1..chars.len()).filter(|&i| shaped[i - 1].ligature.is_some());
+        self.kern(&chars, &mut plain, letters, spec, resolver);
+        self.kern(&chars, &mut shaped, 1..chars.len(), spec, resolver);
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
         let (line_ranges, truncated) = crate::wrap::wrap_width_based(

@@ -111,3 +111,18 @@ fn a_width_is_rounded_up_to_the_browsers_unit() {
     assert_eq!(layout_width_px(77.0), 77.0);
     assert_eq!(layout_width_px(0.0), 0.0);
 }
+
+#[test]
+fn a_ligature_forms_at_the_end_of_a_very_long_text() {
+    for filler in ["a", "word "] {
+        let long = filler.repeat(70_000 / filler.len());
+        let (glyphs, _) = shape(&format!("{long}Left"), None);
+        let end: Vec<_> = glyphs[glyphs.len() - 4..].iter().map(|g| g.0).collect();
+        let (label, _) = shape("Left", None);
+        assert_eq!(
+            end,
+            label.iter().map(|g| g.0).collect::<Vec<_>>(),
+            "{filler:?}"
+        );
+    }
+}
