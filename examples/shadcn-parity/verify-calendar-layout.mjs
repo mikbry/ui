@@ -129,8 +129,8 @@ function readPanel(calendar) {
   };
 }
 
-async function until(read, what) {
-  for (let attempt = 0; attempt < 200; attempt++) {
+async function until(read, what, attempts = 200) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const value = await read();
     if (value) return value;
     await delay(25);
@@ -144,7 +144,7 @@ async function load(cdp, pane, page, width, height) {
   const url = `http://127.0.0.1:${port}/${paths[pane]}?component=${page}&theme=light&width=${width}`;
   await cdp.send('Page.navigate', { url });
   await until(() => evaluate(cdp, `location.href === ${JSON.stringify(url)}
-    && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false), url);
+    && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false), url, 1200); // a canvas may start slowly
   await evaluate(cdp, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
   await delay(400);
 }
@@ -208,6 +208,8 @@ async function datePickerPage(cdp, pane, width) {
     await until(() => evaluate(cdp, `!!(${openCalendar})`), `${pane} ${width} ${id}: panel`);
     // Past the reference's entry animation.
     await delay(250);
+    // The canvas page asks for the caption's font only when a panel opens.
+    await evaluate(cdp, `${openCalendar}.getBoundingClientRect() && document.fonts.ready.then(() => true)`, { awaitPromise: true });
     result[id] = await evaluate(cdp, `(() => {
       const calendar = ${openCalendar};
       return { ...(${readDom})(calendar, ${pane === 'reference'}), panel: (${readPanel})(calendar) };
