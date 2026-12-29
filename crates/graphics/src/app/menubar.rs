@@ -113,6 +113,12 @@ impl Menubars {
         )
     }
 
+    pub(super) fn covers(&self, point: Point) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.contains(point))
+    }
+
     /// Even a full popup or one at its scroll limit owns the wheel.
     pub(super) fn wheel(&mut self, point: Point, delta: crate::scroll::WheelDelta) -> Option<bool> {
         let popup = self.popup.as_mut().filter(|popup| popup.contains(point))?;

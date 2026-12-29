@@ -249,7 +249,7 @@ const REFERENCE_MIN_THUMB_PX: f32 = 16.0;
 const REFERENCE_GAP_PX: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BarAxis {
+pub enum BarAxis {
     Vertical,
     Horizontal,
 }
@@ -354,7 +354,7 @@ pub(crate) enum AreaBar {
     Reference { rtl: bool },
 }
 
-/// A vertical bar, with the span its thumb moves in.
+/// A bar, with the span its thumb moves in along its axis.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LaidBar {
     pub regions: ScrollAreaRegions,
@@ -380,17 +380,24 @@ impl AreaBar {
         viewport: ScrollAreaViewport,
         state: &ScrollState,
         both: bool,
-    ) -> Option<ScrollAreaRegions> {
+    ) -> Option<LaidBar> {
         match self {
             Self::Frameless => None,
-            Self::Reference { rtl } => Some(reference_bar_regions(
-                viewport.rect,
-                BarAxis::Horizontal,
-                rtl,
-                both,
-                state.content_len(),
-                state.offset(),
-            )),
+            Self::Reference { rtl } => {
+                let regions = reference_bar_regions(
+                    viewport.rect,
+                    BarAxis::Horizontal,
+                    rtl,
+                    both,
+                    state.content_len(),
+                    state.offset(),
+                );
+                Some(LaidBar {
+                    regions,
+                    rail_start: regions.track_rect.origin.x + REFERENCE_GAP_PX,
+                    rail_len: (regions.track_rect.size.width - 2.0 * REFERENCE_GAP_PX).max(0.0),
+                })
+            }
         }
     }
 

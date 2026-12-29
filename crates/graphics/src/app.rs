@@ -67,6 +67,8 @@ use crate::pointer::{left_button_state, KeyboardActivation, PointerCursor, Point
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::scroll_input::{BarAxis, BarDrag, ScrollAreas, WheelY};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::walker::{
     walk_app_tree_windowed_with_snapshot, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
     WalkOptions, WalkPaint, WalkSnapshot,
@@ -706,6 +708,10 @@ pub struct WgpuApp {
     /// `ScrollArea`, written back wholesale on every rebuild.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_content_lens: HashMap<NodeId, f32>,
+    /// [`crate::walker::WalkOutput::scroll_content_widths`], for the areas
+    /// that can scroll sideways.
+    #[cfg(not(target_arch = "wasm32"))]
+    scroll_content_widths: HashMap<NodeId, f32>,
     /// Each live `ScrollArea`'s unified border-inset geometry as of the
     /// last rebuild (#513 review round 8), from
     /// [`crate::walker::WalkOutput::scroll_viewports`] — the single
@@ -732,7 +738,7 @@ pub struct WgpuApp {
     /// Defensively dropped in `try_rebuild_scene_from_tree` if the
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
-    scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    scroll_drag: Option<(NodeId, ScrollDrag)>,
     /// Captured slider and pointer offset from the thumb center. Geometry
     /// itself is read from the current frame on every move.
     #[cfg(not(target_arch = "wasm32"))]
@@ -890,6 +896,16 @@ pub struct WgpuApp {
 /// entirely — it already carries exact pixels.
 #[cfg(not(target_arch = "wasm32"))]
 const WHEEL_LINE_HEIGHT_PX: f32 = 20.0;
+
+/// The bar the pointer holds.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy)]
+enum ScrollDrag {
+    /// A built-in panel's thumb.
+    Thumb(crate::scroll::ScrollState),
+    /// A drawn bar; `moved` says that the press on it scrolled.
+    Bar { drag: BarDrag, moved: bool },
+}
 
 const MIN_UI_SCALE: f32 = 0.5;
 
@@ -1240,6 +1256,8 @@ impl WgpuApp {
             scroll_areas: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_content_lens: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            scroll_content_widths: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_viewports: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2617,14 +2635,29 @@ impl WgpuApp {
                 .scroll_offsets_x
                 .extend(output.scroll_offsets_x);
             self.scroll_content_lens = output.scroll_content_lens;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.scroll_content_widths = output.scroll_content_widths;
+            }
             self.scroll_viewports = output.scroll_viewports;
             // #335: a `ScrollArea` being dragged can disappear from the
             // tree mid-gesture (e.g. an action fired by something else
             // rebuilds a different shape) — drop the drag rather than let
             // a later `CursorMoved` keep recomputing geometry against a
             // stale rect.
-            if let Some((dragged_id, _)) = self.scroll_drag {
-                if !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((dragged_id, held)) = self.scroll_drag {
+                let gone = match held {
+                    ScrollDrag::Thumb(_) => {
+                        !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id)
+                    }
+                    // Its bar goes with its overflow.
+                    ScrollDrag::Bar { drag, .. } => !self.core.as_ref().is_some_and(|core| {
+                        self.scroll_model(core.borrow().tree())
+                            .has_bar(dragged_id, drag.axis)
+                    }),
+                };
+                if gone {
                     self.scroll_drag = None;
                 }
             }
@@ -2986,7 +3019,7 @@ impl WgpuApp {
                     self.handle_cursor_left();
                     return;
                 }
-                if self.move_resizable_drag(pointer, cursor) {
+                if self.move_resizable_drag(pointer, cursor) || self.move_held_bar(cursor) {
                     return;
                 }
                 if self.open_rich_trigger().is_some() {
@@ -3045,13 +3078,17 @@ impl WgpuApp {
                 if self.route_toast_mouse(device, None) {
                     return;
                 }
-                let delta = match delta {
-                    AppKitScrollDelta::Lines([_, y]) => WheelDelta::Lines(-y as f32),
-                    AppKitScrollDelta::Points([_, y]) => {
-                        WheelDelta::Pixels(-y as f32 / self.ui_scale)
-                    }
+                let (x, delta) = match delta {
+                    AppKitScrollDelta::Lines([x, y]) => (
+                        -x as f32 * WHEEL_LINE_HEIGHT_PX,
+                        WheelDelta::Lines(-y as f32),
+                    ),
+                    AppKitScrollDelta::Points([x, y]) => (
+                        -x as f32 / self.ui_scale,
+                        WheelDelta::Pixels(-y as f32 / self.ui_scale),
+                    ),
                 };
-                self.apply_wheel_at(cursor, delta);
+                self.apply_wheel_xy(cursor, x, delta);
             }
             _ => {}
         }
@@ -3689,28 +3726,23 @@ impl WgpuApp {
             })
     }
 
-    /// Routes wheel input to the Combobox or Menubar popup under the cursor, otherwise
-    /// to the innermost `ScrollArea` (#328) — see [`Self::scroll_area_at`].
-    /// Returns `true` when the caller should rebuild and redraw.
-    ///
-    /// The *real* clamp against content/viewport length runs at the next
-    /// rebuild's `apply_scroll_offsets` pass (`walker.rs`) against freshly
-    /// computed layout — this method has no layout data of its own to
-    /// clamp against, so it only floors the stored offset at zero (via a
-    /// throwaway [`ScrollState`] with a deliberately unbounded
-    /// `content_len`) and otherwise lets it move freely; an over-scroll
-    /// recorded here is silently re-clamped down on the next rebuild,
-    /// never visible to a frame that actually paints.
+    /// Turns a winit wheel into the view's movement at the cursor. Returns
+    /// `true` when the caller should rebuild and redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_wheel_to_scroll_area(&mut self, delta: MouseScrollDelta) -> bool {
         let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
             return false;
         };
-        let wheel_delta = match delta {
+        // winit's positive x moves the content right and positive y down:
+        // the view moves the other way.
+        let (x, wheel_delta) = match delta {
             // Dimensionless notches, not a physical quantity — no DPI
-            // conversion needed; `WHEEL_LINE_HEIGHT_PX` below is already a
+            // conversion needed; `WHEEL_LINE_HEIGHT_PX` is already a
             // fixed logical-pixel constant.
-            MouseScrollDelta::LineDelta(_, y) => crate::scroll::WheelDelta::Lines(-y),
+            MouseScrollDelta::LineDelta(x, y) => (
+                -x * WHEEL_LINE_HEIGHT_PX,
+                crate::scroll::WheelDelta::Lines(-y),
+            ),
             // #341: winit reports `PixelDelta` (precision trackpad) in
             // *physical* pixels, but every other quantity here — cursor
             // position, layout rects, `ScrollState`'s own offset — is in
@@ -3721,16 +3753,33 @@ impl WgpuApp {
             // it, a 20px trackpad delta at 2x scaling moved content 40
             // logical pixels instead of 20.
             MouseScrollDelta::PixelDelta(pos) => {
-                crate::scroll::WheelDelta::Pixels(-(pos.y / self.cursor_scale_factor()) as f32)
+                let scale = self.cursor_scale_factor();
+                (
+                    -(pos.x / scale) as f32,
+                    crate::scroll::WheelDelta::Pixels(-(pos.y / scale) as f32),
+                )
             }
         };
-        self.apply_wheel_at(cursor, wheel_delta)
+        self.apply_wheel_xy(cursor, x, wheel_delta)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn apply_wheel_at(
         &mut self,
         cursor: crate::Point,
+        wheel_delta: crate::scroll::WheelDelta,
+    ) -> bool {
+        self.apply_wheel_xy(cursor, 0.0, wheel_delta)
+    }
+
+    /// Routes a wheel to what is under `cursor`, and returns whether to
+    /// rebuild. `x` is in logical pixels, positive towards the right. Popups read
+    /// `wheel_delta` alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_wheel_xy(
+        &mut self,
+        cursor: crate::Point,
+        x: f32,
         wheel_delta: crate::scroll::WheelDelta,
     ) -> bool {
         self.bind_interaction();
@@ -3754,26 +3803,142 @@ impl WgpuApp {
                 return true;
             }
         }
-        let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
-            return false;
+        let y = match wheel_delta {
+            crate::scroll::WheelDelta::Lines(lines) => lines * WHEEL_LINE_HEIGHT_PX,
+            crate::scroll::WheelDelta::Pixels(pixels) => pixels,
         };
-        let current = self
-            .interaction
-            .scroll_offsets
-            .get(&scroll_id)
-            .copied()
-            .unwrap_or(0.0);
-        let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
-        state.scroll_to(current);
-        state.apply_wheel(wheel_delta, WHEEL_LINE_HEIGHT_PX);
-        let new_offset = state.offset();
-        if (new_offset - current).abs() < f32::EPSILON {
+        let Some(core) = &self.core else { return false };
+        let wheel = self.scroll_model(core.borrow().tree()).wheel(
+            cursor,
+            (x, y),
+            self.shift_held,
+            |id| self.overlay_allows_scroll_at(id, cursor),
+            |id| self.bar_allowed(id, cursor),
+        );
+        if let Some((id, offset)) = wheel.x {
+            self.interaction.scroll_offsets_x.insert(id, offset);
+        }
+        let down = match wheel.y {
+            WheelY::Nobody => false,
+            WheelY::Area(id, offset) => {
+                self.interaction.scroll_offsets.insert(id, offset);
+                true
+            }
+            WheelY::Frameless(id) => {
+                let current = self
+                    .interaction
+                    .scroll_offsets
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0);
+                let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
+                state.scroll_to(current);
+                state.apply_wheel(wheel_delta, WHEEL_LINE_HEIGHT_PX);
+                let moved = (state.offset() - current).abs() >= f32::EPSILON;
+                if moved {
+                    self.interaction.scroll_offsets.insert(id, state.offset());
+                }
+                moved
+            }
+        };
+        if down {
+            self.list_wheeled();
+        }
+        down || wheel.x.is_some()
+    }
+
+    /// The last walk's scroll areas, for [`crate::scroll_input`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_model<'a>(&'a self, tree: &'a mikui_runtime::AppTree) -> ScrollAreas<'a> {
+        ScrollAreas {
+            tree,
+            areas: &self.scroll_areas,
+            viewports: &self.scroll_viewports,
+            heights: &self.scroll_content_lens,
+            widths: &self.scroll_content_widths,
+            offsets_y: &self.interaction.scroll_offsets,
+            offsets_x: &self.interaction.scroll_offsets_x,
+        }
+    }
+
+    /// Whether a bar of `id` may take the pointer at `cursor`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bar_allowed(&self, id: NodeId, cursor: crate::types::Point) -> bool {
+        self.overlay_allows_scroll_at(id, cursor)
+            && match (self.popovers.top(), &self.core) {
+                (Some(panel), Some(core)) => panel.contains(core.borrow().tree(), id),
+                _ => true,
+            }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holds_bar(&self) -> bool {
+        matches!(self.scroll_drag, Some((_, ScrollDrag::Bar { .. })))
+    }
+
+    /// Whether the pointer holds a drawn bar, or is over one: nothing under
+    /// it is hovered then.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_scroll_bar(&self, scale: f64) -> bool {
+        if self.holds_bar() {
+            return true;
+        }
+        if !self.pointer.is_cursor_present() {
             return false;
         }
-        self.interaction
-            .scroll_offsets
-            .insert(scroll_id, new_offset);
-        self.list_wheeled();
+        let (Some(cursor), Some(core)) = (self.pointer.cursor_logical(scale), &self.core) else {
+            return false;
+        };
+        // A popup painted over the bar has the pointer.
+        if self.under_popup(cursor) {
+            return false;
+        }
+        let core = core.borrow();
+        self.scroll_model(core.tree())
+            .bar_at(cursor, |id| self.bar_allowed(id, cursor))
+            .is_some()
+    }
+
+    /// Whether `cursor` is on a drawn bar inside the open dialog, which has
+    /// no hit entry for the dialog's gate to find.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_dialog_bar(&self, cursor: crate::types::Point) -> bool {
+        let Some(core) = &self.core else { return false };
+        let core = core.borrow();
+        let tree = core.tree();
+        let open = mikui_core::components::alert_dialog::open_trigger_ids(tree);
+        self.scroll_model(tree)
+            .bar_at(cursor, |id| self.bar_allowed(id, cursor))
+            .and_then(|hit| mikui_core::components::alert_dialog::trigger_for(tree, hit.area))
+            .is_some_and(|trigger| open.contains(&trigger))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn under_popup(&self, cursor: crate::types::Point) -> bool {
+        self.over_combobox_popup(cursor)
+            || self.hover_card_surface_at(cursor)
+            || self.menubars.covers(cursor)
+            || self.open_rich_trigger().is_some() && self.rich_menus.contains(cursor)
+            || self
+                .context_popup
+                .as_ref()
+                .and_then(|state| state.panel.as_ref())
+                .is_some_and(|panel| panel.contains(cursor))
+    }
+
+    /// Moves a held drawn bar. Returns whether one is held: the move is then
+    /// its alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn move_held_bar(&mut self, cursor: crate::types::Point) -> bool {
+        if !self.holds_bar() {
+            return false;
+        }
+        let moved = self.update_scroll_thumb_drag(cursor);
+        if self.update_hovered_node() || moved {
+            self.rebuild_scene_from_tree();
+            self.redraw_window();
+        }
+        self.update_cursor_icon();
         true
     }
 
@@ -3906,6 +4071,7 @@ impl WgpuApp {
     /// `list_only` looks at the scrollbar of a Select's list alone.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_thumb_drag(&mut self, cursor: crate::types::Point, list_only: bool) -> bool {
+        let mut pressed_bar = None;
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
             if !self.overlay_allows_scroll_at(scroll_id, cursor)
                 || self.core.as_ref().is_some_and(|core| {
@@ -3916,6 +4082,23 @@ impl WgpuApp {
                 })
             {
                 continue;
+            }
+            if let Some(core) = &self.core {
+                let core = core.borrow();
+                let tree = core.tree();
+                if crate::components::AreaBar::of(tree, scroll_id)
+                    != crate::components::AreaBar::Frameless
+                {
+                    let model = self.scroll_model(tree);
+                    pressed_bar = model
+                        .bar_of(scroll_id, cursor)
+                        .filter(|_| self.bar_allowed(scroll_id, cursor))
+                        .and_then(|hit| model.press(hit, cursor));
+                    if pressed_bar.is_some() {
+                        break;
+                    }
+                    continue;
+                }
             }
             // #513 review round 8: `viewport` is the walk's *one*
             // computation of the border-inset content space
@@ -3977,10 +4160,25 @@ impl WgpuApp {
                 thumb_pos,
                 regions.thumb_rect.size.height,
             );
-            self.scroll_drag = Some((scroll_id, state));
+            self.scroll_drag = Some((scroll_id, ScrollDrag::Thumb(state)));
             return true;
         }
-        false
+        let Some((drag, offset)) = pressed_bar else {
+            return false;
+        };
+        let moved = self.set_bar_offset(drag, offset);
+        self.scroll_drag = Some((drag.area, ScrollDrag::Bar { drag, moved }));
+        true
+    }
+
+    /// Returns whether the offset changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_bar_offset(&mut self, drag: BarDrag, offset: f32) -> bool {
+        let offsets = match drag.axis {
+            BarAxis::Vertical => &mut self.interaction.scroll_offsets,
+            BarAxis::Horizontal => &mut self.interaction.scroll_offsets_x,
+        };
+        offsets.insert(drag.area, offset).unwrap_or(0.0) != offset
     }
 
     /// Continue an in-progress scrollbar-thumb drag to `cursor` (#335);
@@ -3995,7 +4193,19 @@ impl WgpuApp {
     /// for any other caller.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
-        let Some((scroll_id, state)) = self.scroll_drag.as_mut() else {
+        if let Some((_, ScrollDrag::Bar { drag, .. })) = self.scroll_drag {
+            let offset = self
+                .core
+                .as_ref()
+                .and_then(|core| self.scroll_model(core.borrow().tree()).drag(drag, cursor));
+            let Some(offset) = offset else {
+                self.scroll_drag = None;
+                return false;
+            };
+            self.set_bar_offset(drag, offset);
+            return true;
+        }
+        let Some((scroll_id, ScrollDrag::Thumb(state))) = self.scroll_drag.as_mut() else {
             return false;
         };
         let scroll_id = *scroll_id;
@@ -4223,6 +4433,12 @@ impl WgpuApp {
                 }
             }
             None => PointerCursor::Default,
+        };
+        let over_bar = !self.over_toast() && !self.dragging_text() && self.on_scroll_bar(scale);
+        let desired = if over_bar {
+            PointerCursor::Default
+        } else {
+            desired
         };
         if desired == self.current_cursor {
             return;
@@ -6831,7 +7047,9 @@ impl WgpuApp {
         // below, since those aren't exempt from the modal either (see
         // `mouse_input_allowed_given_open_alert_dialog`'s own doc).
         // An open list may reach past the dialog that holds it.
-        if !self.over_open_list(cursor) && !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        if !self.over_open_list(cursor)
+            && !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+            && !self.on_dialog_bar(cursor)
         {
             // A list closes on its own, before the dialog around it.
             if self.close_list_on_escape() {
@@ -6912,7 +7130,12 @@ impl WgpuApp {
         // tree node, and (matching this arm's pre-#571 behavior) triggers
         // no rebuild of its own.
         if self.begin_scroll_thumb_drag(cursor) {
-            return needs_redraw;
+            // A press on a track scrolls at once.
+            let moved = matches!(
+                self.scroll_drag,
+                Some((_, ScrollDrag::Bar { moved: true, .. }))
+            );
+            return needs_redraw || moved;
         }
         // #580/#598: same reasoning as the scrollbar-thumb check above,
         // for a `Slider` press — it also immediately jumps the value to
@@ -7065,6 +7288,15 @@ impl WgpuApp {
             self.left_press = LeftPress::default();
             return changed;
         }
+        // #335: ending a drag is not a click — it must not fire an
+        // action or blur a focused text field just because the release
+        // landed outside every hit-test entry. Before the dialog and popup
+        // checks, so that no release leaves a bar held.
+        let held_bar = self.holds_bar();
+        if self.end_scroll_thumb_drag() {
+            self.left_press = LeftPress::default();
+            return held_bar && self.update_hovered_node();
+        }
         if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
         }
@@ -7111,12 +7343,6 @@ impl WgpuApp {
         // wrongly blurring the field and dropping the selection the
         // double-/triple-click had just made.
         let gesture_node = self.interaction.text_field_click_gesture.take();
-        // #335: ending a drag is not a click — it must not fire an
-        // action or blur a focused text field just because the release
-        // landed outside every hit-test entry.
-        if self.end_scroll_thumb_drag() {
-            return false;
-        }
         if self.end_slider_drag() {
             // Focus transferred on press. Releasing outside must not blur
             // the slider or activate the control under the pointer.
@@ -9366,6 +9592,9 @@ impl WgpuApp {
                 // every move — unlike the M2 redraw bridge just below,
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
+                    if self.move_held_bar(cursor) {
+                        return;
+                    }
                     if self.list_moved(cursor)
                         || self.hover_context_row(cursor)
                         || self.hover_menubar(cursor)
@@ -14160,24 +14389,7 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_press_on_the_horizontal_thumb_does_not_drag_the_vertical_one() {
-        use mikui_core::components::{ScrollArea, View};
-
-        let core = mikui_core::components::Mikui::new().child(
-            ScrollArea::new()
-                .class("w-48 h-72")
-                .horizontal_scrollbar()
-                .child(View::new().class("w-125 h-150 shrink-0")),
-        );
-        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
-        let painted = crate::components::painted_scroll_bars(|| app.rebuild_scene_from_tree());
-        let [(false, _), (true, across)] = painted[..] else {
-            panic!("two bars: {painted:?}")
-        };
-        let cursor = move_cursor(&mut app, across.thumb_rect.center());
-        assert!(!app.begin_scroll_thumb_drag(cursor));
-    }
+    mod scroll_bar_input;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

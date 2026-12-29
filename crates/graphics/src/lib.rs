@@ -119,6 +119,8 @@ pub mod render_command;
 pub mod renderer;
 pub mod scroll;
 #[doc(hidden)]
+pub mod scroll_input;
+#[doc(hidden)]
 pub mod select_host;
 pub mod sheet;
 pub mod sidebar;

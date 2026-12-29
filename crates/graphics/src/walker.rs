@@ -7178,7 +7178,8 @@ fn render_scroll_area(
             let regions = across
                 .is_scrollable()
                 .then(|| bar.lay_across(viewport, &across, vertical))
-                .flatten();
+                .flatten()
+                .map(|bar| bar.regions);
             if let Some(regions) = regions {
                 paint_bar(ctx.scene, BarAxis::Horizontal, regions, &style);
             }

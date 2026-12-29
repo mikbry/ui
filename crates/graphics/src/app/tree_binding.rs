@@ -70,6 +70,8 @@ impl WgpuApp {
         self.layouts.clear();
         self.scroll_areas.clear();
         self.scroll_content_lens.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.scroll_content_widths.clear();
         self.scroll_viewports.clear();
         #[cfg(feature = "opentype-shaping")]
         self.shaped_view_labels.clear();
