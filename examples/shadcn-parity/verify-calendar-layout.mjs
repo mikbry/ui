@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_PAINT, canvasPicture } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const paths = { reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html' };
@@ -222,7 +223,7 @@ async function until(read, what, attempts = 200) {
 async function load(cdp, pane, page, width, height) {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   // A new query string makes each load a new document.
-  const url = `http://127.0.0.1:${port}/${paths[pane]}?component=${page}&theme=light&width=${width}`;
+  const url = `http://127.0.0.1:${port}/${paths[pane]}?component=${page}&theme=light&width=${width}${pane === 'gpu' ? '&canvasRenderMode=readable' : ''}`;
   await cdp.send('Page.navigate', { url });
   await until(() => evaluate(cdp, `location.href === ${JSON.stringify(url)}
     && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false), url, 1200); // a canvas may start slowly
@@ -255,8 +256,8 @@ async function calendarPage(cdp, pane, width) {
   for (const entry of Object.values(result)) {
     if (!entry.footer) continue;
     const [x, y, width, height] = entry.footer;
-    entry.fill = await pixel(cdp, entry.left + x + 3, entry.top + y + height / 2);
-    entry.line = await pixel(cdp, entry.left + x + width / 2, entry.top + y + 0.5);
+    entry.fill = await pixel(cdp, pane, entry.left + x + 3, entry.top + y + height / 2);
+    entry.line = await pixel(cdp, pane, entry.left + x + width / 2, entry.top + y + 0.5);
   }
   for (const id of turned) {
     const { left, top, previous: [[x, y, width, height]] } = result[id];
@@ -271,11 +272,12 @@ async function calendarPage(cdp, pane, width) {
   return result;
 }
 
-async function pixel(cdp, x, y) {
-  const { data } = await cdp.send('Page.captureScreenshot', {
-    format: 'png', captureBeyondViewport: false,
-    clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 },
-  });
+async function pixel(cdp, pane, x, y) {
+  const clip = { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 };
+  const data = pane === 'gpu' ? await evaluate(cdp, `(${canvasPicture})(${JSON.stringify(clip)})`, { awaitPromise: true })
+    : (await cdp.send('Page.captureScreenshot', {
+      format: 'png', captureBeyondViewport: false, clip: { ...clip, scale: 1 },
+    })).data;
   return evaluate(cdp, `new Promise(resolve => {
     const image = new Image();
     image.onload = () => {
@@ -424,7 +426,9 @@ function compare(report, where, expected, actual) {
 async function pane(name) {
   return withPage('data:text/html,<html data-smoke="pass"></html>', async cdp => {
     await cdp.send('Page.enable');
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: clock });
+    for (const source of [clock, ...(name === 'gpu' ? CANVAS_PAINT : [])]) {
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+    }
     const result = {};
     for (const width of widths) {
       result[width] = {

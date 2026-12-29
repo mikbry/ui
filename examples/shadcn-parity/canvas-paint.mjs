@@ -124,3 +124,28 @@ export function trackMessagePaint() {
     }
   };
 }
+
+// What a page needs before it loads, for `canvasPicture`. The page's address
+// needs `canvasRenderMode=readable`.
+export const CANVAS_PAINT = [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})()`];
+
+// Runs in the page. A part of the canvas as a PNG in base64, as a screenshot
+// gives it, once two reads in a row agree. A screenshot of the canvas itself is
+// blank with a software adapter.
+export async function canvasPicture({ x, y, width, height }) {
+  const start = performance.now();
+  let last;
+  for (;;) {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const image = await window.readMessagePaint(x, y, width, height);
+    if (last && image.data.every((level, i) => level === last.data[i])) {
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      canvas.getContext('2d').putImageData(image, 0, 0);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+      return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+    }
+    if (performance.now() - start > 60000) throw Error('The canvas keeps changing');
+    last = image;
+    await new Promise(done => setTimeout(done, 80));
+  }
+}

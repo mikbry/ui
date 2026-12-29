@@ -118,7 +118,7 @@ const PICTURE_SIZES: [u32; 10] = [24, 32, 40, 64, 96, 128, 160, 256, 512, 1024];
 ///
 /// Each glyph is extracted through [`extract_slug_glyph`] (#171 Part B.2
 /// consuming #169/#170's Part B.1 bridge) when `text_system` exposes a
-/// concrete [`SfntFace`](mikui_text::SfntFace) for `run.font_id` via
+/// concrete [`SfntFace`] for `run.font_id` via
 /// [`TextSystem::sfnt_face`] — the bridge checks `cache` **before** decoding,
 /// so a warm cache never re-decodes or re-encodes. A `TextExtractionError`
 /// (composite glyph, non-quadratic curve, or missing outline data) routes the

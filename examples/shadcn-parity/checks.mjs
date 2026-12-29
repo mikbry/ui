@@ -77,7 +77,8 @@ export const CHECKS = [
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.
   check('device-loss', 60),
-  check('calendar', 27),
+  // It hovers a day: the reference shows that only to a mouse.
+  check('calendar', 116, 'webgpu-pointer'),
   check('calendar-layout', 60),
   check('card', 11),
   check('carousel', 27),

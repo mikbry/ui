@@ -36,6 +36,8 @@ mod viewer_badge;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_breadcrumb;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_browser_widths;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_bubble;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_button;
@@ -1422,6 +1424,9 @@ mod web {
                     .ok_or_else(|| JsValue::from_str("Missing viewer mount"))?
                     .set_attribute("data-mikui-accent", "blue")?;
             }
+            if id == "combobox" {
+                super::viewer_browser_widths::publish(&document)?;
+            }
             let app = mikui_web::Mikui::new()?.child(super::viewer::scene(&id));
             if id == "select" {
                 // The Align Item switch changes a mounted Select.
@@ -2607,7 +2612,11 @@ mod canvas_demo {
                 query_param("checkboxGeometry").as_deref() != Some("legacy"),
             )
         };
-        let core = mikui_core::components::Mikui::new().child(root);
+        let mut core = mikui_core::components::Mikui::new().child(root);
+        if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
+            use super::viewer_browser_widths::{apply, measure};
+            apply(core.tree_mut(), measure(&document)?);
+        }
         let mut registry = WgpuRendererRegistry::with_defaults();
         if query_param("checkboxPaint").as_deref() == Some("measured") {
             // Track trusted input on this fixture canvas. The renderer retains

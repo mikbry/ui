@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_PAINT, canvasPicture } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const hosts = { dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html' };
@@ -241,18 +242,28 @@ function noteWeights() {
 
 async function look(cdp, pane) {
   await cdp.send('Page.enable');
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: clock });
+  const gpu = pane === 'gpu';
+  for (const source of [clock, ...(gpu ? CANVAS_PAINT : [])]) {
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  }
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 1800, deviceScaleFactor: 1, mobile: false });
-  const url = `http://127.0.0.1:${port}/${hosts[pane]}?component=date-picker&theme=light&width=1000`;
+  const url = `http://127.0.0.1:${port}/${hosts[pane]}?component=date-picker&theme=light&width=1000${gpu ? '&canvasRenderMode=readable' : ''}`;
   await cdp.send('Page.navigate', { url });
-  await until(cdp, `location.href === ${JSON.stringify(url)} && document.documentElement?.dataset.smoke === 'pass'`);
+  // A canvas may start slowly.
+  for (let attempt = 0; ; attempt++) {
+    const loaded = `location.href === ${JSON.stringify(url)} && document.documentElement?.dataset.smoke === 'pass'`;
+    if (await evaluate(cdp, loaded).catch(() => false)) break;
+    assert.ok(attempt < 1200, `${pane} page did not load`);
+    await delay(25);
+  }
   await evaluate(cdp, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
   await delay(600);
   const { boxes, weights } = await evaluate(cdp, `(${areas})('${pane}')`, { awaitPromise: true });
   const record = { 'trigger weights': weights };
   const painted = async ({ box, clip, size }) => {
     const whole = { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) };
-    const { data } = await cdp.send('Page.captureScreenshot', { clip: { ...whole, scale: 1 }, captureBeyondViewport: true });
+    const data = gpu ? await evaluate(cdp, `(${canvasPicture})(${JSON.stringify(whole)})`, { awaitPromise: true })
+      : (await cdp.send('Page.captureScreenshot', { clip: { ...whole, scale: 1 }, captureBeyondViewport: true })).data;
     const lines = await evaluate(cdp, `(${ink})('${data}')`, { awaitPromise: true });
     return {
       size,

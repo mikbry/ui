@@ -114,7 +114,21 @@ test('the time limit is well above the listed time', () => {
   for (const entry of CHECKS) assert.ok(limitOf(entry) >= 2 * (entry.seconds ?? DEFAULT_SECONDS), entry.name);
 });
 
+test('the Calendar check, which hovers a day, runs with a pointer', () => {
+  const { env } = CHECKS.find(entry => entry.name === 'calendar');
+  assert.ok(ENVIRONMENTS[env].browser.CHROME_EXTRA_ARGS.includes('primaryHoverType=2'), env);
+});
+
 // ---- the canvas reader ------------------------------------------------------
+
+test('the Calendar and Date Picker checks read the canvas, not a screenshot of it', () => {
+  for (const name of ['calendar', 'calendar-layout', 'date-picker']) {
+    const text = readFileSync(join(here, `verify-${name}.mjs`), 'utf8');
+    assert.match(text, /=== 'gpu' \? CANVAS_PAINT|\(gpu \? CANVAS_PAINT/, `${name}: the reader is not installed`);
+    assert.match(text, /&canvasRenderMode=readable/, `${name}: the canvas is not readable`);
+    assert.match(text, /\$\{canvasPicture\}/, `${name}: the canvas is not read`);
+  }
+});
 
 /** `readMessagePaint` as a page gets it, over a device that maps with `mapAsync`. */
 function paintReader(mapAsync) {

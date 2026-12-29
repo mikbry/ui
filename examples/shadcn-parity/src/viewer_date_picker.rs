@@ -217,6 +217,18 @@ fn input() -> View {
 
 // The reference's row: a full-width field and a `w-32` one, which both shrink.
 fn time() -> View {
+    let field = TextField::new("10:30:00")
+        .kind(TextFieldKind::Time)
+        .id("time-picker-optional")
+        // The reference's text is larger below `md`.
+        .class("w-full h-8 max-md:text-[1rem]");
+    // The canvas paints no AM or PM, but its column stops shrinking where the
+    // browser's field does, which has them with a 12-hour clock.
+    #[cfg(any(test, feature = "webgpu-canvas"))]
+    let field = View::new()
+        .class("w-full flex flex-col")
+        .child(field)
+        .child(View::new().class(super::viewer_browser_widths::TIME));
     View::new()
         .class("w-full max-w-80 flex gap-5")
         .child(column(
@@ -236,13 +248,7 @@ fn time() -> View {
                         .class("text-sm leading-snug font-medium")
                         .for_id("time-picker-optional"),
                 )
-                .child(
-                    TextField::new("10:30:00")
-                        .kind(TextFieldKind::Time)
-                        .id("time-picker-optional")
-                        // The reference's text is larger below `md`.
-                        .class("w-full h-8 max-md:text-[1rem]"),
-                ),
+                .child(field),
         )
 }
 

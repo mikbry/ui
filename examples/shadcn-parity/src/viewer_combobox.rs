@@ -2,7 +2,9 @@
 
 use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Text, View};
 
-use super::{viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized};
+use super::{
+    viewer_browser_widths::FIELD, viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized,
+};
 
 const FRAMEWORKS: [&str; 5] = ["Next.js", "SvelteKit", "Nuxt.js", "Remix", "Astro"];
 const COUNTRIES: [(&str, &str, &str); 19] = [
@@ -83,12 +85,11 @@ fn framework() -> Combobox {
     combo("Framework", &FRAMEWORKS).placeholder("Select a framework")
 }
 
-// The reference's field is as wide as its input: 213 px below the `md`
-// breakpoint and 192 px from it.
+// The reference's field is as wide as its input, which the browser decides.
 fn field(control: Combobox) -> View {
     View::new()
-        .class("w-64 flex flex-col items-center")
-        .child(control.class("w-5/6 md:w-48"))
+        .class(format!("{FIELD} w-64 flex flex-col"))
+        .child(control.class("w-full"))
 }
 
 fn demo() -> View {

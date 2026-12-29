@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_PAINT, canvasPicture } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const rows = JSON.parse(await readFile(new URL('./viewer-calendar-rows.json', import.meta.url)));
@@ -243,9 +244,12 @@ async function readStates(host, theme, { today, off, days, click, arrow, hover, 
   return withPage('data:text/html,<html data-smoke="pass"></html>', async cdp => {
     const read = expression => evaluate(cdp, expression, { awaitPromise: true });
     await cdp.send('Page.enable');
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: clock(today) });
+    for (const source of [clock(today), ...(host === 'gpu' ? CANVAS_PAINT : [])]) {
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+    }
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 4600, deviceScaleFactor: 1, mobile: false });
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${paths[host]}?component=calendar&theme=${theme}` });
+    const mode = host === 'gpu' ? '&canvasRenderMode=readable' : '';
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${paths[host]}?component=calendar&theme=${theme}${mode}` });
     for (let i = 0; ; i++) {
       if (await read(`location.protocol === 'http:' && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false)) break;
       assert.ok(i < 1200, `${host} page did not load`);
@@ -298,13 +302,14 @@ async function readStates(host, theme, { today, off, days, click, arrow, hover, 
         if (hover) await mouse('mouseMoved', box);
         await delay(250);
         const { x, y, width, height } = box;
-        const { data } = await cdp.send('Page.captureScreenshot', {
-          format: 'png', captureBeyondViewport: false,
-          clip: {
-            x: Math.round(x) - (ring ? 4 : 0), y: Math.round(y) - (ring ? 4 : 0),
-            width: Math.round(width) + (ring ? 8 : 0), height: Math.round(height) + (ring ? 8 : 0), scale: 1,
-          },
-        });
+        const clip = {
+          x: Math.round(x) - (ring ? 4 : 0), y: Math.round(y) - (ring ? 4 : 0),
+          width: Math.round(width) + (ring ? 8 : 0), height: Math.round(height) + (ring ? 8 : 0),
+        };
+        const data = host === 'gpu' ? await read(`(${canvasPicture})(${JSON.stringify(clip)})`)
+          : (await cdp.send('Page.captureScreenshot', {
+            format: 'png', captureBeyondViewport: false, clip: { ...clip, scale: 1 },
+          })).data;
         if (output && (ring || hover)) {
           await writeFile(join(output, `day-${host}-${theme}-${example}-${date}-${ring ? 'focus' : 'hover'}.png`), Buffer.from(data, 'base64'));
         }
