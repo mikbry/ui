@@ -700,7 +700,7 @@ pub struct WgpuApp {
     /// rebuild (#335), from [`crate::walker::WalkOutput::scroll_content_lens`]
     /// — alongside `scroll_offsets`/`scroll_areas`, needed to recompute
     /// the exact track/thumb geometry
-    /// [`crate::components::scroll_area_regions`] painted, for drag
+    /// [`crate::components::AreaBar`] painted, for drag
     /// hit-testing and keyboard paging without re-walking the tree. Same
     /// population rule as `scroll_offsets`: one entry per live
     /// `ScrollArea`, written back wholesale on every rebuild.
@@ -3872,7 +3872,7 @@ impl WgpuApp {
 
     /// Begin a scrollbar-thumb drag if `cursor` lands on a live
     /// `ScrollArea`'s painted thumb rect (#335), recomputing that rect
-    /// via [`crate::components::scroll_area_regions`] — the same pure
+    /// via [`crate::components::AreaBar`] — the same pure
     /// geometry `render_scroll_area` draws from — against the content/
     /// viewport length and offset the last rebuild stored. Only a
     /// `ScrollArea` the renderer actually drew a scrollbar for
@@ -3917,7 +3917,7 @@ impl WgpuApp {
             // computation of the border-inset content space
             // (`walker::apply_scroll_offsets`), published through
             // `WalkOutput::scroll_viewports` — `ScrollState`'s own extent
-            // and `scroll_area_regions`'s track/thumb geometry both read
+            // and `AreaBar`'s track/thumb geometry both read
             // from it, never separately re-deriving it from the outer
             // `rect` the way this function and `render_scroll_area` used
             // to disagree (round 4's paint-vs-hit-test drift, recurring).
@@ -3948,13 +3948,15 @@ impl WgpuApp {
             if !state.is_scrollable() {
                 continue;
             }
-            let regions = crate::components::scroll_area_regions(
-                viewport.rect,
-                crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-                viewport.corner_radius,
-                &state,
-                self.theme.scrollbar().min_thumb_len,
-            );
+            let Some(bar) = self
+                .core
+                .as_ref()
+                .map(|core| crate::components::AreaBar::of(core.borrow().tree(), scroll_id))
+            else {
+                continue;
+            };
+            let laid = bar.lay(viewport, &state, self.theme.scrollbar().min_thumb_len);
+            let regions = laid.regions;
             if !crate::types::rect_contains(regions.thumb_rect, cursor) {
                 continue;
             }
@@ -3965,10 +3967,9 @@ impl WgpuApp {
                     continue;
                 }
             }
-            let track_origin_y = regions.track_rect.origin.y;
-            let thumb_pos = regions.thumb_rect.origin.y - track_origin_y;
+            let thumb_pos = regions.thumb_rect.origin.y - laid.rail_start;
             state.begin_drag(
-                cursor.y - track_origin_y,
+                cursor.y - laid.rail_start,
                 thumb_pos,
                 regions.thumb_rect.size.height,
             );
@@ -3982,7 +3983,7 @@ impl WgpuApp {
     /// a no-op returning `false` if no drag is in progress. Recomputes
     /// the dragged `ScrollArea`'s current rect/content length each call
     /// (not just once at drag start) via [`ScrollState::set_extent`] and
-    /// [`crate::components::scroll_area_regions`], so a window resize
+    /// [`crate::components::AreaBar`], so a window resize
     /// mid-drag re-clamps against fresh geometry instead of a stale
     /// snapshot — the grab offset itself (`ScrollState`'s own internal
     /// `drag_grab`) still anchors to wherever the thumb was first
@@ -4017,17 +4018,18 @@ impl WgpuApp {
             .copied()
             .unwrap_or(viewport.rect.size.height);
         state.set_extent(content_len, viewport.rect.size.height);
-        let regions = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            state,
-            self.theme.scrollbar().min_thumb_len,
-        );
+        let Some(bar) = self
+            .core
+            .as_ref()
+            .map(|core| crate::components::AreaBar::of(core.borrow().tree(), scroll_id))
+        else {
+            return false;
+        };
+        let laid = bar.lay(viewport, state, self.theme.scrollbar().min_thumb_len);
         state.drag_to(
-            regions.track_rect.size.height,
-            regions.thumb_rect.size.height,
-            cursor.y - regions.track_rect.origin.y,
+            laid.rail_len,
+            laid.regions.thumb_rect.size.height,
+            cursor.y - laid.rail_start,
         );
         self.interaction
             .scroll_offsets
@@ -14087,21 +14089,121 @@ mod tests {
     /// headroom so a single Page Down isn't already clamped to the end.
     #[cfg(not(target_arch = "wasm32"))]
     fn tall_scroll_area_app(line_count: usize) -> WgpuApp {
+        scroll_area_app("h-16", line_count, false, None)
+    }
+
+    /// One area of `line_count` lines. `page` sets the direction around it and
+    /// the area's own.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_area_app(
+        class: &str,
+        line_count: usize,
+        frameless: bool,
+        page: Option<(mikui_runtime::Direction, mikui_runtime::Direction)>,
+    ) -> WgpuApp {
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
         let mut content = View::new();
         for i in 0..line_count {
             content = content.child(CoreText::new(format!("line {i}")));
         }
-        let core = CoreMikui::new().child(ScrollArea::new().class("h-16").child(content));
+        let area = ScrollArea::new().class(class).child(content);
+        let mut core = match page {
+            Some((outer, inner)) => CoreMikui::new().child(
+                View::new()
+                    .direction(outer)
+                    .child(View::new().direction(inner).child(area)),
+            ),
+            None => CoreMikui::new().child(area),
+        };
+        if frameless {
+            let id = core
+                .tree()
+                .nodes()
+                .find(|n| matches!(n.kind, NodeKind::ScrollArea(_)))
+                .expect("fixture has a ScrollArea")
+                .id;
+            core.tree_mut()
+                .set_presentation(id, mikui_runtime::view_geometry::Frameless);
+        }
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
         app
     }
 
+    /// The bar of `area` as the hit tests compute it, from `AreaBar`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn painted_bar(app: &WgpuApp, area: NodeId) -> crate::components::ScrollAreaRegions {
+        let viewport = app.scroll_viewports[&area];
+        let mut state = crate::scroll::ScrollState::new(
+            app.scroll_content_lens[&area],
+            viewport.rect.size.height,
+        );
+        state.scroll_to(app.scroll_offsets.get(&area).copied().unwrap_or(0.0));
+        let core = app.core.as_ref().expect("app built with_app_tree").borrow();
+        crate::components::AreaBar::of(core.tree(), area)
+            .lay(viewport, &state, app.theme.scrollbar().min_thumb_len)
+            .regions
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn move_cursor(app: &mut WgpuApp, to: crate::types::Point) -> crate::types::Point {
+        app.pointer.update_cursor_raw(to.x as f64, to.y as f64);
+        app.pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_dragged_thumb_stays_under_the_pointer_and_ends_at_the_largest_offset() {
+        use crate::types::Point;
+        use mikui_runtime::Direction::{Ltr, Rtl};
+
+        for frameless in [false, true] {
+            for page in [(Ltr, Ltr), (Rtl, Rtl), (Rtl, Ltr), (Ltr, Rtl)] {
+                let case = format!("frameless={frameless} {page:?}");
+                let mut app = scroll_area_app("h-32", 40, frameless, Some(page));
+                let area = app.scroll_areas[0].0;
+                let before = painted_bar(&app, area);
+                let painted = crate::components::painted_scroll_areas(|| {
+                    app.rebuild_scene_from_tree();
+                });
+                assert_eq!(painted, [before], "{case}: paint and hit test differ");
+                let viewport = before.viewport_rect;
+                // The built-in panels' bar stays on the right.
+                let left = !frameless && page.1 == Rtl;
+                assert_eq!(
+                    before.track_rect.center().x < viewport.center().x,
+                    left,
+                    "{case}: {before:?}"
+                );
+
+                let grab = Point::new(
+                    before.thumb_rect.center().x,
+                    before.thumb_rect.origin.y + 3.0,
+                );
+                let cursor = move_cursor(&mut app, grab);
+                assert!(app.begin_scroll_thumb_drag(cursor), "{case}");
+                let cursor = move_cursor(&mut app, Point::new(grab.x, grab.y + 20.0));
+                assert!(app.update_scroll_thumb_drag(cursor));
+                let moved = painted_bar(&app, area).thumb_rect.origin.y;
+                assert!(
+                    (moved - (before.thumb_rect.origin.y + 20.0)).abs() < 0.01,
+                    "{case}: the thumb is at {moved}, {before:?}"
+                );
+
+                let cursor = move_cursor(&mut app, Point::new(grab.x, grab.y + 1000.0));
+                assert!(app.update_scroll_thumb_drag(cursor));
+                let max = app.scroll_content_lens[&area] - viewport.size.height;
+                assert_eq!(app.scroll_offsets[&area], max, "{case}");
+            }
+        }
+    }
+
     /// #513 review round 8: every test below that builds an "expected"
-    /// `ScrollState`/`scroll_area_regions` geometry to simulate a click or
+    /// `ScrollState`/bar geometry to simulate a click or
     /// drag against the real `begin_scroll_thumb_drag`/
     /// `update_scroll_thumb_drag` must derive it the exact same way those
     /// methods do — through `ScrollAreaViewport`, not the outer
@@ -14140,7 +14242,7 @@ mod tests {
     /// #513 review round 4: `begin_scroll_thumb_drag`/
     /// `update_scroll_thumb_drag` and `render_scroll_area`'s own paint
     /// call must read the corner-margined track geometry from the exact
-    /// same `scroll_area_regions` call (same `corner_radius` argument) —
+    /// same `AreaBar` (same `corner_radius`) —
     /// an earlier version margined only the paint call's viewport
     /// locally, leaving hit-testing against the un-margined track, so a
     /// press on the thumb's own visually-drawn center (not just its
@@ -14153,53 +14255,36 @@ mod tests {
     ) {
         use crate::types::Point;
 
-        let mut app = tall_scroll_area_app(12);
-        let (scroll_id, scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let content_len = app
-            .scroll_content_lens
-            .get(&scroll_id)
-            .copied()
-            .expect("a live ScrollArea must report its content length");
-        let viewport = test_viewport(&app, scroll_rect);
-        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
-        assert!(
-            state.is_scrollable(),
-            "fixture must overflow its 16-unit box for this test to mean anything"
-        );
-
-        let regions = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state,
-            app.theme.scrollbar().min_thumb_len,
-        );
-        // Near the *bottom* of the visually-drawn thumb, not its exact
-        // center — a wrongly un-margined hit rect (review round 4's bug)
-        // starts flush at the track's own top, so its lower bound can
-        // still coincidentally cover a margined thumb's *center*; only a
-        // point near the margined thumb's own trailing edge reliably
-        // falls outside it, matching the reviewer's own y=29 (not the
-        // midpoint) repro on this exact fixture.
-        let near_bottom = Point::new(
-            regions.thumb_rect.origin.x + regions.thumb_rect.size.width * 0.5,
-            regions.thumb_rect.height_end() - 1.0,
-        );
-        app.pointer
-            .update_cursor_raw(near_bottom.x as f64, near_bottom.y as f64);
-        let cursor = app
-            .pointer
-            .cursor_logical(app.cursor_scale_factor())
-            .unwrap();
-        assert!(
-            app.begin_scroll_thumb_drag(cursor),
-            "a press near the thumb's own visually-drawn trailing edge \
+        for frameless in [true, false] {
+            let mut app = scroll_area_app("h-16", 12, frameless, None);
+            let scroll_id = app.scroll_areas[0].0;
+            let regions = painted_bar(&app, scroll_id);
+            let margined = regions.track_rect.origin.y > regions.viewport_rect.origin.y;
+            assert_eq!(margined, frameless, "{regions:?}");
+            // Near the *bottom* of the visually-drawn thumb, not its exact
+            // center — a wrongly un-margined hit rect (review round 4's bug)
+            // starts flush at the track's own top, so its lower bound can
+            // still coincidentally cover a margined thumb's *center*; only a
+            // point near the margined thumb's own trailing edge reliably
+            // falls outside it, matching the reviewer's own y=29 (not the
+            // midpoint) repro on this exact fixture.
+            let near_bottom = Point::new(
+                regions.thumb_rect.origin.x + regions.thumb_rect.size.width * 0.5,
+                regions.thumb_rect.height_end() - 1.0,
+            );
+            app.pointer
+                .update_cursor_raw(near_bottom.x as f64, near_bottom.y as f64);
+            let cursor = app
+                .pointer
+                .cursor_logical(app.cursor_scale_factor())
+                .unwrap();
+            assert!(
+                app.begin_scroll_thumb_drag(cursor),
+                "a press near the thumb's own visually-drawn trailing edge \
              must begin a drag: thumb {:?}",
-            regions.thumb_rect
-        );
+                regions.thumb_rect
+            );
+        }
     }
 
     /// #513 review round 5: a compact `ScrollArea` (so short its drawn
@@ -14213,80 +14298,65 @@ mod tests {
     #[test]
     fn thumb_drag_still_has_travel_in_a_compact_corner_margined_scroll_area() {
         use crate::types::Point;
-        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
-        let mut content = View::new();
-        for i in 0..20 {
-            content = content.child(CoreText::new(format!("line {i}")));
-        }
-        let core = CoreMikui::new().child(ScrollArea::new().class("h-8").child(content));
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
+        for frameless in [true, false] {
+            let mut app = scroll_area_app("h-8", 20, frameless, None);
 
-        let (scroll_id, scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let content_len = app
-            .scroll_content_lens
-            .get(&scroll_id)
-            .copied()
-            .expect("a live ScrollArea must report its content length");
-        assert!(
-            content_len > scroll_rect.size.height * 5.0,
-            "precondition: content must significantly overflow this compact \
+            let (scroll_id, scroll_rect) = *app
+                .scroll_areas
+                .first()
+                .expect("the ScrollArea must produce a scroll_areas entry");
+            let content_len = app
+                .scroll_content_lens
+                .get(&scroll_id)
+                .copied()
+                .expect("a live ScrollArea must report its content length");
+            assert!(
+                content_len > scroll_rect.size.height * 5.0,
+                "precondition: content must significantly overflow this compact \
              box, or this test isn't exercising the #513 bug at all: \
              content_len={content_len}, box={scroll_rect:?}"
-        );
+            );
 
-        let viewport = test_viewport(&app, scroll_rect);
-        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
-        assert!(state.is_scrollable());
-        let regions = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state,
-            app.theme.scrollbar().min_thumb_len,
-        );
-        assert!(
-            regions.thumb_rect.size.height < regions.track_rect.size.height - 0.5,
-            "the thumb must leave genuine drag travel even in a compact, \
+            let regions = painted_bar(&app, scroll_id);
+            assert!(
+                regions.thumb_rect.size.height < regions.track_rect.size.height - 0.5,
+                "the thumb must leave genuine drag travel even in a compact, \
              corner-margined ScrollArea: thumb {:?}, track {:?}",
-            regions.thumb_rect,
-            regions.track_rect
-        );
+                regions.thumb_rect,
+                regions.track_rect
+            );
 
-        // Drag from the thumb's own top toward the track's end and
-        // confirm the scroll offset actually moves off zero — not just
-        // that the geometry *could* allow it.
-        let grab = Point::new(
-            regions.thumb_rect.origin.x + 1.0,
-            regions.thumb_rect.origin.y + 1.0,
-        );
-        app.pointer.update_cursor_raw(grab.x as f64, grab.y as f64);
-        let cursor = app
-            .pointer
-            .cursor_logical(app.cursor_scale_factor())
-            .unwrap();
-        assert!(app.begin_scroll_thumb_drag(cursor));
+            // Drag from the thumb's own top toward the track's end and
+            // confirm the scroll offset actually moves off zero — not just
+            // that the geometry *could* allow it.
+            let grab = Point::new(
+                regions.thumb_rect.origin.x + 1.0,
+                regions.thumb_rect.origin.y + 1.0,
+            );
+            app.pointer.update_cursor_raw(grab.x as f64, grab.y as f64);
+            let cursor = app
+                .pointer
+                .cursor_logical(app.cursor_scale_factor())
+                .unwrap();
+            assert!(app.begin_scroll_thumb_drag(cursor));
 
-        let moved = Point::new(grab.x, grab.y + regions.track_rect.size.height);
-        app.pointer
-            .update_cursor_raw(moved.x as f64, moved.y as f64);
-        let cursor = app
-            .pointer
-            .cursor_logical(app.cursor_scale_factor())
-            .unwrap();
-        assert!(app.update_scroll_thumb_drag(cursor));
+            let moved = Point::new(grab.x, grab.y + regions.track_rect.size.height);
+            app.pointer
+                .update_cursor_raw(moved.x as f64, moved.y as f64);
+            let cursor = app
+                .pointer
+                .cursor_logical(app.cursor_scale_factor())
+                .unwrap();
+            assert!(app.update_scroll_thumb_drag(cursor));
 
-        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        assert!(
-            offset > 0.0,
-            "dragging the thumb toward the track's end must move the \
+            let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+            assert!(
+                offset > 0.0,
+                "dragging the thumb toward the track's end must move the \
              scroll offset off zero, not leave it stuck: got {offset}"
-        );
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -14304,7 +14374,6 @@ mod tests {
             .get(&scroll_id)
             .copied()
             .expect("a live ScrollArea must report its content length");
-        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
         let viewport = test_viewport(&app, scroll_rect);
 
         let state_at_top = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
@@ -14312,13 +14381,7 @@ mod tests {
             state_at_top.is_scrollable(),
             "fixture must overflow its 16-unit box for this test to mean anything"
         );
-        let regions = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state_at_top,
-            min_thumb_len,
-        );
+        let regions = painted_bar(&app, scroll_id);
 
         // Grab the thumb 5px into its length, not at its center.
         let grab_point = Point::new(
@@ -14346,17 +14409,7 @@ mod tests {
             .unwrap();
         assert!(app.update_scroll_thumb_drag(cursor));
 
-        let new_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let mut state_after =
-            crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
-        state_after.scroll_to(new_offset);
-        let regions_after = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state_after,
-            min_thumb_len,
-        );
+        let regions_after = painted_bar(&app, scroll_id);
         let thumb_pos_before = regions.thumb_rect.origin.y - regions.track_rect.origin.y;
         let thumb_pos_after = regions_after.thumb_rect.origin.y - regions_after.track_rect.origin.y;
         assert!(
@@ -14390,25 +14443,7 @@ mod tests {
         let field = text_field_node(&app);
         assert!(app.handle_text_field_focus_click(Some(field)));
 
-        let (_, scroll_rect) = *app
-            .scroll_areas
-            .first()
-            .expect("the ScrollArea must produce a scroll_areas entry");
-        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
-        let content_len = *app
-            .scroll_content_lens
-            .values()
-            .next()
-            .expect("the ScrollArea must report a content length");
-        let viewport = test_viewport(&app, scroll_rect);
-        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
-        let regions = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state,
-            min_thumb_len,
-        );
+        let regions = painted_bar(&app, app.scroll_areas[0].0);
         let on_thumb = Point::new(
             regions.thumb_rect.origin.x + 1.0,
             regions.thumb_rect.origin.y + 1.0,
@@ -14516,27 +14551,8 @@ mod tests {
             "fixture precondition: inner must overflow its own box"
         );
 
-        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
-        let outer_viewport = test_viewport(&app, outer_rect);
-        let inner_viewport = test_viewport(&app, inner_rect);
-        let outer_state =
-            crate::scroll::ScrollState::new(outer_content_len, outer_viewport.rect.size.height);
-        let outer_regions = crate::components::scroll_area_regions(
-            outer_viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            outer_viewport.corner_radius,
-            &outer_state,
-            min_thumb_len,
-        );
-        let inner_state =
-            crate::scroll::ScrollState::new(inner_content_len, inner_viewport.rect.size.height);
-        let inner_regions = crate::components::scroll_area_regions(
-            inner_viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            inner_viewport.corner_radius,
-            &inner_state,
-            min_thumb_len,
-        );
+        let outer_regions = painted_bar(&app, outer_id);
+        let inner_regions = painted_bar(&app, inner_id);
 
         // A point 1px inside both thumbs' top-left corner — valid only if
         // the fixture actually produced the overlapping-chrome scenario

@@ -128,8 +128,9 @@ use crate::balance;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, disabled_stroke_color, emit_inset_focus_ring,
-    image as render_image_primitive, scroll_area, BlendSpace, ScrollAreaViewport, StrokeDrawShape,
-    DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    image as render_image_primitive, paint_bar, AreaBar, BlendSpace, ScrollAreaViewport,
+    StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
+    MIN_TOUCH_TARGET_PX,
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
@@ -552,7 +553,7 @@ pub struct WalkOutput {
     /// sized its scrollbar chrome from (via
     /// [`WgpuRenderCtx::scroll_content_lens`](crate::bridge::WgpuRenderCtx::scroll_content_lens)).
     /// A host needs this, alongside `scroll_offsets`, to recompute the
-    /// exact track/thumb geometry [`crate::components::scroll_area_regions`]
+    /// exact track/thumb geometry `components::AreaBar`
     /// painted for drag/keyboard-paging hit-testing — same population rule
     /// as `scroll_offsets` (one entry per live `ScrollArea`).
     pub scroll_content_lens: HashMap<NodeId, f32>,
@@ -6672,7 +6673,7 @@ fn render_card(
 /// Width of the vertical scrollbar track `render_scroll_area` paints,
 /// matching the `track_width` convention `components::scroll_area`'s own
 /// tests use. `pub(crate)` (#335) so `app.rs` can recompute the exact same
-/// track/thumb geometry (`components::scroll_area_regions`) for drag and
+/// track/thumb geometry (`components::AreaBar`) for drag and
 /// keyboard-paging hit-testing, rather than hard-coding its own copy of
 /// this value.
 pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
@@ -6995,29 +6996,23 @@ fn render_scroll_area(
             )
     });
     if state.is_scrollable() && !aligned_list {
-        // #513 review follow-up: the track/thumb are pill-shaped quads
-        // flush with the container's own right edge (#194) — at either
-        // scroll extreme, the thumb's own (smaller) pill rounding still
-        // pokes past the #505 container's larger rounding there
-        // (reproduced at the top extreme: (317.5, 1.5) sits inside the
-        // thumb but outside the container's 8px corner radius; the
-        // bottom extreme has the same issue). `scroll_area_regions`
-        // itself now margins the track vertically on both ends (its own
-        // doc comment explains why) — fed `viewport.rect`/
-        // `viewport.corner_radius` (review round 8), not the outer
-        // `rect`/radius, so the track/thumb are derived from the same
-        // border-inset content space as the clip, and this paint and
-        // `WgpuApp`'s drag/wheel hit-testing (which calls the same
-        // function with the same values) can never drift apart the way
-        // two separately computed rects (review round 4) did.
-        scroll_area(
-            ctx.scene,
-            viewport.rect,
-            SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state,
-            &scrollbar_style,
-        );
+        // `viewport`, not the outer `rect`: the bar lies inside the border.
+        // `AreaBar` gives the hit tests the same rectangles.
+        let bar = AreaBar::of(tree, node.id);
+        let regions = bar
+            .lay(viewport, &state, scrollbar_style.min_thumb_len)
+            .regions;
+        let mut style = scrollbar_style;
+        if bar != AreaBar::Frameless {
+            // A CSS colour, as the border above.
+            style.thumb_fill = crate::theme::stroke_for_blend_space(
+                style.thumb_fill,
+                ctx.theme.scroll_area_container().fill,
+                ctx.current_background,
+                ctx.blend_space,
+            );
+        }
+        paint_bar(ctx.scene, regions, &style);
     }
 
     // #390: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
@@ -14569,6 +14564,88 @@ mod tests {
         );
     }
 
+    /// Gives the first `ScrollArea` under the root the built-in panels' bar.
+    fn frameless(mut core: CoreMikui) -> CoreMikui {
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        core.tree_mut()
+            .set_presentation(id, mikui_runtime::view_geometry::Frameless);
+        core
+    }
+
+    /// The reference's bar, as painted: inside the border box and its rounded
+    /// corners at both ends, on the side the area's direction gives.
+    #[test]
+    fn the_reference_thumb_stays_inside_the_border_and_its_corners() {
+        use crate::types::rect_contains_rounded;
+        use mikui_runtime::Direction::{Ltr, Rtl};
+
+        let radius = WgpuTheme::default().scroll_area_container().corner_radius;
+        for class in ["h-16", "w-80 h-6"] {
+            for (page, own) in [(Ltr, Ltr), (Rtl, Rtl), (Rtl, Ltr), (Ltr, Rtl)] {
+                let mut content = View::new();
+                for line in 0..8 {
+                    content = content.child(CoreText::new(format!("line {line}")));
+                }
+                let area = ScrollArea::new().class(class).child(content);
+                let core = CoreMikui::new().child(
+                    View::new()
+                        .direction(page)
+                        .child(View::new().direction(own).child(area)),
+                );
+                let area = core
+                    .tree()
+                    .nodes()
+                    .find(|n| matches!(n.kind, NodeKind::ScrollArea(_)))
+                    .unwrap()
+                    .id;
+                for offset in [0.0, 10_000.0] {
+                    let case = format!("{class} {page:?} {own:?} {offset}");
+                    let mut out = None;
+                    let bars = crate::components::painted_scroll_areas(|| {
+                        out = Some(walk_with_scroll_offsets(
+                            &core,
+                            &HashMap::from([(area, offset)]),
+                        ));
+                    });
+                    let outer = out
+                        .unwrap()
+                        .layouts
+                        .iter()
+                        .find(|l| l.node == area)
+                        .unwrap()
+                        .rect;
+                    let [bar] = bars[..] else {
+                        panic!("{case}: {bars:?}")
+                    };
+                    let (track, thumb) = (bar.track_rect, bar.thumb_rect);
+                    assert_eq!(track.size.width, 10.0, "{case}");
+                    assert_eq!(thumb.size.width, 7.0, "{case}");
+                    let flush = if own == Rtl {
+                        track.origin.x - bar.viewport_rect.origin.x
+                    } else {
+                        bar.viewport_rect.width_end() - track.width_end()
+                    };
+                    assert_eq!(flush, 0.0, "{case}: {bar:?}");
+                    // Points around the thumb's two round ends.
+                    let round = thumb.size.width * 0.5;
+                    for end in [thumb.origin.y + round, thumb.height_end() - round] {
+                        for step in 0..64 {
+                            let angle = step as f32 / 64.0 * std::f32::consts::TAU;
+                            let point = Point::new(
+                                thumb.center().x + round * angle.cos(),
+                                end + round * angle.sin(),
+                            );
+                            assert!(
+                                rect_contains_rounded(outer, CornerRadii::all(radius), point),
+                                "{case}: {point:?} outside {outer:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// #513 review follow-up: the scrollbar thumb is a pill-shaped quad
     /// flush with the `ScrollArea` container's own right edge (#194) — at
     /// either scroll extreme, its own (smaller) pill rounding still poked
@@ -14653,14 +14730,16 @@ mod tests {
         }
 
         let fixture = || {
-            CoreMikui::new().child(
-                ScrollArea::new().class("h-16").child(
-                    View::new()
-                        .child(CoreText::new("line one"))
-                        .child(CoreText::new("line two"))
-                        .child(CoreText::new("line three"))
-                        .child(CoreText::new("line four"))
-                        .child(CoreText::new("line five")),
+            frameless(
+                CoreMikui::new().child(
+                    ScrollArea::new().class("h-16").child(
+                        View::new()
+                            .child(CoreText::new("line one"))
+                            .child(CoreText::new("line two"))
+                            .child(CoreText::new("line three"))
+                            .child(CoreText::new("line four"))
+                            .child(CoreText::new("line five")),
+                    ),
                 ),
             )
         };
@@ -14831,14 +14910,16 @@ mod tests {
         }
 
         let fixture = || {
-            CoreMikui::new().child(
-                ScrollArea::new().class("w-80 h-6").child(
-                    View::new()
-                        .child(CoreText::new("line one"))
-                        .child(CoreText::new("line two"))
-                        .child(CoreText::new("line three"))
-                        .child(CoreText::new("line four"))
-                        .child(CoreText::new("line five")),
+            frameless(
+                CoreMikui::new().child(
+                    ScrollArea::new().class("w-80 h-6").child(
+                        View::new()
+                            .child(CoreText::new("line one"))
+                            .child(CoreText::new("line two"))
+                            .child(CoreText::new("line three"))
+                            .child(CoreText::new("line four"))
+                            .child(CoreText::new("line five")),
+                    ),
                 ),
             )
         };
@@ -15094,67 +15175,79 @@ mod tests {
     /// site).
     #[test]
     fn nested_scroll_area_scrollbar_is_not_hidden_by_an_inner_scroll_offset() {
-        let core = CoreMikui::new().child(
-            ScrollArea::new().class("h-32").child(
-                ScrollArea::new()
-                    .class("h-16")
-                    .child(CoreText::new("line one"))
-                    .child(CoreText::new("line two"))
-                    .child(CoreText::new("line three"))
-                    .child(CoreText::new("line four"))
-                    .child(CoreText::new("line five"))
-                    .child(CoreText::new("line six"))
-                    .child(CoreText::new("line seven"))
-                    .child(CoreText::new("line eight"))
-                    .child(CoreText::new("line nine"))
-                    .child(CoreText::new("line ten")),
-            ),
-        );
-        let outer_id = core.tree().get(core.tree().root()).unwrap().children[0];
-        let inner_id = core.tree().get(outer_id).unwrap().children[0];
+        for is_frameless in [true, false] {
+            let mut core = CoreMikui::new().child(
+                ScrollArea::new().class("h-32").child(
+                    ScrollArea::new()
+                        .class("h-16")
+                        .child(CoreText::new("line one"))
+                        .child(CoreText::new("line two"))
+                        .child(CoreText::new("line three"))
+                        .child(CoreText::new("line four"))
+                        .child(CoreText::new("line five"))
+                        .child(CoreText::new("line six"))
+                        .child(CoreText::new("line seven"))
+                        .child(CoreText::new("line eight"))
+                        .child(CoreText::new("line nine"))
+                        .child(CoreText::new("line ten")),
+                ),
+            );
+            let outer_id = core.tree().get(core.tree().root()).unwrap().children[0];
+            let inner_id = core.tree().get(outer_id).unwrap().children[0];
+            if is_frameless {
+                core = frameless(core);
+            }
 
-        let outer_rect = walk(&core)
-            .layouts
-            .iter()
-            .find(|l| l.node == outer_id)
-            .expect("outer layout")
-            .rect;
+            let outer_rect = walk(&core)
+                .layouts
+                .iter()
+                .find(|l| l.node == outer_id)
+                .expect("outer layout")
+                .rect;
 
-        // Scroll only the inner ScrollArea, all the way to its own real
-        // max offset (a huge raw request clamps there) — the outer is
-        // left unscrolled (offset 0), isolating the inner's own shift as
-        // the sole source of any undercount in the outer's measurement.
-        let scroll_offsets = HashMap::from([(inner_id, 1_000_000.0_f32)]);
-        let out = walk_with_scroll_offsets(&core, &scroll_offsets);
+            // Scroll only the inner ScrollArea, all the way to its own real
+            // max offset (a huge raw request clamps there) — the outer is
+            // left unscrolled (offset 0), isolating the inner's own shift as
+            // the sole source of any undercount in the outer's measurement.
+            let scroll_offsets = HashMap::from([(inner_id, 1_000_000.0_f32)]);
+            let out = walk_with_scroll_offsets(&core, &scroll_offsets);
 
-        // #513 review follow-up: the track is drawn against a vertically
-        // inset viewport (margined on both ends, so the thumb never pokes
-        // past a rounded corner) — its painted height is shorter than the
-        // box's own, not equal to it. #539: the margin is
-        // `corner_radius - SCROLLBAR_TRACK_WIDTH_PX * 0.5` against the
-        // *border-inset* viewport (`scroll_area.rs`'s `scroll_area_regions`
-        // doc comment has the geometry), not the full container
-        // `corner_radius` against the outer box — but the border-inset
-        // subtracted from the viewport and added back to its corner radius
-        // cancel exactly, leaving `outer - 2*corner_radius +
-        // SCROLLBAR_TRACK_WIDTH_PX` regardless of border width.
-        let corner_radius = WgpuTheme::default().scroll_area_container().corner_radius;
-        let expected_track_height =
-            outer_rect.size.height - corner_radius * 2.0 + SCROLLBAR_TRACK_WIDTH_PX;
-        let outer_track_exists = out.scene.primitives.iter().any(|p| {
-            matches!(p, Primitive::Quad(q) if
-                (q.rect.size.width - SCROLLBAR_TRACK_WIDTH_PX).abs() < 0.5
+            // #513 review follow-up: the track is drawn against a vertically
+            // inset viewport (margined on both ends, so the thumb never pokes
+            // past a rounded corner) — its painted height is shorter than the
+            // box's own, not equal to it. #539: the margin is
+            // `corner_radius - SCROLLBAR_TRACK_WIDTH_PX * 0.5` against the
+            // *border-inset* viewport (`scroll_area.rs`'s `scroll_area_regions`
+            // doc comment has the geometry), not the full container
+            // `corner_radius` against the outer box — but the border-inset
+            // subtracted from the viewport and added back to its corner radius
+            // cancel exactly, leaving `outer - 2*corner_radius +
+            // SCROLLBAR_TRACK_WIDTH_PX` regardless of border width.
+            let theme = WgpuTheme::default();
+            let corner_radius = theme.scroll_area_container().corner_radius;
+            let (track_width, expected_track_height) = if is_frameless {
+                let margined =
+                    outer_rect.size.height - corner_radius * 2.0 + SCROLLBAR_TRACK_WIDTH_PX;
+                (SCROLLBAR_TRACK_WIDTH_PX, margined)
+            } else {
+                let hairline = theme.tokens.spacing.stroke_width_hairline;
+                (10.0, outer_rect.size.height - 2.0 * hairline)
+            };
+            let outer_track_exists = out.scene.primitives.iter().any(|p| {
+                matches!(p, Primitive::Quad(q) if
+                (q.rect.size.width - track_width).abs() < 0.5
                     && (q.rect.size.height - expected_track_height).abs() < 0.5)
-        });
-        assert!(
-            outer_track_exists,
-            "the outer ScrollArea must still paint its own scrollbar track \
+            });
+            assert!(
+                outer_track_exists,
+                "the outer ScrollArea must still paint its own scrollbar track \
              (its real content length, read from the untranslated layout \
              `apply_scroll_offsets` already measured, must stay well past \
              its own {}px box) even though the inner ScrollArea beneath it \
              is scrolled to its own maximum offset",
-            outer_rect.size.height
-        );
+                outer_rect.size.height
+            );
+        }
     }
 
     /// #328: a live scroll offset must move both a descendant's own rect

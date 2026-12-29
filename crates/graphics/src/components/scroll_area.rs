@@ -15,9 +15,13 @@
 //! concern (whatever components are being scrolled), same division of
 //! responsibility `text_field_editable` has with the text it's given.
 
+use mikui_runtime::view_geometry::Frameless;
+use mikui_runtime::{AppTree, Direction, NodeId};
+
 use crate::scroll::ScrollState;
 use crate::theme::ScrollbarStyle;
 use crate::types::{Insets, Point, Rect, Scene, Size};
+use crate::walker::SCROLLBAR_TRACK_WIDTH_PX;
 
 use super::scrollbar;
 
@@ -59,7 +63,7 @@ std::thread_local! {
 }
 const PAINTED_KEPT: usize = 256;
 
-/// Test/debug: runs `paint` and returns what [`scroll_area`] drew during it,
+/// Test/debug: runs `paint` and returns the scroll area bars it drew,
 /// in the coordinates it was given, before any transform around them.
 #[doc(hidden)]
 pub fn painted_scroll_areas(paint: impl FnOnce()) -> Vec<ScrollAreaRegions> {
@@ -229,6 +233,189 @@ pub fn scroll_area_regions(
     }
 }
 
+const REFERENCE_TRACK_PX: f32 = 10.0;
+const REFERENCE_THUMB_PX: f32 = 7.0;
+const REFERENCE_MIN_THUMB_PX: f32 = 16.0;
+/// From the track's outer edge, and from both its ends, to the thumb.
+const REFERENCE_GAP_PX: f32 = 1.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarAxis {
+    Vertical,
+    // Painted with the horizontal bar (#1428).
+    #[cfg_attr(not(test), allow(dead_code))]
+    Horizontal,
+}
+
+/// The reference's track and thumb: flush with the viewport's edge, without
+/// a margin for its corners. `offset` counts from the inline start. With
+/// `both` bars, only the horizontal track gives up the corner.
+pub(crate) fn reference_bar_regions(
+    viewport_rect: Rect,
+    axis: BarAxis,
+    rtl: bool,
+    both: bool,
+    content_len: f32,
+    offset: f32,
+) -> ScrollAreaRegions {
+    let Rect { origin, size } = viewport_rect;
+    let (view_len, cross) = match axis {
+        BarAxis::Vertical => (size.height.max(0.0), size.width),
+        BarAxis::Horizontal => (size.width.max(0.0), size.height),
+    };
+    let thickness = cross.clamp(0.0, REFERENCE_TRACK_PX);
+    let track_rect = match axis {
+        BarAxis::Vertical => {
+            let x = if rtl {
+                origin.x
+            } else {
+                viewport_rect.width_end() - thickness
+            };
+            Rect::new(Point::new(x, origin.y), Size::new(thickness, view_len))
+        }
+        BarAxis::Horizontal => {
+            let corner = if both { REFERENCE_TRACK_PX } else { 0.0 };
+            let len = (view_len - corner).max(0.0);
+            let x = if rtl {
+                origin.x + view_len - len
+            } else {
+                origin.x
+            };
+            let y = viewport_rect.height_end() - thickness;
+            Rect::new(Point::new(x, y), Size::new(len, thickness))
+        }
+    };
+    let track_len = match axis {
+        BarAxis::Vertical => track_rect.size.height,
+        BarAxis::Horizontal => track_rect.size.width,
+    };
+
+    let rail = (track_len - 2.0 * REFERENCE_GAP_PX).max(0.0);
+    let content_len = content_len.max(view_len);
+    let shown = track_len.min(view_len - 2.0 * REFERENCE_GAP_PX).max(0.0);
+    let thumb_len = if content_len > 0.0 {
+        (shown * view_len / content_len)
+            .max(REFERENCE_MIN_THUMB_PX)
+            .min(rail)
+    } else {
+        rail
+    };
+    let max_offset = content_len - view_len;
+    let fraction = if max_offset > 0.0 {
+        (offset / max_offset).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let place = REFERENCE_GAP_PX.min(track_len * 0.5) + (rail - thumb_len) * fraction;
+
+    let outer = REFERENCE_GAP_PX.min(thickness);
+    let thumb = REFERENCE_THUMB_PX.min(thickness - outer);
+    let thumb_rect = match axis {
+        BarAxis::Vertical => {
+            let x = if rtl {
+                track_rect.origin.x + outer
+            } else {
+                track_rect.width_end() - outer - thumb
+            };
+            let y = track_rect.origin.y + place;
+            Rect::new(Point::new(x, y), Size::new(thumb, thumb_len))
+        }
+        BarAxis::Horizontal => {
+            let x = if rtl {
+                track_rect.width_end() - place - thumb_len
+            } else {
+                track_rect.origin.x + place
+            };
+            let y = track_rect.height_end() - outer - thumb;
+            Rect::new(Point::new(x, y), Size::new(thumb_len, thumb))
+        }
+    };
+
+    ScrollAreaRegions {
+        viewport_rect,
+        track_rect,
+        thumb_rect,
+    }
+}
+
+/// Which bar an area has. Paint and hit tests both ask here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AreaBar {
+    /// A built-in panel's: [`scroll_area_regions`].
+    Frameless,
+    /// [`reference_bar_regions`].
+    Reference { rtl: bool },
+}
+
+/// A vertical bar, with the span its thumb moves in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LaidBar {
+    pub regions: ScrollAreaRegions,
+    pub rail_start: f32,
+    pub rail_len: f32,
+}
+
+impl AreaBar {
+    pub fn of(tree: &AppTree, area: NodeId) -> Self {
+        if tree.presentation::<Frameless>(area).is_some() {
+            Self::Frameless
+        } else {
+            Self::Reference {
+                rtl: tree.direction(area) == Direction::Rtl,
+            }
+        }
+    }
+
+    pub fn lay(
+        self,
+        viewport: ScrollAreaViewport,
+        state: &ScrollState,
+        min_thumb_len: f32,
+    ) -> LaidBar {
+        match self {
+            Self::Frameless => {
+                let regions = scroll_area_regions(
+                    viewport.rect,
+                    SCROLLBAR_TRACK_WIDTH_PX,
+                    viewport.corner_radius,
+                    state,
+                    min_thumb_len,
+                );
+                LaidBar {
+                    regions,
+                    rail_start: regions.track_rect.origin.y,
+                    rail_len: regions.track_rect.size.height,
+                }
+            }
+            Self::Reference { rtl } => {
+                let regions = reference_bar_regions(
+                    viewport.rect,
+                    BarAxis::Vertical,
+                    rtl,
+                    false,
+                    state.content_len(),
+                    state.offset(),
+                );
+                LaidBar {
+                    regions,
+                    rail_start: regions.track_rect.origin.y + REFERENCE_GAP_PX,
+                    rail_len: (regions.track_rect.size.height - 2.0 * REFERENCE_GAP_PX).max(0.0),
+                }
+            }
+        }
+    }
+}
+
+/// Draws a bar and notes it for [`painted_scroll_areas`].
+pub(crate) fn paint_bar(scene: &mut Scene, regions: ScrollAreaRegions, style: &ScrollbarStyle) {
+    scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
+    PAINTED.with_borrow_mut(|painted| {
+        if painted.len() < PAINTED_KEPT {
+            painted.push(regions);
+        }
+    });
+}
+
 /// Draw the scrollbar for a scroll area occupying `viewport_rect`, with the
 /// track as a `track_width`-wide strip along the viewport's right edge.
 /// `state` supplies the current offset/extent (read-only here — the caller
@@ -250,12 +437,7 @@ pub fn scroll_area(
         state,
         style.min_thumb_len,
     );
-    scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
-    PAINTED.with_borrow_mut(|painted| {
-        if painted.len() < PAINTED_KEPT {
-            painted.push(regions);
-        }
-    });
+    paint_bar(scene, regions, style);
     regions
 }
 
@@ -718,6 +900,180 @@ mod tests {
                 false,
                 &format!("height {height}, bottom scroll extreme"),
             );
+        }
+    }
+
+    /// The border-inset viewport of an area of the reference's examples.
+    fn inside(width: f32, height: f32) -> Rect {
+        Rect::new(
+            Point::new(1.0, 1.0),
+            TypesSize::new(width - 2.0, height - 2.0),
+        )
+    }
+
+    fn assert_rect(found: Rect, [x, y, width, height]: [f32; 4], case: &str) {
+        let found = [
+            found.origin.x,
+            found.origin.y,
+            found.size.width,
+            found.size.height,
+        ];
+        for (found_value, value) in found.iter().zip([x, y, width, height]) {
+            assert!(
+                (found_value - value).abs() < 0.07,
+                "{case}: {found:?} is not {:?}",
+                [x, y, width, height]
+            );
+        }
+    }
+
+    // The numbers of the reference's `demo`, `rtl` and `horizontal-demo`.
+    #[test]
+    fn the_reference_bar_of_one_axis_has_the_measured_places() {
+        for rtl in [false, true] {
+            let (track_x, thumb_x) = if rtl { (1.0, 2.0) } else { (181.0, 183.0) };
+            for (offset, y) in [(0.0, 2.0), (100.0, 16.9), (813.0, 122.75), (1626.0, 243.5)] {
+                let bar = reference_bar_regions(
+                    inside(192.0, 288.0),
+                    BarAxis::Vertical,
+                    rtl,
+                    false,
+                    286.0 + 1626.0,
+                    offset,
+                );
+                assert_rect(bar.track_rect, [track_x, 1.0, 10.0, 286.0], "track");
+                assert_rect(bar.thumb_rect, [thumb_x, y, 7.0, 42.5], "thumb");
+            }
+        }
+        for (offset, x) in [(0.0, 2.0), (100.0, 41.4), (291.0, 116.7), (582.0, 231.4)] {
+            let bar = reference_bar_regions(
+                inside(384.0, 458.0),
+                BarAxis::Horizontal,
+                false,
+                false,
+                382.0 + 582.0,
+                offset,
+            );
+            assert_rect(bar.track_rect, [1.0, 447.0, 382.0, 10.0], "track");
+            assert_rect(bar.thumb_rect, [x, 449.0, 150.6, 7.0], "thumb");
+        }
+    }
+
+    // 192x288 with a content of 500x600.
+    #[test]
+    fn with_both_bars_only_the_horizontal_track_gives_up_the_corner() {
+        for rtl in [false, true] {
+            let (track_x, thumb_x) = if rtl { (1.0, 2.0) } else { (181.0, 183.0) };
+            for (offset, y) in [(0.0, 2.0), (157.0, 76.3), (314.0, 150.6)] {
+                let bar = reference_bar_regions(
+                    inside(192.0, 288.0),
+                    BarAxis::Vertical,
+                    rtl,
+                    true,
+                    600.0,
+                    offset,
+                );
+                assert_rect(bar.track_rect, [track_x, 1.0, 10.0, 286.0], "track");
+                assert_rect(bar.thumb_rect, [thumb_x, y, 7.0, 135.4], "thumb");
+            }
+            let (track_x, places) = if rtl {
+                (11.0, [121.6, 66.8, 12.0])
+            } else {
+                (1.0, [2.0, 56.8, 111.6])
+            };
+            for (offset, x) in [0.0, 155.0, 310.0].into_iter().zip(places) {
+                let bar = reference_bar_regions(
+                    inside(192.0, 288.0),
+                    BarAxis::Horizontal,
+                    rtl,
+                    true,
+                    500.0,
+                    offset,
+                );
+                assert_rect(bar.track_rect, [track_x, 277.0, 180.0, 10.0], "track");
+                assert_rect(bar.thumb_rect, [x, 279.0, 68.4, 7.0], "thumb");
+            }
+        }
+    }
+
+    #[test]
+    fn a_very_long_content_leaves_the_reference_thumb_16px() {
+        for (offset, y) in [(0.0, 2.0), (9857.0, 136.0), (19714.0, 270.0)] {
+            let bar = reference_bar_regions(
+                inside(192.0, 288.0),
+                BarAxis::Vertical,
+                false,
+                false,
+                20000.0,
+                offset,
+            );
+            assert_rect(bar.thumb_rect, [183.0, y, 7.0, 16.0], "thumb");
+        }
+    }
+
+    #[test]
+    fn a_very_short_reference_track_keeps_its_thumb_inside() {
+        for length in [0.0, 0.5, 1.0, 2.0, 3.0, 9.0, 12.0, 18.0, 30.0] {
+            for axis in [BarAxis::Vertical, BarAxis::Horizontal] {
+                for (rtl, both) in [(false, false), (false, true), (true, false), (true, true)] {
+                    for offset in [0.0, 50.0, 1000.0] {
+                        let size = match axis {
+                            BarAxis::Vertical => TypesSize::new(100.0, length),
+                            BarAxis::Horizontal => TypesSize::new(length, 100.0),
+                        };
+                        let viewport = Rect::new(Point::new(5.0, 7.0), size);
+                        let bar = reference_bar_regions(viewport, axis, rtl, both, 1000.0, offset);
+                        let (track, thumb) = (bar.track_rect, bar.thumb_rect);
+                        let case = format!("{length} {axis:?} {rtl} {both} {offset}");
+                        for rect in [track, thumb] {
+                            assert!(rect.size.width >= 0.0 && rect.size.height >= 0.0, "{case}");
+                        }
+                        assert!(thumb.origin.x >= track.origin.x - 0.001, "{case}: {bar:?}");
+                        assert!(thumb.origin.y >= track.origin.y - 0.001, "{case}: {bar:?}");
+                        assert!(
+                            thumb.width_end() <= track.width_end() + 0.001,
+                            "{case}: {bar:?}"
+                        );
+                        assert!(
+                            thumb.height_end() <= track.height_end() + 0.001,
+                            "{case}: {bar:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The reference keeps no margin for the corners. Its thumb stays inside
+    /// the 8px corner of the border box; at the 7px curve inside the border it
+    /// passes by less than 0.05px, as the reference's does.
+    #[test]
+    fn the_reference_thumb_stays_inside_the_rounded_border_box_at_both_ends() {
+        let area = Rect::new(Point::new(0.0, 0.0), TypesSize::new(192.0, 288.0));
+        for rtl in [false, true] {
+            for (offset, at_top) in [(0.0, true), (1626.0, false)] {
+                let bar = reference_bar_regions(
+                    inside(192.0, 288.0),
+                    BarAxis::Vertical,
+                    rtl,
+                    false,
+                    1912.0,
+                    offset,
+                );
+                let thumb = bar.thumb_rect;
+                let radius = thumb.size.width * 0.5;
+                let x = thumb.origin.x + radius;
+                let y = if at_top {
+                    thumb.origin.y + radius
+                } else {
+                    thumb.height_end() - radius
+                };
+                let corner_x = if rtl { 8.0 } else { area.width_end() - 8.0 };
+                let corner_y = if at_top { 8.0 } else { area.height_end() - 8.0 };
+                let reach = (x - corner_x).hypot(y - corner_y) + radius;
+                assert!(reach <= 8.0, "outside the border box: {reach}");
+                assert!(reach - 7.0 < 0.05, "past the inner curve: {}", reach - 7.0);
+            }
         }
     }
 }
