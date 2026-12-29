@@ -13,6 +13,7 @@ import { evaluate, withPage } from './measure-input-text.mjs';
 import { adapterKind } from './viewer-results.mjs';
 import { cellValues, drive, expand, fill } from './measured/measure.mjs';
 import { apart, bytes, over, parse, settle, shadows, steps, wanted } from './measured/verify-canvas.mjs';
+import { cornerAgrees } from './slider-corner.mjs';
 
 const BOX = 0.05;
 // How far, in 8 bits, a colour may be from what CSS shows.
@@ -32,7 +33,6 @@ const CORNER = "the range's end, corner";
 // At one device pixel to a CSS pixel the track's edge crosses a corner's pixel,
 // and a linear target mixes such a pixel lighter than the page does.
 const onEdge = (name, mode, scale) => name.startsWith(CORNER) && mode.linear && scale === 1;
-
 // The two corners of the end that the range shares with the track, which the
 // track clips round: the points furthest into them.
 function corners(track, range, vertical) {
@@ -333,12 +333,17 @@ async function readCanvas(url, mode, scale, state, { ids, instances, page, refer
         return ${picked(box, clip, scale, instance.spots)};
       })()`, { awaitPromise: true });
       tally.reads++;
+      // The range's colour on screen, the control's opacity over it.
+      const opacity = Number(cells['slider/control'].style.opacity);
+      const range = over([...over(colors.get(wanted(cells['slider/range'].style['background-color'])), reference.backdrop).slice(0, 3), opacity], reference.backdrop);
       for (const [name, color] of Object.entries(reference.pixels.get(`${scale} ${reference.shownAs(state)} ${instance.id}`))) {
         if (onEdge(name, mode, scale)) continue;
         const difference = apart(color, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
-        if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(root, `pixel ${name}`, bytes(color), bytes(found[name]));
+        const corner = name.startsWith(CORNER) && !mode.linear && scale === 1
+          && cornerAgrees(color, found[name], range, reference.backdrop);
+        if (difference > PIXEL && !corner && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(root, `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
   }, { coldStart: true, scale });
