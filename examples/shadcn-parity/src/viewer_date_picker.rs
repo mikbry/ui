@@ -207,13 +207,12 @@ fn input() -> View {
     )
 }
 
-// The reference's row: its date field takes what the browser's own time field
-// leaves. That one is 124 px wide with a 12-hour clock, less with 24 hours.
+// The reference's row: a full-width field and a `w-32` one, which both shrink.
 fn time() -> View {
     View::new()
         .class("w-full max-w-80 flex gap-5")
         .child(column(
-            "flex-1 min-w-0",
+            "w-full",
             "Date",
             trigger(
                 Example::Time,
@@ -223,7 +222,7 @@ fn time() -> View {
         ))
         .child(
             View::new()
-                .class("w-31 shrink-0 flex flex-col gap-2")
+                .class("w-32 flex flex-col gap-2")
                 .child(
                     Label::new("Time")
                         .class("text-sm leading-snug font-medium")
@@ -233,7 +232,8 @@ fn time() -> View {
                     TextField::new("10:30:00")
                         .kind(TextFieldKind::Time)
                         .id("time-picker-optional")
-                        .class("w-full h-8"),
+                        // The reference's text is larger below `md`.
+                        .class("w-full h-8 max-md:text-[1rem]"),
                 ),
         )
 }

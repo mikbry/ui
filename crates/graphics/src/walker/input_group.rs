@@ -2,10 +2,17 @@
 //! their hit geometry, text editing, selection and IME paths intact.
 use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
-use mikui_runtime::Node;
+use mikui_runtime::{Node, TextFieldKind};
 use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
 
+pub(crate) const TIME_FIELD_PAD_TRIM_PX: f32 = 2.0;
+
 pub(crate) fn editor_style(tree: &AppTree, node: &Node, mut style: InputStyle) -> InputStyle {
+    // A time field has the reference's `px-2.5`, 2px less than `px-3`.
+    if matches!(&node.kind, NodeKind::TextField(f) if f.kind == TextFieldKind::Time) {
+        style.padding.left -= TIME_FIELD_PAD_TRIM_PX;
+        style.padding.right -= TIME_FIELD_PAD_TRIM_PX;
+    }
     if !matches!(slot_parent(tree, node), Some((_, true))) {
         return style;
     }

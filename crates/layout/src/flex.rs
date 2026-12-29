@@ -1947,7 +1947,9 @@ fn min_content_width(
         // whatever width it's given, so its floor is a small fixed
         // minimum, not its (potentially much wider) value/placeholder
         // content width.
-        NodeKind::TextField(_) => TEXT_FIELD_MIN_WIDTH_PX,
+        NodeKind::TextField(field) => measure
+            .text_field_min_width(field, &node.resolved)
+            .unwrap_or(TEXT_FIELD_MIN_WIDTH_PX),
     }
 }
 
@@ -4195,9 +4197,10 @@ fn layout_row_children(
                 return 0.0;
             }
             let resolved = child.resolved.at_viewport(viewport_width);
-            // Only a box that takes its slot gets a share of the row, and
-            // `w-full` otherwise keeps its content basis here.
-            let shared = p.grow == 0 && (p.allotted || (p.is_view && partial_share(&resolved)));
+            // Only a container or a leaf that takes its slot starts from a
+            // share of the row; `w-full` on any other leaf keeps its content.
+            let shared =
+                p.grow == 0 && (p.allotted || (p.is_view && resolved.width_fraction.is_some()));
             if let Some(share) = shared
                 .then(|| asked_width(child, &resolved, inner_width, measure))
                 .flatten()

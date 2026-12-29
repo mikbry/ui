@@ -812,6 +812,8 @@
        all three in instantly. */
     transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
   }
+  /* The reference's `px-2.5`: a time field's smallest width includes it. */
+  :where(.text-field[type="time"]) { padding-inline: 0.625rem; }
 
   /* See the `.scroll-area:focus-visible` comment above: the transparent
      `outline` (not `none`) is the required `forced-colors` fallback. The

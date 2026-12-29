@@ -1413,6 +1413,23 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         Measured::new(parts.width, parts.metrics.height as f32)
     }
 
+    /// A time field keeps room for its whole time, as the browser's does.
+    fn text_field_min_width(
+        &self,
+        field: &mikui_runtime::TextFieldProps,
+        style: &ResolvedStyle,
+    ) -> Option<f32> {
+        // The browser's three time segments have 1px on each side.
+        const SEGMENTS_PX: f32 = 6.0;
+        (field.kind == mikui_runtime::TextFieldKind::Time).then(|| {
+            let padded = self
+                .measure_text_field("00:00:00", "", style, None)
+                .size
+                .width;
+            padded - 2.0 * input_group::TIME_FIELD_PAD_TRIM_PX + SEGMENTS_PX
+        })
+    }
+
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
     /// matching shadcn `Input`'s `h-9` — previously derived from
     /// `InputStyle`'s line-height + padding, which landed short of the real
@@ -2338,6 +2355,14 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         max_width_px: Option<f32>,
     ) -> Measured {
         self.leaf.measure_button_node(button, style, max_width_px)
+    }
+
+    fn text_field_min_width(
+        &self,
+        field: &mikui_runtime::TextFieldProps,
+        style: &ResolvedStyle,
+    ) -> Option<f32> {
+        self.leaf.text_field_min_width(field, style)
     }
 
     fn measure_text_field(
@@ -11478,6 +11503,35 @@ mod tests {
                  decision, silently losing a line of text)"
             );
             w += 0.0137; // irrational-ish step to hit many fractional widths
+        }
+    }
+
+    /// The reference's `input type=time` is at its narrowest 84 px with
+    /// 14 px text and 92 px with 16 px text.
+    #[test]
+    fn a_time_fields_floor_is_the_browsers() {
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = mikui_text::CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let theme = WgpuTheme::default();
+        let mut field = mikui_runtime::TextFieldProps::new("10:30:00");
+        field.kind = mikui_runtime::TextFieldKind::Time;
+        for (viewport_width, expected) in [(900.0, 84.0), (330.0, 92.0)] {
+            let measure = WgpuLeafMeasure {
+                theme: &theme,
+                text_system: &text_system,
+                slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                viewport_width,
+            };
+            let floor = measure
+                .text_field_min_width(&field, &ResolvedStyle::default())
+                .expect("a time field has a floor");
+            assert!((floor - expected).abs() <= 1.0, "{viewport_width}: {floor}");
         }
     }
 
