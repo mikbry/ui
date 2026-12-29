@@ -1196,3 +1196,131 @@ fn rich_text_that_needs_the_system_asks_for_its_parts_once() {
     assert_eq!(characters, [0, 1, 3, 5, 6, 7, 8]);
     assert!(layout.clusters.is_some());
 }
+
+/// The source index of each glyph, from left to right.
+fn visual_order(runs: &[mikui_text::LayoutRun]) -> Vec<u32> {
+    let mut glyphs: Vec<(f32, u32)> = runs
+        .iter()
+        .flat_map(|run| {
+            run.glyphs
+                .iter()
+                .map(|glyph| (run.origin_x_px + glyph.x_px, glyph.cluster))
+        })
+        .collect();
+    glyphs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    glyphs.into_iter().map(|glyph| glyph.1).collect()
+}
+
+/// Only the bold face has Arabic, so each styled part has its characters and
+/// the base face does not.
+#[test]
+fn parts_with_their_own_fonts_keep_the_order_of_the_paragraph() {
+    let lato: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
+    let amiri: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
+    // Then with Arabic in both chains: nothing needs the system, and the
+    // parts are not asked for a second time.
+    for (base_has_arabic, expected_calls) in [(false, (1, 1)), (true, (1, 4))] {
+        let mut system = CompositeTextSystem::new();
+        let regular = system.register_sfnt_face(Arc::from(lato), 0).unwrap();
+        let arabic = system.register_sfnt_face(Arc::from(amiri), 0).unwrap();
+        let bold = system.register_sfnt_face(Arc::from(lato), 0).unwrap();
+        system.set_fallback_chain(bold, &[arabic]).unwrap();
+        if base_has_arabic {
+            system.set_fallback_chain(regular, &[arabic]).unwrap();
+        }
+        system.attach_system_fonts(Arc::new(Scripted));
+        let counting = Counting::new(system);
+        let faces = crate::rich_text::TextFaces {
+            regular: Some(regular),
+            bold: Some(bold),
+            medium: None,
+        };
+        let layout = crate::rich_text::PreparedRichText::new(
+            &mikui_runtime::rich_text::RichText::from_markup("(<b>مرحبا</b>)"),
+            &counting,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+        .layout(None, crate::types::TextAlign::Start);
+        if !base_has_arabic {
+            // A right-to-left paragraph: the brackets change sides too.
+            assert_eq!(visual_order(&layout.runs), [6, 5, 4, 3, 2, 1, 0]);
+        }
+        assert_eq!(counting.calls(), expected_calls);
+    }
+}
+
+/// Has 直 only when asked in Japanese, and records each request.
+#[derive(Default)]
+struct JapaneseOnly(std::sync::Mutex<Vec<(String, Option<String>)>>);
+
+impl SystemFonts for JapaneseOnly {
+    fn shape(&self, request: &SystemRequest<'_>) -> SystemShaped {
+        let language = request.language.map(str::to_owned);
+        self.0
+            .lock()
+            .unwrap()
+            .push((request.text.to_owned(), language));
+        let mut shaped = Scripted.shape(request);
+        if request.language != Some("ja") {
+            for (byte, _) in request.text.match_indices('直') {
+                let byte = byte as u32;
+                for run in &mut shaped.runs {
+                    run.glyphs.retain(|glyph| glyph.byte != byte);
+                }
+                shaped.uncovered.push(byte);
+            }
+        }
+        shaped
+    }
+
+    fn outline(&self, _face: SystemFaceKey, _glyph: u32) -> Option<GlyphOutline> {
+        None
+    }
+
+    fn picture(&self, _face: SystemFaceKey, _glyph: u32, _size_px: u32) -> Option<SystemPicture> {
+        None
+    }
+
+    fn language(&self) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn a_part_is_asked_for_in_the_language_of_the_whole_text() {
+    let provider = Arc::new(JapaneseOnly::default());
+    let fonts = crate::default_fonts();
+    fonts.text_system.attach_system_fonts(provider.clone());
+    fonts.text_system.set_language(Some("zh-Hans"));
+    let missing = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let named = missing.clone();
+    fonts
+        .text_system
+        .set_missing_glyph_hook(Arc::new(move |glyph| named.lock().unwrap().push(glyph.ch)));
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    crate::rich_text::PreparedRichText::new(
+        &mikui_runtime::rich_text::RichText::from_markup("<b>直</b>かな"),
+        &fonts.text_system,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    );
+    let requests = provider.0.lock().unwrap();
+    let elsewhere: Vec<_> = requests
+        .iter()
+        .filter(|(text, language)| text.contains('直') && language.as_deref() != Some("ja"))
+        .collect();
+    assert!(requests.iter().any(|(text, _)| text.contains('直')));
+    assert_eq!(
+        (elsewhere, missing.lock().unwrap().clone()),
+        (Vec::new(), Vec::new())
+    );
+}

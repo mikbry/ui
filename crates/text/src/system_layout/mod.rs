@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(crate) use chars::is_ignorable;
+pub(crate) use chars::{is_ignorable, language_of};
 pub use lines::{may_break_before, wrap_clusters};
 pub(crate) use state::SystemState;
 

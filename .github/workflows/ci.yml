@@ -456,6 +456,28 @@ jobs:
           MIKUI_REQUIRE_DISPLAY: '1'
         run: cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state -- device
 
+      # #1431: the fonts of the system, asked for real. A test that finds no
+      # font for a script says `SKIPPED` and why.
+      - name: Test text with the fonts of Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p mikui-native --lib | tee native-lib.log
+          cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+          # The features of the UI Automation step, so that nothing is built twice.
+          cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- \
+            system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+          cargo test --locked -p components --test cli -- command_line_selects | tee components-cli.log
+          for log in native-lib.log system-text.log graphics-system-text.log components-cli.log; do
+            if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+              echo "::error::No test ran for $log."
+              exit 1
+            fi
+          done
+          # Filters that match nothing succeed: the real fonts must have been asked.
+          grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+          grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
+
   gpu-offscreen:
     # Surfaceless offscreen GPU readback tests (#106). These exercise a real
     # WGPU pipeline — adapter/device negotiation, clear, draw, and 256-byte

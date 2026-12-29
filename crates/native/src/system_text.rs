@@ -3,12 +3,15 @@
 //! pictures, never font files: many system fonts are in formats that only
 //! the system reads.
 //!
-//! The types are plain, since this crate depends on nothing. Implemented on
-//! macOS; elsewhere every function compiles and covers nothing.
+//! The types are plain, and name nothing of any system. Implemented on macOS
+//! and Windows; elsewhere every function compiles and covers nothing.
 //!
 //! Every function may be called from any thread.
 
+#[cfg(not(target_os = "windows"))]
 use crate::platform::system_text as imp;
+#[cfg(target_os = "windows")]
+use crate::win32_text as imp;
 
 /// Names one face of the system. The same face keeps its number for as long
 /// as the process lives.
@@ -139,4 +142,20 @@ pub fn language() -> Option<String> {
 /// length of the text. `None` when the system cannot tell.
 pub fn line_breaks(text: &str, language: Option<&str>) -> Option<Vec<usize>> {
     imp::line_breaks(text, language)
+}
+
+/// Whether the system says it has a font for all of `text`. For tests, which
+/// cannot expect a font that a machine lacks.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn __debug_has_font(text: &str, language: Option<&str>) -> bool {
+    imp::has_font(text, language)
+}
+
+/// What DirectWrite's own line breaking says, which [`line_breaks`] does not
+/// use. For the log of a test.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn __debug_directwrite_breaks(text: &str) -> Option<Vec<usize>> {
+    imp::directwrite_breaks(text)
 }

@@ -3168,6 +3168,11 @@ dependencies = [
 [[package]]
 name = "mikui-native"
 version = "0.10.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-numerics",
+]
 
 [[package]]
 name = "mikui-py"

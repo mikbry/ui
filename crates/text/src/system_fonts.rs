@@ -11,7 +11,9 @@
 
 use std::sync::Arc;
 
+use crate::bidi::{bidi_class, BidiClass};
 use crate::outline::GlyphOutline;
+use crate::system_layout::language_of;
 
 /// A face of the system, named by the implementation. Stable for the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,3 +125,51 @@ pub struct MissingGlyph {
 /// Told of a [`MissingGlyph`], once per process for each character, and in the
 /// browser once for each script.
 pub type MissingGlyphHook = Arc<dyn Fn(&MissingGlyph) + Send + Sync>;
+
+/// Whether a styled part of `text`, laid out as text of its own, can differ
+/// from the same part within the whole: `text` has a right-to-left character,
+/// or characters that name a language. Such text is given whole to
+/// [`TextSystem::layout_parts`](crate::TextSystem::layout_parts) before any
+/// part is laid out. Asks no font.
+pub fn parts_depend_on_whole(text: &str) -> bool {
+    use BidiClass::{AL, AN, R, RLE, RLI, RLO};
+    text.chars()
+        .any(|c| matches!(bidi_class(c), R | AL | AN | RLE | RLO | RLI))
+        || language_of(text).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts_depend_on_whole;
+
+    #[test]
+    fn right_to_left_characters_and_named_languages_depend_on_the_whole() {
+        // Hebrew, Arabic, an Arabic-Indic digit, the marks and controls, then
+        // kana, hangul and bopomofo.
+        for text in [
+            "a \u{5d0}",
+            "\u{645}",
+            "\u{661}",
+            "a\u{200f}",
+            "a\u{61c}",
+            "\u{202b}a",
+            "\u{202e}a",
+            "\u{2067}a",
+            "直か",
+            "한",
+            "ㄅ",
+        ] {
+            assert!(parts_depend_on_whole(text), "{text:?}");
+        }
+        for text in [
+            "",
+            "AV (12)",
+            "直",
+            "ไทย",
+            "👍",
+            "\u{202a}a\u{2066}b\u{2068}c",
+        ] {
+            assert!(!parts_depend_on_whole(text), "{text:?}");
+        }
+    }
+}

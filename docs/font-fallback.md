@@ -114,7 +114,8 @@ The opt-in bidi labels, when they take a text, come before all of this.
 
 ### Drawing and hosts
 
-With the `slug` feature on macOS, `WgpuApp`, `Mikui` and the AppKit hosts attach
+With the `slug` feature on macOS and Windows, `WgpuApp`, `Mikui` and the AppKit
+hosts attach
 the system's fonts to whatever text system they hold. A host that embeds the
 renderer with its own text system calls
 `mikui_graphics::attach_system_fonts`. Offscreen capture attaches nothing
@@ -126,6 +127,17 @@ glyph that cannot be drawn is one box for its cluster. Pictures are drawn as
 images, made at the first of a few sizes (24 to 1024 pixels per em) that is not
 smaller than the text, and take only the alpha of the text color. Up to 16 MiB
 of them stay on the GPU; those of the current frame are never thrown out.
+
+On macOS they are asked through Core Text, on Windows through DirectWrite (and
+Uniscribe for the line breaks of Thai, Lao and Khmer). On Windows:
+
+- a flag is two letters, since its fonts have no pictures of flags;
+- an emoji sequence (a flag, a keycap, a skin tone, what U+200D joins) is set in
+  one font;
+- which scripts show depends on the fonts installed. A server installation may
+  have none for Japanese, Chinese, Korean or others, which then draw as boxes.
+
+Linux draws such characters as the box of the bitmap face.
 
 Without the `slug` feature no host attaches them, and such characters are drawn
 as the box of the bitmap face, as before.

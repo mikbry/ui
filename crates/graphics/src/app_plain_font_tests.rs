@@ -103,8 +103,8 @@ fn check_text_lanes(app: &WgpuApp) {
     }
     assert_eq!(weights, [true; 3]);
     assert!(positioned_slug > 0);
-    // On macOS the app draws the unmapped scalar with a font of the system.
-    let expected = if cfg!(target_os = "macos") {
+    // Where the system's fonts are used, the app draws the unmapped scalar.
+    let expected = if cfg!(any(target_os = "macos", target_os = "windows")) {
         (0, 1)
     } else {
         (1, 0)

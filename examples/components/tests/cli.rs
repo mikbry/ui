@@ -11,7 +11,9 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 /// What the preview of `id` writes to stderr. Where no font of the system is
-/// attached, a development build names each character that no font has.
+/// attached, a development build names each character that no font has. On
+/// Windows it names those that the installed fonts lack, so any of these lines
+/// can be absent there.
 fn expected_stderr(id: &str) -> &'static str {
     if cfg!(target_os = "macos") || !cfg!(debug_assertions) {
         return "";
@@ -71,11 +73,14 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
-                expected_stderr(id),
-                "{id}"
-            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let expected = expected_stderr(id);
+            if cfg!(target_os = "windows") {
+                let known = |line| expected.lines().any(|expected| expected == line);
+                assert!(stderr.lines().all(known), "{id}: {stderr}");
+            } else {
+                assert_eq!(stderr, expected, "{id}");
+            }
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout).trim(),
                 format!("Component preview ready: {id}")

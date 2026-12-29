@@ -12,7 +12,7 @@ pub(crate) fn is_ignorable(c: char) -> bool {
 }
 
 /// The language that the text's own characters name.
-pub(super) fn language_of(text: &str) -> Option<&'static str> {
+pub(crate) fn language_of(text: &str) -> Option<&'static str> {
     for c in text.chars() {
         match c {
             '\u{3041}'..='\u{309f}' | '\u{30a1}'..='\u{30fa}' | '\u{ff66}'..='\u{ff9f}' => {
