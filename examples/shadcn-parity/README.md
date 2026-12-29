@@ -422,8 +422,8 @@ the bars inside an opened panel are not compared.
 At rest in the light theme, the first control of each example that changes where
 it stands is clicked: a switch, checkbox, radio, toggle, tab, or accordion or
 collapsible trigger. It adds one load of each pane, no pictures, and results in
-the state `motion`. Controls that open a panel over the page are not yet
-compared, and are listed.
+the state `motion`. The first control that opens a panel is opened too, in a
+load of its own; see [Panels over time](#panels-over-time).
 
 Motion is not reduced for this read, and time only moves when told: the
 reference's and DOM's animations are held and set to each time, one that repeats
@@ -454,6 +454,32 @@ The same transition read one frame late is 0.04 off, at its end in the same
 time. A linear one is 0.16 off, and 100 or 200 ms against 150 changes the
 duration. Both limits are widened by what a read rounds off. The rules are in
 [viewer-motion.mjs](viewer-motion.mjs).
+
+##### Panels over time
+
+A select, popover, dropdown, dialog, combobox or context menu is pressed, and a
+tooltip or hover card is pointed at, a navigation menu too. The language picker of
+a right-to-left example is left for the example's own panel where it has one. The
+clocks stand before the pointer moves, and the times are counted from when the
+panel is there. Read are the panel's box as painted and its opacity with that of
+its ancestors, and the opacity of the backdrop, also a `::backdrop`
+([panel-read.mjs](panel-read.mjs)). Each is one pair, with one finding by the
+rules above; `opacity` is one more property, with a limit of 0.02. A panel that
+is not there before the click and does not move has jumped there. A fade of
+100 ms passes read one frame late (0.015 short of the end); no fade, 50 ms and
+200 ms fail.
+
+The canvas states the box of some panels and no opacity. It is compared as there
+at once where what it paints does not change over the times: at the panel's edge
+and, on a backdrop, around it, or for a panel that states no box, within 400 px
+above and below its control, as other examples move on their own. The
+control and its focus ring are left out, as they change on their own. A menu at
+the pointer is inside its control, which is then not left out. A panel that the
+canvas page has as elements is read from them.
+
+Listed as not compared: closing, a panel that does not open with the clock held,
+one that a script timer of the page still changes, a native select, and a panel
+that the canvas paints otherwise on the way than it states.
 
 ### See the results in the viewer (#1334)
 

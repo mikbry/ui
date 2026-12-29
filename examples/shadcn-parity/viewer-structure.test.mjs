@@ -8,7 +8,8 @@ import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
-import { compareMotion, TIMES } from './viewer-motion.mjs';
+import { panelOf } from './panel-read.mjs';
+import { compareMotion, comparePanels, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
@@ -921,4 +922,41 @@ test('no movement, 100 ms, 200 ms and another curve against 150 ms each fail', (
 test('a part that moves only in the pane is named, and one that moves in neither is not', () => {
   assert.deepEqual(inTime(jumps, WHOLE), thumb('takes 150 ms; the reference jumps to the end at once'));
   assert.deepEqual(inTime(jumps, jumps), []);
+});
+
+// ---- a panel over time ----
+
+const panelRead = (component, pane) => fixture(`${component}-demo-light-motion-panel-${pane}`);
+const ofPanel = (reference, pane) => comparePanels(reference, pane).findings.map(describeFinding);
+
+test('a dialog and its backdrop that are there at once are named', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => panelRead('dialog', pane));
+  assert.deepEqual(ofPanel(reference, webgpu), [
+    'panel, opacity jumps to the end at once; the reference takes 100 ms',
+    'backdrop, opacity jumps to the end at once; the reference takes 100 ms',
+  ]);
+  assert.deepEqual(comparePanels(reference, reference), { findings: [], notCompared: [] });
+  // The select of the demo opens over its trigger, where the reference has no motion either.
+  assert.deepEqual(comparePanels(panelRead('select', 'reference'), panelRead('select', 'webgpu')), { findings: [], notCompared: [] });
+});
+
+// `ease`, the curve of the reference's panels.
+const PANEL_EASE = bezier(0.25, 0.1, 0.25, 1);
+/** A panel that fades in over `ms`, seen `late`, with nothing else on the way. */
+function fading(ms, late = 0, curve = PANEL_EASE) {
+  const at = opacity => ({ panel: { x: 100, y: 100, width: 200, height: 80, opacity } });
+  return { before: {}, frames: TIMES.map(time => at(curve(Math.min(1, Math.max(0, (time - late) / ms))))), end: at(1) };
+}
+const fade = words => [`panel, opacity ${words}; the reference takes 100 ms`];
+
+test('the same fade passes, also one frame late; no fade, half and twice the time fail', () => {
+  for (const late of [0, 16]) assert.deepEqual(ofPanel(fading(100), fading(100, late)), [], `${late} ms late`);
+  assert.deepEqual(ofPanel(fading(100), fading(100, 0, () => 1)), fade('jumps to the end at once'));
+  for (const ms of [50, 200]) assert.deepEqual(ofPanel(fading(100), fading(ms)), fade(`takes ${ms} ms`));
+});
+
+test('the panel is the largest of what appeared outside the control, and the backdrop what covers the window', () => {
+  const part = (x, y, width, height, around = -1) => ({ x, y, width, height, around, opacity: 1, alpha: 1 });
+  const parts = [part(0, 0, 640, 400), part(100, 100, 200, 100), part(110, 110, 180, 40, 1), part(10, 10, 20, 20), null];
+  assert.deepEqual(panelOf(parts, { x: 8, y: 8, width: 40, height: 32 }, { width: 640, height: 400 }), { panel: 1, backdrop: 0 });
 });

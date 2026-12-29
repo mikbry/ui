@@ -13,13 +13,16 @@ export const CURVE_SAME = 0.1;
 export const FRAME = 16;
 // What a read rounds off, in CSS pixels and in colour levels: it widens both limits, as a
 // share of the way.
-const ROUNDING = { place: 0.1, size: 0.1, colour: 1 };
-const SAME = { place: PLACE_SAME, size: PLACE_SAME, colour: COLOUR_SAME };
+// An opacity is in hundredths: a part is as opaque as at the end within those of `END_SAME`.
+const ROUNDING = { place: 0.1, size: 0.1, colour: 1, opacity: 0.1 };
+const SAME = { place: PLACE_SAME, size: PLACE_SAME, colour: COLOUR_SAME, opacity: 100 * END_SAME };
 const LISTS = ['texts', 'controls', 'unnamed'];
 
 const VALUES = {
-  place: ({ x, y }) => [x, y],
-  size: ({ width, height }) => [width, height],
+  place: ({ x, y }) => (x === undefined ? undefined : [x, y]),
+  size: ({ width, height }) => (width === undefined ? undefined : [width, height]),
+  // Only the parts of a panel state one, from 0 to 1.
+  opacity: ({ opacity }) => (opacity === undefined ? undefined : [100 * opacity]),
   // A text has its colour, a part that of its background.
   colour: (part, list) => {
     const [r, g, b, a = 1] = (list === 'texts' ? part.color : part.ground) ?? [];
@@ -147,14 +150,70 @@ function knownPairs(reference, pane) {
 }
 
 /**
+ * The finding of one part, or null. `waysOf(property)` is how each side gets there, the
+ * reference first; `kind` is what the part is in the reasons of what is not compared.
+ */
+function findingOf(name, properties, waysOf, notCompared, kind) {
+  const found = [];
+  for (const property of properties) {
+    const ways = waysOf(property);
+    const [expected, actual] = ways;
+    if (!ways.some(way => way?.moves)) {
+      if (property === 'place' && ways.includes(null)) notCompared(`${kind} that is not there at the start of a change is not compared over time`);
+      continue;
+    }
+    if (!expected || !actual) {
+      notCompared(`${expected ? 'the pane' : 'the reference'} states no ${property} of ${kind} that changes over time`);
+      continue;
+    }
+    const difference = differenceOf(expected, actual);
+    const weight = Math.max(...ways.map(way => (way.moves ? way.far / SAME[property] : 0)));
+    if (difference) found.push({ ...difference, weight, name: `${name}, ${property}` });
+  }
+  const [first] = found.sort((p, q) => p.rank - q.rank || q.weight - p.weight);
+  return first ? { part: first.name, property: first.property, expected: first.expected, actual: first.actual, level: 'wrong' } : null;
+}
+
+/** Reasons with how often each was given. */
+function reasonsOf() {
+  const reasons = new Map();
+  return { notCompared: reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1), listed: () => [...reasons].map(([reason, count]) => ({ reason, count })) };
+}
+
+const PANEL_PARTS = { panel: ['place', 'size', 'opacity'], backdrop: ['opacity'] };
+
+/**
+ * `{ findings, notCompared }` of a panel that a control opens: `reference` and `pane` are
+ * `{ before, frames, end }` of `{ panel, backdrop }`, the two pairs that are known. What
+ * is not there before the click and does not move has jumped there.
+ */
+export function comparePanels(reference, pane) {
+  const findings = [], { notCompared, listed } = reasonsOf();
+  for (const [part, properties] of Object.entries(PANEL_PARTS)) {
+    const [had, has] = [reference, pane].map(side => side.end[part]);
+    if (!had || !has) {
+      if (had || has) notCompared(`${had ? 'the pane' : 'the reference'} states no ${part}`);
+      continue;
+    }
+    const waysOf = property => [reference, pane].map(side => {
+      const at = read => read[part] && VALUES[property](read[part]);
+      const way = wayOf({ before: at(side.before), frames: side.frames.map(at), end: at(side.end) }, property);
+      return way && !way.moves && !at(side.before) ? { ...way, changed: true } : way;
+    });
+    const finding = findingOf(part, properties, waysOf, notCompared, `a ${part}`);
+    if (finding) findings.push(finding);
+  }
+  return { findings, notCompared: listed() };
+}
+
+/**
  * `{ findings, notCompared }` of one example: `reference` and `pane` are
  * `{ before, frames, end }`, reads before the click, at `TIMES` after it and at the
  * end, and `clicked`, the point of the click. A part has one finding: the first of `moves`, `duration` and `curve` that
  * differs, of the property that goes farthest.
  */
 export function compareMotion(reference, pane) {
-  const findings = [], reasons = new Map();
-  const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  const findings = [], { notCompared, listed } = reasonsOf();
   const pairs = partPairs(reference.end, pane.end, knownPairs(reference, pane));
   const paired = new Set(pairs.flatMap(([a, b]) => [a, b]));
   for (const side of [reference, pane]) unpaired(side, paired, notCompared);
@@ -162,24 +221,9 @@ export function compareMotion(reference, pane) {
     const [one, other] = [[reference.end, a], [pane.end, b]].map(([read, part]) => LISTS.find(list => read[list]?.includes(part)));
     // Texts that are joined from pieces are in no read as one: their pieces are listed above.
     if (!one || !other) continue;
-    const found = [];
-    for (const property of Object.keys(VALUES)) {
-      const ways = [[reference, one, a], [pane, other, b]].map(side => wayOf(track(...side, property), property));
-      const [expected, actual] = ways;
-      if (!ways.some(way => way?.moves)) {
-        if (property === 'place' && ways.includes(null)) notCompared('a part that is not there at the start of a change is not compared over time');
-        continue;
-      }
-      if (!expected || !actual) {
-        notCompared(`${expected ? 'the pane' : 'the reference'} states no ${property} of a part that changes over time`);
-        continue;
-      }
-      const difference = differenceOf(expected, actual);
-      const weight = Math.max(...ways.map(way => (way.moves ? way.far / SAME[property] : 0)));
-      if (difference) found.push({ ...difference, weight, name: `${name}, ${property}` });
-    }
-    const [first] = found.sort((p, q) => p.rank - q.rank || q.weight - p.weight);
-    if (first) findings.push({ part: first.name, property: first.property, expected: first.expected, actual: first.actual, level: 'wrong' });
+    const tracks = property => [[reference, one, a], [pane, other, b]].map(side => wayOf(track(...side, property), property));
+    const finding = findingOf(name, Object.keys(VALUES), tracks, notCompared, 'a part');
+    if (finding) findings.push(finding);
   }
-  return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
+  return { findings, notCompared: listed() };
 }

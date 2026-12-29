@@ -383,6 +383,21 @@ function barKind() {
   return kind;
 }
 
+// The panel of what is open, in the canvas: the front overlay, the open list of a Select, or the
+// open dialog. No export states that of a Context Menu or a Combobox.
+function canvasPanel(api) {
+  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
+  return JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
+    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
+    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
+}
+
+/** The box of the panel that the canvas states, in page coordinates, or null. */
+export const CANVAS_PANEL = `import('./pkg-canvas/shadcn_parity.js').then(api => {
+  const panel = (${canvasPanel})(api), at = document.querySelector('canvas').getBoundingClientRect();
+  return panel ? { x: panel.x + at.x, y: panel.y + at.y, width: panel.width, height: panel.height } : null;
+})`;
+
 // Runs in the canvas page: what the canvas paints.
 function readCanvas(api, motion) {
   const at = document.querySelector('canvas').getBoundingClientRect();
@@ -433,17 +448,12 @@ function readCanvas(api, motion) {
     if (control) control.ground = alpha < 0.01 ? control.ground ?? part.ground : part.ground;
     else if (alpha >= 0.01) unnamed.push(part);
   }));
-  // The panel of what is open: the front overlay, the open list of a Select, or the open dialog.
-  // No export states that of a Context Menu or a Combobox.
-  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
-  const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
-    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
-    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
+  const panel = canvasPanel(api);
   // The bars as the painter drew them. Null on a build that does not state them.
   const scrolls = api.debug_scrollbars && JSON.parse(api.debug_scrollbars()).map(({ box, track, thumb }) => ({
     box: place(box), axis: track.height >= track.width ? 'y' : 'x', bar: true, track: place(track), thumb: place(thumb),
   }));
-  return { rows, texts, controls, ...(motion && { unnamed }), scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
+  return { rows, texts, controls, ...(motion && { unnamed }), scrolls: scrolls ?? null, panel: panel ? place(panel) : null };
 }
 
 const DOM = (skip, opened, overlay, motion = false) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay}, ${motion})`;
@@ -470,7 +480,7 @@ export async function readPage(pane, rows, control = null, { bars = false, motio
     // A control that opens at the pointer was pressed in its own middle.
     return { ...page, ...open, ...(kind && { barKind: kind }), ...(field && !control.atPointer && { opened: field }) };
   }
-  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(api => (${readCanvas})(api, ${motion}))`);
+  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(api => { const canvasPanel = ${canvasPanel}; return (${readCanvas})(api, ${motion}); })`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
   const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened, overlay));

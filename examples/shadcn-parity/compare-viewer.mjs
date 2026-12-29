@@ -17,8 +17,9 @@ import {
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
-import { domRows, readPage } from './structure-read.mjs';
-import { compareMotion, TIMES } from './viewer-motion.mjs';
+import { CANVAS_HIDDEN, CANVAS_PANEL, domRows, readPage } from './structure-read.mjs';
+import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
+import { compareMotion, comparePanels, FRAME, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
@@ -583,7 +584,7 @@ const ANIMATIONS_END = `(async () => {
 const CHANGES = index => `(el => {
   const is = name => el.getAttribute(name), role = is('role');
   // The panel of a navigation menu opens under the pointer, before any click.
-  if ((is('aria-haspopup') && is('aria-haspopup') !== 'false') || el.dataset.slot === 'navigation-menu-trigger') return { panel: true };
+  if ((is('aria-haspopup') && is('aria-haspopup') !== 'false') || /^(navigation-menu|tooltip|hover-card|context-menu)-trigger$/.test(el.dataset.slot)) return { panel: true };
   const kind = role === 'switch' || role === 'checkbox' || el.type === 'checkbox' ? role ?? 'checkbox'
     : role === 'radio' || el.type === 'radio' ? !(el.checked || is('aria-checked') === 'true') && 'radio'
     : role === 'tab' ? is('aria-selected') !== 'true' && 'tab'
@@ -592,7 +593,7 @@ const CHANGES = index => `(el => {
   return { kind: kind || null };
 })(window.__controls[${index}])`;
 
-const PANEL_LATER = 'the control opens a panel over the page, which is not yet compared in time';
+const CLOSING = 'closing a panel is not compared over time';
 
 /**
  * What `pane` shows of the example `id` before the click on `control`, at each of
@@ -652,6 +653,135 @@ async function framesOf(pane, id, control) {
 const SCRIPT_WAIT = 300;
 const SCRIPTED = 'the change is driven by script timers that the test clock does not reach';
 
+/** How a panel is opened: under the pointer, by a press, or both where it may be either. */
+const openedBy = (component, control) => (['tooltip', 'hover-card'].includes(component) || /tooltip|hover-card/.test(control.slot) ? 'hover'
+  : control.slot === 'navigation-menu-trigger' ? 'menu' : atPointer(component, control) ? 'right' : 'press');
+
+/** How many pixels of `b` differ from `a`, of those that `keep` takes. */
+function changedPixels(a, b, keep) {
+  let count = 0;
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
+      if ((a.data[i] !== b.data[j] || a.data[i + 1] !== b.data[j + 1] || a.data[i + 2] !== b.data[j + 2]) && keep({ x, y })) count++;
+    }
+  }
+  return count;
+}
+
+const grown = ({ x, y, width, height }, by) => ({ x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by });
+// A shadow reaches this far around its panel, and a panel that grows or fades changes this much of
+// its inside at its edge. Further in, its content may change on its own.
+const SHADOW = 16, EDGE = 4, RING = 6, NEAR = 400;
+// Fewer changed pixels than these, away from the control, and nothing has opened.
+const OPENED_PIXELS = 400;
+const NO_PANEL = 'no panel opened with the clock held';
+const PAINTED_ON_THE_WAY = 'the canvas paints a panel otherwise on the way than it states';
+
+/**
+ * The panel and backdrop that `control` opens, at each of `TIMES` after they appear and at the end,
+ * as `{ before, frames, end }` of `{ panel, backdrop }`. `{ reason }` where that cannot be told.
+ * The clocks of the canvas and of the page's animations both stand before the pointer moves.
+ */
+async function panelFramesOf(pane, control, by) {
+  const { page, canvas } = pane;
+  const { x, y } = centre(control);
+  const window = { width: pane.width, height: pane.height };
+  // A menu at the pointer opens inside its control. Any other control changes on its own, as by the
+  // fade of its focus ring, which is not its panel.
+  const own = by === 'right' ? null : control;
+  const beside = at => !own || !contains(grown(own, RING), at);
+  await park(page);
+  await pane.settle();
+  await page.evaluate(PANEL_MARK);
+  const rest = canvas ? await pane.capture(wholeOf(pane)) : null;
+  const wait = () => (canvas ? pane.settle() : page.evaluate(FRAMES));
+  const snap = async () => ({ parts: await page.evaluate(panelSnap(canvas ? CANVAS_HIDDEN : '')), ...(canvas && { stated: await page.evaluate(CANVAS_PANEL) }) });
+  const shot = async state => (canvas ? { ...state, image: await pane.capture(wholeOf(pane)) } : state);
+  // Only around the control: a tall canvas takes long to read, and this is asked again and again.
+  const top = Math.max(0, Math.floor(control.y) - NEAR);
+  const near = { x: 0, y: top, width: pane.width, height: Math.min(pane.height - top, Math.ceil(control.height) + 2 * NEAR) };
+  const appeared = async state => state.stated || panelOf(state.parts, own, window).panel >= 0
+    || (canvas && changedPixels(crop(rest, near.x, near.y, near.width, near.height), await pane.capture(near), at => beside({ x: at.x, y: at.y + top })) > OPENED_PIXELS);
+  const press = async () => {
+    const button = by === 'right' ? 'right' : 'left';
+    await mouse(page, 'mousePressed', x, y, { button, buttons: by === 'right' ? 2 : 1, clickCount: 1 });
+    await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
+  };
+  try {
+    if (canvas) await page.evaluate('window.__clock.hold()');
+    await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    await mouse(page, 'mouseMoved', x, y);
+    if (by === 'press' || by === 'right') await press();
+    // A delay before opening can run by a script timer or by the canvas's time, which moves here
+    // until the panel is there: the times are counted from then.
+    let from = 0, found = false;
+    for (const started = Date.now(); !found && (Date.now() - started < 2500 || (canvas && from < 1500));) {
+      await wait();
+      found = await appeared(await snap());
+      if (found) break;
+      if (canvas) await page.evaluate(`window.__clock.at(${from += FRAME})`);
+      await sleep(50);
+      if (by === 'menu' && Date.now() - started > 800) { by = 'press'; await press(); }
+    }
+    if (!found) return { reason: NO_PANEL };
+    await wait();
+    const still = async () => JSON.stringify(await snap());
+    const first = await still();
+    await sleep(100);
+    for (let i = 0; i < 18 && await page.evaluate('window.__timers.size'); i++) await sleep(50);
+    await wait();
+    if (await still() !== first) return { reason: SCRIPTED };
+    const frames = [];
+    for (const ms of TIMES) {
+      let moves = await page.evaluate(ANIMATIONS_AT(ms));
+      if (canvas) moves += await page.evaluate(`window.__clock.at(${from + ms}), window.__clock.asked()`);
+      if (moves || !ms) await wait();
+      frames.push(moves || !ms ? await shot(await snap()) : frames.at(-1));
+    }
+    if (canvas) await page.evaluate(`window.__clock.at(${from + 5000})`);
+    await page.evaluate(ANIMATIONS_END);
+    await wait();
+    const end = await shot(await snap());
+    await sleep(SCRIPT_WAIT);
+    await wait();
+    if (await still() !== JSON.stringify({ parts: end.parts, ...(canvas && { stated: end.stated }) })) return { reason: SCRIPTED };
+    return panelRead({ frames, end }, own, window, rest, { beside, near });
+  } finally {
+    if (canvas) await page.evaluate('window.__clock.release()');
+    await page.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await park(page);
+  }
+}
+
+/** The panel and backdrop of the reads of `panelFramesOf`, as `comparePanels` takes them. */
+function panelRead({ frames, end }, control, window, rest, { beside, near }) {
+  const chosen = panelOf(end.parts, control, window);
+  const box = ({ around, alpha, ...own }) => own;
+  const of = state => ({ ...(state.parts[chosen.panel] && { panel: box(state.parts[chosen.panel]) }),
+    ...(state.parts[chosen.backdrop] && { backdrop: { opacity: shade(state.parts[chosen.backdrop]) } }) });
+  // A backdrop may fade by the alpha of its colour too.
+  const shade = ({ opacity, alpha }) => Math.round((opacity * alpha / end.parts[chosen.backdrop].alpha) * 1000) / 1000;
+  const done = (at, last) => ({ before: {}, frames: at, end: last });
+  // A panel that is elements of the page is read from them, also over a canvas.
+  if (!rest || (!end.stated && chosen.panel >= 0)) return done(frames.map(of), of(end));
+  // The canvas states a box and no opacity: what it paints says whether anything is on the way.
+  const around = end.stated && grown(end.stated, SHADOW);
+  // Most of what is around the panel changed: it lies on a backdrop.
+  const outside = at => !contains(around, at);
+  const covered = around && changedPixels(rest, end.image, outside) > 0.5 * (end.image.width * end.image.height - around.width * around.height);
+  const inside = around && grown(end.stated, -EDGE);
+  // Where the panel and what is behind it would show it on the way.
+  const watched = at => beside(at) && (!around ? contains(near, at) : contains(around, at) ? !contains(inside, at) : covered);
+  if (frames.every(frame => !changedPixels(end.image, frame.image, watched))) {
+    const last = { panel: { ...end.stated, opacity: 1 }, ...(covered && { backdrop: { opacity: 1 } }) };
+    return done(frames.map(() => last), last);
+  }
+  if (!end.stated) return { reason: 'the canvas states no box of a panel, and paints something on the way' };
+  if (frames.every(frame => JSON.stringify(frame.stated) === JSON.stringify(end.stated))) return { reason: PAINTED_ON_THE_WAY };
+  return done(frames.map(frame => ({ ...(frame.stated && { panel: frame.stated }) })), { panel: end.stated });
+}
+
 /**
  * The control of `pane` where its box is too unlike for `findControl`, as a radio that is a row with
  * its label: the same one in order among those that act alike in the row, where both have as many.
@@ -662,84 +792,121 @@ function inOrderControl({ row, acts, nth, of }, pane, controls) {
   return alike.length === of ? alike[nth] : null;
 }
 
-/** The first control of each example that changes in place, clicked, in the light theme: one load of each pane. */
+/** One result of an example that has a control of each kind: in place, and with a panel. */
+function mergedMotion(parts) {
+  // The run counts as out of time by the reason of a result.
+  const late = parts.find(part => part.reason?.endsWith(BUDGET));
+  if (late || parts.length === 1 || parts.every(part => part.reason)) return late ?? parts[0];
+  const reasons = new Map();
+  for (const { reason, count } of parts.flatMap(part => part.notCompared ?? [{ reason: part.reason, count: 1 }])) reasons.set(reason, (reasons.get(reason) ?? 0) + count);
+  return { findings: parts.flatMap(part => part.findings ?? []), notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
+}
+
+/**
+ * The first control of each example that changes in place, clicked, in the light theme: one load of
+ * each pane. Then the first that opens a panel, each in a load of its own: what is open covers the rest.
+ */
 async function motionJob(context, worker, job, out) {
   const { component, theme, renderers, rows } = job;
   const wanted = (renderer, id) => context.wants(renderer, component, id, theme, 'rest');
-  const targets = [], seen = new Map(), frames = new Map();
-  // A control that opens a panel is listed with whatever the example's result is.
-  const state = (renderer, id, result) => out.structure.push({ component, example: id, theme, renderer, state: MOTION, ...result,
-    ...(result.findings && seen.has(id) && { notCompared: [...result.notCompared, { reason: seen.get(id), count: 1 }] }) });
-  for (const pane of ['reference', ...renderers]) {
-    const reference = pane === 'reference';
-    const todo = reference ? targets : targets.filter(t => wanted(pane, t.row.id) && !frames.get(t).reason);
-    if (!reference && !todo.length) continue;
-    const page = await worker.page();
-    // Motion is reduced in every other read, and again once this one is done.
-    const motion = value => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
-    try {
-      await motion('no-preference');
-      let loaded = null;
-      const load = async () => loadPane(context, page, pane, { ...job, clock: true });
-      try { loaded = await load(); }
-      catch (error) {
-        const reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${MOTION}:`);
-        if (reference) for (const renderer of renderers) for (const { id } of rows) { if (wanted(renderer, id)) state(renderer, id, { reason: `reference: ${reason}` }); }
-        else for (const t of todo) state(pane, t.row.id, { reason });
-        if (reference) return;
-        continue;
-      }
-      if (reference) {
-        const controls = await loaded.controls();
-        for (const row of loaded.rows) {
-          const own = controls.filter(c => c.row === row.id);
-          for (const control of own) {
-            const { kind, panel } = await page.evaluate(CHANGES(control.index));
-            if (panel) seen.set(row.id, PANEL_LATER);
-            if (!kind) continue;
-            const alike = own.filter(c => c.acts === control.acts);
-            targets.push({ row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control), acts: control.acts, nth: alike.indexOf(control), of: alike.length });
-            break;
-          }
-        }
-        for (const renderer of renderers) {
-          for (const id of seen.keys()) if (wanted(renderer, id) && !targets.some(t => t.row.id === id)) state(renderer, id, { findings: [], notCompared: [] });
-        }
-      }
-      for (const target of todo) {
-        if (context.expired()) {
-          if (reference) frames.set(target, { reason: BUDGET });
-          else state(pane, target.row.id, { reason: BUDGET });
+  const targets = [], frames = new Map(), results = new Map();
+  const state = (renderer, id, result) => {
+    const key = JSON.stringify([renderer, id]);
+    if (!results.has(key)) results.set(key, []);
+    results.get(key).push(result);
+  };
+  try {
+    for (const pane of ['reference', ...renderers]) {
+      const reference = pane === 'reference';
+      const todo = reference ? targets : targets.filter(t => wanted(pane, t.row.id) && !frames.get(t).reason);
+      if (!reference && !todo.length) continue;
+      const page = await worker.page();
+      // Motion is reduced in every other read, and again once this one is done.
+      const motion = value => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+      try {
+        await motion('no-preference');
+        let loaded = null;
+        const load = async window => loadPane(context, page, pane, { ...job, clock: true, window });
+        const failed = (error, list) => {
+          const reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${MOTION}:`);
+          if (reference) for (const renderer of renderers) for (const { id } of rows) { if (wanted(renderer, id)) state(renderer, id, { reason: `reference: ${reason}` }); }
+          else for (const t of list) state(pane, t.row.id, { reason });
+        };
+        try { loaded = await load(); }
+        catch (error) {
+          failed(error, todo);
+          if (reference) return;
           continue;
         }
-        const id = target.row.id;
-        let got;
-        try {
-          const find = async () => {
-            // An example that opened above it has moved the rows.
-            loaded.rows = (await readPage(loaded, loaded.rows)).rows;
-            const controls = await loaded.controls();
-            return findControl(target, loaded, controls) ?? inOrderControl(target, loaded, controls);
-          };
-          let control = await find();
-          // An example that opened above it can push it out of the window.
-          if (!control || centre(control).y >= loaded.height) {
-            loaded = await load();
-            control = await find();
+        if (reference) {
+          const controls = await loaded.controls();
+          for (const row of loaded.rows) {
+            const own = controls.filter(c => c.row === row.id);
+            const found = {};
+            for (const control of own) {
+              const { kind, panel } = await page.evaluate(CHANGES(control.index));
+              // A tooltip or a hover card may be on a control that names no panel.
+              const opens = panel || (['tooltip', 'hover-card'].includes(component) && !control.picker);
+              const slot = opens ? 'panel' : kind && 'inPlace';
+              // The panel of a language picker is the viewer's: the example's own comes first.
+              if (!slot || (found[slot] && !(found[slot].control.picker && !control.picker))) continue;
+              const alike = own.filter(c => c.acts === control.acts);
+              found[slot] = { row, control, panel: Boolean(opens), index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control), acts: control.acts, nth: alike.indexOf(control), of: alike.length };
+            }
+            targets.push(...Object.values(found));
           }
-          if (!control) throw new PaneError(`control not found in ${PANE_NAMES[pane]}`);
-          got = await framesOf(loaded, id, control);
-        } catch (error) { got = { reason: reasonOf(error, loaded.where) }; }
-        if (context.options.reads && !got.reason) out.reads.set(`${component}/${id}-${theme}-${MOTION}-${pane}`, { component, example: id, theme, state: MOTION, pane, ...got });
-        if (reference) frames.set(target, got);
-        else state(pane, id, got.reason ? { reason: got.reason } : compareMotion(frames.get(target), got));
-      }
-      if (reference) {
-        for (const [target, got] of frames) {
-          if (got.reason) for (const renderer of renderers) { if (wanted(renderer, target.row.id)) state(renderer, target.row.id, { reason: `reference: ${got.reason}` }); }
         }
-      }
-    } finally { if (!page.dead) await motion('reduce'); }
+        const find = async target => {
+          // An example that opened above it has moved the rows.
+          loaded.rows = (await readPage(loaded, loaded.rows)).rows;
+          const controls = await loaded.controls();
+          return findControl(target, loaded, controls) ?? inOrderControl(target, loaded, controls);
+        };
+        // What changes in place is all read from the first load.
+        for (const target of [...todo].sort((a, b) => a.panel - b.panel)) {
+          const id = target.row.id;
+          if (context.expired()) {
+            if (reference) frames.set(target, { reason: BUDGET });
+            else state(pane, id, { reason: BUDGET });
+            continue;
+          }
+          let got;
+          try {
+            // A panel has the reference's window, to have the same room.
+            if (target.panel) loaded = await load(target.window);
+            let control = await find(target);
+            // An example that opened above it, or a lower window, can push it out.
+            if (!control || centre(control).y >= loaded.height) {
+              loaded = await load();
+              control = await find(target);
+            }
+            if (!control) throw new PaneError(`control not found in ${PANE_NAMES[pane]}`);
+            if (reference) target.window = loaded.height;
+            if (target.panel && control.native) throw new PaneError('a native select opens outside the page');
+            got = target.panel ? await panelFramesOf(loaded, control, openedBy(component, target.control)) : await framesOf(loaded, id, control);
+          } catch (error) { got = { reason: reasonOf(error, loaded.where) }; }
+          const what = target.panel ? `${MOTION}-panel` : MOTION;
+          if (context.options.reads && !got.reason) out.reads.set(`${component}/${id}-${theme}-${what}-${pane}`, { component, example: id, theme, state: MOTION, pane, ...got });
+          if (reference) frames.set(target, got);
+          else if (got.reason) state(pane, id, { reason: got.reason });
+          else if (!target.panel) state(pane, id, compareMotion(frames.get(target), got));
+          else {
+            const { findings, notCompared } = comparePanels(frames.get(target), got);
+            state(pane, id, { findings, notCompared: [...notCompared, { reason: CLOSING, count: 1 }] });
+          }
+        }
+        if (reference) {
+          for (const [target, got] of frames) {
+            if (got.reason) for (const renderer of renderers) { if (wanted(renderer, target.row.id)) state(renderer, target.row.id, { reason: `reference: ${got.reason}` }); }
+          }
+        }
+      } finally { if (!page.dead) await motion('reduce'); }
+    }
+  } finally {
+    for (const [key, parts] of results) {
+      const [renderer, id] = JSON.parse(key);
+      out.structure.push({ component, example: id, theme, renderer, state: MOTION, ...mergedMotion(parts) });
+    }
   }
 }
 

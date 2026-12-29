@@ -382,6 +382,16 @@ try {
     assert.deepEqual(second.all, first.all);
   });
 
+  // The reference as the pane, its dialog and backdrop changed.
+  check('a dialog without its animation, and one that takes twice as long, are named', async () => {
+    const parts = '[data-slot="dialog-content"], [data-slot="dialog-overlay"]';
+    for (const [css, words] of [['animation: none !important; transition: none !important', 'jumps to the end at once'], ['animation-duration: 200ms !important', 'takes 200 ms']]) {
+      const got = await run({ components: ['dialog'], renderers: ['dom'], dom: { script: style(`${parts} { ${css} }`) } });
+      const demo = got.structure.find(r => r.state === 'motion' && r.example === 'demo');
+      assert.deepEqual(demo?.findings?.map(describeFinding), ['panel', 'backdrop'].map(part => `${part}, opacity ${words}; the reference takes 100 ms`), demo?.reason);
+    }
+  });
+
   check('a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],
