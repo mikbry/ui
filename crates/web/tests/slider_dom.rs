@@ -784,3 +784,36 @@ fn a_field_mounted_invalid_clears_every_thumb() {
         assert_eq!(input.get_attribute("aria-invalid"), None);
     }
 }
+
+#[wasm_bindgen_test]
+fn a_set_value_snaps_and_takes_no_step_of_its_own() {
+    let page = Page::new(Slider::new().max(100.0).step(10.0).value(50.0));
+    let thumbs = page.thumbs();
+    for (given, shown) in [(51.0, "50"), (49.0, "50"), (56.0, "60"), (61.0, "60")] {
+        page.mount().set_slider_value(thumbs[0], given).unwrap();
+        assert_eq!(page.values(), [shown], "{given}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_set_value_moves_a_controlled_progress() {
+    let page = Page::new(ControlledProgress::new(
+        Progress::new("Upload").show_value(true),
+        Slider::new().max(100.0).step(10.0).value(50.0),
+    ));
+    let bar = page.one("[role=progressbar]");
+    let shown = || {
+        (
+            bar.get_attribute("aria-valuenow").unwrap(),
+            bar.text_content().unwrap(),
+        )
+    };
+    let thumbs = page.thumbs();
+    for (given, value) in [(51.0, "50"), (72.0, "70")] {
+        page.mount().set_slider_value(thumbs[0], given).unwrap();
+        assert_eq!(page.values(), [value], "{given}");
+        let (now, text) = shown();
+        assert_eq!(now, value, "{given}");
+        assert!(text.contains(&format!("{value}%")), "{given}: {text}");
+    }
+}

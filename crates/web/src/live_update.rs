@@ -1171,8 +1171,13 @@ impl DomMount {
             .map_err(|_| DomUpdateError::Busy)?;
         self.dom.check_surface(tree.root())?;
         let owner = slider_owner(&tree, thumb).ok_or(DomUpdateError::UnsupportedScope(thumb))?;
-        // A disabled one stays as it is.
-        ViewInput::dispatch(&mut tree, owner, ViewEvent::Value(thumb, value), 0.);
+        // A disabled one stays as it is. A value that snaps to the present one
+        // is only set: the event would take it as a step.
+        if slider::snaps_to_present(&tree, thumb, value) {
+            slider::set_value(&mut tree, thumb, value);
+        } else {
+            ViewInput::dispatch(&mut tree, owner, ViewEvent::Value(thumb, value), 0.);
+        }
         drop(tree);
         self.sync_view(owner)
     }

@@ -439,6 +439,21 @@ pub fn set_value(tree: &mut AppTree, id: NodeId, value: f32) {
     });
 }
 
+/// Whether [`set_value`] would leave `thumb` at the value it has, for a host
+/// that sends the value on as [`ViewEvent::Value`], which would step instead.
+#[doc(hidden)]
+pub fn snaps_to_present(tree: &AppTree, thumb: NodeId, value: f32) -> bool {
+    let Some(root) = parts::root_of(tree, thumb) else {
+        return false;
+    };
+    let index = tree
+        .binding::<parts::Parts>(root)
+        .and_then(|parts| parts.thumbs.iter().position(|&id| id == thumb));
+    parts::current(tree, root)
+        .zip(index)
+        .is_some_and(|((_, model), index)| model.values().get(index) == Some(&model.snap(value)))
+}
+
 /// Set a value from a fraction of the range. Of a slider with several thumbs,
 /// the nearest one moves.
 pub fn set_fraction(tree: &mut AppTree, id: NodeId, fraction: f32) {
