@@ -31,8 +31,7 @@ const EXCEPTIONS = {};
 // Channel levels out of 255: of a computed colour, and of a canvas pixel.
 const COLOUR_TOLERANCE = 3;
 const PIXEL_TOLERANCE = 6;
-// `inner` is read for the mix in `lineOf` only, and is not compared.
-const OFFSETS = {ring: -2, line: 0, page: -5, inner: 2};
+const OFFSETS = {ring: -2, line: 0, page: -5};
 const viewport = {width: 900, height: 900, deviceScaleFactor: 1, mobile: false};
 const still = {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]};
 
@@ -103,7 +102,7 @@ async function focusRing(row, selector) {
 }
 
 // The pixels at the three offsets from the top edge of `box`, in its middle.
-const sample = box => ({x: Math.floor(box[0] + box[2] / 2) - 2, y: Math.round(box[1]) - 5, width: 5, height: 8});
+const sample = box => ({x: Math.floor(box[0] + box[2] / 2) - 2, y: Math.round(box[1]) - 5, width: 5, height: 6});
 const rowsOf = (data, width) => Object.fromEntries(Object.entries(OFFSETS).map(([name, offset]) => {
   const row = offset - OFFSETS.page;
   // The middle column: further out a circle already curves away.
@@ -188,7 +187,7 @@ async function canvasPixels(cdp, {row}, size) {
     if (!same) await delay(80);
     return same && now;
   }, `${row} canvas paint`);
-  return {...rowsOf(pixels, width), top: found[1]};
+  return rowsOf(pixels, width);
 }
 
 // One browser for a pane in a theme, over the cases `mine`. `reference` holds a
@@ -234,22 +233,10 @@ const shown = value => value ? `rgb ${value.slice(0, 3)} on white, ${value.slice
 const ringText = ring => ring.map(r => `${r.spread}px ${shown(r.colour)}`).join(' + ') || 'none';
 const outlineText = outline => outline ? `${outline.style} ${shown(outline.colour)}` : 'none';
 
-// The browser moves a line to whole pixels. The canvas paints it where the
-// layout puts it, so at a fractional position it covers a part of its row and
-// the ring or the inside shows through the rest, mixed in linear light.
-const toLinear = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-const toLevel = v => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
-function lineOf(expected, got) {
-  const off = got.top - Math.round(got.top);
-  const beside = off < 0 ? got.inner : expected.ring;
-  return expected.line.map((v, i) => toLevel(toLinear(v) * (1 - Math.abs(off)) + toLinear(beside[i]) * Math.abs(off)));
-}
-
 function differences(pane, expected, got) {
   if (pane === 'canvas') {
-    const wanted = {...expected.pixels, line: lineOf(expected.pixels, got)};
-    return ['ring', 'line', 'page'].filter(name => !close(wanted[name], got[name], PIXEL_TOLERANCE))
-      .map(name => [name, `${got[name]}, expected ${wanted[name]}, reference ${expected.pixels[name]}`]);
+    return ['ring', 'line', 'page'].filter(name => !close(expected.pixels[name], got[name], PIXEL_TOLERANCE))
+      .map(name => [name, `${got[name]}, reference ${expected.pixels[name]}`]);
   }
   const found = [];
   if (expected.ring.length !== got.ring.length || expected.ring.some((r, i) => r.spread !== got.ring[i].spread

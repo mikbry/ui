@@ -538,6 +538,7 @@ try {
     'ScrollArea',
     'Toggle: unchecked',
     'Toggle: checked',
+    'slider: ',
     'Checkbox: unchecked',
     'Checkbox: checked',
     'Checkbox: indeterminate',
