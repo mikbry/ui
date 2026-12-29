@@ -577,6 +577,7 @@ struct CanvasApp {
     /// `WalkOutput::scroll_content_widths`.
     scroll_content_widths: HashMap<NodeId, f32>,
     held_bar: Option<scroll_input::HeldBar>,
+    finger_pan: Option<scroll_input::FingerPan>,
     /// Each live `ScrollArea`'s unified border-inset geometry as of the
     /// last rebuild (#513 review round 9), from
     /// `mikui_graphics::walker::WalkOutput::scroll_viewports` — mirrors
@@ -2094,6 +2095,21 @@ impl CanvasApp {
             }
             return;
         }
+        if self.pan_of_another(pointer_id) {
+            return;
+        }
+        let at = Point::new(
+            (x / self.device_pixel_ratio) as f32,
+            (y / self.device_pixel_ratio) as f32,
+        );
+        if self.pan_to(at, pointer_id) {
+            self.pointer.update_cursor_raw(x, y);
+            if buttons & 1 == 0 {
+                self.end_pan(pointer_id);
+            }
+            self.rebuild_and_render();
+            return;
+        }
         if self.view_drag.is_some() {
             if self.drag_pointer_id == Some(pointer_id) {
                 self.pointer.update_cursor_raw(x, y);
@@ -2246,6 +2262,9 @@ impl CanvasApp {
             // Its release never arrived.
             self.let_go_of_bar();
         }
+        if self.pan_refuses(pointer_id) {
+            return;
+        }
         let at = Point::new(
             (x / self.device_pixel_ratio) as f32,
             (y / self.device_pixel_ratio) as f32,
@@ -2371,6 +2390,10 @@ impl CanvasApp {
                 self.pointer.cancel();
                 self.rebuild_and_render();
                 return;
+            }
+            // Nor has the content of an area, which a finger pans.
+            if touch {
+                self.arm_pan(precheck_cursor, pointer_id);
             }
             if let Some((_, panel)) = self.generic_dialog_bounds() {
                 if !rect_contains(panel, precheck_cursor) {
@@ -2554,6 +2577,10 @@ impl CanvasApp {
             let canvas = self.canvas.clone();
             self.begin_overlay_gesture(cursor, pointer_id, touch, canvas.as_ref());
         }
+        // A slider keeps its finger.
+        if touch && self.slider_drag.is_none() {
+            self.arm_pan(cursor, pointer_id);
+        }
         self.rebuild_and_render();
     }
 
@@ -2665,6 +2692,20 @@ impl CanvasApp {
                 self.let_go_of_bar();
                 self.rebuild_and_render();
             }
+            return None;
+        }
+        if self.pan_of_another(pointer_id) {
+            return None;
+        }
+        let at = Point::new(
+            (x / self.device_pixel_ratio) as f32,
+            (y / self.device_pixel_ratio) as f32,
+        );
+        let panned = self.pan_to(at, pointer_id);
+        self.end_pan(pointer_id);
+        if panned {
+            self.pointer.update_cursor_raw(x, y);
+            self.rebuild_and_render();
             return None;
         }
         if self.context_touch_pointer == Some(pointer_id) {
@@ -4659,6 +4700,7 @@ impl CanvasApp {
     fn on_canvas_blur(&mut self) {
         self.finish_view_drag(true);
         let bar_let_go = self.let_go_of_bar();
+        self.finger_pan = None;
         // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
         // arm — cancels any gesture `confirm_dialog` has armed against its
         // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
@@ -4897,6 +4939,7 @@ impl CanvasApp {
         if self.end_bar_of(pointer_id) {
             return;
         }
+        self.end_pan(pointer_id);
         if self.drag_pointer_id == Some(pointer_id) && self.finish_view_drag(true) {
             self.rebuild_and_render();
             return;
@@ -4945,6 +4988,14 @@ impl CanvasApp {
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
         if self.end_bar_of(pointer_id) {
             return;
+        }
+        // The browser took the finger, or the system did: its press is over.
+        if self.finger_pan.is_some() {
+            self.end_pan(pointer_id);
+            if self.armed_pointer_id == Some(pointer_id) {
+                self.clear_overlay_press();
+                self.rebuild_and_render();
+            }
         }
         if self.drag_pointer_id == Some(pointer_id) && self.finish_view_drag(true) {
             self.rebuild_and_render();
@@ -8656,6 +8707,7 @@ pub async fn mount_with_render_mode(
         scroll_content_lens: HashMap::new(),
         scroll_content_widths: HashMap::new(),
         held_bar: None,
+        finger_pan: None,
         scroll_viewports: HashMap::new(),
         layouts: Vec::new(),
         key_pressed_button: None,
@@ -8785,6 +8837,8 @@ pub async fn mount_with_render_mode(
                 app.armed_pointer_id = None;
                 if app.on_context_menu(cursor) {
                     app.context_touch_pointer = Some(pointer_id);
+                    // The hold is the menu's now.
+                    app.finger_pan = None;
                 }
             });
         },
@@ -8902,6 +8956,20 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ =
             canvas.add_event_listener_with_callback("touchstart", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            scroll_input::claim_pan(&app, &event);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let options = web_sys::AddEventListenerOptions::new();
+        options.set_passive(false);
+        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
+            "touchmove",
+            closure.as_ref().unchecked_ref(),
+            &options,
+        );
         closure.forget();
     }
     {

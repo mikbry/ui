@@ -138,8 +138,10 @@ impl CanvasApp {
                 .enumerate()
                 .find(|(_, hit)| hit.node == entry.node && hit.rect == entry.rect);
             let visible = hit.and_then(|(_, hit)| visible_rect(hit, viewport));
-            let scroll_at_link =
-                visible.is_some_and(|rect| self.overlay_scroll_area_at(rect.center()).is_some());
+            let scroll_at_link = visible.is_some_and(|rect| {
+                self.overlay_scroll_area_at(rect.center()).is_some()
+                    && !self.pans_drawn_area(rect.center())
+            });
             let bars: Vec<Rect> = self.scroll_model().tracks_over(entry.node).collect();
             // The plane has no layout size. Sharing the canvas's DOM parent
             // lets it follow ordinary page scrolling without a scroll handler.
@@ -478,6 +480,9 @@ impl Anchor {
                                 event.prevent_default();
                                 return;
                             }
+                            if app.pan_refuses(pointer) {
+                                return;
+                            }
                             if app.links.suppress_touch_click == contact {
                                 app.links.suppress_touch_click = None;
                             }
@@ -499,11 +504,25 @@ impl Anchor {
                                     }
                                 }
                             }
+                            if event.pointer_type() == "touch" {
+                                app.arm_pan(point, pointer);
+                            }
                         }
+                        "pointermove" if app.pan_to(canvas_point(&app.canvas, event), pointer) => {}
                         "pointermove" if app.links.touch_scroll == contact => {
                             app.move_overlay_scroll(canvas_point(&app.canvas, event), pointer);
                         }
                         "pointerleave" | "pointerup" | "pointercancel" | "lostpointercapture" => {
+                            if kind == "pointerup" {
+                                app.pan_to(canvas_point(&app.canvas, event), pointer);
+                                if app.end_pan(pointer) {
+                                    app.links.suppress_touch_click = contact;
+                                }
+                            } else if kind == "pointercancel" {
+                                app.end_pan(pointer);
+                            } else if kind == "lostpointercapture" {
+                                app.keep_pan(pointer);
+                            }
                             if kind != "pointerup" && app.links.hovered == Some(node) {
                                 app.links.hovered = None;
                             }
@@ -543,6 +562,9 @@ impl Anchor {
                 }
             }
         })?;
+        anchor.listen("touchmove", owner, |app, event| {
+            super::scroll_input::claim_pan(app, &event);
+        })?;
         anchor.listen("wheel", owner, |app, event| {
             let Some(event) = event.dyn_ref::<web_sys::WheelEvent>() else {
                 return;
@@ -574,7 +596,7 @@ impl Anchor {
     }
 
     /// See [`super::overlay::claim_swipe`]. Only an anchor in a scrollable
-    /// panel listens, since the browser waits for this before it moves the page.
+    /// panel claims a panel's swipe, since the browser waits for this before it moves the page.
     fn claim_swipes(&mut self, owner: &Weak<RefCell<CanvasApp>>) {
         if !self.claims_swipes {
             self.claims_swipes = self

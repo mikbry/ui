@@ -211,7 +211,7 @@ impl WgpuApp {
         owner.is_some()
     }
 
-    fn resizable_point(&self, position: PhysicalPosition<f64>) -> Point {
+    pub(super) fn resizable_point(&self, position: PhysicalPosition<f64>) -> Point {
         let scale = self.cursor_scale_factor();
         Point::new((position.x / scale) as f32, (position.y / scale) as f32)
     }

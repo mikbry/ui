@@ -97,6 +97,7 @@ async function verifyBars(cdp, path) {
         track: ${axis === 'x' ? '[b.x, b.width]' : '[b.y, b.height]'},
         thumb: ${axis === 'x' ? '[t.x, t.width]' : '[t.y, t.height]'},
         centre: [t.x + t.width / 2, t.y + t.height / 2],
+        middle: [r.x + r.width / 2, r.y + r.height / 2],
         place: [t.x - r.x, t.y - r.y, t.width, t.height],
         pageY: scrollY, roomBelow: page.scrollHeight - innerHeight - scrollY,
         focused: document.activeElement === e,
@@ -200,17 +201,69 @@ async function verifyBars(cdp, path) {
     await scroll(box.centre, 0, by);
     await until('wheel to the page', now => (now.pageY - pageY) * by > 0);
 
-    if (id !== 'demo') continue;
-    await jump(false);
-    box = await until('touch start', now => now.offset === 0);
-    from = box.thumb[0];
-    pageY = box.pageY;
-    await touch('touchStart', box.centre);
-    await touch('touchMove', moved(box.centre, 40));
-    box = await until('touch drag', now => Math.abs(now.thumb[0] - from - 40) <= 1);
-    assert.equal(box.pageY, pageY, `${context} a touch drag leaves the page`);
-    record('touch', box);
-    await touch('touchEnd');
+    async function verifyPan() {
+      // A finger on the content pans it and clicks nothing. The browser keeps
+      // the first pixels of a finger, so the second move is compared.
+      if (!canvas) await evaluate(cdp, `${viewport}.scrollIntoView({block: 'center'})`);
+      await jump(false);
+      box = await until('pan start', now => now.offset === 0);
+      await evaluate(cdp, "window.clicks = 0; addEventListener('click', () => window.clicks++, true)");
+      const [x, y] = box.middle;
+      pageY = box.pageY;
+      const startY = pageY;
+      await touch('touchStart', [x, y]);
+      await touch('touchMove', [x, y - 30]);
+      let last, same = 0;
+      box = await until('pan', now => {
+        same = now.offset === last ? same + 1 : 0;
+        last = now.offset;
+        return now.offset > 0 && same >= 5;
+      });
+      const first = box.offset;
+      await touch('touchMove', [x, y - 60]);
+      box = await until('pan on', now => Math.abs(now.offset - first - 30) <= 1);
+      assert.equal(box.pageY, pageY, `${context} a pan leaves the page`);
+      await touch('touchEnd');
+      assert.equal(await evaluate(cdp, 'window.clicks'), 0, `${context} a pan clicks nothing`);
+      if (id !== 'demo') return;
+
+      // At an edge the finger scrolls the page. The canvas page keeps every
+      // finger for itself, so its default is put back for this step.
+      const touchAction = value => canvas
+        && evaluate(cdp, `document.querySelector('canvas').style.touchAction = '${value}'`);
+      await touchAction('auto');
+      const forward = box.roomBelow > 0;
+      await jump(forward);
+      box = await until('pan edge', now => now.offset === (forward ? now.max : 0));
+      const by = forward ? -120 : 120;
+      const [edgeX, edgeY] = box.middle;
+      pageY = box.pageY;
+      await touch('touchStart', [edgeX, edgeY]);
+      await touch('touchMove', [edgeX, edgeY + by / 2]);
+      await touch('touchMove', [edgeX, edgeY + by]);
+      await until('pan to the page', now => (now.pageY - pageY) * by < 0 && now.offset === box.offset);
+      // A cancelled finger flings nothing.
+      await touch('touchCancel');
+      await touchAction('');
+      // The next steps find the area where it was.
+      await evaluate(cdp, `scrollTo(scrollX, ${startY})`);
+    }
+
+    if (id === 'demo') {
+      await jump(false);
+      box = await until('touch start', now => now.offset === 0);
+      from = box.thumb[0];
+      pageY = box.pageY;
+      await touch('touchStart', box.centre);
+      await touch('touchMove', moved(box.centre, 40));
+      box = await until('touch drag', now => Math.abs(now.thumb[0] - from - 40) <= 1);
+      assert.equal(box.pageY, pageY, `${context} a touch drag leaves the page`);
+      record('touch', box);
+      await touch('touchEnd');
+    }
+    // Last, as it moves the page. The reference page pans as the other DOM
+    // page: the browser does it.
+    if (axis === 'y' && path !== 'viewer-reference/index.html') await verifyPan();
   }
 
   barsMs += performance.now() - started;

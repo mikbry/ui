@@ -1,7 +1,10 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
-//! The wheel and the bars of a canvas `ScrollArea`, with dispatched events.
+//! The wheel, the bars and a finger on a canvas `ScrollArea`, with dispatched
+//! events.
+use mikui_core::components::context_menu::ContextEntry;
 use mikui_core::components::{
-    AlertDialog, Button, Combobox, Dialog, Mikui, ScrollArea, Select, Tabs, TextField, View,
+    AlertDialog, Button, Combobox, ContextMenu, Dialog, Mikui, ScrollArea, Select, Tabs, TextField,
+    View,
 };
 use mikui_graphics::{Point, WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::view_geometry::Frameless;
@@ -33,6 +36,25 @@ export function press(key, modifier) {
     return event.defaultPrevented;
 }
 export function under(x, y) { return document.elementFromPoint(x, y)?.tagName ?? ''; }
+export function element(x, y) { return document.elementFromPoint(x, y); }
+export function finger(target, type, clientX, clientY, pointerId) {
+    target.dispatchEvent(new PointerEvent(type, {clientX, clientY, pointerId, pointerType: 'touch', buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, button: 0, isPrimary: true, bubbles: true, cancelable: true}));
+}
+export function touchMove(target, clientX, clientY, fingers) {
+    const touches = Array.from({length: fingers}, (_, identifier) => new Touch({identifier, target, clientX, clientY}));
+    const event = new TouchEvent('touchmove', {touches, bubbles: true, cancelable: true});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+}
+// Whether the click of a finger reaches the page. It must not leave the test page.
+export function tapReaches(target, pointerId) {
+    let reached = false;
+    const seen = event => { reached = true; event.preventDefault(); };
+    document.addEventListener('click', seen);
+    target.dispatchEvent(new PointerEvent('click', {pointerId, pointerType: 'touch', bubbles: true, cancelable: true}));
+    document.removeEventListener('click', seen);
+    return reached;
+}
 ")]
 extern "C" {
     #[allow(clippy::too_many_arguments)]
@@ -55,8 +77,14 @@ extern "C" {
         buttons: u16,
     ) -> bool;
     fn under(x: f64, y: f64) -> String;
+    fn element(x: f64, y: f64) -> web_sys::Element;
+    fn finger(target: &web_sys::Element, kind: &str, x: f64, y: f64, id: i32);
+    #[wasm_bindgen(js_name = touchMove)]
+    fn touch_move(target: &web_sys::Element, x: f64, y: f64, fingers: u32) -> bool;
     /// A keydown on the focused element; true if it was taken.
     fn press(key: &str, modifier: &str) -> bool;
+    #[wasm_bindgen(js_name = tapReaches)]
+    fn tap_reaches(target: &web_sys::Element, pointer: i32) -> bool;
     #[wasm_bindgen(js_name = arrowDown)]
     fn arrow_down();
 }
@@ -817,4 +845,224 @@ async fn a_dialog_panel_still_moves_down_to_an_area_that_moves_sideways() {
     }
     assert_eq!(page.offsets(inner).0, 258.0);
     assert!(page.offsets(panel).1 > 0.0, "the panel did not move");
+}
+
+/// A finger from `from` by `by`, moved as a browser does: the pointer, then
+/// the touch. Returns whether the browser is kept from panning.
+fn slide(target: &web_sys::Element, from: (f64, f64), by: (f64, f64), id: i32) -> bool {
+    let (x, y) = (from.0 + by.0, from.1 + by.1);
+    finger(target, "pointermove", x, y, id);
+    touch_move(target, x, y, 1)
+}
+
+#[wasm_bindgen_test]
+async fn a_finger_pans_both_axes_and_a_tap_stays_a_tap() {
+    for (direction, sign) in [(Direction::Ltr, 1.0), (Direction::Rtl, -1.0)] {
+        let pressed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = pressed.clone();
+        let area = ScrollArea::new()
+            .class("w-48 h-72")
+            .horizontal_scrollbar()
+            .child(
+                View::new().class("w-125 h-150 shrink-0").child(
+                    Button::new("Press")
+                        .on_press(move || count.set(count.get() + 1))
+                        .class("w-full h-24"),
+                ),
+            );
+        let page = mounted(Mikui::new().child(View::new().direction(direction).child(area))).await;
+        let id = page.areas()[0];
+        // The button is wider than the view.
+        let view = page.bars()[0].viewport;
+        let y = page.center_of(|kind| matches!(kind, NodeKind::Button(_))).1;
+        let at = (view.center().0, y);
+        let canvas: &web_sys::Element = &page.canvas;
+        // 6 px is a tap, and the browser gets nothing to pan with.
+        finger(canvas, "pointerdown", at.0, at.1, 5);
+        slide(canvas, at, (0.0, -6.0), 5);
+        finger(canvas, "pointerup", at.0, at.1 - 6.0, 5);
+        assert_eq!((page.offsets(id), pressed.get()), ((0.0, 0.0), 1));
+        // Towards the inline end and up, from the first move on.
+        finger(canvas, "pointerdown", at.0, at.1, 6);
+        assert!(slide(canvas, at, (-2.0 * sign, -3.0), 6), "{direction:?}");
+        assert!(slide(canvas, at, (-10.0 * sign, -30.0), 6));
+        assert_eq!(page.offsets(id), (10.0, 30.0), "{direction:?}");
+        // A second finger neither pans nor ends the first.
+        finger(canvas, "pointerdown", at.0, at.1, 7);
+        finger(canvas, "pointermove", at.0, at.1 - 80.0, 7);
+        finger(canvas, "pointerup", at.0, at.1 - 80.0, 7);
+        assert_eq!(page.offsets(id), (10.0, 30.0));
+        // Back under the finger's start: no tap any more.
+        slide(canvas, at, (0.0, 0.0), 6);
+        finger(canvas, "pointerup", at.0, at.1, 6);
+        assert_eq!((page.offsets(id), pressed.get()), ((0.0, 0.0), 1));
+        page.click(at);
+        assert_eq!(pressed.get(), 2);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_finger_that_no_area_can_take_stays_the_browsers() {
+    let page = mounted(Mikui::new().child(both_axes())).await;
+    let id = page.areas()[0];
+    let canvas: &web_sys::Element = &page.canvas;
+    let inside = page.bars()[0].viewport.center();
+    // At the top a pull down is the page's, also after the finger turns.
+    finger(canvas, "pointerdown", inside.0, inside.1, 3);
+    assert!(!slide(canvas, inside, (0.0, 3.0), 3));
+    assert!(!slide(canvas, inside, (0.0, -40.0), 3));
+    assert_eq!(page.offsets(id), (0.0, 0.0));
+    finger(canvas, "pointercancel", inside.0, inside.1, 3);
+    // Outside an area, on a bar, and with two fingers.
+    let outside = (500.0, 500.0);
+    finger(canvas, "pointerdown", outside.0, outside.1, 4);
+    assert!(!slide(canvas, outside, (0.0, -40.0), 4));
+    finger(canvas, "pointerup", outside.0, outside.1 - 40.0, 4);
+    finger(canvas, "pointerdown", inside.0, inside.1, 5);
+    assert!(!touch_move(canvas, inside.0, inside.1 - 3.0, 2));
+    finger(canvas, "pointerdown", inside.0 + 20.0, inside.1, 6);
+    finger(canvas, "pointermove", inside.0, inside.1 - 40.0, 5);
+    assert_eq!(page.offsets(id), (0.0, 0.0), "a pinch");
+    finger(canvas, "pointerup", inside.0, inside.1, 5);
+    finger(canvas, "pointerup", inside.0, inside.1, 6);
+    // A cancelled pan stays where it is.
+    finger(canvas, "pointerdown", inside.0, inside.1, 8);
+    assert!(slide(canvas, inside, (0.0, -40.0), 8));
+    finger(canvas, "pointercancel", inside.0, inside.1 - 40.0, 8);
+    finger(canvas, "pointermove", inside.0, inside.1 - 90.0, 8);
+    assert_eq!(page.offsets(id), (0.0, 40.0));
+}
+
+#[wasm_bindgen_test]
+async fn a_finger_pans_from_a_link_without_following_it() {
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-48 h-24")
+            .child(
+                Button::new("Docs")
+                    .link("#docs")
+                    .class("w-full h-12 shrink-0"),
+            )
+            .child(View::new().class("h-150 shrink-0")),
+    );
+    let page = mounted(core).await;
+    let id = page.areas()[0];
+    let at = page.center_of(|kind| matches!(kind, NodeKind::Button(_)));
+    let link = element(at.0, at.1);
+    assert_eq!(link.tag_name(), "A");
+    finger(&link, "pointerdown", at.0, at.1, 9);
+    assert!(slide(&link, at, (0.0, -3.0), 9));
+    assert!(slide(&link, at, (0.0, -12.0), 9));
+    finger(&link, "pointerup", at.0, at.1 - 12.0, 9);
+    assert_eq!(page.offsets(id), (0.0, 12.0));
+    assert!(!tap_reaches(&link, 9), "a pan is no click");
+    let at = (at.0, 10.0);
+    let link = element(at.0, at.1);
+    finger(&link, "pointerdown", at.0, at.1, 10);
+    finger(&link, "pointerup", at.0, at.1, 10);
+    assert!(tap_reaches(&link, 10), "the next tap is one");
+}
+
+#[wasm_bindgen_test]
+async fn a_finger_pans_a_drawn_area_in_a_dialog_once() {
+    let core = Mikui::new().child(Dialog::new("Open", "Title").child(both_axes()));
+    let page = mounted(core).await;
+    page.click(page.center_of(|kind| {
+        matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+    }));
+    let id = page.areas()[0];
+    let at = page
+        .bar(page.bars()[0].viewport.width, true)
+        .viewport
+        .center();
+    let canvas: &web_sys::Element = &page.canvas;
+    finger(canvas, "pointerdown", at.0, at.1, 2);
+    assert!(slide(canvas, at, (0.0, -3.0), 2));
+    for by in [-20.0, -50.0] {
+        slide(canvas, at, (0.0, by), 2);
+        assert_eq!(page.offsets(id), (0.0, -by as f32));
+    }
+    finger(canvas, "pointerup", at.0, at.1 - 50.0, 2);
+    assert_eq!(page.areas(), [id], "the dialog stays open");
+    // And the next tap is heard.
+    page.click((2.0, 2.0));
+    assert!(page.areas().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn a_finger_behind_an_alert_dialog_stays_the_browsers() {
+    let core = Mikui::new()
+        .child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(View::new().class("h-150 shrink-0")),
+        )
+        .child(AlertDialog::new("Delete"));
+    let page = mounted(core).await;
+    let id = page.areas()[0];
+    let at = page.bars()[0].viewport.center();
+    page.click(page.center_of(|kind| {
+        matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+    }));
+    let canvas: &web_sys::Element = &page.canvas;
+    finger(canvas, "pointerdown", at.0, at.1, 4);
+    assert!(!slide(canvas, at, (0.0, -40.0), 4));
+    assert_eq!(page.offsets(id), (0.0, 0.0));
+}
+
+#[wasm_bindgen_test]
+async fn a_hold_that_opens_a_menu_ends_the_pan() {
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-48 h-24")
+            .child(
+                ContextMenu::new("Options")
+                    .entries([ContextEntry::new("Copy")])
+                    .class("w-full shrink-0"),
+            )
+            .child(View::new().class("h-150 shrink-0")),
+    );
+    let page = mounted(core).await;
+    let id = page.areas()[0];
+    let view = page.bars()[0].viewport;
+    let at = (view.center().0, view.y + 12.0);
+    let canvas: &web_sys::Element = &page.canvas;
+    finger(canvas, "pointerdown", at.0, at.1, 4);
+    let held = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window()
+            .unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 600)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(held).await.unwrap();
+    assert_eq!(page.areas().len(), 1);
+    assert!(
+        !slide(canvas, at, (0.0, -40.0), 4),
+        "the menu has the finger"
+    );
+    assert_eq!(page.offsets(id), (0.0, 0.0));
+    finger(canvas, "pointerup", at.0, at.1 - 40.0, 4);
+}
+
+#[wasm_bindgen_test]
+async fn a_pan_from_a_link_that_leaves_the_view_ends() {
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-48 h-24")
+            .child(Button::new("Docs").link("#docs").class("w-full shrink-0"))
+            .child(View::new().class("h-150 shrink-0")),
+    );
+    let page = mounted(core).await;
+    let id = page.areas()[0];
+    let at = page.center_of(|kind| matches!(kind, NodeKind::Button(_)));
+    let link = element(at.0, at.1);
+    finger(&link, "pointerdown", at.0, at.1, 9);
+    assert!(slide(&link, at, (0.0, -60.0), 9));
+    // The capture cannot move here, and no release will come.
+    finger(&link, "lostpointercapture", at.0, at.1 - 60.0, 9);
+    let canvas: &web_sys::Element = &page.canvas;
+    let from = (at.0, at.1 + 60.0);
+    finger(canvas, "pointerdown", from.0, from.1, 10);
+    slide(canvas, from, (0.0, -20.0), 10);
+    assert_eq!(page.offsets(id), (0.0, 80.0));
 }

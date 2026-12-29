@@ -1098,6 +1098,10 @@ impl CanvasApp {
             return;
         }
         let scroll = self.overlay_scroll_area_at(point);
+        // A drawn area is panned by its own rule, not as a panel's.
+        if touch && scroll.is_some() && self.pans_drawn_area(point) {
+            return;
+        }
         let press = if let Some(area) = scroll.filter(|_| touch) {
             Press::Scroll(TouchScroll {
                 target: ScrollTarget::Area {

@@ -1,4 +1,4 @@
-//! Where a wheel, a press, a drag and a key go among scroll areas, and how
+//! Where a wheel, a press, a drag, a finger and a key go among scroll areas, and how
 //! focus moves them sideways. Both canvas hosts ask here; bar geometry comes from [`AreaBar`].
 //!
 //! "Frameless" is a built-in panel's area: it keeps its vertical wheel and
@@ -16,6 +16,67 @@ use crate::types::{rect_contains, rect_contains_rounded, CornerRadii, Point, Rec
 
 /// Less than this left to scroll is the edge.
 const EDGE_PX: f32 = 0.5;
+
+/// A finger that moves no further than this is still a tap.
+const PAN_SLOP_PX: f32 = 8.0;
+
+/// A finger that went down on an area's content. It pans the content once it
+/// is further than a tap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pan {
+    start: Point,
+    state: PanState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PanState {
+    Pressed,
+    /// Taken from the browser, which would pan the page.
+    Claimed,
+    /// Who takes each axis, and its offset when the pan began.
+    Panning {
+        x: Option<(NodeId, f32)>,
+        y: Option<(NodeId, f32)>,
+    },
+    /// The finger stays what it was.
+    Refused,
+}
+
+impl Pan {
+    /// Where the finger went down.
+    pub fn start(&self) -> Point {
+        self.start
+    }
+
+    pub fn panning(&self) -> bool {
+        matches!(self.state, PanState::Panning { .. })
+    }
+
+    /// The finger will not pan, as with a second one before it does.
+    pub fn refuse(&mut self) {
+        self.state = PanState::Refused;
+    }
+}
+
+/// What a move of a panning finger asks for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Panned {
+    /// This move began the pan: the press it came from counts no more.
+    pub began: bool,
+    /// An area and its new offset.
+    pub x: Option<(NodeId, f32)>,
+    pub y: Option<(NodeId, f32)>,
+}
+
+/// The smaller axis of a diagonal is dropped when nobody can take the larger
+/// one: whether that is so.
+fn larger_is_left((x, y): (f32, f32), x_taken: bool, y_taken: bool) -> bool {
+    if x.abs() > y.abs() {
+        !x_taken
+    } else {
+        y != 0.0 && !y_taken
+    }
+}
 
 /// The last walk's scroll areas.
 #[derive(Clone, Copy)]
@@ -460,16 +521,117 @@ impl ScrollAreas<'_> {
             x: taken_x,
             y: taken_y,
         };
-        // The smaller axis is dropped when nobody can take the larger one. A
-        // built-in panel reads its `y` whatever `x` is.
-        if x.abs() > y.abs() && wheel.x.is_none() {
-            if !matches!(wheel.y, WheelY::Frameless(_)) {
+        // A built-in panel reads its `y` whatever `x` is.
+        let taken_y = wheel.y != WheelY::Nobody;
+        if larger_is_left((x, y), wheel.x.is_some(), taken_y) {
+            if x.abs() <= y.abs() {
+                wheel.x = None;
+            } else if !matches!(wheel.y, WheelY::Frameless(_)) {
                 wheel.y = WheelY::Nobody;
             }
-        } else if y.abs() >= x.abs() && y != 0.0 && wheel.y == WheelY::Nobody {
-            wheel.x = None;
         }
         wheel
+    }
+
+    /// A finger down at `point`. `None` on a bar, which takes its own press,
+    /// and where the innermost area is a built-in panel's.
+    pub fn pan_at(
+        &self,
+        point: Point,
+        allowed: impl Fn(NodeId) -> bool,
+        bars: impl Fn(NodeId) -> bool,
+    ) -> Option<Pan> {
+        if self.bar_at(point, bars).is_some() {
+            return None;
+        }
+        let area = self.area_at(point, &allowed)?;
+        (!self.frameless(area)).then_some(Pan {
+            start: point,
+            state: PanState::Pressed,
+        })
+    }
+
+    /// Whether the browser must leave this move of the finger to the areas.
+    /// Asked before the browser starts its own pan, which it never gives back,
+    /// so the first move answers for the whole gesture.
+    pub fn claim_pan(&self, pan: &mut Pan, point: Point, allowed: impl Fn(NodeId) -> bool) -> bool {
+        if pan.state == PanState::Pressed && point != pan.start {
+            pan.state = match self.takers(pan.start, point, &allowed) {
+                (None, None) => PanState::Refused,
+                _ => PanState::Claimed,
+            };
+        }
+        matches!(pan.state, PanState::Claimed | PanState::Panning { .. })
+    }
+
+    /// The finger is at `point`. The content stays under it.
+    pub fn pan(
+        &self,
+        pan: &mut Pan,
+        point: Point,
+        allowed: impl Fn(NodeId) -> bool,
+    ) -> Option<Panned> {
+        let (dx, dy) = (point.x - pan.start.x, point.y - pan.start.y);
+        let began = matches!(pan.state, PanState::Pressed | PanState::Claimed);
+        if began {
+            if dx.hypot(dy) <= PAN_SLOP_PX {
+                return None;
+            }
+            let (x, y) = self.takers(pan.start, point, &allowed);
+            pan.state = match (x, y) {
+                (None, None) => PanState::Refused,
+                _ => PanState::Panning { x, y },
+            };
+        }
+        let PanState::Panning { x, y } = pan.state else {
+            return None;
+        };
+        // Sizes are read again at each move. An area that is gone stays still.
+        let to = |taker: Option<(NodeId, f32)>, axis, by: f32| {
+            let (id, from) = taker?;
+            let mut state = self.extent(id, axis).filter(|_| self.is_area(id))?.state;
+            state.scroll_to(from + by);
+            Some((id, state.offset()))
+        };
+        let towards = x.map_or(1.0, |(id, _)| self.towards(id));
+        Some(Panned {
+            began,
+            x: to(x, BarAxis::Horizontal, -towards * dx),
+            y: to(y, BarAxis::Vertical, -dy),
+        })
+    }
+
+    /// Who would take each axis of a finger going from `start` to `point`, with
+    /// its offset now.
+    #[allow(clippy::type_complexity)]
+    fn takers(
+        &self,
+        start: Point,
+        point: Point,
+        allowed: &impl Fn(NodeId) -> bool,
+    ) -> (Option<(NodeId, f32)>, Option<(NodeId, f32)>) {
+        let Some(first) = self.area_at(start, allowed) else {
+            return (None, None);
+        };
+        // The content goes with the finger, so the offsets go against it.
+        let (x, y) = (start.x - point.x, start.y - point.y);
+        let offset =
+            |offsets: &HashMap<NodeId, f32>, id| (id, offsets.get(&id).copied().unwrap_or(0.0));
+        let taken_x = self
+            .sideways(first, x, false, allowed)
+            .map(|(id, _)| offset(self.offsets_x, id));
+        // A built-in panel ends the way up, whether it can move or not.
+        let mut ended = false;
+        let taken_y = self
+            .way_up(first, allowed)
+            .take_while(|&id| !std::mem::replace(&mut ended, self.frameless(id)))
+            .find(|&id| self.moved(id, BarAxis::Vertical, y, false).is_some())
+            .map(|id| offset(self.offsets_y, id));
+        if larger_is_left((x, y), taken_x.is_some(), taken_y.is_some()) {
+            (None, None)
+        } else {
+            (taken_x, taken_y)
+        }
     }
 }
 
@@ -638,6 +800,100 @@ mod tests {
                 .model()
                 .wheel(point, (20.0, 10.0), false, |_| false, |_| false);
             assert_eq!(refused, Wheel::default());
+        }
+    }
+
+    fn pan(walked: &Walked, from: (f32, f32), to: (f32, f32)) -> Option<Panned> {
+        let model = walked.model();
+        let point = |(x, y)| Point::new(x, y);
+        let mut pan = model.pan_at(point(from), |_| true, |_| true)?;
+        model.pan(&mut pan, point(to), |_| true)
+    }
+
+    #[test]
+    fn a_finger_pans_after_eight_pixels_by_the_direction_of_the_screen() {
+        for (direction, sign) in [(Direction::Ltr, 1.0), (Direction::Rtl, -1.0)] {
+            let mut walked = Walked::new(direction, (192.0, 288.0), (500.0, 600.0));
+            let id = walked.areas[0].0;
+            walked.offsets_x.insert(id, 100.0);
+            walked.offsets_y.insert(id, 100.0);
+            assert_eq!(pan(&walked, (90.0, 90.0), (90.0, 82.0)), None, "a tap");
+            let moved = pan(&walked, (90.0, 90.0), (70.0, 60.0)).expect("a pan");
+            assert!(moved.began);
+            assert_eq!(moved.x, Some((id, 100.0 + sign * 20.0)));
+            assert_eq!(moved.y, Some((id, 130.0)));
+            // A bar takes its own press.
+            let bar_x = if sign > 0.0 { 186.0 } else { 6.0 };
+            assert_eq!(pan(&walked, (bar_x, 90.0), (bar_x, 60.0)), None);
+        }
+    }
+
+    #[test]
+    fn who_pans_is_decided_once_and_an_edge_takes_nothing() {
+        // Nothing to scroll sideways, 314 down.
+        let mut walked = Walked::new(Direction::Ltr, (192.0, 288.0), (190.0, 600.0));
+        let id = walked.areas[0].0;
+        let at = |x, y| Point::new(x, y);
+        let model = walked.model();
+        let new_pan = || model.pan_at(at(90.0, 90.0), |_| true, |_| true).unwrap();
+        // Down at the top: the page's, also if the finger then turns.
+        let mut finger = new_pan();
+        assert!(!model.claim_pan(&mut finger, at(90.0, 91.0), |_| true));
+        assert_eq!(model.pan(&mut finger, at(90.0, 40.0), |_| true), None);
+        // Mostly sideways: the smaller axis does not scroll either.
+        assert!(!model.claim_pan(&mut new_pan(), at(60.0, 80.0), |_| true));
+        let mut finger = new_pan();
+        assert!(model.claim_pan(&mut finger, at(90.0, 89.0), |_| true));
+        assert!(!finger.panning());
+        let moved = model.pan(&mut finger, at(90.0, 70.0), |_| true).unwrap();
+        assert_eq!((moved.x, moved.y), (None, Some((id, 20.0))));
+        // Back past the start, and past the other edge: clamped, not refused.
+        for (y, offset) in [(150.0, 0.0), (-900.0, 314.0)] {
+            let moved = model.pan(&mut finger, at(90.0, y), |_| true).unwrap();
+            assert_eq!((moved.began, moved.y), (false, Some((id, offset))));
+        }
+        assert_eq!(model.pan_at(at(90.0, 90.0), |_| false, |_| false), None);
+        walked.core.tree_mut().set_presentation(id, Frameless);
+        assert_eq!(
+            walked.model().pan_at(at(90.0, 90.0), |_| true, |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn a_finger_at_the_inner_edge_pans_the_area_around() {
+        for frameless in [false, true] {
+            let mut core = Mikui::new().child(ScrollArea::new().child(ScrollArea::new()));
+            let ids: Vec<NodeId> = core
+                .tree()
+                .nodes()
+                .filter(|node| matches!(node.kind, NodeKind::ScrollArea(_)))
+                .map(|node| node.id)
+                .collect();
+            let (outer, inner) = (ids[0], ids[1]);
+            if frameless {
+                core.tree_mut().set_presentation(outer, Frameless);
+            }
+            let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0));
+            let areas = [(inner, rect), (outer, rect)];
+            let viewport = ScrollAreaViewport::new(rect, 0.0, 0.0);
+            let viewports = [(inner, viewport), (outer, viewport)].into();
+            let heights = [(inner, 300.0), (outer, 300.0)].into();
+            let (widths, offsets_x) = (HashMap::new(), HashMap::new());
+            let offsets_y = [(inner, 200.0)].into();
+            let model = ScrollAreas {
+                tree: core.tree(),
+                areas: &areas,
+                viewports: &viewports,
+                heights: &heights,
+                widths: &widths,
+                offsets_y: &offsets_y,
+                offsets_x: &offsets_x,
+            };
+            let start = Point::new(50.0, 50.0);
+            let mut finger = model.pan_at(start, |_| true, |_| true).expect("the inner");
+            let moved = model.pan(&mut finger, Point::new(50.0, 30.0), |_| true);
+            assert_eq!(moved.and_then(|moved| moved.y), Some((outer, 20.0)));
         }
     }
 

@@ -1,7 +1,7 @@
-//! Wheel and bars of the `ScrollArea`s. Who takes what is asked from
+//! Wheel, bars and finger pan of the `ScrollArea`s. Who takes what is asked from
 //! [`mikui_graphics::scroll_input`], as native windows do.
 
-use mikui_graphics::scroll_input::{BarAxis, BarDrag, BarHit, ScrollAreas, WheelY};
+use mikui_graphics::scroll_input::{BarAxis, BarDrag, BarHit, Pan, ScrollAreas, WheelY};
 
 use super::*;
 
@@ -10,6 +10,29 @@ use super::*;
 pub(super) struct HeldBar {
     pub(super) pointer: i32,
     drag: Option<BarDrag>,
+}
+
+/// The finger that may pan, and where it is.
+#[derive(Clone, Copy)]
+pub(super) struct FingerPan {
+    pointer: i32,
+    at: Point,
+    pan: Pan,
+}
+
+/// The canvas's and the links' `touchmove`. Preventing the default keeps the
+/// browser from panning the page; where no area takes the finger, it stays
+/// the browser's. Not passive.
+pub(super) fn claim_pan(app: &RefCell<CanvasApp>, event: &web_sys::Event) {
+    let one_finger = event
+        .dyn_ref::<web_sys::TouchEvent>()
+        .is_some_and(|event| event.touches().length() == 1);
+    if one_finger
+        && event.cancelable()
+        && app.try_borrow_mut().is_ok_and(|mut app| app.claims_pan())
+    {
+        event.prevent_default();
+    }
 }
 
 impl CanvasApp {
@@ -101,6 +124,138 @@ impl CanvasApp {
                 .pointer
                 .cursor_logical(self.device_pixel_ratio)
                 .is_some_and(|point| self.bar_under(point).is_some())
+    }
+
+    /// Whether a finger at `point` would pan a drawn area, not a built-in
+    /// panel's.
+    pub(super) fn pans_drawn_area(&self, point: Point) -> bool {
+        self.pan_under(point).is_some()
+    }
+
+    fn pan_under(&self, point: Point) -> Option<Pan> {
+        if self.under_popup(point) {
+            return None;
+        }
+        let dialog = self.generic_dialog_bounds().map(|(trigger, _)| trigger);
+        self.scroll_model().pan_at(
+            point,
+            // Content has no hit entry for an alert dialog's gate, as a bar.
+            |id| self.bar_allowed(id, point, dialog),
+            |id| self.bar_allowed(id, point, dialog),
+        )
+    }
+
+    /// A finger went down at `point`.
+    pub(super) fn arm_pan(&mut self, point: Point, pointer: i32) {
+        if self.finger_pan.is_none() {
+            self.finger_pan = self.pan_under(point).map(|pan| FingerPan {
+                pointer,
+                at: point,
+                pan,
+            });
+        }
+    }
+
+    /// Another pointer goes down. Returns whether it is to be ignored: a
+    /// second finger does not pan, and before the first one does it is a pinch.
+    pub(super) fn pan_refuses(&mut self, pointer: i32) -> bool {
+        match &mut self.finger_pan {
+            Some(held) if held.pointer != pointer => {
+                let panning = held.pan.panning();
+                if !panning {
+                    held.pan.refuse();
+                }
+                panning
+            }
+            // Its release never arrived.
+            _ => {
+                self.finger_pan = None;
+                false
+            }
+        }
+    }
+
+    /// Whether another pointer's finger is panning: `pointer` does nothing.
+    pub(super) fn pan_of_another(&self, pointer: i32) -> bool {
+        self.finger_pan
+            .is_some_and(|held| held.pointer != pointer && held.pan.panning())
+    }
+
+    fn claims_pan(&mut self) -> bool {
+        let Some(mut held) = self.finger_pan else {
+            return false;
+        };
+        let start = held.pan.start();
+        let dialog = self.generic_dialog_bounds().map(|(trigger, _)| trigger);
+        let claimed = self.scroll_model().claim_pan(&mut held.pan, held.at, |id| {
+            self.bar_allowed(id, start, dialog)
+        });
+        self.finger_pan = Some(held);
+        claimed
+    }
+
+    /// The finger of `pointer` is at `point`. Returns whether it is panning:
+    /// the move is then the pan's alone.
+    pub(super) fn pan_to(&mut self, point: Point, pointer: i32) -> bool {
+        let Some(mut held) = self.finger_pan.filter(|held| held.pointer == pointer) else {
+            return false;
+        };
+        held.at = point;
+        let start = held.pan.start();
+        let dialog = self.generic_dialog_bounds().map(|(trigger, _)| trigger);
+        let panned = self.scroll_model().pan(&mut held.pan, point, |id| {
+            self.bar_allowed(id, start, dialog)
+        });
+        self.finger_pan = Some(held);
+        if let Some(panned) = panned {
+            if panned.began {
+                self.drop_press(pointer);
+            }
+            if let Some((id, offset)) = panned.x {
+                self.interaction.scroll_offsets_x.insert(id, offset);
+            }
+            if let Some((id, offset)) = panned.y {
+                self.interaction.scroll_offsets.insert(id, offset);
+                self.list_wheeled();
+            }
+        }
+        held.pan.panning()
+    }
+
+    /// The element the finger of `pointer` was on lost it, as a link that
+    /// scrolls out of sight does. The canvas takes it, or no release would
+    /// come and every other pointer would stay ignored.
+    pub(super) fn keep_pan(&mut self, pointer: i32) {
+        let panning = self
+            .finger_pan
+            .is_some_and(|held| held.pointer == pointer && held.pan.panning());
+        if panning && self.canvas.set_pointer_capture(pointer).is_err() {
+            self.finger_pan = None;
+        }
+    }
+
+    /// The press of a finger that pans counts no more: no click, no swipe.
+    fn drop_press(&mut self, pointer: i32) {
+        self.overlay.cancel(pointer);
+        self.pointer.cancel();
+        self.pointer_press_active = false;
+        self.armed_pointer_id = None;
+        self.swipe_start = None;
+        self.interaction.text_field_drag = None;
+        self.interaction.text_field_click_gesture = None;
+        if self.drag_pointer_id == Some(pointer) {
+            self.drag_pointer_id = None;
+        }
+    }
+
+    /// The finger of `pointer` is gone. Returns whether it was panning; a
+    /// cancelled pan stays where it is.
+    pub(super) fn end_pan(&mut self, pointer: i32) -> bool {
+        let Some(held) = self.finger_pan.filter(|held| held.pointer == pointer) else {
+            return false;
+        };
+        self.finger_pan = None;
+        held.pan.panning()
     }
 
     pub(super) fn press_bar(&mut self, hit: BarHit, point: Point, pointer: i32) {
