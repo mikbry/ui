@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use mikui_runtime::rich_text::{InlineStyle, RichText};
 use mikui_text::bidi::{bidi_class, reorder_visual, BaseDirection, BidiClass, BidiInfo};
+use mikui_text::system_fonts::parts_depend_on_whole;
 use mikui_text::wrap::{is_rich_wrap_whitespace, wrap_rich_width_based};
 use mikui_text::{
     may_break_before, wrap_clusters, FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextCluster,
@@ -263,26 +264,37 @@ impl PreparedRichText {
                 (range, spec)
             })
             .collect();
-        // The fragments first, as plain text is laid out. A style changes
-        // neither direction nor language, so once one comes back in clusters,
-        // a text system that lays those out is asked for all parts at once.
+        // A style changes neither direction nor language. Where the
+        // characters show that a part alone could differ from the whole, a
+        // text system that lays out clusters is asked for all parts before any
+        // of them. Otherwise the fragments come first, as plain text is laid
+        // out, and it is asked once one of them comes back in clusters. It is
+        // asked only once.
+        let mut asked = parts_depend_on_whole(source);
+        let mut shaped = if asked {
+            system.layout_parts(source, &spec, &parts)
+        } else {
+            None
+        };
         let mut fragments = Vec::new();
-        let (mut offset, mut asked, mut shaped) = (0, false, None);
-        'spans: for ((span, ..), (_, part_spec)) in spans.iter().zip(&parts) {
-            for (index, text) in span.split('\n').enumerate() {
-                offset += usize::from(index > 0);
-                if !text.is_empty() {
-                    let fragment = Fragment::shape(system, text, offset, part_spec);
-                    if fragment.clusters.is_some() && !asked {
-                        asked = true;
-                        shaped = system.layout_parts(source, &spec, &parts);
-                        if shaped.is_some() {
-                            break 'spans;
+        if shaped.is_none() {
+            let mut offset = 0;
+            'spans: for ((span, ..), (_, part_spec)) in spans.iter().zip(&parts) {
+                for (index, text) in span.split('\n').enumerate() {
+                    offset += usize::from(index > 0);
+                    if !text.is_empty() {
+                        let fragment = Fragment::shape(system, text, offset, part_spec);
+                        if fragment.clusters.is_some() && !asked {
+                            asked = true;
+                            shaped = system.layout_parts(source, &spec, &parts);
+                            if shaped.is_some() {
+                                break 'spans;
+                            }
                         }
+                        fragments.push(fragment);
                     }
-                    fragments.push(fragment);
+                    offset += text.chars().count();
                 }
-                offset += text.chars().count();
             }
         }
         if let Some(shaped) = shaped {

@@ -498,8 +498,9 @@ pub trait TextSystem: Send + Sync + 'static {
     /// `source` would have as plain text. Nothing is wrapped or ordered across
     /// parts. `None`, the default, when neither plain `source` nor a part is
     /// laid out in clusters: the caller then lays the parts out one by one.
-    /// A caller that has laid the parts out already need only ask once one of
-    /// them came back with clusters.
+    /// A caller that lays the parts out itself asks first when
+    /// [`parts_depend_on_whole`](crate::system_fonts::parts_depend_on_whole),
+    /// and otherwise need only ask once one of them came back with clusters.
     fn layout_parts(
         &self,
         source: &str,
