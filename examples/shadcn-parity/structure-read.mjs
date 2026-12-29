@@ -18,7 +18,7 @@ export function domRows(ids) {
 }
 
 // Runs in the page, on its elements.
-function readDom(parse, paintedStyle, skip, opened) {
+function readDom(parse, paintedStyle, skip, opened, overlay) {
   const colour = (value, opacity) => {
     const [r, g, b, a] = parse([value])[0];
     return [...[r, g, b].map(v => Math.round(v * 255)), Math.round(a * opacity * 1000) / 1000];
@@ -286,8 +286,66 @@ function readDom(parse, paintedStyle, skip, opened) {
     if (r.height > opened.height + 16 || (control.localName !== 'input' && (opened.x - r.x > 12 || r.right - opened.x - opened.width > 12))) break;
     if (s.borderTopStyle !== 'none' && parseFloat(s.borderTopWidth) > 0 && painted(s.borderTopColor)) field = box(r);
   }
+  // The boxes that scroll, one entry for each axis, with the scrollbar there is: one that the page
+  // paints as elements, or the browser's own. `box` is the inside of the borders.
+  const inside = el => {
+    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+    const [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(s[`border${side}Width`]) || 0);
+    return { x: r.x + left, y: r.y + top, width: r.width - left - right, height: r.height - top - bottom, top, right, bottom, left };
+  };
+  const inner = ({ x, y, width, height }) => ({ x, y, width, height });
+  const AXES = { y: ['height', 'width', 'Height', 'Width'], x: ['width', 'height', 'Width', 'Height'] };
+  const scrolls = [], elements = new Map();
+  for (const bar of document.querySelectorAll('[data-slot$="scrollbar"]')) {
+    const owner = bar.closest('[data-slot="scroll-area"]') ?? bar.parentElement;
+    if (!shown(bar) || !placed(bar)) continue;
+    const axis = bar.dataset.orientation === 'horizontal' ? 'x' : 'y';
+    const view = owner.querySelector('[data-slot="scroll-area-viewport"]') ?? owner;
+    const thumb = bar.querySelector('[data-slot$="thumb"]');
+    const [, across, , Across] = AXES[axis];
+    const box = inside(owner);
+    elements.set(owner, `${elements.get(owner) ?? ''}${axis}`);
+    scrolls.push({
+      box: inner(box), axis, bar: true, track: inner(bar.getBoundingClientRect()), ...(thumb && { thumb: inner(thumb.getBoundingClientRect()) }),
+      room: box[across] - view[`client${Across}`],
+    });
+  }
+  for (const el of document.querySelectorAll('body *')) {
+    if (el instanceof SVGElement) continue;
+    const s = getComputedStyle(el);
+    for (const [axis, [along, across, Along, Across]] of Object.entries(AXES)) {
+      const overflow = axis === 'y' ? s.overflowY : s.overflowX;
+      if (!['auto', 'scroll'].includes(overflow) || el[`scroll${Along}`] - el[`client${Along}`] <= 1 || !shown(el) || !placed(el)) continue;
+      const owner = el.matches('[data-slot="scroll-area-viewport"]') ? el.closest('[data-slot="scroll-area"]') ?? el : el;
+      if (elements.get(owner)?.includes(axis)) continue;
+      const box = inside(el), borders = axis === 'y' ? box.left + box.right : box.top + box.bottom;
+      const gutter = Math.max(0, el[`offset${Across}`] - el[`client${Across}`] - borders);
+      // A browser that draws its bars over the content gives them no gutter.
+      const bar = s.scrollbarWidth !== 'none' && (gutter > 0 || overlay);
+      const entry = { box: inner(inside(owner)), axis, bar, room: gutter };
+      if (bar && gutter > 0) {
+        // Where `client` starts after the border, a bar is before the content.
+        const before = (axis === 'y' ? el.clientLeft - box.left : el.clientTop - box.top) > 0;
+        const length = el[`client${Along}`], at = axis === 'y' ? 'x' : 'y', from = axis === 'y' ? 'y' : 'x';
+        entry.track = { [at]: box[at] + (before ? 0 : box[across] - gutter), [from]: box[from], [across]: gutter, [along]: length };
+      }
+      scrolls.push(entry);
+    }
+  }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, ...(opened && { panel, ...(field && { field }) }) };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, scrolls, ...(opened && { panel, ...(field && { field }) }) };
+}
+
+/**
+ * Which bars the browser of the page draws: `classic` ones beside the content,
+ * or `overlay` ones over it. Runs in the page.
+ */
+function barKind() {
+  const probe = document.body.appendChild(document.createElement('div'));
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:100px;height:100px;overflow:scroll';
+  const kind = probe.offsetWidth > probe.clientWidth ? 'classic' : 'overlay';
+  probe.remove();
+  return kind;
 }
 
 // Runs in the canvas page: what the canvas paints.
@@ -333,12 +391,16 @@ function readCanvas(api) {
   const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
     ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
     ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
-  return { rows, texts, controls, panel: overlay ? place(overlay) : null };
+  // The bars as the painter drew them. Null on a build that does not state them.
+  const scrolls = api.debug_scrollbars && JSON.parse(api.debug_scrollbars()).map(({ box, track, thumb }) => ({
+    box: place(box), axis: track.height >= track.width ? 'y' : 'x', bar: true, track: place(track), thumb: place(thumb),
+  }));
+  return { rows, texts, controls, scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
 }
 
-const DOM = (skip, opened) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)})`;
+const DOM = (skip, opened, overlay) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay})`;
 // The rows with the texts and controls: opening or choosing can move and grow a row.
-const DOM_PAGE = (ids, opened) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened)} })`;
+const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay)} })`;
 
 /**
  * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
@@ -346,21 +408,26 @@ const DOM_PAGE = (ids, opened) => `({ rows: (${domRows})(${JSON.stringify(ids)})
  * box of the control that was opened, it also states that box, the box of its
  * `panel` and the `window`, and `atPointer` of a control that opens at the pointer.
  * On the DOM the box is that of the control's field, as the canvas states it.
+ * `scrolls` are the boxes that scroll and their bars. With `bars`, which needs a
+ * browser that shows its own, it also states their `barKind`.
  */
-export async function readPage(pane, rows, control = null) {
+export async function readPage(pane, rows, control = null, { bars = false } = {}) {
   const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
   const open = opened && { opened, ...(control.atPointer && { atPointer: true }), window: { width: pane.width, height: pane.height } };
+  const kind = bars && await pane.page.evaluate(`(${barKind})()`);
+  const overlay = kind === 'overlay';
   if (!pane.canvas) {
-    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened));
+    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay));
     // A control that opens at the pointer was pressed in its own middle.
-    return { ...page, ...open, ...(field && !control.atPointer && { opened: field }) };
+    return { ...page, ...open, ...(kind && { barKind: kind }), ...(field && !control.atPointer && { opened: field }) };
   }
   const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
-  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened));
+  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened, overlay));
   return {
     canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls],
+    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(kind && { barKind: kind }),
     // What the canvas has no overlay for is the page's own, as the calendar of a Date Picker.
     ...(open && { ...open, panel: canvas.panel ?? over.panel }),
   };

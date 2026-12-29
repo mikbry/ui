@@ -18,7 +18,7 @@ import {
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
 import { domRows, readPage } from './structure-read.mjs';
-import { compareStructure, exampleRead, structureSection } from './viewer-structure.mjs';
+import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
@@ -153,6 +153,10 @@ const RECORD_ADAPTER = `if (navigator.gpu) {
   };
 }`;
 
+// The page's own bar would make a pane narrower than the others.
+const NO_PAGE_BAR = `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'),
+  { textContent: 'html{scrollbar-width:none!important}' })));`;
+
 const NO_CARET = `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'),
   { textContent: '*{caret-color:transparent!important}' })));`;
 
@@ -174,11 +178,15 @@ const POPUP_BOX = `(() => {
 
 // ---- one browser ----
 
-async function openBrowser({ withPage, evaluate }, deadline) {
+// Asks for bars beside the content, as a system with a mouse draws them: over it
+// they take no room, and nothing shows what a page gives them.
+const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
+
+async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false } = {}) {
   let release, ready, failed;
   const opened = new Promise((done, fail) => { ready = done; failed = fail; });
   const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
-  const session = withPage(url, cdp => new Promise(done => { release = done; ready(cdp); }), { coldStart: true });
+  const session = withPage(url, cdp => new Promise(done => { release = done; ready(cdp); }), { coldStart: true, scrollbars, args: scrollbars ? [BARS_BESIDE] : [] });
   session.catch(failed);
   const cdp = await opened;
   const page = {
@@ -222,7 +230,7 @@ async function openBrowser({ withPage, evaluate }, deadline) {
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed }) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -232,6 +240,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   const sources = canvas ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
   sources.push(TRACK_TIMERS);
+  if (bars) sources.push(NO_PAGE_BAR);
   if (override.script) sources.push(override.script);
   for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
 
@@ -282,6 +291,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     if (w !== Math.round(cssW) || h !== Math.round(cssH)) throw new PaneError('canvas backing size differs from its CSS size');
     context.adapter ??= await page.evaluate('window.__adapter ?? null');
   }
+  if (bars && await page.evaluate('document.documentElement.clientWidth') !== width) throw new PaneError('a scrollbar of the page takes width');
   const broken = await page.evaluate('[...document.images].filter(i => !i.complete || !i.naturalWidth).length');
   if (broken) context.brokenImages.add(`${component} ${PANE_NAMES[pane]}: ${broken}`);
 
@@ -535,8 +545,8 @@ const pictured = (context, results) => results.some(result => (context.options.p
 // ---- structure and text ----
 
 /** `{ page }` or `{ reason }`: a read that fails costs no pixel result. `control` is the one that was opened. */
-async function pageOf(pane, before = null, control = null) {
-  try { return { page: await readPage(pane, pane.rows, control), before }; }
+async function pageOf(pane, before = null, control = null, options = {}) {
+  try { return { page: await readPage(pane, pane.rows, control, options), before }; }
   catch (error) { return { reason: reasonOf(error, pane.where) }; }
 }
 
@@ -553,7 +563,8 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   // The window of an opened pane, and that of the pane where it is another.
   const [had, has] = [reference, pane].map(read => read.page?.window);
   const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
-  out.structure.push({ ...entry, ...windows, ...(reason ? { reason } : compareStructure(...reads)) });
+  const kind = reference.page?.barKind;
+  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads)) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
@@ -602,6 +613,10 @@ async function restJob(context, worker, job, out) {
   const structure = (renderer, read) => {
     for (const row of rows) if (context.wants(renderer, component, row.id, theme, 'rest')) structureOf(context, out, job, row.id, 'rest', renderer, expectedPage, read);
   };
+  // What something can be scrolled in, by the reference or a pane, is read again with scrollbars.
+  const noteScrolls = ({ page }) => {
+    for (const row of rows) if (page && scrollsIn(page, row.id) && renderers.some(r => context.wants(r, component, row.id, theme, 'rest'))) out.scrolls.add(row.id);
+  };
 
   const wants = (renderer, { row, state, n }) => context.wants(renderer, component, row.id, theme, `${state}-${n}`);
 
@@ -640,6 +655,7 @@ async function restJob(context, worker, job, out) {
       continue;
     }
     const read = await pageOf(loaded);
+    noteScrolls(read);
     if (reference) expectedPage = read;
     else structure(pane, read);
     if (!states.length) continue;
@@ -692,6 +708,25 @@ async function restJob(context, worker, job, out) {
       out.states.push({ component, example: row.id, theme, renderer, state, n, result });
     }
     if (pictured(context, measured)) out.images.push([component, `${row.id}-${theme}-${state}-${n}`, PANES.map(pane => shots[pane]?.map?.get(target)?.state), differences]);
+  }
+}
+
+/**
+ * The examples that scroll, at rest, in a browser that shows its own scrollbars:
+ * their bars, and what the bars change of boxes, borders and texts. No pictures.
+ */
+async function barsJob(context, worker, job, out) {
+  const { component, theme, renderers, examples } = job;
+  let expected = null;
+  for (const pane of ['reference', ...renderers]) {
+    let read;
+    try {
+      const loaded = await loadPane(context, await worker.page(), pane, { ...job, bars: true });
+      context.barLoads++;
+      read = await pageOf(loaded, null, null, { bars: true });
+    } catch (error) { read = { reason: reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} scrollbars:`) }; }
+    if (pane === 'reference') expected = read;
+    else for (const id of examples) if (context.wants(pane, component, id, theme, 'rest')) structureOf(context, out, job, id, 'scrollbars', pane, expected, read);
   }
 }
 
@@ -864,7 +899,7 @@ export async function runComparison(input = {}) {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
     id, options, port, adapter: null, browser: null, rows: [], states: [], structure: [], brokenImages: new Set(), unstable: new Set(),
-    pictures: {}, differences: {},
+    pictures: {}, differences: {}, barLoads: 0,
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
   };
@@ -900,14 +935,16 @@ export async function runComparison(input = {}) {
 
   // Seconds per component, summed over the workers: what `WEIGHTS` estimates.
   const spent = {};
-  const worker = async () => {
+  // The examples that scroll, to be read once all panes at rest have said which.
+  const scrolling = [];
+  const worker = async (queue, browser) => {
     let session = null;
     const own = {
       async page() {
         if (session?.page.dead) { await session.close(); session = null; }
         for (let attempt = 1; !session; attempt++) {
           // A launch can fail once on a busy machine.
-          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout)); }
+          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), browser); }
           catch (error) {
             reasonOf(error, 'browser start:');
             if (attempt === 3) throw new PaneError('browser did not start');
@@ -918,11 +955,11 @@ export async function runComparison(input = {}) {
       },
     };
     try {
-      for (let job = jobs.shift(); job; job = jobs.shift()) {
+      for (let job = queue.shift(); job; job = queue.shift()) {
         let out;
         const began = Date.now();
         for (let attempt = 1; ; attempt++) {
-          out = { rows: [], states: [], images: [], structure: [], reads: new Map() };
+          out = { rows: [], states: [], images: [], structure: [], reads: new Map(), scrolls: new Set() };
           try { await job.run(context, own, job, out); }
           catch (error) {
             // The job itself failed: whatever it did not fill stays "not measured".
@@ -931,11 +968,16 @@ export async function runComparison(input = {}) {
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
           }
           // Once more in a new browser when this one stopped.
-          if (attempt === 2 || context.expired() || ![...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED))) break;
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => r.state === 'scrollbars' && r.reason?.endsWith(STOPPED));
+          if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
         context.states.push(...out.states);
-        context.structure.push(...out.structure);
+        // With scrollbars, only what the pane at rest did not show is said again.
+        const atRest = ({ component, example, theme, renderer }) => context.structure.find(r => r.state === 'rest'
+          && r.component === component && r.example === example && r.theme === theme && r.renderer === renderer);
+        context.structure.push(...out.structure.map(r => (r.state === 'scrollbars' ? beyond(r, atRest(r)) : r)));
+        if (out.scrolls.size) scrolling.push({ ...job, run: barsJob, states: [], examples: job.rows.map(row => row.id).filter(id => out.scrolls.has(id)) });
         for (const image of out.images) saveImages(context, image);
         for (const [name, read] of out.reads) {
           const file = join(options.outDir, 'reads', `${name}.json`);
@@ -943,11 +985,17 @@ export async function runComparison(input = {}) {
           writeFileSync(file, `${JSON.stringify(read)}\n`);
         }
         spent[job.component] = (spent[job.component] ?? 0) + (Date.now() - began) / 1000;
-        report(job.component);
+        if (job.run !== barsJob) report(job.component);
       }
     } finally { await session?.close(); }
   };
-  await Promise.all(Array.from({ length: options.jobs }, worker));
+  await Promise.all(Array.from({ length: options.jobs }, () => worker(jobs)));
+  if (scrolling.length) {
+    const count = scrolling.reduce((n, job) => n + job.examples.length, 0);
+    await Promise.all(Array.from({ length: Math.min(options.jobs, scrolling.length) }, () => worker(scrolling, { scrollbars: true })));
+    const kinds = [...new Set(context.structure.flatMap(r => r.barKind ?? []))].join(', ') || 'unknown';
+    options.log(`scrollbars: ${count} reads of an example that scrolls, ${context.barLoads} page loads, browser bars: ${kinds}`);
+  }
   if ((options.renderers || options.only) && !context.adapter) {
     try { context.adapter = await adapterOf(context, { withPage, evaluate }); }
     catch (error) { reasonOf(error, 'adapter:'); }

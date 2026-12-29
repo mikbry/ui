@@ -351,6 +351,32 @@ reference and of each renderer, per such example and theme.
 [viewer-structure.test.mjs](viewer-structure.test.mjs) are such files, and it
 needs no browser.
 
+The comparison's browser hides its scrollbars, which the pixel results depend
+on. Once all panes at rest are read, the examples in which the reference or a
+pane has something to scroll are read again in a browser that shows them, as
+the state `scrollbars`, without pictures: one more page load of each pane, for
+each batch of rows and theme. For each box that scrolls, and each axis, it
+states whether there is a bar, its side, its distance from that side and from
+the start of the box, the thickness and length of its track and thumb, and the
+room it takes from the content. The reference's bars are elements, which are
+there at rest; a DOM pane's are the browser's own, of which the thickness is the
+box less its client size and borders, and its thumb cannot be read: the
+browser draws it shorter than the scroll sizes give; the canvas states what
+it painted (`debug_scrollbars`), and no room that a bar takes, which the sizes
+of its parts show. Another presence or side is `wrong`, and so is a thickness
+or a room that differs by more than 1 px, or a thumb's thickness by more than
+half a pixel; lengths and places have the
+tolerances of sizes and places. A browser can draw its own bars beside the
+content or over it, as macOS does without a mouse: that browser is asked to draw
+them beside it, and `table.md` says which it does. Over the content their place
+and size are not known; where the two sides were read with
+different kinds, the room is not compared. The boxes, borders and texts are
+compared in that read too, the part around a box that scrolls being the same on
+both sides, and only what the read at rest did not state (by
+part, property and difference) is listed. The
+reference's bar and thumb elements are compared as bars only, not as parts, so
+the bars inside an opened panel are not compared.
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for

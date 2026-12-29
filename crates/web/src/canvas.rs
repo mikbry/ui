@@ -8078,6 +8078,40 @@ impl CanvasHandle {
         self.inner.borrow().slug_font_id.is_some()
     }
 
+    /// Test/debug: the scrollbars of one more frame, as the painter drew them:
+    /// for each scroll area the box it scrolls, its track and its thumb.
+    #[doc(hidden)]
+    pub fn debug_scrollbars(&self) -> String {
+        CanvasApp::update(&self.inner, |app| {
+            let painted = mikui_graphics::components::painted_scroll_areas(|| {
+                app.rebuild_scene();
+            });
+            let json = |rect: Rect| {
+                serde_json::json!({
+                    "x": rect.origin.x, "y": rect.origin.y,
+                    "width": rect.size.width, "height": rect.size.height,
+                })
+            };
+            // A frame that is laid out twice draws each one twice: the last counts.
+            let bars: Vec<_> = painted
+                .iter()
+                .enumerate()
+                .filter(|(i, bar)| {
+                    let later = &painted[i + 1..];
+                    !later.iter().any(|l| l.viewport_rect == bar.viewport_rect)
+                })
+                .map(|(_, bar)| {
+                    serde_json::json!({
+                        "box": json(bar.viewport_rect),
+                        "track": json(bar.track_rect),
+                        "thumb": json(bar.thumb_rect),
+                    })
+                })
+                .collect();
+            serde_json::Value::from(bars).to_string()
+        })
+    }
+
     /// Debug counter for Slug GPU buffer bytes allocated by the last submitted
     /// frame, via [`mikui_graphics::EmbeddedRenderer::last_frame_slug_bytes`].
     /// Component paths and glyphs both contribute, so this counter can be

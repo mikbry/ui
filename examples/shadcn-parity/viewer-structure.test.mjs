@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
 import { readPage } from './structure-read.mjs';
-import { compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
+import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
 const fixture = name => JSON.parse(readFileSync(new URL(`${name}.json`, folder), 'utf8'));
@@ -84,6 +84,35 @@ test('a calendar that opens above its control, where the reference has it below'
 
 test('a calendar that does not overhang its control as far', () => {
   for (const pane of ['dom', 'webgpu']) has(faults('date-picker/input', 'open', pane), 'panel', 'offset', 8.2, 0);
+});
+
+test('separators that are narrower beside a bar that takes room from the content', () => {
+  const found = faults('scroll-area/demo', 'scrollbars', 'dom');
+  has(found, '6 parts ("separator"', 'width', 158, 149);
+  has(found, 'vertical scrollbar', 'room taken', 0, 11);
+});
+
+test('a scrollbar that is thinner than the reference\'s, with a thumb that is wider', () => {
+  const found = faults('scroll-area/demo', 'scrollbars', 'webgpu');
+  has(found, 'vertical scrollbar', 'thickness', 10, 8);
+  has(found, 'vertical scrollbar', 'length', 286, 280);
+  has(found, 'vertical scrollbar', 'thumb thickness', 7, 8);
+});
+
+test('a scroll box without its border, moved up and higher by the bar below its content', () => {
+  const found = faults('scroll-area/horizontal-demo', 'scrollbars', 'dom');
+  has(found, 'scroll-area "Photo by', 'border width', 1, 0);
+  has(found, 'scroll-area "Photo by', 'height', 458, 467);
+  has(found, '4 texts and controls', 'place', 'as in the reference', 'moved -1.8 right, -5.5 down');
+  has(found, 'horizontal scrollbar', 'room taken', 0, 11);
+});
+
+test('a horizontal scrollbar that is not there', () => {
+  has(faults('scroll-area/horizontal-demo', 'scrollbars', 'webgpu'), 'horizontal scrollbar', 'presence', 'present', 'missing');
+});
+
+test('a scrollbar on the right where the reference has it on the left', () => {
+  has(faults('scroll-area/rtl', 'scrollbars', 'webgpu'), 'vertical scrollbar', 'side', 'left', 'right');
 });
 
 test('a read against itself has no finding', () => {
@@ -505,4 +534,28 @@ test('the panel of the canvas is that of the open dialog where no overlay is', a
   }).map(([name, value]) => [name, () => JSON.stringify(value)]));
   const got = await readPage({ ...pageOfElements([], api), canvas: true }, [], box(270, 24, 100, 32));
   assert.deepEqual({ ...got.panel }, box(128, 228, 384, 324));
+});
+
+// A read of one box that scrolls down, with its bar.
+const scrolling = (more = {}, barKind = 'classic') => {
+  const box = { x: 0, y: 40, width: 100, height: 200 };
+  return { ...read([]), barKind, bars: [{ axis: 'y', bar: true, box, track: { ...box, x: 90, width: 10 }, thumb: { height: 50 }, room: 0, ...more }] };
+};
+
+test('the room that a bar takes is not compared between browsers that draw them differently', () => {
+  const got = compareStructure(scrolling(), scrolling({ room: 11 }, 'overlay'));
+  assert.deepEqual(got.findings, []);
+  assert.ok(got.notCompared.some(({ reason }) => reason.endsWith('the room is not compared')));
+  assert.deepEqual(compareStructure(scrolling(), scrolling({ room: 11 })).findings.map(f => f.property), ['room taken']);
+});
+
+test('with scrollbars, only what the read at rest did not state is listed', () => {
+  const finding = { part: 'a', property: 'x', expected: 1, actual: 9, level: 'wrong' };
+  const rest = { findings: [finding], notCompared: [{ reason: 'r', count: 2 }] };
+  const other = { ...finding, property: 'y' };
+  // The same difference between other values is no other finding.
+  assert.deepEqual(beyond({ findings: [{ ...finding, expected: 5, actual: 13 }], notCompared: [] }, rest).findings, []);
+  assert.deepEqual(beyond({ findings: [finding, other], notCompared: [{ reason: 'r', count: 3 }, { reason: 's', count: 1 }] }, rest),
+    { findings: [other], notCompared: [{ reason: 'r', count: 1 }, { reason: 's', count: 1 }] });
+  assert.deepEqual(beyond({ reason: 'not loaded' }, rest), { reason: 'not loaded' });
 });

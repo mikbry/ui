@@ -10,12 +10,29 @@ import { closeServer } from './measure-input-text.mjs';
 import { paneUrls } from './viewer.mjs';
 import { describeFinding } from './viewer-structure.mjs';
 
-const outDir = mkdtempSync(join(tmpdir(), 'viewer-comparison-'));
+const root = mkdtempSync(join(tmpdir(), 'viewer-comparison-'));
 const reference = (component, theme) => paneUrls({ component, theme })[1];
 const style = css => `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: ${JSON.stringify(css)} })));`;
-const run = ({ dom = {}, webgpu, expected, ...options }) => runComparison({
-  outDir, themes: ['light'], states: [], log: () => {}, jobs: 3,
-  ...options, panes: { ...(expected && { reference: expected }), dom: { url: reference, ...dom }, ...(webgpu && { webgpu }) },
+// The checks run side by side, with at most this many browsers between them.
+const BROWSERS = 3;
+let free = BROWSERS;
+const waiting = [];
+async function browsers(count, body) {
+  while (free < count) await new Promise(done => waiting.push(done));
+  free -= count;
+  try { return await body(); } finally {
+    free += count;
+    for (const done of waiting.splice(0)) done();
+  }
+}
+/** A run of its own folder, `outDir` of the result, that takes `jobs` of the browsers. */
+const run = ({ dom = {}, webgpu, expected, jobs = 1, ...options }) => browsers(jobs, async () => {
+  const outDir = mkdtempSync(join(root, 'run-'));
+  const got = await runComparison({
+    outDir, themes: ['light'], states: [], log: () => {}, jobs,
+    ...options, panes: { ...(expected && { reference: expected }), dom: { url: reference, ...dom }, ...(webgpu && { webgpu }) },
+  });
+  return { ...got, outDir };
 });
 const of = (list, renderer, component) => list.filter(r => r.renderer === renderer && (!component || r.component === component));
 const differing = list => list.filter(r => r.result.differs)
@@ -25,19 +42,22 @@ const unmeasured = list => list.filter(r => r.result.status === 'not-measured')
 const findings = list => new Set(list.flatMap(r => r.result.findings ?? []));
 
 let failed = 0;
-async function check(name, body) {
-  try {
-    await body();
-    console.log(`PASS ${name}`);
-  } catch (error) {
-    failed++;
-    console.log(`FAIL ${name}\n${error.message}`);
-  }
+const checks = [];
+function check(name, body) {
+  checks.push(async () => {
+    try {
+      await body();
+      console.log(`PASS ${name}`);
+    } catch (error) {
+      failed++;
+      console.log(`FAIL ${name}\n${error.message}`);
+    }
+  });
 }
 
 try {
-  await check('the reference against itself has no difference, and the canvas pane is measured', async () => {
-    const got = await run({ components: ['accordion', 'alert', 'alert-dialog'], themes: ['light', 'dark'], states: ['hover', 'focus', 'open'] });
+  check('the reference against itself has no difference, and the canvas pane is measured', async () => {
+    const got = await run({ components: ['accordion', 'alert', 'alert-dialog'], themes: ['light', 'dark'], states: ['hover', 'focus', 'open'], jobs: 2 });
     for (const list of [of(got.rows, 'dom'), of(got.states, 'dom')]) {
       assert.deepEqual(differing(list), []);
       assert.deepEqual(unmeasured(list), []);
@@ -49,15 +69,17 @@ try {
     assert.ok(canvas.length && canvas.every(r => r.result.status === 'measured'), unmeasured(canvas).join('\n'));
   });
 
-  await check('the reference against itself has no finding in structure or text, after choosing too', async () => {
+  check('the reference against itself has no finding in structure or text, after choosing too', async () => {
     const got = await run({ components: ['alert', 'select'], states: ['open'] });
     const list = of(got.structure, 'dom');
     assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
     assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
     for (const state of ['rest', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    // Nothing scrolls at rest there, so nothing is read again.
+    assert.ok(!list.some(r => r.state === 'scrollbars'), 'read again with scrollbars');
   });
 
-  await check('a wrong font size and text colour, a moved control and a removed text are reported', async () => {
+  check('a wrong font size and text colour, a moved control and a removed text are reported', async () => {
     const got = await run({
       components: ['alert'],
       dom: {
@@ -77,7 +99,7 @@ try {
     found('basic', f => f.property === 'presence' && f.actual === 'missing' && f.part.startsWith('text '));
   });
 
-  await check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
+  check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">
       <div style="width:100px;overflow:hidden;white-space:nowrap;font:14px monospace;color:rgba(255,255,255,0.5)">shown words and hidden ones</div>
@@ -93,7 +115,7 @@ try {
       row.addEventListener('click', () => { row.style.height = '300px'; }, true);
     }).observe(document, { childList: true, subtree: true }));`;
     const got = await run({ components: ['alert-dialog'], states: ['open'], reads: true, dom: { script: added } });
-    const read = state => JSON.parse(readFileSync(join(outDir, 'reads', 'alert-dialog', `demo-light-${state}-dom.json`), 'utf8'));
+    const read = state => JSON.parse(readFileSync(join(got.outDir, 'reads', 'alert-dialog', `demo-light-${state}-dom.json`), 'utf8'));
     const rest = read('rest');
     const probe = rest.controls.find(c => c.slot === 'probe');
     assert.deepEqual(probe.border.edges.map(e => e.width), [0, 0, 3, 0]);
@@ -109,12 +131,12 @@ try {
     assert.ok(of(got.structure, 'dom').some(r => r.example === 'demo' && r.state === 'open' && r.findings?.some(f => f.part === 'example' && f.property === 'height')),
       'the grown row is not reported');
     // The line that the reference draws between two rows hides nothing of the page behind them.
-    const below = readdirSync(join(outDir, 'reads', 'alert-dialog')).filter(f => f.endsWith('rest-reference.json') && !f.startsWith('demo-'));
-    const texts = below.flatMap(f => JSON.parse(readFileSync(join(outDir, 'reads', 'alert-dialog', f), 'utf8')).texts);
+    const below = readdirSync(join(got.outDir, 'reads', 'alert-dialog')).filter(f => f.endsWith('rest-reference.json') && !f.startsWith('demo-'));
+    const texts = below.flatMap(f => JSON.parse(readFileSync(join(got.outDir, 'reads', 'alert-dialog', f), 'utf8')).texts);
     assert.ok(texts.length && texts.every(t => t.ground), 'a reference text has no surface');
   });
 
-  await check('a component taller than the largest texture is measured in batches', async () => {
+  check('a component taller than the largest texture is measured in batches', async () => {
     // Every adapter gets the limit of the software one.
     const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";
     const got = await run({ components: ['code-block'], states: ['hover'], webgpu: { script: limit } });
@@ -129,7 +151,7 @@ try {
     }
   });
 
-  await check('a popup that opens late is not a difference', async () => {
+  check('a popup that opens late is not a difference', async () => {
     const late = `addEventListener('click', event => {
       if (!event.isTrusted) return;
       event.stopImmediatePropagation();
@@ -142,12 +164,12 @@ try {
     assert.deepEqual(unmeasured(list), []);
   });
 
-  await check('a 21px line height on the 14px/20px text is reported', async () => {
+  check('a 21px line height on the 14px/20px text is reported', async () => {
     const got = await run({ components: ['alert'], dom: { script: style('.text-sm, .text-sm * { line-height: 21px !important }') } });
     assert.ok(differing(of(got.rows, 'dom', 'alert')).length, 'no alert row differs');
   });
 
-  await check('a missing hover underline is reported', async () => {
+  check('a missing hover underline is reported', async () => {
     const got = await run({
       components: ['accordion'], states: ['hover'],
       dom: { script: style('[data-slot="accordion-trigger"], [data-slot="accordion-trigger"] * { text-decoration: none !important }') },
@@ -155,7 +177,7 @@ try {
     assert.ok(findings(of(got.states, 'dom', 'accordion')).has('hover underline missing'), differing(of(got.states, 'dom')).join('\n') || 'no state differs');
   });
 
-  await check('a missing backdrop blur is reported', async () => {
+  check('a missing backdrop blur is reported', async () => {
     const got = await run({
       components: ['alert-dialog'], states: ['open'],
       dom: { script: style('* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }') },
@@ -173,7 +195,7 @@ try {
     assert.ok(of(got.states, renderer).every(r => r.result.status === 'not-measured'));
   };
 
-  await check('an unavailable WebGPU adapter is not measured', async () => {
+  check('an unavailable WebGPU adapter is not measured', async () => {
     const got = await run({
       components: ['alert'], states: ['hover'],
       webgpu: { url: (component, theme) => `${paneUrls({ component, theme })[2]}&simulateUnsupportedWebgpu=1` },
@@ -181,7 +203,7 @@ try {
     allUnmeasured(got, 'webgpu', 'WebGPU unavailable');
   });
 
-  await check('a pane that does not load is not measured', async () => {
+  check('a pane that does not load is not measured', async () => {
     const got = await run({ components: ['alert'], states: ['hover'], loadTimeout: 8000, dom: { url: () => './no-such-pane.html' } });
     allUnmeasured(got, 'dom', 'pane did not load in time');
   });
@@ -195,20 +217,20 @@ try {
     return open.findings.filter(f => f.part === 'panel');
   };
 
-  await check('a panel moved to the other side of its control is named', async () => {
+  check('a panel moved to the other side of its control is named', async () => {
     assert.deepEqual(await panelOf(''), []);
     // Above the first row it leaves the window too.
     const side = (await panelOf('translate: 0 calc(-100% - 44px)')).find(f => f.property === 'side');
     assert.deepEqual([side?.property, side?.expected, side?.actual, side?.level], ['side', 'below', 'above', 'wrong']);
   });
 
-  await check('a panel moved 12 px along its control is named, and its parts are compared within it', async () => {
+  check('a panel moved 12 px along its control is named, and its parts are compared within it', async () => {
     const found = await panelOf('translate: 12px 0');
     assert.ok(found.length === 1 && found[0].property === 'offset' && Math.round(found[0].actual - found[0].expected) === 12 && found[0].level === 'wrong',
       found.map(describeFinding).join('\n') || 'no finding');
   });
 
-  await check('a reference that cannot be opened is listed with its reason in structure and text', async () => {
+  check('a reference that cannot be opened is listed with its reason in structure and text', async () => {
     const openOf = (got, list, renderer) => of(list, renderer).filter(r => r.state === 'open');
     const listed = async (expected, reason) => {
       const got = await run({ components: ['alert-dialog'], states: ['open'], loadTimeout: 8000, expected });
@@ -229,7 +251,45 @@ try {
     await listed({ script: "Object.defineProperty(window, '__before', { set() { throw new Error('closed'); } });" }, 'reference: capture failed');
   });
 
-  await check('a row removed from the DOM is not measured', async () => {
+  // The reference as the pane, its bars changed: what is read again with scrollbars.
+  const barsOf = async css => {
+    const got = await run({ components: ['scroll-area'], dom: css ? { script: style(css) } : {} });
+    const list = of(got.structure, 'dom').filter(r => r.state === 'scrollbars');
+    assert.deepEqual(list.map(r => r.example).sort(), [...got.registered['scroll-area']].sort());
+    assert.deepEqual(list.filter(r => !r.findings).map(r => r.reason), []);
+    return Object.assign(list, { canvas: of(got.structure, 'webgpu').filter(r => r.state === 'scrollbars') });
+  };
+  const vertical = '[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]';
+  const named = (list, property, test = () => true) => {
+    const { findings } = list.find(r => r.example === 'demo');
+    const found = findings.find(f => f.part === 'vertical scrollbar' && f.property === property);
+    assert.ok(found && found.level === 'wrong' && test(found), findings.map(describeFinding).join('\n') || 'no finding');
+  };
+
+  check('the reference against itself has no finding with scrollbars', async () => {
+    const list = await barsOf();
+    assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)), []);
+    // The canvas states the bar that it paints, or every one of them would be missing.
+    const demo = list.canvas.find(r => r.example === 'demo');
+    assert.ok(demo?.findings, demo?.reason ?? 'the canvas pane was not read with scrollbars');
+    assert.ok(!demo.findings.some(f => f.part === 'vertical scrollbar' && f.property === 'presence'), demo.findings.map(describeFinding).join('\n'));
+    assert.ok(!demo.notCompared.some(({ reason }) => reason === 'the pane states no scrollbars'), 'the canvas states no scrollbars');
+  });
+
+  check('a removed scrollbar is named', async () => {
+    named(await barsOf(`${vertical} { display: none !important }`), 'presence', f => f.actual === 'missing');
+  });
+
+  check('a scrollbar on the other side is named', async () => {
+    named(await barsOf(`${vertical} { left: 0 !important; right: auto !important; inset-inline-start: 0 !important; inset-inline-end: auto !important }`),
+      'side', f => f.expected !== f.actual);
+  });
+
+  check('a scrollbar twice as thick is named', async () => {
+    named(await barsOf(`${vertical} { width: 20px !important }`), 'thickness', f => f.actual === 2 * f.expected);
+  });
+
+  check('a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],
       dom: { script: `new MutationObserver(() => document.querySelector('[data-example="demo"]')?.remove()).observe(document, { childList: true, subtree: true });` },
@@ -237,8 +297,9 @@ try {
     const [demo] = of(got.rows, 'dom').filter(r => r.example === 'demo');
     assert.deepEqual(demo.result, { status: 'not-measured', reason: 'row missing in DOM' });
   });
+  await Promise.all(checks.map(one => one()));
 } finally {
   closeServer();
-  rmSync(outDir, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

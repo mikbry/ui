@@ -69,6 +69,14 @@ function seenIn(before) {
   };
 }
 
+const ownScrolls = (page, row) => page.scrolls?.filter(({ box }) => ownerOf(page.rows, box) === row && cy(box) - row.y >= THRESHOLDS.titlePx);
+
+/** Whether something in the example `id` of the page can be scrolled. */
+export function scrollsIn(page, id) {
+  const row = page.rows.find(r => r.id === id);
+  return Boolean(row && ownScrolls(page, row)?.length);
+}
+
 /**
  * What the example `id` has, relative to its row: what is in the row below the
  * viewer's title, and with `before`, a read of the same page before the example
@@ -83,8 +91,11 @@ export function exampleRead(page, id, before = null) {
   const box = item => ({ x: round(item.x - row.x), y: round(item.y - row.y), width: round(item.width), height: round(item.height) });
   // What appeared inside the panel is its content.
   const relative = item => ({ ...item, ...box(item), ...(page.panel && fresh(item) && ownerOf([page.panel], item) && { inPanel: true }) });
+  const placedBar = ({ box: within, track, thumb, ...entry }) => ({ ...entry, box: box(within), ...(track && { track: box(track) }), ...(thumb && { thumb: box(thumb) }) });
   return {
     ...(page.canvas && { canvas: true }),
+    // The bars are read only in a browser that shows its own.
+    ...(page.barKind && { barKind: page.barKind, bars: ownScrolls(page, row)?.map(placedBar) ?? null }),
     background: page.background,
     // The control that was opened, its panel and the window, placed as the rest.
     ...(page.opened && { ...(page.atPointer && { atPointer: true }), opened: box(page.opened), window: box({ x: 0, y: 0, ...page.window }), ...(page.panel && { panel: box(page.panel) }) }),
@@ -214,6 +225,104 @@ function withinPanel(reference, pane) {
   const [dx, dy] = ['x', 'y'].map(at => reference.panel[at] - pane.panel[at]);
   const moved = list => list?.map(item => (item.inPanel ? { ...item, x: round(item.x + dx), y: round(item.y + dy), } : item));
   return { ...pane, panel: { ...pane.panel, x: reference.panel.x, y: reference.panel.y }, texts: moved(pane.texts), controls: moved(pane.controls), ...(pane.unnamed && { unnamed: moved(pane.unnamed) }) };
+}
+
+// ---- scrollbars ----
+
+// Thickness and room up to this are the same; there is no "small" for them.
+const BAR_SAME = 1;
+// A thumb is so thin that one pixel more is seen.
+const THUMB_SAME = 0.5;
+const AXIS = { y: ['vertical', 'width', 'height', 'x', 'y', 'left', 'right'], x: ['horizontal', 'height', 'width', 'y', 'x', 'top', 'bottom'] };
+
+/** The side of its box that a bar is on, its distance from it and from the start of the box, and its size. */
+function barOf({ box, axis, track, thumb }) {
+  const [, across, along, at, from, before, after] = AXIS[axis];
+  const first = track[at] + track[across] / 2 < box[at] + box[across] / 2;
+  return {
+    side: first ? before : after,
+    gap: first ? track[at] - box[at] : box[at] + box[across] - track[at] - track[across],
+    start: track[from] - box[from], thickness: track[across], length: track[along],
+    'thumb thickness': thumb?.[across], 'thumb length': thumb?.[along],
+  };
+}
+
+// The reference's bars as parts: compared as bars, since the browser's own are no elements.
+const BAR_PARTS = /^scroll-area-(scrollbar|thumb)$/;
+// The borders of a part that scrolls are no wider than this together.
+const BORDERS = 4;
+
+/** The boxes of one axis that scroll, paired by place; one without a partner has `undefined` beside it. */
+function scrollPairs(reference, pane, axis) {
+  const [a, b] = [reference, pane].map(read => read.bars.filter(entry => entry.axis === axis).map(entry => ({ ...entry.box, entry })));
+  const pairs = [];
+  nearest(a, b, pairs);
+  const paired = new Set(pairs.flat());
+  return [...pairs, ...a.filter(x => !paired.has(x)).map(x => [x]), ...b.filter(y => !paired.has(y)).map(y => [undefined, y])];
+}
+
+/**
+ * The parts around the boxes that scroll, as pairs: the same parts, also where
+ * a bar beside the content gives one of them another size.
+ */
+function scrollParts(reference, pane) {
+  if (!reference.bars || !pane.bars) return [];
+  const around = (read, box) => read.controls.filter(c => !BAR_PARTS.test(c.slot)
+    && [['x', 'width'], ['y', 'height']].every(([at, size]) => c[at] <= box[at] + PLACE_SAME && c[at] + c[size] >= box[at] + box[size] - PLACE_SAME && c[size] <= box[size] + BORDERS))
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  const pairs = [];
+  for (const axis of Object.keys(AXIS)) {
+    for (const [x, y] of scrollPairs(reference, pane, axis)) {
+      const [a, b] = [x && around(reference, x), y && around(pane, y)];
+      if (a && b && !pairs.flat().some(c => c === a || c === b)) pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+/** Findings for the scrollbars of the boxes that scroll, those of an axis paired by place. */
+function compareBars(reference, pane, add, notCompared) {
+  if (!reference.barKind || !pane.barKind) return;
+  if (!reference.bars || !pane.bars) return notCompared(`${reference.bars ? 'the pane' : 'the reference'} states no scrollbars`);
+  for (const axis of Object.keys(AXIS)) {
+    const pairs = scrollPairs(reference, pane, axis);
+    pairs.forEach(([x, y], i) => {
+      const [was, is] = [x?.entry, y?.entry];
+      const name = `${AXIS[axis][0]} scrollbar${pairs.length > 1 ? ` ${i + 1}` : ''}`;
+      const [had, has] = [was, is].map(entry => Boolean(entry?.bar));
+      if (had !== has) return add(name, 'presence', had ? PRESENT : MISSING, has ? PRESENT : MISSING, 'wrong');
+      if (!had) return;
+      if (reference.barKind !== pane.barKind) notCompared('one browser draws its bars over the content and the other beside it: the room is not compared');
+      else if (was.room === undefined || is.room === undefined) notCompared(`${is.room === undefined ? 'the pane' : 'the reference'} states no room that a bar takes; the sizes of its parts show it`);
+      else add(name, 'room taken', round(was.room), round(is.room), level(Math.abs(is.room - was.room), BAR_SAME, BAR_SAME));
+      if (!was.track || !is.track) return notCompared('the browser does not state where its own bar is that it draws over the content');
+      const [expected, actual] = [was, is].map(barOf);
+      add(name, 'side', expected.side, actual.side, expected.side === actual.side ? null : 'wrong');
+      for (const property of ['gap', 'start', 'thickness', 'length', 'thumb thickness', 'thumb length']) {
+        const [e, f] = [expected[property], actual[property]];
+        if (e === undefined || f === undefined) notCompared(`the ${property} of a bar that the browser draws is not known`);
+        else {
+          const same = { thickness: BAR_SAME, 'thumb thickness': THUMB_SAME }[property];
+          add(name, property === 'gap' ? 'gap to the edge' : property, round(e), round(f), same ? level(Math.abs(f - e), same, same) : placeLevel(f - e));
+        }
+      }
+    });
+  }
+}
+
+// The same part with the same difference: a size that a bar changed on both sides says nothing new.
+const statement = ({ part, property, expected, actual }) => JSON.stringify([part, property,
+  ...(typeof expected === 'number' ? [round(actual - expected)] : [expected, actual])]);
+
+/** Of a result, what `before` did not state already: the findings that are not there, and the reasons beyond its count. */
+export function beyond(result, before) {
+  if (!result.findings || !before?.findings) return result;
+  const said = new Set(before.findings.map(statement));
+  const counted = new Map(before.notCompared.map(({ reason, count }) => [reason, count]));
+  return {
+    ...result, findings: result.findings.filter(f => !said.has(statement(f))),
+    notCompared: result.notCompared.map(({ reason, count }) => ({ reason, count: count - (counted.get(reason) ?? 0) })).filter(({ count }) => count > 0),
+  };
 }
 
 // ---- pairing ----
@@ -471,11 +580,12 @@ const sameSize = (a, b) => ['width', 'height'].every(side => Math.abs(a[side] - 
  * Controls of each kind, then what is left over across kinds, and then with what
  * the other side draws without a name: `unnamed` holds that of the pane and of the reference.
  */
-function pairControls(reference, pane, texts, canvas, notCompared, unnamed) {
-  const pairs = [], missing = [], extra = [];
-  const slotted = canvas ? [] : pairSlots(reference, pane);
+function pairControls(reference, pane, texts, canvas, notCompared, unnamed, known) {
+  const pairs = [...known], missing = [], extra = [];
+  const free = list => list.filter(c => !known.flat().includes(c));
+  const slotted = canvas ? [] : pairSlots(free(reference), free(pane));
   pairs.push(...slotted);
-  const taken = new Set(slotted.flat());
+  const taken = new Set(pairs.flat());
   const others = grouped(pane.filter(c => !taken.has(c)), c => c.kind);
   const own = grouped(reference.filter(c => !taken.has(c)), c => c.kind);
   const alone = [[], []];
@@ -612,6 +722,7 @@ export function compareStructure(reference, read) {
   const [row] = reference.rows, [paneRow] = pane.rows;
   add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
   placePanel(reference, read, add, notCompared);
+  compareBars(reference, read, add, notCompared);
 
   const wrapped = pairWrapped(...pairClipped(reference.texts, pane.texts, pane.canvas, notCompared));
   const equal = pairEqual(wrapped.reference, wrapped.pane);
@@ -657,7 +768,11 @@ export function compareStructure(reference, read) {
     else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
-  const controls = pairControls(reference.controls, pane.controls, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed]);
+  const [had, has] = [reference, pane].map(read => read.controls.filter(c => !BAR_PARTS.test(c.slot)));
+  // Without the browser's own bars, the reference's elements have nothing to stand beside.
+  if (!reference.barKind && had.length + has.length < reference.controls.length + pane.controls.length) notCompared('scrollbars are compared only in the read with scrollbars, of examples at rest');
+  const scrolled = pane.canvas ? [] : scrollParts(reference, pane);
+  const controls = pairControls(had, has, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
   // Sizes of containers and labels, by the difference they share.
   const sizes = [];
   for (const c of controls.missing) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
@@ -762,9 +877,12 @@ export function structureSection(list) {
   for (const result of list) {
     for (const { reason, count } of result.notCompared ?? [{ reason: result.reason, count: 1 }]) skipped.set(reason, (skipped.get(reason) ?? 0) + count);
   }
+  const kinds = [...new Set(list.flatMap(r => r.barKind ?? []))].sort();
+  const bars = { classic: 'beside the content, taking room from it', overlay: 'over the content, taking no room' };
   return [
     '## Structure and text',
     '',
+    ...kinds.flatMap(kind => [`Examples that scroll were read again in a browser that shows its scrollbars (state \`scrollbars\`): it draws them ${bars[kind]}.`, '']),
     '| Component | Reads compared | Wrong | Small | Worst |',
     '|---|---|---|---|---|',
     ...rows,

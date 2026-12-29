@@ -1743,6 +1743,17 @@ mod canvas_demo {
         })
     }
 
+    /// Every scrollbar as the canvas painted it, for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_scrollbars() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_scrollbars,
+            )
+        })
+    }
+
     /// Test/debug introspection only — see
     /// [`mikui_web::canvas::CanvasHandle::debug_last_frame_slug_bytes`].
     /// `0` (rather than a panic) before `canvas_start` has mounted.
