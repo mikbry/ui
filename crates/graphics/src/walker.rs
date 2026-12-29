@@ -6117,6 +6117,20 @@ fn render_view(
         }));
     }
 
+    // Only where layout gave the line its own pixel.
+    let lined = matches!(node.kind, NodeKind::View(_)) && !style.border;
+    if lined && (style.border_top || style.border_bottom) {
+        // Over the view's own fill, as CSS draws a border.
+        let under = surface_backdrop.or_else(|| {
+            let fill = color_role_fill(style.background?, ctx.theme);
+            Some(crate::theme::srgb_over(fill, ctx.current_background))
+        });
+        let around = ctx.current_background;
+        ctx.current_background = under.unwrap_or(around);
+        render_text_borders(ctx, style, rect);
+        ctx.current_background = around;
+    }
+
     if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(node.id) {
         dashed_border::paint(
             ctx,
@@ -8062,8 +8076,8 @@ fn render_text(
 }
 
 /// Paints `style`'s `border`/`border-t`/`border-b` hairlines on `rect`
-/// (#432) — the `Text`-leaf counterpart to [`render_view`]'s `style.border`
-/// quad, since before this no `NodeKind` painted a *directional* border at
+/// (#432), for a `Text` leaf or a View's directional border. Before this no
+/// `NodeKind` painted a *directional* border at
 /// all (`border_top`/`border_bottom` parsed into `ResolvedStyle` but never
 /// consumed — see `mikui_runtime::style`). `border` (all sides) wins
 /// outright over the two directional flags and returns early: the class
@@ -17299,6 +17313,53 @@ mod tests {
             rect.size.height,
             WgpuTheme::default().tokens.spacing.input_height
         );
+    }
+
+    #[test]
+    fn a_questionnaire_choice_is_boxed_as_on_the_page() {
+        use mikui_core::components::questionnaire::Questionnaire;
+        use mikui_core::headless::questionnaire::{Choice, Item};
+
+        let app =
+            mikui_core::components::Mikui::new().child(Questionnaire::new(vec![Item::new("goal")
+                .label("Goal")
+                .choice(Choice::new("build"))]));
+        let tree = app.tree();
+        let theme = WgpuTheme::default();
+        let fonts = crate::default_fonts();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &fonts.text_system,
+            slug_font_id: Some(fonts.regular),
+            slug_font_id_bold: Some(fonts.bold),
+            slug_font_id_medium: Some(fonts.medium),
+            viewport_width: 640.0,
+        };
+        let layout =
+            mikui_layout::compute_layout(tree, mikui_layout::Size::new(448.0, 600.0), &measure);
+        let choice = tree
+            .nodes()
+            .find(|node| node.class.raw() == mikui_style::questionnaire::OPTION)
+            .unwrap();
+        let outer = layout.get(choice.id).unwrap();
+        let indicator = layout.get(choice.children[0]).unwrap();
+        // Chrome: 44px minimum height, 1px border, 12px and 10px padding.
+        assert_eq!(outer.size.height, 44.0);
+        assert_eq!(indicator.origin.x - outer.origin.x, 13.0);
+        assert_eq!(indicator.origin.y - outer.origin.y, 11.0);
+    }
+
+    #[test]
+    fn a_views_border_line_is_painted_along_its_edge() {
+        let app = CoreMikui::new()
+            .child(mikui_core::components::View::new().class("border-t p-4 bg-muted"));
+        let out = walk(&app);
+        let view = texts_first_node(&app);
+        let rect = out.layouts.iter().find(|l| l.node == view).unwrap().rect;
+        assert!(out.scene.primitives.iter().any(|primitive| matches!(
+            primitive,
+            Primitive::Quad(q) if q.rect == Rect::new(rect.origin, Size::new(rect.size.width, 1.0))
+        )));
     }
 
     #[test]

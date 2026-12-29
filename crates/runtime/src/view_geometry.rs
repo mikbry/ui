@@ -5,6 +5,8 @@
 pub struct ViewGeometry {
     pub max_width: Option<u32>,
     pub height: Option<u32>,
+    /// The height never goes below this, whatever the content takes.
+    pub min_height: Option<u32>,
     pub gap: Option<u32>,
     pub padding: Option<u32>,
     /// Override horizontal padding without changing the block axis.

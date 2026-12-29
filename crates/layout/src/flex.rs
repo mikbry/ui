@@ -1177,6 +1177,9 @@ pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
     (padding_x_px(style), padding_y_px(style))
 }
 
+/// The width of a `border-t` or `border-b` line.
+const LINE_PX: f32 = 1.0;
+
 /// A `ScrollArea`'s own border width (a renderer-side concern this crate
 /// otherwise knows nothing about), `0.0` for every other node kind — see
 /// `LeafMeasure::scroll_area_inset`'s own doc comment for why this gets
@@ -2604,6 +2607,11 @@ fn layout_container(
     let padding_top = block_padding(style.padding_top);
     let padding_bottom = block_padding(style.padding_bottom);
     let mut insets = custom_insets.unwrap_or_default();
+    // A border line takes a pixel of its own, outside the padding.
+    if matches!(node.kind, NodeKind::View(_)) && !style.border {
+        insets.top += if style.border_top { LINE_PX } else { 0.0 };
+        insets.bottom += if style.border_bottom { LINE_PX } else { 0.0 };
+    }
     if let Some(extra) = tree.presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id) {
         insets.left += extra.inline;
         insets.right += extra.inline;
@@ -2888,7 +2896,9 @@ fn layout_container(
         *origin = *origin + content_offset;
     }
 
-    let height = definite_target.unwrap_or(content_height + vertical_padding);
+    let height = definite_target
+        .unwrap_or(content_height + vertical_padding)
+        .max(geometry.min_height.map_or(0.0, |px| px as f32));
     let own_height = if fixed {
         height
     } else {

@@ -468,6 +468,7 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
     for (property, value) in [
         ("max-width", geometry.max_width),
         ("height", geometry.height),
+        ("min-height", geometry.min_height),
         ("gap", geometry.gap),
         ("padding", geometry.padding),
         ("padding-inline", geometry.padding_inline),
