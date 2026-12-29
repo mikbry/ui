@@ -1,10 +1,7 @@
 //! The browser Canvas projection of the retained Combobox editor and popup.
 use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
 use mikui_core::components::{Combobox, Mikui};
-use mikui_core::{
-    geometry as geo,
-    overlay::{place_anchored, Anchor, Side},
-};
+use mikui_core::geometry as geo;
 use mikui_graphics::editor_line::EditorLine;
 use mikui_graphics::types::{
     rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
@@ -581,7 +578,7 @@ impl Comboboxes {
                 popup = Some((
                     NodeLayout {
                         node: hit.node,
-                        rect: anchor,
+                        rect: hit.rect,
                     },
                     state,
                     rtl,
@@ -614,7 +611,8 @@ impl Comboboxes {
                 Some(serde_json::json!({"title":state.model.items()[index].label(),"bounds":rects(control.rect),
                     "group":state.group(index),"description":state.description(index)}))
             }).collect();
-            Some(serde_json::json!({"bounds":rects(layout.rect),"rows":rows,"actions":actions,"open":state.model.is_open(),
+            let panel = self.popup.filter(|(editor, _)| *editor == layout.node);
+            Some(serde_json::json!({"panel":panel.map(|(_, rect)| rects(rect)),"bounds":rects(layout.rect),"rows":rows,"actions":actions,"open":state.model.is_open(),
                 "input":state.display(),"query":state.model.query(),"values":state.values,
                 "active":state.model.selected_index(),"value":state.model.value(),"disabled":state.disabled,
                 "rtl":tree.direction(layout.node)==Direction::Rtl,
@@ -919,73 +917,114 @@ impl Comboboxes {
         let editor = anchor.node;
         let anchor = anchor.rect;
         let theme = paint.theme;
+        let nova = state.appearance.nova;
         let visible: Vec<_> = (0..state.model.len())
             .filter(|&index| state.model.is_item_visible(index))
             .collect();
         let rich = visible
             .iter()
             .any(|&index| state.description(index).is_some());
-        let row_height = if rich { 43.0 } else { 29.0 };
-        let search = if state.appearance.popup { 33.0 } else { 0.0 };
-        let available =
-            (anchor.origin.y - viewport.origin.y).max(viewport.height_end() - anchor.height_end());
-        let capacity = (((available - search - 28.0) / row_height) as usize).clamp(1, 6);
-        let count = visible.len().max(1).min(capacity);
-        let highlight = visible
-            .iter()
-            .position(|&index| state.model.is_selected(index));
-        // A run of the view can move the highlight too.
-        if let Some(at) = highlight.filter(|_| highlight != self.highlight) {
-            self.scroll_index = self.scroll_index.clamp((at + 1).saturating_sub(count), at);
+        let row_height = match (rich, nova) {
+            (true, _) => 43.0,
+            (false, true) => 28.0,
+            (false, false) => 29.0,
+        };
+        let search = match (state.appearance.popup, nova) {
+            (false, _) => 0.0,
+            (true, true) => 36.0,
+            (true, false) => 33.0,
+        };
+        // In the list, each shown row's top and that of its group's heading.
+        let mut rows = Vec::with_capacity(visible.len());
+        let (mut end, mut previous) = (4.0_f32, None);
+        for &index in &visible {
+            let group = state.group(index);
+            let lead = end;
+            if group.is_some() && group != previous {
+                end += 19.0;
+            }
+            previous = group;
+            rows.push((index, lead, end));
+            end += row_height;
         }
-        self.highlight = highlight;
-        if self.reveal {
-            self.scroll_index = highlight.map_or(0, |index| index.saturating_sub(count - 1));
-            self.reveal = false;
-        }
-        self.scroll_index = self.scroll_index.min(visible.len().saturating_sub(count));
-        let window: Vec<_> = visible
-            .iter()
-            .skip(self.scroll_index)
-            .take(count)
-            .copied()
-            .collect();
-        let mut last_group = None;
-        let groups = window
-            .iter()
-            .filter(|&&index| {
-                let group = state.group(index);
-                let changed = group.is_some() && group != last_group;
-                last_group = group;
-                changed
-            })
-            .count();
-        let height = 8.0 + search + count as f32 * row_height + groups as f32 * 19.0;
-        let placed = place_anchored(
-            Anchor::Element(geo::Rect::new(
-                geo::Point::new(
-                    anchor.origin.x - viewport.origin.x,
-                    anchor.origin.y - viewport.origin.y,
-                ),
-                geo::Size::new(anchor.size.width, anchor.size.height),
-            )),
-            geo::Size::new(
-                anchor.size.width.min(viewport.size.width),
-                height.min(viewport.size.height),
+        let content = match (visible.is_empty(), nova) {
+            (false, _) => end + 4.0,
+            (true, true) => 36.0,
+            (true, false) => 8.0 + row_height,
+        };
+        // The reference's panel stands against the input inside the field, and
+        // against the whole field where there is no such input.
+        let input = nova && !state.appearance.popup && !state.appearance.multiple;
+        let (start, finish) = match (input, &state.appearance.leading_icon) {
+            (false, _) => (0.0, 0.0),
+            (true, None) => (1.0, 28.2),
+            (true, Some(_)) => (25.0, 28.2),
+        };
+        let left = if rtl { finish } else { start };
+        let anchored = (anchor.size.width - start - finish).max(0.0);
+        let wider = if nova && !state.appearance.multiple {
+            28.0
+        } else {
+            0.0
+        };
+        let placed = combobox::Panel {
+            anchor: geo::Rect::new(
+                geo::Point::new(anchor.origin.x + left, anchor.origin.y),
+                geo::Size::new(anchored, anchor.size.height),
             ),
-            Side::Bottom,
-            6.0,
+            gap: 6.0,
+            width: (anchored + wider).min(viewport.size.width),
+            fixed: search,
+            list: content.min(if nova { 252.0 } else { 6.0 * row_height + 8.0 }),
+            reserve: if nova { 36.0 } else { search },
+            rtl,
+        }
+        .place(geo::Rect::new(
+            geo::Point::new(viewport.origin.x, viewport.origin.y),
             geo::Size::new(viewport.size.width, viewport.size.height),
-        );
+        ));
         let bounds = rect(
-            placed.origin.x + viewport.origin.x,
-            placed.origin.y + viewport.origin.y,
+            placed.origin.x,
+            placed.origin.y,
             placed.size.width,
             placed.size.height,
         );
         if !nonempty(bounds) || !unobscured(editor, bounds) {
             return;
         }
+        let list = rect(
+            bounds.origin.x,
+            bounds.origin.y + search,
+            bounds.size.width,
+            (bounds.size.height - search).max(0.0),
+        );
+        // The list scrolls by rows, and ends with its last row at its end.
+        let hidden = (content - list.size.height).max(0.0);
+        let offset = |at: usize| (rows[at].1 - 4.0).min(hidden);
+        // The first scroll place that shows the whole of a row.
+        let shows = |at: usize| {
+            let needed = rows[at].2 + row_height + 4.0 - list.size.height;
+            (0..at).find(|&i| offset(i) >= needed).unwrap_or(at)
+        };
+        let highlight = visible
+            .iter()
+            .position(|&index| state.model.is_selected(index));
+        // A run of the view can move the highlight too.
+        if let Some(at) = highlight.filter(|_| highlight != self.highlight) {
+            self.scroll_index = self.scroll_index.clamp(shows(at), at);
+        }
+        self.highlight = highlight;
+        if self.reveal {
+            self.scroll_index = highlight.map_or(0, shows);
+            self.reveal = false;
+        }
+        let last = (0..rows.len()).find(|&i| offset(i) >= hidden);
+        self.scroll_index = self.scroll_index.min(last.unwrap_or(0));
+        let scrolled = if rows.is_empty() {
+            0.0
+        } else {
+            offset(self.scroll_index)
+        };
         self.popup = Some((editor, bounds));
         box_fill(
             paint.scene,
@@ -995,7 +1034,7 @@ impl Comboboxes {
             Some(theme.tokens.border),
         );
         paint.scene.push_clip(bounds);
-        let mut y = bounds.origin.y + 4.0;
+        let y = bounds.origin.y + 4.0;
         let x = bounds.origin.x + 8.0;
         let width = (bounds.size.width - 16.0).max(0.0);
         let muted = theme.tokens.muted_foreground;
@@ -1015,23 +1054,33 @@ impl Comboboxes {
                 0.0,
                 None,
             );
-            y += search;
         }
-        let mut previous = None;
-        for index in window {
-            if let Some(group) = state.group(index).filter(|group| Some(*group) != previous) {
+        // The reference's rows scroll through the list's padding. Ours stop at it.
+        let inset = if nova { 0.0 } else { 4.0 };
+        let clip = rect(
+            list.origin.x,
+            list.origin.y + inset,
+            list.size.width,
+            (list.size.height - 2.0 * inset).max(0.0),
+        );
+        paint.scene.push_clip(clip);
+        for &(index, lead, top) in &rows {
+            let from = list.origin.y - scrolled;
+            if from + top + row_height <= clip.origin.y || from + lead >= clip.height_end() {
+                continue;
+            }
+            if let Some(group) = state.group(index).filter(|_| lead < top) {
                 label(
                     paint.scene,
                     theme,
-                    rect(x, y, width, 19.0),
+                    rect(x, from + lead, width, 19.0),
                     group,
                     muted,
                     12.0,
                     rtl,
                 );
-                y += 19.0;
             }
-            previous = state.group(index);
+            let y = from + top;
             let option = rect(
                 bounds.origin.x + 4.0,
                 y,
@@ -1080,28 +1129,29 @@ impl Comboboxes {
                     rtl,
                 );
             }
-            if !disabled && option.height_end() <= bounds.height_end() {
+            let shown = option.intersect(clip);
+            if !disabled && shown.size.height > 0.5 {
                 self.controls.push(Control {
                     editor,
-                    rect: option,
+                    rect: shown,
                     target: Target::Option(index),
                     rounded_clip: None,
                     revision: None,
                 });
             }
-            y += row_height;
         }
         if visible.is_empty() {
             label(
                 paint.scene,
                 theme,
-                rect(x, y, width, row_height),
+                rect(x, list.origin.y + 4.0, width, row_height),
                 &state.empty_message,
                 muted,
                 13.0,
                 rtl,
             );
         }
+        paint.scene.pop_clip();
         paint.scene.pop_clip();
     }
 }

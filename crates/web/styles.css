@@ -2967,17 +2967,47 @@
       inset-block-start: calc(100% + .375rem);
       background: var(--popover, var(--card));
       color: var(--popover-foreground, var(--card-foreground));
-      box-shadow: 0 .25rem .75rem rgb(0 0 0 / 12%);
-      & > .combobox-input { padding-inline: .5rem; border-bottom: 1px solid var(--border); }
+      padding: 0;
+      border: 0;
+      border-radius: var(--radius-lg, .625rem);
+      overflow: hidden;
+      box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent), 0 .25rem .75rem rgb(0 0 0 / 12%);
+      /* The reference's search area is 36px high. */
+      & > .combobox-input {
+        display: block;
+        box-sizing: border-box;
+        height: 2rem;
+        width: calc(100% - .5rem);
+        margin: .25rem .25rem 0;
+        padding-inline: .5rem;
+        border-bottom: 1px solid var(--border);
+      }
     }
+    & .combobox-list {
+      box-sizing: border-box;
+      padding: .25rem;
+      max-block-size: 15.75rem;
+      &:not(:has(.combobox-option:not([hidden]))) { padding: 0; }
+    }
+    & .combobox-empty { padding-block: .5rem; font-size: .875rem; line-height: 1.25rem; text-align: center; }
     & .combobox-option-group + .combobox-option-group { margin-block-start: .25rem; border-block-start: 1px solid var(--border); }
     & .combobox-option-group-label, & .combobox-option-description { display: block; padding-block: .125rem; color: var(--muted-foreground); font-size: .75rem; }
     & .combobox-option-group-label { padding-inline: .5rem; }
     & .combobox-option {
       position: relative;
-      padding-inline-end: 1.5rem;
-      &[data-committed]::after { content: '✓'; position: absolute; inset-inline-end: .5rem; inset-block-start: .375rem; }
+      padding-block: .25rem;
+      padding-inline: .375rem 2rem;
+      font-size: .875rem;
+      line-height: 1.25rem;
+      &[data-committed]::after { content: '✓'; position: absolute; inset-inline-end: .5rem; inset-block-start: .25rem; }
     }
+  }
+  /* The input alone anchors the panel: it fills the field up to the button. */
+  .combobox[data-combobox-nova]:not([data-combobox-multiple], [data-combobox-button]) {
+    & .combobox-field { gap: 0; padding-inline: 0 .2rem; }
+    & .combobox-input { height: 2rem; margin-block: -1px; padding-inline: .625rem .375rem; }
+    & .combobox-field:has(> .combobox-leading-icon) { padding-inline-start: .5rem; }
+    & .combobox-leading-icon + .combobox-input { padding-inline-start: .375rem; }
   }
   .combobox[data-combobox-multiple] .combobox-field { flex-wrap: wrap; padding-block: .1875rem; }
   .combobox[data-combobox-multiple] .combobox-input { flex: 1 1 4rem; width: auto; height: 1.5rem; padding-block: 0; }

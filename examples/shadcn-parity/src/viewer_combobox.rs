@@ -86,8 +86,12 @@ fn framework() -> Combobox {
 fn demo() -> Combobox {
     framework()
 }
-fn basic() -> Combobox {
-    framework()
+// The reference's field is as wide as its input: 213 px below the `md`
+// breakpoint and 192 px from it.
+fn basic() -> View {
+    View::new()
+        .class("w-64 flex flex-col items-center")
+        .child(framework().class("w-5/6 md:w-48"))
 }
 
 fn multiple() -> Combobox {

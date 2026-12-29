@@ -2,7 +2,7 @@
 //! pointer events, and `CanvasHandle::update_combobox`.
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
-use mikui_core::components::{Combobox, Mikui, Text};
+use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui, Text, View};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::NodeId;
 use mikui_web::canvas::{mount, CanvasHandle};
@@ -64,6 +64,24 @@ impl Drop for Screen {
 
 impl Screen {
     async fn mount(combo: Combobox, hits: Hits) -> Self {
+        let core = Mikui::new().child(combo).child(Text::new("Beside"));
+        let children = &core.tree().get(core.tree().root()).unwrap().children;
+        let (id, text) = (children[0], children[1]);
+        Self::mount_app(core, id, text, hits).await
+    }
+
+    /// Below a space of `space`, so that the list can lack room there.
+    async fn mount_low(space: &str, combo: Combobox) -> Self {
+        let column = View::new()
+            .class("flex flex-col w-full")
+            .child(View::new().class(space))
+            .child(combo);
+        let core = Mikui::new().child(column);
+        let id = core.tree().root();
+        Self::mount_app(core, id, id, Hits::default()).await
+    }
+
+    async fn mount_app(core: Mikui, id: NodeId, text: NodeId, hits: Hits) -> Self {
         let document = mikui_web::utils::document();
         let canvas: web_sys::HtmlCanvasElement = document
             .create_element("canvas")
@@ -74,9 +92,6 @@ impl Screen {
             .style()
             .set_css_text("width:480px;height:400px;display:block");
         document.body().unwrap().append_child(&canvas).unwrap();
-        let core = Mikui::new().child(combo).child(Text::new("Beside"));
-        let children = &core.tree().get(core.tree().root()).unwrap().children;
-        let (id, text) = (children[0], children[1]);
         let handle = mount(
             canvas.clone(),
             core,
@@ -340,4 +355,77 @@ async fn an_update_drops_captured_values_when_the_canvas_is_free() {
         .unwrap();
     assert_eq!(count(), 4);
     handle.borrow_mut().take();
+}
+
+// Placement: the reference's panel.
+fn nova(items: usize) -> Combobox {
+    (0..items).fold(
+        Combobox::new("Placed").appearance(ComboboxAppearance {
+            nova: true,
+            ..Default::default()
+        }),
+        |combo, at| combo.item(format!("Item {at}")),
+    )
+}
+
+/// The field's and the painted panel's x, y, width and height.
+fn boxes(screen: &Screen) -> ([f64; 4], [f64; 4]) {
+    let state = screen.state();
+    let read =
+        |value: &Value| ["x", "y", "width", "height"].map(|key| value[key].as_f64().unwrap());
+    (read(&state["bounds"]), read(&state["panel"]))
+}
+
+#[track_caller]
+fn assert_px(found: f64, wanted: f64, what: &str) {
+    assert!(
+        (found - wanted).abs() <= 0.5,
+        "{what}: {found}, not {wanted}"
+    );
+}
+
+async fn opened(space: &str, items: usize) -> Screen {
+    let screen = Screen::mount_low(space, nova(items)).await;
+    screen.canvas.focus().unwrap();
+    screen.key("ArrowDown");
+    assert_eq!(screen.state()["open"], true);
+    screen
+}
+
+#[wasm_bindgen_test]
+async fn the_panel_stands_below_the_input_and_is_28_px_wider() {
+    let screen = opened("h-4", 5).await;
+    let ([x, y, width, height], panel) = boxes(&screen);
+    // The field is at the edge: the panel keeps the 5 px of the window.
+    assert_px(panel[0], (x + 1.).max(5.), "left");
+    assert_px(panel[1], y + height + 6., "top");
+    assert_px(panel[2], width - 29.2 + 28., "width");
+    assert_px(panel[3], 5. * 28. + 8., "height");
+    let row = &screen.state()["rows"][0]["bounds"];
+    assert_px(row["height"].as_f64().unwrap(), 28., "row height");
+}
+
+#[wasm_bindgen_test]
+async fn with_no_room_below_the_panel_goes_above() {
+    let screen = opened("h-80", 5).await;
+    let ([_, y, ..], panel) = boxes(&screen);
+    assert_px(panel[1] + panel[3], y - 6., "bottom");
+}
+
+#[wasm_bindgen_test]
+async fn the_panel_is_as_high_as_the_room_and_its_cut_row_takes_a_press() {
+    let screen = opened("h-40", 20).await;
+    let ([_, y, _, height], panel) = boxes(&screen);
+    let room = 400. - (y + height) - 6. - 5.;
+    assert_px(panel[1], y + height + 6., "top");
+    assert_px(panel[3], room - 36., "height");
+    let rows = screen.state()["rows"].as_array().unwrap().clone();
+    let last = &rows.last().unwrap()["bounds"];
+    let shown = last["height"].as_f64().unwrap();
+    assert!(shown > 0. && shown < 28., "a cut row, not {shown}");
+    assert_px(
+        last["y"].as_f64().unwrap() + shown,
+        panel[1] + panel[3],
+        "the list's end",
+    );
 }

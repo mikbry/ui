@@ -97,8 +97,6 @@ const canvasSkips = new Map([
 // differences like every other one; this says where they come from.
 const contentSizes = [
   ['kbd', 'kbd tooltip: 111 and 154 wide, 116.8 and 159.2 in the reference: its 12 px padding at the start is missing'],
-  ['combobox', 'combobox basic: the field is 256 wide, 192 in the reference: the example sets a width'],
-  ['combobox', 'combobox panels: 256 wide in basic and popup, 191 and 284 in the reference; heights differ in all three'],
 ];
 
 // The same day in every pane and in every year. Time still passes.
@@ -192,7 +190,7 @@ function domPanel(selector, calendar) {
 }
 
 // Runs in the canvas page.
-async function canvasPanel(kind, example) {
+async function canvasPanel(kind) {
   const m = await import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href);
   const canvas = document.querySelector('canvas').getBoundingClientRect();
   const at = (x, y, width, height) => ({ x: x + canvas.x, y: y + canvas.y, width, height });
@@ -204,13 +202,8 @@ async function canvasPanel(kind, example) {
   if (kind === 'combobox') {
     const open = JSON.parse(m.debug_comboboxes()).filter(c => c.open);
     if (open.length !== 1) return open.length ? { error: `${open.length} comboboxes` } : null;
-    const { rows } = open[0];
-    if (!rows.length) return null;
-    // The canvas reports the panel's options, not the panel: 4 px are around
-    // them, and the popup form has a 33 px search field above them.
-    const first = rows[0].bounds, last = rows.at(-1).bounds;
-    const top = first.y - 4 - (example === 'popup' ? 33 : 0);
-    return at(first.x - 4, top, first.width + 8, last.y + last.height + 4 - top);
+    const { panel } = open[0];
+    return panel && at(panel.x, panel.y, panel.width, panel.height);
   }
   const { layers } = JSON.parse(m.debug_anchored_overlays());
   if (layers.length !== 1) return layers.length ? { error: `${layers.length} layers` } : null;
@@ -278,7 +271,7 @@ async function measure(pane, name) {
         };
         const panelExpression = nativePanel
           ? `(${domPanel})(${JSON.stringify(component.panel(pane))}, ${name === 'date-picker'})`
-          : `(${canvasPanel})('${component.kind}', ${JSON.stringify(example)})`;
+          : `(${canvasPanel})('${component.kind}')`;
         const panel = async (timeout, wanted) => {
           const found = await settled(() => read(panelExpression), v => wanted ? !!v && !v.moving : !v, timeout);
           assert.ok(!found?.error, `${where}: ${found?.error}`);

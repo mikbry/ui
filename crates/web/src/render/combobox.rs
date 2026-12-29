@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mikui_core::components::combobox::{self, Interaction, Snapshot};
+use mikui_core::geometry::{Point, Rect, Size};
 use mikui_runtime::{AppTree, IconDocument, NodeId, NodeKind};
 use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -100,6 +101,8 @@ pub(crate) struct Projection {
     ending: Cell<bool>,
     dismissal: PopupOwner,
     outside_listener: Cell<Option<AttachedListener>>,
+    // A scroll or a resize moves the panel with its anchor.
+    follow_listeners: RefCell<Vec<AttachedListener>>,
     pending_presses: RefCell<Vec<PendingPress>>,
 }
 
@@ -278,7 +281,111 @@ impl Projection {
         } else {
             self.input.remove_attribute("aria-activedescendant")?;
         }
+        if open {
+            self.place()?;
+        }
         Ok(active.cloned())
+    }
+
+    fn follow(self: &Rc<Self>, document: &Document) -> Result<(), JsValue> {
+        let Some(window) = document.default_view() else {
+            return Ok(());
+        };
+        let targets: [(&EventTarget, &'static str); 2] =
+            [(document, "scroll"), (&window, "resize")];
+        for (target, name) in targets {
+            let projection = Rc::downgrade(self);
+            let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+                let Some(this) = projection.upgrade() else {
+                    return;
+                };
+                let inside = event
+                    .target()
+                    .and_then(|target| target.dyn_into::<Node>().ok())
+                    .is_some_and(|node| this.popup.contains(Some(&node)));
+                if inside || this.popup.hidden() {
+                    return;
+                }
+                if let Err(error) = this.place() {
+                    web_sys::console::error_1(&error);
+                }
+            });
+            self.follow_listeners
+                .borrow_mut()
+                .push(AttachedListener::capture(target, name, listener)?);
+        }
+        Ok(())
+    }
+
+    /// Stand the open panel where the reference puts it.
+    fn place(&self) -> Result<(), JsValue> {
+        let window = self
+            .popup
+            .owner_document()
+            .and_then(|document| document.default_view());
+        let Some(window) = window.filter(|_| self.popup.is_connected()) else {
+            return Ok(());
+        };
+        let has = |name| self.root.has_attribute(name);
+        let nova = has("data-combobox-nova");
+        let multiple = has("data-combobox-multiple");
+        // The input, or the whole field where the input is not in it alone.
+        let anchor: Element = if multiple || has("data-combobox-button") {
+            self.root
+                .query_selector(":scope > .combobox-field")?
+                .unwrap_or_else(|| self.root.clone())
+        } else {
+            self.input.clone().into()
+        };
+        let (popup, list) = (self.popup.style(), self.list.style());
+        // Measure without the last limit; keep the reader's place in the list.
+        let scroll = self.list.scroll_top();
+        list.remove_property("max-height")?;
+        let anchor = anchor.get_bounding_client_rect();
+        let width = anchor.width() as f32 + if nova && !multiple { 28.0 } else { 0.0 };
+        for (name, value) in [
+            ("box-sizing", "border-box"),
+            ("right", "auto"),
+            ("left", "0px"),
+            ("top", "0px"),
+            ("inline-size", &format!("{width}px")),
+        ] {
+            popup.set_property(name, value)?;
+        }
+        // At zero, its box says where its offsets count from.
+        let origin = self.popup.get_bounding_client_rect();
+        let rows = self.list.get_bounding_client_rect().height() as f32;
+        let fixed = origin.height() as f32 - rows;
+        let rtl = window
+            .get_computed_style(&self.root)?
+            .map(|style| style.get_property_value("direction"))
+            .transpose()?
+            .is_some_and(|direction| direction == "rtl");
+        let inner = |size: Result<JsValue, JsValue>| size.map(|v| v.as_f64().unwrap_or(0.0) as f32);
+        let placed = combobox::Panel {
+            anchor: Rect::new(
+                Point::new(anchor.x() as f32, anchor.y() as f32),
+                Size::new(anchor.width() as f32, anchor.height() as f32),
+            ),
+            gap: if nova { 6.0 } else { 4.0 },
+            width,
+            fixed,
+            list: rows,
+            reserve: if nova { 36.0 } else { fixed },
+            rtl,
+        }
+        .place(Rect::new(
+            Point::ZERO,
+            Size::new(inner(window.inner_width())?, inner(window.inner_height())?),
+        ));
+        list.set_property("max-height", &format!("{}px", placed.size.height - fixed))?;
+        popup.set_property(
+            "left",
+            &format!("{}px", placed.origin.x - origin.x() as f32),
+        )?;
+        popup.set_property("top", &format!("{}px", placed.origin.y - origin.y() as f32))?;
+        self.list.set_scroll_top(scroll);
+        Ok(())
     }
 
     /// The place of the highlighted option among the shown ones.
@@ -596,6 +703,7 @@ impl Projection {
                     this.dismissal.close();
                     this.pending_presses.borrow_mut().clear();
                     this.outside_listener.take();
+                    this.follow_listeners.borrow_mut().clear();
                 }
                 return;
             }
@@ -1248,6 +1356,7 @@ pub(super) fn render(
         ending: Cell::new(false),
         dismissal: PopupOwner::new(document)?,
         outside_listener: Cell::new(None),
+        follow_listeners: RefCell::default(),
         pending_presses: RefCell::new(Vec::new()),
     });
     projection.draw(document, &snapshot)?;
@@ -1289,6 +1398,7 @@ pub(super) fn render(
         event.prevent_default()
     })?;
     projection.listen_outside(document)?;
+    projection.follow(document)?;
     crate::live_update::record_combobox(owner, id, &projection);
     Ok(root)
 }
