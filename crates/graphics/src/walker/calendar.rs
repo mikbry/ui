@@ -1,6 +1,22 @@
 //! Additional paint for a Calendar's ordinary retained buttons.
 use crate::types::{Color, CornerRadii, Point, Quad, Rect, Size, Text, TextAlign};
 use crate::{Scene, TextStyle};
+use mikui_core::components::calendar;
+use mikui_runtime::{AppTree, Node, NodeId};
+
+/// Whether the day is the first and the last one of its week.
+pub(super) fn week_ends(tree: &AppTree, node: &Node) -> (bool, bool) {
+    let week = node.parent.and_then(|parent| tree.get(parent));
+    let children = week.map_or(&[][..], |week| &week.children[..]);
+    let day = |&&id: &&NodeId| {
+        tree.get(id)
+            .is_some_and(|child| calendar::has_token(child, calendar::DAY))
+    };
+    (
+        children.iter().find(day) == Some(&node.id),
+        children.iter().rev().find(day) == Some(&node.id),
+    )
+}
 
 pub(super) fn day_label(
     scene: &mut Scene,

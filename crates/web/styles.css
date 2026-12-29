@@ -2774,18 +2774,66 @@
     font-weight: 400;
   }
   :where(button.calendar-blank) { visibility: hidden; }
-  :where(button[data-slot="calendar-day"]) { flex-direction: column; gap: .25rem; line-height: 1; }
-  :where(button.calendar-outside) { color: var(--muted-foreground, oklch(.556 0 0)); }
-  :where(button.calendar-today:not(.calendar-selected):not(.calendar-range-middle)) {
-    background: var(--accent, oklch(.97 0 0));
-    color: var(--accent-foreground, oklch(.205 0 0));
+  :where(button[data-slot="calendar-day"]) {
+    flex-direction: column;
+    gap: .25rem;
+    position: relative;
+    border-width: 0;
+    border-radius: var(--radius, .625rem);
+    line-height: 1;
   }
+  :where(button.calendar-today:not(.calendar-selected):not(.calendar-range-middle)) {
+    border-radius: var(--radius-md, 8px);
+    background: var(--muted, oklch(.97 0 0));
+    color: var(--foreground, oklch(.145 0 0));
+  }
+  :where(button.calendar-outside:not(.calendar-selected):not(.calendar-range-middle)) { color: var(--muted-foreground, oklch(.556 0 0)); }
+  :where(button.calendar-range-start, button.calendar-range-end) { border-radius: var(--radius-md, 8px); }
   :where(button.calendar-range-middle) {
     border-radius: 0;
-    background: var(--accent, oklch(.97 0 0));
-    color: var(--accent-foreground, oklch(.205 0 0));
+    background: var(--muted, oklch(.97 0 0));
+    color: var(--foreground, oklch(.145 0 0));
   }
-  :where(button.calendar-unavailable:disabled) { opacity: 1; text-decoration: line-through; color: var(--muted-foreground, oklch(.556 0 0)); }
+  /* A selected day at either end of its week is rounded on that side. */
+  :where([data-slot="calendar-week"] > button:is(.calendar-selected, .calendar-range-middle):first-of-type) {
+    border-top-left-radius: var(--radius-md, 8px);
+    border-bottom-left-radius: var(--radius-md, 8px);
+  }
+  :where([data-slot="calendar-week"] > button:is(.calendar-selected, .calendar-range-middle):last-of-type) {
+    border-top-right-radius: var(--radius-md, 8px);
+    border-bottom-right-radius: var(--radius-md, 8px);
+  }
+  /* The range's fill goes on behind its ends, up to the day beside them; behind
+     a range of one day it is square before the day and rounded after it.
+     Today's cell stays filled, square, behind its own selection. */
+  :where([data-slot="calendar-week"]) { isolation: isolate; }
+  :where(button.calendar-range-start, button.calendar-range-end, button.calendar-today.calendar-selected)::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--muted, oklch(.97 0 0));
+  }
+  :where(button.calendar-range-start)::before { border-radius: var(--radius-md, 8px) 0 0 var(--radius-md, 8px); }
+  :where(button.calendar-range-end)::before { border-radius: 0 var(--radius-md, 8px) var(--radius-md, 8px) 0; }
+  /* Today's cell is square behind its selection, at a range's end too. */
+  :where(button.calendar-today)::before { border-radius: 0; }
+  /* The focus ring lies over the days beside it. */
+  :where(button[data-slot="calendar-day"]:focus-visible) { z-index: 1; }
+  /* A disabled day fades twice, its cell and its button; one marked unavailable only once. */
+  :where(button[data-slot="calendar-day"]:disabled) { opacity: .25; }
+  :where(button[data-slot="calendar-day"]:disabled:not(.calendar-selected):not(.calendar-range-middle)) { color: var(--muted-foreground, oklch(.556 0 0)); }
+  :where(button.calendar-unavailable:disabled) { opacity: .5; text-decoration: line-through; }
+  /* Today's fill is the cell's, which fades less than the text on it. */
+  :where(button.calendar-today:disabled:not(.calendar-selected):not(.calendar-range-middle)) {
+    opacity: .5;
+    color: color-mix(in srgb, var(--muted-foreground, oklch(.556 0 0)) 50%, transparent);
+  }
+  /* Opaque, so that the line through the number does not add up. */
+  :where(button.calendar-unavailable.calendar-today:disabled:not(.calendar-selected):not(.calendar-range-middle)) {
+    opacity: 1;
+    color: color-mix(in srgb, var(--muted-foreground, oklch(.556 0 0)) 50%, var(--muted, oklch(.97 0 0)));
+  }
   :where([data-slot="calendar-annotation"]) { opacity: .7; font-size: .75rem; line-height: 1rem; }
   :where([data-slot="calendar-month-picker"], [data-slot="calendar-year-picker"]) { position: relative; flex: none; }
   /* As wide as the chosen label. */
@@ -2794,6 +2842,9 @@
     inline-size: auto;
     font-weight: 500;
   }
+  /* The label keeps its sides from right to left: 4px before the month and 6px after the arrow. */
+  :where([data-slot="calendar-month-picker"] select:dir(rtl), [data-slot="calendar-year-picker"] select:dir(rtl)) { padding-inline: 4px 24px; }
+  :where([data-slot="calendar-month-picker"] select:dir(rtl), [data-slot="calendar-year-picker"] select:dir(rtl)) + :where([data-slot="native-select-icon"]) { inset-inline-end: 7px; }
   :where(input.text-field[type="time"])::-webkit-calendar-picker-indicator { display: none; }
   :where(input.text-field[type="file"])::file-selector-button {
     margin-inline-end: 0.5rem;

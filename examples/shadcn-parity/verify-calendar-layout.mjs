@@ -83,7 +83,23 @@ function readDom(calendar, reference, presets) {
     }),
     pickers: pickers.map(e => {
       const select = e.querySelector('select');
-      return { name: select.selectedOptions[0]?.textContent, box: box(e.getBoundingClientRect()) };
+      const rtl = getComputedStyle(e).direction === 'rtl';
+      // The reference shows a label over its select; ours is the select itself,
+      // whose text starts inside its border and padding.
+      const label = e.querySelector('.rdp-caption_label');
+      const of = getComputedStyle(select);
+      const bounds = select.getBoundingClientRect();
+      const inset = side => parseFloat(of[`border${side}Width`]) + parseFloat(of[`padding${side}`]);
+      const shown = label && [...label.childNodes].find(n => n.nodeType === Node.TEXT_NODE);
+      const range = document.createRange();
+      if (shown) range.selectNodeContents(shown);
+      const written = shown ? range.getBoundingClientRect() : null;
+      const start = written ? (rtl ? written.right : written.left)
+        : rtl ? bounds.right - inset('Right') : bounds.left + inset('Left');
+      return {
+        name: select.selectedOptions[0]?.textContent, box: box(e.getBoundingClientRect()),
+        start: start - origin.x, arrow: box(e.querySelector('svg').getBoundingClientRect()),
+      };
     }),
     weekdays: all(slot('weekday'), '.rdp-weekday').filter(e => e.textContent.trim())
       .map(e => ({ name: e.textContent.trim(), box: box(e.getBoundingClientRect()), ...styled(e) })),
@@ -154,7 +170,13 @@ async function readCanvas(presets) {
         const left = text?.lines[0]?.[1], right = text?.lines[0]?.[2];
         return { name: c.name, x: left - root.x, width: right - left, middle: text?.y + text?.height / 2 - root.y };
       }),
-      pickers: pickers.map(c => ({ name: c.name, box: box(c) })),
+      // Its debug output has no box for a select's arrow.
+      pickers: pickers.map(c => {
+        const [, left, right] = painted(c)?.lines[0] ?? [];
+        // Right to left, the month stands right of the year.
+        const rtl = pickers[0].x > pickers.at(-1).x;
+        return { name: c.name, box: box(c), start: (rtl ? right : left) - root.x };
+      }),
       weekdays: of('calendar-weekday').filter(c => c.name).map(c => ({ name: c.name, box: box(c), ...type(c) })),
       numbers: of('calendar-week-number').map(c => ({ name: c.name, box: box(c), font: type(c).font })),
       days: of('calendar-day').filter(c => c.date && c.name).map(c => ({
@@ -372,6 +394,11 @@ function compare(report, where, expected, actual) {
       }
       value(`${label} text`, entry.name, found.name);
       if (entry.box) box(label, entry.box, found.box);
+      if (entry.arrow) {
+        value(`${label} text start`, entry.start, found.start);
+        if (found.arrow) box(`${label} arrow`, entry.arrow, found.arrow);
+        else if (where.pane === 'dom') differ(`${label} arrow`, 'present', 'missing');
+      }
       written(label, entry, found);
       for (const [i, line] of (entry.parts ?? []).entries()) {
         const got = found.parts[i];

@@ -167,11 +167,203 @@ async function verify(cdp, host) {
   console.log('Verified Calendar', host);
 }
 
+// Runs in the page. What a screenshot of one day cell shows: the pixel just
+// inside its top edge, its fill, its four corners, the strongest ink, and the
+// ink of the line across the middle.
+const sample = data => `new Promise(resolve => {
+  const image = new Image();
+  image.onload = () => {
+    const { width, height } = image;
+    const context = new OffscreenCanvas(width, height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const at = (x, y) => [...pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 3)];
+    const away = (a, b) => a.reduce((sum, level, i) => sum + Math.abs(level - b[i]), 0);
+    const fill = at(width >> 1, 3);
+    const strongest = list => list.reduce((found, c) => away(c, fill) > away(found, fill) ? c : found, fill);
+    const row = y => Array.from({ length: width - 8 }, (_, x) => at(x + 4, y));
+    const middle = Array.from({ length: height - 8 }, (_, y) => row(y + 4));
+    const inked = list => list.filter(c => away(c, fill) > 6).length;
+    const line = middle.reduce((found, list) => inked(list) > inked(found) ? list : found, middle[0]);
+    // Inside the outermost pixel too: the canvas may paint between two pixels.
+    const corner = (x, y) => {
+      const list = [0, 1, 2, 3].flatMap(i => [0, 1, 2, 3].map(j => at(x + i, y + j)));
+      return [0, 1, 2].map(k => Math.round(list.reduce((sum, c) => sum + c[k], 0) / 16));
+    };
+    const corners = inset => ({
+      edge: at(width >> 1, inset),
+      topLeft: corner(inset, inset), topRight: corner(width - 4 - inset, inset),
+      bottomLeft: corner(inset, height - 4 - inset), bottomRight: corner(width - 4 - inset, height - 4 - inset),
+    });
+    // Two pixels outside a cell read with a margin, where the focus ring is.
+    const ring = {
+      ringTop: at(width >> 1, 2), ringBottom: at(width >> 1, height - 3),
+      ringLeft: at(2, height >> 1), ringRight: at(width - 3, height >> 1),
+    };
+    resolve({
+      ...ring, inset: corners(1),
+      ...corners(0), fill, ink: strongest(middle.flat()), line: strongest(line),
+    });
+  };
+  image.src = 'data:image/png;base64,${data}';
+})`;
+
+// The same day in every pane and in every year. Time still passes.
+const clock = day => `(() => {
+  const Real = Date;
+  const offset = new Real(2026, 0, ${day}, 12).getTime() - Real.now();
+  globalThis.Date = class extends Real {
+    constructor(...args) { super(...(args.length ? args : [Real.now() + offset])); }
+    static now() { return Real.now() + offset; }
+  };
+})()`;
+
+// Days whose states the two examples give, by today's date in January. `off`
+// disables a day that is not marked unavailable, which no example does.
+const states = [
+  { today: 6, days: { 'booked-dates': ['01-06', '01-08', '01-15', '2025-12-31'] } },
+  { today: 8, days: { 'booked-dates': ['01-06', '01-08'], range: ['01-12', '01-15', '02-11'] } },
+  { today: 15, days: { 'booked-dates': ['01-15'], range: ['01-12', '01-15'] } },
+  { today: 8, off: true, days: { basic: ['01-06', '01-08', '2025-12-31'] } },
+  { today: 6, off: true, days: { basic: ['01-06'] } },
+  // Today as the end of a range.
+  { today: 12, days: { range: ['01-12'] } },
+  // A click on the start of a range leaves a range of one day.
+  { today: 8, click: ['range', '01-12'], days: { range: ['01-12'] } },
+  { today: 8, hover: true, days: { basic: ['01-07'] } },
+  // An arrow key from a clicked day shows the ring on the next one.
+  { today: 8, click: ['basic', '01-06'], arrow: true, ring: true, days: { basic: ['01-07'] } },
+  { today: 8, click: ['range', '01-12'], arrow: true, ring: true, days: { range: ['01-13'] } },
+];
+
+async function readStates(host, theme, { today, off, days, click, arrow, hover, ring }) {
+  const reference = host === 'reference';
+  // The canvas has no way to disable a day from here; a native test covers it.
+  if (off && host === 'gpu') return {};
+  return withPage('data:text/html,<html data-smoke="pass"></html>', async cdp => {
+    const read = expression => evaluate(cdp, expression, { awaitPromise: true });
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: clock(today) });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 4600, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${paths[host]}?component=calendar&theme=${theme}` });
+    for (let i = 0; ; i++) {
+      if (await read(`location.protocol === 'http:' && document.documentElement?.dataset.smoke === 'pass'`).catch(() => false)) break;
+      assert.ok(i < 1200, `${host} page did not load`);
+      await delay(25);
+    }
+    await read('document.fonts.ready.then(() => true)');
+    await delay(500);
+    const locate = async (example, short) => {
+        const date = short.length > 5 ? short : `2026-${short}`;
+        // An outside day stands only in its neighbour's month.
+        const box = host === 'gpu'
+          ? await read(`import('./pkg-canvas/shadcn_parity.js').then(m => {
+              const canvas = document.querySelector('canvas').getBoundingClientRect();
+              const day = JSON.parse(m.debug_calendars()).find(c => c.sample === '${example}' && c.date === '${date}' && c.name);
+              return day && { x: canvas.x + day.x, y: canvas.y + day.y, width: day.width, height: day.height };
+            })`)
+          : await read(`(() => {
+              const root = document.querySelector('${reference ? `[data-example="${example}"]` : `.sample-id-${example}`}');
+              const day = [...root.querySelectorAll('${reference ? `td[data-day="${date}"] button` : `[data-slot=calendar-day][data-day="${date}"]`}')]
+                .find(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && e.textContent);
+              if (!day) return null;
+              if (${!!off}) {
+                day.disabled = true;
+                ${reference ? "day.parentElement.classList.add('text-muted-foreground', 'opacity-50');" : ''}
+              }
+              return day.getBoundingClientRect().toJSON();
+            })()`);
+        assert.ok(box, `${host} ${theme} ${example} lacks ${date}`);
+        return { date, box };
+    };
+    const mouse = (type, { x, y, width, height }, more) => cdp.send('Input.dispatchMouseEvent',
+      { type, x: x + width / 2, y: y + height / 2, ...more });
+    if (click) {
+      const { box } = await locate(...click);
+      await mouse('mouseMoved', box);
+      for (const type of ['mousePressed', 'mouseReleased']) await mouse(type, box, { button: 'left', clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+      await delay(250);
+      // The reference shows its ring after a click too; ours after a key.
+      if (!arrow && reference) await read('document.activeElement.blur()');
+      if (arrow) for (const type of ['keyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+      }
+      await delay(250);
+    }
+    const found = {};
+    for (const [example, list] of Object.entries(days)) {
+      for (const short of list) {
+        const { date, box } = await locate(example, short);
+        if (hover) await mouse('mouseMoved', box);
+        await delay(250);
+        const { x, y, width, height } = box;
+        const { data } = await cdp.send('Page.captureScreenshot', {
+          format: 'png', captureBeyondViewport: false,
+          clip: {
+            x: Math.round(x) - (ring ? 4 : 0), y: Math.round(y) - (ring ? 4 : 0),
+            width: Math.round(width) + (ring ? 8 : 0), height: Math.round(height) + (ring ? 8 : 0), scale: 1,
+          },
+        });
+        if (output && (ring || hover)) {
+          await writeFile(join(output, `day-${host}-${theme}-${example}-${date}-${ring ? 'focus' : 'hover'}.png`), Buffer.from(data, 'base64'));
+        }
+        const painted = await read(sample(data));
+        // Only a day that no one can choose has a line through its number.
+        const struck = example === 'booked-dates' && date === '2026-01-15';
+        const state = [off && 'disabled', click && 'clicked', hover && 'hover', ring && 'focus'].filter(Boolean).join(' ');
+        found[`${state} ${example} ${date} (today ${today})`] = { size: [width, height], struck, ring, ...painted };
+      }
+    }
+    return found;
+  }, { coldStart: true });
+}
+
+// Painted colours may differ by the rounding of the colour spaces, and text by
+// the two renderers' antialiasing.
+const LIMITS = { size: 0.5, ringTop: 8, ringBottom: 8, ringLeft: 8, ringRight: 8, edge: 3, fill: 3, ink: 12, line: 12, topLeft: 6, topRight: 6, bottomLeft: 6, bottomRight: 6 };
+
+async function verifyStates() {
+  const differences = [];
+  for (const theme of ['light', 'dark']) {
+    for (const state of states) {
+      const [reference, dom, gpu] = await Promise.all(['reference', 'dom', 'gpu'].map(host => readStates(host, theme, state)));
+      for (const [pane, actual] of [['dom', dom], ['gpu', gpu]]) {
+        if (state.off && pane === 'gpu') continue;
+        for (const [key, want] of Object.entries(reference)) {
+          for (const [part, limit] of Object.entries(LIMITS)) {
+            if (part === 'line' && !want.struck) continue;
+            // A cell read with a margin has its ring and fill, not its edges.
+            if (part.startsWith('ring') ? !want.ring : want.ring && !['size', 'fill', 'ink'].includes(part)) continue;
+            // The canvas paints between two pixel rows here, so its corners
+            // are checked as painted shapes by a native test, and its edge is
+            // read one pixel inside, as the reference's is.
+            if (pane === 'gpu' && /^(top|bottom)/.test(part)) continue;
+            // Beside a cell the canvas paints the next day over the ring, and
+            // blends the ring with the page, not with what is under it.
+            if (pane === 'gpu' && (part === 'ringLeft' || part === 'ringRight')) continue;
+            const inner = pane === 'gpu' && part in want.inset;
+            const got = (inner ? actual[key]?.inset : actual[key])?.[part];
+            const wanted = (inner ? want.inset : want)[part];
+            if (!wanted.every((level, i) => Math.abs(level - got?.[i]) <= limit)) {
+              differences.push(`${pane} ${theme} ${key} | ${part}: expected ${wanted.join(' ')}, found ${got?.join(' ')}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  for (const difference of differences) console.log(difference);
+  assert.equal(differences.length, 0, `${differences.length} differences in the days' states`);
+  console.log("Verified Calendar days' states in DOM and canvas");
+}
+
 try {
   if (output) await mkdir(output, { recursive: true });
   for (const [host, path] of Object.entries(paths)) {
     await withPage(`http://127.0.0.1:${port}/${path}?component=calendar&lang=ar`, cdp => verify(cdp, host));
   }
+  await verifyStates();
 } finally {
   closeServer();
 }

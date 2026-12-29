@@ -5,7 +5,7 @@ use mikui_core::components::{calendar, Calendar, Mikui, View};
 use mikui_core::headless::{CalendarDate, CalendarLocale, CalendarRange};
 use mikui_graphics::bridge::WgpuRendererRegistry;
 use mikui_graphics::theme::WgpuTheme;
-use mikui_graphics::types::{Primitive, Rect, Size, Text};
+use mikui_graphics::types::{Color, Primitive, Quad, Rect, Size, Text};
 use mikui_graphics::walker::{walk_app_tree, WalkOptions};
 use mikui_graphics::BlendSpace;
 use mikui_runtime::{declared_access_semantics, AppTree, Node, NodeKind};
@@ -23,6 +23,7 @@ struct Painted {
     tree: AppTree,
     boxes: HashMap<mikui_runtime::NodeId, Rect>,
     texts: Vec<Text>,
+    quads: Vec<Quad>,
 }
 
 impl Painted {
@@ -53,6 +54,15 @@ impl Painted {
         let walked =
             walk_app_tree(&tree, &WgpuRendererRegistry::with_defaults(), &options).unwrap();
         let boxes = walked.layouts.iter().map(|l| (l.node, l.rect)).collect();
+        let quads = walked
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Quad(quad) => Some(*quad),
+                _ => None,
+            })
+            .collect();
         let texts = walked
             .scene
             .primitives
@@ -62,7 +72,12 @@ impl Painted {
                 _ => None,
             })
             .collect();
-        Self { tree, boxes, texts }
+        Self {
+            tree,
+            boxes,
+            texts,
+            quads,
+        }
     }
 
     fn root(&self) -> Rect {
@@ -365,4 +380,114 @@ fn a_days_note_stands_under_its_number() {
         })
         .collect();
     assert_eq!(lines, [[7.0, 14.0], [25.0, 16.0]]);
+}
+
+/// The fills painted on a day of December 2026, and its number's ink.
+fn day(painted: &Painted, day: usize) -> (Vec<Quad>, Color) {
+    // Two days of November open the first week.
+    let rect = painted.all_nodes("calendar-day")[day + 1];
+    let quads = painted.quads.iter().filter(|q| q.rect == rect).copied();
+    let text = painted.texts.iter().find(|t| {
+        t.content == day.to_string()
+            && (t.rect.center().x - rect.center().x).abs() < 0.1
+            && (t.rect.center().y - rect.center().y).abs() < 0.1
+    });
+    (quads.collect(), text.unwrap().style.color)
+}
+
+fn corners(quad: &Quad) -> [f32; 4] {
+    let r = quad.corner_radii;
+    [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+}
+
+fn assert_near(found: Color, expected: Color) {
+    let channels = |c: Color| [c.r, c.g, c.b, c.a];
+    for (f, e) in channels(found).iter().zip(channels(expected)) {
+        assert!((f - e).abs() < 0.01, "{found:?}, expected {expected:?}");
+    }
+}
+
+#[test]
+fn a_selected_day_is_rounded_by_its_place_and_has_no_border() {
+    let muted = WgpuTheme::default().tokens.muted;
+    // 17 December 2026 is a Thursday, 13 a Sunday.
+    for (selected, expected) in [(17, [10.; 4]), (13, [8., 10., 10., 8.])] {
+        let painted = Painted::new(calendar().selected(date(2026, 12, selected)), 1000.0);
+        let (quads, _) = day(&painted, selected.into());
+        assert_eq!(quads.len(), 1);
+        assert_eq!(corners(&quads[0]), expected);
+        assert!(quads[0].stroke.is_none());
+    }
+    // Today's cell stays filled, square, behind its own selection.
+    let painted = Painted::new(calendar().selected(date(2026, 12, 21)), 1000.0);
+    let (quads, _) = day(&painted, 21);
+    assert_eq!(quads.len(), 2);
+    assert_eq!(corners(&quads[0]), [0.; 4]);
+    assert_near(quads[0].fill, muted);
+}
+
+#[test]
+fn a_range_goes_on_behind_its_ends() {
+    let muted = WgpuTheme::default().tokens.muted;
+    let range = CalendarRange::new(date(2026, 12, 14), date(2026, 12, 16)).unwrap();
+    let painted = Painted::new(calendar().range_mode(Some(range)), 1000.0);
+    for (end, back) in [(14, [8., 0., 0., 8.]), (16, [0., 8., 8., 0.])] {
+        let (quads, _) = day(&painted, end);
+        assert_eq!(quads.len(), 2);
+        assert_eq!(corners(&quads[0]), back);
+        assert_near(quads[0].fill, muted);
+        assert_eq!(corners(&quads[1]), [8.; 4]);
+    }
+    let (quads, _) = day(&painted, 15);
+    assert_eq!(quads.len(), 1);
+    assert_eq!(corners(&quads[0]), [0.; 4]);
+    assert_near(quads[0].fill, muted);
+}
+
+#[test]
+fn a_range_of_one_day_and_one_ending_today_are_backed() {
+    let muted = WgpuTheme::default().tokens.muted;
+    // One day; then today, the 21st, as the start and as the end of a range.
+    for (from, to, shown, back) in [
+        (14, 14, 14, [0., 8., 8., 0.]),
+        (21, 23, 21, [0.; 4]),
+        (18, 21, 21, [0.; 4]),
+    ] {
+        let range = CalendarRange::new(date(2026, 12, from), date(2026, 12, to)).unwrap();
+        let painted = Painted::new(calendar().range_mode(Some(range)), 1000.0);
+        let (quads, _) = day(&painted, shown);
+        assert_eq!(quads.len(), 2);
+        assert_eq!(corners(&quads[0]), back);
+        assert_near(quads[0].fill, muted);
+        assert_eq!(corners(&quads[1]), [8.; 4]);
+    }
+}
+
+#[test]
+fn a_disabled_day_fades_as_its_cell_and_button_do() {
+    let tokens = WgpuTheme::default().tokens;
+    let (ink, muted) = (tokens.muted_foreground, tokens.muted);
+    let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+    let mix = |a: Color, b: Color, share: f32| {
+        let channel = |a: f32, b: f32| a * share + b * (1.0 - share);
+        Color::rgba(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), 1.0)
+    };
+    let bounds = CalendarRange::new(date(2026, 12, 1), date(2026, 12, 20)).unwrap();
+    let painted = Painted::new(
+        calendar()
+            .caption_dropdown(bounds)
+            .unavailable([date(2026, 12, 10)]),
+        1000.0,
+    );
+    // Out of the bounds: half for the cell, half for the button.
+    assert_near(day(&painted, 22).1, mix(ink, white, 0.25));
+    assert_near(day(&painted, 10).1, mix(ink, white, 0.5));
+    // Today's fill is its cell's.
+    let (quads, text) = day(&painted, 21);
+    assert_near(quads[0].fill, mix(muted, white, 0.5));
+    assert_near(text, mix(ink, white, 0.25));
+    let painted = Painted::new(calendar().unavailable([date(2026, 12, 21)]), 1000.0);
+    let (quads, text) = day(&painted, 21);
+    assert_near(quads[0].fill, muted);
+    assert_near(text, mix(ink, muted, 0.5));
 }

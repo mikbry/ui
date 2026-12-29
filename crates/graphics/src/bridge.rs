@@ -2801,9 +2801,20 @@ pub mod builtins {
                         .map(|v| v as f32)
                 })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
-            let recipe = ctx
+            let mut recipe = ctx
                 .tree
-                .presentation::<mikui_style::element::ChoiceField>(node.id);
+                .presentation::<mikui_style::element::ChoiceField>(node.id)
+                .copied();
+            // A Calendar's select keeps its label's sides from right to left:
+            // 4 before the month and 6 after the arrow.
+            if let Some(recipe) = recipe.as_mut().filter(|_| {
+                mikui_core::components::calendar::is_picker(node)
+                    && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl
+            }) {
+                recipe.padding_start -= 2.;
+                recipe.padding_end += 2.;
+                recipe.icon_inset += 2.;
+            }
             let trigger_height = recipe.map_or_else(
                 || crate::components::select::trigger_height(props),
                 |r| r.height,

@@ -902,6 +902,15 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                             if selected == Some(day) || end == Some(day) {
                                 variant = ButtonVariant::Primary;
                                 class.push_str(" calendar-selected");
+                                // A range rounds and backs its two ends.
+                                if state["range_mode"] == true {
+                                    if selected == Some(day) {
+                                        class.push_str(" calendar-range-start");
+                                    }
+                                    if end == Some(day) {
+                                        class.push_str(" calendar-range-end");
+                                    }
+                                }
                             } else if selected.is_some_and(|start| start < day)
                                 && end.is_some_and(|end| day < end)
                             {

@@ -8387,23 +8387,80 @@ fn render_button(
         style.corner_radius = radius;
         style.label_style.weight = FontWeight::Regular;
     }
+    let mut day_radii = None;
+    let mut range_back = None;
     if calendar_day {
         let selected = calendar_model::has_token(node, "calendar-selected");
         let middle = calendar_model::has_token(node, "calendar-range-middle");
-        let today = calendar_model::has_token(node, "calendar-today");
-        if middle || (today && !selected) {
-            fill = theme.tokens.accent;
-            base_fill = fill;
-            label_color = theme.tokens.accent_foreground;
-            base_label = label_color;
+        let dated = calendar_model::has_token(node, "calendar-today");
+        let today = dated && !selected && !middle;
+        let start = calendar_model::has_token(node, "calendar-range-start");
+        let end = calendar_model::has_token(node, "calendar-range-end");
+        // A disabled button's own colours come dimmed; a day dims its own.
+        (fill, label_color) = (base_fill, base_label);
+        if middle || today {
+            fill = theme.tokens.muted;
+            label_color = theme.tokens.surface_foreground;
         }
-        if booked || calendar_model::has_token(node, "calendar-outside") && !selected && !middle {
+        let quiet = button.disabled || calendar_model::has_token(node, "calendar-outside");
+        if quiet && !selected && !middle {
             label_color = theme.tokens.muted_foreground;
-            base_label = label_color;
         }
+        let small = theme.tokens.spacing.radius_card;
+        let mut radius = if today || start || end {
+            small
+        } else {
+            theme.tokens.spacing.radius_relaxed
+        };
         if middle {
-            style.corner_radius = 0.0;
+            radius = 0.0;
         }
+        let mut radii = CornerRadii::all(radius);
+        if selected || middle {
+            // Either end of its week is rounded on that side.
+            let (first, last) = calendar::week_ends(ctx.tree, node);
+            if first {
+                (radii.top_left, radii.bottom_left) = (small, small);
+            }
+            if last {
+                (radii.top_right, radii.bottom_right) = (small, small);
+            }
+        }
+        day_radii = Some(radii);
+        if dated && selected && !start && !end {
+            // Today's cell stays filled, square, behind its own selection.
+            range_back = Some(CornerRadii::all(0.0));
+        }
+        if start || end {
+            // Today's cell is square behind its selection.
+            let round = if dated { 0.0 } else { small };
+            // Behind a range of one day, only the far side is rounded.
+            let (left, right) = if end { (0.0, round) } else { (round, 0.0) };
+            range_back = Some(CornerRadii {
+                top_left: left,
+                top_right: right,
+                bottom_right: right,
+                bottom_left: left,
+            });
+        }
+        if button.disabled {
+            // The cell and its button each fade a disabled day; one marked
+            // unavailable fades its button only. Today's fill is the cell's.
+            let (group, ink) = match (booked, today) {
+                (true, true) => (1.0, 0.5),
+                (true, false) => (0.5, 1.0),
+                (false, true) => (0.5, 0.5),
+                (false, false) => (0.25, 1.0),
+            };
+            let under = ctx.current_background;
+            let cell = crate::theme::srgb_over(fill, under);
+            let text = crate::theme::srgb_over(label_color.multiply_alpha(ink), cell);
+            label_color = crate::theme::srgb_over(text.multiply_alpha(group), under);
+            if fill.a > 0.0 {
+                fill = crate::theme::srgb_over(cell.multiply_alpha(group), under);
+            }
+        }
+        (base_fill, base_label) = (fill, label_color);
         style.label_style.weight = FontWeight::Regular;
         style.label_style.font_size_px = 14.0;
         style.label_style.line_height_px = 18.0;
@@ -8459,7 +8516,7 @@ fn render_button(
     // its bitmap halo together with the fill and stroke so a single opacity
     // blend sees the live backdrop behind all of them.
     let use_layer = button.disabled
-        && !booked
+        && !calendar_day
         && (ctx.supports_disabled_layers
             || (ctx.blend_space == BlendSpace::SrgbDirect
                 && variant == ThemeButtonVariant::Outline));
@@ -8538,7 +8595,7 @@ fn render_button(
     // anyway so a future variant that legitimately paints zero-width (no
     // border *drawn* at all, not merely a hairline) stays excluded too.
     let use_shader_group_opacity = button.disabled
-        && !booked
+        && !calendar_day
         && !use_layer
         && ctx.blend_space == BlendSpace::SrgbDirect
         && base_stroke.a > 0.0
@@ -8616,7 +8673,15 @@ fn render_button(
         });
     }
 
-    let corner_radii = edges.radii(style.corner_radius);
+    let corner_radii = day_radii.unwrap_or_else(|| edges.radii(style.corner_radius));
+    if let Some(back) = range_back {
+        ctx.scene.quad(Quad {
+            rect,
+            fill: theme.tokens.muted,
+            corner_radii: back,
+            stroke: None,
+        });
+    }
     let chrome = edges.chrome(
         rect,
         if quad_stroke.a > 0.0 {
@@ -8651,7 +8716,8 @@ fn render_button(
             rect: chrome,
             fill: quad_fill,
             corner_radii,
-            stroke: Some(Stroke {
+            // A day has no border.
+            stroke: (!calendar_day).then_some(Stroke {
                 color: quad_stroke,
                 width: effective_stroke_width,
             }),
