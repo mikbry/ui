@@ -440,6 +440,9 @@ mod host {
             _ => (DatePickerAlign::Start, 4.0),
         };
         picker.set_placement(align, gap)?;
+        if example == Example::Input {
+            picker.set_align_offset(-8.0)?;
+        }
         if matches!(
             locale(example),
             CalendarLocale::Arabic | CalendarLocale::Hebrew
