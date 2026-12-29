@@ -139,6 +139,46 @@ try {
     assert.ok(all.some(f => f.property === 'ring' && f.part.endsWith(', invalid') && f.actual === 'missing'), words);
   });
 
+  // What the structure says of a control while it is hovered or focused, in the DOM pane.
+  const held = async (component, css, state) => {
+    const got = await run({ components: [component], renderers: ['dom'], states: [state], dom: css ? { script: style(css) } : {} });
+    const list = of(got.structure, 'dom').filter(r => r.state.startsWith(`${state}-`));
+    assert.ok(list.length, `nothing read with ${state}`);
+    return { got, list, words: id => list.filter(r => r.example === id).flatMap(r => r.findings?.map(describeFinding) ?? r.reason) };
+  };
+
+  check('the reference against itself has no finding under the pointer or with the focus, also in a field and with a tooltip', async () => {
+    const got = await run({ components: ['input-group', 'kbd'], renderers: ['dom'], states: ['hover', 'focus'], jobs: 2 });
+    const list = got.structure.filter(r => /^(hover|focus)-/.test(r.state));
+    for (const state of ['hover-0', 'hover-1', 'focus-0']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
+    assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
+  });
+
+  // Less than the pixels see.
+  check('another hover surface is named where no pixel result differs', async () => {
+    const { got, words } = await held('button', '[data-example="ghost"] button:hover { background: rgb(228, 228, 228) !important }', 'hover');
+    assert.deepEqual(differing(of(got.states, 'dom').filter(r => r.example === 'ghost')), []);
+    assert.ok(words('ghost').some(line => /surface is rgb\(228 228 228\)/.test(line)), words('ghost').join('\n') || 'no finding');
+  });
+
+  check('another focus ring colour is named', async () => {
+    const { words } = await held('button', '[data-example="outline"] button:focus-visible { box-shadow: 0 0 0 3px rgb(231, 0, 11) !important }', 'focus');
+    assert.ok(words('outline').some(line => /ring colour is rgb\(2\d\d \d+ \d+\)/.test(line)), words('outline').join('\n') || 'no finding');
+  });
+
+  // The group draws the ring of the input in it, and reaches past the capture of that input.
+  check('a focus ring that the group around a control lacks is named', async () => {
+    const { words } = await held('input-group', '[data-example="block-start"] [data-slot="input-group"] { box-shadow: none !important }', 'focus');
+    assert.ok(words('block-start').some(line => /does not react; the reference changes its .*ring|ring is missing/.test(line)), words('block-start').join('\n') || 'no finding');
+  });
+
+  check('a control with no hover at all is named once', async () => {
+    const { words } = await held('button', '[data-example="ghost"] button { pointer-events: none !important }', 'hover');
+    assert.equal(words('ghost').length, 1, words('ghost').join('\n') || 'no finding');
+    assert.match(words('ghost')[0], /does not react; the reference changes its surface/);
+  });
+
   check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">

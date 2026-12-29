@@ -22,7 +22,7 @@ const SIZE_SAME = 4;
 const RING = { from: 0, to: 3 };
 export const RING_SAME = 0.6;
 
-const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 const median = list => [0, 1, 2].map(c => list.map(p => p[c]).sort((a, b) => a - b)[list.length >> 1]);
 const pixelAt = ({ data, width, height, channels }, x, y) => {
   if (x < 0 || y < 0 || x >= width || y >= height) return null;
@@ -122,23 +122,28 @@ const beside = ({ controls }, box) => controls.filter(c => c !== box && !inside(
 
 /**
  * What differs in the surface, the border and the ring of one pair of controls:
- * `{ found, skipped }`, `found` being `{ property, expected, actual, level }`.
+ * `{ found, skipped, seen }`, `found` being `{ property, expected, actual, level }`
+ * and `seen`, of each side, the colours `{ surface, border, ring }` that could be
+ * read or are stated, `ring` being null where there is none.
  * `pictures` are `{ image, origin }` of the reference and the pane, `reads` their
  * `{ texts, controls }`, and `a` and `b` the control in each. `canvas` states no
  * border: there the reference's says where to look.
  */
 export function compareSurface(pictures, scale, a, b, reads, canvas, acts = true) {
-  const found = [], skipped = [];
+  const found = [], skipped = [], seen = [{}, {}];
+  const see = (property, i, colour) => { if (colour !== undefined) seen[i][property] = colour; };
   const add = (property, expected, actual, level) => level && found.push({ property, expected, actual, level });
   const colours = (property, expected, actual) => add(property, colourWords(expected), colourWords(actual), colourApart(apart(expected, actual)));
   // Another size can be another part, as a whole row for the circle in it: no box to look at.
-  if (['width', 'height'].some(size => Math.abs(a[size] - b[size]) > Math.max(SIZE_SAME, a[size] / 5, b[size] / 5))) return { found, skipped: ['surface, border and ring: the two controls have other sizes'] };
+  if (['width', 'height'].some(size => Math.abs(a[size] - b[size]) > Math.max(SIZE_SAME, a[size] / 5, b[size] / 5))) return { found, seen, skipped: ['surface, border and ring: the two controls have other sizes'] };
   const sides = [[pictures[0], a], [pictures[1], b]];
   const edges = a.border && typeof a.border === 'object' ? a.border.edges ?? [a.border] : [];
   const wide = Math.max(0, ...edges.map(edge => edge.width));
   const radius = a.radius ?? a.corners;
   const masks = [a, b].flatMap((box, i) => onSurface(reads[i], box));
   const [had, has] = sides.map(([{ image, origin }, box]) => surfaceOf(image, scale, origin, box, { inset: wide + 1, radius, masks }));
+  [had, has].forEach(({ surface }, i) => see('surface', i, surface));
+  [a, b].forEach(({ border }, i) => see('border', i, border?.width ? border.color : undefined));
   if (had.reason || has.reason) skipped.push(`surface: ${had.reason ?? has.reason}`);
   else colours('surface', had.surface, has.surface);
 
@@ -148,6 +153,7 @@ export function compareSurface(pictures, scale, a, b, reads, canvas, acts = true
     if (a.border.edges || first.style) skipped.push('border colour: the sides differ, or the line is dashed or dotted');
     else {
       const line = sides.map(([{ image, origin }, box]) => lineColourOf(image, scale, origin, box, { width: wide, radius: radius ?? [0, 0, 0, 0], color: first.color }));
+      line.forEach(({ colour }, i) => see('border', i, colour));
       if (line[0].reason || line[1].reason) skipped.push(`border colour: ${line[0].reason ?? line[1].reason}`);
       else colours('border colour', line[0].colour, line[1].colour);
     }
@@ -164,10 +170,11 @@ export function compareSurface(pictures, scale, a, b, reads, canvas, acts = true
   const reason = rings[0].reason ?? rings[1].reason;
   if (reason) {
     if (a.ring) skipped.push(`ring: ${reason}`);
-    return { found, skipped };
+    return { found, skipped, seen };
   }
   const contrast = rings.map(ring => apart(ring.colour, ring.ground));
   const [expected, actual] = rings;
+  rings.forEach((ring, i) => see('ring', i, contrast[i] <= COLOUR_SAME ? null : ring.smoothed ? undefined : ring.colour));
   if (a.ring && contrast[0] > COLOUR_SAME) {
     if (contrast[1] <= COLOUR_SAME) add('ring', 'present', 'missing', 'wrong');
     // Neither a colour nor a width that only the smoothing made.
@@ -183,5 +190,5 @@ export function compareSurface(pictures, scale, a, b, reads, canvas, acts = true
   // The border of a box around, a few pixels out, is not one: not where the band is the
   // reference's colour and only the ground differs, nor a line that stands off the box.
   else if (acts && contrast[0] <= COLOUR_SAME && contrast[1] > COLOUR_SMALL && actual.solid > COLOUR_SMALL && apart(actual.colour, expected.colour) > COLOUR_SMALL) add('ring', 'missing', 'present', 'wrong');
-  return { found, skipped };
+  return { found, skipped, seen };
 }

@@ -410,6 +410,16 @@ differs in nothing, a ring 1 px narrower and one of half the alpha are named, an
 `muted` against white is `small`. The measure is
 [viewer-surface.mjs](viewer-surface.mjs).
 
+**Hovered and focused** (the states `hover-0`, `hover-1` and `focus-0` of the
+pixel results), each pane is read once more while the state holds. Compared, as
+above, are the control or its field, the texts and parts in it, what stands
+around it and changes with the state, and a panel that opens, as a tooltip. What
+the same comparison finds at rest is not named again. Where only one side changes
+a surface, border, ring or text colour of a control and the two then differ in it,
+that is one finding, `reaction`. Where the pixel result has no control, the reason
+is the same here; where it takes a control of another kind elsewhere for the
+reference's, the reason says so.
+
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of

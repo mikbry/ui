@@ -5,7 +5,7 @@
 import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
 import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
-import { COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
+import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
 
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
@@ -892,7 +892,9 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
  * read's row is in them. With `only`, nothing but ink and edges is stated.
  * Without `only`, and with `shown`, which is as `ink`, the colours of the
  * controls' surfaces, borders and rings too: with `open` in `shown`, only of the
- * control that was opened and of those in its panel.
+ * control that was opened and of those in its panel. With `held` in `shown`, only
+ * what the pointer or the focus on a control changed or should change is compared:
+ * see `compareHeld`.
  */
 export function compareStructure(reference, read, ink = null, shown = null) {
   const pane = withinPanel(reference, read);
@@ -900,17 +902,45 @@ export function compareStructure(reference, read, ink = null, shown = null) {
   const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
+  const held = shown?.held;
+  const within = item => !held || item.inPanel || isWithin(item, held.at);
   const [row] = reference.rows, [paneRow] = pane.rows;
-  add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
+  if (!held) add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
   placePanel(reference, read, add, notCompared);
-  compareBars(reference, read, add, notCompared);
+  if (!held) compareBars(reference, read, add, notCompared);
 
   // The pairs to compare the ink of, and why some texts have none to compare.
   const inked = [], unseen = [];
   const pairing = reference.panel && pane.panel ? pairLayers : pairTexts;
   const found = pairing(reference.texts, pane.texts, pane.canvas, reason => { unseen.push(reason); notCompared(reason); });
-  const texts = found.pairs;
-  for (const [a, b] of found.wrapped) {
+  const texts = found.pairs.filter(([a]) => within(a));
+  const [had, has] = [reference, pane].map(read => read.controls.filter(c => !BAR_PARTS.test(c.slot)));
+  // Without the browser's own bars, the reference's elements have nothing to stand beside.
+  if (!held && !reference.barKind && had.length + has.length < reference.controls.length + pane.controls.length) notCompared('scrollbars are compared only in the read with scrollbars, of examples at rest');
+  const scrolled = pane.canvas ? [] : scrollParts(reference, pane);
+  const controls = pairControls(had, has, found.pairs, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
+  // With `held`, the parts in the control, those around it that change with the
+  // state, and of these, which side alone changes.
+  const reacted = new Map();
+  // A part around the control that states another edge with the state, and is not compared.
+  const unread = part => {
+    if (held?.rest && !within(part) && isWithin(held.at, part) && restated(part, held.rest.reads[0].controls)) notCompared(`the ${part.slot || part.kind} around the control changes and is not compared`);
+  };
+  controls.missing.forEach(unread);
+  const pairs = !held ? controls.pairs : controls.pairs.filter(([a, b]) => {
+    const part = a.kind ? a : b;
+    const inner = within(part), outer = !inner && isWithin(held.at, part);
+    const change = held.rest && a.kind && (inner || (outer && pictured(a, b.from ?? b, shown))) && changeOf(a, b.from ?? b, [reference, read], shown);
+    if (outer && change && change.changed.some(list => list.length)) held.around.push(a);
+    if (!inner && !held.around.some(other => samePart(other, a))) {
+      if (change === false) unread(a);
+      return false;
+    }
+    if (change && change.differs && !change.changed[0].length !== !change.changed[1].length) reacted.set(a, change.changed);
+    return true;
+  });
+  const reacting = [...reacted.keys()];
+  for (const [a, b] of found.wrapped.filter(([a]) => within(a[0]))) {
     const [expected, actual] = a.length === b.length ? [a, b].map(lines => lines.map(t => t.text).join(' / ')) : [a.length, b.length];
     add(textName(a[0]), 'lines', expected, actual, 'wrong');
     // A line break is a cut.
@@ -918,15 +948,15 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     if (spacedOtherwise(here, there)) add(textName(a[0]), 'text', here.text, there.text, 'wrong');
   }
   // A clipped line with nothing visible has no text to miss.
-  for (const t of found.reference.filter(t => t.text)) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
-  for (const t of found.pane.filter(t => t.text)) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
+  for (const t of found.reference.filter(t => t.text && within(t))) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
+  for (const t of found.pane.filter(t => t.text && within(t))) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
 
   // A panel lies over its page: rows and edges are those of one of the two.
   const explained = new Set();
   for (const layer of [true, false]) {
     const own = texts.filter(([a]) => Boolean(a.inPanel) === layer);
-    const found = arrangement(own, add);
-    alignment(own, found, add);
+    const found = arrangement(own, held ? () => {} : add);
+    alignment(own, found, held ? () => {} : add);
     for (const a of found) explained.add(a);
   }
   for (const [a, b] of texts) {
@@ -945,7 +975,8 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     else if (a.size === b.size && a.weight === b.weight && ![a, b].some(t => t.clipped || t.capped)) {
       add(name, 'width', round(a.width), round(b.width), level(Math.abs(b.width - a.width), WIDTH_SAME, PLACE_SMALL));
     }
-    const how = colourLevel(a.color, b.color, a.ground, b.ground);
+    // A reaction of one side alone says it for the colours.
+    const how = reacting.some(c => isWithin(a, c)) ? null : colourLevel(a.color, b.color, a.ground, b.ground);
     // Ink says something of its own only where words and stated style are equal.
     if (!spaced && !how && squash(a.text) === squash(b.text) && a.size === b.size && a.weight === b.weight && oneStyle(a) && oneStyle(b)) inked.push([a, b]);
     if (how === 'unknown') {
@@ -954,17 +985,12 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     } else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
-  const [had, has] = [reference, pane].map(read => read.controls.filter(c => !BAR_PARTS.test(c.slot)));
-  // Without the browser's own bars, the reference's elements have nothing to stand beside.
-  if (!reference.barKind && had.length + has.length < reference.controls.length + pane.controls.length) notCompared('scrollbars are compared only in the read with scrollbars, of examples at rest');
-  const scrolled = pane.canvas ? [] : scrollParts(reference, pane);
-  const controls = pairControls(had, has, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
   // Sizes of containers and labels, by the difference they share.
   const sizes = [];
   const edged = [];
-  for (const c of controls.missing) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
-  for (const c of controls.extra) absent.push({ kind: 'controls', name: controlName(c, pane.controls), label: c.label || c.kind, expected: MISSING, actual: PRESENT });
-  for (const [a, b] of controls.pairs) {
+  for (const c of controls.missing.filter(within)) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
+  for (const c of controls.extra.filter(within)) absent.push({ kind: 'controls', name: controlName(c, pane.controls), label: c.label || c.kind, expected: MISSING, actual: PRESENT });
+  for (const [a, b] of pairs) {
     // Of a part and what is drawn without a name, the part says what it is.
     const [part, list] = a.kind ? [a, reference.controls] : [b, pane.controls];
     const name = controlName(part, list), label = part.label || part.kind;
@@ -978,6 +1004,10 @@ export function compareStructure(reference, read, ink = null, shown = null) {
       else if (how) sizes.push({ name, label, property: size, expected: a[size], actual: b[size], level: how });
     }
     edged.push([a, b, name]);
+    if (reacted.has(a)) {
+      const [expected, actual] = reacted.get(a).map((list, i) => (list.length ? `changes its ${list.join(' and ')}` : i ? 'does not react' : 'does not'));
+      add(name, 'reaction', expected, actual, 'wrong');
+    }
     if (!a.border || !b.border) {
       notCompared(`${a.border ? 'the pane' : 'the reference'} cannot state the border of a control`);
       continue;
@@ -990,6 +1020,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     const [here, there] = [a.border, b.border].map(edgesOf);
     const widths = here.map((edge, i) => ({ expected: edge.width, actual: there[i].width, how: edge.width === there[i].width ? null : 'wrong' }));
     const colours = here.map((edge, i) => {
+      if (reacted.has(a)) return {};
       if (!edge.color || !there[i].color) return {};
       const how = colourLevel(edge.color, there[i].color, a.ground, b.ground);
       if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
@@ -1048,7 +1079,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
   }
   // At 2x the colours are those of 1x.
   const surfaces = ink && !ink.only ? ink : shown;
-  if (surfaces) compareSurfaces(edged, reference, read, surfaces, add, notCompared);
+  if (surfaces) compareSurfaces(edged.filter(([a]) => !reacted.has(a)), reference, read, surfaces, add, notCompared);
   return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
 }
 
@@ -1073,14 +1104,14 @@ const swapped = (a, b, reference, pane) => {
  * Of paired controls `[a, b, name]`: the colours of surface, border and ring as
  * the two captures show them. `pane` is as read, not moved onto the reference's panel.
  */
-function compareSurfaces(pairs, reference, pane, { scale, images, open }, add, notCompared) {
+function compareSurfaces(pairs, reference, pane, { scale, images, open, held }, add, notCompared) {
   const found = [];
   for (const [a, b, name] of pairs) {
     if (!a.kind || b.border === 'unseen' || (open && !ofOpening(a, reference))) continue;
     // What paints nothing and does not act has the surface of its page.
     if (a.bare && !INTERACTIVE.has(a.kind)) continue;
     const there = b.from ?? b;
-    if (open && (covered(a, reference) || covered(there, pane))) {
+    if ((open || held) && (covered(a, reference) || covered(there, pane))) {
       notCompared('surface: the control is under the panel');
       continue;
     }
@@ -1101,8 +1132,95 @@ function compareSurfaces(pairs, reference, pane, { scale, images, open }, add, n
   }
 }
 
+// ---- a control under the pointer, or with the focus ----
+
+// So far outside a box its ring is read. A side of it that a picture cuts would be
+// read along what is left, where the ring of a control inside can be most of it.
+const REACH = 5;
+
+/** Whether the middle of `item` is in `box`, and it is not larger. */
+const isWithin = (item, box) => cx(item) > box.x && cx(item) < box.x + box.width && cy(item) > box.y && cy(item) < box.y + box.height
+  && item.width <= box.width + 2 && item.height <= box.height + 2;
+
+const samePart = (a, b) => a.kind === b.kind && ['x', 'y', 'width', 'height'].every(side => Math.abs(a[side] - b[side]) <= 1);
+
+/** Whether the boxes `a` and `b` of the two panes, with a ring around them, are wholly in their pictures. */
+const pictured = (a, b, { scale, images, held: { rest } }) => [images, rest.images].every(list => [a, b].every((box, i) => {
+  const { image, origin } = list[i];
+  const [x, y] = [origin.x + box.x - REACH, origin.y + box.y - REACH];
+  return x >= 0 && y >= 0 && (x + box.width + 2 * REACH) * scale <= image.width && (y + box.height + 2 * REACH) * scale <= image.height;
+}));
+
+/** Whether the part states another ring, border or ground than the same part among `before`. */
+export const restated = (part, before) => {
+  const was = before.find(other => samePart(other, part));
+  const stated = c => JSON.stringify([c.ring, c.border, c.ground]);
+  return Boolean(was) && stated(was) !== stated(part);
+};
+
+const rgba = ([r, g, b, a = 1]) => [r, g, b, a * 255];
+/** Whether two colours are other ones; a ring that is not there is null. */
+const otherColour = (a, b) => (a && b ? apart(rgba(a), rgba(b)) > COLOUR_SAME : Boolean(a) !== Boolean(b));
+
+/**
+ * Of the pair `a`, `b` in the reads of a state: `changed`, of each side, what is
+ * not as at rest, and `differs`, whether the two sides are unlike in the state in
+ * something of that.
+ * Only what all four reads state is looked at. Null where the pair is not found at
+ * rest, or is two other controls.
+ */
+function changeOf(a, b, reads, { scale, images, held: { rest } }) {
+  const was = [a, b].map((c, i) => rest.reads[i].controls.find(other => samePart(other, c)));
+  if (was.some(c => !c)) return null;
+  const canvas = reads[1].canvas, acts = INTERACTIVE.has(a.kind);
+  const before = compareSurface(rest.images, scale, ...was, rest.reads, canvas, acts).seen;
+  const now = compareSurface(images, scale, a, b, reads, canvas, acts).seen;
+  const colours = (read, box) => read.texts.filter(t => isWithin(t, box)).map(t => t.color);
+  const texts = [a, b].map((box, i) => [colours(rest.reads[i], was[i]), colours(reads[i], box)]);
+  const others = (one, two) => one.length === two.length && one.some((colour, i) => otherColour(colour, two[i]));
+  const known = ['surface', 'border', 'ring'].filter(key => [...before, ...now].every(seen => seen[key] !== undefined));
+  const changed = [0, 1].map(i => [...known.filter(key => otherColour(before[i][key], now[i][key])), ...(others(...texts[i]) ? ['text colour'] : [])]
+    .map(key => (key === 'border' ? 'border colour' : key)));
+  const moved = key => changed.some(list => list.includes(key === 'border' ? 'border colour' : key));
+  const differs = known.some(key => moved(key) && otherColour(now[0][key], now[1][key])) || (moved('text colour') && others(texts[0][1], texts[1][1]));
+  return { changed, differs };
+}
+
+/**
+ * Whether the control hovered or focused in the pane is another than the
+ * reference's: nowhere near it, of no kind that the reference's is, and with one
+ * of that kind standing where the reference's is. `reads` and `boxes`, placed as
+ * the reads, are those of the two sides.
+ */
+export function otherControl(reads, boxes) {
+  const [a, b] = boxes;
+  const meets = other => a.x < other.x + other.width && a.x + a.width > other.x && a.y < other.y + other.height && a.y + a.height > other.y;
+  const [had, has] = reads.map((read, i) => read.controls.filter(c => ['x', 'y', 'width', 'height'].every(side => Math.abs(c[side] - boxes[i][side]) <= 1)).map(c => c.kind));
+  return !meets(b) && !has.some(kind => had.includes(kind)) && reads[1].controls.some(c => had.includes(c.kind) && meets(c));
+}
+
+/**
+ * Compares the `reference` and the `pane` read while a control is hovered or has
+ * the focus: the control, the parts and texts in it, what stands around it and
+ * changes, and a panel that opened. `shown` is `{ scale, images, held }`, `held`
+ * being `{ at, rest }`: the box of the control, placed as the reads, and `{ reads,
+ * images }` of the two panes at rest. What the same comparison finds at rest is
+ * left out; what was not compared is all of the state's. Where one side alone
+ * changes, and the two then differ, that is one finding.
+ */
+export function compareHeld(reference, pane, shown) {
+  const { held: { at, rest }, scale } = shown;
+  // The parts around the control that change: the state finds them, and rest is asked about the same.
+  const around = [];
+  const state = compareStructure(reference, pane, null, { ...shown, held: { at, rest, around } });
+  const before = compareStructure(...rest.reads, null, { scale, images: rest.images, held: { at, around } });
+  return { findings: beyond(state, before).findings, notCompared: state.notCompared };
+}
+
 // The findings of viewer-motion.mjs, stated as what each side does.
 const IN_TIME = ['moves', 'duration', 'curve'];
+// What a side does, as of those: with `reaction`, when a control is hovered or focused.
+const DOES = [...IN_TIME, 'reaction'];
 
 /** A finding in plain words. */
 export function describeFinding({ part, property, expected, actual, count }) {
@@ -1116,7 +1234,7 @@ export function describeFinding({ part, property, expected, actual, count }) {
   if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
   if (property === 'place') return `${part} ${actual}`;
   if (property === INK) return `${part} ${is} ${actual}`;
-  if (IN_TIME.includes(property)) return `${part} ${actual}; the reference ${expected}`;
+  if (DOES.includes(property)) return `${part} ${actual}; the reference ${expected}`;
   return `${part}: ${property} is ${actual}, in the reference ${expected}`;
 }
 

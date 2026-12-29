@@ -20,7 +20,7 @@ import { documented, paneUrls } from './viewer.mjs';
 import { CANVAS_HIDDEN, CANVAS_PANEL, domRows, readPage } from './structure-read.mjs';
 import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
 import { compareMotion, comparePanels, FRAME, TIMES } from './viewer-motion.mjs';
-import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
+import { beyond, compareHeld, compareStructure, exampleRead, otherControl, restated, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 import { compareWalks, focusedIn, nothing } from './viewer-keyboard.mjs';
 import { centre, contains, findControl, inOrderControl, squash } from './viewer-pairing.mjs';
@@ -534,8 +534,48 @@ const panelGone = async (target, watch) => { if (target.opens) await until(async
 
 // ---- hover and focus ----
 
-/** `{ rest, state }` or `{ reason }` for every wanted hover and focus target of a loaded pane. */
-async function captureStates(context, pane, whole, targets, reference, wanted) {
+/** The part of the pane in `box`. */
+const clipped = ({ x, y, width, height }, pane) => {
+  const [left, top] = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))];
+  return { x: left, y: top, width: Math.min(pane.width, Math.ceil(x + width)) - left, height: Math.min(pane.height, Math.ceil(y + height)) - top };
+};
+
+/**
+ * While the state of `target` holds: what the pane reads, as `pageOf` gives it, with
+ * the box `at` of the control or of its field, and the picture to read colours in,
+ * `image` of `view`. That is `state`, the pixels of `region`, where they hold the
+ * field. `before` is the read at rest. On a canvas pane
+ * reading draws a frame again: the picture is taken first.
+ */
+async function readHeld(pane, { target, control, region }, state, before, reference) {
+  if (!before.page) return before;
+  // A panel can be anywhere. Else the reference says by how much the field is larger than the control.
+  const carried = () => (target.opens ? wholeOf(pane) : target.view && clipped({ x: control.x + target.view.x, y: control.y + target.view.y,
+    width: control.width + target.view.width, height: control.height + target.view.height }, pane));
+  const picture = view => (view ? pane.capture(view) : state);
+  let view = reference ? null : carried(), image = reference ? null : await picture(view);
+  const read = await pageOf(pane, before.page, control);
+  if (!read.page) return read;
+  const { opened, panel, window, ...page } = read.page;
+  const at = opened ?? control;
+  if (reference) {
+    // With the parts around it that draw the state, as the group of an input.
+    const margin = grown(read.page.controls.filter(c => contains(c, centre(at)) && restated(c, before.page.controls)).reduce(around, at), 10);
+    const { x, y, width, height } = clipped(margin, pane);
+    if (!contains(region, { x, y }) || !contains(region, { x: x + width - 1, y: y + height - 1 })) {
+      target.view = { x: margin.x - control.x, y: margin.y - control.y, width: margin.width - control.width, height: margin.height - control.height };
+    }
+    view = carried();
+    image = await picture(view);
+  }
+  return { page: target.opens ? read.page : page, before: target.opens ? before.page : null, at, view: view ?? region, image };
+}
+
+/** A read that fails costs no pixel result. */
+const heldRead = (pane, ...args) => readHeld(pane, ...args).catch(error => ({ reason: reasonOf(error, pane.where) }));
+
+/** `{ rest, state, held }` or `{ reason }` for every wanted hover and focus target of a loaded pane. */
+async function captureStates(context, pane, whole, targets, reference, wanted, before) {
   const { page, canvas, where } = pane;
   const name = PANE_NAMES[reference ? 'reference' : canvas ? 'webgpu' : 'dom'];
   const shots = new Map();
@@ -576,7 +616,8 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
         const rest = restOf(region);
         const { x, y } = centre(control);
         const watch = panelWatch(pane, control, control, whole);
-        let state;
+        let state, held;
+        await page.evaluate(MARK_VISIBLE);
         // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
         for (let attempt = 0; attempt < 2 && (!state || samePixels(state, rest)); attempt++) {
           if (attempt) await sleep(300);
@@ -584,20 +625,24 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
           await mouse(page, 'mouseMoved', x, y);
           await panelShown(pane, target, watch, reference);
           state = await pane.stable(region);
+          // Read where this capture is kept.
+          if (attempt || !samePixels(state, rest)) held = await heldRead(pane, item, state, before, reference);
           await park(page);
           await panelGone(target, watch);
         }
-        shots.set(target, { rest, state });
+        shots.set(target, { rest, state, held });
       } else if (canvas) {
         walk.push({ ...item, rest: restOf(region) });
       } else {
         const rest = restOf(region);
         const watch = panelWatch(pane, control, control, whole);
         if (reference || target.opens) await page.evaluate(PANEL_MARK);
+        await page.evaluate(MARK_VISIBLE);
         const reached = await page.evaluate(`(el => { el.focus({ focusVisible: true, preventScroll: true }); return document.activeElement === el; })(window.__controls[${control.index}])`);
         if (!reached) { shots.set(target, { reason: `focus did not reach the control in ${name}` }); continue; }
         await panelShown(pane, target, watch, reference);
-        shots.set(target, { rest, state: await pane.stable(region) });
+        const state = await pane.stable(region);
+        shots.set(target, { rest, state, held: await heldRead(pane, item, state, before, reference) });
         await page.evaluate('document.activeElement?.blur()');
         await panelGone(target, watch);
       }
@@ -609,6 +654,7 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
     await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
     for (let steps = 0; steps < TAB_CAP && waiting() && !context.expired(); steps++) {
       if (walk.some(item => item.target.opens)) await page.evaluate(PANEL_MARK);
+      await page.evaluate(MARK_VISIBLE);
       for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await pane.settle();
       const at = await page.evaluate(CANVAS_FOCUS);
@@ -617,7 +663,8 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
         if (!walk[i].skip) {
           try {
             await panelShown(pane, walk[i].target, panelWatch(pane, walk[i].control, walk[i].control, whole), false);
-            shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) });
+            const state = await pane.stable(walk[i].region);
+            shots.set(walk[i].target, { rest: walk[i].rest, state, held: await heldRead(pane, walk[i], state, before, false) });
           }
           catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
         }
@@ -1195,15 +1242,35 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   const [had, has] = [reference, pane].map(read => read.page?.window);
   const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
   const kind = reference.page?.barKind;
-  // Where the row is in the picture of each pane, from which the read is placed.
-  const placed = shown => shown && {
-    ...shown, images: [reference, pane].map((read, i) => ({ image: shown.images[i], origin: read.page.rows.find(row => row.id === example) })),
+  // Where the row is in each picture of `sides`, from which the read is placed.
+  const rowOf = read => read.page.rows.find(row => row.id === example);
+  const pictures = (sides, images, views) => sides.map((read, i) => {
+    const { x, y } = rowOf(read);
+    return { image: images[i], origin: { x: x - (views?.[i].x ?? 0), y: y - (views?.[i].y ?? 0) } };
+  });
+  const placed = shown => shown && { ...shown, images: pictures([reference, pane], shown.images, shown.views) };
+  const compare = () => {
+    if (!open?.rest) return compareStructure(...reads, placed(ink), placed(open));
+    const sides = [reference, pane];
+    const boxes = sides.map(read => ({ ...read.at, x: read.at.x - rowOf(read).x, y: read.at.y - rowOf(read).y }));
+    // As where one label is that of an input's button: nothing was done to the input.
+    if (otherControl(reads, boxes)) return { reason: `another control is taken for this one in ${PANE_NAMES[renderer]}` };
+    // The control, in either pane.
+    const at = around(...boxes);
+    const rest = { reads: open.rest.reads.map(read => exampleRead(read.page, example)), images: pictures(open.rest.reads, open.rest.images, open.views) };
+    return compareHeld(...reads, { ...placed(open), held: { at, rest } });
   };
-  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads, placed(ink), placed(open))) });
+  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compare()) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
 }
+
+/** The box that holds both. */
+const around = (a, b) => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+};
 
 const KEYS = { ArrowDown: { code: 'ArrowDown', windowsVirtualKeyCode: 40 }, Enter: { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' } };
 const NO_OPTIONS = `![...document.querySelectorAll('[role=option]')].some(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))`;
@@ -1245,6 +1312,8 @@ async function restJob(context, worker, job, out) {
   }))]));
   const crops = {}, shots = {};
   let targets = [], referenceReason = null, expectedPage = null;
+  // The read at rest of each pane, and its picture.
+  const atRest = {};
   let expectedImage = null;
   const structure = (renderer, read, image) => {
     const ink = image && expectedImage && { scale: 1, images: [expectedImage, image] };
@@ -1292,6 +1361,7 @@ async function restJob(context, worker, job, out) {
       continue;
     }
     const read = await pageOf(loaded);
+    atRest[pane] = { read, whole };
     noteScrolls(read);
     if (reference) [expectedPage, expectedImage] = [read, whole];
     else structure(pane, read, whole);
@@ -1301,7 +1371,7 @@ async function restJob(context, worker, job, out) {
         targets = targetsOf(loaded.rows, await loaded.controls(), states);
       }
       const wanted = target => (reference ? renderers : [pane]).some(renderer => wants(renderer, target));
-      shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference, wanted) };
+      shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference, wanted, read) };
     } catch (error) {
       const reason = reasonOf(error, loaded.where);
       shots[pane] = { reason: reference ? `reference: ${reason}` : reason };
@@ -1343,6 +1413,18 @@ async function restJob(context, worker, job, out) {
         differences[renderer] = () => differenceImage(state, expected, own);
       }
       out.states.push({ component, example: row.id, theme, renderer, state, n, result });
+      const slot = `${state}-${n}`;
+      if (reason) {
+        out.structure.push({ component, example: row.id, theme, renderer, state: slot, reason });
+        continue;
+      }
+      const sides = [['reference', expected], [renderer, own]];
+      // A pane that could not be read says why.
+      const held = sides.every(([, shot]) => shot.held.page) && {
+        scale: 1, images: sides.map(([, shot]) => shot.held.image), views: sides.map(([, shot]) => shot.held.view),
+        rest: { reads: sides.map(([name]) => atRest[name].read), images: sides.map(([name, shot]) => crop(atRest[name].whole, shot.held.view.x, shot.held.view.y, shot.held.view.width, shot.held.view.height)) },
+      };
+      structureOf(context, out, job, row.id, slot, renderer, expected.held, own.held, null, held || null);
     }
     if (pictured(context, measured)) out.images.push([component, `${row.id}-${theme}-${state}-${n}`, PANES.map(pane => shots[pane]?.map?.get(target)?.state), differences]);
   }

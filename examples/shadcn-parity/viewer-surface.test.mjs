@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { decodePixels } from './matrix-metrics.mjs';
-import { compareStructure } from './viewer-structure.mjs';
+import { compareHeld, compareStructure, describeFinding, otherControl } from './viewer-structure.mjs';
 import { compareSurface, ringOf, surfaceOf } from './viewer-surface.mjs';
 import { lineColourOf } from './viewer-edge.mjs';
 
@@ -161,4 +161,60 @@ test('compareStructure names the state, and the parts that share a colour once',
   assert.deepEqual(findings.map(f => [f.part, f.property]), [['4 parts ("n0", "n1", "n2", …)', 'surface']]);
   const alone = compareStructure({ ...page({ is: 'disabled' }), controls: [part({ is: 'disabled' })] }, { ...pane, canvas: true, controls: [painted()] }, ink);
   assert.deepEqual(alone.findings.map(f => f.part), ['input "x", disabled']);
+});
+
+/**
+ * What a control differs in when held, `rest` and `held` being the fills of the
+ * reference and the pane, or of a ring around them.
+ */
+function heldFindings(rest, held, { boxes = 1, ring } = {}) {
+  const places = Array.from({ length: boxes }, (_, i) => ({ ...BOX, y: 20 + i * 40 }));
+  const page = (control, extra) => ({ rows: [{ id: 'e', x: 0, y: 0, width: 100, height: 200 }], texts: [], background: WHITE, ...extra,
+    controls: places.map((box, i) => control({ ...box, label: `n${i}` })) });
+  const sides = extra => [page(box => part({ ...box, ...extra })), page(painted, { canvas: true })];
+  const pictures = fills => fills.map(fill => ({ image: paint(places.flatMap(box => field({ box, ...fill })), 1, 200), origin }));
+  const at = { ...BOX, height: 40 * (boxes - 1) + BOX.height };
+  const shown = { scale: 1, images: pictures(held), held: { at, rest: { reads: sides(), images: pictures(rest) } } };
+  // The reference states a ring only where it has one.
+  return compareHeld(...sides(ring && { ring }), shown).findings.map(describeFinding);
+}
+const HOVER = [228, 228, 228], white = { fill: WHITE }, muted = { fill: MUTED }, darker = { fill: HOVER };
+
+test('held, a pane equal to the reference has no finding, and another hover surface is named', () => {
+  assert.deepEqual(heldFindings([white, white], [muted, muted]), []);
+  assert.deepEqual(heldFindings([white, white], [muted, darker]), ['input "n0": surface is rgb(228 228 228), in the reference rgb(245 245 245)']);
+});
+
+test('held, a reaction of one side alone is one finding in words', () => {
+  assert.deepEqual(heldFindings([white, white], [muted, white]), ['input "n0" does not react; the reference changes its surface']);
+  assert.deepEqual(heldFindings([white, white], [white, muted]), ['input "n0" changes its surface; the reference does not']);
+});
+
+test('held, what the same comparison finds at rest is left out, also where rest states it once for many', () => {
+  assert.deepEqual(heldFindings([white, muted], [white, muted]), []);
+  assert.deepEqual(heldFindings([white, muted], [white, muted], { boxes: 4 }), []);
+  // Another colour under the pointer than at rest is new.
+  assert.equal(heldFindings([white, muted], [white, darker]).length, 1);
+});
+
+test('held, another focus ring colour is named', () => {
+  const ring = color => ({ ring: color, alpha: 1 });
+  const states = [ring(DARK), ring(RED)];
+  const found = heldFindings([white, white], states, { ring: { from: 0, to: 3 } });
+  assert.ok(found.length === 1 && /^input "n0": ring colour is /.test(found[0]), found.join('\n') || 'no finding');
+});
+
+test('held, a ring that the pane draws only with the focus, and as the reference, is no reaction of its own', () => {
+  const ringed = { ring: DARK, alpha: 1 };
+  assert.deepEqual(heldFindings([ringed, white], [ringed, ringed], { ring: { from: 0, to: 3 } }), []);
+});
+
+test('held, another control is not taken for the reference\'s where the pane has one of its kind in place', () => {
+  const at = (kind, x) => ({ kind, ...BOX, x });
+  const other = (kinds, taken) => otherControl([{ controls: [at('input', 20)] }, { controls: kinds }], [at('input', 20), taken]);
+  assert.equal(other([at('input', 20), at('button', 200)], at('button', 200)), true);
+  // Moved, or named otherwise, or the only one there is.
+  assert.equal(other([at('group', 200), at('input', 200)], at('group', 200)), false);
+  assert.equal(other([at('button', 20)], at('button', 20)), false);
+  assert.equal(other([at('button', 200)], at('button', 200)), false);
 });
