@@ -136,7 +136,10 @@ function inked(example, pane, scale) {
 }
 /** The ink of two such, as `compare-viewer.mjs` asks for it. */
 function inkOfPair(a, b, scale) {
-  const { findings, notCompared } = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  const found = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  // The edges are compared beside it, in their own tests.
+  const findings = found.findings.filter(f => !f.property.startsWith('edge '));
+  const notCompared = found.notCompared.filter(({ reason }) => !reason.startsWith('edge: '));
   return { findings, words: findings.map(describeFinding), notCompared };
 }
 
@@ -217,6 +220,130 @@ test('a text moved by half a pixel has the same ink, and weight 500 has more tha
     assert.match(inkOfPair(plain, medium, scale).words.join(), /is heavier: 1(09|10) %/);
     assert.match(inkOfPair(medium, plain, scale).words.join(), /is lighter: 9[12] %/);
   }
+});
+
+// ---- the edges of parts ----
+
+const edgesOfPair = (a, b, scale) => {
+  const found = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  return {
+    words: found.findings.filter(f => f.property.startsWith('edge ')).map(describeFinding),
+    notCompared: found.notCompared.filter(({ reason }) => reason.startsWith('edge: ')),
+  };
+};
+
+test('a red border that is drawn thinner and uneven is named, at both scales', () => {
+  for (const [example, part, scale, thickness, roughness] of [
+    ['select/invalid', 'select "Select a fruit▼"', 1, [0.98, 0.35], [0.03, 0.18]],
+    ['select/invalid', 'select "Select a fruit▼"', 2, [1.98, 1.43], [0.02, 0.15]],
+    ['switch/invalid', 'switch 1', 1, [0.98, 0.5], [0.09, 0.15]],
+    ['switch/invalid', 'switch 1', 2, [1.95, 1.42], [0.09, 0.14]],
+  ]) {
+    const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked(example, pane, scale));
+    const said = (property, [had, has]) => `${part} at ${scale}x: edge ${property} is ${has} device px, in the reference ${had} device px`;
+    assert.deepEqual(edgesOfPair(reference, webgpu, scale), { words: [said('thickness', thickness), said('roughness', roughness)], notCompared: [] });
+    assert.deepEqual(edgesOfPair(reference, reference, scale), { words: [], notCompared: [] });
+  }
+});
+
+// A control of 64 x 32 with a radius of 8, a red border of 1, a ring of 3 outside it and another
+// surface inside, drawn here: `move` and `width` in CSS pixels, `steps` for corners of whole ones.
+const RED = [231, 0, 11], RING = [250, 204, 206], INSIDE = [229, 229, 229], PAGE = [255, 255, 255];
+const rounded = (x, y, left, top, width, height, radius) => x >= left && y >= top && x <= left + width && y <= top + height
+  && Math.hypot(Math.max(left + radius - x, 0, x - left - width + radius), Math.max(top + radius - y, 0, y - top - height + radius)) <= radius;
+function drawnControl(scale, { move = 0, width = 1, radius = 8, steps = false, pill = false } = {}) {
+  const stated = pill ? 16 : 8;
+  if (pill) radius = 16;
+  const [wide, high] = [80 * scale, 48 * scale];
+  const at = (px, py) => {
+    const [x, y] = [px / scale - move, py / scale - move];
+    if (!rounded(x, y, 8, 8, 64, 32, radius)) return rounded(x, y, 5, 5, 70, 38, radius + 3) ? RING : PAGE;
+    return rounded(x, y, 8 + width, 8 + width, 64 - 2 * width, 32 - 2 * width, radius - width) ? INSIDE : RED;
+  };
+  const inCorner = (x, y) => (x < 8 + stated || x > 72 - stated) && (y < 8 + stated || y > 40 - stated);
+  const data = Buffer.alloc(wide * high * 3);
+  for (let j = 0; j < high; j++) {
+    for (let i = 0; i < wide; i++) {
+      const stepped = steps && inCorner((i + 0.5) / scale, (j + 0.5) / scale);
+      const colour = [0, 0, 0];
+      for (let n = 0; n < 64; n++) {
+        const pixel = stepped ? at((Math.floor(i / scale) + 0.5) * scale, (Math.floor(j / scale) + 0.5) * scale)
+          : at(i + ((n % 8) + 0.5) / 8, j + (Math.floor(n / 8) + 0.5) / 8);
+        for (let c = 0; c < 3; c++) colour[c] += pixel[c] / 64;
+      }
+      data.set(colour.map(Math.round), (j * wide + i) * 3);
+    }
+  }
+  const part = { kind: 'select', slot: '', label: 'a', x: 8, y: 8, width: 64, height: 32, border: { width: 1, color: [...RED, 1] }, radius: [stated, stated, stated, stated], ground: PAGE };
+  return {
+    read: { rows: [{ id: 'control', x: 0, y: 0, width: 80, height: 48 }], texts: [], controls: [part] },
+    picture: { image: { width: wide, height: high, channels: 3, data }, origin: { x: 0, y: 0 } },
+  };
+}
+// The same, as the canvas states it: without a border.
+const stated = side => ({ ...side, read: { ...side.read, canvas: true, controls: side.read.controls.map(({ radius, ...c }) => ({ ...c, border: null })) } });
+
+test('a border moved by half a pixel passes; half as wide, gone or with corners of steps it does not', () => {
+  for (const scale of [1, 2]) {
+    const plain = drawnControl(scale);
+    const words = how => edgesOfPair(plain, stated(drawnControl(scale, how)), scale).words.join('\n');
+    for (const move of [0, 0.25, 0.5, 0.75]) assert.equal(words({ move }), '', `moved ${move} at ${scale}x`);
+    assert.match(words({ width: 0.5 }), /edge thickness is 0\.[45]\d? device px|edge thickness is (1|0\.99) device px/);
+    // The ring is left: it is no border.
+    assert.match(words({ width: 0 }), /edge thickness is 0 device px/);
+    const steps = words({ steps: true });
+    assert.match(steps, /edge roughness is 0\.[1-9]\d* device px/);
+    assert.doesNotMatch(steps, /edge thickness/);
+    for (const radius of [9, 10]) assert.equal(words({ radius }), '', `radius ${radius} at ${scale}x`);
+  }
+});
+
+test('a pill is measured around its ends, where it has no straight side', () => {
+  for (const scale of [1, 2]) {
+    const plain = drawnControl(scale, { pill: true });
+    const words = how => edgesOfPair(plain, stated(drawnControl(scale, { pill: true, ...how })), scale).words.join('\n');
+    for (const move of [0, 0.25, 0.5, 0.75]) assert.equal(words({ move }), '', `moved ${move} at ${scale}x`);
+    assert.match(words({ width: 0.5 }), /edge thickness is 0\.[45]\d? device px|edge thickness is (1|0\.99) device px/);
+    const steps = words({ steps: true });
+    assert.match(steps, /edge roughness is 0\.[1-9]\d* device px/);
+    assert.doesNotMatch(steps, /edge thickness/);
+  }
+});
+
+test('a translucent border is compared where it lies on the surface beside it, and not where that is another', () => {
+  // A line of 0.15 white, one pixel wide, with 21 on both sides of it.
+  const drawn = line => {
+    const data = Buffer.alloc(64 * 64 * 3, 21);
+    for (let i = 8; i < 56; i++) for (const [x, y] of [[i, 8], [i, 55], [8, i], [55, i]]) data.fill(line, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
+    const part = { kind: 'button', slot: '', label: 'a', x: 8, y: 8, width: 48, height: 48, border: { width: 1, color: [255, 255, 255, 0.15] }, radius: [0, 0, 0, 0], ground: [21, 21, 21] };
+    return {
+      read: { rows: [{ id: 'control', x: 0, y: 0, width: 64, height: 64 }], texts: [], controls: [part] },
+      picture: { image: { width: 64, height: 64, channels: 3, data }, origin: { x: 0, y: 0 } },
+    };
+  };
+  const [own, page, twice] = [56, 47, 80].map(drawn);
+  assert.deepEqual(edgesOfPair(own, stated(own), 1), { words: [], notCompared: [] });
+  assert.match(edgesOfPair(own, stated(twice), 1).words.join(), /edge thickness is 1\.\d+ device px/);
+  // Drawn over the page's 10 instead: what is seen is no share of a line on 21.
+  assert.deepEqual(edgesOfPair(page, stated(twice), 1), { words: [], notCompared: [{ reason: 'edge: no side of the reference shows its line whole', count: 1 }] });
+});
+
+test('beside a soft shadow an edge is not compared', () => {
+  const [plain, thin] = [drawnControl(2), drawnControl(2, { width: 0.5 })];
+  const shadowed = { ...thin, read: { ...thin.read, controls: thin.read.controls.map(c => ({ ...c, shadow: true })) } };
+  assert.deepEqual(edgesOfPair(plain, shadowed, 2), { words: [], notCompared: [{ reason: 'edge: a soft shadow lies beside the line', count: 1 }] });
+});
+
+test('on a DOM pane an edge is compared only with an equal stated width, and a dashed line or a shadow not at all', () => {
+  const [plain, thin] = [drawnControl(2), drawnControl(2, { width: 0.5 })];
+  const changed = border => ({ ...thin, read: { ...thin.read, controls: thin.read.controls.map(c => ({ ...c, border })) } });
+  const { border } = thin.read.controls[0];
+  assert.ok(edgesOfPair(plain, thin, 2).words.length);
+  assert.deepEqual(edgesOfPair(plain, changed({ ...border, width: 2 }), 2), { words: [], notCompared: [] });
+  assert.deepEqual(edgesOfPair(plain, changed('ring'), 2).notCompared, [{ reason: 'edge: the edge is a shadow, not a border', count: 1 }]);
+  assert.deepEqual(edgesOfPair(plain, changed({ ...border, style: 'dashed' }), 2).notCompared, [{ reason: 'edge: the line is dashed or dotted', count: 1 }]);
+  // A part of the page over the canvas is not in its capture.
+  assert.deepEqual(edgesOfPair(plain, { ...thin, read: { ...thin.read, canvas: true } }, 2).notCompared, [{ reason: 'edge: the part is drawn by the page over the canvas', count: 1 }]);
 });
 
 // ---- the rules on small reads ----

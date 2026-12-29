@@ -112,6 +112,21 @@ try {
     assert.match(describeFinding(found), /^2 texts \(.+\) at 2x are lighter: [56]\d % of the reference's ink$/);
   });
 
+  // The box and the stated border stay: only half of the line is left in the pixels.
+  check('a border drawn half as wide as stated is named', async () => {
+    const got = await run({
+      components: ['select'],
+      dom: { script: style('[data-slot="select-trigger"][aria-invalid="true"] { clip-path: inset(0.5px round 9.5px) }') },
+    });
+    for (const [state, scale] of [['rest', 1], ['rest-2x', 2]]) {
+      const { findings } = of(got.structure, 'dom').find(r => r.example === 'invalid' && r.state === state);
+      const thickness = findings.find(f => f.property === 'edge thickness');
+      assert.ok(thickness && thickness.part.endsWith(` at ${scale}x`) && parseFloat(thickness.actual) < 0.75 * parseFloat(thickness.expected),
+        findings.map(describeFinding).join('\n') || 'no finding');
+      assert.ok(!findings.some(f => f.property.startsWith('border ')), findings.map(describeFinding).join('\n'));
+    }
+  });
+
   check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">

@@ -355,14 +355,34 @@ and style is compared: for each pixel of its box, how far it lies on the line
 from the ground's colour to the text's, summed, in CSS px². More than 5 %
 apart is `wrong`, stated once for each example and scale as lighter or heavier.
 It is read at 1x from the captures of the run and, in the light theme, at 2x
-(state `rest-2x`, one more load of each pane, no pictures and nothing else
-compared). The limit stands between two controls in the reference's font: a text
+(state `rest-2x`, one more load of each pane, no pictures and nothing compared
+but ink and edges). The limit stands between two controls in the reference's font: a text
 moved by up to half a pixel changes its ink by 1.2 % at most, and weight 400
 against 500 by 8 % at least. Listed as not compared: a text that is clipped, one
 with a picture or an unknown surface behind it, too little contrast, too little
 ink, or something else in its box, and a text that the page draws over the
 canvas. A pane that cannot be read at 2x is listed with its reason. The
 measure is [viewer-ink.mjs](viewer-ink.mjs).
+
+The canvas states no border, so a line drawn too thin shows only in pixels. From
+the same captures, the **edge** of each pair of controls of which the reference
+states a border is measured, each side in its own box: along the normal of the
+outline, at steps along the straight sides and around the corners, the coverage
+of the border's colour is summed, in device px. The surface is read on both sides
+of the line, so a translucent ring outside it does not count. The mean is the
+thickness, the standard deviation along the way the roughness; more than 15 %
+thinner or thicker is `wrong` (`edge thickness`), and so is more than 0.04 device
+px rougher (`edge roughness`). On the canvas the reference's width, colour and
+radius say what to look for, up to 2 px in or out of the box; a line that is
+nowhere is 0 thick, and each step around a corner finds its own line, so another
+radius is not roughness. On a DOM pane only an equal stated width is compared. Of
+controls drawn by the tests, one moved by half a pixel kept its thickness within
+2 % and its roughness within 0.01 px, half the width lost half the thickness, and
+corners of steps were rougher by 0.11 px at least; a radius 1 px larger added no
+roughness. Not compared, with the reason: a soft shadow beside the line, which
+pixels do not tell from it, too little contrast, a side that is too short or that
+the reference does not show whole, an edge that is a shadow, a dashed line, and a
+translucent border between two surfaces or on another surface than is beside it. The measure is [viewer-edge.mjs](viewer-edge.mjs).
 
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to

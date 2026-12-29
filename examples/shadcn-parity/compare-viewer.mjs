@@ -560,7 +560,8 @@ async function pageOf(pane, before = null, control = null, options = {}) {
 /**
  * Compares what the reference and `renderer` read of one example in one state.
  * Each read is as `pageOf` gives it, with `before`, the page before opening. With
- * `ink`, `{ scale, images, only }` of the two panes, the ink of texts is compared.
+ * `ink`, `{ scale, images, only }` of the two panes, the ink of texts and the edges
+ * of parts are compared.
  */
 function structureOf(context, out, job, example, state, renderer, reference, pane, ink = null) {
   const { component, theme } = job;
@@ -744,7 +745,7 @@ async function barsJob(context, worker, job, out) {
   }
 }
 
-/** The state of a read at this scale: at rest, in the light theme, for the ink of texts alone. */
+/** The state of a read at this scale: at rest, in the light theme, for ink and edges alone. */
 const INK_SCALE = 2;
 const INK_STATE = `rest-${INK_SCALE}x`;
 

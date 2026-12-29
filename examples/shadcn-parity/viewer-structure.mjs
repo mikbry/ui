@@ -3,6 +3,7 @@
 // or what `exampleRead` keeps of it for one example. A value one side cannot state is
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
+import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
 import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
 
 // Places and sizes, in CSS pixels.
@@ -813,13 +814,64 @@ function compareInk(pairs, { scale, images: [had, has] }, canvas, add, notCompar
   }
 }
 
+// ---- the edges of parts ----
+
+/**
+ * Of paired parts `[a, b, name]` of which the reference states a border: how thick
+ * and how even the line of each side is drawn, in its own box. The canvas states no
+ * border: there the reference's says what to look for.
+ */
+function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notCompared) {
+  const skip = reason => notCompared(`edge: ${reason}`);
+  for (const [a, b, name] of pairs) {
+    if (!a.border || a.border === 'unseen') continue;
+    // The capture of the canvas does not have what the page draws over it.
+    if (canvas && b.border !== null) {
+      if (b.border !== 'unseen') skip('the part is drawn by the page over the canvas');
+      continue;
+    }
+    if ([a.border, b.border].includes('ring')) {
+      skip('the edge is a shadow, not a border');
+      continue;
+    }
+    if (!canvas && (!b.border || b.border === 'unseen')) continue;
+    const edges = edgesOf(a.border);
+    const widths = edges.map(edge => edge.width);
+    const own = canvas ? edges : edgesOf(b.border);
+    // Another width is a finding of its own.
+    if (!widths.some(Boolean) || own.some((edge, i) => edge.width !== widths[i])) continue;
+    const radius = [a.radius, canvas ? a.radius : b.radius];
+    const colours = [edges, own].map(list => [...new Set(list.filter(edge => edge.width).map(edge => String(edge.color)))]);
+    const reason = [...edges, ...own].some(edge => edge.style) ? 'the line is dashed or dotted'
+      : a.shadow || b.shadow ? 'a soft shadow lies beside the line'
+      : colours.some(list => list.length > 1) ? 'the sides have other colours'
+        : radius.some(r => !r) ? 'the radius of the corners is not known' : null;
+    if (reason) {
+      skip(reason);
+      continue;
+    }
+    const [reference, pane] = [[had, a], [has, b]].map(([picture, part], i) => edgeOf(picture.image, scale, picture.origin, part,
+      { widths, radius: radius[i], color: colours[i][0].split(',').map(Number) }));
+    const found = compareEdge(reference, pane, widths.map(width => width * scale), Number(colours[0][0].split(',')[3]) < 1);
+    if (found.reason) {
+      skip(found.reason);
+      continue;
+    }
+    const { expected, actual } = found;
+    const state = (property, differs) => differs && add(`${name} at ${scale}x`, `edge ${property}`,
+      ...[expected, actual].map(side => `${Math.round(side[property] * 100) / 100} device px`), 'wrong');
+    state('thickness', Math.abs(actual.thickness / expected.thickness - 1) > EDGE_SAME);
+    state('roughness', actual.roughness - expected.roughness > ROUGH_SAME);
+  }
+}
+
 /**
  * The findings `{ part, property, expected, actual, level }` of one example in
  * one state, `level` being `small` or `wrong`, and what was not compared, as
  * `{ reason, count }`. With `ink`, `{ scale, images, only }`, the ink of the
- * texts too: `images` are `{ image, origin }` of the reference and the pane, with
- * `scale` pixels per CSS pixel and `origin` where the read's row is in them. With
- * `only`, nothing but the ink is stated.
+ * texts and the edges of the parts too: `images` are `{ image, origin }` of the
+ * reference and the pane, with `scale` pixels per CSS pixel and `origin` where the
+ * read's row is in them. With `only`, nothing but ink and edges is stated.
  */
 export function compareStructure(reference, read, ink = null) {
   const pane = withinPanel(reference, read);
@@ -888,6 +940,7 @@ export function compareStructure(reference, read, ink = null) {
   const controls = pairControls(had, has, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
   // Sizes of containers and labels, by the difference they share.
   const sizes = [];
+  const edged = [];
   for (const c of controls.missing) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
   for (const c of controls.extra) absent.push({ kind: 'controls', name: controlName(c, pane.controls), label: c.label || c.kind, expected: MISSING, actual: PRESENT });
   for (const [a, b] of controls.pairs) {
@@ -903,6 +956,7 @@ export function compareStructure(reference, read, ink = null) {
       if (interactive) add(name, size, a[size], b[size], how);
       else if (how) sizes.push({ name, label, property: size, expected: a[size], actual: b[size], level: how });
     }
+    edged.push([a, b, name]);
     if (!a.border || !b.border) {
       notCompared(`${a.border ? 'the pane' : 'the reference'} cannot state the border of a control`);
       continue;
@@ -967,7 +1021,10 @@ export function compareStructure(reference, read, ink = null) {
     reasons.clear();
     for (const reason of unseen) notCompared(`ink: ${reason}`);
   }
-  if (ink) compareInk(inked, ink, pane.canvas, add, notCompared);
+  if (ink) {
+    compareInk(inked, ink, pane.canvas, add, notCompared);
+    compareEdges(edged, ink, pane.canvas, add, notCompared);
+  }
   return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
 }
 

@@ -72,7 +72,7 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     });
   };
   const shadows = s => (s.boxShadow === 'none' ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(shadow => ({
-    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(),
+    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(), inset: /\sinset/.test(shadow),
   })));
   // The boxes that clip `el`, its own only with `own`, along its containing blocks.
   const clipsOf = (el, own = true) => {
@@ -232,12 +232,27 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     const edges = ['Top', 'Right', 'Bottom', 'Left'].map(side => {
       const width = s[`border${side}Style`] === 'none' ? 0 : parseFloat(s[`border${side}Width`]) || 0;
       const color = width ? colour(s[`border${side}Color`], paintedStyle(el).opacity) : null;
-      return color?.[3] ? { width, color } : { width: 0, color: null };
+      // A dashed or dotted line says so.
+      const style = s[`border${side}Style`];
+      return color?.[3] ? { width, color, ...(style !== 'solid' && { style }) } : { width: 0, color: null };
     });
     // An edge that is a shadow is not a border, and not the lack of one.
     const ring = !edges.some(edge => edge.width) && shadows(s).some(({ lengths: [x, y, blur, spread], color }) => x === 0 && y === 0 && blur === 0 && spread > 0 && painted(color));
     const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
-    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ground: surfaceOf(el) };
+    const radius = edges.some(edge => edge.width) && radiusOf(s, r);
+    // A blurred shadow outside lies beside the line, and is not told from it in the pixels.
+    const soft = radius && shadows(s).some(({ lengths: [, , blur], color, inset }) => !inset && blur > 0 && painted(color));
+    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ...(radius && { radius }), ...(soft && { shadow: true }), ground: surfaceOf(el) };
+  };
+  // The radii of the outer corners as painted, from the top left on: those that do not fit the box are scaled down.
+  const radiusOf = (s, r) => {
+    const px = (value, of) => (value.endsWith('%') ? (parseFloat(value) / 100) * of : parseFloat(value));
+    const [across, down] = [0, 1].map(axis => ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => {
+      const [h, v = h] = (s[`border${corner}Radius`] || '0px').split(' ');
+      return px(axis ? v : h, axis ? r.height : r.width);
+    }));
+    const fit = Math.min(1, r.width / (across[0] + across[1]), r.width / (across[3] + across[2]), r.height / (down[0] + down[3]), r.height / (down[1] + down[2]));
+    return across.map((h, i) => Math.round(Math.min(h, down[i]) * fit * 100) / 100);
   };
   // Whether something is drawn within a part that paints nothing itself.
   const holds = el => [...el.querySelectorAll('*')].some(child => placed(child) && shown(child) && paints(child));
