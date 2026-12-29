@@ -736,3 +736,51 @@ fn a_disabled_sliders_opacity_is_the_stylesheets_times_the_applications() {
     });
     assert_eq!(computed(&page.one(".slider-thumb"), "opacity"), "0.5");
 }
+
+/// Set and clear a Field's errors twice and read every thumb's input.
+fn assert_errors_mark_every_thumb(case: &str, page: Page) {
+    let field = page.top();
+    let check = |invalid: Option<&str>| {
+        assert_eq!(page.inputs().len(), 2, "{case}");
+        for input in page.inputs() {
+            let found = input.get_attribute("aria-invalid");
+            assert_eq!(found.as_deref(), invalid, "{case}");
+        }
+    };
+    check(None);
+    for _ in 0..2 {
+        assert!(page.mount().set_field_errors(field, ["Required"]).unwrap());
+        check(Some("true"));
+        let described = page.inputs()[0].get_attribute("aria-describedby");
+        assert!(described.is_some_and(|ids| ids.contains("error")), "{case}");
+        assert!(page
+            .mount()
+            .set_field_errors(field, Vec::<String>::new())
+            .unwrap());
+        check(None);
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_fields_errors_mark_every_thumb() {
+    let two = || percent(100.0).values([20.0, 80.0]);
+    assert_errors_mark_every_thumb("enabled", Page::new(Field::new("Volume", two())));
+    assert_errors_mark_every_thumb(
+        "disabled",
+        Page::new(Field::new("Volume", two().disabled(true))),
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_field_mounted_invalid_clears_every_thumb() {
+    let view = Field::new("Volume", percent(100.0).values([20.0, 80.0])).errors(["Required"]);
+    let page = Page::new(view);
+    let field = page.top();
+    assert!(page
+        .mount()
+        .set_field_errors(field, Vec::<String>::new())
+        .unwrap());
+    for input in page.inputs() {
+        assert_eq!(input.get_attribute("aria-invalid"), None);
+    }
+}

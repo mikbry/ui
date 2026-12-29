@@ -1528,7 +1528,7 @@ impl DomMount {
     /// callers or other components added to `aria-describedby` are kept.
     ///
     /// Supports a Field whose ancestors are ordinary Views and whose control
-    /// is a TextField, Checkbox, Textarea, Select or RadioGroup. Bindings are
+    /// is a TextField, Checkbox, Textarea, Select, RadioGroup or Slider. Bindings are
     /// checked before any write. Release any `tree()` guard before calling.
     pub fn set_field_errors(
         &self,
@@ -1631,10 +1631,17 @@ impl DomMount {
             targets.buttons.extend(new_targets.buttons);
             targets.text_fields.extend(new_targets.text_fields);
         }
+        let slider = tree.get(content).and_then(|content| {
+            (content.children.iter()).find_map(|&child| slider_owner(&tree, child))
+        });
         drop(tree);
         drop(retired);
         for element in &removed {
             crate::render::dispose_windowed_collections(element);
+        }
+        // Each thumb of a Slider has an input, which its view writes.
+        if let Some(owner) = slider {
+            self.sync_view(owner)?;
         }
         crate::render::refresh_selects(&self.owner);
         Ok(true)
