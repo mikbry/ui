@@ -1029,7 +1029,10 @@ impl WgpuLeafMeasure<'_> {
         let (top, bottom) =
             text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
         Measured::new(
-            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            max_width_px.map_or_else(
+                || mikui_text::layout_width_px(layout.width),
+                |width| width.max(0.0),
+            ),
             layout.height + top + bottom,
         )
     }
@@ -1172,7 +1175,9 @@ impl WgpuLeafMeasure<'_> {
                 .fold(0.0_f32, f32::max);
             natural_width = natural_width.max(run.origin_x_px + run_extent);
         }
-        let width = max_width_px.map(|w| w.max(0.0)).unwrap_or(natural_width);
+        let width = max_width_px
+            .map(|w| w.max(0.0))
+            .unwrap_or_else(|| mikui_text::layout_width_px(natural_width));
         let height = line_height_px * (balance::line_count(&runs).max(1) as f32);
         Measured::new(width, height)
     }
@@ -2303,7 +2308,9 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             // Keep the ordinary offered width. Intrinsic width and line
             // height come from the same prepared run used by paint.
             return Measured::new(
-                max_width_px.unwrap_or(label.measured.logical_width_px),
+                max_width_px.unwrap_or_else(|| {
+                    mikui_text::layout_width_px(label.measured.logical_width_px)
+                }),
                 label.measured.block_height_px,
             );
         }
@@ -17292,6 +17299,35 @@ mod tests {
             rect.size.height,
             WgpuTheme::default().tokens.spacing.input_height
         );
+    }
+
+    #[test]
+    fn a_button_is_as_wide_as_in_a_browser() {
+        let theme = WgpuTheme::default();
+        let fonts = crate::default_fonts();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &fonts.text_system,
+            slug_font_id: Some(fonts.regular),
+            slug_font_id_bold: Some(fonts.bold),
+            slug_font_id_medium: Some(fonts.medium),
+            viewport_width: 1024.0,
+        };
+        // Chrome's box of the same default-size button, same font file.
+        for (label, page) in [("Show Dialog", 99.0), ("Sticky Footer", 103.046875)] {
+            let button = mikui_runtime::ButtonProps {
+                label: label.to_owned(),
+                variant: ButtonVariant::Outline,
+                on_press: None,
+                disabled: false,
+                details: Some(Box::new(mikui_runtime::ButtonDetails {
+                    size: Some(mikui_runtime::ButtonSize::Default),
+                    ..Default::default()
+                })),
+            };
+            let measured = measure.measure_button_node(&button, &ResolvedStyle::default(), None);
+            assert_eq!(measured.size.width, page, "{label}");
+        }
     }
 
     /// #437: `WgpuLeafMeasure::measure_text_field`'s content-driven

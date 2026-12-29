@@ -80,7 +80,7 @@ pub use bitmap::{
 };
 pub use canonical::{Affine2Fixed, Fixed16_16, OpenTypeTag, VariationAxis, VariationSettings};
 pub use composite::{CompositeTextSystem, FontSource, SfntRegisterError};
-pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
+pub use engine::{layout_width_px, LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use fallback::FallbackError;
 pub use font_id::{FontId, FontIdAllocator};
 pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};

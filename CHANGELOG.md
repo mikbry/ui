@@ -170,6 +170,11 @@ breaking changes can land on minor bumps).
 
 ### Fixed
 - **Text stands on the browser's pixel rows (#1429).** On the web canvas and in native windows, text drawn from a font's outlines has its baseline where a browser paints ordinary text: ascent and descent rounded to device pixels, half-leading floored, at every size. It can move by a pixel; layout is unchanged. Wrapped right-to-left runs now report each line's top in `origin_y_px`.
+- **Labels are as wide as in a browser (#1367).** Latin text in an outline face
+  forms the face's default ligatures (`rlig`, `liga`, `clig`): the first
+  character's glyph draws the ligature, each later one keeps a blank glyph, and
+  each has an equal share of the advance. An intrinsic text width is rounded up
+  to 1/64 px (`mikui_text::layout_width_px`).
 - A `RangeSlider` with its description under the title has the spacing and line height of the reference on the DOM, the canvas and in native windows (#1367).
 - **A clipped `View` with a corner radius is cut to the inside of its border, with round corners (#1367),** for paint and for hits, on the canvas and in native windows, where it was cut to a rectangle. This also changes the Progress track, the Message scroller card, the Item image and the groups of an `InputOtp`.
 - **A native window survives the loss of the graphics device (#1422).** A driver update, sleep or another graphics card takes it away. The window never drew again and nothing said so, and opening another window panicked. The application now asks for one new device, after waits of 0, 500, 1000, 2000 and 4000 ms, and every window builds its resources again as it is drawn. `SurfaceRenderer::redraw_at` says when to draw again, and a window that is not drawn lets go of the old device. State, focus, typed text, compositions, selection, scroll offsets and open overlays are kept. When no device can be had, or a new one cannot serve a window, the application is told once and the window stays open with its last picture.

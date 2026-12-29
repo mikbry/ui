@@ -335,6 +335,68 @@ struct Shaped {
     /// classified character (its `cluster` indexes real source text), `Some`
     /// for a layout-synthesized glyph (an ellipsis) that has none.
     fallback_char: Option<char>,
+    /// The character range of the ligature this character belongs to. The
+    /// first one draws it; each takes an equal share of its advance.
+    ligature: Option<(usize, usize)>,
+    /// The glyph the next character kerns against.
+    kern_glyph: u32,
+}
+
+/// The character at `at` as it is drawn when only `kept` is on the line: a
+/// ligature cut by a break or an ellipsis goes back to its letters.
+fn drawn(shaped: &[Shaped], plain: &[Shaped], at: usize, kept: &Range<usize>) -> Shaped {
+    match shaped[at].ligature {
+        Some((start, end)) if start < kept.start || end > kept.end => plain[at],
+        _ => shaped[at],
+    }
+}
+
+/// Replace each run of one face's Latin glyphs by its ligatures. The other
+/// characters of a ligature keep an empty glyph, so every character still has
+/// its own advance, as a browser's caret does.
+fn ligate(
+    chars: &[char],
+    shaped: &mut [Shaped],
+    spec: &LayoutSpec,
+    resolver: &crate::fallback::Resolver<'_>,
+) {
+    let joins = |shaped: &[Shaped], i: usize| {
+        let latin = matches!(chars[i], ' '..='\u{36f}' | '\u{1e00}'..='\u{206f}');
+        latin && shaped[i].is_slug
+    };
+    let mut start = 0;
+    while start < chars.len() {
+        if !joins(shaped, start) {
+            start += 1;
+            continue;
+        }
+        let target = shaped[start].target;
+        let mut end = start + 1;
+        while end < chars.len() && joins(shaped, end) && shaped[end].target == target {
+            end += 1;
+        }
+        let face = resolver
+            .face(target.map_or(spec.font_id, |t| t.target()))
+            .expect("Slug selection has an SFNT face");
+        if let Some(blank) = face.glyph_index(' ').filter(|_| end - start > 1) {
+            let gids: Vec<u16> = shaped[start..end]
+                .iter()
+                .map(|s| s.glyph_id as u16)
+                .collect();
+            let scale = spec.font_size_px / face.units_per_em() as f32;
+            for (first, len, glyph) in crate::shaping::owned::latin_ligatures(face, &gids) {
+                let (first, last) = (start + first, start + first + len);
+                let share = face.advance_width(glyph) as f32 * scale / len as f32;
+                for (at, part) in shaped.iter_mut().enumerate().take(last).skip(first) {
+                    part.glyph_id = u32::from(if at == first { glyph } else { blank });
+                    part.kern_glyph = u32::from(glyph);
+                    part.advance_px = share;
+                    part.ligature = Some((first, last));
+                }
+            }
+        }
+        start = end;
+    }
 }
 
 impl SfntProvider {
@@ -366,6 +428,40 @@ impl SfntProvider {
                     * (spec.font_size_px / face.units_per_em() as f32)
             }),
             fallback_char: None,
+            ligature: None,
+            kern_glyph: decision.glyph_id,
+        }
+    }
+
+    /// Fold each pair's kerning into the leading character's advance.
+    fn kern(
+        &self,
+        chars: &[char],
+        shaped: &mut [Shaped],
+        spec: &LayoutSpec,
+        resolver: &crate::fallback::Resolver<'_>,
+    ) {
+        for i in 1..shaped.len() {
+            if chars[i - 1] == '\n' || chars[i] == '\n' {
+                continue;
+            }
+            // No pair lies inside a ligature.
+            if shaped[i].ligature.is_some_and(|(start, _)| start < i) {
+                continue;
+            }
+            if shaped[i - 1].is_slug
+                && shaped[i].is_slug
+                && shaped[i - 1].target == shaped[i].target
+            {
+                let prev_gid = shaped[i - 1].kern_glyph as u16;
+                let gid = shaped[i].glyph_id as u16;
+                let face = resolver
+                    .face(shaped[i].target.map_or(spec.font_id, |t| t.target()))
+                    .expect("Slug selection has an SFNT face");
+                let kern_px = face.kerning(prev_gid, gid) as f32
+                    * (spec.font_size_px / face.units_per_em() as f32);
+                shaped[i - 1].advance_px += kern_px;
+            }
         }
     }
 
@@ -426,6 +522,7 @@ impl SfntProvider {
         &self,
         chars: &[char],
         shaped: &[Shaped],
+        plain: &[Shaped],
         range: Range<usize>,
         max_width_px: Option<f32>,
         spec: &LayoutSpec,
@@ -442,8 +539,11 @@ impl SfntProvider {
 
         if let Some(max_width) = max_width_px.filter(|w| w.is_finite() && *w > 0.0) {
             while end > range.start {
-                let content_width: f32 =
-                    shaped[range.start..end].iter().map(|s| s.advance_px).sum();
+                let kept = range.start..end;
+                let content_width: f32 = kept
+                    .clone()
+                    .map(|i| drawn(shaped, plain, i, &kept).advance_px)
+                    .sum();
                 if content_width + ellipsis_width <= max_width {
                     break;
                 }
@@ -452,8 +552,11 @@ impl SfntProvider {
         }
 
         let synthetic_cluster = chars.len() as u32;
-        let mut out: Vec<(u32, Shaped)> =
-            (range.start..end).map(|i| (i as u32, shaped[i])).collect();
+        let kept = range.start..end;
+        let mut out: Vec<(u32, Shaped)> = kept
+            .clone()
+            .map(|i| (i as u32, drawn(shaped, plain, i, &kept)))
+            .collect();
         out.extend(ellipsis.into_iter().map(|s| (synthetic_cluster, s)));
         out
     }
@@ -644,16 +747,9 @@ impl FontProvider for SfntProvider {
             .map(|&ch| self.classify(ch, spec, resolver, bmp_advance))
             .collect();
 
-        // Fold kerning between every consecutive pair of Slug-mapped
-        // glyphs into the *leading* glyph's advance — the shaping convention
-        // used throughout this codebase ("a kern pair's adjustment is
-        // recorded on the glyph it trails") — so wrapping, ellipsizing, and
-        // the per-line pen walk in `push_line_runs` below all read a single
-        // already-kerned advance per glyph instead of re-querying
-        // `self.face.kerning` a second time. Skipped across a `'\n'` (its
-        // own classification is never Slug in practice, but this is the
-        // explicit guard rather than relying on that): a hard line break
-        // never leaves two glyphs visually adjacent, so no kern pair applies.
+        // Ligatures first, then kerning on the glyphs that result; `plain`
+        // keeps the letters for a ligature that a break cuts. Skipped across
+        // a `'\n'`: a hard line break never leaves two glyphs adjacent.
         // Kerning at a word-wrap break point is a different story — wrapping
         // happens *after* this pass runs, so a pair that straddles a wrap is
         // still folded in here even though the two glyphs end up on
@@ -661,24 +757,10 @@ impl FontProvider for SfntProvider {
         // kerning only among glyphs wrap decides to keep adjacent would make
         // wrapping and kerning mutually dependent, and the visual effect of
         // one extra/missing kern pixel at a line break is negligible.
-        for i in 1..shaped.len() {
-            if chars[i - 1] == '\n' || chars[i] == '\n' {
-                continue;
-            }
-            if shaped[i - 1].is_slug
-                && shaped[i].is_slug
-                && shaped[i - 1].target == shaped[i].target
-            {
-                let prev_gid = shaped[i - 1].glyph_id as u16;
-                let gid = shaped[i].glyph_id as u16;
-                let face = resolver
-                    .face(shaped[i].target.map_or(spec.font_id, |t| t.target()))
-                    .expect("Slug selection has an SFNT face");
-                let kern_px = face.kerning(prev_gid, gid) as f32
-                    * (spec.font_size_px / face.units_per_em() as f32);
-                shaped[i - 1].advance_px += kern_px;
-            }
-        }
+        let mut plain = shaped.clone();
+        ligate(&chars, &mut shaped, spec, resolver);
+        self.kern(&chars, &mut plain, spec, resolver);
+        self.kern(&chars, &mut shaped, spec, resolver);
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
         let (line_ranges, truncated) = crate::wrap::wrap_width_based(
@@ -695,6 +777,7 @@ impl FontProvider for SfntProvider {
                 self.ellipsize_range(
                     &chars,
                     &shaped,
+                    &plain,
                     range,
                     max_width_px,
                     spec,
@@ -702,8 +785,9 @@ impl FontProvider for SfntProvider {
                     bmp_advance,
                 )
             } else {
-                (range.start..range.end)
-                    .map(|i| (i as u32, shaped[i]))
+                range
+                    .clone()
+                    .map(|i| (i as u32, drawn(&shaped, &plain, i, &range)))
                     .collect()
             };
 
