@@ -65,7 +65,7 @@ breaking changes can land on minor bumps).
 - An open DOM `Drawer` panel's `data-edge` names the edge it is on, `data-past-breakpoint` marks it from the recipe's breakpoint up, and `data-wide-edge` is gone. The drawer recipe's `mobile_handle_row` no longer has `md:hidden`. Every `Drawer`'s tree now holds its corner close button, which `view_geometry::ShownAt` hides where it does not belong. (#1364)
 
 ### Changed
-- **Laid out text is kept from one frame to the next (#1424).** A redraw lays out only the text, font or width that changed. `CompositeTextSystem` keeps the results, frees what an application or canvas has not used in its last two walks, and holds at most 16 MiB. A width that is not finite is now read as no width by the alignment too, as the wrapping already did.
+- **Laid out text is kept from one frame to the next (#1424).** A redraw lays out only the text, font or width that changed. `CompositeTextSystem` keeps the results, frees what an application or canvas has not used in its last two walks, and holds at most 16 MiB of texts and glyphs. A width that is not finite is now read as no width by the alignment too, as the wrapping already did.
 - **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
