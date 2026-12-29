@@ -479,8 +479,7 @@ impl BackdropBlur {
     /// call entirely — `wgpu` rejects a zero-size scissor rect) and always
     /// pass a real, non-empty box here.
     /// `clip_mask_bind_group` (#511) is bound at pass 2's `@group(1)` —
-    /// the caller's own [`crate::render::Renderer::clip_mask_bind_group`]
-    /// result for whatever `Primitive::PushClipRounded` scope (if any)
+    /// the caller's own clip mask bind group for whatever `Primitive::PushClipRounded` scope (if any)
     /// was active when this `Backdrop` was recorded; a
     /// [`crate::render::ClipMask::NONE`] bind group for the unclipped
     /// case makes `fs_composite`'s own mask test a no-op, same as every

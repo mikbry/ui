@@ -868,6 +868,7 @@ pub struct CompositeTextSystem {
     /// The value of a [`FontRegistryRevision`], changeable through `&self`.
     registry_revision: AtomicU64,
     pub(crate) system: SystemState,
+    layouts: Arc<crate::LayoutStore>,
     /// The shared #61 allocator handle. The registry owns it and is the only
     /// thing that mints public [`FontId`] values (the bitmap face uses the
     /// reserved [`FontId::BITMAP`], not the allocator).
@@ -927,6 +928,7 @@ impl CompositeTextSystem {
             registry: FontRegistry::default(),
             registry_revision: AtomicU64::new(FontRegistryRevision::fresh().value()),
             system: SystemState::default(),
+            layouts: Arc::default(),
             allocator: FontIdAllocator::new(),
             fallback: super::fallback::FallbackState::default(),
             #[cfg(feature = "opentype-shaping")]
@@ -978,6 +980,31 @@ impl CompositeTextSystem {
     fn refresh_revision(&self) {
         let revision = FontRegistryRevision::fresh().value();
         self.registry_revision.store(revision, Ordering::Release);
+    }
+
+    /// Lay `text` out, whatever is kept.
+    fn lay_out(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<Arc<[crate::TextCluster]>>) {
+        // The opt-in bidi labels win when they take the text.
+        #[cfg(feature = "opentype-shaping")]
+        if let Some((runs, clusters)) = self
+            .bidi_labels
+            .as_ref()
+            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
+        {
+            return (runs, Some(clusters));
+        }
+        // The regular path first: it has asked for every character already,
+        // so covered text costs nothing more.
+        let (runs, lacking) = self.routed_layout(text, spec, max_width_px);
+        match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
+            Some((runs, clusters)) => (runs, Some(clusters)),
+            None => (runs, None),
+        }
     }
 
     pub(crate) fn allocator(&self) -> &FontIdAllocator {
@@ -1359,22 +1386,17 @@ impl TextSystem for CompositeTextSystem {
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
     ) -> (Vec<LayoutRun>, Option<Arc<[crate::TextCluster]>>) {
-        // The opt-in bidi labels win when they take the text.
-        #[cfg(feature = "opentype-shaping")]
-        if let Some((runs, clusters)) = self
-            .bidi_labels
-            .as_ref()
-            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
-        {
-            return (runs, Some(clusters));
-        }
-        // The regular path first: it has asked for every character already,
-        // so covered text costs nothing more.
-        let (runs, lacking) = self.routed_layout(text, spec, max_width_px);
-        match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
-            Some((runs, clusters)) => (runs, Some(clusters)),
-            None => (runs, None),
-        }
+        self.layouts.get_or_lay(
+            text,
+            spec,
+            max_width_px,
+            || self.registry_revision.load(Ordering::Acquire),
+            |width| self.lay_out(text, spec, width),
+        )
+    }
+
+    fn layout_store(&self) -> Option<&Arc<crate::LayoutStore>> {
+        Some(&self.layouts)
     }
 
     fn layout_parts(
@@ -1410,6 +1432,8 @@ impl TextSystem for CompositeTextSystem {
 
     fn set_missing_glyph_hook(&self, hook: MissingGlyphHook) {
         self.system.set_hook(hook);
+        // So that text laid out before is named again.
+        self.layouts.clear();
     }
 
     fn system_line_breaks(&self, paragraph: &str) -> Arc<Vec<usize>> {

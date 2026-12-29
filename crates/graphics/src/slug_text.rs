@@ -504,8 +504,24 @@ pub fn expand_slug_text(
         device_pixel_ratio,
         text_system,
         cache,
+        &mut (),
     )
 }
+
+/// Lets a renderer leave a text unexpanded when its clip hides what it would
+/// draw. `()` expands everything.
+pub(crate) trait HiddenText {
+    /// Every primitive, in order, under the transform then active.
+    fn see(&mut self, _primitive: &Primitive, _transform: Option<&crate::types::ActiveTransform>) {}
+    /// Asked of each text that no transform moves.
+    fn hides(&mut self, _text: &Text) -> bool {
+        false
+    }
+    /// What such a text expanded to, when not hidden.
+    fn drawn(&mut self, _text: &Text, _expanded: &[Primitive]) {}
+}
+
+impl HiddenText for () {}
 
 /// [`expand_slug_text`] over any [`GlyphBlobs`].
 #[allow(clippy::too_many_arguments)]
@@ -518,6 +534,7 @@ pub(crate) fn expand_slug_text_in(
     device_pixel_ratio: f32,
     text_system: &dyn TextSystem,
     cache: &mut impl GlyphBlobs,
+    hidden: &mut dyn HiddenText,
 ) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
     let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
@@ -533,13 +550,18 @@ pub(crate) fn expand_slug_text_in(
         device_pixel_ratio,
     );
     for primitive in primitives {
+        hidden.see(primitive, transform_stack.last());
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
                 crate::render::apply_transform_primitive(primitive, &mut transform_stack);
                 out.push(primitive.clone());
             }
             Primitive::Text(text) => {
-                out.extend(expand_text_primitive(
+                let still = transform_stack.is_empty();
+                if still && hidden.hides(text) {
+                    continue;
+                }
+                let expanded = expand_text_primitive(
                     text,
                     slug_font_id,
                     slug_font_id_bold,
@@ -552,7 +574,11 @@ pub(crate) fn expand_slug_text_in(
                         .is_none_or(|t| t.affine == Affine2::IDENTITY),
                     text_system,
                     cache,
-                ));
+                );
+                if still {
+                    hidden.drawn(text, &expanded);
+                }
+                out.extend(expanded);
             }
             Primitive::PositionedText { run, origin, color }
                 if run.render_class == TextRenderClass::Slug =>
@@ -749,23 +775,13 @@ impl Baselines {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // see `expand_slug_text`'s matching allow, just above.
-fn expand_text_primitive(
+/// The face a text takes and its lines, or `None` when no face is there for it.
+pub(crate) fn layout_text(
     text: &Text,
-    slug_font_id: Option<FontId>,
-    slug_font_id_bold: Option<FontId>,
-    slug_font_id_medium: Option<FontId>,
+    [regular, bold, medium]: [Option<FontId>; 3],
     hinting: HintingMode,
-    device_pixel_ratio: f32,
-    node_scale: f32,
-    upright: bool,
     text_system: &dyn TextSystem,
-    cache: &mut impl GlyphBlobs,
-) -> Vec<Primitive> {
-    if text.content.is_empty() {
-        return vec![Primitive::Text(text.clone())];
-    }
-
+) -> Option<(FontId, Vec<LayoutRun>)> {
     // #434/#440: a run that resolved to `FontWeight::Bold`/`Medium` (Bold
     // via a `font-semibold`/`font-bold` class; Medium via a themed
     // `Button` label's own fixed weight, or — since #440 — a generic
@@ -784,16 +800,16 @@ fn expand_text_primitive(
     // metrics. Only a weight with *no* applicable face at all bails to the
     // unchanged-primitive/bitmap path below.
     let font_id = crate::rich_text::TextFaces {
-        regular: slug_font_id,
-        bold: slug_font_id_bold,
-        medium: slug_font_id_medium,
+        regular,
+        bold,
+        medium,
     }
     .for_weight(text.style.weight);
     let font_id = match font_id {
         Some(font_id) => font_id,
         // The bitmap face takes fonts of the system for what it lacks.
         None if text_system.has_system_fonts() => FontId::BITMAP,
-        None => return vec![Primitive::Text(text.clone())],
+        None => return None,
     };
 
     let line_height = text.style.line_height_px.max(1.0);
@@ -810,7 +826,31 @@ fn expand_text_primitive(
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     };
-    let mut runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
+    let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
+    Some((font_id, runs))
+}
+
+#[allow(clippy::too_many_arguments)] // see `expand_slug_text`'s matching allow, just above.
+fn expand_text_primitive(
+    text: &Text,
+    slug_font_id: Option<FontId>,
+    slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
+    hinting: HintingMode,
+    device_pixel_ratio: f32,
+    node_scale: f32,
+    upright: bool,
+    text_system: &dyn TextSystem,
+    cache: &mut impl GlyphBlobs,
+) -> Vec<Primitive> {
+    if text.content.is_empty() {
+        return vec![Primitive::Text(text.clone())];
+    }
+
+    let faces = [slug_font_id, slug_font_id_bold, slug_font_id_medium];
+    let Some((font_id, mut runs)) = layout_text(text, faces, hinting, text_system) else {
+        return vec![Primitive::Text(text.clone())];
+    };
 
     if !draws_outlines(&runs, text.rect.size.width, text_system) {
         return vec![Primitive::Text(text.clone())];

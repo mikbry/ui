@@ -1685,6 +1685,9 @@ mod canvas_demo {
         static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
             const { RefCell::new(None) };
         static CONTEXT_MENU_SELECTIONS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        /// The layouts that the pane's text system keeps (#1424).
+        static KEPT_LAYOUTS: RefCell<Option<std::sync::Arc<mikui_text::LayoutStore>>> =
+            const { RefCell::new(None) };
     }
 
     /// Runs `act` with the mounted pane, once it is there.
@@ -1770,6 +1773,23 @@ mod canvas_demo {
                 .map(|h| h.debug_last_frame_slug_bytes())
                 .unwrap_or(0)
         })
+    }
+
+    /// Test only (#1424): draws the pane twice, with laid out text kept or
+    /// not, and returns the layouts of the second time and the different texts
+    /// among them. Empty before `canvas_start` has mounted.
+    #[wasm_bindgen]
+    pub fn debug_layouts_of_a_redraw(keep: bool) -> Vec<u32> {
+        let Some(store) = KEPT_LAYOUTS.with_borrow(Clone::clone) else {
+            return Vec::new();
+        };
+        store.set_enabled(keep);
+        set_animation_time(None);
+        store.count_layouts();
+        set_animation_time(None);
+        let (layouts, texts) = store.counted();
+        store.set_enabled(true);
+        vec![layouts as u32, texts as u32]
     }
 
     /// Fixture-only control for #461's normal/reduced-motion recapture.
@@ -2793,6 +2813,7 @@ mod canvas_demo {
         } else {
             Box::new(text_system)
         };
+        KEPT_LAYOUTS.set(text_system.layout_store().cloned());
         let render_mode = match query_param("canvasRenderMode").as_deref() {
             Some("direct") => CanvasRenderMode::Direct,
             _ => CanvasRenderMode::ReadableSrgb,

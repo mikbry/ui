@@ -265,6 +265,8 @@ impl OpaqueFrame {
             &self.shadow,
             #[cfg(feature = "slug")]
             &self.slug,
+            #[cfg(feature = "slug")]
+            None,
             &self.draws,
             W,
             H,

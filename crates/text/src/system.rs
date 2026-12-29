@@ -615,6 +615,12 @@ pub trait TextSystem: Send + Sync + 'static {
         None
     }
 
+    /// The layouts this system keeps between frames, if it keeps any.
+    #[doc(hidden)]
+    fn layout_store(&self) -> Option<&Arc<crate::LayoutStore>> {
+        None
+    }
+
     /// List the human-readable family names this implementation exposes.
     fn families(&self) -> Vec<String>;
 }

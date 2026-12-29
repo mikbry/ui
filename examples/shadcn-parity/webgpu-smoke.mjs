@@ -1478,6 +1478,32 @@ try {
     console.log('PASS: trusted Context Menu input opens on secondary click and keyboard, resumes Tab order, and selects Paste once with ArrowDown and Enter despite key repeat');
   }
 
+  // The canvas keeps laid out text from one frame to the next, as native
+  // windows do (#1424).
+  {
+    const dom = await dumpDom(chrome, base, {
+      exercise: async (cdp) => {
+        const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+          expression: `import('./pkg-canvas/shadcn_parity.js').then((module) =>
+            [false, true].map((keep) => Array.from(module.debug_layouts_of_a_redraw(keep))))`,
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        if (exceptionDetails) throw new Error('could not count the canvas layouts');
+        const counts = result.value;
+        const [[, textsAnew], [layoutsKept]] = counts;
+        if (!(textsAnew > 50)) {
+          throw new Error(`expected a redraw that keeps nothing to lay out the page's texts, got ${JSON.stringify(counts)}`);
+        }
+        if (layoutsKept !== 0) {
+          throw new Error(`expected a redraw with no change to lay out no text, got ${JSON.stringify(counts)}`);
+        }
+        console.log(`PASS: a canvas redraw with no change lays out no text (${textsAnew} texts when none is kept)`);
+      },
+    });
+    if (smokeState(dom) !== 'pass') throw new Error('the page of the kept text check did not mount');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
