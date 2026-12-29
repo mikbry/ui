@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
+import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
@@ -116,11 +117,105 @@ test('a scrollbar on the right where the reference has it on the left', () => {
 });
 
 test('a read against itself has no finding', () => {
-  const names = readdirSync(folder);
+  const names = readdirSync(folder).filter(name => name.endsWith('.json'));
   assert.ok(names.length >= 8);
   for (const name of names) {
     const read = fixture(name.replace(/\.json$/, ''));
     assert.deepEqual(compareStructure(read, read).findings, [], name);
+  }
+});
+
+// ---- the ink of texts ----
+
+/** A read of an ink fixture and its picture, the crop of the row that the read states. */
+function inked(example, pane, scale) {
+  const name = `${example.replace('/', '-')}-light-ink-${pane}`;
+  const read = fixture(name);
+  const image = decodePixels(readFileSync(new URL(`${name}-${scale}x.png`, folder)));
+  return { read, picture: { image, origin: { x: -read.crop.x, y: -read.crop.y } } };
+}
+/** The ink of two such, as `compare-viewer.mjs` asks for it. */
+function inkOfPair(a, b, scale) {
+  const { findings, notCompared } = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  return { findings, words: findings.map(describeFinding), notCompared };
+}
+
+test('texts that are stated as the reference has them and drawn lighter are named, once for each scale', () => {
+  for (const [example, scale, words] of [
+    ['select/invalid', 1, ['2 texts ("Fruit", "Please select a fruit.") at 1x are lighter: 80 % of the reference\'s ink']],
+    ['select/invalid', 2, ['2 texts ("Fruit", "Please select a fruit.") at 2x are lighter: 91 % of the reference\'s ink']],
+    ['switch/invalid', 1, ['text "Accept terms and conditions" at 1x is lighter: 83 % of the reference\'s ink']],
+    ['switch/invalid', 2, ['text "Accept terms and conditions" at 2x is lighter: 92 % of the reference\'s ink']],
+  ]) {
+    const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked(example, pane, scale));
+    const found = inkOfPair(reference, webgpu, scale);
+    assert.deepEqual(found.words, words);
+    assert.deepEqual(found.findings.map(f => [f.property, f.level]), [['ink', 'wrong']]);
+    assert.deepEqual(found.notCompared, []);
+    for (const own of [reference, webgpu]) assert.deepEqual(inkOfPair(own, own, scale).findings, []);
+  }
+});
+
+test('without pictures nothing is said of ink', () => {
+  const [a, b] = ['reference', 'webgpu'].map(pane => inked('select/invalid', pane, 1).read);
+  assert.ok(!compareStructure(a, b).findings.some(f => f.property === 'ink'));
+});
+
+test('a text of another weight is named for that and not for its ink too', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const texts = webgpu.read.texts.map(t => ({ ...t, weight: 400 }));
+  const bold = { ...webgpu, read: { ...webgpu.read, texts } };
+  assert.ok(compareStructure(reference.read, bold.read).findings.some(f => f.property === 'font weight'));
+  assert.deepEqual(inkOfPair(reference, bold, 1).findings, []);
+});
+
+test('ink is not compared over an unknown surface, under something else or of a clipped text', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const changed = (side, more) => ({ ...side, read: { ...side.read, texts: side.read.texts.map(t => ({ ...t, ...more })) } });
+  const reasons = (a, b) => {
+    const found = inkOfPair(a, b, 1);
+    assert.deepEqual(found.findings, []);
+    return found.notCompared;
+  };
+  assert.deepEqual(reasons(changed(reference, { ground: null }), webgpu), [{ reason: 'ink: the surface behind the text is not known', count: 2 }]);
+  assert.deepEqual(reasons(changed(reference, { ground: [0, 0, 0] }), webgpu), [{ reason: 'ink: another colour is behind the text than the page states', count: 2 }]);
+  assert.deepEqual(reasons(reference, changed(webgpu, { capped: true })), [{ reason: 'ink: the text is clipped', count: 2 }]);
+  // A line through every text, as of something that lies over it.
+  const { image } = webgpu.picture;
+  const data = Buffer.from(image.data);
+  for (const t of webgpu.read.texts) {
+    const y = Math.round(t.y + t.height / 2) - webgpu.read.crop.y;
+    for (let x = 0; x < image.width; x++) data.set([0, 0, 255], (y * image.width + x) * image.channels);
+  }
+  const covered = { ...webgpu, picture: { ...webgpu.picture, image: { ...image, data } } };
+  assert.deepEqual(reasons(reference, covered), [{ reason: 'ink: something else is drawn in the box of the text', count: 2 }]);
+});
+
+test('what is not paired for its ink at all is listed too', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const [first, second] = reference.read.texts;
+  const [own, other] = webgpu.read.texts;
+  const read = (side, texts) => ({ ...side, read: { ...side.read, texts } });
+  // A line that the reference clips and the canvas states whole, and a colour with alpha on the canvas.
+  const found = inkOfPair(read(reference, [{ ...first, text: 'Accept terms', clipped: first.text }, second]), read(webgpu, [own, { ...other, color: [...other.color.slice(0, 3), 0.5] }]), 1);
+  assert.deepEqual(found.findings, []);
+  assert.deepEqual(found.notCompared.map(n => n.reason).sort(), ['ink: the canvas states a line whole that is clipped in part', 'ink: the surface behind a translucent colour is not known']);
+});
+
+// The two controls that the limit stands between: one text in the reference's font at
+// weight 400, the same moved by half a pixel, and at weight 500, as a browser drew them.
+test('a text moved by half a pixel has the same ink, and weight 500 has more than 400', () => {
+  const { rows, controls, texts } = fixture('ink-control');
+  const side = (name, scale) => ({
+    read: { rows, controls, texts: texts.filter(t => t.name === name) },
+    picture: { image: decodePixels(readFileSync(new URL(`ink-control-${name}-${scale}x.png`, folder))), origin: { x: 0, y: 0 } },
+  });
+  for (const scale of [1, 2]) {
+    const [plain, moved, medium] = ['400', '400-moved', '500'].map(name => side(name, scale));
+    assert.ok(!plain.picture.image.data.equals(moved.picture.image.data), 'the move changed no pixel');
+    assert.deepEqual(inkOfPair(plain, moved, scale), { findings: [], words: [], notCompared: [] });
+    assert.match(inkOfPair(plain, medium, scale).words.join(), /is heavier: 1(09|10) %/);
+    assert.match(inkOfPair(medium, plain, scale).words.join(), /is lighter: 9[12] %/);
   }
 });
 

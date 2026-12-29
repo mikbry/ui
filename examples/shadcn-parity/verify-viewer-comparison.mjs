@@ -74,7 +74,7 @@ try {
     const list = of(got.structure, 'dom');
     assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
     assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
-    for (const state of ['rest', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    for (const state of ['rest', 'rest-2x', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
     // Nothing scrolls at rest there, so nothing is read again.
     assert.ok(!list.some(r => r.state === 'scrollbars'), 'read again with scrollbars');
   });
@@ -90,13 +90,26 @@ try {
     });
     const list = of(got.structure, 'dom');
     const found = (example, test) => {
-      const findings = list.find(r => r.example === example)?.findings ?? [];
+      const findings = list.find(r => r.example === example && r.state === 'rest')?.findings ?? [];
       assert.ok(findings.some(test), `${example}:\n${findings.map(describeFinding).join('\n') || 'no finding'}`);
     };
     found('demo', f => f.property === 'font size' && f.expected !== 15 && f.actual === 15);
     found('demo', f => f.property === 'colour' && f.actual === 'rgb(200 0 0)');
     found('action', f => (f.property === 'x' && f.actual - f.expected === 12) || (f.property === 'place' && f.actual === 'moved 12 right, 0 down'));
     found('basic', f => f.property === 'presence' && f.actual === 'missing' && f.part.startsWith('text '));
+  });
+
+  // Stated as the reference's, and drawn lighter only where a CSS pixel is two of the device.
+  check('a text drawn lighter with the same stated style is named at 2x', async () => {
+    const got = await run({
+      components: ['alert'],
+      dom: { script: style('@media (min-resolution: 2dppx) { [data-slot="alert-title"] { filter: opacity(0.6) } }') },
+    });
+    const demo = state => of(got.structure, 'dom').find(r => r.example === 'demo' && r.state === state);
+    assert.deepEqual(demo('rest').findings.map(describeFinding), []);
+    const [found, ...others] = demo('rest-2x').findings;
+    assert.ok(found && !others.length, demo('rest-2x').findings.map(describeFinding).join('\n') || 'no finding');
+    assert.match(describeFinding(found), /^2 texts \(.+\) at 2x are lighter: [56]\d % of the reference's ink$/);
   });
 
   check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
@@ -144,6 +157,10 @@ try {
     const canvas = of(got.rows, 'webgpu');
     assert.deepEqual(canvas.map(r => r.example).sort(), [...ids].sort());
     assert.deepEqual(unmeasured(canvas), []);
+    // The 2x panes are half as high, and every example is read there or says why not.
+    const twice = of(got.structure, 'webgpu').filter(r => r.state === 'rest-2x');
+    assert.deepEqual(twice.map(r => r.example).sort(), [...ids].sort());
+    assert.deepEqual(twice.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
     assert.ok(of(got.states, 'webgpu').some(r => r.example === ids.at(-1) && r.result.status === 'measured'), 'no hover measured in the last row');
     for (const list of [of(got.rows, 'dom'), of(got.states, 'dom')]) {
       assert.deepEqual(differing(list), []);
@@ -201,6 +218,8 @@ try {
       webgpu: { url: (component, theme) => `${paneUrls({ component, theme })[2]}&simulateUnsupportedWebgpu=1` },
     });
     allUnmeasured(got, 'webgpu', 'WebGPU unavailable');
+    const twice = of(got.structure, 'webgpu').filter(r => r.state === 'rest-2x');
+    assert.ok(twice.length && twice.every(r => r.reason === 'WebGPU unavailable' && !r.findings), JSON.stringify(twice));
   });
 
   check('a pane that does not load is not measured', async () => {

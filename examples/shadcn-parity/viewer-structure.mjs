@@ -3,6 +3,7 @@
 // or what `exampleRead` keeps of it for one example. A value one side cannot state is
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
+import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
 
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
@@ -781,12 +782,46 @@ function alignment(pairs, explained, add) {
   }
 }
 
+// ---- the ink of texts ----
+
+const INK = 'ink';
+// A text that is joined from pieces has one style only where all of them have it.
+const oneStyle = t => (t.parts ?? []).every(p => p.size === t.size && p.weight === t.weight && String(p.color) === String(t.color));
+
+/**
+ * Of pairs of texts that are equal in words and style: those that the pane draws
+ * lighter, and heavier, than the reference, each as one finding of the example.
+ */
+function compareInk(pairs, { scale, images: [had, has] }, canvas, add, notCompared) {
+  const found = { lighter: [], heavier: [] };
+  for (const [a, b] of pairs) {
+    // The capture of the canvas does not have what the page draws over it.
+    const over = canvas && !b.block?.startsWith('canvas ');
+    const height = Math.max(a.height, b.height);
+    const expected = inkOf(had.image, scale, had.origin, a, a.ground, height);
+    const actual = over ? { reason: 'the text is drawn by the page over the canvas' }
+      : inkOf(has.image, scale, has.origin, b, b.ground === undefined ? a.ground : b.ground, height);
+    const reason = expected.reason ?? actual.reason ?? (expected.ink < INK_LEAST ? 'too little of the text to measure' : null);
+    if (reason) notCompared(`ink: ${reason}`);
+    else if (Math.abs(actual.ink / expected.ink - 1) > INK_SAME) found[actual.ink < expected.ink ? 'lighter' : 'heavier'].push({ text: a.text, expected: expected.ink, actual: actual.ink });
+  }
+  for (const [word, list] of Object.entries(found)) {
+    if (!list.length) continue;
+    const sum = side => list.reduce((total, item) => total + item[side], 0);
+    const name = list.length === 1 ? `text ${quoted(list[0].text)}` : `${list.length} texts (${listed(list.map(item => item.text))})`;
+    add(`${name} at ${scale}x`, INK, "the reference's ink", `${word}: ${Math.round(sum('actual') / sum('expected') * 100)} % of the reference's ink`, 'wrong');
+  }
+}
+
 /**
  * The findings `{ part, property, expected, actual, level }` of one example in
  * one state, `level` being `small` or `wrong`, and what was not compared, as
- * `{ reason, count }`.
+ * `{ reason, count }`. With `ink`, `{ scale, images, only }`, the ink of the
+ * texts too: `images` are `{ image, origin }` of the reference and the pane, with
+ * `scale` pixels per CSS pixel and `origin` where the read's row is in them. With
+ * `only`, nothing but the ink is stated.
  */
-export function compareStructure(reference, read) {
+export function compareStructure(reference, read, ink = null) {
   const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
   const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
@@ -797,8 +832,10 @@ export function compareStructure(reference, read) {
   placePanel(reference, read, add, notCompared);
   compareBars(reference, read, add, notCompared);
 
+  // The pairs to compare the ink of, and why some texts have none to compare.
+  const inked = [], unseen = [];
   const pairing = reference.panel && pane.panel ? pairLayers : pairTexts;
-  const found = pairing(reference.texts, pane.texts, pane.canvas, notCompared);
+  const found = pairing(reference.texts, pane.texts, pane.canvas, reason => { unseen.push(reason); notCompared(reason); });
   const texts = found.pairs;
   for (const [a, b] of found.wrapped) {
     const [expected, actual] = a.length === b.length ? [a, b].map(lines => lines.map(t => t.text).join(' / ')) : [a.length, b.length];
@@ -836,8 +873,12 @@ export function compareStructure(reference, read) {
       add(name, 'width', round(a.width), round(b.width), level(Math.abs(b.width - a.width), WIDTH_SAME, PLACE_SMALL));
     }
     const how = colourLevel(a.color, b.color, a.ground, b.ground);
-    if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
-    else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
+    // Ink says something of its own only where words and stated style are equal.
+    if (!spaced && !how && squash(a.text) === squash(b.text) && a.size === b.size && a.weight === b.weight && oneStyle(a) && oneStyle(b)) inked.push([a, b]);
+    if (how === 'unknown') {
+      unseen.push(UNKNOWN_SURFACE);
+      notCompared(UNKNOWN_SURFACE);
+    } else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
   const [had, has] = [reference, pane].map(read => read.controls.filter(c => !BAR_PARTS.test(c.slot)));
@@ -921,6 +962,12 @@ export function compareStructure(reference, read) {
     if (group.length < ABSENT) for (const a of group) add(a.name, 'presence', a.expected, a.actual, 'wrong');
     else add(`${group.length} ${group[0].kind} (${listed(group.map(a => a.label))})`, 'presence', group[0].expected, group[0].actual, 'wrong');
   }
+  if (ink?.only) {
+    findings.length = 0;
+    reasons.clear();
+    for (const reason of unseen) notCompared(`ink: ${reason}`);
+  }
+  if (ink) compareInk(inked, ink, pane.canvas, add, notCompared);
   return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
 }
 
@@ -930,6 +977,7 @@ export function describeFinding({ part, property, expected, actual }) {
   if (property === 'presence') return `${part} ${is} ${actual === MISSING ? 'missing' : 'there, and not in the reference'}`;
   if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
   if (property === 'place') return `${part} ${actual}`;
+  if (property === INK) return `${part} ${is} ${actual}`;
   return `${part}: ${property} is ${actual}, in the reference ${expected}`;
 }
 

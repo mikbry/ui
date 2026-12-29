@@ -349,6 +349,21 @@ popup is also opened, as the state `open-own`, for structure and text only: it h
 no pixel result and no key in the lock. That is one more page load of the
 reference and of each renderer, per such example and theme.
 
+Two texts can be stated with the same size, weight and colour and one still be
+drawn lighter. At rest, the **ink** of each pair of texts that is equal in words
+and style is compared: for each pixel of its box, how far it lies on the line
+from the ground's colour to the text's, summed, in CSS px². More than 5 %
+apart is `wrong`, stated once for each example and scale as lighter or heavier.
+It is read at 1x from the captures of the run and, in the light theme, at 2x
+(state `rest-2x`, one more load of each pane, no pictures and nothing else
+compared). The limit stands between two controls in the reference's font: a text
+moved by up to half a pixel changes its ink by 1.2 % at most, and weight 400
+against 500 by 8 % at least. Listed as not compared: a text that is clipped, one
+with a picture or an unknown surface behind it, too little contrast, too little
+ink, or something else in its box, and a text that the page draws over the
+canvas. A pane that cannot be read at 2x is listed with its reason. The
+measure is [viewer-ink.mjs](viewer-ink.mjs).
+
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of

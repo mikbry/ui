@@ -12,7 +12,7 @@ import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { joinRuns, order, partComponents } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, loadRows, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
+  batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, loadRows, MAX_PANE_HEIGHT, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
   RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, UNREAD, WIDTH,
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
@@ -235,7 +235,7 @@ async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = fals
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars }) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars, scale = 1 }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -252,7 +252,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const width = options.width;
   // A `fixed` height is that of another pane, for a popup to have the same room in both.
   let height = fixed ?? heights.reduce((sum, row) => sum + row.height, 0);
-  const resize = () => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  const resize = () => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
   await resize();
   await park(page);
   const before = await page.evaluate('performance.timeOrigin');
@@ -292,8 +292,10 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   }
   if (canvas) {
     const [w, h, cssW, cssH] = await page.evaluate(`(c => { const r = c.getBoundingClientRect(); return [c.width, c.height, r.width, r.height]; })(document.querySelector('canvas'))`);
-    if (cssH > await page.evaluate('window.__maxTexture ?? Infinity')) throw new PaneError("pane taller than the adapter's largest texture");
-    if (w !== Math.round(cssW) || h !== Math.round(cssH)) throw new PaneError('canvas backing size differs from its CSS size');
+    if (cssH * scale > await page.evaluate('window.__maxTexture ?? Infinity')) throw new PaneError("pane taller than the adapter's largest texture");
+    if (w !== Math.round(cssW * scale) || h !== Math.round(cssH * scale)) {
+      throw new PaneError(`canvas backing size differs from ${scale === 1 ? 'its CSS size' : `${scale} times its CSS size`}`);
+    }
     context.adapter ??= await page.evaluate('window.__adapter ?? null');
   }
   if (bars && await page.evaluate('document.documentElement.clientWidth') !== width) throw new PaneError('a scrollbar of the page takes width');
@@ -557,9 +559,10 @@ async function pageOf(pane, before = null, control = null, options = {}) {
 
 /**
  * Compares what the reference and `renderer` read of one example in one state.
- * Each read is as `pageOf` gives it, with `before`, the page before opening.
+ * Each read is as `pageOf` gives it, with `before`, the page before opening. With
+ * `ink`, `{ scale, images, only }` of the two panes, the ink of texts is compared.
  */
-function structureOf(context, out, job, example, state, renderer, reference, pane) {
+function structureOf(context, out, job, example, state, renderer, reference, pane, ink = null) {
   const { component, theme } = job;
   const entry = { ...(example === '*' ? wholePane(job) : { component, example, theme }), renderer, state };
   const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
@@ -569,7 +572,11 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   const [had, has] = [reference, pane].map(read => read.page?.window);
   const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
   const kind = reference.page?.barKind;
-  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads)) });
+  // Where the row is in the picture of each pane, from which the read is placed.
+  const inked = () => ink && {
+    ...ink, images: [reference, pane].map((read, i) => ({ image: ink.images[i], origin: read.page.rows.find(row => row.id === example) })),
+  };
+  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads, inked())) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
@@ -615,8 +622,10 @@ async function restJob(context, worker, job, out) {
   }))]));
   const crops = {}, shots = {};
   let targets = [], referenceReason = null, expectedPage = null;
-  const structure = (renderer, read) => {
-    for (const row of rows) if (context.wants(renderer, component, row.id, theme, 'rest')) structureOf(context, out, job, row.id, 'rest', renderer, expectedPage, read);
+  let expectedImage = null;
+  const structure = (renderer, read, image) => {
+    const ink = image && expectedImage && { scale: 1, images: [expectedImage, image] };
+    for (const row of rows) if (context.wants(renderer, component, row.id, theme, 'rest')) structureOf(context, out, job, row.id, 'rest', renderer, expectedPage, read, ink);
   };
   // What something can be scrolled in, by the reference or a pane, is read again with scrollbars.
   const noteScrolls = ({ page }) => {
@@ -661,8 +670,8 @@ async function restJob(context, worker, job, out) {
     }
     const read = await pageOf(loaded);
     noteScrolls(read);
-    if (reference) expectedPage = read;
-    else structure(pane, read);
+    if (reference) [expectedPage, expectedImage] = [read, whole];
+    else structure(pane, read, whole);
     if (!states.length) continue;
     try {
       if (reference) {
@@ -732,6 +741,31 @@ async function barsJob(context, worker, job, out) {
     } catch (error) { read = { reason: reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} scrollbars:`) }; }
     if (pane === 'reference') expected = read;
     else for (const id of examples) if (context.wants(pane, component, id, theme, 'rest')) structureOf(context, out, job, id, 'scrollbars', pane, expected, read);
+  }
+}
+
+/** The state of a read at this scale: at rest, in the light theme, for the ink of texts alone. */
+const INK_SCALE = 2;
+const INK_STATE = `rest-${INK_SCALE}x`;
+
+/** Rows at rest at two device pixels per CSS pixel: one more load of each pane, and no pictures. */
+async function inkJob(context, worker, job, out) {
+  const { component, theme, renderers, rows } = job;
+  let expected = null;
+  for (const pane of ['reference', ...renderers]) {
+    let read, image = null;
+    try {
+      const loaded = await loadPane(context, await worker.page(), pane, { ...job, scale: INK_SCALE });
+      image = await loaded.stable(wholeOf(loaded));
+      if (image.width !== loaded.width * INK_SCALE) throw new PaneError(`capture is not at ${INK_SCALE}x`);
+      if (loaded.canvas && isOneColour(image)) throw new PaneError('canvas capture is blank');
+      read = await pageOf(loaded);
+    } catch (error) { read = { reason: reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} ${INK_SCALE}x:`) }; }
+    if (pane === 'reference') expected = { read, image };
+    else {
+      const ink = { scale: INK_SCALE, images: [expected.image, image], only: true };
+      for (const { id } of rows) if (context.wants(pane, component, id, theme, 'rest')) structureOf(context, out, job, id, INK_STATE, pane, expected.read, read, ink);
+    }
   }
 }
 
@@ -930,6 +964,16 @@ export async function runComparison(input = {}) {
       }
     }
   }
+  // The ink of texts once more at 2x, in one theme: a pane is half as high there.
+  if (options.themes.includes('light')) {
+    for (const component of options.components) {
+      const batches = batchRows(rows.filter(r => r.component === component), MAX_PANE_HEIGHT / INK_SCALE);
+      for (const batch of batches) {
+        const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
+        if (wanted.length) jobs.push({ run: inkJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
+      }
+    }
+  }
   const remaining = Object.fromEntries(options.components.map(c => [c, jobs.filter(j => j.component === c).length]));
   const report = component => {
     if (--remaining[component]) return;
@@ -975,9 +1019,10 @@ export async function runComparison(input = {}) {
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
+            if (job.run === inkJob) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: INK_STATE, reason: result.reason });
           }
           // Once more in a new browser when this one stopped.
-          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => r.state === 'scrollbars' && r.reason?.endsWith(STOPPED));
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE].includes(r.state) && r.reason?.endsWith(STOPPED));
           if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
