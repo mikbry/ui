@@ -161,7 +161,7 @@ export const CHECKS = [
 
   // The tools of the viewer comparison and of the viewer lock.
   check('viewer-diff-tests', 1, 'webgpu-pointer', 'viewer-diff.test.mjs'),
-  check('viewer-comparison', 431, 'webgpu-pointer'),
+  check('viewer-comparison', 1080, 'webgpu-pointer'),
   check('viewer-example', 25, 'webgpu-pointer'),
   check('viewer-lock-tests', 10, 'webgpu-pointer', 'viewer-lock.test.mjs'),
   check('viewer-lock', 295, 'webgpu-pointer'),

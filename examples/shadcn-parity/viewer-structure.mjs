@@ -422,14 +422,24 @@ function spacedOtherwise(a, b) {
   return lost(x, y) || lost(y, x);
 }
 
-/** Every run of neighbours on a line, by the text it joins to. */
-function runsOf(texts) {
+/**
+ * Every run of neighbours on a line, by the text it joins to: at most 12 items,
+ * where letters painted one by one count as one item together. With `wanted`
+ * only the runs of these texts.
+ */
+function runsOf(texts, wanted = null) {
   const runs = new Map();
+  const longest = wanted && Math.max(0, ...[...wanted.keys()].map(key => key.length));
   for (const line of linesOf(texts)) {
+    const single = line.map(t => squash(t.text).length === 1);
     for (let from = 0; from < line.length; from++) {
-      for (let to = from + 1; to <= Math.min(line.length, from + 12); to++) {
+      for (let to = from + 1, count = 0; to <= line.length; to++) {
+        if (!single[to - 1] || to - 1 === from || !single[to - 2]) count++;
+        if (count > 12) break;
         const items = line.slice(from, to);
         const key = squash(inOrder(items).map(t => t.text).join(''));
+        if (wanted && key.length > longest) break;
+        if (wanted && !wanted.has(key)) continue;
         if (!runs.has(key)) runs.set(key, []);
         runs.get(key).push(items);
       }
@@ -438,13 +448,19 @@ function runsOf(texts) {
   return runs;
 }
 
-// The step of single letters at even distances, as of code on the canvas. The
-// width stated of such a letter can be another than the room it takes.
+// The step of single letters at even distances, as of code on the canvas, with
+// whole steps between words. The width stated of such a letter can be another
+// than the room it takes.
 function pitchOf(items) {
   if (items.length < 3 || items.some(t => t.text.length !== 1)) return null;
   const at = items.map(t => t.x).sort((a, b) => a - b);
-  const pitch = (at.at(-1) - at[0]) / (at.length - 1);
-  return at.every((x, i) => Math.abs(x - at[0] - i * pitch) <= 0.5) ? pitch : null;
+  const steps = at.slice(1).map((x, i) => x - at[i]);
+  const least = Math.min(...steps);
+  if (least <= 0.5) return null;
+  const places = [0];
+  for (const step of steps) places.push(places.at(-1) + Math.round(step / least));
+  const pitch = (at.at(-1) - at[0]) / places.at(-1);
+  return at.every((x, i) => Math.abs(x - at[0] - places[i] * pitch) <= 0.5) ? pitch : null;
 }
 
 /** Fragments as one text: their common box, and the style of the longest. */
@@ -456,17 +472,19 @@ function joined(items) {
   return {
     ...main, text: items.map(t => t.text).join(' '), parts: inOrder(items), x, y,
     ...(items.some(t => t.capped) && { capped: true }),
-    width: pitch ? pitch * items.length : Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
+    width: pitch ? Math.max(...items.map(t => t.x)) + pitch - x : Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
   };
 }
 
-/** Texts that the two sides cut differently. */
+/** Texts that the two sides cut differently; of two with the same words the nearer. */
 function pairRuns(reference, pane) {
   const pairs = [];
   const taken = new Set();
-  const others = runsOf(pane);
-  const candidates = [...runsOf(reference)].flatMap(([key, list]) => list.flatMap(a => (others.get(key) ?? []).map(b => ({ a, b, key }))))
-    .sort((p, q) => q.key.length - p.key.length || (p.a.length + p.b.length) - (q.a.length + q.b.length));
+  const own = runsOf(reference);
+  const others = runsOf(pane, own);
+  const candidates = [...own].flatMap(([key, list]) => list.flatMap(a => (others.get(key) ?? []).map(b => ({ a, b, key }))))
+    .sort((p, q) => q.key.length - p.key.length || (p.a.length + p.b.length) - (q.a.length + q.b.length)
+      || distance(p.a[0], p.b[0]) - distance(q.a[0], q.b[0]));
   for (const { a, b } of candidates) {
     if ([...a, ...b].some(t => taken.has(t))) continue;
     for (const t of [...a, ...b]) taken.add(t);

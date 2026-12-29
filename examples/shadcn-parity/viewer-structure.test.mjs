@@ -819,6 +819,18 @@ test('letters at even distances take the room of their step, whatever width each
   assert.deepEqual(width(12), [36]);
 });
 
+test('a line painted letter by letter is one text, however long, with spaces of whole steps', () => {
+  const line = 'Compiled successfully in 4.2s';
+  const painted = (shown, step = 8) => [[...shown].flatMap((letter, i) => (letter === ' ' ? [] : [text(letter, 10 + i * step, 40, { width: 'il'.includes(letter) ? 3 : 7 })])), [], { canvas: true }];
+  const whole = shown => [[text(shown, 10, 40, { width: 8 * shown.length })]];
+  assert.deepEqual(words(whole(line), painted(line)), []);
+  // The room of the last letter is a step, not the 3 px it states.
+  assert.deepEqual(words(whole('pnpm install'), painted('pnpm install')), []);
+  assert.deepEqual(compare(whole('pnpm install'), painted('pnpm install', 9)).findings.filter(f => f.property === 'width').map(f => f.actual), [108]);
+  // One letter that is not there is still named.
+  assert.ok(words(whole(line), painted(line.replace('4', ' '))).some(finding => finding.includes('missing')));
+});
+
 test('a painted part and a bare one of the same box are not one part', () => {
   const painted = control('separator', 10), bare = control('box', 10, { bare: true });
   assert.deepEqual(words([[], [painted]], [[], [bare]]), ['separator 1 is missing']);
