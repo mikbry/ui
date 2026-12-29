@@ -75,9 +75,10 @@ const components = {
   },
 };
 
-// The canvas cannot paint outside itself. In these scenes the reference's panel
-// needs a part of the window where the page has no canvas: the example is at the
-// start or at the end of its page.
+// A panel painted by the canvas cannot leave it. In these scenes the
+// reference's panel needs a part of the window where the page has no canvas: the
+// example is at the start or at the end of its page. The Date Picker's panel is
+// an element over the canvas, so it is compared in every scene.
 const FIRST = 'above the panel the page has no canvas: first example of its page';
 const LAST = 'below the panel the page has no canvas: last or next to last example of its page';
 const canvasSkips = new Map([
@@ -88,9 +89,6 @@ const canvasSkips = new Map([
   ['combobox/rtl', ['roomy', 'scrolled', 'top', 'short', 'narrow'], LAST],
   ['select/demo', ['bottom'], FIRST],
   ['select/rtl', ['roomy', 'scrolled', 'top', 'short', 'narrow'], LAST],
-  ['date-picker/demo', ['bottom', 'short'], FIRST],
-  ['date-picker/natural-language', ['roomy', 'scrolled', 'top', 'narrow'], LAST],
-  ['date-picker/rtl', ['roomy', 'scrolled', 'top', 'short', 'narrow'], LAST],
 ].flatMap(([sample, names, reason]) => names.map(name => [`${sample}/${name}`, reason])));
 
 // Sizes that differ because the content differs, not the placement. They are
@@ -382,7 +380,7 @@ function compare(report, skipped, component, name, reference, pane, records) {
         }
       }
       value('page scrolled by opening', expected.jumped, actual.jumped);
-      if (pane === 'gpu' && expected.panel && !canvasHasRoom(expected, actual)) {
+      if (pane === 'gpu' && name !== 'date-picker' && expected.panel && !canvasHasRoom(expected, actual)) {
         skipped.push(id);
         continue;
       }
@@ -438,7 +436,8 @@ try {
     const { reference, dom, gpu } = results[name];
     // Without these the comparison would say nothing.
     for (const [key, record] of reference) {
-      if (!key.endsWith(' scrolled')) assert.ok(record.panel, `reference ${name} ${key}: no panel`);
+      // The Date Picker's panel stays open through a scroll too.
+      if (name === 'date-picker' || !key.endsWith(' scrolled')) assert.ok(record.panel, `reference ${name} ${key}: no panel`);
     }
     compare(differences, skipped, components[name], name, reference, 'dom', dom);
     compare(differences, skipped, components[name], name, reference, 'gpu', gpu);

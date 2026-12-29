@@ -333,28 +333,30 @@ pub(crate) fn place_menu(
     viewport: Size,
 ) -> Result<Rect, JsValue> {
     let style = menu.style();
-    // Measure without the last limit; keep the reader's place in the list.
-    let scroll = menu.scroll_top();
-    style.set_property("max-height", "none")?;
     let anchor = trigger.get_bounding_client_rect();
-    let content = menu.get_bounding_client_rect();
+    let anchor = Rect::new(
+        Point::new(anchor.x() as f32, anchor.y() as f32),
+        Size::new(anchor.width() as f32, anchor.height() as f32),
+    );
     position.limit_height = true;
-    let rect = position
-        .place(
-            Rect::new(
-                Point::new(anchor.x() as f32, anchor.y() as f32),
-                Size::new(anchor.width() as f32, anchor.height() as f32),
-            ),
-            Size::new(content.width() as f32, content.height() as f32),
-            Rect::new(Point::ZERO, viewport),
-        )
-        .rect;
+    let place = |height: f32| {
+        let width = menu.get_bounding_client_rect().width() as f32;
+        let frame = Rect::new(Point::ZERO, viewport);
+        position.place(anchor, Size::new(width, height), frame).rect
+    };
+    let limit = |height: f32| style.set_property("max-height", &format!("{height}px"));
     style.set_property("box-sizing", "border-box")?;
     style.set_property("overflow-y", "auto")?;
-    style.set_property("max-height", &format!("{}px", rect.size.height))?;
+    // The last limit stays while measuring: to lift it would move the reader's
+    // place in the list, and a scroll places the menu again. The hidden part is
+    // in whole pixels, so allow one more: the box stops at its content.
+    let cut = (menu.scroll_height() - menu.client_height()).max(0);
+    let natural = menu.get_bounding_client_rect().height() as f32 + cut as f32;
+    limit(place(natural + 1.0).size.height)?;
+    let rect = place(menu.get_bounding_client_rect().height() as f32);
+    limit(rect.size.height)?;
     style.set_property("left", &format!("{}px", rect.origin.x))?;
     style.set_property("top", &format!("{}px", rect.origin.y))?;
-    menu.set_scroll_top(scroll);
     Ok(rect)
 }
 

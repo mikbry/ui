@@ -202,6 +202,8 @@ const sample = data => `new Promise(resolve => {
       ringLeft: at(2, height >> 1), ringRight: at(width - 3, height >> 1),
     };
     resolve({
+      // Inside a cell read with a margin, above its text: the cell's own fill.
+      body: at(width >> 1, 7),
       ...ring, inset: corners(1),
       ...corners(0), fill, ink: strongest(middle.flat()), line: strongest(line),
     });
@@ -232,12 +234,19 @@ const states = [
   // A click on the start of a range leaves a range of one day.
   { today: 8, click: ['range', '01-12'], days: { range: ['01-12'] } },
   { today: 8, hover: true, days: { basic: ['01-07'] } },
-  // An arrow key from a clicked day shows the ring on the next one.
-  { today: 8, click: ['basic', '01-06'], arrow: true, ring: true, days: { basic: ['01-07'] } },
-  { today: 8, click: ['range', '01-12'], arrow: true, ring: true, days: { range: ['01-13'] } },
+  // Arrow keys from a clicked day show the ring on the day they end on.
+  { today: 8, click: ['basic', '01-06'], arrows: ['ArrowRight'], ring: true, days: { basic: ['01-07'] } },
+  { today: 8, click: ['range', '01-12'], arrows: ['ArrowRight'], ring: true, days: { range: ['01-13'] } },
+  // A focused selected day keeps its fill: today, and both ends of a range.
+  { today: 8, click: ['basic', '01-08'], arrows: ['ArrowRight', 'ArrowLeft'], ring: true, days: { basic: ['01-08'] } },
+  { today: 8, click: ['range', '01-15'], arrows: ['ArrowRight', 'ArrowLeft'], ring: true, days: { range: ['01-15'] } },
+  { today: 8, click: ['range', '01-15'], arrows: ['ArrowLeft', 'ArrowLeft', 'ArrowLeft'], ring: true, days: { range: ['01-12'] } },
+  { today: 8, click: ['range', '01-15'], arrows: ['ArrowLeft'], ring: true, days: { range: ['01-14'] } },
+  // A disabled day cannot take the focus, but it fades with its fill.
+  { today: 8, off: true, days: { demo: ['01-08'], range: ['01-12', '02-11'] } },
 ];
 
-async function readStates(host, theme, { today, off, days, click, arrow, hover, ring }) {
+async function readStates(host, theme, { today, off, days, click, arrows, hover, ring }) {
   const reference = host === 'reference';
   // The canvas has no way to disable a day from here; a native test covers it.
   if (off && host === 'gpu') return {};
@@ -289,9 +298,12 @@ async function readStates(host, theme, { today, off, days, click, arrow, hover, 
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
       await delay(250);
       // The reference shows its ring after a click too; ours after a key.
-      if (!arrow && reference) await read('document.activeElement.blur()');
-      if (arrow) for (const type of ['keyDown', 'keyUp']) {
-        await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+      if (!arrows && reference) await read('document.activeElement.blur()');
+      for (const key of arrows ?? []) {
+        for (const type of ['keyDown', 'keyUp']) {
+          await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'ArrowLeft' ? 37 : 39 });
+        }
+        await delay(120);
       }
       await delay(250);
     }
@@ -326,7 +338,7 @@ async function readStates(host, theme, { today, off, days, click, arrow, hover, 
 
 // Painted colours may differ by the rounding of the colour spaces, and text by
 // the two renderers' antialiasing.
-const LIMITS = { size: 0.5, ringTop: 8, ringBottom: 8, ringLeft: 8, ringRight: 8, edge: 3, fill: 3, ink: 12, line: 12, topLeft: 6, topRight: 6, bottomLeft: 6, bottomRight: 6 };
+const LIMITS = { size: 0.5, body: 3, ringTop: 8, ringBottom: 8, ringLeft: 8, ringRight: 8, edge: 3, fill: 3, ink: 12, line: 12, topLeft: 6, topRight: 6, bottomLeft: 6, bottomRight: 6 };
 
 async function verifyStates() {
   const differences = [];
@@ -339,7 +351,8 @@ async function verifyStates() {
           for (const [part, limit] of Object.entries(LIMITS)) {
             if (part === 'line' && !want.struck) continue;
             // A cell read with a margin has its ring and fill, not its edges.
-            if (part.startsWith('ring') ? !want.ring : want.ring && !['size', 'fill', 'ink'].includes(part)) continue;
+            const margin = part === 'body' || part.startsWith('ring');
+            if (margin ? !want.ring : want.ring && !['size', 'fill', 'ink'].includes(part)) continue;
             // The canvas paints between two pixel rows here, so its corners
             // are checked as painted shapes by a native test, and its edge is
             // read one pixel inside, as the reference's is.

@@ -165,3 +165,37 @@ fn a_preset_outside_the_calendar_sets_its_date() {
     drop(mount);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn a_detached_preset_row_wraps_without_utility_classes() {
+    let body = document().body().unwrap();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(DEFAULT_COMPONENT_CSS));
+    body.append_child(&style).unwrap();
+    let host = document().create_element("div").unwrap();
+    host.set_attribute("style", "width: 300px").unwrap();
+    host.set_id("app");
+    body.append_child(&host).unwrap();
+    let day = CalendarDate::new(2026, 12, 21).unwrap();
+    let mut calendar = (0..8).fold(Calendar::new(day), |calendar, at| {
+        calendar.preset(format!("Preset {at}"), day)
+    });
+    let presets = calendar.preset_row();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(presets)
+        .child(calendar)
+        .mount()
+        .unwrap();
+
+    let buttons = all(&host, "[data-slot=calendar-preset]");
+    assert_row(&buttons[..2], "presets");
+    let [first, last] = [&buttons[0], &buttons[7]].map(|b| b.get_bounding_client_rect());
+    assert!(last.y() > first.bottom(), "the row wraps");
+    let row = all(&host, ".calendar-presets")[0].get_bounding_client_rect();
+    let around = host.get_bounding_client_rect();
+    assert_eq!(row.width(), around.width());
+    drop(mount);
+    style.remove();
+    host.remove();
+}

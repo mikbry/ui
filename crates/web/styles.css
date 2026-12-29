@@ -2764,8 +2764,9 @@
   :where([data-slot="calendar-week-number-text"]) { margin: 0; font-size: .8rem; color: var(--muted-foreground, oklch(.556 0 0)); }
   :where([data-slot="calendar-week"]) { display: flex; align-items: center; }
   :where([data-slot="calendar-week"][hidden]) { display: none; }
-  /* The presets wrap inside the grid's width instead of widening it. */
-  :where([data-slot="calendar"] .calendar-presets) { display: flex; flex-wrap: wrap; gap: .5rem; inline-size: 0; min-inline-size: 100%; }
+  :where(.calendar-presets) { display: flex; flex-wrap: wrap; gap: .5rem; inline-size: 100%; }
+  /* Inside the calendar they wrap in the grid's width instead of widening it. */
+  :where([data-slot="calendar"] .calendar-presets) { inline-size: 0; min-inline-size: 100%; }
   :where(button[data-slot="calendar-day"], button[data-slot="calendar-previous-month"], button[data-slot="calendar-next-month"]) {
     flex: none;
     padding: 0;
@@ -2820,12 +2821,35 @@
   :where(button.calendar-range-end)::before { border-radius: 0 var(--radius-md, 8px) var(--radius-md, 8px) 0; }
   /* Today's cell is square behind its selection, at a range's end too. */
   :where(button.calendar-today)::before { border-radius: 0; }
-  /* The focus ring lies over the days beside it. */
-  :where(button[data-slot="calendar-day"]:focus-visible) { z-index: 1; }
+  /* The focus ring lies over the days beside it, but under a range's middle.
+     A day with a fill behind it is not raised: it would become a stacking
+     context, and that fill would cover its own. */
+  :where(button.calendar-range-middle) { z-index: 1; }
+  :where(button[data-slot="calendar-day"]:focus-visible:not(.calendar-range-start, .calendar-range-end, .calendar-today.calendar-selected)) { z-index: 1; }
   /* A disabled day fades twice, its cell and its button; one marked unavailable only once. */
   :where(button[data-slot="calendar-day"]:disabled) { opacity: .25; }
   :where(button[data-slot="calendar-day"]:disabled:not(.calendar-selected):not(.calendar-range-middle)) { color: var(--muted-foreground, oklch(.556 0 0)); }
   :where(button.calendar-unavailable:disabled) { opacity: .5; text-decoration: line-through; }
+  /* A faded day is a stacking context, where the cell's fill would lie over
+     the day's own: paint the day's fill once more above it. */
+  :where(button.calendar-range-start:disabled, button.calendar-range-end:disabled, button.calendar-today.calendar-selected:disabled)::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+  }
+  /* The cell's fill and the day's fade apart, so the first shows through. */
+  :where(button.calendar-range-start:disabled:not(.calendar-unavailable), button.calendar-range-end:disabled:not(.calendar-unavailable), button.calendar-today.calendar-selected:disabled:not(.calendar-unavailable)) {
+    opacity: .5;
+    background: transparent;
+    color: color-mix(in srgb, var(--primary-foreground, oklch(.985 0 0)) 50%, var(--muted, oklch(.97 0 0)));
+  }
+  :where(button.calendar-range-start:disabled:not(.calendar-unavailable), button.calendar-range-end:disabled:not(.calendar-unavailable), button.calendar-today.calendar-selected:disabled:not(.calendar-unavailable))::after {
+    background: var(--primary, oklch(.205 0 0));
+    opacity: .5;
+  }
   /* Today's fill is the cell's, which fades less than the text on it. */
   :where(button.calendar-today:disabled:not(.calendar-selected):not(.calendar-range-middle)) {
     opacity: .5;

@@ -1000,7 +1000,12 @@ impl Comboboxes {
         );
         // The list scrolls by rows, and ends with its last row at its end.
         let hidden = (content - list.size.height).max(0.0);
-        let offset = |at: usize| (rows[at].1 - 4.0).min(hidden);
+        // A list too low for a row and its heading scrolls past the heading.
+        let offset = |at: usize| {
+            let (_, lead, top) = rows[at];
+            let whole = top + row_height + 4.0 - list.size.height;
+            (lead - 4.0).max(whole.min(top - 4.0)).min(hidden)
+        };
         // The first scroll place that shows the whole of a row.
         let shows = |at: usize| {
             let needed = rows[at].2 + row_height + 4.0 - list.size.height;
@@ -1019,7 +1024,10 @@ impl Comboboxes {
             self.reveal = false;
         }
         let last = (0..rows.len()).find(|&i| offset(i) >= hidden);
-        self.scroll_index = self.scroll_index.min(last.unwrap_or(0));
+        // No row starts as low as that in a list lower than the last one.
+        self.scroll_index = self
+            .scroll_index
+            .min(last.unwrap_or(rows.len().saturating_sub(1)));
         let scrolled = if rows.is_empty() {
             0.0
         } else {
