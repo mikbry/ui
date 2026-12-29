@@ -427,6 +427,20 @@ impl Input {
         self.gesture.as_ref().is_some_and(|g| g.pointer == pointer)
     }
 
+    /// Whether this pointer is moving a panel up or down, also at its end.
+    pub(super) fn scrolls_vertically(&self, pointer: i32) -> bool {
+        self.gesture.as_ref().is_some_and(|gesture| {
+            gesture.pointer == pointer
+                && matches!(
+                    gesture.press,
+                    Press::Scroll(TouchScroll {
+                        axis: PanAxis::Vertical,
+                        ..
+                    })
+                )
+        })
+    }
+
     pub(super) fn scrolling_choices(&self) -> bool {
         matches!(
             self.gesture.as_ref().map(|g| &g.press),

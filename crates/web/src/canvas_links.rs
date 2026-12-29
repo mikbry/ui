@@ -30,6 +30,9 @@ pub(super) struct CanvasLinks {
 
 struct Anchor {
     element: HtmlAnchorElement,
+    /// Whether this anchor claims a swipe from the browser. See
+    /// [`Anchor::claim_swipes`].
+    claims_swipes: bool,
     listeners: Vec<(&'static str, Listener)>,
 }
 
@@ -164,6 +167,9 @@ impl CanvasApp {
                     slot.insert(anchor)
                 }
             };
+            if scroll_at_link {
+                anchor.claim_swipes(entry.node, &self.self_weak);
+            }
             anchor.update_metadata(link.href, link.name, link.new_tab);
             let current = tree
                 .presentation::<mikui_runtime::view_geometry::ElementAttributes>(entry.node)
@@ -327,6 +333,7 @@ impl Anchor {
         element.set_tab_index(-1);
         let mut anchor = Self {
             element,
+            claims_swipes: false,
             listeners: Vec::new(),
         };
         anchor.listen("focus", owner, move |app, _| {
@@ -562,6 +569,35 @@ impl Anchor {
             .add_event_listener_with_callback(kind, listener.as_ref().unchecked_ref())?;
         self.listeners.push((kind, listener));
         Ok(())
+    }
+
+    /// Tell the browser that a swipe which scrolls a panel is taken. The canvas
+    /// moves the panel itself, so without this the browser still sees a fling
+    /// where a quick swipe ends, and spends the next tap on stopping it: the
+    /// link under that tap gets no click. `touch-action` does not prevent it.
+    ///
+    /// Only an anchor in a scrollable panel listens, since the browser waits
+    /// for this listener before it moves the page.
+    fn claim_swipes(&mut self, node: NodeId, owner: &Weak<RefCell<CanvasApp>>) {
+        if self.claims_swipes {
+            return;
+        }
+        // `pointermove` comes first, so the direction is already decided. A tap
+        // that trembles, a sideways pan and a pinch stay with the browser.
+        self.claims_swipes = self
+            .listen("touchmove", owner, move |app, event| {
+                let one_finger = event
+                    .dyn_ref::<web_sys::TouchEvent>()
+                    .is_some_and(|event| event.touches().length() == 1);
+                let Ok(state) = app.try_borrow() else { return };
+                let scrolls = state.links.touch_scroll.is_some_and(|(id, pointer)| {
+                    id == node && state.overlay.scrolls_vertically(pointer)
+                });
+                if one_finger && scrolls && event.cancelable() {
+                    event.prevent_default();
+                }
+            })
+            .is_ok();
     }
 
     fn update_metadata(&self, href: &str, name: &str, new_tab: bool) {

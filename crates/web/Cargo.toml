@@ -86,6 +86,9 @@ web-sys = { workspace = true, features = [
     "FocusEvent",
     # The Select's list: its form events, its focus and its passive listeners.
     "AddEventListenerOptions",
+    # A swipe that the canvas takes from the browser.
+    "TouchEvent",
+    "TouchList",
     "EventInit",
     "FocusOptions",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
