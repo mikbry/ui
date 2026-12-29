@@ -5,13 +5,72 @@ const hosts = {dom: 'mikui.html', gpu: 'webgpu.html', reference: 'viewer-referen
 const width = 560;
 const range = '[data-example=slider]';
 
-async function verify(cdp, host) {
-  const gpu = host === 'gpu';
-  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+async function reader(cdp) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width, height: 3000, deviceScaleFactor: 1, mobile: false,
   });
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   await read(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  return read;
+}
+
+// Where the parts stand at rest, from the example's own top left. The canvas
+// reports no line height: there the height of the one-line text box stands for it.
+async function layout(read, host) {
+  const boxes = await read(host === 'gpu'
+    ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
+        const row = JSON.parse(m.debug_example_rows()).find(e => e.id === 'slider');
+        const texts = JSON.parse(m.debug_example_elements()).filter(e => e.kind === 'text'
+          && e.y >= row.y && e.y < row.y + row.height);
+        const parts = JSON.parse(m.debug_example_controls()).filter(e => e.example === 'slider');
+        const thumbs = parts.filter(e => e.slot === 'slider-thumb').sort((a, b) => a.index - b.index);
+        const box = e => e && {x: e.x - row.x, y: e.y - row.y, width: e.width, height: e.height};
+        return {
+          title: box(texts.find(e => e.text === 'Price Range')),
+          description: box(texts.find(e => e.text.startsWith('Set your budget range'))),
+          track: box(parts.find(e => e.slot === 'slider-track')),
+          minimum: box(thumbs[0]), maximum: box(thumbs[1]),
+        };
+      })`
+    : `(() => {
+        const row = document.querySelector('${range}');
+        const origin = row.getBoundingClientRect();
+        const box = e => {
+          if (!e) return null;
+          const r = e.getBoundingClientRect();
+          return {x: r.x - origin.x, y: r.y - origin.y, width: r.width, height: r.height};
+        };
+        const text = start => [...row.querySelectorAll('*')].find(e => e.textContent.trim().startsWith(start)
+          && ![...e.children].some(c => c.textContent.trim().startsWith(start)));
+        const title = text('Price Range'), description = text('Set your budget range');
+        const lines = e => ({...box(e), lineHeight: parseFloat(getComputedStyle(e).lineHeight)});
+        const thumbs = row.querySelectorAll('[data-slot=slider-thumb]');
+        return {
+          title: lines(title), description: lines(description),
+          track: box(row.querySelector('[data-slot=slider-track]')),
+          minimum: box(thumbs[0]), maximum: box(thumbs[1]),
+        };
+      })()`);
+  for (const [part, box] of Object.entries(boxes)) assert.ok(box, `${host} has no ${part}`);
+  return boxes;
+}
+
+function compareLayout(actual, expected, host) {
+  const differences = [];
+  for (const [part, box] of Object.entries(expected)) {
+    for (const [key, value] of Object.entries(box)) {
+      const own = actual[part][key] ?? (key === 'lineHeight' ? actual[part].height : undefined);
+      if (!(Math.abs(own - value) <= 0.5)) differences.push(`${part}.${key}: ${own}, reference ${value}`);
+    }
+  }
+  console.log(`${host} at rest: ${JSON.stringify(actual)}`);
+  assert.deepEqual(differences, [], `${host} layout at rest`);
+}
+
+async function verify(cdp, host, expected) {
+  const gpu = host === 'gpu';
+  const read = await reader(cdp);
+  if (host !== 'reference') compareLayout(await layout(read, host), expected, host);
 
   async function handles() {
     const items = await read(gpu
@@ -147,9 +206,13 @@ async function verify(cdp, host) {
 
 try {
   const requested = process.argv.slice(2);
+  const url = path => `http://127.0.0.1:${port}/${path}?component=field`;
+  // Every pane is compared with what the reference reads in this run.
+  const expected = await withPage(url(hosts.reference), async cdp => layout(await reader(cdp), 'reference'));
+  console.log(`reference at rest: ${JSON.stringify(expected)}`);
   for (const [host, path] of Object.entries(hosts)) {
     if (requested.length && !requested.includes(host)) continue;
-    await withPage(`http://127.0.0.1:${port}/${path}?component=field`, cdp => verify(cdp, host));
+    await withPage(url(path), cdp => verify(cdp, host, expected));
   }
 } finally {
   closeServer();

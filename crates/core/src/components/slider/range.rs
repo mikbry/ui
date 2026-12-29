@@ -6,9 +6,13 @@ use mikui_runtime::{
     view_geometry::ElementAttributes, AccessRole, AccessSemantics, AppTree, ClassParseError,
     NodeId, TextVariant,
 };
-use mikui_style::slider as style;
+use mikui_style::{field::field as field_recipe, slider as style};
 
 type Description = fn([f32; 2]) -> String;
+
+// With the description under the title, the slider stands further off than the
+// two stand from each other.
+const DESCRIBED_GROUP: &str = "flex flex-col gap-4 w-full max-w-80";
 
 pub struct RangeSlider {
     label: String,
@@ -81,7 +85,14 @@ impl LowerToTree for RangeSlider {
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let _origin = self.origin.enter();
-        let group = tree.push_view(parent, style::GROUP)?;
+        let beside = self.output_beside_title && self.description.is_some();
+        let stacked = !beside && self.description.is_some();
+        let classes = if stacked {
+            DESCRIBED_GROUP
+        } else {
+            style::GROUP
+        };
+        let group = tree.push_view(parent, classes)?;
         tree.set_presentation(
             group,
             ElementAttributes(vec![
@@ -97,9 +108,11 @@ impl LowerToTree for RangeSlider {
                 ..Default::default()
             },
         );
-        let beside = self.output_beside_title && self.description.is_some();
+        let field = field_recipe();
         let row = if beside {
             tree.push_view(group, style::TITLE_ROW)?
+        } else if stacked {
+            tree.push_view(group, field.field_vertical)?
         } else {
             group
         };
@@ -108,8 +121,12 @@ impl LowerToTree for RangeSlider {
             Some(format) => {
                 let values = parts::Config::from(&*self).model();
                 let values = [values.values()[0], values.values()[1]];
-                let text =
-                    tree.push_text(row, format(values), TextVariant::Body, style::DESCRIPTION)?;
+                let classes = if beside {
+                    style::DESCRIPTION
+                } else {
+                    field.description
+                };
+                let text = tree.push_text(row, format(values), TextVariant::Body, classes)?;
                 Some(text)
             }
             None => None,
@@ -210,6 +227,63 @@ mod tests {
                 to: 0.6
             }
         );
+    }
+
+    #[test]
+    fn the_description_stands_under_the_title_or_beside_it() {
+        fn range() -> RangeSlider {
+            RangeSlider::new("Size", [20., 80.])
+        }
+        fn described() -> RangeSlider {
+            range().description(|[a, b]| format!("{a}-{b}"))
+        }
+        fn classes(tree: &AppTree, id: NodeId) -> (&str, Vec<NodeId>) {
+            let node = tree.get(id).unwrap();
+            (node.class.raw(), node.children.clone())
+        }
+        for (slider, group_classes, row_classes, output_classes) in [
+            (
+                described(),
+                DESCRIBED_GROUP,
+                Some(field_recipe().field_vertical),
+                Some(field_recipe().description),
+            ),
+            (
+                described().output_beside_title(),
+                style::GROUP,
+                Some(style::TITLE_ROW),
+                Some(style::DESCRIPTION),
+            ),
+            (range(), style::GROUP, None, None),
+        ] {
+            let mut app = Mikui::new().child(slider);
+            let tree = app.tree_mut();
+            let group = tree.get(tree.root()).unwrap().children[0];
+            let (root, parts) = mounted(tree, group);
+            let (own, children) = classes(tree, group);
+            assert_eq!(own, group_classes);
+            assert_eq!(children.len(), 2);
+            assert_eq!(children[1], root);
+            let Some(row_classes) = row_classes else {
+                assert_eq!(classes(tree, children[0]).0, style::TITLE);
+                assert_eq!(parts.output, None);
+                continue;
+            };
+            let (row, texts) = classes(tree, children[0]);
+            assert_eq!(row, row_classes);
+            assert_eq!(classes(tree, texts[0]).0, style::TITLE);
+            assert_eq!(parts.output, Some(texts[1]));
+            assert_eq!(Some(classes(tree, texts[1]).0), output_classes);
+            assert!(ViewInput::dispatch(
+                tree,
+                group,
+                ViewEvent::Key(parts.thumbs[0], "ArrowRight"),
+                320.
+            ));
+            assert!(
+                matches!(&tree.get(texts[1]).unwrap().kind, NodeKind::Text(t) if t.content == "21-80")
+            );
+        }
     }
 
     #[test]
