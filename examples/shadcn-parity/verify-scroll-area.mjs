@@ -5,7 +5,7 @@ import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const viewports = {
-  'mikui.html': id => `.sample-id-${id} .scroll-area`,
+  'mikui.html': id => `.sample-id-${id} .scroll-area-viewport`,
   'viewer-reference/index.html': id => `[data-example=${id}] [data-slot=scroll-area-viewport]`,
 };
 const codes = {Tab: 9, PageDown: 34, End: 35, ArrowRight: 39, ArrowDown: 40};

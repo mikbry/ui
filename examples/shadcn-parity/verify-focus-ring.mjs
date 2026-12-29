@@ -20,7 +20,7 @@ const cases = [
   ['checkbox', 'basic'], ['card', 'spacing'], ['item', 'link'], ['item', 'image'], ['pagination', 'demo'],
   ['radio-group', 'demo'], ['combobox', 'demo'], ['breadcrumb', 'demo'],
   // The scroller is focusable through its overflow alone, so it is named.
-  ['scroll-area', 'demo', {panes: domOnly, reference: '[data-slot=scroll-area-viewport]', dom: '.scroll-area'}],
+  ['scroll-area', 'demo', {panes: domOnly, reference: '[data-slot=scroll-area-viewport]', dom: '.scroll-area-viewport'}],
   ['sheet', 'demo', {panes: domOnly}], ['spinner', 'empty'], ['input-group', 'demo'],
 ].map(([component, row, options]) => ({component, row, id: `${component}/${row}`, panes: Object.keys(pages), ...options}));
 

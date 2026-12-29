@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn scroll_area_has_a_focus_visible_rule() {
         assert!(
-            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:focus-visible)"),
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:not(.scroll-area-framed):focus-visible, .scroll-area-viewport:focus-visible)"),
             "DEFAULT_COMPONENT_CSS is missing a `.scroll-area:focus-visible` rule"
         );
     }
@@ -181,6 +181,14 @@ mod tests {
         );
     }
 
+    // A framed area draws its bars, so the browser's own must not show too.
+    #[test]
+    fn a_framed_scroll_area_hides_the_browser_bar() {
+        assert!(DEFAULT_COMPONENT_CSS.contains("scrollbar-width: none;\n    transition:"));
+        assert!(DEFAULT_COMPONENT_CSS
+            .contains(":where(.scroll-area-viewport)::-webkit-scrollbar {\n    display: none;"));
+    }
+
     #[test]
     fn scroll_area_has_themed_scrollbar_rules() {
         assert!(
@@ -203,11 +211,11 @@ mod tests {
             "DEFAULT_COMPONENT_CSS is missing a `scrollbar-width: thin` rule gated behind an `@supports (scrollbar-color: ...)` feature query"
         );
         assert!(
-            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-track"),
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar-track"),
             "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-track` fallback for `.scroll-area`"
         );
         assert!(
-            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-thumb"),
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar-thumb"),
             "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-thumb` fallback for `.scroll-area`"
         );
     }
@@ -233,7 +241,7 @@ mod tests {
             "`.scroll-area`'s `scrollbar-color` track value regressed back to a `var(--muted)` fill"
         );
         let webkit_track_rule =
-            ":where(.scroll-area)::-webkit-scrollbar-track {\n    background-color: transparent;\n  }";
+            ":where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar-track {\n    background-color: transparent;\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(webkit_track_rule),
             "`::-webkit-scrollbar-track`'s `background-color` must be `transparent`, matching shadcn/ui's reference ScrollArea"
@@ -246,7 +254,7 @@ mod tests {
         // The reference's Scroll Area only adds the ring; its border colour stays.
         let scroll_prefix = "{\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
         let scroll_area_rule = format!(
-            ":where(.scroll-area:focus-visible) {scroll_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
+            ":where(.scroll-area:not(.scroll-area-framed):focus-visible, .scroll-area-viewport:focus-visible) {scroll_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
         );
         // #647: `.text-field:focus-visible` additionally layers input.tsx's
         // own `shadow-xs` behind the ring (`--tw-ring-shadow` before

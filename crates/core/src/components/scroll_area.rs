@@ -21,6 +21,7 @@ pub struct ScrollArea {
     children: Vec<Box<dyn Component>>,
     windowed: Option<(WindowedRows, RowBuilder)>,
     focusable_rows: Option<Vec<usize>>,
+    horizontal_scrollbar: bool,
     origin: crate::origin::Origin,
 }
 
@@ -34,11 +35,19 @@ impl ScrollArea {
             children: Vec::new(),
             windowed: None,
             focusable_rows: None,
+            horizontal_scrollbar: false,
         }
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Draw a second bar for the horizontal axis. The area scrolls both
+    /// ways without it.
+    pub fn horizontal_scrollbar(mut self) -> Self {
+        self.horizontal_scrollbar = true;
         self
     }
 
@@ -108,6 +117,9 @@ impl LowerToTree for ScrollArea {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_scroll_area_unchecked(parent, style);
+        if self.horizontal_scrollbar {
+            tree.set_presentation(id, mikui_runtime::view_geometry::HorizontalScrollbar);
+        }
         if let Some((spec, build)) = self.windowed.take() {
             let registry = registry.clone();
             tree.install_windowed_rows(id, spec, move |tree, row, index| {

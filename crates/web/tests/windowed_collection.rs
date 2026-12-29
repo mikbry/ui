@@ -58,7 +58,13 @@ async fn issue_275_browser_keeps_the_native_extent_and_reuses_dom_rows() {
         &owner,
     )
     .unwrap();
-    let area: HtmlElement = wrapper.first_element_child().unwrap().dyn_into().unwrap();
+    let area: HtmlElement = wrapper
+        .first_element_child()
+        .unwrap()
+        .first_element_child()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
     area.set_attribute(
         "style",
         "box-sizing:border-box;height:100px;width:320px;overflow-y:auto;padding:4px 0",
@@ -228,6 +234,8 @@ pub fn issue_275_mount_radios() -> web_sys::Element {
     wrapper
         .first_element_child()
         .unwrap()
+        .first_element_child()
+        .unwrap()
         .set_attribute("style", "height:96px;width:320px;overflow-y:auto")
         .unwrap();
     document.body().unwrap().append_child(&wrapper).unwrap();
@@ -370,6 +378,8 @@ fn mount_windowed(core: Mikui) -> (web_sys::Element, Rc<RefCell<mikui_runtime::A
     )
     .unwrap();
     wrapper
+        .first_element_child()
+        .unwrap()
         .first_element_child()
         .unwrap()
         .set_attribute("style", "height:96px;width:320px;overflow-y:auto")
@@ -515,7 +525,11 @@ fn issue_275_lazy_hover_listeners_release_on_eviction_and_scope_disposal() {
                 trigger
             };
             if windowed {
-                let area = wrapper.first_element_child().unwrap();
+                let area = wrapper
+                    .first_element_child()
+                    .unwrap()
+                    .first_element_child()
+                    .unwrap();
                 for top in [4000, 0, 4000, 0] {
                     let trigger = interact();
                     area.unchecked_ref::<HtmlElement>().set_scroll_top(top);
@@ -551,7 +565,11 @@ pub fn issue_275_mount_dialogs() -> web_sys::Element {
 #[wasm_bindgen_test]
 fn issue_275_last_mounted_dialog_owns_tab_and_survives_scroll() {
     let wrapper = issue_275_mount_dialogs();
-    let area = wrapper.first_element_child().unwrap();
+    let area = wrapper
+        .first_element_child()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
     let triggers = area.query_selector_all(".alert-dialog-trigger").unwrap();
     let trigger = triggers
         .item(triggers.length() - 1)
@@ -615,7 +633,11 @@ fn issue_275_common_controls_release_rows_on_eviction_disposal_and_remount() {
                     .child(AlertDialog::new("Delete"))
             },
         )));
-        let area = wrapper.first_element_child().unwrap();
+        let area = wrapper
+            .first_element_child()
+            .unwrap()
+            .first_element_child()
+            .unwrap();
         let original = area.query_selector(".disclosure-trigger").unwrap().unwrap();
         original.unchecked_ref::<HtmlElement>().click();
         assert_eq!(
@@ -661,7 +683,11 @@ fn issue_1279_windowed_drawer_registers_on_mount_and_releases_on_eviction() {
             .close(Button::new("Close"))
         },
     )));
-    let area = wrapper.first_element_child().unwrap();
+    let area = wrapper
+        .first_element_child()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
     let scroll = |offset| {
         area.unchecked_ref::<HtmlElement>().set_scroll_top(offset);
         area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
@@ -832,7 +858,11 @@ fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
         &owner,
     )
     .unwrap();
-    let area = wrapper.first_element_child().unwrap();
+    let area = wrapper
+        .first_element_child()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
     area.set_attribute("style", "height:96px;width:320px;overflow-y:auto")
         .unwrap();
     document.body().unwrap().append_child(&wrapper).unwrap();

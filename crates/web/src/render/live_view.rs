@@ -25,7 +25,7 @@ pub(super) fn descendant(
     }
     let parent = tree.get(id)?.parent?;
     let index = tree.get(parent)?.children.iter().position(|&n| n == id)?;
-    descendant(tree, root, el, parent)?
+    super::scroll_area::children_holder(&descendant(tree, root, el, parent)?)
         .children()
         .item(index as u32)
 }

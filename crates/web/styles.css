@@ -562,11 +562,9 @@
     box-shadow: none;
   }
 
-  /* `ScrollArea` (#328): the browser's own native scroll — position,
-     wheel/touch/keyboard input, and the scrollbar itself all come from
-     `overflow-y: auto`, same as the rest of this backend prefers a native
-     primitive (`<input>` for `TextField`) over reimplementing one. */
-  :where(.scroll-area) {
+  /* `ScrollArea` (#328): the browser scrolls. A `Frameless` area, as inside
+     built-in panels, is one element with the browser's own bar, themed. */
+  :where(.scroll-area:not(.scroll-area-framed)) {
     overflow-y: auto;
     /* #395: real shadcn/Radix always renders its own theme-matched thumb,
        regardless of OS/browser. Rather than reimplement that overlay,
@@ -594,21 +592,21 @@
      engines that also understand `scrollbar-color`, where the two
      properties are supposed to replace the legacy pseudo-elements. */
   @supports (scrollbar-color: red blue) {
-    :where(.scroll-area) {
+    :where(.scroll-area:not(.scroll-area-framed)) {
       scrollbar-width: thin;
     }
   }
 
-  :where(.scroll-area)::-webkit-scrollbar {
+  :where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar {
     width: 10px;
     height: 10px;
   }
 
-  :where(.scroll-area)::-webkit-scrollbar-track {
+  :where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar-track {
     background-color: transparent;
   }
 
-  :where(.scroll-area)::-webkit-scrollbar-thumb {
+  :where(.scroll-area:not(.scroll-area-framed))::-webkit-scrollbar-thumb {
     background-color: var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, 0.5rem);
   }
@@ -628,11 +626,71 @@
      `outline-none` utility and Radix's own `scroll-area-viewport`
      (`focus-visible:outline-1`, see examples/shadcn-parity/shadcn.html)
      rely on. */
-  :where(.scroll-area:focus-visible) {
+  :where(.scroll-area:not(.scroll-area-framed):focus-visible, .scroll-area-viewport:focus-visible) {
     outline: 2px solid transparent;
     outline-offset: 2px;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
+  /* A framed area: the root has the box, the viewport scrolls, and the bars
+     are drawn over it, with the browser's own bar hidden. */
+  :where(.scroll-area-framed) {
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--border, oklch(0.922 0 0));
+  }
+  /* For pages with no utility CSS, and so the line has the theme's colour. */
+  :where(.scroll-area-framed.border) {
+    border: 1px solid var(--border, oklch(0.922 0 0));
+  }
+  :where(.scroll-area-framed.rounded-md) {
+    border-radius: var(--radius-md, calc(var(--radius, 0.625rem) * 0.8));
+  }
+  :where(.scroll-area-viewport) {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    border-radius: inherit;
+    scrollbar-width: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  :where(.scroll-area-viewport)::-webkit-scrollbar {
+    display: none;
+  }
+  /* The bars take no pointer input yet, so the wheel reaches the viewport. */
+  :where(.scroll-area-scrollbar) {
+    position: absolute;
+    pointer-events: none;
+  }
+  :where(.scroll-area-scrollbar[data-orientation="vertical"]) {
+    top: 0;
+    inset-inline-end: 0;
+    width: 10px;
+    height: 100%;
+  }
+  :where(.scroll-area-scrollbar[data-orientation="horizontal"]) {
+    bottom: 0;
+    inset-inline: 0;
+    height: 10px;
+  }
+  :where(.scroll-area-thumb) {
+    position: absolute;
+    border-radius: calc(infinity * 1px);
+    background-color: var(--border, oklch(0.922 0 0));
+  }
+  :where([data-orientation="vertical"] > .scroll-area-thumb) {
+    inset-inline-end: 1px;
+    width: 7px;
+  }
+  :where([data-orientation="horizontal"] > .scroll-area-thumb) {
+    bottom: 1px;
+    height: 7px;
+  }
+
   /* The scroller fills its card, so the reference gives it a line, no ring. */
   :where(.scroll-area[data-slot="message-scroller-viewport"]:focus-visible) {
     outline: 1px auto color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
@@ -1569,7 +1627,7 @@
 
   /* Removing the transition properties also cancels transitions already running. */
   :where(:root[data-mikui-reduced-motion] [data-mikui-root] :is(
-    .scroll-area, .table-row, .text-field, .segmented-select-option, .textarea, .tabs-trigger, .select, .checkbox
+    .scroll-area, .scroll-area-viewport, .table-row, .text-field, .segmented-select-option, .textarea, .tabs-trigger, .select, .checkbox
   )) {
     transition-property: none;
   }

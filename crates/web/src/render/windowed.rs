@@ -219,6 +219,7 @@ pub fn dispose_windowed_collections(root: &Element) {
     });
     drop(disposed);
     dispose_table_resize_subscriptions(root);
+    super::scroll_area::dispose(root);
     dispose_window_subscriptions(root);
 }
 
