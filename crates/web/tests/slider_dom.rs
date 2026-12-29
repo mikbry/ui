@@ -3,7 +3,7 @@
 
 use mikui_core::components::{
     slider::{self, SliderPart},
-    Component, ControlledProgress, Field, Progress, RangeSlider, Slider, SliderOrientation, View,
+    Component, ControlledProgress, Field, FieldOrientation, Progress, RangeSlider, Slider, SliderOrientation, View,
 };
 use mikui_runtime::{Direction, NodeId};
 use mikui_web::{utils::document, DomMount};
@@ -769,19 +769,38 @@ fn a_fields_errors_mark_every_thumb() {
         "disabled",
         Page::new(Field::new("Volume", two().disabled(true))),
     );
+    // The control is beside the content in these, not in it.
+    let field = || Field::new("Volume", two());
+    assert_errors_mark_every_thumb(
+        "responsive",
+        Page::new(field().orientation(FieldOrientation::Responsive)),
+    );
+    assert_errors_mark_every_thumb(
+        "horizontal with a description",
+        Page::new(
+            field()
+                .orientation(FieldOrientation::Horizontal)
+                .description("Loudness"),
+        ),
+    );
 }
 
 #[wasm_bindgen_test]
 fn a_field_mounted_invalid_clears_every_thumb() {
-    let view = Field::new("Volume", percent(100.0).values([20.0, 80.0])).errors(["Required"]);
-    let page = Page::new(view);
-    let field = page.top();
-    assert!(page
-        .mount()
-        .set_field_errors(field, Vec::<String>::new())
-        .unwrap());
-    for input in page.inputs() {
-        assert_eq!(input.get_attribute("aria-invalid"), None);
+    for orientation in [FieldOrientation::Vertical, FieldOrientation::Responsive] {
+        let view = Field::new("Volume", percent(100.0).values([20.0, 80.0]))
+            .orientation(orientation)
+            .errors(["Required"]);
+        let page = Page::new(view);
+        let field = page.top();
+        assert!(page
+            .mount()
+            .set_field_errors(field, Vec::<String>::new())
+            .unwrap());
+        for input in page.inputs() {
+            let found = input.get_attribute("aria-invalid");
+            assert_eq!(found, None, "{orientation:?}");
+        }
     }
 }
 

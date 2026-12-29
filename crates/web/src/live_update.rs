@@ -1636,9 +1636,8 @@ impl DomMount {
             targets.buttons.extend(new_targets.buttons);
             targets.text_fields.extend(new_targets.text_fields);
         }
-        let slider = tree.get(content).and_then(|content| {
-            (content.children.iter()).find_map(|&child| slider_owner(&tree, child))
-        });
+        // The control can stand beside the content.
+        let slider = slider_owner(&tree, update.control);
         drop(tree);
         drop(retired);
         for element in &removed {
