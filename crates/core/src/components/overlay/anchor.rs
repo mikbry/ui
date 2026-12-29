@@ -1,5 +1,9 @@
 //! Anchor geometry and input for floating Views. Hosts supply measured bounds.
-use super::{Binding, Bounds, Control, Edge, Layer};
+use super::{Binding, Bounds, Control, Edge, Layer, PanelPosition};
+use crate::{
+    geometry::{Point, Rect, Size},
+    overlay::Side,
+};
 use mikui_runtime::{view_geometry::OutOfFlow, ActionId, AppTree, Direction, NodeId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,9 +82,15 @@ pub enum AnchorAlign {
     End,
 }
 
-/// Try the block axis when neither inline side can fit the panel.
+/// The reference's collision rule for a panel; one without it keeps the older
+/// placement below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PerpendicularFallback;
+pub(crate) enum CollisionRule {
+    /// Popover and hover card: may try the other axis, never loses height.
+    Popup,
+    /// A menu: stays on its axis and is cut to the height left.
+    Menu,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AnchorPlacement {
@@ -347,6 +357,10 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
         layer.rect = list.rect;
         return;
     }
+    if let Some(&rule) = tree.presentation::<CollisionRule>(layer.panel) {
+        apply_rule(tree, layer, viewport, trigger, rule);
+        return;
+    }
     let frame = super::inset_bounds(viewport, s.inset);
     if let Some(placement) = s.placement {
         let rtl = tree.direction(layer.trigger) == Direction::Rtl;
@@ -354,18 +368,7 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
             .presentation::<AnchorAlign>(layer.panel)
             .copied()
             .unwrap_or_default();
-        let fallback = tree
-            .presentation::<PerpendicularFallback>(layer.panel)
-            .is_some();
-        let side = resolve_side(
-            placement.side,
-            rtl,
-            fallback,
-            frame,
-            trigger,
-            layer.rect.width,
-            s.gap,
-        );
+        let side = physical_side(placement.side, rtl);
         place_aligned(
             &mut layer.rect,
             frame,
@@ -493,31 +496,77 @@ pub(crate) fn aligned_to_trigger(
     place_aligned(rect, frame, trigger, placement, align, gap, rtl);
 }
 
-fn resolve_side(
-    side: AnchorSide,
-    rtl: bool,
-    fallback: bool,
-    frame: Bounds,
-    trigger: Bounds,
-    width: f32,
-    gap: f32,
-) -> AnchorSide {
+fn physical_side(side: AnchorSide, rtl: bool) -> AnchorSide {
     use AnchorSide::*;
-    let side = match side {
+    match side {
         InlineStart if rtl => Right,
         InlineEnd if rtl => Left,
         InlineStart => Left,
         InlineEnd => Right,
         side => side,
-    };
-    if fallback && matches!(side, Left | Right) {
-        let left = trigger.x - frame.x - gap;
-        let right = frame.x + frame.width - trigger.x - trigger.width - gap;
-        if left.max(right) < width {
-            return Bottom;
-        }
     }
-    side
+}
+
+fn apply_rule(
+    tree: &AppTree,
+    layer: &mut Layer,
+    viewport: Bounds,
+    trigger: Bounds,
+    rule: CollisionRule,
+) {
+    let Some(s) = tree.binding::<AnchorSpec>(layer.panel) else {
+        return;
+    };
+    let mut position = if let Some(placement) = s.placement {
+        let rtl = tree.direction(layer.trigger) == Direction::Rtl;
+        let align = tree
+            .presentation::<AnchorAlign>(layer.panel)
+            .copied()
+            .unwrap_or_default();
+        let side = match physical_side(placement.side, rtl) {
+            AnchorSide::Top => Side::Top,
+            AnchorSide::Left => Side::Left,
+            AnchorSide::Right => Side::Right,
+            _ => Side::Bottom,
+        };
+        let mut position = PanelPosition::new(side, align, s.gap);
+        position.logical_side = matches!(
+            placement.side,
+            AnchorSide::InlineStart | AnchorSide::InlineEnd
+        );
+        position.align_offset = placement.align_offset;
+        position.rtl = rtl;
+        position
+    } else {
+        let above = tree
+            .presentation::<super::PreferAbove>(layer.trigger)
+            .is_some();
+        let side = if above { Side::Top } else { Side::Bottom };
+        // `end` names the right edge; the rule's alignment follows the line.
+        let align = if s.end == s.rtl {
+            AnchorAlign::Start
+        } else {
+            AnchorAlign::End
+        };
+        let mut position = PanelPosition::new(side, align, s.gap);
+        position.align_offset = tree
+            .presentation::<mikui_style::element::AnchorAlignmentOffset>(layer.trigger)
+            .map_or(0., |offset| offset.0);
+        position.rtl = s.rtl;
+        position
+    };
+    position.fallback_axis = rule == CollisionRule::Popup;
+    position.limit_height = rule == CollisionRule::Menu;
+    let rect = |b: Bounds| Rect::new(Point::new(b.x, b.y), Size::new(b.width, b.height));
+    let placed = position
+        .place(rect(trigger), rect(layer.rect).size, rect(viewport))
+        .rect;
+    layer.rect = Bounds {
+        x: placed.origin.x,
+        y: placed.origin.y,
+        width: placed.size.width,
+        height: placed.size.height,
+    };
 }
 
 fn place_aligned(

@@ -6,9 +6,19 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native OS menu bar + tray icon (#555) and window vibrancy (#558). macOS first: NSMenu/NSStatusItem/NSVisualEffectView via hand-written Objective-C FFI (objc_msgSend, manual class/selector lookup, manual retain/release) — zero external dependencies, not muda/tray-icon/objc2/cacao/window-vibrancy. Off macOS, the same public API compiles to documented no-ops so callers stay cfg-free."
+description = "Native OS menu bar + tray icon (#555) and window vibrancy (#558). macOS first: NSMenu/NSStatusItem/NSVisualEffectView via hand-written Objective-C FFI (objc_msgSend, manual class/selector lookup, manual retain/release), not muda/tray-icon/objc2/cacao/window-vibrancy. Off macOS, the same API compiles to documented no-ops so callers stay cfg-free. Text of the system's fonts: Core Text on macOS, DirectWrite on Windows, and on Linux fontconfig, FreeType and HarfBuzz, loaded at run time. The only external dependencies are the `windows` crates, on Windows."
 
 [dependencies]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-core = "=0.62.2"
+windows-numerics = "=0.3.1"
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+] }
 
 [[test]]
 name = "macos_appkit"

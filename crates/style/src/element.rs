@@ -422,6 +422,11 @@ pub struct LabelBox {
     pub height: f32,
 }
 
+/// The least width of a choice field's list, for one whose trigger is only
+/// as wide as its chosen label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListMinWidth(pub f32);
+
 /// Paint this element above the other elements in its current layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Raised(pub bool);
@@ -480,6 +485,10 @@ pub struct ChoiceField {
 /// Reflect an icon's artwork in an RTL direction scope without changing its layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MirrorInRtl;
+
+/// The side of a sized Button's icon, over the one its size names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonIconSize(pub u32);
 
 /// Shared logical pixel inset and gap for a stack of related sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

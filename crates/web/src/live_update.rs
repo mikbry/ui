@@ -2322,9 +2322,10 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     }
 
     use mikui_runtime::view_geometry::{
-        AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
-        FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
-        ReverseRow, ShownAt, Square, TextContentHeight, Unbordered,
+        AlignStart, CenterInline, ContentWidth, CornerAdornment, EdgeOverlay, EqualActions,
+        EqualShare, FitContent, FollowChildVisibility, Frameless, InlineLimit, InlinePadding,
+        JustifyEnd, LayeredBox, ResponsiveRow, ReverseRow, ShownAt, Square, TextContentHeight,
+        Unbordered, WideSquare,
     };
     use mikui_style::element::{
         BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
@@ -2338,6 +2339,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<FitContent>(source, id, target, new_id);
     copy::<InlinePadding>(source, id, target, new_id);
     copy::<ReverseRow>(source, id, target, new_id);
+    copy::<JustifyEnd>(source, id, target, new_id);
     copy::<CenterInline>(source, id, target, new_id);
     copy::<EdgeOverlay>(source, id, target, new_id);
     copy::<AlignStart>(source, id, target, new_id);
@@ -2348,6 +2350,9 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<InlineLimit>(source, id, target, new_id);
     copy::<CornerAdornment>(source, id, target, new_id);
     copy::<Square>(source, id, target, new_id);
+    copy::<WideSquare>(source, id, target, new_id);
+    copy::<EqualShare>(source, id, target, new_id);
+    copy::<ContentWidth>(source, id, target, new_id);
     copy::<Frameless>(source, id, target, new_id);
     copy::<Unbordered>(source, id, target, new_id);
     copy::<ResponsiveRow>(source, id, target, new_id);

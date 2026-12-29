@@ -5,8 +5,11 @@ use std::rc::Rc;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::{json, Value};
 
+use super::overlay::{AnchorAlign, PanelPosition};
 use super::{Component, LowerToTree, LoweringRegistry};
+use crate::geometry::{Point, Rect, Size};
 use crate::headless::Combobox as HeadlessCombobox;
+use crate::overlay::Side;
 
 pub const TYPE_NAME: &str = "combobox";
 
@@ -19,6 +22,39 @@ const FACTS: Facts = Facts {
 
 /// The properties that point into the options.
 const CHOICES: [&str; 3] = ["value", "values", "highlighted"];
+
+/// Where the reference puts the panel: `gap` below `anchor`, or above it, and
+/// as high as the room there. Only the list gives way, down to `reserve` less
+/// than the room; `fixed` is the rest of the panel.
+pub struct Panel {
+    pub anchor: Rect,
+    pub gap: f32,
+    pub width: f32,
+    pub fixed: f32,
+    pub list: f32,
+    pub reserve: f32,
+    pub rtl: bool,
+}
+
+impl Panel {
+    pub fn place(&self, frame: Rect) -> Rect {
+        let mut position = PanelPosition::new(Side::Bottom, AnchorAlign::Start, self.gap);
+        position.rtl = self.rtl;
+        let natural = Size::new(self.width, self.fixed + self.list);
+        let placed = position.place(self.anchor, natural, frame);
+        let room = (placed.available_height - self.reserve).max(0.);
+        let height = self.fixed + self.list.min(room);
+        let top = if placed.side == Side::Top {
+            self.anchor.origin.y - self.gap - height
+        } else {
+            self.anchor.bottom() + self.gap
+        };
+        Rect::new(
+            Point::new(placed.rect.origin.x, top),
+            Size::new(self.width, height),
+        )
+    }
+}
 
 /// What tells an option apart across runs of a view. Two groups can each have
 /// an option of one label, and two options of a group can differ only in their
@@ -713,6 +749,25 @@ pub fn interact(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_panel_gives_up_list_height_only() {
+        let panel = |top| Panel {
+            anchor: Rect::new(Point::new(100., top), Size::new(160., 32.)),
+            gap: 6.,
+            width: 188.,
+            fixed: 36.,
+            list: 252.,
+            reserve: 36.,
+            rtl: false,
+        };
+        let frame = Rect::new(Point::ZERO, Size::new(800., 300.));
+        // 123 px below, less above.
+        let below = panel(134.).place(frame);
+        assert_eq!((below.origin.y, below.size.height), (172., 123.));
+        let above = panel(250.).place(frame);
+        assert_eq!((above.bottom(), above.size.height), (244., 238.));
+    }
+
     use super::*;
     use crate::components::Mikui;
     use std::cell::RefCell;

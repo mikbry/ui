@@ -77,6 +77,7 @@ pub fn select(
         selected,
         trigger_style,
         list_style,
+        trigger_rect.size.width,
         false,
         None,
         false,
@@ -97,6 +98,7 @@ pub(crate) fn paint(
     selected: Option<usize>,
     trigger_style: &InputStyle,
     list_style: &SelectListStyle,
+    list_width: f32,
     native: bool,
     icon: Option<(f32, f32, crate::types::Color)>,
     rtl: bool,
@@ -206,10 +208,7 @@ pub(crate) fn paint(
 
     let list_rect = Rect::new(
         Point::new(trigger_rect.origin.x, list_top),
-        Size::new(
-            trigger_rect.size.width,
-            option_labels.len() as f32 * row_height,
-        ),
+        Size::new(list_width, option_labels.len() as f32 * row_height),
     );
     scene.quad(Quad {
         rect: list_rect,

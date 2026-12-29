@@ -44,6 +44,7 @@ fn check_text_lanes(app: &WgpuApp) {
     let mut weights = [false; 3];
     let mut positioned_slug = 0;
     let mut bitmap_missing = 0;
+    let mut system_drawn = 0;
     for primitive in &app.scene().primitives {
         match primitive {
             Primitive::Text(text) => {
@@ -72,6 +73,14 @@ fn check_text_lanes(app: &WgpuApp) {
                         .collect::<Vec<_>>()
                 );
             }
+            Primitive::PositionedText { run, .. }
+                if app.text_system().is_system_face(run.font_id) =>
+            {
+                system_drawn += expand(std::slice::from_ref(primitive), &mut cache)
+                    .iter()
+                    .filter(|p| matches!(p, Primitive::Image(_) | Primitive::SlugGlyph(_)))
+                    .count();
+            }
             Primitive::PositionedText { run, .. } if run.render_class == TextRenderClass::Slug => {
                 assert!([regular, bold].contains(&Some(run.font_id)));
                 positioned_slug += run.glyphs.len();
@@ -94,9 +103,24 @@ fn check_text_lanes(app: &WgpuApp) {
     }
     assert_eq!(weights, [true; 3]);
     assert!(positioned_slug > 0);
+    // Where the system's fonts are used, the app draws the unmapped scalar.
+    // A Linux system may have no font for it, and then draws the box.
+    #[cfg(target_os = "linux")]
+    let by_system = {
+        let found = mikui_native::system_text::__debug_has_font("🦀", None);
+        assert!(
+            found || std::env::var_os("MIKUI_REQUIRE_SYSTEM_FONTS").is_none(),
+            "no font for 🦀"
+        );
+        found
+    };
+    #[cfg(not(target_os = "linux"))]
+    let by_system = cfg!(any(target_os = "macos", target_os = "windows"));
+    let expected = if by_system { (0, 1) } else { (1, 0) };
     assert_eq!(
-        bitmap_missing, 1,
-        "unmapped scalar retains its bitmap placeholder"
+        (bitmap_missing, system_drawn),
+        expected,
+        "unmapped scalar is drawn once, by the system or as a placeholder"
     );
 }
 

@@ -850,6 +850,8 @@ pub struct WalkCache {
     last_theme: Option<WgpuTheme>,
     last_font_registry_revision: Option<FontRegistryRevision>,
     last_text_faces: TextFaces,
+    /// Underlines stand on pixel rows.
+    last_device_pixel_ratio: f32,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
@@ -882,6 +884,7 @@ impl WalkCache {
         (!self.entries.is_empty(), any)
     }
 
+    #[allow(clippy::too_many_arguments)] // Each is one thing a kept entry depends on.
     fn invalidate_if_stale(
         &mut self,
         epoch: u64,
@@ -889,6 +892,7 @@ impl WalkCache {
         theme: WgpuTheme,
         font_registry_revision: FontRegistryRevision,
         text_faces: TextFaces,
+        device_pixel_ratio: f32,
         highlighted_node: Option<NodeId>,
     ) {
         let stale = self.last_epoch != Some(epoch)
@@ -896,6 +900,7 @@ impl WalkCache {
             || self.last_theme != Some(theme)
             || self.last_font_registry_revision != Some(font_registry_revision)
             || self.last_text_faces != text_faces
+            || self.last_device_pixel_ratio != device_pixel_ratio
             || self.last_highlighted_node != highlighted_node;
         if stale {
             self.entries.clear();
@@ -904,6 +909,7 @@ impl WalkCache {
             self.last_theme = Some(theme);
             self.last_font_registry_revision = Some(font_registry_revision);
             self.last_text_faces = text_faces;
+            self.last_device_pixel_ratio = device_pixel_ratio;
             self.last_highlighted_node = highlighted_node;
         }
     }
@@ -1413,6 +1419,23 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         Measured::new(parts.width, parts.metrics.height as f32)
     }
 
+    /// A time field keeps room for its whole time, as the browser's does.
+    fn text_field_min_width(
+        &self,
+        field: &mikui_runtime::TextFieldProps,
+        style: &ResolvedStyle,
+    ) -> Option<f32> {
+        // The browser's three time segments have 1px on each side.
+        const SEGMENTS_PX: f32 = 6.0;
+        (field.kind == mikui_runtime::TextFieldKind::Time).then(|| {
+            let padded = self
+                .measure_text_field("00:00:00", "", style, None)
+                .size
+                .width;
+            padded - 2.0 * input_group::TIME_FIELD_PAD_TRIM_PX + SEGMENTS_PX
+        })
+    }
+
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
     /// matching shadcn `Input`'s `h-9` — previously derived from
     /// `InputStyle`'s line-height + padding, which landed short of the real
@@ -1508,6 +1531,14 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         let Some(metrics) = tree.presentation::<mikui_style::element::LabelBox>(id) else {
             return self.measure_custom(type_name, props, style, max_width_px);
         };
+        let picker = tree
+            .get(id)
+            .is_some_and(mikui_core::components::calendar::is_picker);
+        let weight = if picker {
+            crate::types::FontWeight::Medium
+        } else {
+            crate::types::FontWeight::Regular
+        };
         let width = mikui_layout::explicit_width_px(style).unwrap_or_else(|| {
             let label = metrics
                 .labels
@@ -1519,7 +1550,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         metrics.line_height,
                         TextAlign::Start,
                         None,
-                        crate::types::FontWeight::Regular,
+                        weight,
                     )
                     .size
                     .width
@@ -1527,7 +1558,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .fold(0., f32::max);
             // A list's trigger is as wide as its label, not the next whole
             // pixel; the margin keeps the label from being cut by rounding.
-            let label = if type_name == "select" && mikui_core::components::select::is_list(props) {
+            let exact = picker || mikui_core::components::select::is_list(props);
+            let label = if type_name == "select" && exact {
                 label + 0.01
             } else {
                 label.ceil()
@@ -2329,6 +2361,14 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         max_width_px: Option<f32>,
     ) -> Measured {
         self.leaf.measure_button_node(button, style, max_width_px)
+    }
+
+    fn text_field_min_width(
+        &self,
+        field: &mikui_runtime::TextFieldProps,
+        style: &ResolvedStyle,
+    ) -> Option<f32> {
+        self.leaf.text_field_min_width(field, style)
     }
 
     fn measure_text_field(
@@ -3157,6 +3197,17 @@ fn apply_scroll_offsets(
     HashMap<NodeId, f32>,
     HashMap<NodeId, ScrollAreaViewport>,
 ) {
+    // As layout does, an unbordered scroll area adds no pixel.
+    let border_of = |id| {
+        let unbordered = tree
+            .presentation::<mikui_runtime::view_geometry::Unbordered>(id)
+            .is_some();
+        if unbordered {
+            0.0
+        } else {
+            border_width
+        }
+    };
     // #341 round 2: a nested `ScrollArea`'s descendants are also part of
     // its ancestor `ScrollArea`'s own subtree, so computing one
     // `ScrollArea`'s clamp *and* applying its `translate` before moving on
@@ -3231,7 +3282,7 @@ fn apply_scroll_offsets(
         // reflect any ancestor's shift. The real, final-position cache
         // (`viewports`, below) is built in a second pass, after
         // `pending_shifts` has been applied — see its own comment.
-        let viewport = ScrollAreaViewport::new(own_rect, 0.0, border_width);
+        let viewport = ScrollAreaViewport::new(own_rect, 0.0, border_of(scroll_id));
         let viewport_height = viewport.rect.size.height;
         // #513 review round 9: `mikui-layout` now folds the border into a
         // `ScrollArea`'s own padding (`LeafMeasure::scroll_area_inset`), so
@@ -3315,7 +3366,7 @@ fn apply_scroll_offsets(
         if let Some(final_rect) = node_rect(layout, scroll_id) {
             viewports.insert(
                 scroll_id,
-                ScrollAreaViewport::new(final_rect, corner_radius, border_width),
+                ScrollAreaViewport::new(final_rect, corner_radius, border_of(scroll_id)),
             );
         }
     }
@@ -3523,12 +3574,32 @@ fn paint_alert_dialog_link(
     // A line holds a run for each face, and bidi order can split one link.
     struct LinkLine {
         baseline: f32,
+        /// The top of the underline.
+        under: f32,
         ascent: f32,
         /// Left and right edge of each of the link's glyphs.
         extents: Vec<(f32, f32)>,
     }
     let mut lines: Vec<LinkLine> = Vec::new();
-    for run in ctx.text_system.layout(&text.content, &spec, Some(width)) {
+    let runs = ctx.text_system.layout(&text.content, &spec, Some(width));
+    let origin = Point::new(rect.origin.x + pad_x + offset, rect.origin.y);
+    #[cfg(feature = "slug")]
+    let painted = {
+        let outlines = crate::slug_text::draws_outlines(&runs, width, ctx.text_system);
+        crate::components::underline::painted(
+            ctx.scene,
+            runs.iter().filter(|_| outlines).map(|run| (run, origin)),
+            &[ctx.slug_font_id],
+            ctx.text_system,
+            ctx.registry.device_pixel_ratio,
+        )
+    };
+    for run in runs {
+        let under = origin.y + run.line_y_baseline_px + 2.0;
+        #[cfg(feature = "slug")]
+        let under = painted
+            .underline_top(origin, &run, mikui_style::element::Underline::offset(2.0))
+            .unwrap_or(under);
         // In right-to-left text the glyphs' order is not their clusters'.
         let mut extents = run
             .glyphs
@@ -3552,6 +3623,7 @@ fn paint_alert_dialog_link(
             }
             None => lines.push(LinkLine {
                 baseline: run.line_y_baseline_px,
+                under,
                 ascent: run.line_ascent_px,
                 extents: extents.collect(),
             }),
@@ -3560,6 +3632,7 @@ fn paint_alert_dialog_link(
     let mut link_rect: Option<Rect> = None;
     for LinkLine {
         baseline,
+        under,
         ascent,
         mut extents,
     } in lines
@@ -3575,16 +3648,13 @@ fn paint_alert_dialog_link(
         });
         let baseline = rect.origin.y + baseline;
         for (left, right) in extents {
-            let x = rect.origin.x + pad_x + offset + left;
+            let x = origin.x + left;
             let line = Rect::new(
                 Point::new(x, baseline - ascent),
                 Size::new(right - left, line_height),
             );
             ctx.scene.quad(Quad {
-                rect: Rect::new(
-                    Point::new(x, baseline + 2.0),
-                    Size::new(line.size.width, 1.0),
-                ),
+                rect: Rect::new(Point::new(x, under), Size::new(line.size.width, 1.0)),
                 fill: ctx.theme.tokens.muted_foreground,
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
@@ -4135,6 +4205,7 @@ fn walk_app_tree_inner_with_snapshot(
             options.theme,
             options.text_system.font_registry_revision()?,
             measure.text_faces(),
+            registry.device_pixel_ratio,
             highlighted_node,
         );
         cache.prune_removed(tree);
@@ -4491,7 +4562,7 @@ fn walk_app_tree_inner_with_snapshot(
                 (parts.trigger, parts.panel),
                 width,
                 |size| {
-                    let placed = popover::place(
+                    let placed = popover::place_popup(
                         geo::Rect::new(
                             geo::Point::new(
                                 anchor.origin.x - visible.origin.x,
@@ -5797,6 +5868,12 @@ fn render_view(
         } else {
             None
         };
+        // A card's footer has a translucent fill: solve it as CSS composites.
+        let fill = if card_footer(node) {
+            crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space)
+        } else {
+            fill
+        };
         ctx.scene.primitives.push(Primitive::Quad(Quad {
             rect,
             fill,
@@ -5845,6 +5922,9 @@ fn render_view(
     let saved_background = ctx.current_background;
     ctx.current_background = bubble.map_or_else(
         || {
+            if let Some(role) = style.background.filter(|_| card_footer(node)) {
+                return crate::theme::srgb_over(color_role_fill(role, ctx.theme), saved_background);
+            }
             view_ambient_background(
                 style,
                 ctx.theme,
@@ -5854,6 +5934,12 @@ fn render_view(
         },
         |(fill, _)| fill,
     );
+
+    // A View paints no directional border yet; a card's footer has its top
+    // line, on its own fill.
+    if card_footer(node) {
+        render_text_borders(ctx, style, rect);
+    }
 
     if group {
         if let Some(background) = input_group::chrome(ctx, node, rect) {
@@ -7303,7 +7389,19 @@ pub fn debug_text_lines(
     let chars: Vec<char> = text.content.chars().collect();
     // By baseline: the first and last character and the inked extent.
     let mut lines: Vec<(f32, usize, usize, f32, f32)> = Vec::new();
-    for run in system.layout(&text.content, &spec, Some(text.rect.size.width)) {
+    let (runs, clusters) =
+        system.layout_with_clusters(&text.content, &spec, Some(text.rect.size.width));
+    // The last character of the cluster that starts at each character.
+    let ends: std::collections::HashMap<usize, usize> = clusters
+        .iter()
+        .flat_map(|clusters| clusters.iter())
+        .map(|cluster| {
+            let first = text.content[..cluster.bytes.start].chars().count();
+            let count = text.content[cluster.bytes.clone()].chars().count();
+            (first, first + count.saturating_sub(1))
+        })
+        .collect();
+    for run in runs {
         for glyph in &run.glyphs {
             let cluster = glyph.cluster as usize;
             if chars.get(cluster).is_none_or(|ch| ch.is_whitespace()) {
@@ -7312,17 +7410,18 @@ pub fn debug_text_lines(
             let left = text.rect.origin.x + run.origin_x_px + glyph.x_px;
             let right = left + glyph.x_advance_px;
             let baseline = run.line_y_baseline_px;
+            let last = ends.get(&cluster).copied().unwrap_or(cluster);
             match lines
                 .iter_mut()
                 .find(|line| (line.0 - baseline).abs() < 0.5)
             {
                 Some(line) => {
                     line.1 = line.1.min(cluster);
-                    line.2 = line.2.max(cluster);
+                    line.2 = line.2.max(last);
                     line.3 = line.3.min(left);
                     line.4 = line.4.max(right);
                 }
-                None => lines.push((baseline, cluster, cluster, left, right)),
+                None => lines.push((baseline, cluster, last, left, right)),
             }
         }
     }
@@ -7658,12 +7757,26 @@ fn render_text(
             None => text.content.as_str(),
         };
         let lines = ctx.scene.primitives.len();
+        let shaped = shaped.iter().map(|(run, origin)| (run.as_ref(), *origin));
+        #[cfg(feature = "slug")]
+        let painted = {
+            let faces = ctx.registry.text_faces.get();
+            crate::components::underline::painted(
+                ctx.scene,
+                shaped.clone(),
+                &[faces.regular, faces.bold, faces.medium],
+                ctx.text_system,
+                ctx.registry.device_pixel_ratio,
+            )
+        };
         crate::components::underline::runs(
             ctx.scene,
-            shaped.iter().map(|(run, origin)| (run.as_ref(), *origin)),
+            shaped,
             content,
             color,
             line,
+            #[cfg(feature = "slug")]
+            &painted,
         );
         if let Some((_, painting)) = &painting {
             painting.underlines(ctx, lines);
@@ -8106,12 +8219,22 @@ impl SizedButton {
         })
     }
 
-    fn adornment_rect(&self, x: f32, rect: Rect) -> Rect {
+    /// Another icon side for a square button, which keeps its width.
+    fn set_icon(&mut self, icon: u32) {
+        let more = icon as f32 - self.metrics.icon as f32;
+        for side in [&mut self.start, &mut self.end] {
+            if *side > 0.0 {
+                *side += more;
+            }
+        }
+        self.metrics.icon = icon;
+    }
+
+    /// The icon's box, its top on a pixel row of the device as the browser's.
+    fn adornment_rect(&self, x: f32, rect: Rect, ratio: f32) -> Rect {
         let size = self.metrics.icon as f32;
-        Rect::new(
-            Point::new(x, rect.center().y - size / 2.0),
-            Size::new(size, size),
-        )
+        let top = ((rect.center().y - size / 2.0) * ratio).round() / ratio;
+        Rect::new(Point::new(x, top), Size::new(size, size))
     }
 }
 
@@ -8215,8 +8338,14 @@ fn render_button(
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
-    let sized = details
+    let mut sized = details
         .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure));
+    if let Some((parts, icon)) = sized.as_mut().zip(
+        ctx.tree
+            .presentation::<mikui_style::element::ButtonIconSize>(node.id),
+    ) {
+        parts.set_icon(icon.0);
+    }
     let (
         mut style,
         mut fill,
@@ -8273,23 +8402,80 @@ fn render_button(
         style.corner_radius = radius;
         style.label_style.weight = FontWeight::Regular;
     }
+    let mut day_radii = None;
+    let mut range_back = None;
     if calendar_day {
         let selected = calendar_model::has_token(node, "calendar-selected");
         let middle = calendar_model::has_token(node, "calendar-range-middle");
-        let today = calendar_model::has_token(node, "calendar-today");
-        if middle || (today && !selected) {
-            fill = theme.tokens.accent;
-            base_fill = fill;
-            label_color = theme.tokens.accent_foreground;
-            base_label = label_color;
+        let dated = calendar_model::has_token(node, "calendar-today");
+        let today = dated && !selected && !middle;
+        let start = calendar_model::has_token(node, "calendar-range-start");
+        let end = calendar_model::has_token(node, "calendar-range-end");
+        // A disabled button's own colours come dimmed; a day dims its own.
+        (fill, label_color) = (base_fill, base_label);
+        if middle || today {
+            fill = theme.tokens.muted;
+            label_color = theme.tokens.surface_foreground;
         }
-        if booked || calendar_model::has_token(node, "calendar-outside") && !selected && !middle {
+        let quiet = button.disabled || calendar_model::has_token(node, "calendar-outside");
+        if quiet && !selected && !middle {
             label_color = theme.tokens.muted_foreground;
-            base_label = label_color;
         }
+        let small = theme.tokens.spacing.radius_card;
+        let mut radius = if today || start || end {
+            small
+        } else {
+            theme.tokens.spacing.radius_relaxed
+        };
         if middle {
-            style.corner_radius = 0.0;
+            radius = 0.0;
         }
+        let mut radii = CornerRadii::all(radius);
+        if selected || middle {
+            // Either end of its week is rounded on that side.
+            let (first, last) = calendar::week_ends(ctx.tree, node);
+            if first {
+                (radii.top_left, radii.bottom_left) = (small, small);
+            }
+            if last {
+                (radii.top_right, radii.bottom_right) = (small, small);
+            }
+        }
+        day_radii = Some(radii);
+        if dated && selected && !start && !end {
+            // Today's cell stays filled, square, behind its own selection.
+            range_back = Some(CornerRadii::all(0.0));
+        }
+        if start || end {
+            // Today's cell is square behind its selection.
+            let round = if dated { 0.0 } else { small };
+            // Behind a range of one day, only the far side is rounded.
+            let (left, right) = if end { (0.0, round) } else { (round, 0.0) };
+            range_back = Some(CornerRadii {
+                top_left: left,
+                top_right: right,
+                bottom_right: right,
+                bottom_left: left,
+            });
+        }
+        if button.disabled {
+            // The cell and its button each fade a disabled day; one marked
+            // unavailable fades its button only. Today's fill is the cell's.
+            let (group, ink) = match (booked, today) {
+                (true, true) => (1.0, 0.5),
+                (true, false) => (0.5, 1.0),
+                (false, true) => (0.5, 0.5),
+                (false, false) => (0.25, 1.0),
+            };
+            let under = ctx.current_background;
+            let cell = crate::theme::srgb_over(fill, under);
+            let text = crate::theme::srgb_over(label_color.multiply_alpha(ink), cell);
+            label_color = crate::theme::srgb_over(text.multiply_alpha(group), under);
+            if fill.a > 0.0 {
+                fill = crate::theme::srgb_over(cell.multiply_alpha(group), under);
+            }
+        }
+        (base_fill, base_label) = (fill, label_color);
         style.label_style.weight = FontWeight::Regular;
         style.label_style.font_size_px = 14.0;
         style.label_style.line_height_px = 18.0;
@@ -8345,7 +8531,7 @@ fn render_button(
     // its bitmap halo together with the fill and stroke so a single opacity
     // blend sees the live backdrop behind all of them.
     let use_layer = button.disabled
-        && !booked
+        && !calendar_day
         && (ctx.supports_disabled_layers
             || (ctx.blend_space == BlendSpace::SrgbDirect
                 && variant == ThemeButtonVariant::Outline));
@@ -8424,7 +8610,7 @@ fn render_button(
     // anyway so a future variant that legitimately paints zero-width (no
     // border *drawn* at all, not merely a hairline) stays excluded too.
     let use_shader_group_opacity = button.disabled
-        && !booked
+        && !calendar_day
         && !use_layer
         && ctx.blend_space == BlendSpace::SrgbDirect
         && base_stroke.a > 0.0
@@ -8502,7 +8688,15 @@ fn render_button(
         });
     }
 
-    let corner_radii = edges.radii(style.corner_radius);
+    let corner_radii = day_radii.unwrap_or_else(|| edges.radii(style.corner_radius));
+    if let Some(back) = range_back {
+        ctx.scene.quad(Quad {
+            rect,
+            fill: theme.tokens.muted,
+            corner_radii: back,
+            stroke: None,
+        });
+    }
     let chrome = edges.chrome(
         rect,
         if quad_stroke.a > 0.0 {
@@ -8537,7 +8731,8 @@ fn render_button(
             rect: chrome,
             fill: quad_fill,
             corner_radii,
-            stroke: Some(Stroke {
+            // A day has no border.
+            stroke: (!calendar_day).then_some(Stroke {
                 color: quad_stroke,
                 width: effective_stroke_width,
             }),
@@ -8586,7 +8781,14 @@ fn render_button(
         ));
     }
     if calendar_day {
-        calendar::day_label(ctx.scene, rect, &button.label, label_style, booked);
+        // A note's opacity is composited on the cell as CSS does.
+        let cell = crate::theme::srgb_over(quad_fill, ctx.current_background);
+        let note = crate::theme::css_neutral_fill(
+            label_style.color.multiply_alpha(0.7),
+            cell,
+            ctx.blend_space,
+        );
+        calendar::day_label(ctx.scene, rect, &button.label, label_style, note, booked);
     } else if let (Some(details), Some(parts)) = (details, sized) {
         let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
         let indicator = match &node.kind {
@@ -8644,7 +8846,7 @@ fn render_button(
             icon::render_document(
                 &indicator,
                 ctx.scene,
-                parts.adornment_rect(x, rect),
+                parts.adornment_rect(x, rect, ctx.registry.device_pixel_ratio),
                 text_color,
             );
         }
@@ -8699,7 +8901,7 @@ fn render_button(
             } else {
                 text_x + parts.label_width + parts.metrics.gap as f32
             };
-            let icon_rect = parts.adornment_rect(icon_x, rect);
+            let icon_rect = parts.adornment_rect(icon_x, rect, ctx.registry.device_pixel_ratio);
             if details.loading == Some(position) {
                 crate::components::spinner::paint(ctx, icon_rect, text_color);
             } else if let Some(icon) = icon {
@@ -9362,6 +9564,10 @@ pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
     }
 }
 
+fn card_footer(node: &mikui_runtime::Node) -> bool {
+    node.class.raw().starts_with("card-footer ")
+}
+
 /// Resolve a `bg-*` [`ColorRole`] to the fill the themed background quad
 /// paints. `mikui-web` gets this mapping for free from CSS variables
 /// (`var(--card)`); the wgpu walker has to do it explicitly (issue #205).
@@ -9460,6 +9666,9 @@ fn text_border_insets_px(style: &ResolvedStyle, hairline_px: f32) -> (f32, f32) 
 /// `render_text`/`WgpuLeafMeasure::measure_text_inner` do — one source of
 /// truth, not a second copy that could drift from it.
 pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
+    if style.text_rem_08 {
+        return 12.8;
+    }
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
@@ -9496,7 +9705,18 @@ pub(crate) fn resolved_line_height_px(
 ) -> f32 {
     let factor = paragraph
         .map(|paragraph| paragraph.line_height_em)
-        .or_else(|| style.leading_variant().map(|leading| leading.factor()));
+        .or_else(|| style.leading_variant().map(|leading| leading.factor()))
+        .or_else(|| {
+            // The ratio of the size around it, as CSS inherits a ratio.
+            style.text_rem_08.then(|| {
+                let around = ResolvedStyle {
+                    text_rem_08: false,
+                    ..style.clone()
+                };
+                let size = text_font_size_px(TextVariant::Body, &around);
+                paired_line_height_px(size) / size
+            })
+        });
     let line = factor.map_or_else(
         || paired_line_height_px(font_size),
         |factor| font_size * factor,
@@ -11434,6 +11654,35 @@ mod tests {
         }
     }
 
+    /// The reference's `input type=time` is at its narrowest 84 px with
+    /// 14 px text and 92 px with 16 px text.
+    #[test]
+    fn a_time_fields_floor_is_the_browsers() {
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = mikui_text::CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let theme = WgpuTheme::default();
+        let mut field = mikui_runtime::TextFieldProps::new("10:30:00");
+        field.kind = mikui_runtime::TextFieldKind::Time;
+        for (viewport_width, expected) in [(900.0, 84.0), (330.0, 92.0)] {
+            let measure = WgpuLeafMeasure {
+                theme: &theme,
+                text_system: &text_system,
+                slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                viewport_width,
+            };
+            let floor = measure
+                .text_field_min_width(&field, &ResolvedStyle::default())
+                .expect("a time field has a floor");
+            assert!((floor - expected).abs() <= 1.0, "{viewport_width}: {floor}");
+        }
+    }
+
     /// #439 review round 2: adding width recovery slack again at render
     /// time let "Manage profile" fit on one line after layout had reserved
     /// two, leaving a blank line before the `border-b` hairline. The
@@ -12830,6 +13079,63 @@ mod tests {
         assert!(bounds.size.height >= 36.0 - 0.1, "row-high target");
         assert!((bounds.origin.x - button.rect.origin.x).abs() < 1e-3);
         assert!((bounds.size.width - button.rect.size.width).abs() < 1e-3);
+    }
+
+    #[test]
+    fn nova_input_group_centres_its_text_and_rounds_more() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        // (nova, height, padding at the edge, beside the button, radius)
+        for (nova, height, edge, beside, radius) in
+            [(false, 36.0, 12.0, 8.0, 8.0), (true, 32.0, 10.0, 6.0, 10.0)]
+        {
+            for (rtl, rounded) in [(false, false), (true, false), (false, true)] {
+                let group = InputGroup::new(TextField::new("").placeholder("Name"))
+                    .action(InlineEnd, Button::new("Go").on_press(|| {}))
+                    .rounded(rounded);
+                let group = if nova { group.nova() } else { group };
+                let mut core = CoreMikui::new().child(group);
+                let tree = core.tree_mut();
+                let group = tree.get(tree.root()).unwrap().children[0];
+                if rtl {
+                    tree.set_direction(group, Some(mikui_runtime::Direction::Rtl));
+                }
+                let editor =
+                    mikui_core::components::input_group::editor_id(tree, tree.get(group).unwrap())
+                        .unwrap();
+                let out = walk(&core);
+                let rect = |id| out.layouts.iter().find(|l| l.node == id).unwrap().rect;
+                let (frame, field) = (rect(group), rect(editor));
+                let case = format!("nova={nova} rtl={rtl} rounded={rounded}");
+                assert_eq!(frame.size.height, height, "{case}");
+                let text = out
+                    .scene
+                    .primitives
+                    .iter()
+                    .find_map(|primitive| match primitive {
+                        Primitive::Text(text) if text.content == "Name" => Some(text.rect),
+                        _ => None,
+                    })
+                    .expect("placeholder");
+                let left = if rtl { beside } else { edge };
+                assert_eq!(text.origin.x - field.origin.x, left, "{case}");
+                assert_eq!(text.size.width, field.size.width - edge - beside, "{case}");
+                assert_eq!(text.size.height, 20.0, "{case}");
+                assert_eq!(
+                    text.origin.y - frame.origin.y,
+                    (height - 20.0) / 2.0,
+                    "{case}"
+                );
+                let radius = if rounded { height / 2.0 } else { radius };
+                assert!(
+                    out.scene.primitives.iter().any(|primitive| matches!(
+                        primitive,
+                        Primitive::Quad(quad)
+                            if quad.rect == frame && quad.corner_radii == CornerRadii::all(radius)
+                    )),
+                    "{case}: group radius"
+                );
+            }
+        }
     }
 
     /// The row-high action target must never reach into the next group: with

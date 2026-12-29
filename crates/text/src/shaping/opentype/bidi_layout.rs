@@ -8,10 +8,11 @@ use super::bidi::{plan_bidi_label, plan_bidi_text, BidiPlan, ParagraphDirection}
 use super::bidi_wrap::wrap_bidi_label;
 use super::layout::{metrics_template, validate_spec};
 use super::{LatinLayoutError, ShapeError, MAX_CANDIDATES, MAX_SOURCE_BYTES};
+use crate::bidi::{BaseDirection, BidiInfo};
 use crate::shaping::SourceCluster;
 use crate::{
-    CompositeTextSystem, FontId, GlyphFormat, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign,
-    TextCluster, TextLayout,
+    CompositeTextSystem, FontId, GlyphFormat, LayoutGlyph, LayoutRun, LayoutSpec, PartLayout,
+    TextAlign, TextCluster, TextLayout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -91,12 +92,21 @@ struct CachedLabel {
     size: u32,
     line_height: u32,
     width: Option<u32>,
+    /// Of a part of a longer source, which gives its direction.
+    levels: Option<Box<[u8]>>,
     layout: Option<ShapedLabel>,
 }
 
 impl CachedLabel {
-    fn matches(&self, source: &str, spec: &LayoutSpec, width: Option<u32>) -> bool {
+    fn matches(
+        &self,
+        source: &str,
+        spec: &LayoutSpec,
+        width: Option<u32>,
+        levels: Option<&[u8]>,
+    ) -> bool {
         self.source.as_ref() == source
+            && self.levels.as_deref() == levels
             && self.font == spec.font_id
             && self.size == spec.font_size_px.to_bits()
             && self.line_height == spec.line_height_px.to_bits()
@@ -141,13 +151,13 @@ impl BidiLabelCache {
             ..spec.clone()
         };
         validate_spec(&intrinsic, None).ok()?;
-        let mut shaped = self.intrinsic(system, source, &intrinsic)?;
+        let mut shaped = self.intrinsic(system, source, &intrinsic, None)?;
         let width = width.filter(|width| width.is_finite() && *width > 0.0);
         if let Some(width) = width.filter(|width| *width < shaped.layout.logical_width_px) {
             if spec.max_lines == Some(1) {
                 return None;
             }
-            shaped = self.cached(source, &intrinsic, Some(width.to_bits()), || {
+            shaped = self.cached(source, &intrinsic, Some(width.to_bits()), None, || {
                 layout_wrapped(system, source, &intrinsic, width)
             })?;
         }
@@ -177,15 +187,38 @@ impl BidiLabelCache {
         Some((runs, shaped.clusters))
     }
 
+    /// The styled parts of `source`, each shaped with the levels it has there.
+    /// `None` if a part cannot be shaped.
+    pub(crate) fn layout_parts(
+        &self,
+        system: &CompositeTextSystem,
+        source: &str,
+        parts: &[(Range<usize>, LayoutSpec)],
+    ) -> Option<Vec<PartLayout>> {
+        let bidi = BidiInfo::new(source, BaseDirection::Auto);
+        parts
+            .iter()
+            .map(|(range, spec)| {
+                validate_spec(spec, None).ok()?;
+                let levels = &bidi.levels()[range.clone()];
+                let part = &source[range.clone()];
+                let shaped = self.intrinsic(system, part, spec, Some(levels))?;
+                Some((shaped.layout.runs.clone(), shaped.clusters))
+            })
+            .collect()
+    }
+
     fn intrinsic(
         &self,
         system: &CompositeTextSystem,
         source: &str,
         spec: &LayoutSpec,
+        levels: Option<&[u8]>,
     ) -> Option<ShapedLabel> {
-        self.cached(source, spec, None, || {
+        self.cached(source, spec, None, levels, || {
             let candidates = candidates(system, spec.font_id);
-            let plan = plan_bidi_label(system, source, spec.font_size_px, &candidates).ok()?;
+            let size = spec.font_size_px;
+            let plan = plan_bidi_label(system, source, size, &candidates, levels).ok()?;
             let layout = layout_plan(system, source, spec, spec.font_id, plan).ok()?;
             let clusters = line_clusters(&layout);
             Some(ShapedLabel {
@@ -200,6 +233,7 @@ impl BidiLabelCache {
         source: &str,
         spec: &LayoutSpec,
         width: Option<u32>,
+        levels: Option<&[u8]>,
         shape: impl FnOnce() -> Option<ShapedLabel>,
     ) -> Option<ShapedLabel> {
         if source.len() > MAX_CACHED_LABEL_BYTES {
@@ -208,7 +242,7 @@ impl BidiLabelCache {
         let mut entries = self.entries.lock().expect("bidi label cache poisoned");
         if let Some(entry) = entries
             .iter()
-            .find(|entry| entry.matches(source, spec, width))
+            .find(|entry| entry.matches(source, spec, width, levels))
         {
             return entry.layout.clone();
         }
@@ -224,6 +258,7 @@ impl BidiLabelCache {
             size: spec.font_size_px.to_bits(),
             line_height: spec.line_height_px.to_bits(),
             width,
+            levels: levels.map(Into::into),
             layout: layout.clone(),
         });
         layout
@@ -250,6 +285,8 @@ fn layout_wrapped(
         let bytes = line.bytes();
         let visible_end = bytes.start + source[bytes.clone()].trim_end().len();
         let mut line_template = template.clone();
+        // The line's top and its baseline, both.
+        line_template.origin_y_px += index as f32 * spec.line_height_px;
         line_template.line_y_baseline_px += index as f32 * spec.line_height_px;
         let first_run = runs.len();
         let mut line_start = None;
@@ -448,13 +485,28 @@ mod tests {
         (system, spec, arabic)
     }
 
+    /// The same part in paragraphs of two directions is two cache entries.
+    #[test]
+    fn a_part_is_cached_with_the_levels_of_its_source() {
+        let (system, spec, _) = fonts();
+        let cache = BidiLabelCache::default();
+        let glyph = |source: &str| {
+            let parts = [(0..1, spec.clone())];
+            let shaped = cache.layout_parts(&system, source, &parts).unwrap();
+            shaped[0].0[0].glyphs[0].glyph_id
+        };
+        let (left, right) = (glyph("(a"), glyph("(\u{5d0}"));
+        assert_ne!(left, right);
+        assert_eq!(glyph("(a"), left);
+    }
+
     #[test]
     fn intrinsic_cache_reuses_glyphs_across_widths_and_alignment() {
         let (mut system, spec, arabic) = fonts();
         system.set_fallback_chain(spec.font_id, &[arabic]).unwrap();
         let cache = BidiLabelCache::default();
         let label = "العربية";
-        let before = cache.intrinsic(&system, label, &spec).unwrap();
+        let before = cache.intrinsic(&system, label, &spec, None).unwrap();
         // The second planned range records scalar indices, not UTF-8 bytes.
         let clusters: Vec<_> = before.layout.runs[0]
             .glyphs
@@ -492,7 +544,7 @@ mod tests {
                 Some(1.0)
             )
             .is_none());
-        let after = cache.intrinsic(&system, label, &spec).unwrap();
+        let after = cache.intrinsic(&system, label, &spec, None).unwrap();
         assert!(Arc::ptr_eq(&before.layout, &after.layout));
         assert_eq!(cache.entries.lock().unwrap().len(), 1);
     }
@@ -510,7 +562,7 @@ mod tests {
         assert_eq!(entries.len(), LABEL_CACHE_CAPACITY);
         assert!(!entries
             .iter()
-            .any(|entry| entry.matches("כפתור 0", &spec, None)));
+            .any(|entry| entry.matches("כפתור 0", &spec, None, None)));
     }
 
     #[test]

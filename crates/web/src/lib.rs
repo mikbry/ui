@@ -73,6 +73,8 @@ mod deferred;
 pub mod dialog;
 pub mod drawer;
 pub mod dropdown;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu")))]
+mod font_notice;
 pub mod high_level;
 pub mod live_update;
 mod long_press;

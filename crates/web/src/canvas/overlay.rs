@@ -836,7 +836,8 @@ impl CanvasApp {
                 let _ = anchor.focus();
             }
         } else if !owner.borrow().holds_focus() {
-            let _ = canvas.focus();
+            // A scroll here would move the canvas from under a held pointer.
+            let _ = canvas.focus_with_options(&crate::render::in_place());
         }
     }
 

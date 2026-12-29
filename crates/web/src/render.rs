@@ -322,6 +322,13 @@ fn render_inline_text(
                     element = wrapper;
                 }
             }
+            if style.medium {
+                let wrapper = document.create_element("span")?;
+                wrapper.set_attribute("class", "font-medium")?;
+                wrapper.set_attribute("style", "font-weight:500")?;
+                wrapper.append_child(&element)?;
+                element = wrapper;
+            }
             parent.append_child(&element)?;
         }
     }
@@ -1089,6 +1096,11 @@ fn render_node(
         NodeKind::Button(b) => {
             let button = render_button(tree, node, b, document, owner)?;
             element_presentation::button_tone(tree, id, &button)?;
+            if let Some(icon) = tree.presentation::<mikui_style::element::ButtonIconSize>(id) {
+                button.set_attribute("data-icon-size", "")?;
+                table_element_style(&button)?
+                    .set_property("--button-icon-size", &format!("{}px", icon.0))?;
+            }
             if let Some(avatar) = node
                 .children
                 .first()

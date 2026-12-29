@@ -2290,3 +2290,191 @@ fn an_update_drops_captured_values_when_the_tree_is_free() {
     assert_eq!(dropped.get(), 4);
     slot.borrow_mut().take();
 }
+
+// Placement: the reference's panel, with the styles that give it its sizes.
+struct Placed {
+    host: Element,
+    style: Element,
+    root: Element,
+}
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        dispose(self.root.clone());
+        self.host.remove();
+        self.style.remove();
+    }
+}
+
+/// A Combobox 192 px wide whose top is `top` px down a page that can scroll.
+fn placed(combo: Combobox, top: f64) -> Placed {
+    let style = document().create_element("style").unwrap();
+    // A theme's border color: without it the field has no border.
+    style.set_text_content(Some(concat!(
+        ":root { --input: #ddd; --border: #ddd }",
+        include_str!("../styles.css")
+    )));
+    document().head().unwrap().append_child(&style).unwrap();
+    let host = document().create_element("div").unwrap();
+    host.set_attribute("style", "height:3000px").unwrap();
+    document().body().unwrap().append_child(&host).unwrap();
+    let wrapper = document().create_element("div").unwrap();
+    wrapper
+        .set_attribute(
+            "style",
+            &format!("position:absolute;left:40px;top:{top}px;width:192px"),
+        )
+        .unwrap();
+    host.append_child(&wrapper).unwrap();
+    let root = mount(Mikui::new().child(combo));
+    wrapper.append_child(&root).unwrap();
+    web_sys::window().unwrap().scroll_to_with_x_and_y(0.0, 0.0);
+    Placed { host, style, root }
+}
+
+fn nova(items: usize, popup: bool, multiple: bool) -> Combobox {
+    (0..items).fold(
+        Combobox::new("Placed").appearance(ComboboxAppearance {
+            nova: true,
+            popup,
+            multiple,
+            ..Default::default()
+        }),
+        |combo, at| combo.item(format!("Item {at}")),
+    )
+}
+
+/// The reference's clear button: a 16 px cross in a 24 px button.
+#[wasm_bindgen_test]
+fn the_clear_button_draws_a_cross_of_the_reference_size() {
+    let combo = Combobox::new("Placed")
+        .appearance(ComboboxAppearance {
+            nova: true,
+            clearable: true,
+            ..Default::default()
+        })
+        .item("Astro")
+        .value(0);
+    let page = placed(combo, 40.0);
+    let button = find(&page.root, r#".combobox-toggle[data-action="clear"]"#);
+    let icon = find(&page.root, ".combobox-toggle-icon");
+    let (outer, inner) = (
+        button.get_bounding_client_rect(),
+        icon.get_bounding_client_rect(),
+    );
+    assert_eq!([outer.width(), outer.height()], [24.0, 24.0]);
+    assert_eq!([inner.width(), inner.height()], [16.0, 16.0]);
+    assert_eq!(inner.x() - outer.x(), 4.0);
+    assert_eq!(inner.y() - outer.y(), 4.0);
+}
+
+fn window_height() -> f64 {
+    let window = web_sys::window().unwrap();
+    window.inner_height().unwrap().as_f64().unwrap()
+}
+
+fn open_placed(page: &Placed, popup: bool) {
+    if popup {
+        let toggle: HtmlElement = find(&page.root, ".combobox-toggle").dyn_into().unwrap();
+        toggle.click();
+    } else {
+        input(&page.root, "Placed").click();
+    }
+}
+
+fn boxes(page: &Placed, anchor: &str) -> (web_sys::DomRect, web_sys::DomRect) {
+    (
+        find(&page.root, anchor).get_bounding_client_rect(),
+        find(&page.root, ".combobox-popup").get_bounding_client_rect(),
+    )
+}
+
+#[track_caller]
+fn assert_px(found: f64, wanted: f64, what: &str) {
+    assert!(
+        (found - wanted).abs() <= 1.0,
+        "{what}: {found}, not {wanted}"
+    );
+}
+
+#[wasm_bindgen_test]
+fn the_panel_stands_below_the_input_and_is_28_px_wider() {
+    let page = placed(nova(5, false, false), 40.0);
+    open_placed(&page, false);
+    let (anchor, panel) = boxes(&page, "input[role=combobox]");
+    assert_px(panel.left(), anchor.left(), "left");
+    assert_px(panel.top(), anchor.bottom() + 6.0, "top");
+    assert_px(panel.width(), anchor.width() + 28.0, "width");
+    assert_px(panel.height(), 5.0 * 28.0 + 8.0, "height");
+    let row = find(&page.root, "[role=option]").get_bounding_client_rect();
+    assert_px(row.height(), 28.0, "row height");
+    // The field is the reference's: its input, the button and the borders.
+    let field = find(&page.root, ".combobox-field").get_bounding_client_rect();
+    assert_px(anchor.left(), field.left() + 1.0, "input left");
+    assert_px(
+        field.width() - anchor.width(),
+        29.2,
+        "field around the input",
+    );
+}
+
+#[wasm_bindgen_test]
+fn chips_give_the_panel_the_field_width() {
+    let page = placed(nova(5, false, true), 40.0);
+    open_placed(&page, false);
+    let (field, panel) = boxes(&page, ".combobox-field");
+    assert_px(panel.left(), field.left(), "left");
+    assert_px(panel.width(), field.width(), "width");
+    assert_px(panel.top(), field.bottom() + 6.0, "top");
+}
+
+#[wasm_bindgen_test]
+fn at_the_bottom_edge_the_panel_goes_above_and_stays_there_while_filtering() {
+    let page = placed(nova(5, false, false), window_height() - 40.0);
+    open_placed(&page, false);
+    let (anchor, panel) = boxes(&page, "input[role=combobox]");
+    assert_px(panel.bottom(), anchor.top() - 6.0, "bottom");
+    set_query(&input(&page.root, "Placed"), "Item 1");
+    let (anchor, panel) = boxes(&page, "input[role=combobox]");
+    assert_px(panel.height(), 28.0 + 8.0, "filtered height");
+    assert_px(panel.bottom(), anchor.top() - 6.0, "filtered bottom");
+}
+
+#[wasm_bindgen_test]
+fn opening_the_popup_form_at_the_bottom_edge_does_not_scroll_the_page() {
+    let page = placed(nova(20, true, false), window_height() - 40.0);
+    open_placed(&page, true);
+    let window = web_sys::window().unwrap();
+    assert_eq!(window.scroll_y().unwrap(), 0.0, "the page scrolled");
+    assert_focused(&input(&page.root, "Placed"));
+    let (anchor, panel) = boxes(&page, ".combobox-field");
+    assert_px(panel.bottom(), anchor.top() - 6.0, "bottom");
+    assert!(panel.top() >= 5.0, "outside the window: {}", panel.top());
+}
+
+#[wasm_bindgen_test]
+fn the_panel_is_as_high_as_the_room_and_follows_the_page() {
+    let top = (window_height() / 2.0 - 16.0).floor();
+    let page = placed(nova(30, true, false), top);
+    open_placed(&page, true);
+    let room = |anchor: &web_sys::DomRect| {
+        let below = window_height() - anchor.bottom() - 6.0 - 5.0;
+        below.max(anchor.top() - 6.0 - 5.0)
+    };
+    let (anchor, panel) = boxes(&page, ".combobox-field");
+    assert_px(panel.width(), anchor.width() + 28.0, "width");
+    assert_px(panel.height(), room(&anchor).min(288.0), "height");
+    assert!(panel.top() >= 5.0 && panel.bottom() <= window_height() - 5.0);
+    web_sys::window().unwrap().scroll_to_with_x_and_y(0.0, 40.0);
+    document()
+        .dispatch_event(&Event::new("scroll").unwrap())
+        .unwrap();
+    let (anchor, panel) = boxes(&page, ".combobox-field");
+    let gap = if panel.top() > anchor.top() {
+        panel.top() - anchor.bottom()
+    } else {
+        anchor.top() - panel.bottom()
+    };
+    assert_px(gap, 6.0, "gap after scrolling");
+    web_sys::window().unwrap().scroll_to_with_x_and_y(0.0, 0.0);
+}

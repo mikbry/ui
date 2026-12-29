@@ -329,6 +329,10 @@
       try {
         const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, set_animation_time, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
+        // These examples take the width of a browser input, which needs its font.
+        if (['combobox', 'date-picker'].includes(component)) {
+          await (await import('./viewer-pane.mjs')).loadFonts();
+        }
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
         // round 2): dispatched here, *before* `canvas_start()` even starts —

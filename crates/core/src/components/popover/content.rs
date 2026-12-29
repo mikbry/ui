@@ -9,7 +9,7 @@ use crate::{
 };
 use mikui_runtime::{
     tree::Retired,
-    view_geometry::{DisabledScope, ElementAttributes, Frameless, ViewGeometry},
+    view_geometry::{DisabledScope, ElementAttributes, Frameless, Unbordered, ViewGeometry},
     ActionId, AppTree, ClassParseError, Direction, NodeId, NodeKind, TextVariant,
 };
 use mikui_style::popover::{self as style, PopoverRecipe};
@@ -225,7 +225,7 @@ impl LowerToTree for PopoverContent {
                 .unwrap_or_else(|| "Popover".into());
             let panel = draft.push_view(root, recipe.panel)?;
             draft.set_presentation(panel, align);
-            draft.set_presentation(panel, overlay::PerpendicularFallback);
+            draft.set_presentation(panel, overlay::CollisionRule::Popup);
             draft.set_presentation(panel, overlay::CloseOnFocusExit);
             draft.set_presentation(panel, recipe.elevation);
             draft.set_presentation(panel, ViewGeometry::default());
@@ -241,6 +241,8 @@ impl LowerToTree for PopoverContent {
             draft.set_presentation(panel, popover::semantics(&name, description));
             let viewport = draft.push_scroll_area(panel, recipe.viewport)?;
             draft.set_presentation(viewport, Frameless);
+            // The panel has a ring, not a border: the scroll area adds no pixel.
+            draft.set_presentation(viewport, Unbordered);
             // The scroll container groups the panel controls. Reverse Tab from
             // the first editor must reach the trigger in one step.
             draft.set_presentation(viewport, Passive);

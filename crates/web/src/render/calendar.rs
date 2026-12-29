@@ -41,21 +41,23 @@ pub(super) fn project(
     )?;
     element.set_attribute(NODE, &key(node.id))?;
     if calendar::is_root(node) {
-        if let Some(width) = calendar::narrow_width(tree, node.id) {
-            let element = element.unchecked_ref::<HtmlElement>();
-            element
-                .style()
-                .set_property("--mikui-calendar-width", &format!("{width}px"))?;
-            if let Some(padding) = calendar::padding_width(tree, node.id) {
-                element
-                    .style()
-                    .set_property("--mikui-calendar-padding", &format!("{padding}px"))?;
+        let style = element.unchecked_ref::<HtmlElement>().style();
+        if let Some((narrow, wide)) = calendar::cell_sides(tree, node.id) {
+            style.set_property("--mikui-calendar-cell-narrow", &format!("{narrow}px"))?;
+            if wide != narrow {
+                style.set_property("--mikui-calendar-cell-wide", &format!("{wide}px"))?;
             }
+        }
+        if let Some(padding) = calendar::padding_width(tree, node.id) {
+            style.set_property("--mikui-calendar-padding", &format!("{padding}px"))?;
         }
         element.set_attribute("role", "group")?;
         element.set_attribute("aria-label", "Calendar")?;
         element.remove_attribute("tabindex")?;
         listen(element, owner)?;
+    } else if calendar::is_detached_preset(tree, node.id) {
+        sync_control(node, element)?;
+        listen_preset(element, owner)?;
     } else {
         sync_control(node, element)?;
     }
@@ -63,12 +65,6 @@ pub(super) fn project(
 }
 
 fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
-    if let Some(side) = calendar::cell_width(node) {
-        let element = element.unchecked_ref::<HtmlElement>();
-        element
-            .style()
-            .set_property("--mikui-calendar-cell", &format!("{side}px"))?;
-    }
     if let Some(button) = element.dyn_ref::<HtmlButtonElement>() {
         let NodeKind::Button(props) = &node.kind else {
             return Ok(());
@@ -80,6 +76,19 @@ fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
                 _ => "btn-ghost",
             };
             element.set_class_name(&format!("btn {variant} {}", node.class.raw()));
+            // A day that changes its variant changes its colours too.
+            if let Some(details) = &props.details {
+                let size = details.size.map(mikui_runtime::ButtonSize::as_str);
+                if let Some(metrics) = mikui_style::button::sized(size, details.has_adornments()) {
+                    super::apply_sized_button_style(
+                        element,
+                        props.variant,
+                        size.unwrap_or("default"),
+                        metrics,
+                        details,
+                    )?;
+                }
+            }
             button.set_disabled(props.disabled);
             button.set_tab_index(if !props.disabled && calendar::is_tab_stop(node) {
                 0
@@ -91,12 +100,23 @@ fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
                 .as_ref()
                 .and_then(|details| details.accessible_name.as_deref())
                 .unwrap_or_default();
+            // An empty cell is hidden by the stylesheet, and is not a day.
+            let blank = calendar::has_token(node, "calendar-blank");
+            element
+                .class_list()
+                .toggle_with_force("calendar-blank", blank)?;
             element.set_attribute("aria-label", name)?;
             element.set_attribute(
                 "aria-pressed",
                 &(props.variant != ButtonVariant::Ghost).to_string(),
             )?;
-            element.set_attribute("data-day", name)?;
+            if blank {
+                element.set_attribute("aria-hidden", "true")?;
+                element.remove_attribute("data-day")?;
+            } else {
+                element.remove_attribute("aria-hidden")?;
+                element.set_attribute("data-day", name)?;
+            }
             if calendar::has_token(node, "calendar-today") {
                 element.set_attribute("aria-current", "date")?;
             } else {
@@ -228,4 +248,35 @@ fn listen(root: &Element, owner: &Rc<RefCell<AppTree>>) -> Result<(), JsValue> {
         windowed::listen_for_element(root, root, kind, false, callback)?;
     }
     Ok(())
+}
+
+/// A preset outside its calendar: the calendar's own listener does not hear it.
+fn listen_preset(button: &Element, owner: &Rc<RefCell<AppTree>>) -> Result<(), JsValue> {
+    let owner = owner.clone();
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let Some(button) = event
+            .current_target()
+            .and_then(|target| target.dyn_into::<Element>().ok())
+        else {
+            return;
+        };
+        let Ok(mut tree) = owner.try_borrow_mut() else {
+            return;
+        };
+        let Some(root_id) = node_id(&button).and_then(|id| calendar::activate(&mut tree, id))
+        else {
+            return;
+        };
+        // The same app's calendar: another app on the page may reuse the key.
+        let selector = format!("[{NODE}=\"{}\"]", key(root_id));
+        let mut scope = button.parent_element();
+        while let Some(ancestor) = scope {
+            if let Ok(Some(root)) = ancestor.query_selector(&selector) {
+                let _ = update(&root, &tree);
+                return;
+            }
+            scope = ancestor.parent_element();
+        }
+    }) as Box<dyn FnMut(_)>);
+    crate::render::windowed::listen_for_element(button, button, "click", false, callback)
 }

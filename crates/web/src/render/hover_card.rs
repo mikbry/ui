@@ -3,6 +3,7 @@
 use super::windowed;
 use mikui_core::components::hover_card::{self, Interaction};
 use mikui_core::geometry::{Point, Rect, Size};
+use mikui_core::overlay::Side;
 use mikui_runtime::{AppTree, Node, NodeId};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -146,7 +147,8 @@ impl Preview {
                 .append_child(&self.panel)?;
         }
         let height = self.panel.get_bounding_client_rect().height() as f32;
-        let rect = hover_card::placement(anchor, height, viewport).ok_or(JsValue::NULL)?;
+        let placed = hover_card::placement(anchor, height, viewport).ok_or(JsValue::NULL)?;
+        let rect = placed.rect;
         for (name, value) in [
             ("left", rect.origin.x),
             ("top", rect.origin.y),
@@ -156,10 +158,11 @@ impl Preview {
         }
         self.panel.set_attribute(
             "data-side",
-            if rect.origin.y < anchor.origin.y {
-                "top"
-            } else {
-                "bottom"
+            match placed.side {
+                Side::Top => "top",
+                Side::Bottom => "bottom",
+                Side::Left => "left",
+                Side::Right => "right",
             },
         )?;
         self.button

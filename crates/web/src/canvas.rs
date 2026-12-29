@@ -516,6 +516,8 @@ struct CanvasApp {
     retired: Retired,
     registry: WgpuRendererRegistry,
     text_system: Box<dyn TextSystem>,
+    /// This mount's part of the layouts the text system keeps.
+    text_owner: mikui_text::LayoutOwner,
     /// The `FontId` component text routes through the Slug lane against, or
     /// `None` for the bitmap default (#374, mirrors
     /// [`mikui_graphics::WgpuApp::slug_font_id`]). Must already be registered
@@ -1179,7 +1181,12 @@ impl CanvasApp {
         // never clears and input paths need no bind of their own.
         let replaced = self.interaction.bind(self.core.tree());
         debug_assert!(!replaced, "the canvas tree cannot be replaced");
+        let text_walk = self.text_owner.walk(self.text_system.as_ref());
         let frame = self.layout_scene(2);
+        // No scene, so not all that is shown was asked for: nothing ages.
+        if frame.is_some() {
+            text_walk.finish();
+        }
         // Last, after the focus repairs that read a dead id.
         self.interaction.prune(self.core.tree());
         frame
@@ -1371,6 +1378,9 @@ impl CanvasApp {
                 CanvasRenderMode::ReadableSrgb => EmbeddedColorSpace::Linear.into(),
             },
         };
+        // As the renderer has it: the surface can be clamped.
+        self.registry
+            .set_device_pixel_ratio(self.config.width as f32 / viewport.width.max(1.0));
         self.popovers.reconcile(self.core.tree());
         // A dialog is centred in the canvas's own window while it can be seen
         // there; a fixed panel and what hangs off an anchor stay clear of
@@ -1526,6 +1536,7 @@ impl CanvasApp {
         // source (not `hit_tests`) and same reasoning as the native
         // `WgpuApp::focus_order`'s own doc comment.
         self.layouts = output.layouts.clone();
+        self.follow_browser_date_pickers();
         if self.reveal_list_item() {
             return self.layout_scene(remaining);
         }
@@ -1786,6 +1797,7 @@ impl CanvasApp {
         if self.graphics.lost {
             return;
         }
+        let _text = self.text_owner.draw(self.text_system.as_ref());
         // A scrim samples what is under it. Where the frame's target can be
         // sampled, the browser is left to mix the scrim's colour: see
         // `scrim_backdrop`.
@@ -8498,6 +8510,11 @@ pub async fn mount_with_render_mode(
     slug_font_id_medium: Option<FontId>,
     render_mode: CanvasRenderMode,
 ) -> Result<CanvasHandle, CanvasError> {
+    // Said once for each script, and only by a development build.
+    text_system.set_missing_glyph_hook(std::sync::Arc::new(|missing| {
+        let message = crate::font_notice::missing_font_message(missing.script);
+        web_sys::console::warn_1(&message.into());
+    }));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -8563,6 +8580,7 @@ pub async fn mount_with_render_mode(
         retired: Retired::default(),
         registry,
         text_system,
+        text_owner: Default::default(),
         slug_font_id,
         slug_font_id_bold,
         slug_font_id_medium,
@@ -9216,7 +9234,9 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .unwrap_or(1.0)
         .max(0.0001);
     CanvasApp::update(app, |app| {
-        app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr)
+        app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+        // A moved canvas of the same size does not draw again.
+        app.follow_browser_date_pickers();
     });
 }
 
@@ -9224,6 +9244,7 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
         app.place_graphics_message();
+        app.follow_browser_date_pickers();
         if !app.confirm_dialog.is_open() && app.overlay.top().is_none() && !app.has_raised_focus() {
             return;
         }

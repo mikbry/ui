@@ -47,7 +47,7 @@ gpu-tests = ["offscreen"]
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector"]
 # The standalone shell and winit event adapters are independent of text rendering.
-winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster", "dep:wayland-client"]
+winit = ["dep:objc2-quartz-core", "dep:winit", "dep:pollster", "dep:wayland-client"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
 # point without winit or the window-side objc2 crates. Inert off macOS.
 appkit-host = ["dep:mikui-a11y"]
@@ -120,11 +120,11 @@ optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true, optional = true }
+# Always: every native host attaches the system's fonts.
+mikui-native = { path = "../native" }
 
-# The winit shell keeps a VibrancyHandle on every native target. Embedded
-# hosts need neither that handle nor a blocking executor.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "macos")))'.dependencies]
-mikui-native = { path = "../native", optional = true }
+# The winit shell blocks on the adapter; embedded hosts need no executor.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "macos", target_os = "windows")))'.dependencies]
 pollster = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -134,12 +134,12 @@ wayland-client = { version = "0.31", features = ["system"], optional = true }
 
 # AppKit also owns a window and initializes a surface independently of winit.
 [target.'cfg(target_os = "macos")'.dependencies]
-mikui-native = { path = "../native" }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CATransaction"], optional = true }
 pollster = { workspace = true }
 mikui-a11y = { path = "../a11y", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+pollster = { workspace = true, optional = true }
 mikui-a11y = { path = "../a11y", optional = true }
 accesskit = { version = "=0.24.1", optional = true }
 accesskit_consumer = { version = "=0.38.0", optional = true }

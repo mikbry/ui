@@ -119,6 +119,8 @@ impl<'window> AppKitTextWindow<'window> {
     /// Mount an initially unfocused form. Layout and input use the same zoom.
     pub fn new(window: &'window AppKitWindow, mut tree: AppTree, ui_scale: f64) -> Self {
         tree.blur_text_field();
+        #[cfg(feature = "slug")]
+        crate::attach_system_fonts(crate::default_fonts::shared().0.as_ref());
         let mut input = AppKitInputRouter::new(window);
         input.focus_lost();
         Self {
@@ -514,6 +516,8 @@ impl<'window> AppKitTextWindow<'window> {
             return Ok(false);
         };
         let viewport = geometry.viewport(self.zoom);
+        self.registry
+            .set_device_pixel_ratio((geometry.scale * self.zoom) as f32);
         let theme = WgpuTheme::default();
         let focused_node = self.tree.focused_text_field();
         let options = WalkOptions {

@@ -1,12 +1,10 @@
 [
   {"component": "field", "panes": ["dom", "gpu"], "cause": "the month placeholder is 'MM' in the reference and translated here", "texts": ["MM", "ش.ش"]},
-  {"component": "calendar", "panes": ["dom", "gpu"], "cause": "days outside the month are drawn here", "texts": ["1", "2"]},
   {"component": "calendar", "panes": ["dom", "gpu"], "cause": "the month is abbreviated in the reference", "texts": ["דצמבר", "דצמ׳"]},
   {"component": "combobox", "panes": ["dom", "gpu"], "cause": "the chips' remove icon is a text here", "texts": ["×"]},
   {"component": "combobox", "panes": ["gpu"], "cause": "the placeholder is painted twice here", "texts": ["أضف فئات", "הוסף קטגוריות"]},
   {"component": "data-table", "panes": ["dom"], "cause": "at 320 px the columns have other widths here, and this one is scrolled out of sight", "texts": ["סכום", "٢٤٢٫٠٠ US$", "٣١٦٫٠٠ US$", "٧٢١٫٠٠ US$", "٨٣٧٫٠٠ US$", "٨٧٤٫٠٠ US$"]},
   {"component": "alert", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/400 balance"]},
-  {"component": "calendar", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12px/400 for 12.8px/400", "14px/400 for 14px/500"]},
   {"component": "card", "panes": ["dom"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 16px/400"]},
   {"component": "card", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12.8px/500 for 14px/400", "14px/400 for 14px/500"]},
   {"component": "carousel", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["36px/700 for 36px/600"]},

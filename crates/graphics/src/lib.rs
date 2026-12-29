@@ -153,6 +153,8 @@ pub mod retained_label;
 pub mod winit_platform;
 
 mod balance;
+#[doc(hidden)]
+pub mod editor_line;
 mod fade;
 #[cfg(test)]
 mod focus_paint_tests;
@@ -224,6 +226,9 @@ pub use render::embedded::{
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
+#[cfg(native_shell)]
+#[doc(hidden)]
+pub use render::DebugFrame;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::RenderOutcome;
 #[cfg(native_shell)]
@@ -271,8 +276,29 @@ pub use mikui_text::{CompositeTextSystem, FontId};
 // #1197: the default Lato face and the helper that builds it.
 #[cfg(feature = "slug")]
 pub mod default_fonts;
+
+/// The language of the text system that every default app of the process
+/// shares, for hosts that build those apps themselves. See
+/// [`app::WgpuApp::language`].
+#[doc(hidden)]
+pub fn set_default_language(language: &str) {
+    #[cfg(feature = "slug")]
+    mikui_text::TextSystem::set_language(default_fonts::shared().0.as_ref(), Some(language));
+    #[cfg(not(feature = "slug"))]
+    let _ = language;
+}
 #[cfg(feature = "slug")]
 pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
+
+// Fonts of the operating system, for characters the text system's lack.
+#[cfg(not(target_arch = "wasm32"))]
+mod system_fonts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use system_fonts::attach_system_fonts;
+#[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
+pub(crate) mod editor_line_tests;
+#[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
+mod system_text_tests;
 
 // Low-level types
 pub use types::{

@@ -65,6 +65,11 @@ macos-winit = ["mikui-graphics?/winit"]
 # turn a sub-feature on). wgpu-only — Slug has no web/console lane.
 slug = ["mikui-graphics?/slug"]
 console_error_panic_hook = ["mikui-web/console_error_panic_hook"]
+# Times the window renderer's own drawing.
+[[example]]
+name = "table_redraw"
+required-features = ["wgpu"]
+
 # Real hidden windows, one child process per case.
 [[test]]
 name = "winit_state"

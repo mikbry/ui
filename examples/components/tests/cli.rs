@@ -10,6 +10,21 @@ fn run(args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+/// What the preview of `id` writes to stderr. Where no font of the system is
+/// attached, a development build names each character that no font has. On
+/// Windows and Linux it names those that the installed fonts lack, so any of
+/// these lines can be absent there.
+fn expected_stderr(id: &str) -> &'static str {
+    if cfg!(target_os = "macos") || !cfg!(debug_assertions) {
+        return "";
+    }
+    match id {
+        "conversation" => "no font for U+6771\nno font for U+4EAC\n",
+        "direction" => "no font for U+0637\nno font for U+0644\nno font for U+0628\n",
+        _ => "",
+    }
+}
+
 #[test]
 fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["button"]);
@@ -58,7 +73,14 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
-            assert!(output.stderr.is_empty(), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let expected = expected_stderr(id);
+            if cfg!(any(target_os = "windows", target_os = "linux")) {
+                let known = |line| expected.lines().any(|expected| expected == line);
+                assert!(stderr.lines().all(known), "{id}: {stderr}");
+            } else {
+                assert_eq!(stderr, expected, "{id}");
+            }
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout).trim(),
                 format!("Component preview ready: {id}")

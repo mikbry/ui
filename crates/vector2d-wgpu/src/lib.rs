@@ -414,6 +414,55 @@ impl GpuGlyph {
     ) -> Self {
         let blob = placed.blob.as_ref();
         let scale = placed.scale_px_per_unit.max(f32::EPSILON);
+        let GlyphQuad {
+            origin,
+            min: quad_min,
+            max: quad_max,
+        } = placed.quad(device_pixel_ratio);
+
+        Self {
+            color: placed.color,
+            quad_min,
+            quad_max,
+            origin_px: origin,
+            params: [scale, placed.rotation],
+            curve_base: start.curves as u32,
+            band_base: start.bands as u32,
+            band_count: blob.horizontal_bands.len() as u32,
+            index_base: start.indices as u32,
+            bounds_min: [blob.bounds.x_min, blob.bounds.y_min],
+            bounds_max: [blob.bounds.x_max, blob.bounds.y_max],
+            vband_base: (start.bands + blob.horizontal_bands.len()) as u32,
+            vband_count: blob.vertical_bands.len() as u32,
+            vindex_base: (start.indices + blob.horizontal_curve_indices.len()) as u32,
+            fill_rule: fill_rule_code(blob.fill_rule),
+            gradient_base: 0,
+            paint_in_indices: 0,
+            border_glyph: 0,
+            opacity: 1.0,
+        }
+    }
+}
+
+/// The quad one glyph is drawn as, in the pixels of its
+/// [`PlacedSlugGlyph`]: nothing of the glyph is drawn outside it.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct GlyphQuad {
+    /// The pen, after any snap to the physical pixels.
+    pub origin: [f32; 2],
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+impl PlacedSlugGlyph {
+    /// The quad that [`SlugAdapter::prepare`] uploads for this glyph, so that
+    /// a caller can tell what it covers before any buffer is made.
+    #[doc(hidden)]
+    pub fn quad(&self, device_pixel_ratio: f32) -> GlyphQuad {
+        let placed = self;
+        let blob = placed.blob.as_ref();
+        let scale = placed.scale_px_per_unit.max(f32::EPSILON);
         // Dilated screen quad: expand the font-unit bounds by half a
         // *physical* pixel's worth of font units *before* projecting to
         // pixels (see `half_pixel_dilation_units`). Font units are y-up;
@@ -506,26 +555,10 @@ impl GpuGlyph {
             bottom = bottom.max(sy);
         }
 
-        Self {
-            color: placed.color,
-            quad_min: [left, top],
-            quad_max: [right, bottom],
-            origin_px: [ox, oy],
-            params: [scale, placed.rotation],
-            curve_base: start.curves as u32,
-            band_base: start.bands as u32,
-            band_count: blob.horizontal_bands.len() as u32,
-            index_base: start.indices as u32,
-            bounds_min: [blob.bounds.x_min, blob.bounds.y_min],
-            bounds_max: [blob.bounds.x_max, blob.bounds.y_max],
-            vband_base: (start.bands + blob.horizontal_bands.len()) as u32,
-            vband_count: blob.vertical_bands.len() as u32,
-            vindex_base: (start.indices + blob.horizontal_curve_indices.len()) as u32,
-            fill_rule: fill_rule_code(blob.fill_rule),
-            gradient_base: 0,
-            paint_in_indices: 0,
-            border_glyph: 0,
-            opacity: 1.0,
+        GlyphQuad {
+            origin: [ox, oy],
+            min: [left, top],
+            max: [right, bottom],
         }
     }
 }

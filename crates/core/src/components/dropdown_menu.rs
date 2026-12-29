@@ -573,6 +573,10 @@ impl Build<'_> {
             outputs,
             focus: None,
         };
+        if !nested && self.style.menubar.is_none() {
+            self.tree
+                .set_presentation(panel, overlay::CollisionRule::Menu);
+        }
         overlay::bind_anchor(self.tree, root, trigger, panel, spec);
         input::project(
             self.tree,

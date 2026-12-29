@@ -38,6 +38,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::bitmap::{
@@ -50,6 +51,8 @@ use crate::system::{
     FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph,
     LayoutRun, LayoutSpec, TextAlign, TextError, TextRenderClass, TextSystem,
 };
+use crate::system_fonts::{MissingGlyphHook, SystemFonts, SystemPicture};
+use crate::system_layout::SystemState;
 
 /// Where a registered face's data originates — modeled **separately** from
 /// [`TextRenderClass`].
@@ -64,6 +67,8 @@ pub enum FontSource {
     /// Compiled-in face owned by the implementation (the 5×7 bitmap).
     #[default]
     Builtin,
+    /// A face of the operating system, reached through [`SystemFonts`].
+    System,
     /// Face registered from an external byte blob. The bytes themselves stay
     /// private to the owning provider / registry; this variant only records
     /// that the face came from outside the binary.
@@ -860,7 +865,10 @@ fn next_generation(current: u32, font_id: FontId) -> Result<u32, RegistryError> 
 pub struct CompositeTextSystem {
     providers: Vec<Box<dyn FontProvider>>,
     registry: FontRegistry,
-    registry_revision: FontRegistryRevision,
+    /// The value of a [`FontRegistryRevision`], changeable through `&self`.
+    registry_revision: AtomicU64,
+    pub(crate) system: SystemState,
+    layouts: Arc<crate::LayoutStore>,
     /// The shared #61 allocator handle. The registry owns it and is the only
     /// thing that mints public [`FontId`] values (the bitmap face uses the
     /// reserved [`FontId::BITMAP`], not the allocator).
@@ -918,7 +926,9 @@ impl CompositeTextSystem {
         let mut system = Self {
             providers: Vec::new(),
             registry: FontRegistry::default(),
-            registry_revision: FontRegistryRevision::fresh(),
+            registry_revision: AtomicU64::new(FontRegistryRevision::fresh().value()),
+            system: SystemState::default(),
+            layouts: Arc::default(),
             allocator: FontIdAllocator::new(),
             fallback: super::fallback::FallbackState::default(),
             #[cfg(feature = "opentype-shaping")]
@@ -964,7 +974,49 @@ impl CompositeTextSystem {
         if let Some(cache) = &mut self.bidi_labels {
             cache.clear();
         }
-        self.registry_revision = FontRegistryRevision::fresh();
+        self.refresh_revision();
+    }
+
+    fn refresh_revision(&self) {
+        let revision = FontRegistryRevision::fresh().value();
+        self.registry_revision.store(revision, Ordering::Release);
+    }
+
+    /// Lay `text` out, whatever is kept.
+    fn lay_out(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<Arc<[crate::TextCluster]>>) {
+        // The opt-in bidi labels win when they take the text.
+        #[cfg(feature = "opentype-shaping")]
+        if let Some((runs, clusters)) = self
+            .bidi_labels
+            .as_ref()
+            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
+        {
+            return (runs, Some(clusters));
+        }
+        // The regular path first: it has asked for every character already,
+        // so covered text costs nothing more.
+        let (runs, lacking) = self.routed_layout(text, spec, max_width_px);
+        match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
+            Some((runs, clusters)) => (runs, Some(clusters)),
+            None => (runs, None),
+        }
+    }
+
+    pub(crate) fn allocator(&self) -> &FontIdAllocator {
+        &self.allocator
+    }
+
+    pub(crate) fn is_bitmap(&self, font_id: FontId) -> bool {
+        // An unknown id degrades to the bitmap face.
+        !matches!(
+            self.registry.reverse.get(&font_id),
+            Some(r) if r.provider_id != ProviderId(0)
+        )
     }
 
     fn push_provider(&mut self, provider: Box<dyn FontProvider>) -> ProviderId {
@@ -1118,20 +1170,29 @@ impl CompositeTextSystem {
     /// unknown. Render class is a property of font/style resolution — not a
     /// renderer-global switch.
     pub fn render_class(&self, font_id: FontId) -> Option<TextRenderClass> {
-        self.registry.reverse.get(&font_id).map(|r| r.render_class)
+        match self.registry.reverse.get(&font_id) {
+            Some(record) => Some(record.render_class),
+            None => self.system.face_key(font_id).map(|_| TextRenderClass::Slug),
+        }
     }
 
     /// Origin of a registered face's data, modeled separately from its render
     /// class. `None` if `font_id` is unknown.
     pub fn font_source(&self, font_id: FontId) -> Option<FontSource> {
-        self.registry.reverse.get(&font_id).map(|r| r.source)
+        match self.registry.reverse.get(&font_id) {
+            Some(record) => Some(record.source),
+            None => self.system.face_key(font_id).map(|_| FontSource::System),
+        }
     }
 
     /// Current `font_generation` for a registered face — available to
     /// downstream cache keys. Bumped by `reload_face` on reload. `None` if
     /// `font_id` is unknown.
     pub fn font_generation(&self, font_id: FontId) -> Option<u32> {
-        self.registry.reverse.get(&font_id).map(|r| r.generation)
+        match self.registry.reverse.get(&font_id) {
+            Some(record) => Some(record.generation),
+            None => self.system.face_key(font_id).map(|_| 0),
+        }
     }
 
     /// Generation of the reserved bitmap face, used when an unknown id degrades
@@ -1206,7 +1267,7 @@ impl CompositeTextSystem {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
-    ) -> Vec<LayoutRun> {
+    ) -> (Vec<LayoutRun>, bool) {
         // Reverse-map the public FontId to its owning provider + local face.
         // layout is infallible: an unknown id — which the FontId opacity (#61)
         // makes callers unable to forge — degrades to the bitmap face rather
@@ -1242,7 +1303,7 @@ impl CompositeTextSystem {
         // generation)` tuple is derived from the registry's `FaceRecord` — the
         // single source of truth — never from provider-supplied values. The
         // router never invents a FontId.
-        routed
+        let runs = routed
             .into_iter()
             .map(|RoutedLayoutRun { routing, mut run }| {
                 let (font_id, render_class, font_generation) = match routing {
@@ -1266,13 +1327,16 @@ impl CompositeTextSystem {
                 run.font_generation = font_generation;
                 run
             })
-            .collect()
+            .collect();
+        (runs, resolver.met_lacking())
     }
 }
 
 impl TextSystem for CompositeTextSystem {
     fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
-        Some(self.registry_revision)
+        Some(FontRegistryRevision::from_value(
+            self.registry_revision.load(Ordering::Acquire),
+        ))
     }
 
     fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
@@ -1313,42 +1377,94 @@ impl TextSystem for CompositeTextSystem {
     }
 
     fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
-        #[cfg(feature = "opentype-shaping")]
-        if let Some((runs, _)) = self
-            .bidi_labels
-            .as_ref()
-            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
-        {
-            return runs;
-        }
-        self.routed_layout(text, spec, max_width_px)
+        self.layout_with_clusters(text, spec, max_width_px).0
     }
 
-    #[cfg(feature = "opentype-shaping")]
     fn layout_with_clusters(
         &self,
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
     ) -> (Vec<LayoutRun>, Option<Arc<[crate::TextCluster]>>) {
-        match self
-            .bidi_labels
-            .as_ref()
-            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
-        {
-            Some((runs, clusters)) => (runs, Some(clusters)),
-            None => (self.routed_layout(text, spec, max_width_px), None),
+        self.layouts.get_or_lay(
+            text,
+            spec,
+            max_width_px,
+            || self.registry_revision.load(Ordering::Acquire),
+            |width| self.lay_out(text, spec, width),
+        )
+    }
+
+    fn layout_store(&self) -> Option<&Arc<crate::LayoutStore>> {
+        Some(&self.layouts)
+    }
+
+    fn layout_parts(
+        &self,
+        source: &str,
+        base: &LayoutSpec,
+        parts: &[(std::ops::Range<usize>, LayoutSpec)],
+    ) -> Option<Vec<crate::PartLayout>> {
+        // As for plain text: the labels first, if they take the source and
+        // every part.
+        #[cfg(feature = "opentype-shaping")]
+        if let Some(cache) = &self.bidi_labels {
+            if cache.layout(self, source, base, None).is_some() {
+                if let Some(shaped) = cache.layout_parts(self, source, parts) {
+                    return Some(shaped);
+                }
+            }
         }
+        crate::system_layout::layout_parts(self, source, base, parts)
+    }
+
+    fn attach_system_fonts(&self, provider: Arc<dyn SystemFonts>) {
+        if self.system.attach(provider) {
+            self.refresh_revision();
+        }
+    }
+
+    fn set_language(&self, language: Option<&str>) {
+        if self.system.set_language(language) {
+            self.refresh_revision();
+        }
+    }
+
+    fn set_missing_glyph_hook(&self, hook: MissingGlyphHook) {
+        self.system.set_hook(hook);
+        // So that text laid out before is named again.
+        self.layouts.clear();
+    }
+
+    fn system_line_breaks(&self, paragraph: &str) -> Arc<Vec<usize>> {
+        crate::system_layout::line_breaks(self, paragraph)
+    }
+
+    fn is_fallback_of(&self, face: FontId, primary: FontId) -> bool {
+        self.is_system_face(face) || self.fallback.chain(primary).contains(&face)
+    }
+
+    fn is_system_face(&self, font_id: FontId) -> bool {
+        self.system.face_key(font_id).is_some()
+    }
+
+    fn has_system_fonts(&self) -> bool {
+        self.system.is_attached()
+    }
+
+    fn system_picture(&self, font_id: FontId, glyph: u32, size_px: u32) -> Option<SystemPicture> {
+        self.system.picture(font_id, glyph, size_px)
     }
 
     fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
         // Fallible: an unknown id is rejected with TextError, never routed to a
         // provider fallback by accident.
-        let record = self
-            .registry
-            .reverse
-            .get(&key.font_id)
-            .ok_or(TextError::UnknownFont(key.font_id))?;
+        let Some(record) = self.registry.reverse.get(&key.font_id) else {
+            return Err(match self.system.face_key(key.font_id) {
+                Some(_) => TextError::UnsupportedRaster,
+                None => TextError::UnknownFont(key.font_id),
+            });
+        };
         // Dispatch by the stored local id; the public key is passed through
         // unchanged (the router does not reconstruct a local FontId).
         self.providers[record.provider_id.0].rasterize_local(record.local, &key)
@@ -1358,11 +1474,9 @@ impl TextSystem for CompositeTextSystem {
         // Fallible: route through the reverse map to the owning provider. An
         // unknown id is rejected with TextError::UnknownFont, distinct from a
         // routed provider's TextError::UnsupportedOutline.
-        let record = self
-            .registry
-            .reverse
-            .get(&key.font_id)
-            .ok_or(TextError::UnknownFont(key.font_id))?;
+        let Some(record) = self.registry.reverse.get(&key.font_id) else {
+            return self.system.outline(key);
+        };
         self.providers[record.provider_id.0].outline_local(record.local, key)
     }
 

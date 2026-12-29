@@ -6,6 +6,7 @@ use std::{
 };
 
 use mikui_core::{
+    components::overlay::{AnchorAlign, PanelPosition},
     geometry::{Point, Rect, Size},
     headless::{menu_list::MenuListItem, Dropdown, Focusable, KeyboardInteractable},
     input::Key,
@@ -286,6 +287,16 @@ impl Popup {
         viewport: Size,
         align_left: bool,
     ) -> Result<Rect, JsValue> {
+        if side == Side::Bottom {
+            // Left-aligned, or centred on the trigger.
+            let align = if align_left {
+                AnchorAlign::Start
+            } else {
+                AnchorAlign::Center
+            };
+            let position = PanelPosition::new(side, align, 4.0);
+            return place_menu(&self.element, anchor, position, viewport);
+        }
         let anchor = anchor.get_bounding_client_rect();
         let content = self.element.get_bounding_client_rect();
         let content_size = Size::new(content.width() as f32, content.height() as f32);
@@ -312,6 +323,41 @@ impl Popup {
             .set_property("top", &format!("{}px", rect.origin.y))?;
         Ok(rect)
     }
+}
+
+/// Place a menu against its trigger and cut it to the height left there.
+pub(crate) fn place_menu(
+    menu: &HtmlElement,
+    trigger: &HtmlElement,
+    mut position: PanelPosition,
+    viewport: Size,
+) -> Result<Rect, JsValue> {
+    let style = menu.style();
+    let anchor = trigger.get_bounding_client_rect();
+    let anchor = Rect::new(
+        Point::new(anchor.x() as f32, anchor.y() as f32),
+        Size::new(anchor.width() as f32, anchor.height() as f32),
+    );
+    position.limit_height = true;
+    let place = |height: f32| {
+        let width = menu.get_bounding_client_rect().width() as f32;
+        let frame = Rect::new(Point::ZERO, viewport);
+        position.place(anchor, Size::new(width, height), frame).rect
+    };
+    let limit = |height: f32| style.set_property("max-height", &format!("{height}px"));
+    style.set_property("box-sizing", "border-box")?;
+    style.set_property("overflow-y", "auto")?;
+    // The last limit stays while measuring: to lift it would move the reader's
+    // place in the list, and a scroll places the menu again. The hidden part is
+    // in whole pixels, so allow one more: the box stops at its content.
+    let cut = (menu.scroll_height() - menu.client_height()).max(0);
+    let natural = menu.get_bounding_client_rect().height() as f32 + cut as f32;
+    limit(place(natural + 1.0).size.height)?;
+    let rect = place(menu.get_bounding_client_rect().height() as f32);
+    limit(rect.size.height)?;
+    style.set_property("left", &format!("{}px", rect.origin.x))?;
+    style.set_property("top", &format!("{}px", rect.origin.y))?;
+    Ok(rect)
 }
 
 struct Projection {

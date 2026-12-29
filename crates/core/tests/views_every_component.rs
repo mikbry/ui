@@ -601,6 +601,12 @@ fn cases() -> Vec<Case> {
             },
             pick_day,
         ),
+        // A row has no state of its own: a pick is the Calendar's.
+        case("CalendarPresets", |v, a| {
+            let mut calendar = Calendar::new(date(2)).preset(pick(a, "a", "b"), date(9));
+            let presets = calendar.preset_row();
+            v.child(calendar).child(presets)
+        }),
         used(
             "Carousel",
             |v, a| {
@@ -1659,6 +1665,7 @@ fn every_constructor_reports_the_line_that_called_it() {
         ButtonGroup::new().input(TextField::new(""))
     );
     at!("Calendar", Calendar::new(date(1)));
+    at!("CalendarPresets", Calendar::new(date(1)).preset_row());
     at!("Card", Card::new());
     at!("Card", Card::default());
     at!("Carousel", Carousel::new(press("a"), press("b")));

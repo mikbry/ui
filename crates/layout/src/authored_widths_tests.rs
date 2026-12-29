@@ -408,3 +408,73 @@ fn a_square_button_keeps_its_side() {
     };
     assert_eq!(width, 38.0);
 }
+
+#[test]
+fn a_full_width_box_starts_from_the_whole_row_and_shrinks_by_that_basis() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, "flex gap-5 w-80");
+    let full = view(&mut tree, row, "w-full flex flex-col");
+    bar(&mut tree, full, "w-20");
+    let fixed = view(&mut tree, row, "w-32 flex flex-col");
+    bar(&mut tree, fixed, "w-10");
+    // 320 and 128 share the 148 px that are missing.
+    assert_eq!(widths(&tree, 800.0, &[full, fixed]), [214.0, 86.0]);
+}
+
+/// Fields that cannot go below 92 px, as a browser's time field.
+struct FlooredFields;
+
+impl LeafMeasure for FlooredFields {
+    fn measure_text(
+        &self,
+        content: &str,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_text(content, variant, style, width)
+    }
+
+    fn measure_button(
+        &self,
+        label: &str,
+        variant: ButtonVariant,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_button(label, variant, style, width)
+    }
+
+    fn measure_text_field(
+        &self,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+        width: Option<f32>,
+    ) -> Measured {
+        Boxes.measure_text_field(value, placeholder, style, width)
+    }
+
+    fn text_field_min_width(
+        &self,
+        _: &mikui_runtime::TextFieldProps,
+        _: &ResolvedStyle,
+    ) -> Option<f32> {
+        Some(92.0)
+    }
+}
+
+#[test]
+fn a_shrinking_column_stops_at_its_fields_own_floor() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, "flex gap-5 w-80");
+    let full = view(&mut tree, row, "w-full flex flex-col");
+    let fixed = view(&mut tree, row, "w-32 flex flex-col");
+    tree.push_text_field(fixed, "10:30:00", "", "w-full", false, false, None)
+        .unwrap();
+    let layout = compute_layout(&tree, Size::new(800.0, 600.0), &FlooredFields);
+    let widths = [full, fixed].map(|id| layout.get(id).unwrap().size.width.round());
+    assert_eq!(widths, [208.0, 92.0]);
+}

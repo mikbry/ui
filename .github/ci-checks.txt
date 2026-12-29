@@ -49,6 +49,20 @@ run test: cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter crates/graphic
 run test: timeout 30 dbus-run-session -- "$RUNNER_TEMP/bridge-tests"
 run test: cargo test --locked -p mikui-graphics --all-features --lib accessibility
 run test: cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
+run test: set -euo pipefail
+run test: sudo apt-get update
+run test: sudo apt-get install -y --no-install-recommends libfontconfig1 libfreetype6 libharfbuzz0b libthai0 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+run test: cargo test --locked -p mikui-native --lib | tee native-lib.log
+run test: cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+run test: cargo test --locked -p mikui-graphics --lib -- system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+run test: for log in native-lib.log system-text.log graphics-system-text.log; do
+run test: if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+run test: echo "::error::No test ran for $log."
+run test: exit 1
+run test: fi
+run test: done
+run test: grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+run test: grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
 run windows-uia: cargo fetch --locked
 run windows-uia: set -euo pipefail
 run windows-uia: cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
@@ -58,6 +72,19 @@ run windows-uia: echo "::error::Expected all thirty-nine Windows UIA and input m
 run windows-uia: exit 1
 run windows-uia: fi
 run windows-uia: cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state -- device
+run windows-uia: set -euo pipefail
+run windows-uia: cargo test --locked -p mikui-native --lib | tee native-lib.log
+run windows-uia: cargo test --locked -p mikui-native --test system_text -- --nocapture | tee system-text.log
+run windows-uia: cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- system_fonts:: system_text_tests:: app::plain_font:: | tee graphics-system-text.log
+run windows-uia: cargo test --locked -p components --test cli -- command_line_selects | tee components-cli.log
+run windows-uia: for log in native-lib.log system-text.log graphics-system-text.log components-cli.log; do
+run windows-uia: if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+run windows-uia: echo "::error::No test ran for $log."
+run windows-uia: exit 1
+run windows-uia: fi
+run windows-uia: done
+run windows-uia: grep -Fq 'system_fonts::tests::an_app_draws_other_scripts_and_emoji_with_no_setting ... ok' graphics-system-text.log
+run windows-uia: grep -Fq 'app::plain_font::tests::explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes ... ok' graphics-system-text.log
 run gpu-offscreen: sudo apt-get update
 run gpu-offscreen: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
 run gpu-offscreen: if ! sudo apt-get install -y --no-install-recommends vulkan-validationlayers; then
@@ -412,7 +439,8 @@ check bubble: node verify-bubble.mjs [webgpu]
 check button-canvas: node verify-button-canvas.mjs [webgpu]
 check canvas-text-input: node verify-canvas-text-input.mjs [webgpu]
 check device-loss: node verify-device-loss.mjs [webgpu]
-check calendar: node verify-calendar.mjs [webgpu]
+check calendar: node verify-calendar.mjs [webgpu-pointer]
+check calendar-layout: node verify-calendar-layout.mjs [webgpu]
 check card: node verify-card.mjs [webgpu]
 check carousel: node verify-carousel.mjs [webgpu]
 check chart: node verify-chart.mjs [webgpu]
@@ -458,6 +486,13 @@ check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]
+check panel-placement-popover: node verify-panel-placement.mjs popover [webgpu-pointer]
+check panel-placement-dropdown-menu: node verify-panel-placement.mjs dropdown-menu [webgpu-pointer]
+check panel-placement-combobox: node verify-panel-placement.mjs combobox [webgpu-pointer]
+check panel-placement-select: node verify-panel-placement.mjs select [webgpu-pointer]
+check panel-placement-hover-card: node verify-panel-placement.mjs hover-card [webgpu-pointer]
+check panel-placement-date-picker: node verify-panel-placement.mjs date-picker [webgpu-pointer]
+check panel-placement-kbd: node verify-panel-placement.mjs kbd [webgpu-pointer]
 check popover: node verify-popover.mjs [webgpu]
 check progress: node verify-progress.mjs [webgpu]
 check questionnaire: node verify-questionnaire.mjs [webgpu]

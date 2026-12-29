@@ -67,6 +67,9 @@ pub struct Mikui {
     /// `Mikui::run`, so this field is legitimately write-only there today.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     text_system: Option<Arc<dyn TextSystem>>,
+    /// Given to the app by [`Mikui::into_app`].
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    language: Option<String>,
     /// Optional `FontId` component text should route through the Slug lane
     /// against (#311), set via [`Mikui::with_slug_font`]. Threaded into the
     /// `WgpuApp` on `.run()` alongside `text_system` — the two travel
@@ -155,6 +158,7 @@ impl Mikui {
             core: Some(mikui_core::components::Mikui::new()),
             registry: Some(WgpuRendererRegistry::with_defaults()),
             text_system: None,
+            language: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -184,6 +188,7 @@ impl Mikui {
             core: Some(core),
             registry: Some(WgpuRendererRegistry::with_defaults()),
             text_system: None,
+            language: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -222,6 +227,7 @@ impl Mikui {
             core: Some(core),
             registry: Some(WgpuRendererRegistry::with_defaults()),
             text_system: Some(text_system),
+            language: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -336,6 +342,14 @@ impl Mikui {
         self.slug_font_id_bold = bold_font_id;
         self.slug_font_id_medium = medium_font_id;
         Ok(self)
+    }
+
+    /// The application's language (BCP 47, such as `"ja"`); see
+    /// [`WgpuApp::language`]. With the default fonts it is one setting for the
+    /// process.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
     }
 
     /// Start on the built-in 5×7 bitmap face instead of the default Lato
@@ -464,6 +478,7 @@ impl Mikui {
             core: None,
             registry: None,
             text_system: None,
+            language: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -646,6 +661,9 @@ impl Mikui {
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
             app.set_vibrancy(self.vibrancy);
+            if let Some(language) = self.language.take() {
+                app.set_language(Some(&language));
+            }
             apply_window(app, self.window_title.take(), self.window_size)
         } else {
             let mut app = self.app;
@@ -665,6 +683,9 @@ impl Mikui {
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
             app.set_vibrancy(self.vibrancy);
+            if let Some(language) = self.language.take() {
+                app.set_language(Some(&language));
+            }
             apply_window(app, self.window_title.take(), self.window_size)
         }
     }

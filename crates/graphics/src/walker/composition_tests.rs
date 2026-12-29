@@ -478,3 +478,57 @@ fn composing_right_to_left_and_mixed_text_is_underlined_where_it_shows() {
         );
     }
 }
+
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+#[test]
+fn a_combobox_shows_composing_japanese_of_a_font_of_the_system() {
+    use mikui_core::components::Combobox;
+
+    let (system, _) = crate::editor_line_tests::scripted();
+    let mut core = Mikui::new().child(Combobox::new("Fruit").item("Apple"));
+    let tree = core.tree_mut();
+    let combobox = tree
+        .nodes()
+        .find(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "combobox")
+        })
+        .map(|node| node.id)
+        .expect("a combobox");
+    // As a native window gives a Combobox its editor.
+    tree.push_text_field(combobox, "", "", "", false, false, None)
+        .expect("an editor");
+    let editor = focus_editor(&mut core, 0);
+    let mut carets = Vec::new();
+    for text in ["に", "にほ", "日本"] {
+        core.tree_mut()
+            .set_text_field_state(editor, text, text.len(), None, "", false);
+        let walk = Walk {
+            composing: mark(editor, 0, text.len()),
+            offsets: &HashMap::new(),
+            caret_visible: true,
+        };
+        let out = walk.run_with(core.tree_mut(), &system);
+        assert!(out.scene.primitives.iter().any(|primitive| matches!(
+            primitive,
+            Primitive::Text(painted) if painted.content == text
+        )));
+        let lines = underlines(&out);
+        assert_eq!(lines.len(), 1, "{text}");
+        let caret = out.caret_rect.expect("a caret");
+        assert!(
+            (lines[0].width_end() - caret.origin.x).abs() < 0.01,
+            "{text}"
+        );
+        // One em, 14 pixels here, for each character of the system's font.
+        let width = lines[0].size.width;
+        assert!(
+            width >= text.chars().count() as f32 * 13.0,
+            "{text} {width}"
+        );
+        carets.push((caret.origin.y, caret.size.height));
+    }
+    assert!(
+        carets.windows(2).all(|pair| pair[0] == pair[1]),
+        "{carets:?}"
+    );
+}

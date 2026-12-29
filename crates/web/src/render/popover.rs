@@ -5,7 +5,7 @@ use std::{
 };
 
 use mikui_core::{
-    components::popover::{place, Parts},
+    components::popover::{place_popup, Parts},
     geometry::{Point, Rect, Size},
     overlay::{OverlayBinding, OverlayStack, PopoverState},
 };
@@ -58,7 +58,7 @@ impl Projection {
         style.set_property("max-height", &format!("{height}px"))?;
         let anchor = self.trigger.get_bounding_client_rect();
         let popup = self.panel.get_bounding_client_rect();
-        let mut rect = place(
+        let mut rect = place_popup(
             Rect::new(
                 Point::new((anchor.x() - x) as f32, (anchor.y() - y) as f32),
                 Size::new(anchor.width() as f32, anchor.height() as f32),

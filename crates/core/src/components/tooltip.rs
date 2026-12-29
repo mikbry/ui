@@ -53,7 +53,7 @@ impl LowerToTree for ShortcutTooltip {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let _origin = self.origin.enter();
-        use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
+        use mikui_runtime::view_geometry::{ElementAttributes, InlinePadding, ViewGeometry};
 
         let recipe = mikui_style::tooltip::tooltip();
         let root = tree.push_view(parent, recipe.root)?;
@@ -94,6 +94,17 @@ impl LowerToTree for ShortcutTooltip {
                     padding: Some(recipe.padding),
                     gap: Some(recipe.gap),
                     ..Default::default()
+                },
+            );
+            tree.set_presentation(
+                panel,
+                InlinePadding {
+                    start: recipe.caption_padding,
+                    end: if self.keys.is_some() {
+                        recipe.padding
+                    } else {
+                        recipe.caption_padding
+                    },
                 },
             );
             tree.push_text(
@@ -352,6 +363,29 @@ pub fn content(props: &Value) -> &str {
 mod tests {
     use super::*;
     use crate::components::Mikui;
+
+    #[test]
+    fn a_caption_stands_further_from_its_edge_than_keys_do() {
+        use mikui_runtime::view_geometry::InlinePadding;
+
+        let save = || Button::new("Save");
+        for (hint, end) in [
+            (
+                Tooltip::shortcut(save(), "Save", KbdGroup::new().key("S")),
+                6,
+            ),
+            (Tooltip::description(save(), "Save"), 12),
+        ] {
+            let app = Mikui::new().child(hint);
+            let tree = app.tree();
+            let root = tree.get(tree.root()).unwrap().children[0];
+            let panel = tree.get(root).unwrap().children[1];
+            assert_eq!(
+                tree.presentation::<InlinePadding>(panel),
+                Some(&InlinePadding { start: 12, end })
+            );
+        }
+    }
 
     #[test]
     fn shared_builder_preserves_the_existing_controlled_wgpu_schema() {

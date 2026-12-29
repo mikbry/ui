@@ -23,7 +23,7 @@ use self::table::{
 };
 use super::cmap::UnicodeCmap;
 use super::{bounds_of, SfntError, TableRecord};
-use crate::outline::{GlyphOutline, OutlineCommand};
+use crate::outline::{cubic_to_quadratics, GlyphOutline, OutlineCommand};
 
 const MALFORMED_CFF_TABLE: SfntError = SfntError::Malformed("CFF table");
 const MALFORMED_FD_SELECT: SfntError = SfntError::Malformed("CFF FDSelect");
@@ -675,10 +675,6 @@ fn compose(outer: Matrix, inner: Matrix) -> Matrix {
 
 type Point = [f64; 2];
 
-/// Deepest cubic subdivision. Each level halves the parameter range and cuts
-/// the error bound by 8, so real outlines settle within a handful of levels;
-/// this only stops hostile ones. A curve emits at most `2^depth` quadratics.
-const MAX_SUBDIVISION_DEPTH: u32 = 12;
 /// Most commands one glyph may emit.
 const MAX_COMMANDS: usize = 1 << 16;
 /// Largest font-unit coordinate, so every `f32` cast stays finite.
@@ -714,48 +710,22 @@ impl QuadraticPen {
         }
     }
 
-    fn approximate_cubic(&mut self, points: [Point; 4], depth: u32) {
-        let [start, first, second, end] = points;
-        if self.failed {
-            return;
-        }
+    fn approximate_cubic(&mut self, points: [Point; 4]) {
         // Rejects NaN and infinity too, which would defeat the tolerance test.
-        if !points.into_iter().all(Self::valid) {
+        if self.failed || !points.into_iter().all(Self::valid) {
             self.failed = true;
             return;
         }
-        // Match the endpoints and midpoint. Degree-elevating the quadratic
-        // gives inner control deltas of ±(P0 - 3P1 + 3P2 - P3) / 6.
-        // The convex hull of these deltas bounds the error at every t.
-        let delta: Point =
-            std::array::from_fn(|i| (start[i] - 3.0 * first[i] + 3.0 * second[i] - end[i]) / 6.0);
-        if depth >= MAX_SUBDIVISION_DEPTH || delta[0].hypot(delta[1]) <= self.tolerance {
-            let [cx, cy] = std::array::from_fn::<_, 2, _>(|i| {
-                (3.0 * (first[i] + second[i]) - start[i] - end[i]) / 4.0
-            });
+        let tolerance = self.tolerance;
+        cubic_to_quadratics(points, tolerance, &mut |[cx, cy], end| {
             self.push(OutlineCommand::QuadTo {
                 cx: cx as f32,
                 cy: cy as f32,
                 x: end[0] as f32,
                 y: end[1] as f32,
             });
-            return;
-        }
-
-        // De Casteljau subdivision reduces each half's error bound by 1/8.
-        let a = midpoint(start, first);
-        let b = midpoint(first, second);
-        let c = midpoint(second, end);
-        let left = midpoint(a, b);
-        let right = midpoint(b, c);
-        let middle = midpoint(left, right);
-        self.approximate_cubic([start, a, left, middle], depth + 1);
-        self.approximate_cubic([middle, right, c, end], depth + 1);
+        });
     }
-}
-
-fn midpoint(a: Point, b: Point) -> Point {
-    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
 }
 
 impl Sink for QuadraticPen {
@@ -787,10 +757,7 @@ impl Sink for QuadraticPen {
 
     fn curve_to(&mut self, c1: Point, c2: Point, end: Point) {
         let end = self.font_point(end);
-        self.approximate_cubic(
-            [self.current, self.font_point(c1), self.font_point(c2), end],
-            0,
-        );
+        self.approximate_cubic([self.current, self.font_point(c1), self.font_point(c2), end]);
         self.current = end;
     }
 
@@ -804,7 +771,7 @@ impl Sink for QuadraticPen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::OutlineBounds;
+    use crate::outline::{OutlineBounds, MAX_SUBDIVISION_DEPTH};
 
     // ---- A minimal CFF writer, so each structural case is a few lines. ----
 

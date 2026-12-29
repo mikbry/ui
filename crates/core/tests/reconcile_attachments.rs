@@ -55,6 +55,8 @@ fn the_attached_types_are_the_reviewed_ones() {
         BTreeSet::from([
             "AnchorSpec",
             "Binding",
+            // No ids.
+            "CollisionRule",
             "Control",
             "ElementAttributes",
             "Elevation",

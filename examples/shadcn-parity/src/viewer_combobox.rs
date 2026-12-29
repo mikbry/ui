@@ -2,7 +2,9 @@
 
 use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Text, View};
 
-use super::{viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized};
+use super::{
+    viewer_browser_widths::FIELD, viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized,
+};
 
 const FRAMEWORKS: [&str; 5] = ["Next.js", "SvelteKit", "Nuxt.js", "Remix", "Astro"];
 const COUNTRIES: [(&str, &str, &str); 19] = [
@@ -83,11 +85,18 @@ fn framework() -> Combobox {
     combo("Framework", &FRAMEWORKS).placeholder("Select a framework")
 }
 
-fn demo() -> Combobox {
-    framework()
+// The reference's field is as wide as its input, which the browser decides.
+fn field(control: Combobox) -> View {
+    View::new()
+        .class(format!("{FIELD} w-64 flex flex-col"))
+        .child(control.class("w-full"))
 }
-fn basic() -> Combobox {
-    framework()
+
+fn demo() -> View {
+    field(framework())
+}
+fn basic() -> View {
+    field(framework())
 }
 
 fn multiple() -> Combobox {
@@ -102,11 +111,11 @@ fn multiple() -> Combobox {
         })
 }
 
-fn clear() -> Combobox {
-    framework().value(0).appearance(ComboboxAppearance {
+fn clear() -> View {
+    field(framework().value(0).appearance(ComboboxAppearance {
         clearable: true,
         ..nova()
-    })
+    }))
 }
 
 fn timezone() -> Combobox {
@@ -122,37 +131,39 @@ fn timezone() -> Combobox {
     )
 }
 
-fn groups() -> Combobox {
-    timezone()
+fn groups() -> View {
+    field(timezone())
 }
 
-fn custom() -> Combobox {
-    COUNTRIES.into_iter().fold(
-        combo("Country", &[])
-            .placeholder("Search countries...")
-            .empty_message("No countries found."),
-        |control, (code, country, region)| {
-            control.described_item(country, format!("{region} ({code})"))
-        },
+fn custom() -> View {
+    field(
+        COUNTRIES.into_iter().fold(
+            combo("Country", &[])
+                .placeholder("Search countries...")
+                .empty_message("No countries found."),
+            |control, (code, country, region)| {
+                control.described_item(country, format!("{region} ({code})"))
+            },
+        ),
     )
 }
 
-fn invalid() -> Combobox {
-    framework().appearance(ComboboxAppearance {
+fn invalid() -> View {
+    field(framework().appearance(ComboboxAppearance {
         invalid: true,
         ..nova()
-    })
+    }))
 }
 
-fn disabled() -> Combobox {
-    framework().disabled(true)
+fn disabled() -> View {
+    field(framework().disabled(true))
 }
 
-fn auto_highlight() -> Combobox {
-    framework().appearance(ComboboxAppearance {
+fn auto_highlight() -> View {
+    field(framework().appearance(ComboboxAppearance {
         auto_highlight: true,
         ..nova()
-    })
+    }))
 }
 
 fn popup() -> Combobox {

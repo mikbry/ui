@@ -12,7 +12,7 @@
 //! [`text_field`] itself is unchanged and stays display-only.
 //!
 //! Caret/selection/composing-underline x-positions come from real glyph
-//! measurement (#351, via [`glyph_offsets`]) against the same `&dyn
+//! measurement (#351, via [`EditorLine`]) against the same `&dyn
 //! TextSystem` + `FontId` the caller's render pass paints the value text
 //! with — not the flat `font_size_px * 0.5` per-char guess this module used
 //! before #182 (exact measurement) landed. Measured **unwrapped**
@@ -23,15 +23,16 @@
 //! may ellipsize/clip it and this module's offsets drift from the painted
 //! glyphs; a known, narrow gap (not addressed here) rather than the
 //! systemic flat-approximation one.
+use crate::editor_line::EditorLine;
 use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
-use crate::text_selection::{SourceCluster, TextLines};
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_core::headless::word_range;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
+pub(crate) use crate::editor_line::glyph_offsets;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: CornerRadii) {
     if style.stroke_width == 0.0 && style.fill.a == 0.0 {
@@ -51,139 +52,8 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: Co
     );
 }
 
-/// Byte offset → x-offset (from the text box's own origin) for every char
-/// boundary in `text`, laid out once under `text_system`/`font_id` so the
-/// three [`text_field_editable`] call sites (selection start/end,
-/// composing-underline start/end, caret) can each index it instead of
-/// re-running layout.
-///
-/// Indexed by char count, not byte count: a [`mikui_text::LayoutGlyph::cluster`]
-/// counts chars into the source text (see `mikui-text`'s bitmap/composite
-/// providers), not bytes, so every byte offset this module receives is first
-/// converted via [`char_index`]. `offsets[n]` for `n` in `0..=text.chars().count()`
-/// is the x-offset immediately before the `n`-th char — `offsets[chars().count()]`
-/// is the position past the last char (where the caret sits at
-/// [`TextEditState::caret`]'s end-of-text value). Assumes the one-glyph-per-
-/// source-char contract every provider in this codebase holds for ordinary
-/// (non-ellipsized) text — true here because layout is unwrapped, so the
-/// `max_width_px`-gated ellipsis synthesis (#182) that would otherwise emit a
-/// glyph with no real `cluster` never triggers.
-///
-/// Strips a **leading** whitespace run before handing anything to
-/// `text_system`, recording every position up to and including it as `0.0`.
-/// The paint path lays the text out with a width, and both shipped providers
-/// then drop a line's leading whitespace; this unbounded layout may keep it
-/// (the composite provider does), which would put the caret away from the
-/// text it belongs to.
-///
-/// Exception: when the **entire** string is whitespace, `rest` below is
-/// empty and this falls back to a sentinel-prefixed measurement rather
-/// than collapsing every position to `0.0` (#446 follow-up, codex review)
-/// — see that branch's own doc for why.
-pub(crate) fn glyph_offsets(
-    text_system: &dyn TextSystem,
-    text: &str,
-    font_id: FontId,
-    text_style: &TextStyle,
-) -> Vec<f32> {
-    let char_count = text.chars().count();
-    let mut offsets = vec![0.0_f32; char_count + 1];
-    if text.is_empty() {
-        return offsets;
-    }
-
-    let spec = line_spec(font_id, text_style);
-
-    let leading_ws_chars = text.chars().take_while(|c| c.is_whitespace()).count();
-    let leading_ws_bytes: usize = text
-        .chars()
-        .take(leading_ws_chars)
-        .map(char::len_utf8)
-        .sum();
-    let rest = &text[leading_ws_bytes..];
-    if rest.is_empty() {
-        // Entirely whitespace (#446 follow-up, codex review): nothing
-        // paints — mirrors the empty line the paint path's own trim
-        // would collapse this down to — but a click must still resolve
-        // to a distinct, monotonically increasing offset per character
-        // so Home/End/Backspace/arrow-key behavior afterward is sane.
-        // Collapsing every position to the box origin, as this used to,
-        // made `caret_for_x`'s nearest-distance search always pick
-        // index 0 regardless of the click's actual x.
-        //
-        // Can't just measure `text` directly via `layout`/`wrap`
-        // (`wrap`'s own line-breaking trims a line's leading whitespace
-        // — see this function's own doc above — and would reduce an
-        // all-whitespace line to nothing, reproducing the exact bug
-        // this fixes) nor via `prepare` alone (a second codex review
-        // follow-up: `CompositeTextSystem` — the real-font provider
-        // that matters in production — doesn't override `prepare`, so
-        // the base `TextSystem` trait's default no-op falls through
-        // with zero shaped glyphs; `BitmapTextSystem` only happened to
-        // work because it does override it).
-        //
-        // Instead: prepend one non-whitespace sentinel char and measure
-        // *that* via the ordinary `layout` both branches already use —
-        // a leading sentinel means the line no longer starts with
-        // whitespace, so `wrap`'s leading-trim (which both providers'
-        // line-breakers apply unconditionally, regardless of width —
-        // see `wrap_paragraph`/`wrap_paragraph_by_width`) has nothing
-        // to trim. Every real character's own measured position then
-        // just needs shifting back by the sentinel's advance width to
-        // re-zero against `text`'s own origin rather than the padded
-        // string's.
-        let sentinel = 'x';
-        let padded = format!("{sentinel}{text}");
-        let padded_char_count = char_count + 1;
-        let mut padded_offsets = vec![0.0_f32; padded_char_count + 1];
-        let runs = text_system.layout(&padded, &spec, None);
-        for run in &runs {
-            for glyph in &run.glyphs {
-                let cluster = glyph.cluster as usize;
-                if cluster >= padded_char_count {
-                    continue;
-                }
-                let start = run.origin_x_px + glyph.x_px;
-                let end = start + glyph.x_advance_px;
-                padded_offsets[cluster] = start;
-                padded_offsets[cluster + 1] = padded_offsets[cluster + 1].max(end);
-            }
-        }
-        // `padded_offsets[1]` is where the sentinel ends and `text`'s
-        // own first character begins — the shift that re-zeroes every
-        // real position, discarding the sentinel's own entry
-        // (`padded_offsets[0]`) entirely.
-        let shift = padded_offsets[1];
-        for (char_idx, offset) in offsets.iter_mut().enumerate() {
-            *offset = padded_offsets[char_idx + 1] - shift;
-        }
-        return offsets;
-    }
-    let rest_char_count = char_count - leading_ws_chars;
-
-    let runs = text_system.layout(rest, &spec, None);
-    for run in &runs {
-        for glyph in &run.glyphs {
-            let cluster = glyph.cluster as usize;
-            if cluster >= rest_char_count {
-                // Out-of-range sentinel (#182's synthesized-glyph contract) —
-                // never produced here since `max_width_px: None` above never
-                // triggers ellipsis synthesis, but guard against it rather
-                // than panic on a future layout-provider change.
-                continue;
-            }
-            let char_idx = leading_ws_chars + cluster;
-            let start = run.origin_x_px + glyph.x_px;
-            let end = start + glyph.x_advance_px;
-            offsets[char_idx] = start;
-            offsets[char_idx + 1] = offsets[char_idx + 1].max(end);
-        }
-    }
-    offsets
-}
-
 /// The layout of one unwrapped line of an editor.
-fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
+pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
     LayoutSpec {
         font_id,
         font_generation: 0,
@@ -198,8 +68,8 @@ fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
 }
 
 /// The left and right of each underline of `start..end` in one line, from the
-/// line's own start. Right-to-left text is found where it shows, as a selection
-/// is, and can take several; else it is one, between the two carets.
+/// line's own start. Text laid out in clusters is found where it shows, as a
+/// selection is, and can take several; else it is one, between the two carets.
 pub(crate) fn composing_spans(
     text_system: &dyn TextSystem,
     text: &str,
@@ -207,43 +77,10 @@ pub(crate) fn composing_spans(
     text_style: &TextStyle,
     (start, end): (usize, usize),
 ) -> Vec<(f32, f32)> {
-    if start < end {
-        let spec = line_spec(font_id, text_style);
-        let (runs, clusters) = text_system.layout_with_clusters(text, &spec, None);
-        if let Some(clusters) = clusters {
-            let clusters: Vec<_> = clusters
-                .iter()
-                .map(|cluster| SourceCluster {
-                    bytes: cluster.bytes.clone(),
-                    level: cluster.level,
-                })
-                .collect();
-            let lines = TextLines::with_clusters(text, &runs, spec.line_height_px, &clusters);
-            let spans: Vec<_> = lines
-                .highlight(start..end)
-                .iter()
-                .map(|area| (area.origin.x, area.width_end()))
-                .collect();
-            if !spans.is_empty() {
-                return spans;
-            }
-        }
-    }
-    let offsets = glyph_offsets(text_system, text, font_id, text_style);
-    let x = |byte: usize| offsets[char_index(text, byte)];
-    vec![(x(start), x(end))]
+    EditorLine::measure(text_system, text, font_id, text_style).spans(start, end)
 }
 
-/// `offsets[char_index(text, byte_idx)]` — the real x-offset for a byte
-/// offset into `text`, converting via char count the same way the pre-#351
-/// `approx_x_offset` did (byte offsets from [`TextEditState`] are always on
-/// char boundaries, so counting chars up to `byte_idx` is exact, never an
-/// approximation in its own right).
-fn char_index(text: &str, byte_idx: usize) -> usize {
-    text[..byte_idx].chars().count()
-}
-
-/// Inverse of [`char_index`]: the byte offset of the `char_idx`-th char
+/// Inverse of counting characters: the byte offset of the `char_idx`-th char
 /// boundary in `text` — `text.chars().count()` itself maps to `text.len()`,
 /// the end-of-text position every call site here already treats as valid.
 pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
@@ -282,10 +119,7 @@ pub fn caret_for_x(
         color: style.text_color,
         ..style.text_style
     };
-    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
-    let relative_x = x - text_rect.origin.x;
-
-    byte_index_for_char(text, nearest_caret_column(&offsets, relative_x))
+    EditorLine::measure(text_system, text, font_id, &text_style).caret_at(x - text_rect.origin.x)
 }
 
 /// Resolve a point on one line to its closest source-character boundary.
@@ -344,13 +178,8 @@ pub fn word_click_byte_at_x(
         color: style.text_color,
         ..style.text_style
     };
-    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
-    let relative_x = x - text_rect.origin.x;
-    let char_count = offsets.len() - 1;
-    let char_idx = (0..char_count)
-        .find(|&i| relative_x < offsets[i + 1])
-        .unwrap_or(char_count - 1);
-    byte_index_for_char(text, char_idx)
+    EditorLine::measure(text_system, text, font_id, &text_style)
+        .character_at(x - text_rect.origin.x)
 }
 
 /// #571: the byte range of the "word" — or, symmetrically, the
@@ -452,15 +281,14 @@ pub(crate) fn text_field_with_edges(
         ..style.text_style
     };
     let text = state.text();
-    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
+    let line = EditorLine::measure(text_system, text, font_id, &text_style);
     // Clamped to the text box's own right edge (#351 review follow-up):
     // once the value overflows `text_rect` (the one edge case the module
     // doc flags — unwrapped measurement here vs. the real paint pass's
     // width-clamped/ellipsized layout), an unclamped x would paint the
     // caret/selection/underline past the input's own border.
     let max_x = text_rect.origin.x + text_rect.size.width;
-    let x_for =
-        |byte_idx: usize| (text_rect.origin.x + offsets[char_index(text, byte_idx)]).min(max_x);
+    let x_for = |byte_idx: usize| (text_rect.origin.x + line.x(byte_idx)).min(max_x);
 
     // #504 sixth follow-up review, fourth round: `highlight_rect`'s edges
     // flow through *unrounded* — true fractional logical coordinates, not
@@ -474,14 +302,23 @@ pub(crate) fn text_field_with_edges(
     // `CLIP_MARGIN` arithmetic numerically exact) would both double-snap
     // and throw away the sub-pixel selection boundary entirely.
     let selection = clause.or_else(|| state.selection());
-    let highlight_rect = selection.map(|(start, end)| {
-        let x0 = x_for(start);
-        let x1 = x_for(end);
-        Rect::new(
-            Point::new(x0, text_rect.origin.y),
-            Size::new((x1 - x0).max(0.0), text_rect.size.height),
-        )
-    });
+    // Mixed directions can show one selection in several places.
+    let highlights: Vec<Rect> = selection
+        .map(|(start, end)| {
+            line.spans(start, end)
+                .into_iter()
+                .map(|(left, right)| {
+                    let x0 = (text_rect.origin.x + left).min(max_x);
+                    let x1 = (text_rect.origin.x + right).min(max_x);
+                    Rect::new(
+                        Point::new(x0, text_rect.origin.y),
+                        Size::new((x1 - x0).max(0.0), text_rect.size.height),
+                    )
+                })
+                .filter(|r| r.size.width > 0.0 && r.size.height > 0.0)
+                .collect()
+        })
+        .unwrap_or_default();
 
     // #504 sixth follow-up review: the structural fix replacing three
     // rounds of per-glyph-type special-casing (ellipsis all-or-nothing,
@@ -518,59 +355,71 @@ pub(crate) fn text_field_with_edges(
     // own far/near edge is the *same* snapped value the selected pass
     // uses, so whichever one the ancestor's box doesn't already exclude
     // picks it up.
-    match highlight_rect.filter(|r| r.size.width > 0.0 && r.size.height > 0.0) {
-        Some(highlight_rect) => {
+    // With several rectangles, the plain passes also fill the gaps between
+    // them, and the others are painted for each.
+    match (highlights.first(), highlights.last()) {
+        (Some(&first), Some(&last)) => {
             use crate::types::SelectionPass;
 
-            scene.push_selection_pass(highlight_rect, SelectionPass::PlainLeft);
+            scene.push_selection_pass(first, SelectionPass::PlainLeft);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_selection_pass(highlight_rect, SelectionPass::PlainRight);
+            scene.push_selection_pass(last, SelectionPass::PlainRight);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_selection_pass(highlight_rect, SelectionPass::Top);
-            label(scene, text_rect, text, text_style);
-            scene.pop_clip();
+            for gap in highlights.windows(2) {
+                scene.push_selection_pass(gap[0], SelectionPass::PlainRight);
+                scene.push_selection_pass(gap[1], SelectionPass::PlainLeft);
+                label(scene, text_rect, text, text_style);
+                scene.pop_clip();
+                scene.pop_clip();
+            }
 
-            scene.push_selection_pass(highlight_rect, SelectionPass::Bottom);
-            label(scene, text_rect, text, text_style);
-            scene.pop_clip();
+            for &highlight_rect in &highlights {
+                scene.push_selection_pass(highlight_rect, SelectionPass::Top);
+                label(scene, text_rect, text, text_style);
+                scene.pop_clip();
 
-            scene.push_selection_pass(highlight_rect, SelectionPass::Selected);
-            // Oversized relative to `highlight_rect` (#504 sixth
-            // follow-up review, fourth round) so the GPU scissor — not
-            // this quad's own logical bounds — is the only thing that
-            // determines its visible pixel footprint: the Selected
-            // pass's own scissor is `highlight_rect`'s *snapped*
-            // physical box (Rule 2), which this quad's un-snapped
-            // logical edges would otherwise disagree with by a
-            // fractional pixel.
-            const OVERSIZE_MARGIN: f32 = 10_000.0;
-            scene.quad(Quad {
-                rect: Rect::new(
-                    Point::new(
-                        highlight_rect.origin.x - OVERSIZE_MARGIN,
-                        highlight_rect.origin.y - OVERSIZE_MARGIN,
+                scene.push_selection_pass(highlight_rect, SelectionPass::Bottom);
+                label(scene, text_rect, text, text_style);
+                scene.pop_clip();
+
+                scene.push_selection_pass(highlight_rect, SelectionPass::Selected);
+                // Oversized relative to `highlight_rect` (#504 sixth
+                // follow-up review, fourth round) so the GPU scissor — not
+                // this quad's own logical bounds — is the only thing that
+                // determines its visible pixel footprint: the Selected
+                // pass's own scissor is `highlight_rect`'s *snapped*
+                // physical box (Rule 2), which this quad's un-snapped
+                // logical edges would otherwise disagree with by a
+                // fractional pixel.
+                const OVERSIZE_MARGIN: f32 = 10_000.0;
+                scene.quad(Quad {
+                    rect: Rect::new(
+                        Point::new(
+                            highlight_rect.origin.x - OVERSIZE_MARGIN,
+                            highlight_rect.origin.y - OVERSIZE_MARGIN,
+                        ),
+                        Size::new(
+                            highlight_rect.size.width + 2.0 * OVERSIZE_MARGIN,
+                            highlight_rect.size.height + 2.0 * OVERSIZE_MARGIN,
+                        ),
                     ),
-                    Size::new(
-                        highlight_rect.size.width + 2.0 * OVERSIZE_MARGIN,
-                        highlight_rect.size.height + 2.0 * OVERSIZE_MARGIN,
-                    ),
-                ),
-                fill: style.selection_fill,
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
-            let selected_text_style = TextStyle {
-                color: style.selected_text_color,
-                ..text_style
-            };
-            label(scene, text_rect, text, selected_text_style);
-            scene.pop_clip();
+                    fill: style.selection_fill,
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+                let selected_text_style = TextStyle {
+                    color: style.selected_text_color,
+                    ..text_style
+                };
+                label(scene, text_rect, text, selected_text_style);
+                scene.pop_clip();
+            }
         }
-        None => label(scene, text_rect, text, text_style),
+        _ => label(scene, text_rect, text, text_style),
     }
 
     if let Some(range) = composing {

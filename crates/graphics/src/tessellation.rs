@@ -1119,7 +1119,18 @@ fn tessellate_icon(
             weight: FontWeight::Regular,
         },
     };
-    tessellate_text(triangles, &text, text_system, device_pixel_ratio);
+    // A placeholder is of the bitmap face; fonts of the system would draw it
+    // where this pass cannot.
+    if text_system.has_system_fonts() {
+        tessellate_text(
+            triangles,
+            &text,
+            &BitmapTextSystem::new(),
+            device_pixel_ratio,
+        );
+    } else {
+        tessellate_text(triangles, &text, text_system, device_pixel_ratio);
+    }
 }
 
 /// How many whole lines fit in a box, at least one. The slack absorbs float
