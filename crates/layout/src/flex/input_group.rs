@@ -11,6 +11,13 @@ pub(super) fn row(node: &Node) -> bool {
         )
 }
 
+fn icon(node: &Node) -> bool {
+    node.class
+        .raw()
+        .split_whitespace()
+        .any(|c| c == "input-group-addon-icon")
+}
+
 /// The side of a button sized as a square, such as an icon button.
 fn icon_side(button: &mikui_runtime::ButtonProps) -> Option<f32> {
     let size = button.details.as_ref()?.size?;
@@ -115,6 +122,9 @@ pub(super) fn layout(
             .any(|(id, _, _)| matches!(tree.get(*id).unwrap().kind, NodeKind::Button(_)))
         {
             metrics.button_inset
+        } else if slots.iter().all(|(id, _, _)| icon(tree.get(*id).unwrap())) {
+            // The border and the DOM's 8px margin.
+            9.0
         } else {
             13.0
         }

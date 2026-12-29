@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
 use mikui_runtime::{
-    view_geometry::ContentInsets, AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass,
+    view_geometry::{ContentInsets, JustifyEnd},
+    AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass,
 };
 
 use super::{Component, LowerToTree, LoweringRegistry, Text, ToggleGroup, ToggleGroupItem, View};
@@ -106,7 +107,8 @@ impl CardFooter {
         Self::default()
     }
 
-    /// Add utility classes. `p-*` replaces the default inset.
+    /// Add utility classes. `p-*` replaces the default inset, and `bg-*` the
+    /// default fill.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -567,14 +569,23 @@ fn lower_footer(
     } else {
         format!("p-{spacing}")
     };
+    let own_fill = footer
+        .class
+        .split_whitespace()
+        .any(|c| c.starts_with("bg-"));
+    let fill = if own_fill { SLOT } else { "bg-muted/50" };
     let class = format!(
-        "card-footer border-t bg-muted flex items-center {padding} {}",
+        "card-footer border-t {fill} flex items-center {padding} {}",
         footer.class
     );
     let id = tree.push_view(parent, class)?;
     slot(tree, id, "card-footer");
     if !own_padding {
         tree.set_presentation(id, mikui_style::element::SectionInset::All);
+    }
+    // The style has no `justify-end`, so the layout is told.
+    if footer.class.split_whitespace().any(|c| c == "justify-end") {
+        tree.set_presentation(id, JustifyEnd);
     }
     // The top border takes room, as in CSS.
     tree.set_presentation(
@@ -798,41 +809,42 @@ mod tests {
         }
     }
 
+    use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
+    use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+
+    struct Measure;
+    impl LeafMeasure for Measure {
+        fn measure_text(
+            &self,
+            _: &str,
+            _: TextVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_button(
+            &self,
+            _: &str,
+            _: ButtonVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_text_field(
+            &self,
+            _: &str,
+            _: &str,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+    }
+
     #[test]
     fn a_card_without_padding_has_the_size_of_its_content() {
-        use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
-        use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
-
-        struct Measure;
-        impl LeafMeasure for Measure {
-            fn measure_text(
-                &self,
-                _: &str,
-                _: TextVariant,
-                _: &ResolvedStyle,
-                _: Option<f32>,
-            ) -> Measured {
-                Measured::new(0., 0.)
-            }
-            fn measure_button(
-                &self,
-                _: &str,
-                _: ButtonVariant,
-                _: &ResolvedStyle,
-                _: Option<f32>,
-            ) -> Measured {
-                Measured::new(0., 0.)
-            }
-            fn measure_text_field(
-                &self,
-                _: &str,
-                _: &str,
-                _: &ResolvedStyle,
-                _: Option<f32>,
-            ) -> Measured {
-                Measured::new(0., 0.)
-            }
-        }
         let app = Mikui::new().child(
             View::new().class("flex items-start").child(
                 Card::new()
@@ -854,5 +866,41 @@ mod tests {
         // The gap above the footer, then its border and inset.
         assert_eq!(footer.size.height, 1. + 16. + 40. + 16.);
         assert_eq!(card.size.height, 80. + 16. + footer.size.height);
+    }
+
+    #[test]
+    fn a_callers_background_replaces_the_footers_fill() {
+        for (class, fills) in [
+            ("", vec!["bg-muted/50"]),
+            ("border-t bg-card", vec!["bg-card"]),
+        ] {
+            let app = Mikui::new().child(composed("", "", Some(class)));
+            let tree = app.tree();
+            let raw = tree.get(part(tree, "card-footer")).unwrap().class.raw();
+            let found: Vec<_> = raw
+                .split_whitespace()
+                .filter(|token| token.starts_with("bg-"))
+                .collect();
+            assert_eq!(found, fills, "{class}");
+        }
+    }
+
+    #[test]
+    fn a_footers_justify_end_puts_its_children_at_the_end() {
+        for (class, expected) in [("", 0.), ("justify-end", 40.)] {
+            let app = Mikui::new().child(
+                Card::new().class("p-0 w-40").footer(
+                    CardFooter::new()
+                        .class(format!("p-0 {class}"))
+                        .child(View::new().class("w-30 h-10")),
+                ),
+            );
+            let tree = app.tree();
+            let layout = compute_layout(tree, Size::new(400., 400.), &Measure);
+            let footer = part(tree, "card-footer");
+            let child = tree.get(footer).unwrap().children[0];
+            let at = |id| layout.get(id).unwrap().origin.x;
+            assert_eq!(at(child) - at(footer), expected, "{class}");
+        }
     }
 }

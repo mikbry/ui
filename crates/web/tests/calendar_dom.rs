@@ -3,7 +3,7 @@
 //!
 //! `wasm-pack test --headless --chrome crates/web`.
 
-use mikui_core::components::Calendar;
+use mikui_core::components::{Calendar, View};
 use mikui_core::headless::{CalendarDate, CalendarRange};
 use mikui_web::prelude::*;
 use mikui_web::DEFAULT_COMPONENT_CSS;
@@ -129,6 +129,39 @@ fn an_empty_cell_is_hidden_from_assistive_tools_until_it_holds_a_day() {
     let in_december = marked();
     all(&host, "[data-slot=calendar-previous-month]")[0].click();
     assert_ne!(marked(), in_december);
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_preset_outside_the_calendar_sets_its_date() {
+    let body = document().body().unwrap();
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    body.append_child(&host).unwrap();
+    let date = |year, month, day| CalendarDate::new(year, month, day).unwrap();
+    let mut calendar = Calendar::new(date(2026, 12, 21)).preset("Later", date(2027, 2, 3));
+    let presets = calendar.preset_row();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(View::new().child(calendar).child(presets))
+        .mount()
+        .unwrap();
+
+    let root = host
+        .query_selector("[data-slot=calendar]")
+        .unwrap()
+        .unwrap();
+    let preset = all(&host, "[data-slot=calendar-preset]")[0].clone();
+    assert!(!root.contains(Some(&preset)), "the row stands outside");
+    assert!(all(&root, "[data-day='2027-02-03']").is_empty());
+    preset.click();
+    let day = all(&root, "[data-day='2027-02-03']");
+    assert_eq!(day.len(), 1);
+    assert_eq!(
+        day[0].get_attribute("aria-pressed").as_deref(),
+        Some("true")
+    );
     drop(mount);
     host.remove();
 }

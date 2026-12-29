@@ -29,6 +29,10 @@ pub struct InlinePadding {
     pub end: u32,
 }
 
+/// CSS `justify-content: flex-end` for a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JustifyEnd;
+
 /// Place a row's children from logical end to start while preserving source order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReverseRow;

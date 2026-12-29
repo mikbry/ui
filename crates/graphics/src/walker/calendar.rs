@@ -1,5 +1,5 @@
 //! Additional paint for a Calendar's ordinary retained buttons.
-use crate::types::{CornerRadii, Point, Quad, Rect, Size, Text, TextAlign};
+use crate::types::{Color, CornerRadii, Point, Quad, Rect, Size, Text, TextAlign};
 use crate::{Scene, TextStyle};
 
 pub(super) fn day_label(
@@ -7,6 +7,7 @@ pub(super) fn day_label(
     rect: Rect,
     label: &str,
     style: TextStyle,
+    note_color: Color,
     unavailable: bool,
 ) {
     let (day, note) = label
@@ -17,9 +18,10 @@ pub(super) fn day_label(
     }
     let compact = note.is_some();
     let center = rect.center();
-    let line_height = if compact { 15.0 } else { style.line_height_px };
+    // With a note: a 14px number line, 4px, then the note's 16px line.
+    let line_height = if compact { 14.0 } else { style.line_height_px };
     let y = if compact {
-        center.y - 14.0
+        center.y - 17.0
     } else {
         center.y - line_height / 2.0
     };
@@ -38,15 +40,15 @@ pub(super) fn day_label(
     if let Some(note) = note {
         scene.text(Text {
             rect: Rect::new(
-                Point::new(rect.origin.x, center.y + 2.0),
-                Size::new(rect.size.width, 13.0),
+                Point::new(rect.origin.x, center.y + 1.0),
+                Size::new(rect.size.width, 16.0),
             ),
             content: note.to_owned(),
             style: TextStyle {
                 align: TextAlign::Center,
                 font_size_px: 12.0,
-                line_height_px: 13.0,
-                color: style.color.multiply_alpha(0.7),
+                line_height_px: 16.0,
+                color: note_color,
                 ..style
             },
         });
@@ -55,7 +57,11 @@ pub(super) fn day_label(
         let width = if day.chars().count() > 1 { 15.0 } else { 8.0 };
         scene.quad(Quad {
             rect: Rect::new(
-                Point::new(center.x - width / 2.0, center.y),
+                Point::new(
+                    center.x - width / 2.0,
+                    // Through the number, which a note moves up.
+                    if compact { center.y - 10.0 } else { center.y },
+                ),
                 Size::new(width, 1.0),
             ),
             fill: style.color,

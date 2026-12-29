@@ -1,7 +1,7 @@
 //! The shared Mik/ui recipe for the Base UI Calendar page.
 use mikui_core::components::{
-    Calendar, Card, CardContent, CardFooter, CardSize, Icon, IconColor, IconLabel, InputGroup,
-    InputGroupAlign, Label, TextField, TextFieldKind, View,
+    Calendar, Card, CardContent, CardFooter, CardSize, Field, FieldGroup, Icon, IconColor,
+    IconLabel, InputGroup, InputGroupAlign, TextField, TextFieldKind, View,
 };
 use mikui_core::headless::{CalendarDate, CalendarLocale, CalendarRange};
 
@@ -90,11 +90,12 @@ fn presets() -> Card {
     ] {
         calendar = calendar.preset(label, now.checked_add_days(days).unwrap());
     }
-    // The reference's card is 300 px wide: its footer's presets fill it.
+    let presets = calendar.preset_row().button_class("flex-1");
     Card::new()
         .size(CardSize::Sm)
         .class("w-75 text-sm")
         .content(CardContent::new().child(calendar))
+        .footer(CardFooter::new().class("border-t").child(presets))
 }
 
 fn date_and_time() -> Card {
@@ -102,29 +103,26 @@ fn date_and_time() -> Card {
     let calendar = Calendar::new(now)
         .selected(date(now.year(), now.month(), 12))
         .padding(0);
-    let times = View::new()
-        .class("w-full flex flex-col gap-3")
+    let times = FieldGroup::new()
+        .class("w-full")
         .child(time_field("Start Time", "time-from", "10:30:00"))
         .child(time_field("End Time", "time-to", "12:30:00"));
     Card::new()
         .size(CardSize::Sm)
         .class("text-sm")
         .content(CardContent::new().child(calendar))
-        .footer(CardFooter::new().class("border-t").child(times))
+        .footer(CardFooter::new().class("border-t bg-card").child(times))
 }
 
-fn time_field(label: &str, id: &str, value: &str) -> View {
+fn time_field(label: &str, id: &str, value: &str) -> Field {
     let clock =
         super::viewer_icons::document(r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4-2"/>"#);
     let clock = Icon::from_document(clock, IconLabel::Decorative)
         .color(IconColor::Role(mikui_runtime::ColorRole::MutedForeground));
-    View::new()
-        .class("flex flex-col gap-2 w-full")
-        .child(Label::new(label).for_id(id).class("leading-snug"))
-        .child(
-            InputGroup::new(TextField::new(value).id(id).kind(TextFieldKind::Time))
-                .addon_icon(InputGroupAlign::InlineEnd, clock),
-        )
+    let input = InputGroup::new(TextField::new(value).id(id).kind(TextFieldKind::Time))
+        .nova()
+        .addon_icon(InputGroupAlign::InlineStart, clock);
+    Field::new(label, input)
 }
 
 fn card(calendar: Calendar) -> Card {

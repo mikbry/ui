@@ -2774,7 +2774,7 @@
     font-weight: 400;
   }
   :where(button.calendar-blank) { visibility: hidden; }
-  :where(button[data-slot="calendar-day"]) { flex-direction: column; gap: .15rem; line-height: 1; }
+  :where(button[data-slot="calendar-day"]) { flex-direction: column; gap: .25rem; line-height: 1; }
   :where(button.calendar-outside) { color: var(--muted-foreground, oklch(.556 0 0)); }
   :where(button.calendar-today:not(.calendar-selected):not(.calendar-range-middle)) {
     background: var(--accent, oklch(.97 0 0));
@@ -2786,7 +2786,7 @@
     color: var(--accent-foreground, oklch(.205 0 0));
   }
   :where(button.calendar-unavailable:disabled) { opacity: 1; text-decoration: line-through; color: var(--muted-foreground, oklch(.556 0 0)); }
-  :where([data-slot="calendar-annotation"]) { opacity: .7; font-size: .75rem; }
+  :where([data-slot="calendar-annotation"]) { opacity: .7; font-size: .75rem; line-height: 1rem; }
   :where([data-slot="calendar-month-picker"], [data-slot="calendar-year-picker"]) { position: relative; flex: none; }
   /* As wide as the chosen label. */
   :where([data-slot="calendar-month-picker"] select, [data-slot="calendar-year-picker"] select) {

@@ -2280,6 +2280,8 @@ fn layout_subtree_inner(
                 // One that also grows keeps the space its row allots.
                 || (style.flex_grow && class_has_token(node, "w-full"))
                 || (force_width && takes_allotted_width(node, &style, measure))
+                // An equal share is painted whole, as CSS does a flex item.
+                || (force_width && tree.presentation::<geometry::EqualShare>(id).is_some())
             {
                 size.width = avail_width.max(0.0);
             }
@@ -4400,7 +4402,12 @@ fn layout_row_children(
             }
         };
 
-        let mut cursor_x = leading_x;
+        let end = tree.presentation::<mikui_runtime::view_geometry::JustifyEnd>(node.id);
+        let mut cursor_x = if end.is_some() {
+            remaining.max(0.0)
+        } else {
+            leading_x
+        };
         for (idx, p) in line_plans.iter().enumerate() {
             let w = line_basis[idx];
             let child = std::mem::replace(&mut line_computed[idx], ComputedNode::leaf(Size::ZERO));

@@ -17,7 +17,8 @@ const UTILITIES: &str = "
     .p-0 { padding: 0 } .p-3 { padding: 12px } .p-4 { padding: 16px }
     .p-6 { padding: 24px } .px-0 { padding-inline: 0 } .px-4 { padding-inline: 16px }
     .pt-0 { padding-top: 0 } .pt-4 { padding-top: 16px }
-    .pb-0 { padding-bottom: 0 } .pb-4 { padding-bottom: 16px }";
+    .pb-0 { padding-bottom: 0 } .pb-4 { padding-bottom: 16px }
+    .bg-card { background-color: rgb(1, 2, 3) }";
 
 fn padding(wrapper: &Element, part: &str) -> String {
     let element = wrapper
@@ -101,4 +102,37 @@ fn the_callers_padding_stays_under_the_picker() {
     // The bottom above the footer stays flush.
     let own = ["24px 24px 0px 24px", none, "12px 12px 12px 12px"];
     assert_eq!([before, after], [own; 2]);
+}
+
+#[wasm_bindgen_test]
+fn the_callers_background_replaces_the_footers_fill() {
+    let body = document().body().unwrap();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(&format!(
+        "{}{UTILITIES}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    )));
+    body.append_child(&style).unwrap();
+    let fill = |class: &str| {
+        let (tree, _) = Mikui::new().child(card("", "", class)).into_parts();
+        let owner = Rc::new(RefCell::new(tree));
+        let registry = WebRendererRegistry::with_defaults();
+        let wrapper = render_tree(&owner.borrow(), &document(), &registry, "", &owner).unwrap();
+        body.append_child(&wrapper).unwrap();
+        let footer = wrapper
+            .query_selector("[data-slot=card-footer]")
+            .unwrap()
+            .unwrap();
+        let computed = web_sys::window()
+            .unwrap()
+            .get_computed_style(&footer)
+            .unwrap()
+            .unwrap();
+        let color = computed.get_property_value("background-color").unwrap();
+        wrapper.remove();
+        color
+    };
+    assert_eq!(fill("bg-card"), "rgb(1, 2, 3)");
+    assert_ne!(fill(""), "rgb(1, 2, 3)");
+    style.remove();
 }

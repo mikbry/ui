@@ -12,6 +12,8 @@ const widths = [420, 1000];
 const ids = async page => JSON.parse(await readFile(new URL(`./viewer-${page}-rows.json`, import.meta.url))).map(row => row.id);
 const examples = { calendar: await ids('calendar'), 'date-picker': await ids('date-picker') };
 const TOLERANCE = 0.5;
+// The labels of the presets example's buttons.
+const PRESETS = ['Today', 'Tomorrow', 'In 3 days', 'In a week', 'In 2 weeks'];
 
 // The same day in every pane and in every year. Time still passes.
 const clock = `(() => {
@@ -24,7 +26,7 @@ const clock = `(() => {
 })()`;
 
 // Runs in the page. Reads one calendar of the DOM, ours or the reference's.
-function readDom(calendar, reference) {
+function readDom(calendar, reference, presets) {
   const origin = calendar.getBoundingClientRect();
   const box = b => [b.x - origin.x, b.y - origin.y, b.width, b.height];
   const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
@@ -42,8 +44,31 @@ function readDom(calendar, reference) {
   };
   const pickers = all(`${slot('month-picker')}, ${slot('year-picker')}`, '.rdp-dropdown_root');
   const style = getComputedStyle(calendar);
-  const card = calendar.closest('[data-slot=card]')?.getBoundingClientRect();
+  const written = (node, name) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const b = range.getBoundingClientRect();
+    const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return { name, x: b.x - origin.x, width: b.width, middle: b.y - origin.y + b.height / 2, font: styled(element).font };
+  };
+  // A day with a second line: its number and that line.
+  const parts = day => {
+    const note = day.querySelector(reference ? 'span' : '[data-slot=calendar-annotation]');
+    return note ? [written(day.firstChild, 'number'), written(note, 'annotation')] : [];
+  };
+  const holder = calendar.closest('[data-slot=card]');
+  const card = holder?.getBoundingClientRect();
+  const footed = holder?.querySelector('[data-slot=card-footer]');
+  const within = selector => [...(holder?.querySelectorAll(selector) ?? [])].filter(visible);
+  const rect = e => box(e.getBoundingClientRect());
+  const footer = footed ? rect(footed) : null;
   return {
+    footer,
+    buttons: within('button').filter(b => presets.includes(b.textContent.trim()))
+      .map(e => ({ name: e.textContent.trim(), box: rect(e) })),
+    labels: within('label').map(e => written(e, e.textContent.trim())),
+    groups: within('[data-slot=input-group]').map((e, i) => ({ name: `${i}`, box: rect(e) })),
+    icons: within('[data-slot=input-group] svg').map((e, i) => ({ name: `${i}`, box: rect(e) })),
     card: card && { size: [card.width, card.height], calendar: [origin.x - card.x, origin.y - card.y] },
     left: origin.x,
     top: origin.y,
@@ -68,12 +93,13 @@ function readDom(calendar, reference) {
       month: months.findIndex(m => m.contains(e)),
       name: e.textContent.trim(),
       box: box(e.getBoundingClientRect()),
+      parts: parts(e),
     })),
   };
 }
 
 // Runs in the page. The same record from the canvas, by example.
-async function readCanvas() {
+async function readCanvas(presets) {
   const module = await import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href);
   const controls = JSON.parse(module.debug_calendars());
   const texts = JSON.parse(module.debug_texts());
@@ -83,6 +109,8 @@ async function readCanvas() {
   const inside = (outer, x, y) => x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
   const painted = (control, name = control.name) => texts.find(text => text.text === name
     && inside(control, text.x + text.width / 2, text.y + text.height / 2));
+  const found = JSON.parse(module.debug_example_controls());
+  const nodes = node => node ? [node, ...(node.children ?? []).flatMap(nodes)] : [];
   const result = {};
   for (const root of controls.filter(c => c.slot === 'calendar')) {
     const mine = controls.filter(c => c.sample === root.sample);
@@ -95,7 +123,25 @@ async function readCanvas() {
       return { font: text?.size ?? null, line: text?.height ?? null };
     };
     const card = cardBox(examples.find(e => e.id === root.sample)?.example);
+    const tree = nodes(examples.find(e => e.id === root.sample)?.example);
+    const footed = tree.find(n => n.slot === 'card-footer')?.box;
+    const moved = b => [b[0] - root.x, b[1] - root.y, b[2], b[3]];
+    const mineControls = found.filter(c => c.example === root.sample);
+    const written = (text, name) => {
+      const [, left, right] = text?.lines[0] ?? [];
+      return { name, x: left - root.x, width: right - left, middle: text?.y + text?.height / 2 - root.y, font: text?.size };
+    };
+    // Text of the card's footer, not the days.
+    const labels = !footed ? [] : texts.filter(t => inside({ x: footed[0], y: footed[1], width: footed[2], height: footed[3] }, t.x + 1, t.y + t.height / 2)
+      && /Time$/.test(t.text));
+    const listed = (kind, list) => list.map((b, i) => ({ name: `${i}`, box: moved(b) }));
     result[root.sample] = {
+      footer: footed ? moved(footed) : null,
+      buttons: mineControls.filter(c => c.kind === 'button' && presets.includes(c.label))
+        .map(c => ({ name: c.label, box: moved([c.x, c.y, c.width, c.height]) })),
+      labels: labels.map(t => written(t, t.text)),
+      groups: listed('group', tree.filter(n => /(^| )input-group( |$)/.test(n.class)).map(n => n.box)),
+      icons: listed('icon', mineControls.filter(c => c.kind === 'icon').map(c => [c.x, c.y, c.width, c.height])),
       card: card && { size: [card[2], card[3]], calendar: [root.x - card[0], root.y - card[1]] },
       left: root.x + document.querySelector('canvas').getBoundingClientRect().x,
       top: root.y + document.querySelector('canvas').getBoundingClientRect().y,
@@ -115,6 +161,8 @@ async function readCanvas() {
         month: months.findIndex(m => inside(m, c.x + c.width / 2, c.y + c.height / 2)),
         name: c.name.replace('\n', ''),
         box: box(c),
+        parts: !c.name.includes('\n') ? [] : c.name.split('\n')
+          .map((part, i) => written(painted(c, part), i ? 'annotation' : 'number')),
       })),
     };
   }
@@ -172,12 +220,19 @@ async function click(cdp, at) {
 
 async function calendarPage(cdp, pane, width) {
   await load(cdp, pane, 'calendar', width, 4600);
-  const read = () => pane === 'gpu' ? evaluate(cdp, `(${readCanvas})()`, { awaitPromise: true }) : evaluate(cdp, `Object.fromEntries(${JSON.stringify(examples.calendar)}.flatMap(id => {
+  const read = () => pane === 'gpu' ? evaluate(cdp, `(${readCanvas})(${JSON.stringify(PRESETS)})`, { awaitPromise: true }) : evaluate(cdp, `Object.fromEntries(${JSON.stringify(examples.calendar)}.flatMap(id => {
     const example = document.querySelector(${JSON.stringify(scope(pane, '__'))}.replace('__', id));
     const calendar = example?.querySelector('[data-slot=calendar]');
-    return calendar ? [[id, (${readDom})(calendar, ${pane === 'reference'})]] : [];
+    return calendar ? [[id, (${readDom})(calendar, ${pane === 'reference'}, ${JSON.stringify(PRESETS)})]] : [];
   }))`);
   const result = await read();
+  // The colours that the card's footer and its top line are painted in.
+  for (const entry of Object.values(result)) {
+    if (!entry.footer) continue;
+    const [x, y, width, height] = entry.footer;
+    entry.fill = await pixel(cdp, entry.left + x + 3, entry.top + y + height / 2);
+    entry.line = await pixel(cdp, entry.left + x + width / 2, entry.top + y + 0.5);
+  }
   for (const id of turned) {
     const { left, top, previous: [[x, y, width, height]] } = result[id];
     await click(cdp, { x: left + x + width / 2, y: top + y + height / 2 });
@@ -189,6 +244,22 @@ async function calendarPage(cdp, pane, width) {
     result[`${id} after Previous`] = next;
   }
   return result;
+}
+
+async function pixel(cdp, x, y) {
+  const { data } = await cdp.send('Page.captureScreenshot', {
+    format: 'png', captureBeyondViewport: false,
+    clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 },
+  });
+  return evaluate(cdp, `new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => {
+      const context = new OffscreenCanvas(1, 1).getContext('2d');
+      context.drawImage(image, 0, 0);
+      resolve([...context.getImageData(0, 0, 1, 1).data].slice(0, 3));
+    };
+    image.src = 'data:image/png;base64,${data}';
+  })`, { awaitPromise: true });
 }
 
 const openCalendar = '[...document.querySelectorAll("[data-slot=calendar]")].find(e => e.getClientRects().length)';
@@ -220,7 +291,7 @@ async function datePickerPage(cdp, pane, width) {
     await evaluate(cdp, `${openCalendar}.getBoundingClientRect() && document.fonts.ready.then(() => true)`, { awaitPromise: true });
     result[id] = await evaluate(cdp, `(() => {
       const calendar = ${openCalendar};
-      return { ...(${readDom})(calendar, ${pane === 'reference'}), panel: (${readPanel})(calendar) };
+      return { ...(${readDom})(calendar, ${pane === 'reference'}, []), panel: (${readPanel})(calendar) };
     })()`);
     for (const type of ['keyDown', 'keyUp']) {
       await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -243,13 +314,10 @@ function compare(report, where, expected, actual) {
       differ(part, want.map(n => +n.toFixed(2)).join(' '), got.map(n => +n.toFixed(2)).join(' '));
     }
   };
-  // Our presets stand inside the calendar, the reference's in the card's footer:
-  // the months end where its calendar ends.
-  const presets = where.example === 'presets';
   // Where the page puts the calendar. A panel's place is another check's.
   if (!expected.panel) value('calendar left', expected.left, actual.left);
   value('calendar width', expected.size[0], actual.size[0]);
-  value('calendar height', expected.size[1], presets ? actual.monthsBottom : actual.size[1]);
+  value('calendar height', expected.size[1], actual.size[1]);
   if (expected.card) {
     if (!actual.card) differ('card', 'present', 'missing');
     else for (const part of ['size', 'calendar']) {
@@ -257,9 +325,37 @@ function compare(report, where, expected, actual) {
       value(`card ${part} y`, expected.card[part][1], actual.card[part][1]);
     }
   }
+  if (expected.footer) {
+    if (!actual.footer) differ('footer', 'present', 'missing');
+    else box('footer', expected.footer, actual.footer);
+    for (const part of ['fill', 'line']) {
+      // Two levels for the rounding of the colour spaces.
+      if (expected[part] && !expected[part].every((level, i) => Math.abs(level - actual[part]?.[i]) <= 2)) {
+        differ(`footer ${part}`, expected[part].join(' '), actual[part]?.join(' '));
+      }
+    }
+    for (const part of ['buttons', 'labels', 'groups', 'icons']) {
+      value(`${part} count`, expected[part].length, actual[part].length);
+      expected[part].forEach((want, i) => {
+        const got = actual[part][i];
+        if (!got) return;
+        const label = `${part} ${want.name}`;
+        if (want.box) box(label, want.box, got.box);
+        else written(label, want, got);
+      });
+    }
+  }
   for (const part of ['previous', 'next']) {
     value(`${part} count`, expected[part].length, actual[part].length);
     expected[part].forEach((want, i) => actual[part][i] && box(part, want, actual[part][i]));
+  }
+  function written(label, entry, found) {
+    for (const field of ['x', 'width', 'middle', 'font', 'line']) {
+      // A DOM text range is the font's box, which stands half a pixel off the
+      // middle of the line that the canvas reports.
+      const tolerance = field === 'middle' && where.pane === 'gpu' ? 1 : TOLERANCE;
+      if (field in entry) value(`${label} ${field}`, entry[field], found[field], tolerance);
+    }
   }
   for (const part of ['captions', 'pickers', 'weekdays', 'numbers', 'days']) {
     // Days go by month and text (a number may stand twice in one month), so a
@@ -276,11 +372,11 @@ function compare(report, where, expected, actual) {
       }
       value(`${label} text`, entry.name, found.name);
       if (entry.box) box(label, entry.box, found.box);
-      for (const field of ['x', 'width', 'middle', 'font', 'line']) {
-        // A DOM text range is the font's box, which stands half a pixel off the
-        // middle of the line that the canvas reports.
-        const tolerance = field === 'middle' && where.pane === 'gpu' ? 1 : TOLERANCE;
-        if (field in entry) value(`${label} ${field}`, entry[field], found[field], tolerance);
+      written(label, entry, found);
+      for (const [i, line] of (entry.parts ?? []).entries()) {
+        const got = found.parts[i];
+        if (got) written(`${label} ${line.name}`, line, got);
+        else differ(`${label} ${line.name}`, 'present', 'missing');
       }
     }
     for (const [key, entry] of got) {
@@ -315,6 +411,10 @@ try {
     for (const id of ['booked-dates', 'custom-days', 'week-numbers', 'presets', 'time']) {
       assert.ok(reference[width].calendar[id]?.card, `reference card ${id} at ${width}`);
     }
+    const { presets, time, 'custom-days': days } = reference[width].calendar;
+    assert.ok(presets.footer && presets.buttons.length === PRESETS.length, `reference presets at ${width}`);
+    assert.ok(time.footer && time.labels.length === 2 && time.groups.length === 2 && time.icons.length === 2, `reference time at ${width}`);
+    assert.ok(days.days.some(day => day.parts.length === 2), `reference custom-days at ${width}`);
     for (const [page, list] of Object.entries(examples)) {
       for (const id of page === 'calendar' ? [...list, ...turned.map(id => `${id} after Previous`)] : list) {
         const expected = reference[width][page][id];
@@ -322,7 +422,7 @@ try {
         for (const [name, read] of [['dom', dom], ['gpu', gpu]]) {
           const where = { pane: name, width, example: `${page} ${id}` };
           const actual = read[width][page][id];
-          if (actual) compare(differences, { ...where, example: id === 'presets' ? id : where.example }, expected, actual);
+          if (actual) compare(differences, where, expected, actual);
           else differences.push({ ...where, part: 'calendar', expected: 'present', found: 'missing' });
         }
       }

@@ -1,5 +1,7 @@
 //! Retained calendar composition backed by a civil-date model. Navigation
 //! mutates existing cells so keyboard focus need not outlive a removed node.
+use std::{cell::Cell, rc::Rc};
+
 use mikui_runtime::view_geometry::{
     ContentInsets, ContentWidth, ElementAttributes, EqualShare, ShownAt, Square, ViewGeometry,
     WideSquare,
@@ -39,7 +41,89 @@ pub struct Calendar {
     state: Value,
     class: String,
     presets: Vec<(String, CalendarDate)>,
+    /// Where the root's node goes, for a preset row that stands elsewhere.
+    detached: Option<Rc<Cell<Option<NodeId>>>>,
     origin: crate::origin::Origin,
+}
+
+/// A Calendar's preset buttons as a row of their own, from
+/// [Calendar::preset_row].
+pub struct CalendarPresets {
+    presets: Vec<(String, CalendarDate)>,
+    button_class: String,
+    calendar: Rc<Cell<Option<NodeId>>>,
+    origin: crate::origin::Origin,
+}
+
+impl CalendarPresets {
+    /// Add utility classes to every button.
+    pub fn button_class(mut self, class: impl Into<String>) -> Self {
+        self.button_class = class.into();
+        self
+    }
+}
+
+impl Component for CalendarPresets {}
+
+impl LowerToTree for CalendarPresets {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
+        let row = lower_presets(tree, parent, registry, &self.presets, &self.button_class)?;
+        if let Some(root) = self.calendar.get() {
+            let buttons = tree.get(row).map(|node| node.children.clone());
+            for id in buttons.into_iter().flatten() {
+                tree.set_binding(id, PresetTarget(root));
+                tree.declare_ids::<PresetTarget>(id);
+            }
+        }
+        Ok(row)
+    }
+}
+
+/// The calendar that a preset outside it sets.
+#[derive(Clone, Copy, PartialEq)]
+struct PresetTarget(NodeId);
+
+impl mikui_runtime::reconcile::RemapIds for PresetTarget {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
+/// Whether this preset button stands outside its calendar.
+pub fn is_detached_preset(tree: &AppTree, id: NodeId) -> bool {
+    tree.binding::<PresetTarget>(id).is_some()
+}
+
+fn lower_presets(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    presets: &[(String, CalendarDate)],
+    button_class: &str,
+) -> Result<NodeId, ClassParseError> {
+    let row = View::new()
+        .class("calendar-presets flex flex-wrap w-full gap-2")
+        .lower_to_tree(tree, parent, registry)?;
+    for (label, date) in presets {
+        let date = date_number(*date);
+        let id = Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .class(format!("{PRESET} calendar-date-{date} {button_class}"))
+            .on_press(|| {})
+            .lower_to_tree(tree, row, registry)?;
+        // The canvas's `flex-1`: equal shares of a line, not text plus a share.
+        if button_class.split_whitespace().any(|c| c == "flex-1") {
+            tree.set_presentation(id, EqualShare);
+        }
+    }
+    Ok(row)
 }
 
 impl Calendar {
@@ -53,6 +137,7 @@ impl Calendar {
               "months": 1, "cell": 28}),
             class: String::new(),
             presets: Vec::new(),
+            detached: None,
         }
     }
 
@@ -146,6 +231,18 @@ impl Calendar {
     pub fn preset(mut self, label: impl Into<String>, date: CalendarDate) -> Self {
         self.presets.push((label.into(), date));
         self
+    }
+
+    /// Take the presets added so far as a row that stands outside the calendar,
+    /// such as in a CardFooter. Add the row to the page after the calendar.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn preset_row(&mut self) -> CalendarPresets {
+        CalendarPresets {
+            presets: std::mem::take(&mut self.presets),
+            button_class: String::new(),
+            calendar: self.detached.get_or_insert_with(Default::default).clone(),
+            origin: crate::origin::Origin::caller(),
+        }
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -380,6 +477,9 @@ impl LowerToTree for Calendar {
             .class(class)
             .direction(locale.direction())
             .lower_to_tree(tree, parent, registry)?;
+        if let Some(slot) = &self.detached {
+            slot.set(Some(root));
+        }
         // As wide as its content, and the border adds to it.
         tree.set_presentation(root, ContentWidth);
         if bordered {
@@ -466,17 +566,7 @@ impl LowerToTree for Calendar {
             }
         }
         if !self.presets.is_empty() {
-            let actions = View::new()
-                .class("calendar-presets flex flex-wrap w-full gap-2")
-                .lower_to_tree(tree, root, registry)?;
-            for (label, date) in &self.presets {
-                Button::new(label)
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .class(format!("{PRESET} calendar-date-{}", date_number(*date)))
-                    .on_press(|| {})
-                    .lower_to_tree(tree, actions, registry)?;
-            }
+            lower_presets(tree, root, registry, &self.presets, "")?;
         }
         sync(tree, root, state);
         let wide = wide_side(state);
@@ -914,7 +1004,10 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<NodeId> {
     if button.disabled || !is_button(node) {
         return None;
     }
-    let root = ancestor(tree, id, ROOT)?;
+    let root = match tree.binding::<PresetTarget>(id) {
+        Some(target) => target.0,
+        None => ancestor(tree, id, ROOT)?,
+    };
     let (state_id, mut state) = state_for(tree, root)?;
     let locale = locale(&state);
     let view = date(&state["view"])?;

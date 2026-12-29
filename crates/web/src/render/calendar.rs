@@ -55,6 +55,9 @@ pub(super) fn project(
         element.set_attribute("aria-label", "Calendar")?;
         element.remove_attribute("tabindex")?;
         listen(element, owner)?;
+    } else if calendar::is_detached_preset(tree, node.id) {
+        sync_control(node, element)?;
+        listen_preset(element, owner)?;
     } else {
         sync_control(node, element)?;
     }
@@ -232,4 +235,35 @@ fn listen(root: &Element, owner: &Rc<RefCell<AppTree>>) -> Result<(), JsValue> {
         windowed::listen_for_element(root, root, kind, false, callback)?;
     }
     Ok(())
+}
+
+/// A preset outside its calendar: the calendar's own listener does not hear it.
+fn listen_preset(button: &Element, owner: &Rc<RefCell<AppTree>>) -> Result<(), JsValue> {
+    let owner = owner.clone();
+    let callback = Closure::wrap(Box::new(move |event: Event| {
+        let Some(button) = event
+            .current_target()
+            .and_then(|target| target.dyn_into::<Element>().ok())
+        else {
+            return;
+        };
+        let Ok(mut tree) = owner.try_borrow_mut() else {
+            return;
+        };
+        let Some(root_id) = node_id(&button).and_then(|id| calendar::activate(&mut tree, id))
+        else {
+            return;
+        };
+        // The same app's calendar: another app on the page may reuse the key.
+        let selector = format!("[{NODE}=\"{}\"]", key(root_id));
+        let mut scope = button.parent_element();
+        while let Some(ancestor) = scope {
+            if let Ok(Some(root)) = ancestor.query_selector(&selector) {
+                let _ = update(&root, &tree);
+                return;
+            }
+            scope = ancestor.parent_element();
+        }
+    }) as Box<dyn FnMut(_)>);
+    crate::render::windowed::listen_for_element(button, button, "click", false, callback)
 }

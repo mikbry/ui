@@ -96,6 +96,19 @@ impl Painted {
         found
     }
 
+    /// Boxes of the nodes with `token` anywhere in the tree.
+    fn all_nodes(&self, token: &str) -> Vec<Rect> {
+        let mut pending = vec![self.tree.root()];
+        let mut found = Vec::new();
+        while let Some(node) = pending.pop().and_then(|id| self.tree.get(id)) {
+            pending.extend(node.children.iter().rev());
+            if calendar::has_token(node, token) {
+                found.extend(self.boxes.get(&node.id).copied());
+            }
+        }
+        found
+    }
+
     fn text(&self, content: &str) -> &Text {
         self.texts.iter().find(|t| t.content == content).unwrap()
     }
@@ -266,4 +279,90 @@ fn a_column_that_centres_its_children_centres_the_calendar() {
         .into_parts();
     let root = Painted::walk(tree, 1000.0).root();
     assert_eq!([root.origin.x, root.size.width], [94.0, 212.0]);
+}
+
+/// A calendar with its presets in a row after it, as in a card's footer.
+fn with_preset_row(button_class: &str) -> AppTree {
+    let mut calendar = calendar().cell_size(38).padding(0);
+    for (label, days) in [
+        ("Today", 0),
+        ("Tomorrow", 1),
+        ("In 3 days", 3),
+        ("In a week", 7),
+        ("In 2 weeks", 14),
+    ] {
+        calendar = calendar.preset(label, date(2026, 12, 21).checked_add_days(days).unwrap());
+    }
+    let presets = calendar.preset_row().button_class(button_class);
+    let column = View::new()
+        .class("w-64 flex flex-col")
+        .child(calendar)
+        .child(presets);
+    Mikui::new().child(column).into_parts().0
+}
+
+#[test]
+fn a_preset_row_outside_the_calendar_sets_its_date() {
+    let mut tree = with_preset_row("");
+    let id = |tree: &AppTree, token: &str| {
+        tree.nodes()
+            .find(|node| calendar::has_token(node, token))
+            .unwrap()
+            .id
+    };
+    let (root, tomorrow) = (
+        id(&tree, "calendar-root"),
+        id(&tree, "calendar-date-20261222"),
+    );
+    let preset = tree
+        .nodes()
+        .find(|node| {
+            calendar::has_token(node, "calendar-preset")
+                && calendar::has_token(node, "calendar-date-20261222")
+        })
+        .unwrap()
+        .id;
+    assert!(calendar::is_detached_preset(&tree, preset));
+    assert!(!calendar::is_detached_preset(&tree, tomorrow));
+    assert_eq!(calendar::activate(&mut tree, preset), Some(root));
+    assert_eq!(
+        calendar::selection(&tree, root),
+        Some((date(2026, 12, 22), None))
+    );
+}
+
+#[test]
+fn a_flex_1_preset_row_fills_its_lines() {
+    let painted = Painted::walk(with_preset_row("flex-1"), 1000.0);
+    let widths: Vec<_> = painted
+        .all_nodes("calendar-preset")
+        .iter()
+        .map(|rect| (rect.size.width * 10.0).round() / 10.0)
+        .collect();
+    // 256px: three equal shares, then two, with 8px between them.
+    assert_eq!(widths, [80.0, 80.0, 80.0, 124.0, 124.0]);
+}
+
+#[test]
+fn a_days_note_stands_under_its_number() {
+    let painted = Painted::new(
+        calendar().cell_size(48).weekday_annotations(["$1"; 7]),
+        1000.0,
+    );
+    let day = painted.all("calendar-day")[10];
+    let root = painted.root().origin;
+    let inside = |text: &&Text| {
+        let (x, y) = (text.rect.origin.x - root.x, text.rect.origin.y - root.y);
+        (x - day.origin.x).abs() < 0.1 && y >= day.origin.y && y < day.origin.y + 48.0
+    };
+    let lines: Vec<_> = painted
+        .texts
+        .iter()
+        .filter(inside)
+        .map(|text| {
+            let top = text.rect.origin.y - root.y - day.origin.y;
+            [top.round(), text.rect.size.height]
+        })
+        .collect();
+    assert_eq!(lines, [[7.0, 14.0], [25.0, 16.0]]);
 }

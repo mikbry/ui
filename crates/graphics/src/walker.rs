@@ -5869,6 +5869,12 @@ fn render_view(
         } else {
             None
         };
+        // A card's footer has a translucent fill: solve it as CSS composites.
+        let fill = if card_footer(node) {
+            crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space)
+        } else {
+            fill
+        };
         ctx.scene.primitives.push(Primitive::Quad(Quad {
             rect,
             fill,
@@ -5917,6 +5923,9 @@ fn render_view(
     let saved_background = ctx.current_background;
     ctx.current_background = bubble.map_or_else(
         || {
+            if let Some(role) = style.background.filter(|_| card_footer(node)) {
+                return crate::theme::srgb_over(color_role_fill(role, ctx.theme), saved_background);
+            }
             view_ambient_background(
                 style,
                 ctx.theme,
@@ -5926,6 +5935,12 @@ fn render_view(
         },
         |(fill, _)| fill,
     );
+
+    // A View paints no directional border yet; a card's footer has its top
+    // line, on its own fill.
+    if card_footer(node) {
+        render_text_borders(ctx, style, rect);
+    }
 
     if group {
         if let Some(background) = input_group::chrome(ctx, node, rect) {
@@ -8685,7 +8700,14 @@ fn render_button(
         ));
     }
     if calendar_day {
-        calendar::day_label(ctx.scene, rect, &button.label, label_style, booked);
+        // A note's opacity is composited on the cell as CSS does.
+        let cell = crate::theme::srgb_over(quad_fill, ctx.current_background);
+        let note = crate::theme::css_neutral_fill(
+            label_style.color.multiply_alpha(0.7),
+            cell,
+            ctx.blend_space,
+        );
+        calendar::day_label(ctx.scene, rect, &button.label, label_style, note, booked);
     } else if let (Some(details), Some(parts)) = (details, sized) {
         let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
         let indicator = match &node.kind {
@@ -9459,6 +9481,10 @@ pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
         // to the Default style until they get their own arm.
         _ => ThemeButtonVariant::Default,
     }
+}
+
+fn card_footer(node: &mikui_runtime::Node) -> bool {
+    node.class.raw().starts_with("card-footer ")
 }
 
 /// Resolve a `bg-*` [`ColorRole`] to the fill the themed background quad
