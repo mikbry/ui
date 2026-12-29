@@ -125,8 +125,9 @@ fn half_pixel_dilation_units(scale_px_per_unit: f32, device_pixel_ratio: f32) ->
     0.5 / (device_pixel_ratio.max(f32::EPSILON) * scale_px_per_unit.max(f32::EPSILON))
 }
 
-/// #157 Phase 3 (Codex 8-step-plan step 6): below this cap-height, small UI
-/// text gets its baseline snapped to the physical pixel grid. Lives here
+/// Below this size, text gets its baseline snapped to the physical pixel grid
+/// (#157). Browsers draw text of up to 256 px from glyph images, which they
+/// place on whole pixel rows, so a title is snapped as a label is. Lives here
 /// (alongside [`half_pixel_dilation_units`]) rather than in the text-layout
 /// caller because, like dilation, the snap needs the frame's *fresh*
 /// `device_pixel_ratio` — Codex round 1 of this phase's PR review correctly
@@ -137,7 +138,7 @@ fn half_pixel_dilation_units(scale_px_per_unit: f32, device_pixel_ratio: f32) ->
 /// [`PlacedSlugGlyph::origin_px`] (kept unsnapped by the caller) and the
 /// frame's own `device_pixel_ratio`, so a DPI change self-corrects with no
 /// separate invalidation path.
-const SMALL_TEXT_CAP_HEIGHT_PX: f32 = 16.0;
+const SMALL_TEXT_CAP_HEIGHT_PX: f32 = 256.0;
 
 /// Round `value_px` to the nearest physical pixel at `device_pixel_ratio`,
 /// then convert back to logical pixels.
@@ -1497,7 +1498,7 @@ mod tests {
     #[test]
     fn pack_snaps_small_text_baseline_and_leaves_origin_px_untouched() {
         let blob = triangle_blob();
-        // font_size_px 12 < SMALL_TEXT_CAP_HEIGHT_PX (16) — must snap.
+        // font_size_px 12 < SMALL_TEXT_CAP_HEIGHT_PX — must snap.
         let p = placed_with_cap_height(blob, [10.0, 200.3], 12.0);
         let packed = pack(std::slice::from_ref(&p), 1.0);
         // quad_max.y is origin.y - bounds.y_min*scale + dilation; back out the
@@ -1520,11 +1521,27 @@ mod tests {
         );
     }
 
+    /// A dialog's 16 px title at a fractional place stood 0.44 px above the
+    /// reference's, while its 14 px description fitted (#1367).
+    #[test]
+    fn pack_snaps_the_baseline_of_titles_and_headings() {
+        for (size, dpr) in [(16.0, 1.0), (18.0, 1.0), (30.0, 1.0), (16.0, 2.0)] {
+            let p = placed_with_cap_height(triangle_blob(), [10.0, 200.3], size);
+            let g = pack(std::slice::from_ref(&p), dpr).glyphs[0];
+            let scale = p.scale_px_per_unit;
+            let baseline = (g.quad_max[1] - half_pixel_dilation_units(scale, dpr) * scale) * dpr;
+            assert!(
+                (baseline - (200.3f32 * dpr).round()).abs() < 1e-3,
+                "{size} px at {dpr}x: baseline on row {baseline}"
+            );
+        }
+    }
+
     #[test]
     fn pack_does_not_snap_text_at_or_above_cap_height_threshold() {
         let blob = triangle_blob();
-        // font_size_px 16 == SMALL_TEXT_CAP_HEIGHT_PX — must NOT snap (`<`, not `<=`).
-        let p = placed_with_cap_height(blob, [10.0, 200.3], 16.0);
+        // Exactly at SMALL_TEXT_CAP_HEIGHT_PX — must NOT snap (`<`, not `<=`).
+        let p = placed_with_cap_height(blob, [10.0, 200.3], SMALL_TEXT_CAP_HEIGHT_PX);
         let packed = pack(std::slice::from_ref(&p), 1.0);
         let scale = p.scale_px_per_unit;
         let dilation_px = half_pixel_dilation_units(scale, 1.0) * scale;
@@ -1532,7 +1549,7 @@ mod tests {
         assert_eq!(
             g.quad_max[1],
             200.3 - 0.0 * scale + dilation_px,
-            "16px text (== threshold) must pass through unsnapped"
+            "text at the threshold must pass through unsnapped"
         );
     }
 
@@ -1614,7 +1631,7 @@ mod tests {
             origin_px: [10.0, 200.3],
             scale_px_per_unit: 0.5,
             color: [1.0, 1.0, 1.0, 1.0],
-            cap_height_px: 16.0,
+            cap_height_px: SMALL_TEXT_CAP_HEIGHT_PX,
             snap_pen_x: false,
             snap_baseline: true,
             rotation: 0.0,
@@ -1629,7 +1646,7 @@ mod tests {
             assert!(
                 (physical - physical.round()).abs() < 1e-4,
                 "snap_baseline must land exactly on the {dpr}x physical pixel \
-                 grid even at cap_height_px 16.0 (>= SMALL_TEXT_CAP_HEIGHT_PX), \
+                 grid even at SMALL_TEXT_CAP_HEIGHT_PX, \
                  got {physical}"
             );
         }
