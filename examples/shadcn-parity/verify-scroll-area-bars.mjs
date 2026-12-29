@@ -1,6 +1,7 @@
 // The Scroll Area's bars, live against the reference, DOM and canvas: which bars
 // there are and on which side, their track and thumb, the area's border, the
 // first separators and the area's size (#1428). Every difference is listed.
+// Also an area with both bars and a very long one, left to right and right to left.
 //
 // REFERENCE_DUMP=<file> also writes what was read from the reference.
 import assert from 'node:assert/strict';
@@ -17,6 +18,12 @@ const states = ['rest', 'over the area', 'over the thumb', 'while scrolling', 'i
 // 1 px, and room for the float arithmetic of a difference of just that.
 const TOLERANCE = 1.01;
 const WHEEL = 100;
+// The bars of each specimen (`src/viewer_scroll_area_specimens.rs`).
+const specimens = { both: ['x', 'y'], long: ['y'] };
+const directions = ['ltr', 'rtl'];
+const specimenStates = ['rest', 'in the middle', 'at the end', 'back at the start'];
+// Past every end: the area stops there.
+const FAR = 100000;
 // As in compare-viewer.mjs: a bar of the browser then takes its room.
 const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
 const BROWSERS = 3;
@@ -114,6 +121,7 @@ async function readCanvas(example) {
   for (const bar of JSON.parse(m.debug_scrollbars())) {
     if (!inside(bar.box) || bar.box.width < area.width / 2 || bar.box.height < area.height / 2) continue;
     const axis = bar.track.height >= bar.track.width ? 'y' : 'x';
+    if (bars[axis]) return { error: `two bars on the ${axis} axis` };
     const thumb = shapes.findLast(s => s.fill && same(s.rect, bar.thumb));
     bars[axis] = {
       track: relative(bar.track), thumb: relative(bar.thumb),
@@ -172,50 +180,30 @@ async function addPixels(cdp, state) {
 
 async function measure(pane, theme) {
   const found = {};
-  await withPage(`http://127.0.0.1:${port}/${paths[pane]}?component=scroll-area&theme=${theme}`, async cdp => {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 840, height: 1200, deviceScaleFactor: 1, mobile: false });
-    await evaluate(cdp, `document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => null))))`,
-      { awaitPromise: true });
-    // A wheel that nothing takes would move the page's picture for a moment.
-    await evaluate(cdp, `document.documentElement.style.overscrollBehavior = document.body.style.overscrollBehavior = 'none'`);
-    await delay(400);
+  await withPane(pane, `component=scroll-area&theme=${theme}`, async cdp => {
     const mouse = (type, point, more) => cdp.send('Input.dispatchMouseEvent', { type, ...point, ...more });
     for (const [example, axis] of Object.entries(examples)) {
       const selector = JSON.stringify(pane === 'reference'
         ? `[data-example=${example}] [data-slot=scroll-area]` : `.sample-id-${example} .scroll-area`);
       const expression = pane === 'canvas'
         ? `(${readCanvas})(${JSON.stringify(example)})` : `(${readDom})(${selector})`;
-      // Two frames first: a scroll event and what it moves come before them.
-      const read = () => evaluate(cdp,
-        `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(${expression}))))`,
-        { awaitPromise: true });
-      // Until two readings of the places and the pixels agree.
-      const rested = async () => {
-        let before, now;
-        for (let i = 0; i < 40; i++) {
-          await delay(100);
-          now = await addPixels(cdp, await read());
-          if (before && JSON.stringify(now) === JSON.stringify(before)) return now;
-          before = now;
-        }
-        return { error: 'the area does not come to rest' };
-      };
+      const read = reader(cdp, expression);
       if (pane !== 'canvas') await evaluate(cdp, `document.querySelector(${selector})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
       await mouse('mouseMoved', { x: 1, y: 1 });
       const readings = (found[example] = {});
-      readings.rest = await rested();
+      readings.rest = await rested(cdp, read);
       if (readings.rest.error) continue;
       assert.ok(pane === 'canvas' || readings.rest.classic, `${pane} ${theme}: this browser draws its bars over the content`);
       const { at, area } = readings.rest;
       const centre = { x: at.x + area.width / 2, y: at.y + area.height / 2 };
       await mouse('mouseMoved', centre);
-      readings['over the area'] = await rested();
+      readings['over the area'] = await rested(cdp, read);
       // A pane without a bar gets the pointer where such a bar is.
       const thumb = readings.rest.bars[axis]?.thumb;
       await mouse('mouseMoved', thumb
         ? { x: at.x + thumb.x + thumb.width / 2, y: at.y + thumb.y + thumb.height / 2 }
         : axis === 'y' ? { x: at.x + area.width - 6, y: at.y + 20 } : { x: at.x + 20, y: at.y + area.height - 6 });
-      readings['over the thumb'] = await rested();
+      readings['over the thumb'] = await rested(cdp, read);
       await mouse('mouseMoved', centre);
       const wheel = delta => mouse('mouseWheel', centre,
         { deltaX: axis === 'x' ? delta : 0, deltaY: axis === 'y' ? delta : 0 });
@@ -227,7 +215,7 @@ async function measure(pane, theme) {
         await delay(10);
       }
       readings['while scrolling'] = await addPixels(cdp, moving);
-      await rested();
+      await rested(cdp, read);
       // The canvas is moved by its wheel: it states no offset to set.
       for (const [state, part] of [['in the middle', 0.5], ['at the end', 1]]) {
         if (pane === 'canvas') {
@@ -238,10 +226,82 @@ async function measure(pane, theme) {
           const { max } = await read();
           await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.round(max[axis] * part)})`);
         }
-        readings[state] = await rested();
+        readings[state] = await rested(cdp, read);
       }
     }
+  });
+  return found;
+}
+
+// A page's reading of `expression`, after two frames: a scroll event and what
+// it moves come before them.
+const reader = (cdp, expression) => () => evaluate(cdp,
+  `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(${expression}))))`,
+  { awaitPromise: true });
+
+// Until two readings of the places and the pixels agree.
+async function rested(cdp, read) {
+  let before, now;
+  for (let i = 0; i < 40; i++) {
+    await delay(100);
+    now = await addPixels(cdp, await read());
+    if (before && JSON.stringify(now) === JSON.stringify(before)) return now;
+    before = now;
+  }
+  return { error: 'the area does not come to rest' };
+}
+
+// Every pane's window: what is read on the screen must be in it.
+const sized = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 840, height: 1200, deviceScaleFactor: 1, mobile: false });
+
+// Opens a viewer pane, ready to be read.
+async function withPane(pane, query, run) {
+  await withPage(`http://127.0.0.1:${port}/${paths[pane]}?${query}`, async cdp => {
+    await sized(cdp);
+    await evaluate(cdp, `document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => null))))`,
+      { awaitPromise: true });
+    // A wheel that nothing takes would move the page's picture for a moment.
+    await evaluate(cdp, `document.documentElement.style.overscrollBehavior = document.body.style.overscrollBehavior = 'none'`);
+    await delay(400);
+    await run(cdp);
   }, { scrollbars: true, args: [BARS_BESIDE] });
+}
+
+// Ours with both bars and the very long one, moved to the reference's offsets.
+async function measureSpecimens(pane, direction, reference) {
+  const found = {};
+  await withPane(pane, `component=scroll-area-specimens&theme=light&dir=${direction}`, async cdp => {
+    for (const [example, axes] of Object.entries(specimens)) {
+      const selector = JSON.stringify(`.sample-id-${example} .scroll-area`);
+      const read = reader(cdp, pane === 'canvas'
+        ? `(${readCanvas})(${JSON.stringify(example)})` : `(${readDom})(${selector})`);
+      if (pane !== 'canvas') await evaluate(cdp, `document.querySelector(${selector})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+      const readings = (found[example] = {});
+      readings.rest = await rested(cdp, read);
+      for (const state of specimenStates.slice(1)) {
+        const now = await read();
+        if (now.error) break;
+        const to = axis => state === 'back at the start' ? -FAR
+          : state === 'at the end' ? FAR : reference[example][state].offset[axis];
+        if (pane === 'canvas') {
+          // The wheel goes by the direction of the screen.
+          const by = axis => axes.includes(axis)
+            ? (Math.abs(to(axis)) === FAR ? to(axis) : Math.round(to(axis) - now.offset[axis])) : 0;
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            x: now.at.x + now.area.width / 2, y: now.at.y + now.area.height / 2,
+            deltaX: direction === 'rtl' ? -by('x') : by('x'), deltaY: by('y'),
+          });
+        } else {
+          for (const axis of axes) {
+            await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.max(0, to(axis))})`);
+          }
+        }
+        readings[state] = await rested(cdp, read);
+      }
+    }
+  });
   return found;
 }
 
@@ -313,48 +373,46 @@ function compare(differences, pane, theme, example, state, want, got) {
   }
 }
 
-// The reference alone: the areas that no viewer example has.
-async function measureBoth() {
-  execFileSync(`${here}viewer-reference/node_modules/.bin/esbuild`, ['viewer-reference/scroll-area-both.tsx', '--bundle',
-    '--alias:cn=./viewer-reference/cn.ts', '--format=esm', '--minify', '--jsx=automatic', '--log-level=warning',
-    '--outfile=dist/scroll-area-both.js'], { cwd: here, stdio: 'inherit' });
+// The reference's areas with both bars and very long, one direction.
+async function measureBoth(direction) {
   const found = {};
-  for (const direction of ['ltr', 'rtl']) {
-    await withPage(`http://127.0.0.1:${port}/viewer-reference/scroll-area-both.html?dir=${direction}`, async cdp => {
-      await delay(300);
-      found[direction] = {};
-      for (const name of ['both', 'long']) {
-        const selector = JSON.stringify(`[data-example=${name}] [data-slot=scroll-area]`);
-        const read = async () => {
-          await delay(300);
-          return evaluate(cdp, `(() => {
-            const state = (${readDom})(${selector});
-            const root = document.querySelector(${selector});
-            const corner = [...root.children].find(e => !e.dataset.slot && getComputedStyle(e).position === 'absolute');
-            state.corner = corner ? { width: corner.offsetWidth, height: corner.offsetHeight } : null;
-            state.css = [...root.querySelectorAll('[data-slot=scroll-area-scrollbar]')].map(bar => {
-              const style = getComputedStyle(bar);
-              return { orientation: bar.dataset.orientation, inline: bar.getAttribute('style'),
-                top: style.top, bottom: style.bottom, left: style.left, right: style.right, width: style.width, height: style.height };
-            });
-            return state;
-          })()`);
-        };
-        const readings = (found[direction][name] = { rest: await read() });
-        const { max } = readings.rest;
-        for (const [state, part] of [['in the middle', 0.5], ['at the end', 1]]) {
-          for (const axis of ['x', 'y']) {
-            await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.round(max[axis] * part)})`);
-          }
-          readings[state] = await read();
+  await withPage(`http://127.0.0.1:${port}/viewer-reference/scroll-area-both.html?dir=${direction}`, async cdp => {
+    await sized(cdp);
+    await delay(300);
+    for (const [name, axes] of Object.entries(specimens)) {
+      const selector = JSON.stringify(`[data-example=${name}] [data-slot=scroll-area]`);
+      const read = reader(cdp, `(() => {
+        const state = (${readDom})(${selector});
+        const root = document.querySelector(${selector});
+        const corner = [...root.children].find(e => !e.dataset.slot && getComputedStyle(e).position === 'absolute');
+        state.corner = corner ? { width: corner.offsetWidth, height: corner.offsetHeight } : null;
+        state.css = [...root.querySelectorAll('[data-slot=scroll-area-scrollbar]')].map(bar => {
+          const style = getComputedStyle(bar);
+          return { orientation: bar.dataset.orientation, inline: bar.getAttribute('style'),
+            top: style.top, bottom: style.bottom, left: style.left, right: style.right, width: style.width, height: style.height };
+        });
+        return state;
+      })()`);
+      const readings = (found[name] = { rest: await rested(cdp, read) });
+      const { max } = readings.rest;
+      for (const [state, part] of [['in the middle', 0.5], ['at the end', 1], ['back at the start', 0]]) {
+        for (const axis of axes) {
+          await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.round(max[axis] * part)})`);
         }
-        for (const axis of ['x', 'y']) await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', 0)`);
-        readings['back at the start'] = await read();
+        readings[state] = await rested(cdp, read);
       }
-    }, { scrollbars: true, args: [BARS_BESIDE] });
-    const { bars } = found[direction].both.rest;
-    assert.ok(bars.x?.thumb && bars.y?.thumb, `reference ${direction}: the area with both bars has no two bars`);
-  }
+      // Without these the comparison would say nothing.
+      for (const [state, reading] of Object.entries(readings)) {
+        assert.ok(!reading.error && Object.keys(reading.bars).sort().join() === axes.join()
+          && axes.every(axis => reading.bars[axis].thumb && reading.max[axis] > 0),
+          `reference ${direction} ${name} ${state}: ${reading.error ?? `bars ${Object.keys(reading.bars)}`}`);
+      }
+    }
+  }, { scrollbars: true, args: [BARS_BESIDE] });
+  // The reference's first thumb is shorter than the one that stays after a
+  // scroll. Ours is always the latter (#1428), so its rest is compared with that.
+  const first = found.both.rest.bars.y.thumb.height;
+  assert.ok(Math.abs(first - 131.5) <= TOLERANCE, `reference ${direction}: the first vertical thumb is ${first}, not 131.5`);
   return found;
 }
 
@@ -365,12 +423,23 @@ try {
   const measured = async (pane, theme) => {
     readings[`${pane} ${theme}`] = await measure(pane, theme);
   };
-  const references = Object.fromEntries(themes.map(theme => {
+  const later = keys => Object.fromEntries(keys.map(key => {
     let done;
     const promise = new Promise(resolve => { done = resolve; });
-    return [theme, { promise, done }];
+    return [key, { promise, done }];
   }));
-  let both;
+  const references = later(themes);
+  const boths = later(directions);
+  const both = {};
+  execFileSync(`${here}viewer-reference/node_modules/.bin/esbuild`, ['viewer-reference/scroll-area-both.tsx', '--bundle',
+    '--alias:cn=./viewer-reference/cn.ts', '--format=esm', '--minify', '--jsx=automatic', '--log-level=warning',
+    '--outfile=dist/scroll-area-both.js'], { cwd: here, stdio: 'inherit' });
+  const specimenReadings = {};
+  const measuredSpecimens = (pane, direction) => async () => {
+    await boths[direction].promise;
+    // Its own job has said why it has none.
+    if (both[direction]) specimenReadings[`${pane} ${direction}`] = await measureSpecimens(pane, direction, both[direction]);
+  };
   // A few browsers at a time. Only the canvas waits: it is scrolled by the
   // reference's offsets.
   const jobs = [
@@ -388,12 +457,19 @@ try {
         references[theme].done();
       }
     }),
-    async () => { both = await measureBoth(); },
+    ...directions.map(direction => async () => {
+      try {
+        both[direction] = await measureBoth(direction);
+      } finally {
+        boths[direction].done();
+      }
+    }),
     ...themes.map(theme => () => measured('dom', theme)),
     ...themes.map(theme => async () => {
       await references[theme].promise;
       await measured('canvas', theme);
     }),
+    ...['dom', 'canvas'].flatMap(pane => directions.map(direction => measuredSpecimens(pane, direction))),
   ];
   const errors = [];
   await Promise.all(Array.from({ length: BROWSERS }, async () => {
@@ -418,12 +494,29 @@ try {
       }
     }
   }
+  for (const direction of directions) {
+    for (const [example, axes] of Object.entries(specimens)) {
+      for (const state of specimenStates) {
+        // `both` at rest: see `measureBoth`.
+        const want = both[direction][example][example === 'both' && state === 'rest' ? 'back at the start' : state];
+        for (const pane of ['dom', 'canvas']) {
+          const got = specimenReadings[`${pane} ${direction}`]?.[example]?.[state];
+          const name = `${example} ${direction}`;
+          compare(differences, pane, 'light', name, state, want, got);
+          if (!got || got.error) continue;
+          // A long content hides many pixels of offset in one of the thumb.
+          for (const axis of ['x', 'y']) {
+            const offset = got.offset?.[axis];
+            if (typeof offset === 'number' && Math.abs(offset - want.offset[axis]) <= TOLERANCE) continue;
+            differences.push({ pane, theme: 'light', example: name, state, what: `offset ${axis}`,
+              expected: show(want.offset[axis]), found: show(offset ?? 'not read') });
+          }
+        }
+      }
+    }
+  }
   for (const d of differences) {
     console.log(`${d.pane} ${d.theme} ${d.example} ${d.state} | ${d.what}: expected ${d.expected}, found ${d.found}`);
-  }
-  // Ours of this case comes with both axes (#1428): compare it here.
-  for (const [direction, { both: { rest } }] of Object.entries(both)) {
-    console.log(`not compared yet: DOM and canvas area with both bars (${direction}); reference ${show({ bars: rest.bars, corner: rest.corner })}`);
   }
   console.log(`${((Date.now() - started) / 1000).toFixed(0)} s`);
   const count = pane => differences.filter(d => d.pane === pane).length;

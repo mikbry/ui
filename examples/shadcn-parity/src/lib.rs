@@ -132,6 +132,8 @@ mod viewer_script_labels_tests;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_scroll_area;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_scroll_area_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_select;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_select_specimens;
