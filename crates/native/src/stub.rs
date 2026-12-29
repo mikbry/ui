@@ -31,7 +31,7 @@ pub(crate) fn install_vibrancy(
     VibrancyHandleImpl
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(crate) mod system_text {
     use crate::system_text::{FaceId, PathCommand, Picture, ShapeRequest, Shaped};
 
@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(poll_actions(), Vec::new());
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     #[test]
     fn system_text_covers_nothing() {
         let request = crate::system_text::ShapeRequest {

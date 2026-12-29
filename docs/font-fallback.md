@@ -114,9 +114,8 @@ The opt-in bidi labels, when they take a text, come before all of this.
 
 ### Drawing and hosts
 
-With the `slug` feature on macOS and Windows, `WgpuApp`, `Mikui` and the AppKit
-hosts attach
-the system's fonts to whatever text system they hold. A host that embeds the
+With the `slug` feature on macOS, Windows and Linux, `WgpuApp`, `Mikui` and the
+AppKit hosts attach the system's fonts to whatever text system they hold. A host that embeds the
 renderer with its own text system calls
 `mikui_graphics::attach_system_fonts`. Offscreen capture attaches nothing
 itself, but uses what the text system given to it has: with that of a
@@ -137,7 +136,29 @@ Uniscribe for the line breaks of Thai, Lao and Khmer). On Windows:
 - which scripts show depends on the fonts installed. A server installation may
   have none for Japanese, Chinese, Korean or others, which then draw as boxes.
 
-Linux draws such characters as the box of the bitmap face.
+On Linux, fontconfig chooses the fonts, HarfBuzz shapes and FreeType reads
+them. The libraries are loaded at run time, so nothing is linked and an
+application starts without them. It needs, with their Debian and Ubuntu names:
+
+| What | Package |
+| --- | --- |
+| Choosing fonts, 2.13 or later | `libfontconfig1` |
+| Outlines and pictures, 2.11 or later | `libfreetype6` |
+| Shaping, 2.7 or later | `libharfbuzz0b` |
+| Line breaks of Thai, optional | `libthai0` |
+| Fonts | `fonts-noto-core`, `fonts-noto-cjk`, `fonts-noto-color-emoji` |
+
+- Without one of the first three libraries, or without a font for a character,
+  it is drawn as the box of the bitmap face. No message is written for a
+  missing library.
+- Without libthai, lines of Thai break between clusters.
+- Emoji fonts of COLR version 1 need HarfBuzz 7.0 or later; with an older one,
+  another emoji font is used if there is one.
+- The system's language is that of `LC_ALL`, `LC_CTYPE` or `LANG`; `C` and
+  `POSIX` name none.
+
+Other systems, such as FreeBSD, draw such characters as the box of the bitmap
+face.
 
 Without the `slug` feature no host attaches them, and such characters are drawn
 as the box of the bitmap face, as before.

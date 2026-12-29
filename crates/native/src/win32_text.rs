@@ -41,6 +41,7 @@ use windows_core::OutRef;
 use windows_numerics::Vector2;
 
 use crate::dwrite_text::{self, Layer, Placed, Utf16};
+use crate::shaped_text;
 use crate::system_text::{FaceId, PathCommand, Picture, ShapeRequest, Shaped, ShapedRun};
 
 /// The size lengths are asked at, so they are thousandths of an em.
@@ -380,7 +381,7 @@ fn emoji_font(
             .ok()?;
         let whole = sequence
             .chars()
-            .filter(|&c| !dwrite_text::is_ignorable(c))
+            .filter(|&c| !shaped_text::is_ignorable(c))
             .all(|c| font.HasCharacter(c.into()).is_ok_and(|has| has.as_bool()));
         if !whole {
             return None;
@@ -725,7 +726,7 @@ fn try_shape(request: &ShapeRequest<'_>, only: Option<Face>) -> Option<Shaped> {
                 );
                 // A font without any colour is asked once, not for each glyph.
                 let colored = is_color_font(&font);
-                let split = dwrite_text::split_by_color(glyphs, |glyph| {
+                let split = shaped_text::split_by_color(glyphs, |glyph| {
                     colored && has_color(system, &font, glyph as u16)
                 });
                 pieces.push(
@@ -967,8 +968,8 @@ pub(crate) fn language() -> Option<String> {
     }
 }
 
-/// Uniscribe, which divides Thai, Lao and Khmer into words;
-/// `AnalyzeLineBreakpoints` of DirectWrite is not used, as it is not known to.
+/// Uniscribe, which divides Thai, Lao and Khmer into words. In the one Thai text
+/// compared, `AnalyzeLineBreakpoints` of DirectWrite gives the same breaks.
 pub(crate) fn line_breaks(text: &str, _language: Option<&str>) -> Option<Vec<usize>> {
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.is_empty() {
@@ -1011,7 +1012,7 @@ pub(crate) fn line_breaks(text: &str, _language: Option<&str>) -> Option<Vec<usi
             *soft = attribute._bitfield & 1 != 0;
         }
     }
-    Some(dwrite_text::breaks(text, &soft))
+    Some(shaped_text::breaks(text, &soft))
 }
 
 /// Whether the system has a font for every part of `text`: what a test asks

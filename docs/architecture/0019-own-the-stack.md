@@ -41,7 +41,11 @@ point 5. Adding one without that is a review finding.
 
 The text services of the operating system (finding a font, shaping with it,
 its outlines and pictures) are used through the system's own interface, and
-only for characters that the application's fonts lack.
+only for characters that the application's fonts lack. On Linux those are
+libraries of the system (fontconfig, FreeType, HarfBuzz and, for Thai,
+libthai), loaded at run time by `mikui-native`: no crate, nothing linked, and
+without them the characters stay boxes. HarfBuzz there is the system's own
+text service, not the `harfrust` crate of point 3.
 
 ### 2. Scope (proposed)
 

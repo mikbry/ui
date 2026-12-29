@@ -3,12 +3,14 @@
 //! pictures, never font files: many system fonts are in formats that only
 //! the system reads.
 //!
-//! The types are plain, and name nothing of any system. Implemented on macOS
-//! and Windows; elsewhere every function compiles and covers nothing.
+//! The types are plain, and name nothing of any system. Implemented on macOS,
+//! Windows and Linux; elsewhere every function compiles and covers nothing.
 //!
 //! Every function may be called from any thread.
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+use crate::fontconfig_text as imp;
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 use crate::platform::system_text as imp;
 #[cfg(target_os = "windows")]
 use crate::win32_text as imp;
@@ -146,7 +148,7 @@ pub fn line_breaks(text: &str, language: Option<&str>) -> Option<Vec<usize>> {
 
 /// Whether the system says it has a font for all of `text`. For tests, which
 /// cannot expect a font that a machine lacks.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[doc(hidden)]
 pub fn __debug_has_font(text: &str, language: Option<&str>) -> bool {
     imp::has_font(text, language)
