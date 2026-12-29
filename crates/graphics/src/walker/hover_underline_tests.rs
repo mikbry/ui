@@ -252,6 +252,77 @@ fn link_button_badge_and_text_lines_sit_the_same_distance_below_the_baseline() {
     assert_eq!(lines[0].rect.origin.y, (baseline + 4.).round());
 }
 
+/// The walk places the line for the scale the host gives the registry.
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+#[test]
+fn a_line_is_placed_for_the_registry_s_scale() {
+    use mikui_text::{CompositeTextSystem, HintingMode};
+
+    const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
+    let mut text_system = CompositeTextSystem::new();
+    let face = text_system
+        .register_sfnt_face(std::sync::Arc::from(LATO), 0)
+        .expect("Lato registers");
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let node = tree
+        .push_text(root, "Linked text", mikui_runtime::TextVariant::Body, "")
+        .unwrap();
+    tree.set_presentation(node, HoverUnderline(Underline::offset(4.)));
+    let offsets = HashMap::new();
+    let options = WalkOptions {
+        viewport: Size::new(400., 600.),
+        theme: WgpuTheme::default(),
+        text_system: &text_system,
+        slug_font_id: Some(face),
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &offsets,
+        hovered_node: Some(node),
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    for dpr in [1., 2.] {
+        let mut registry = WgpuRendererRegistry::with_defaults();
+        registry.set_device_pixel_ratio(dpr);
+        let output = walk_app_tree(&tree, &registry, &options).expect("walk");
+        let line = output
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect.size.height == 1. => Some(*q),
+                _ => None,
+            })
+            .expect("a line");
+        let glyph = crate::slug_text::expand_slug_text(
+            &output.scene.primitives,
+            Some(face),
+            None,
+            None,
+            HintingMode::None,
+            dpr,
+            &text_system,
+            &mut mikui_vector::SlugBlobCache::new(mikui_vector::SlugConfig::new(16, 16, 1)),
+        )
+        .into_iter()
+        .find_map(|p| match p {
+            Primitive::SlugGlyph(glyph) => Some(glyph.origin_px[1]),
+            _ => None,
+        })
+        .expect("a glyph");
+        assert_eq!(
+            line.rect.origin.y * dpr,
+            (glyph * dpr).round() + 4. * dpr,
+            "at {dpr}x"
+        );
+    }
+}
+
 /// With a registered face, the line follows that face's layout, as the render
 /// pass paints the label, not the bitmap one.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]

@@ -27,6 +27,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use mikui_style::element::{DecorationLength, Underline};
 use mikui_text::{
     bitmap::is_fallback_glyph, bitmap_glyph, hint_outline, normalize_bitmap_char, Affine2Fixed,
     BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutGlyph, LayoutRun, LayoutSpec,
@@ -521,13 +522,16 @@ pub(crate) fn expand_slug_text_in(
     let mut out = Vec::with_capacity(primitives.len());
     let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
     // Selectable, rich and prepared text comes laid out, a run at a time.
-    let mut baselines = Baselines::default();
-    let faces = [slug_font_id, slug_font_id_bold, slug_font_id_medium];
-    for primitive in primitives {
-        if let Primitive::PositionedText { run, origin, .. } = primitive {
-            baselines.read(*origin, run, &faces, text_system, device_pixel_ratio);
-        }
-    }
+    let positioned = primitives.iter().filter_map(|primitive| match primitive {
+        Primitive::PositionedText { run, origin, .. } => Some((&**run, *origin)),
+        _ => None,
+    });
+    let baselines = Baselines::read(
+        positioned,
+        &[slug_font_id, slug_font_id_bold, slug_font_id_medium],
+        text_system,
+        device_pixel_ratio,
+    );
     for primitive in primitives {
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
@@ -588,6 +592,21 @@ pub(crate) fn expand_slug_text_in(
                     }
                 }
             }
+            // Bitmap glyphs move with their line.
+            Primitive::PositionedText { run, origin, color } => {
+                let upright = transform_stack
+                    .last()
+                    .is_none_or(|t| t.affine == Affine2::IDENTITY);
+                let mut run = std::sync::Arc::clone(run);
+                if let Some(painted) = baselines.of(*origin, &run).filter(|_| upright) {
+                    stand_on(std::sync::Arc::make_mut(&mut run), painted);
+                }
+                out.push(Primitive::PositionedText {
+                    run,
+                    origin: *origin,
+                    color: *color,
+                });
+            }
             other => out.push(other.clone()),
         }
     }
@@ -647,36 +666,86 @@ fn browser_baseline(run: &LayoutRun, face: &SfntFace, device_pixel_ratio: f32) -
     top + (half_leading + up) / dpr
 }
 
+/// Move `run` to the painted baseline of its line. A bitmap run is drawn from
+/// the top of its cell, which goes along; an outline run keeps its line top.
+fn stand_on(run: &mut LayoutRun, baseline: f32) {
+    if run.render_class == TextRenderClass::Bitmap {
+        run.origin_y_px += baseline - run.line_y_baseline_px;
+    }
+    run.line_y_baseline_px = baseline;
+}
+
+/// The text's own face whose lines a run stands on.
+type PrimaryOf<'a> = &'a dyn Fn(&LayoutRun) -> Option<FontId>;
+
 /// Each line of a text by its origin and the layout's baseline, with the
 /// baseline to paint it on. All runs of a line move together.
-#[derive(Default)]
-struct Baselines(HashMap<[u32; 3], f32>);
+pub(crate) struct Baselines {
+    lines: HashMap<[u32; 3], f32>,
+    device_pixel_ratio: f32,
+}
 
 impl Baselines {
     fn key(origin: Point, run: &LayoutRun) -> [u32; 3] {
         [origin.x, origin.y, run.line_y_baseline_px].map(f32::to_bits)
     }
 
-    /// Take the line of `run` from it, if it is in one of the text's own `faces`.
-    fn read(
-        &mut self,
-        origin: Point,
-        run: &LayoutRun,
+    /// Read the lines of `runs` from their outline runs. `faces` are the
+    /// text's own: a line all in their fallbacks stands as one in them would.
+    pub(crate) fn read<'a>(
+        runs: impl Iterator<Item = (&'a LayoutRun, Point)> + Clone,
         faces: &[Option<FontId>],
         text_system: &dyn TextSystem,
         device_pixel_ratio: f32,
-    ) {
-        if run.render_class != TextRenderClass::Slug || !faces.contains(&Some(run.font_id)) {
-            return;
+    ) -> Self {
+        let mut lines = HashMap::new();
+        let outlines = runs.filter(|(run, _)| run.render_class == TextRenderClass::Slug);
+        let own = |run: &LayoutRun| faces.contains(&Some(run.font_id)).then_some(run.font_id);
+        let fallen_back = |run: &LayoutRun| {
+            faces
+                .iter()
+                .flatten()
+                .copied()
+                .find(|&face| text_system.is_fallback_of(run.font_id, face))
+        };
+        // A run in an own face says more than a fallback beside it.
+        let primary: [PrimaryOf<'_>; 2] = [&own, &fallen_back];
+        for primary in primary {
+            for (run, origin) in outlines.clone() {
+                if let Some(face) = primary(run).and_then(|id| text_system.sfnt_face(id)) {
+                    lines
+                        .entry(Self::key(origin, run))
+                        .or_insert_with(|| browser_baseline(run, face, device_pixel_ratio));
+                }
+            }
         }
-        if let Some(face) = text_system.sfnt_face(run.font_id) {
-            let painted = browser_baseline(run, face, device_pixel_ratio);
-            self.0.entry(Self::key(origin, run)).or_insert(painted);
+        Self {
+            lines,
+            device_pixel_ratio,
         }
     }
 
     fn of(&self, origin: Point, run: &LayoutRun) -> Option<f32> {
-        self.0.get(&Self::key(origin, run)).copied()
+        self.lines.get(&Self::key(origin, run)).copied()
+    }
+
+    /// The top of the underline of `run`'s line: the offset below the pixel
+    /// row the glyphs stand on, as a browser has it. `None` when the glyphs
+    /// keep the layout's baseline.
+    pub(crate) fn underline_top(
+        &self,
+        origin: Point,
+        run: &LayoutRun,
+        underline: Underline,
+    ) -> Option<f32> {
+        let baseline = self.of(origin, run)?;
+        let dpr = self.device_pixel_ratio;
+        // A browser works out an automatic offset in device pixels.
+        let offset = match underline.offset {
+            DecorationLength::Px(px) => px * dpr,
+            DecorationLength::Auto => underline.resolve(run.font_size_px * dpr).0,
+        };
+        Some((((origin.y + baseline) * dpr).round() + offset).round() / dpr)
     }
 }
 
@@ -748,25 +817,22 @@ fn expand_text_primitive(
     }
 
     // A transform moves the text, so its baseline keeps the layout's fraction.
-    let mut baselines = Baselines::default();
-    if upright {
-        for run in &runs {
-            let faces = [Some(font_id)];
-            baselines.read(
-                text.rect.origin,
-                run,
-                &faces,
-                text_system,
-                device_pixel_ratio,
-            );
-        }
-    }
+    let baselines = Baselines::read(
+        runs.iter()
+            .filter(|_| upright)
+            .map(|run| (run, text.rect.origin)),
+        &[Some(font_id)],
+        text_system,
+        device_pixel_ratio,
+    );
     let painted: Vec<Option<f32>> = runs
         .iter()
         .map(|run| baselines.of(text.rect.origin, run))
         .collect();
     for (run, painted) in runs.iter_mut().zip(&painted) {
-        run.line_y_baseline_px = painted.unwrap_or(run.line_y_baseline_px);
+        if let Some(painted) = *painted {
+            stand_on(run, painted);
+        }
     }
 
     // The bitmap glyph cell's natural height at this font size — every
@@ -1622,6 +1688,142 @@ mod tests {
         let (y, snaps) = painted(30.0, 24.0, 32.0, 1.0, Some(2.0));
         assert!(!snaps);
         assert!((y - 55.29).abs() < 0.02, "{y}");
+    }
+
+    /// A line whose glyphs all come from fallback faces stands where the
+    /// text's own face puts it.
+    #[test]
+    fn a_line_of_fallback_glyphs_stands_on_the_primary_baseline() {
+        let mut sys = CompositeTextSystem::new();
+        let mut face = |bytes: &[u8]| {
+            sys.register_sfnt_face(std::sync::Arc::from(bytes.to_vec().into_boxed_slice()), 0)
+                .unwrap()
+        };
+        let (primary, fallback) = (face(ABEL), face(LATO));
+        sys.set_fallback_chain(primary, &[fallback]).unwrap();
+        let (mut text, _) = text_primitive("H", 14.0);
+        text.rect.origin.y = 51.25;
+        text.rect.size.height = 20.0;
+        text.style.line_height_px = 20.0;
+        let spec = LayoutSpec {
+            font_id: primary,
+            font_size_px: 14.0,
+            line_height_px: 20.0,
+            ..LayoutSpec::default()
+        };
+        // Glyph baselines, then the feet of the bitmap boxes.
+        let painted = |sys: &dyn TextSystem, content: &str, positioned: bool, dpr: f32| {
+            let primitives = if positioned {
+                sys.layout(content, &spec, None)
+                    .into_iter()
+                    .map(|run| Primitive::PositionedText {
+                        run: std::sync::Arc::new(run),
+                        origin: text.rect.origin,
+                        color: text.style.color,
+                    })
+                    .collect()
+            } else {
+                vec![Primitive::Text(Text {
+                    content: content.to_string(),
+                    ..text.clone()
+                })]
+            };
+            let (mut glyphs, mut boxes) = (Vec::new(), Vec::new());
+            for primitive in expand_slug_text(
+                &primitives,
+                Some(primary),
+                None,
+                None,
+                HintingMode::None,
+                dpr,
+                sys,
+                &mut SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
+            ) {
+                match primitive {
+                    Primitive::SlugGlyph(g) => glyphs.push((g.origin_px[1], g.snap_baseline)),
+                    Primitive::PositionedText { run, origin, .. } => {
+                        // A bitmap cell is drawn from its top.
+                        boxes.push(origin.y + run.origin_y_px + run.line_ascent_px)
+                    }
+                    Primitive::Text(t) => boxes.push(t.rect.height_end()),
+                    _ => {}
+                }
+            }
+            (glyphs, boxes)
+        };
+        // 'Ω' is only in the fallback face.
+        assert_eq!(sys.layout("Ω", &spec, None)[0].font_id, fallback);
+        for (positioned, dpr) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
+            let own = painted(&sys, "H", positioned, dpr).0[0];
+            assert!(own.1);
+            let (glyphs, _) = painted(&sys, "Ω", positioned, dpr);
+            assert_eq!(glyphs, [own], "positioned {positioned} at {dpr}x");
+            // A bitmap box stays with its line.
+            let (glyphs, boxes) = painted(&sys, "Ω🦀", positioned, dpr);
+            assert_eq!(glyphs, [own], "positioned {positioned} at {dpr}x");
+            assert_eq!(boxes.len(), 1);
+            assert!((boxes[0] - own.0).abs() < 0.001, "{boxes:?} {own:?}");
+        }
+        // The box of system layout is drawn from its own glyphs.
+        let boxed = SystemBoxes(sys);
+        for positioned in [false, true] {
+            let (glyphs, boxes) = painted(&boxed, "Ω🦀", positioned, 1.0);
+            assert_eq!(boxes.len(), 1);
+            assert!(
+                (boxes[0] - glyphs[0].0).abs() < 0.001,
+                "positioned {positioned}: {boxes:?} {glyphs:?}"
+            );
+        }
+    }
+
+    /// Lays out the crab as system layout does what no font has.
+    struct SystemBoxes(CompositeTextSystem);
+
+    impl TextSystem for SystemBoxes {
+        fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+            self.0.resolve_font(query)
+        }
+
+        fn register_font_bytes(
+            &self,
+            bytes: std::sync::Arc<[u8]>,
+            index: u32,
+        ) -> Result<FontId, TextError> {
+            self.0.register_font_bytes(bytes, index)
+        }
+
+        fn layout(
+            &self,
+            text: &str,
+            spec: &LayoutSpec,
+            max_width_px: Option<f32>,
+        ) -> Vec<LayoutRun> {
+            let mut runs = self.0.layout(text, spec, max_width_px);
+            for run in &mut runs {
+                if run.render_class == TextRenderClass::Bitmap {
+                    for glyph in &mut run.glyphs {
+                        glyph.fallback_char = Some('🦀');
+                    }
+                }
+            }
+            runs
+        }
+
+        fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+            self.0.rasterize(key)
+        }
+
+        fn sfnt_face(&self, font_id: FontId) -> Option<&SfntFace> {
+            self.0.sfnt_face(font_id)
+        }
+
+        fn families(&self) -> Vec<String> {
+            self.0.families()
+        }
+
+        fn is_fallback_of(&self, face: FontId, primary: FontId) -> bool {
+            self.0.is_fallback_of(face, primary)
+        }
     }
 
     #[test]

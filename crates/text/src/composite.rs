@@ -1416,6 +1416,10 @@ impl TextSystem for CompositeTextSystem {
         crate::system_layout::line_breaks(self, paragraph)
     }
 
+    fn is_fallback_of(&self, face: FontId, primary: FontId) -> bool {
+        self.is_system_face(face) || self.fallback.chain(primary).contains(&face)
+    }
+
     fn is_system_face(&self, font_id: FontId) -> bool {
         self.system.face_key(font_id).is_some()
     }

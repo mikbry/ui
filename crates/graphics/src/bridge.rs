@@ -302,6 +302,7 @@ pub struct WgpuRendererRegistry {
     /// [`WgpuRenderCtx`], which code outside this crate can construct.
     pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
+    pub(crate) device_pixel_ratio: f32,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -360,6 +361,14 @@ impl WgpuRendererRegistry {
         self.visible_viewport = viewport;
     }
 
+    /// Set the physical pixels per logical one of the surface the next walks
+    /// paint, which places underlines on its pixel rows. It is 1 until set.
+    pub fn set_device_pixel_ratio(&mut self, ratio: f32) {
+        if ratio.is_finite() && ratio > 0.0 {
+            self.device_pixel_ratio = ratio;
+        }
+    }
+
     /// Set the host clock for animated paint, or disable motion.
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
@@ -385,6 +394,7 @@ impl WgpuRendererRegistry {
             spinner_rotation: 0.0,
             text_faces: Default::default(),
             animation_seconds: None,
+            device_pixel_ratio: 1.0,
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),

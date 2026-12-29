@@ -589,6 +589,13 @@ pub trait TextSystem: Send + Sync + 'static {
         Arc::default()
     }
 
+    /// Whether layout may take `face` for what a text in `primary` lacks. Its
+    /// runs stand on the lines of `primary`.
+    fn is_fallback_of(&self, face: FontId, primary: FontId) -> bool {
+        let _ = primary;
+        self.is_system_face(face)
+    }
+
     /// Whether `font_id` is a face of the system, which has outlines or
     /// pictures but no [`SfntFace`].
     fn is_system_face(&self, font_id: FontId) -> bool {

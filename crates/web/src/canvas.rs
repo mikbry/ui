@@ -1371,6 +1371,9 @@ impl CanvasApp {
                 CanvasRenderMode::ReadableSrgb => EmbeddedColorSpace::Linear.into(),
             },
         };
+        // As the renderer has it: the surface can be clamped.
+        self.registry
+            .set_device_pixel_ratio(self.config.width as f32 / viewport.width.max(1.0));
         self.popovers.reconcile(self.core.tree());
         // A dialog is centred in the canvas's own window while it can be seen
         // there; a fixed panel and what hangs off an anchor stay clear of

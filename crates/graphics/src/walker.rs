@@ -850,6 +850,8 @@ pub struct WalkCache {
     last_theme: Option<WgpuTheme>,
     last_font_registry_revision: Option<FontRegistryRevision>,
     last_text_faces: TextFaces,
+    /// Underlines stand on pixel rows.
+    last_device_pixel_ratio: f32,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
@@ -882,6 +884,7 @@ impl WalkCache {
         (!self.entries.is_empty(), any)
     }
 
+    #[allow(clippy::too_many_arguments)] // Each is one thing a kept entry depends on.
     fn invalidate_if_stale(
         &mut self,
         epoch: u64,
@@ -889,6 +892,7 @@ impl WalkCache {
         theme: WgpuTheme,
         font_registry_revision: FontRegistryRevision,
         text_faces: TextFaces,
+        device_pixel_ratio: f32,
         highlighted_node: Option<NodeId>,
     ) {
         let stale = self.last_epoch != Some(epoch)
@@ -896,6 +900,7 @@ impl WalkCache {
             || self.last_theme != Some(theme)
             || self.last_font_registry_revision != Some(font_registry_revision)
             || self.last_text_faces != text_faces
+            || self.last_device_pixel_ratio != device_pixel_ratio
             || self.last_highlighted_node != highlighted_node;
         if stale {
             self.entries.clear();
@@ -904,6 +909,7 @@ impl WalkCache {
             self.last_theme = Some(theme);
             self.last_font_registry_revision = Some(font_registry_revision);
             self.last_text_faces = text_faces;
+            self.last_device_pixel_ratio = device_pixel_ratio;
             self.last_highlighted_node = highlighted_node;
         }
     }
@@ -3568,12 +3574,33 @@ fn paint_alert_dialog_link(
     // A line holds a run for each face, and bidi order can split one link.
     struct LinkLine {
         baseline: f32,
+        /// The top of the underline.
+        under: f32,
         ascent: f32,
         /// Left and right edge of each of the link's glyphs.
         extents: Vec<(f32, f32)>,
     }
     let mut lines: Vec<LinkLine> = Vec::new();
-    for run in ctx.text_system.layout(&text.content, &spec, Some(width)) {
+    let runs = ctx.text_system.layout(&text.content, &spec, Some(width));
+    let origin = Point::new(rect.origin.x + pad_x + offset, rect.origin.y);
+    #[cfg(feature = "slug")]
+    let painted = {
+        let outlines = crate::slug_text::draws_outlines(&runs, width, ctx.text_system);
+        crate::components::underline::painted(
+            ctx.scene,
+            runs.iter().filter(|_| outlines).map(|run| (run, origin)),
+            &[ctx.slug_font_id],
+            ctx.text_system,
+            ctx.registry.device_pixel_ratio,
+        )
+    };
+    for run in runs {
+        #[cfg(feature = "slug")]
+        let under =
+            painted.underline_top(origin, &run, mikui_style::element::Underline::offset(2.0));
+        #[cfg(not(feature = "slug"))]
+        let under: Option<f32> = None;
+        let under = under.unwrap_or(origin.y + run.line_y_baseline_px + 2.0);
         // In right-to-left text the glyphs' order is not their clusters'.
         let mut extents = run
             .glyphs
@@ -3597,6 +3624,7 @@ fn paint_alert_dialog_link(
             }
             None => lines.push(LinkLine {
                 baseline: run.line_y_baseline_px,
+                under,
                 ascent: run.line_ascent_px,
                 extents: extents.collect(),
             }),
@@ -3605,6 +3633,7 @@ fn paint_alert_dialog_link(
     let mut link_rect: Option<Rect> = None;
     for LinkLine {
         baseline,
+        under,
         ascent,
         mut extents,
     } in lines
@@ -3620,16 +3649,13 @@ fn paint_alert_dialog_link(
         });
         let baseline = rect.origin.y + baseline;
         for (left, right) in extents {
-            let x = rect.origin.x + pad_x + offset + left;
+            let x = origin.x + left;
             let line = Rect::new(
                 Point::new(x, baseline - ascent),
                 Size::new(right - left, line_height),
             );
             ctx.scene.quad(Quad {
-                rect: Rect::new(
-                    Point::new(x, baseline + 2.0),
-                    Size::new(line.size.width, 1.0),
-                ),
+                rect: Rect::new(Point::new(x, under), Size::new(line.size.width, 1.0)),
                 fill: ctx.theme.tokens.muted_foreground,
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
@@ -4180,6 +4206,7 @@ fn walk_app_tree_inner_with_snapshot(
             options.theme,
             options.text_system.font_registry_revision()?,
             measure.text_faces(),
+            registry.device_pixel_ratio,
             highlighted_node,
         );
         cache.prune_removed(tree);
@@ -7716,12 +7743,26 @@ fn render_text(
             None => text.content.as_str(),
         };
         let lines = ctx.scene.primitives.len();
+        let shaped = shaped.iter().map(|(run, origin)| (run.as_ref(), *origin));
+        #[cfg(feature = "slug")]
+        let painted = {
+            let faces = ctx.registry.text_faces.get();
+            crate::components::underline::painted(
+                ctx.scene,
+                shaped.clone(),
+                &[faces.regular, faces.bold, faces.medium],
+                ctx.text_system,
+                ctx.registry.device_pixel_ratio,
+            )
+        };
         crate::components::underline::runs(
             ctx.scene,
-            shaped.iter().map(|(run, origin)| (run.as_ref(), *origin)),
+            shaped,
             content,
             color,
             line,
+            #[cfg(feature = "slug")]
+            &painted,
         );
         if let Some((_, painting)) = &painting {
             painting.underlines(ctx, lines);
