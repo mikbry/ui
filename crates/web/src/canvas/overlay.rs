@@ -17,6 +17,8 @@ pub(super) struct Input {
     escape_held: bool,
     activation_keys: HashSet<String>,
     touch_action: Option<(String, String)>,
+    /// The canvas's `touchmove` listener while a panel is open.
+    swipe_claim: Option<Closure<dyn FnMut(web_sys::Event)>>,
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
     clock: Option<Wakeup>,
@@ -170,6 +172,27 @@ impl TouchScroll {
             };
         }
         (self.axis == PanAxis::Vertical).then_some(self.offset - dy)
+    }
+}
+
+/// Tell the browser that a swipe which scrolls a panel is taken. The canvas
+/// moves the panel itself, so without this the browser still sees a fling where
+/// a quick swipe ends, and spends the next tap on stopping it: a link under that
+/// tap gets no click. `touch-action` does not prevent it.
+///
+/// Called at `touchmove`. `pointermove` comes first, so the direction is already
+/// decided. A tap that trembles, a sideways pan and a pinch stay the browser's.
+pub(super) fn claim_swipe(app: &RefCell<CanvasApp>, event: &web_sys::Event) {
+    let one_finger = event
+        .dyn_ref::<web_sys::TouchEvent>()
+        .is_some_and(|event| event.touches().length() == 1);
+    if one_finger
+        && event.cancelable()
+        && app
+            .try_borrow()
+            .is_ok_and(|app| app.overlay.scrolls_vertically())
+    {
+        event.prevent_default();
     }
 }
 
@@ -427,18 +450,15 @@ impl Input {
         self.gesture.as_ref().is_some_and(|g| g.pointer == pointer)
     }
 
-    /// Whether this pointer is moving a panel up or down, also at its end.
-    pub(super) fn scrolls_vertically(&self, pointer: i32) -> bool {
-        self.gesture.as_ref().is_some_and(|gesture| {
-            gesture.pointer == pointer
-                && matches!(
-                    gesture.press,
-                    Press::Scroll(TouchScroll {
-                        axis: PanAxis::Vertical,
-                        ..
-                    })
-                )
-        })
+    /// Whether a finger is moving a panel up or down, also at its end.
+    fn scrolls_vertically(&self) -> bool {
+        matches!(
+            self.gesture.as_ref().map(|g| &g.press),
+            Some(Press::Scroll(TouchScroll {
+                axis: PanAxis::Vertical,
+                ..
+            }))
+        )
     }
 
     pub(super) fn scrolling_choices(&self) -> bool {
@@ -613,6 +633,7 @@ impl CanvasApp {
         }
         self.overlay.viewport = visible;
         self.project_overlay_touch_action();
+        self.listen_for_swipes();
         visible
     }
 
@@ -718,6 +739,33 @@ impl CanvasApp {
         }
         self.focus_overlay_target(focus);
         true
+    }
+
+    /// Let [`claim_swipe`] see the swipes that start on the canvas itself. The
+    /// browser waits for this listener before it moves the page, so the canvas
+    /// has it only while a panel is open.
+    fn listen_for_swipes(&mut self) {
+        let open = self.overlay.top().is_some();
+        if open == self.overlay.swipe_claim.is_some() {
+            return;
+        }
+        if let Some(listener) = self.overlay.swipe_claim.take() {
+            let _ = self.canvas.remove_event_listener_with_callback(
+                "touchmove",
+                listener.as_ref().unchecked_ref(),
+            );
+            return;
+        }
+        let owner = self.self_weak.clone();
+        let listener = Closure::new(move |event: web_sys::Event| {
+            if let Some(app) = owner.upgrade() {
+                claim_swipe(&app, &event);
+            }
+        });
+        let added = self
+            .canvas
+            .add_event_listener_with_callback("touchmove", listener.as_ref().unchecked_ref());
+        self.overlay.swipe_claim = added.is_ok().then_some(listener);
     }
 
     fn project_overlay_touch_action(&mut self) {

@@ -334,7 +334,7 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await Promise.all(sent);
   }
 
-  async function touchScrollFromLink(quick = false) {
+  async function touchScrollFromLink(quick = false, fromGap = false) {
     const shortHeight = 380;
     const trigger = copy.en.triggers[1];
     const destination = targets.components.at(-1);
@@ -387,7 +387,11 @@ async function verify(cdp, host, width, scenario = 'menu') {
       assert.match(action, /pinch-zoom/, 'a scrollable link still permits browser zoom');
       const maximum = Math.min(84, y - bounds.y - 3);
       if (quick) {
-        await flick(x, y, maximum);
+        // Between the two columns the canvas itself takes the swipe.
+        const from = fromGap ? bounds.x + bounds.width / 2 : x;
+        assert.equal(await read(`document.elementFromPoint(${from}, ${y}).localName`), fromGap ? 'canvas' : 'a',
+          `${context} the flick starts on the intended surface`);
+        await flick(from, y, maximum);
       } else {
         await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
         for (const fraction of [0.2, 0.45, 0.7, 1]) {
@@ -462,8 +466,8 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await until(scale, current => current > before * 1.1, `${scenario} increases browser zoom`);
     return;
   }
-  if (scenario === 'swipe' || scenario === 'flick') {
-    await touchScrollFromLink(scenario === 'flick');
+  if (['swipe', 'flick-link', 'flick-gap'].includes(scenario)) {
+    await touchScrollFromLink(scenario !== 'swipe', scenario === 'flick-gap');
     return;
   }
   if (scenario === 'held-frames') {
@@ -601,7 +605,7 @@ try {
     }
     if (host === 'gpu') {
       const params = new URLSearchParams({component, theme: 'light'});
-      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [840, 'flick'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
+      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [840, 'flick-link'], [840, 'flick-gap'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
         await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width, scenario));
       }
     }
