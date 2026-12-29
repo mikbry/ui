@@ -1,17 +1,26 @@
 // The rules of the viewer comparison for structure and text, without a browser.
-// A read is `{ rows, texts, controls }` of a page (structure-read.mjs), or what
-// `exampleRead` keeps of it for one example. A value one side cannot state is
+// A read is `{ rows, texts, controls, unnamed }` of a page (structure-read.mjs),
+// or what `exampleRead` keeps of it for one example. A value one side cannot state is
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
 
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
 export const PLACE_SMALL = 3;
+// Widths of a text. Of 2,246 equal texts in the same size and weight, two DOM
+// panes measured none differently and the two renderers none by more than 1 px.
+export const WIDTH_SAME = 1.5;
 // The largest channel difference of a colour, out of 255.
 export const COLOUR_SAME = 3;
 export const COLOUR_SMALL = 16;
 // Controls with other names, and no text to tell them by, are the same one only this close.
 const PAIR_NEAR = 48;
+// What is drawn without a name is a part only this close: room for a line that stands some
+// pixels off, and less than from a part to the next of its kind, so that it takes no neighbour's place.
+const DRAWN_NEAR = 24;
+// Its width and height differ by no more than this, or a fifth of the larger: enough to report
+// a size, and a line is never a box.
+const DRAWN_SIZE = 4;
 // Texts whose vertical centres are this close are on one line.
 const LINE = 3;
 // From this many, equal shifts or equal differences are one finding.
@@ -19,11 +28,12 @@ const SHIFTED = 3;
 const ALIKE = 4;
 // The same for parts that are missing or extra.
 const ABSENT = 6;
-// Parts that a pane must have, whatever it calls its containers; and those of
-// them that the canvas inspection can name.
+// Parts that are a missing one without a partner even when they paint nothing;
+// and those that the canvas inspection can name, which names no other.
 const INTERACTIVE = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'tab', 'menuitem', 'option']);
 const CANVAS_NAMED = new Set(['button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'link', 'option']);
-// Wrappers that paint nothing of their own: one without a partner is not a missing part.
+// Wrappers that paint nothing of their own, by kind or as the read states it
+// (`bare`): one without a partner is not a missing part.
 const WRAPPERS = new Set(['group']);
 const PRESENT = 'present';
 const MISSING = 'missing';
@@ -48,7 +58,7 @@ function seenIn(before) {
     const row = ownerOf(rows, item);
     return { row: row?.id, x: item.x - (row?.x ?? 0), y: item.y - (row?.y ?? 0) };
   };
-  for (const item of [...before.texts, ...before.controls]) {
+  for (const item of [...before.texts, ...before.controls, ...before.unnamed ?? []]) {
     const key = identity(item);
     if (!places.has(key)) places.set(key, []);
     places.get(key).push(placed(before.rows, item));
@@ -57,6 +67,14 @@ function seenIn(before) {
     const at = placed(rows, item);
     return places.get(identity(item))?.some(p => p.row === at.row && Math.abs(p.x - at.x) <= 2 && Math.abs(p.y - at.y) <= 2) ?? false;
   };
+}
+
+const ownScrolls = (page, row) => page.scrolls?.filter(({ box }) => ownerOf(page.rows, box) === row && cy(box) - row.y >= THRESHOLDS.titlePx);
+
+/** Whether something in the example `id` of the page can be scrolled. */
+export function scrollsIn(page, id) {
+  const row = page.rows.find(r => r.id === id);
+  return Boolean(row && ownScrolls(page, row)?.length);
 }
 
 /**
@@ -68,17 +86,242 @@ export function exampleRead(page, id, before = null) {
   const row = page.rows.find(r => r.id === id);
   if (!row) return null;
   const seen = before && seenIn(before);
-  const own = item => {
-    if (seen && !seen(page.rows, item)) return true;
-    return ownerOf(page.rows, item) === row && cy(item) - row.y >= THRESHOLDS.titlePx;
-  };
-  const relative = item => ({ ...item, x: round(item.x - row.x), y: round(item.y - row.y), width: round(item.width), height: round(item.height) });
+  const fresh = item => Boolean(seen) && !seen(page.rows, item);
+  const own = item => fresh(item) || (ownerOf(page.rows, item) === row && cy(item) - row.y >= THRESHOLDS.titlePx);
+  const box = item => ({ x: round(item.x - row.x), y: round(item.y - row.y), width: round(item.width), height: round(item.height) });
+  // What appeared inside the panel is its content.
+  const relative = item => ({ ...item, ...box(item), ...(page.panel && fresh(item) && ownerOf([page.panel], item) && { inPanel: true }) });
+  const placedBar = ({ box: within, track, thumb, ...entry }) => ({ ...entry, box: box(within), ...(track && { track: box(track) }), ...(thumb && { thumb: box(thumb) }) });
   return {
     ...(page.canvas && { canvas: true }),
+    // The bars are read only in a browser that shows its own.
+    ...(page.barKind && { barKind: page.barKind, bars: ownScrolls(page, row)?.map(placedBar) ?? null }),
     background: page.background,
+    // The control that was opened, its panel and the window, placed as the rest.
+    ...(page.opened && { ...(page.atPointer && { atPointer: true }), opened: box(page.opened), window: box({ x: 0, y: 0, ...page.window }), ...(page.panel && { panel: box(page.panel) }) }),
     rows: [{ id, x: 0, y: 0, width: round(row.width), height: round(row.height) }],
     texts: page.texts.filter(own).map(relative),
     controls: page.controls.filter(own).map(relative),
+    ...(page.unnamed && { unnamed: page.unnamed.filter(own).map(relative) }),
+  };
+}
+
+// ---- a panel against the control that opened it ----
+
+/** The side of the control that the panel is on; `over` where they overlap. */
+function sideOf(panel, control) {
+  if (panel.y >= control.y + control.height - PLACE_SMALL) return 'below';
+  if (panel.y + panel.height <= control.y + PLACE_SMALL) return 'above';
+  if (panel.x >= control.x + control.width - PLACE_SMALL) return 'right';
+  return panel.x + panel.width <= control.x + PLACE_SMALL ? 'left' : 'over';
+}
+
+/** From the control to the panel on that side; over it, from top to top. */
+const gapOf = (side, p, c) => (side === 'below' ? p.y - c.y - c.height : side === 'above' ? c.y - p.y - p.height
+  : side === 'right' ? p.x - c.x - c.width : side === 'left' ? c.x - p.x - p.width : p.y - c.y);
+/** Along the edge that the two share: from edge to edge at the start and the end, and between the centres. */
+function offsetsOf(panel, control, side) {
+  const [at, size] = side === 'left' || side === 'right' ? ['y', 'height'] : ['x', 'width'];
+  const start = panel[at] - control[at], end = start + panel[size] - control[size];
+  return { start, centre: (start + end) / 2, end };
+}
+const closest = offsets => Object.keys(offsets).reduce((a, b) => (Math.abs(offsets[b]) < Math.abs(offsets[a]) - PLACE_SAME ? b : a));
+/** The edges of the window that the panel is over. */
+const leaves = ({ panel: p, window: w }) => [['left', w.x - p.x], ['top', w.y - p.y],
+  ['right', p.x + p.width - w.x - w.width], ['bottom', p.y + p.height - w.y - w.height]].filter(([, by]) => by > PLACE_SAME).map(([edge]) => edge);
+
+// A panel that stands at an edge of the window keeps at most this from it.
+const AT_EDGE = 16;
+const insets = ({ panel: p, window: w }) => ({ left: p.x - w.x, top: p.y - w.y, right: w.x + w.width - p.x - p.width, bottom: w.y + w.height - p.y - p.height });
+/** Whether a panel reaches along `edge` from side to side, with the same room left at both ends. */
+function across(read, edge) {
+  const at = insets(read), [a, b] = edge === 'bottom' || edge === 'top' ? ['left', 'right'] : ['top', 'bottom'];
+  return at[a] <= AT_EDGE && Math.abs(at[a] - at[b]) <= PLACE_SMALL;
+}
+/**
+ * Where the window places a panel, whatever its control: at an edge, along which it
+ * reaches from side to side with the same room left at both ends, as a sheet or a
+ * drawer does, or in the middle, as a dialog. Null where neither is so, and for a panel
+ * that is in the middle only by being beside its control.
+ */
+function windowPlace(read) {
+  const at = insets(read);
+  const edge = ['bottom', 'top', 'right', 'left'].filter(edge => at[edge] <= AT_EDGE && across(read, edge))
+    .sort((a, b) => Math.abs(at[a]) - Math.abs(at[b]))[0];
+  if (edge) return { edge };
+  const { panel, opened, window: w } = read;
+  const side = sideOf(panel, opened);
+  if (side !== 'over' && gapOf(side, panel, opened) <= AT_EDGE) return null;
+  return Math.abs(cx(panel) - cx(w)) <= PLACE_SMALL && Math.abs(cy(panel) - cy(w)) <= PLACE_SMALL ? { edge: null } : null;
+}
+/** A place against the window, in words. */
+function placeName(read, place) {
+  if (place) return place.edge ? `at its ${place.edge}` : 'in its centre';
+  const out = leaves(read);
+  return out.length ? `over its ${out.join(' and ')}` : `off its centre by ${round(cx(read.panel) - cx(read.window))}, ${round(cy(read.panel) - cy(read.window))}`;
+}
+
+/** Where a panel that opened at the pointer is from it, across and down. The pointer was in the middle of the control. */
+function fromPointer({ panel, opened }) {
+  return [['x', 'width', cx, 'left of', 'right of'], ['y', 'height', cy, 'above', 'below']].map(([at, size, middle, before, after]) => {
+    const lead = panel[at] - middle(opened), trail = lead + panel[size];
+    if (lead >= -PLACE_SMALL) return { axis: at, side: after, gap: lead };
+    return trail <= PLACE_SMALL ? { axis: at, side: before, gap: -trail } : { axis: at, side: 'over', gap: lead };
+  });
+}
+
+/** Where the panel is: against the window where that places it, against the pointer or else its control. */
+function placePanel(reference, pane, add, notCompared) {
+  if (!reference.opened) return;
+  if (!reference.panel || !pane.panel) return notCompared(`${reference.panel ? 'the pane' : 'the reference'} states no panel`);
+  // Room decides the side a panel takes.
+  if (['width', 'height'].some(size => reference.window[size] !== pane.window[size])) return notCompared('the two panes had windows of another size');
+  // A panel above its control stands higher for being higher: the size says why.
+  for (const size of ['width', 'height']) add('panel', size, reference.panel[size], pane.panel[size], placeLevel(pane.panel[size] - reference.panel[size]));
+  let [placed, has] = [reference, pane].map(windowPlace);
+  // One that left its edge and still reaches from side to side is told by its distance from it.
+  if (!has && placed?.edge && across(pane, placed.edge)) has = placed;
+  if (!placed && has?.edge && across(reference, has.edge)) placed = has;
+  // Placed otherwise, a panel has no alignment or gap to compare.
+  if (Boolean(placed) !== Boolean(has) || placed?.edge !== has?.edge) return add('panel', 'window place', placeName(reference, placed), placeName(pane, has), 'wrong');
+  const out = leaves(pane);
+  if (out.length && !leaves(reference).length) add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
+  if (placed) {
+    const { edge } = placed;
+    if (edge) add('panel', `gap to the window's ${edge}`, ...[reference, pane].map(read => round(insets(read)[edge])), placeLevel(insets(pane)[edge] - insets(reference)[edge]));
+    return;
+  }
+  if (reference.atPointer) {
+    const now = fromPointer(pane);
+    fromPointer(reference).forEach(({ axis, side, gap }, i) => {
+      if (side !== now[i].side) add('panel', `${axis} side of the pointer`, side, now[i].side, 'wrong');
+      else add('panel', `${axis} from the pointer`, round(gap), round(now[i].gap), placeLevel(now[i].gap - gap));
+    });
+    return;
+  }
+  const [side, now] = [reference, pane].map(read => sideOf(read.panel, read.opened));
+  add('panel', 'side', side, now, side === now ? null : 'wrong');
+  if (side === now) add('panel', 'gap', ...[reference, pane].map(read => round(gapOf(side, read.panel, read.opened))), placeLevel(gapOf(side, pane.panel, pane.opened) - gapOf(side, reference.panel, reference.opened)));
+  // On sides that do not face each other, the two do not share an edge.
+  if (side !== now && ![side, now].every(s => s === 'above' || s === 'below') && ![side, now].every(s => s === 'left' || s === 'right')) return;
+  const [here, there] = [reference, pane].map(read => offsetsOf(read.panel, read.opened, side));
+  // As wide as its control, a panel shares every edge with it: the one that the pane keeps counts.
+  const shared = Object.keys(here).filter(edge => Math.abs(here[edge]) <= PLACE_SAME);
+  const aligned = shared.length ? shared.reduce((a, b) => (Math.abs(there[b]) < Math.abs(there[a]) ? b : a)) : closest(here);
+  const other = placeLevel(there[aligned] - here[aligned]) === 'wrong' ? closest(there) : aligned;
+  // Start is on the right in a right-to-left script.
+  const mirrored = side !== 'left' && side !== 'right' && reference.texts.some(t => t.inPanel && rtl(t.text));
+  const word = edge => (mirrored ? { start: 'end', end: 'start' }[edge] ?? edge : edge);
+  if (other !== aligned) add('panel', 'alignment', word(aligned), word(other), 'wrong');
+  else add('panel', 'offset', round(here[aligned]), round(there[aligned]), placeLevel(there[aligned] - here[aligned]));
+}
+
+/** Whether the box of a part is that of the panel, whose size the panel's findings state. */
+const isPanel = (item, panel) => Boolean(panel) && ['x', 'y', 'width', 'height'].every(side => Math.abs(item[side] - panel[side]) <= PLACE_SAME);
+
+/** The pane with the content of its panel where that of the reference's is: it is compared within the panel. */
+function withinPanel(reference, pane) {
+  if (!reference.panel || !pane.panel) return pane;
+  const [dx, dy] = ['x', 'y'].map(at => reference.panel[at] - pane.panel[at]);
+  const moved = list => list?.map(item => (item.inPanel ? { ...item, x: round(item.x + dx), y: round(item.y + dy), } : item));
+  return { ...pane, panel: { ...pane.panel, x: reference.panel.x, y: reference.panel.y }, texts: moved(pane.texts), controls: moved(pane.controls), ...(pane.unnamed && { unnamed: moved(pane.unnamed) }) };
+}
+
+// ---- scrollbars ----
+
+// Thickness and room up to this are the same; there is no "small" for them.
+const BAR_SAME = 1;
+// A thumb is so thin that one pixel more is seen.
+const THUMB_SAME = 0.5;
+const AXIS = { y: ['vertical', 'width', 'height', 'x', 'y', 'left', 'right'], x: ['horizontal', 'height', 'width', 'y', 'x', 'top', 'bottom'] };
+
+/** The side of its box that a bar is on, its distance from it and from the start of the box, and its size. */
+function barOf({ box, axis, track, thumb }) {
+  const [, across, along, at, from, before, after] = AXIS[axis];
+  const first = track[at] + track[across] / 2 < box[at] + box[across] / 2;
+  return {
+    side: first ? before : after,
+    gap: first ? track[at] - box[at] : box[at] + box[across] - track[at] - track[across],
+    start: track[from] - box[from], thickness: track[across], length: track[along],
+    'thumb thickness': thumb?.[across], 'thumb length': thumb?.[along],
+  };
+}
+
+// The reference's bars as parts: compared as bars, since the browser's own are no elements.
+const BAR_PARTS = /^scroll-area-(scrollbar|thumb)$/;
+// The borders of a part that scrolls are no wider than this together.
+const BORDERS = 4;
+
+/** The boxes of one axis that scroll, paired by place; one without a partner has `undefined` beside it. */
+function scrollPairs(reference, pane, axis) {
+  const [a, b] = [reference, pane].map(read => read.bars.filter(entry => entry.axis === axis).map(entry => ({ ...entry.box, entry })));
+  const pairs = [];
+  nearest(a, b, pairs);
+  const paired = new Set(pairs.flat());
+  return [...pairs, ...a.filter(x => !paired.has(x)).map(x => [x]), ...b.filter(y => !paired.has(y)).map(y => [undefined, y])];
+}
+
+/**
+ * The parts around the boxes that scroll, as pairs: the same parts, also where
+ * a bar beside the content gives one of them another size.
+ */
+function scrollParts(reference, pane) {
+  if (!reference.bars || !pane.bars) return [];
+  const around = (read, box) => read.controls.filter(c => !BAR_PARTS.test(c.slot)
+    && [['x', 'width'], ['y', 'height']].every(([at, size]) => c[at] <= box[at] + PLACE_SAME && c[at] + c[size] >= box[at] + box[size] - PLACE_SAME && c[size] <= box[size] + BORDERS))
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  const pairs = [];
+  for (const axis of Object.keys(AXIS)) {
+    for (const [x, y] of scrollPairs(reference, pane, axis)) {
+      const [a, b] = [x && around(reference, x), y && around(pane, y)];
+      if (a && b && !pairs.flat().some(c => c === a || c === b)) pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+/** Findings for the scrollbars of the boxes that scroll, those of an axis paired by place. */
+function compareBars(reference, pane, add, notCompared) {
+  if (!reference.barKind || !pane.barKind) return;
+  if (!reference.bars || !pane.bars) return notCompared(`${reference.bars ? 'the pane' : 'the reference'} states no scrollbars`);
+  for (const axis of Object.keys(AXIS)) {
+    const pairs = scrollPairs(reference, pane, axis);
+    pairs.forEach(([x, y], i) => {
+      const [was, is] = [x?.entry, y?.entry];
+      const name = `${AXIS[axis][0]} scrollbar${pairs.length > 1 ? ` ${i + 1}` : ''}`;
+      const [had, has] = [was, is].map(entry => Boolean(entry?.bar));
+      if (had !== has) return add(name, 'presence', had ? PRESENT : MISSING, has ? PRESENT : MISSING, 'wrong');
+      if (!had) return;
+      if (reference.barKind !== pane.barKind) notCompared('one browser draws its bars over the content and the other beside it: the room is not compared');
+      else if (was.room === undefined || is.room === undefined) notCompared(`${is.room === undefined ? 'the pane' : 'the reference'} states no room that a bar takes; the sizes of its parts show it`);
+      else add(name, 'room taken', round(was.room), round(is.room), level(Math.abs(is.room - was.room), BAR_SAME, BAR_SAME));
+      if (!was.track || !is.track) return notCompared('the browser does not state where its own bar is that it draws over the content');
+      const [expected, actual] = [was, is].map(barOf);
+      add(name, 'side', expected.side, actual.side, expected.side === actual.side ? null : 'wrong');
+      for (const property of ['gap', 'start', 'thickness', 'length', 'thumb thickness', 'thumb length']) {
+        const [e, f] = [expected[property], actual[property]];
+        if (e === undefined || f === undefined) notCompared(`the ${property} of a bar that the browser draws is not known`);
+        else {
+          const same = { thickness: BAR_SAME, 'thumb thickness': THUMB_SAME }[property];
+          add(name, property === 'gap' ? 'gap to the edge' : property, round(e), round(f), same ? level(Math.abs(f - e), same, same) : placeLevel(f - e));
+        }
+      }
+    });
+  }
+}
+
+// The same part with the same difference: a size that a bar changed on both sides says nothing new.
+const statement = ({ part, property, expected, actual }) => JSON.stringify([part, property,
+  ...(typeof expected === 'number' ? [round(actual - expected)] : [expected, actual])]);
+
+/** Of a result, what `before` did not state already: the findings that are not there, and the reasons beyond its count. */
+export function beyond(result, before) {
+  if (!result.findings || !before?.findings) return result;
+  const said = new Set(before.findings.map(statement));
+  const counted = new Map(before.notCompared.map(({ reason, count }) => [reason, count]));
+  return {
+    ...result, findings: result.findings.filter(f => !said.has(statement(f))),
+    notCompared: result.notCompared.map(({ reason, count }) => ({ reason, count: count - (counted.get(reason) ?? 0) })).filter(({ count }) => count > 0),
   };
 }
 
@@ -108,11 +351,11 @@ const grouped = (items, key) => {
 
 const distance = (a, b) => Math.hypot(cx(a) - cx(b), cy(a) - cy(b));
 
-/** Pairs by nearest centre and size; what has no partner stays. */
-function nearest(left, right, pairs, limit = Infinity) {
+/** Pairs by nearest centre and size, of those that `fits`; what has no partner stays. */
+function nearest(left, right, pairs, limit = Infinity, fits = () => true) {
   const apart = (a, b) => distance(a, b) + Math.abs(a.width - b.width) + Math.abs(a.height - b.height);
   const candidates = left.flatMap(a => right.map(b => ({ a, b, d: apart(a, b) })))
-    .filter(({ a, b }) => distance(a, b) <= limit).sort((p, q) => p.d - q.d);
+    .filter(({ a, b }) => distance(a, b) <= limit && fits(a, b)).sort((p, q) => p.d - q.d);
   const taken = new Set();
   for (const { a, b } of candidates) {
     if (taken.has(a) || taken.has(b)) continue;
@@ -144,6 +387,30 @@ function pairEqual(reference, pane) {
   return pairs;
 }
 
+/** Neighbours on a line in the order they are read. */
+const inOrder = items => (items.some(t => rtl(t.text)) ? [...items].reverse() : items);
+
+/** Where the text of `item` has spaces and where its parts are cut, by the letters before each place. */
+function gapsOf(item) {
+  const spaces = new Set(), cuts = new Set();
+  let letters = 0;
+  for (const { text } of item.parts ?? [item]) {
+    if (letters) cuts.add(letters);
+    for (const [i, word] of text.trim().split(/\s+/).entries()) {
+      if (i) spaces.add(letters);
+      letters += word.length;
+    }
+  }
+  return { spaces, cuts };
+}
+
+/** Whether a space inside one item is not there on the other side. At a cut it says nothing. */
+function spacedOtherwise(a, b) {
+  const [x, y] = [a, b].map(gapsOf);
+  const lost = (from, to) => [...from.spaces].some(at => !to.spaces.has(at) && !to.cuts.has(at));
+  return lost(x, y) || lost(y, x);
+}
+
 /** Every run of neighbours on a line, by the text it joins to. */
 function runsOf(texts) {
   const runs = new Map();
@@ -151,8 +418,7 @@ function runsOf(texts) {
     for (let from = 0; from < line.length; from++) {
       for (let to = from + 1; to <= Math.min(line.length, from + 12); to++) {
         const items = line.slice(from, to);
-        const ordered = items.some(t => rtl(t.text)) ? [...items].reverse() : items;
-        const key = squash(ordered.map(t => t.text).join(''));
+        const key = squash(inOrder(items).map(t => t.text).join(''));
         if (!runs.has(key)) runs.set(key, []);
         runs.get(key).push(items);
       }
@@ -167,7 +433,8 @@ function joined(items) {
   const main = items.reduce((a, b) => (b.text.length > a.text.length ? b : a));
   const x = Math.min(...items.map(t => t.x)), y = Math.min(...items.map(t => t.y));
   return {
-    ...main, text: items.map(t => t.text).join(' '), x, y,
+    ...main, text: items.map(t => t.text).join(' '), parts: inOrder(items), x, y,
+    ...(items.some(t => t.capped) && { capped: true }),
     width: Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
   };
 }
@@ -207,6 +474,31 @@ function pairWrapped(reference, pane) {
     wrapped.push([lines, other]);
   }
   return { wrapped, reference: reference.filter(t => !taken.has(t)), pane: pane.filter(t => !taken.has(t)) };
+}
+
+/**
+ * Takes from both sides the texts that are clipped on one and stated whole by
+ * the canvas on the other: what of them is visible there is not known.
+ */
+function pairClipped(reference, pane, canvas, notCompared) {
+  const taken = new Set();
+  const bare = text => squash(text).replace(/(…|\.\.\.)$/, '');
+  for (const [list, others] of canvas ? [[reference, pane], [pane, reference]] : []) {
+    for (const item of list.filter(t => t.clipped)) {
+      const whole = bare(item.clipped);
+      // Where the whole line lies, of which the box is the visible part.
+      const [from, width] = item.full ?? [0, item.width];
+      const left = item.x + from;
+      const [other] = others.filter(t => !taken.has(t) && !t.clipped && Math.abs(cy(t) - cy(item)) <= Math.max(t.height, item.height) / 2
+        && t.x < left + width && t.x + t.width > left && bare(t.text) && (whole.includes(bare(t.text)) || bare(t.text).includes(whole)))
+        .sort((a, b) => Math.abs(a.x - left) - Math.abs(b.x - left));
+      if (!other) continue;
+      taken.add(item).add(other);
+      notCompared('the canvas states a line whole that is clipped in part');
+    }
+  }
+  // A clipped line with nothing visible has no text to compare.
+  return [reference, pane].map(list => list.filter(t => !taken.has(t) && t.text));
 }
 
 /** The smallest of the controls that holds the text. */
@@ -256,26 +548,80 @@ function pairWrappers(a, b) {
   return found;
 }
 
-/** Controls of each kind. */
-function pairControls(reference, pane, texts, canvas, notCompared) {
-  const pairs = [], missing = [], extra = [];
-  const others = grouped(pane, c => c.kind);
-  const own = grouped(reference, c => c.kind);
+/**
+ * Parts with one slot under two kinds, where neither side has it under both:
+ * a role names one of them, and the slot says which part it is.
+ */
+function pairSlots(a, b) {
+  const found = [];
+  const named = (list, c) => list.some(other => other.kind === c.kind && other.slot === c.slot);
+  const only = (list, others) => list.filter(c => c.slot && !INTERACTIVE.has(c.kind) && !named(others, c));
+  for (const x of only(a, b)) nearest([x], only(b, a).filter(y => y.slot === x.slot && !found.flat().includes(y)), found);
+  return found;
+}
+
+/**
+ * Parts that two DOM panes name differently: the same slot under another kind,
+ * or the same box. Not asked of what acts: there the kind is part of it.
+ */
+function pairOtherKinds(a, b) {
+  const found = [];
+  const free = list => list.filter(c => !INTERACTIVE.has(c.kind) && !found.flat().includes(c));
+  for (const x of free(a)) if (x.slot) nearest([x], free(b).filter(y => y.slot === x.slot), found);
+  for (const x of free(a)) {
+    nearest([x], free(b).filter(y => ['x', 'y', 'width', 'height'].every(side => Math.abs(x[side] - y[side]) <= PLACE_SMALL)), found);
+  }
+  return found;
+}
+
+const sameSize = (a, b) => ['width', 'height'].every(side => Math.abs(a[side] - b[side]) <= Math.max(DRAWN_SIZE, a[side] / 5, b[side] / 5));
+
+/**
+ * Controls of each kind, then what is left over across kinds, and then with what
+ * the other side draws without a name: `unnamed` holds that of the pane and of the reference.
+ */
+function pairControls(reference, pane, texts, canvas, notCompared, unnamed, known) {
+  const pairs = [...known], missing = [], extra = [];
+  const free = list => list.filter(c => !known.flat().includes(c));
+  const slotted = canvas ? [] : pairSlots(free(reference), free(pane));
+  pairs.push(...slotted);
+  const taken = new Set(pairs.flat());
+  const others = grouped(pane.filter(c => !taken.has(c)), c => c.kind);
+  const own = grouped(reference.filter(c => !taken.has(c)), c => c.kind);
+  const alone = [[], []];
   for (const kind of new Set([...own.keys(), ...others.keys()])) {
     const a = own.get(kind) ?? [], b = others.get(kind) ?? [];
-    const unnamed = !INTERACTIVE.has(kind) || (canvas && !CANVAS_NAMED.has(kind));
-    if (unnamed && (!a.length || !b.length)) {
+    if (canvas && !CANVAS_NAMED.has(kind) && (!a.length || !b.length)) {
       notCompared(a.length ? `the pane names no "${kind}" part` : `the reference names no "${kind}" part`);
       continue;
     }
-    const found = WRAPPERS.has(kind) ? pairWrappers(a, b) : pairOneKind(a, b, texts);
+    // What paints nothing has a box and no more to go by: a label of one holds those of the ones inside it.
+    const wrapper = WRAPPERS.has(kind) || (!INTERACTIVE.has(kind) && [...a, ...b].every(c => c.bare));
+    const found = wrapper ? pairWrappers(a, b) : pairOneKind(a, b, texts);
     const paired = new Set(found.flat());
     pairs.push(...found);
-    const alone = [a.filter(c => !paired.has(c)), b.filter(c => !paired.has(c))];
-    if (WRAPPERS.has(kind)) alone.flat().forEach(() => notCompared(`a "${kind}" wrapper has no partner`));
-    else {
-      missing.push(...alone[0]);
-      extra.push(...alone[1]);
+    [a, b].forEach((list, i) => alone[i].push(...list.filter(c => !paired.has(c))));
+  }
+  const across = canvas ? [] : pairOtherKinds(...alone);
+  pairs.push(...across);
+  const paired = new Set(across.flat());
+  for (const [i, list] of [missing, extra].entries()) {
+    for (const c of alone[i].filter(c => !paired.has(c))) {
+      if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
+      else if (INTERACTIVE.has(c.kind)) list.push(c);
+      else if (c.bare) notCompared(`a "${c.kind}" wrapper has no partner`);
+      // Only a slot names a part in both DOM panes: a cell or a status by its role does not.
+      else if (!c.slot) notCompared(`a "${c.kind}" part with a role and no slot has no partner`);
+      else list.push(c);
+    }
+  }
+  // A part that does not act may be drawn there, only without its name.
+  for (const [i, list] of canvas ? [] : [missing, extra].entries()) {
+    const found = [];
+    nearest(list.filter(c => !INTERACTIVE.has(c.kind)), unnamed[i] ?? [], found, DRAWN_NEAR, sameSize);
+    for (const [part, drawn] of found) {
+      list.splice(list.indexOf(part), 1);
+      pairs.push(i ? [drawn, part] : [part, drawn]);
     }
   }
   return { pairs, missing, extra };
@@ -292,11 +638,22 @@ const controlName = (c, controls) => {
 };
 const colourWords = ([r, g, b, a]) => `rgb(${r} ${g} ${b}${a < 1 ? ` / ${a}` : ''})`;
 const over = ([r, g, b, a], ground) => [r, g, b].map((v, i) => v * a + ground[i] * (1 - a));
-/** A colour with alpha and the solid colour it gives on the page's background are alike. */
-function colourLevel(a, b, ground) {
-  const [x, y] = Math.abs(a[3] - b[3]) * 255 > COLOUR_SAME ? [over(a, ground), over(b, ground)] : [a, b];
+const UNKNOWN_SURFACE = 'the surface behind a translucent colour is not known';
+/**
+ * A colour with alpha and the solid colour it gives on the surface behind its
+ * item (`ground`) are alike. Null when the same, `unknown` without a surface.
+ */
+function colourLevel(a, b, groundA, groundB) {
+  let [x, y] = [a, b];
+  if (Math.abs(a[3] - b[3]) * 255 > COLOUR_SAME) {
+    if ((a[3] < 1 && !groundA) || (b[3] < 1 && !groundB)) return 'unknown';
+    [x, y] = [[a, groundA], [b, groundB]].map(([c, ground]) => (c[3] < 1 ? over(c, ground) : c.slice(0, 3)));
+  }
   return level(Math.max(...x.map((v, i) => Math.abs(v - y[i]) * (i === 3 ? 255 : 1))), COLOUR_SAME, COLOUR_SMALL);
 }
+const SIDES = ['top', 'right', 'bottom', 'left'];
+// A border that is alike on all four edges is stated once.
+const edgesOf = border => border.edges ?? SIDES.map(() => border);
 const worse = (...levels) => (levels.includes('wrong') ? 'wrong' : levels.includes('small') ? 'small' : null);
 
 /**
@@ -356,15 +713,18 @@ function alignment(pairs, explained, add) {
  * one state, `level` being `small` or `wrong`, and what was not compared, as
  * `{ reason, count }`.
  */
-export function compareStructure(reference, pane) {
+export function compareStructure(reference, read) {
+  const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
   const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
   const [row] = reference.rows, [paneRow] = pane.rows;
   add('example', 'height', row.height, paneRow.height, placeLevel(paneRow.height - row.height));
+  placePanel(reference, read, add, notCompared);
+  compareBars(reference, read, add, notCompared);
 
-  const wrapped = pairWrapped(reference.texts, pane.texts);
+  const wrapped = pairWrapped(...pairClipped(reference.texts, pane.texts, pane.canvas, notCompared));
   const equal = pairEqual(wrapped.reference, wrapped.pane);
   const used = new Set(equal.flat());
   const cut = pairRuns(wrapped.reference.filter(t => !used.has(t)), wrapped.pane.filter(t => !used.has(t)));
@@ -372,12 +732,21 @@ export function compareStructure(reference, pane) {
   for (const [a, b] of wrapped.wrapped) {
     const [expected, actual] = a.length === b.length ? [a, b].map(lines => lines.map(t => t.text).join(' / ')) : [a.length, b.length];
     add(textName(a[0]), 'lines', expected, actual, 'wrong');
+    // A line break is a cut.
+    const [here, there] = [a, b].map(lines => ({ text: lines.map(t => t.text).join(' '), parts: lines.flatMap(t => t.parts ?? [t]) }));
+    if (spacedOtherwise(here, there)) add(textName(a[0]), 'text', here.text, there.text, 'wrong');
   }
   for (const t of cut.reference) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
   for (const t of cut.pane) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
 
-  const explained = arrangement(texts, add);
-  alignment(texts, explained, add);
+  // A panel lies over its page: rows and edges are those of one of the two.
+  const explained = new Set();
+  for (const layer of [true, false]) {
+    const own = texts.filter(([a]) => Boolean(a.inPanel) === layer);
+    const found = arrangement(own, add);
+    alignment(own, found, add);
+    for (const a of found) explained.add(a);
+  }
   for (const [a, b] of texts) {
     const name = textName(a);
     if (!explained.has(a)) {
@@ -388,24 +757,38 @@ export function compareStructure(reference, pane) {
     for (const [property, key] of [['font size', 'size'], ['font weight', 'weight']]) {
       if (a[key] !== b[key]) styles.push({ name, label: a.text, property, expected: a[key], actual: b[key], level: 'wrong' });
     }
-    const how = colourLevel(a.color, b.color, reference.background);
-    if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
+    const spaced = spacedOtherwise(a, b);
+    if (spaced) add(name, 'text', a.text, b.text, 'wrong');
+    // Another size, weight, spacing or cut explains another width.
+    else if (a.size === b.size && a.weight === b.weight && ![a, b].some(t => t.clipped || t.capped)) {
+      add(name, 'width', round(a.width), round(b.width), level(Math.abs(b.width - a.width), WIDTH_SAME, PLACE_SMALL));
+    }
+    const how = colourLevel(a.color, b.color, a.ground, b.ground);
+    if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
+    else if (how) styles.push({ name, label: a.text, property: 'colour', expected: colourWords(a.color), actual: colourWords(b.color), level: how });
   }
 
-  const controls = pairControls(reference.controls, pane.controls, texts, pane.canvas, notCompared);
+  const [had, has] = [reference, pane].map(read => read.controls.filter(c => !BAR_PARTS.test(c.slot)));
+  // Without the browser's own bars, the reference's elements have nothing to stand beside.
+  if (!reference.barKind && had.length + has.length < reference.controls.length + pane.controls.length) notCompared('scrollbars are compared only in the read with scrollbars, of examples at rest');
+  const scrolled = pane.canvas ? [] : scrollParts(reference, pane);
+  const controls = pairControls(had, has, texts, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
   // Sizes of containers and labels, by the difference they share.
   const sizes = [];
   for (const c of controls.missing) absent.push({ kind: 'controls', name: controlName(c, reference.controls), label: c.label || c.kind, expected: PRESENT, actual: MISSING });
   for (const c of controls.extra) absent.push({ kind: 'controls', name: controlName(c, pane.controls), label: c.label || c.kind, expected: MISSING, actual: PRESENT });
   for (const [a, b] of controls.pairs) {
-    const name = controlName(a, reference.controls);
+    // Of a part and what is drawn without a name, the part says what it is.
+    const [part, list] = a.kind ? [a, reference.controls] : [b, pane.controls];
+    const name = controlName(part, list), label = part.label || part.kind;
     const resized = ['width', 'height'].some(size => placeLevel(b[size] - a[size]) === 'wrong');
-    const interactive = INTERACTIVE.has(a.kind);
-    places.push({ name, label: a.label || a.kind, alone: interactive && resized, moves: [['x', a.x, b.x], ['y', a.y, b.y]] });
-    for (const size of ['width', 'height']) {
+    const interactive = INTERACTIVE.has(part.kind);
+    places.push({ name, label, alone: interactive && resized, moves: [['x', a.x, b.x], ['y', a.y, b.y]] });
+    const whole = isPanel(a, reference.panel) && isPanel(b, pane.panel);
+    for (const size of whole ? [] : ['width', 'height']) {
       const how = placeLevel(b[size] - a[size]);
       if (interactive) add(name, size, a[size], b[size], how);
-      else if (how) sizes.push({ name, label: a.label || a.kind, property: size, expected: a[size], actual: b[size], level: how });
+      else if (how) sizes.push({ name, label, property: size, expected: a[size], actual: b[size], level: how });
     }
     if (!a.border || !b.border) {
       notCompared(`${a.border ? 'the pane' : 'the reference'} cannot state the border of a control`);
@@ -416,9 +799,19 @@ export function compareStructure(reference, pane) {
       notCompared(hidden === 'ring' ? 'the edge of a control is a shadow, not a border' : 'a transparent control has no border of its own');
       continue;
     }
-    add(name, 'border width', a.border.width, b.border.width, a.border.width === b.border.width ? null : 'wrong');
-    if (a.border.color && b.border.color) {
-      add(name, 'border colour', colourWords(a.border.color), colourWords(b.border.color), colourLevel(a.border.color, b.border.color, reference.background));
+    const [here, there] = [a.border, b.border].map(edgesOf);
+    const widths = here.map((edge, i) => ({ expected: edge.width, actual: there[i].width, how: edge.width === there[i].width ? null : 'wrong' }));
+    const colours = here.map((edge, i) => {
+      if (!edge.color || !there[i].color) return {};
+      const how = colourLevel(edge.color, there[i].color, a.ground, b.ground);
+      if (how === 'unknown') notCompared(UNKNOWN_SURFACE);
+      return { expected: colourWords(edge.color), actual: colourWords(there[i].color), how: how === 'unknown' ? null : how };
+    });
+    for (const [property, list] of [['width', widths], ['colour', colours]]) {
+      const alike = list.every(f => f.expected === list[0].expected && f.actual === list[0].actual && f.how === list[0].how);
+      for (const [i, f] of (alike ? list.slice(0, 1) : list).entries()) {
+        add(name, alike ? `border ${property}` : `border ${SIDES[i]} ${property}`, f.expected, f.actual, f.how);
+      }
     }
   }
 
@@ -431,8 +824,9 @@ export function compareStructure(reference, pane) {
     const together = first.alone ? [] : moved.filter(p => !p.alone && Math.abs(p.dx - first.dx) <= PLACE_SAME && Math.abs(p.dy - first.dy) <= PLACE_SAME);
     if (together.length >= SHIFTED) {
       for (const p of together) moved.splice(moved.indexOf(p), 1);
+      const far = together.reduce((a, b) => (Math.hypot(b.dx, b.dy) > Math.hypot(a.dx, a.dy) ? b : a));
       add(`${together.length} texts and controls (${listed([...new Set(together.map(p => p.label))])})`, 'place',
-        'as in the reference', `moved ${round(first.dx)} right, ${round(first.dy)} down`, worse(placeLevel(first.dx), placeLevel(first.dy)));
+        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])));
       continue;
     }
     moved.shift();
@@ -446,8 +840,8 @@ export function compareStructure(reference, pane) {
     for (const group of grouped(list, s => `${s.property}|${s.expected}|${s.actual}`).values()) {
       if (group.length < from) findings.push(...group.map(({ name, label, ...s }) => ({ part: name, ...s })));
       else {
-        const { property, expected, actual, level: how } = group[0];
-        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, how);
+        const { property, expected, actual } = group[0];
+        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)));
       }
     }
   }
@@ -483,9 +877,12 @@ export function structureSection(list) {
   for (const result of list) {
     for (const { reason, count } of result.notCompared ?? [{ reason: result.reason, count: 1 }]) skipped.set(reason, (skipped.get(reason) ?? 0) + count);
   }
+  const kinds = [...new Set(list.flatMap(r => r.barKind ?? []))].sort();
+  const bars = { classic: 'beside the content, taking room from it', overlay: 'over the content, taking no room' };
   return [
     '## Structure and text',
     '',
+    ...kinds.flatMap(kind => [`Examples that scroll were read again in a browser that shows its scrollbars (state \`scrollbars\`): it draws them ${bars[kind]}.`, '']),
     '| Component | Reads compared | Wrong | Small | Worst |',
     '|---|---|---|---|---|',
     ...rows,

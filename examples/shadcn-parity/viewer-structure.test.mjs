@@ -4,8 +4,10 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
-import { compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
+import { readPage } from './structure-read.mjs';
+import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
 const fixture = name => JSON.parse(readFileSync(new URL(`${name}.json`, folder), 'utf8'));
@@ -63,6 +65,54 @@ test('a day and its button, named differently on the two sides, move together', 
   const findings = compareStructure(reference, pane).findings;
   assert.ok(findings.some(f => f.property === 'place' && f.part.includes('"6", "7", "8"')));
   assert.ok(!findings.some(f => f.part.startsWith('button "Sunday, December 6th') && f.property !== 'place'));
+});
+
+test('a calendar that is taller, and so stands higher above its control', () => {
+  for (const [example, state] of [['natural-language', 'open'], ['rtl', 'open-own']]) {
+    const findings = faults(`date-picker/${example}`, state, 'webgpu');
+    has(findings, 'panel', 'height', 258.3, example === 'rtl' ? 354 : 386);
+    assert.deepEqual(findings.filter(f => f.part === 'panel' && ['side', 'gap', 'alignment', 'offset'].includes(f.property)), []);
+    assert.ok(findings.some(f => f.property === 'arrangement' && f.actual === 'in a column'), 'a fault inside the panel is not named');
+    // Neither what lies under the panel nor its own box is a second finding.
+    assert.deepEqual(findings.filter(f => f.actual === 'in one row' || f.part.startsWith('dialog ')), []);
+  }
+});
+
+test('a calendar that opens above its control, where the reference has it below', () => {
+  has(faults('date-picker/time', 'open', 'webgpu'), 'panel', 'side', 'below', 'above');
+});
+
+test('a calendar that does not overhang its control as far', () => {
+  for (const pane of ['dom', 'webgpu']) has(faults('date-picker/input', 'open', pane), 'panel', 'offset', 8.2, 0);
+});
+
+test('separators that are narrower beside a bar that takes room from the content', () => {
+  const found = faults('scroll-area/demo', 'scrollbars', 'dom');
+  has(found, '6 parts ("separator"', 'width', 158, 149);
+  has(found, 'vertical scrollbar', 'room taken', 0, 11);
+});
+
+test('a scrollbar that is thinner than the reference\'s, with a thumb that is wider', () => {
+  const found = faults('scroll-area/demo', 'scrollbars', 'webgpu');
+  has(found, 'vertical scrollbar', 'thickness', 10, 8);
+  has(found, 'vertical scrollbar', 'length', 286, 280);
+  has(found, 'vertical scrollbar', 'thumb thickness', 7, 8);
+});
+
+test('a scroll box without its border, moved up and higher by the bar below its content', () => {
+  const found = faults('scroll-area/horizontal-demo', 'scrollbars', 'dom');
+  has(found, 'scroll-area "Photo by', 'border width', 1, 0);
+  has(found, 'scroll-area "Photo by', 'height', 458, 467);
+  has(found, '4 texts and controls', 'place', 'as in the reference', 'moved -1.8 right, -5.5 down');
+  has(found, 'horizontal scrollbar', 'room taken', 0, 11);
+});
+
+test('a horizontal scrollbar that is not there', () => {
+  has(faults('scroll-area/horizontal-demo', 'scrollbars', 'webgpu'), 'horizontal scrollbar', 'presence', 'present', 'missing');
+});
+
+test('a scrollbar on the right where the reference has it on the left', () => {
+  has(faults('scroll-area/rtl', 'scrollbars', 'webgpu'), 'vertical scrollbar', 'side', 'left', 'right');
 });
 
 test('a read against itself has no finding', () => {
@@ -134,7 +184,18 @@ test('a colour up to 3 of 255 is the same, up to 16 small, more is wrong', () =>
   const level = color => compare([[text('a', 10)]], [[text('a', 10, 40, { color })]]).findings.map(f => f.level);
   assert.deepEqual([3, 4, 16, 17].map(v => level([v, 0, 0, 1])), [[], ['small'], ['small'], ['wrong']]);
   // Half black on white, and the grey that it gives, are alike.
-  assert.deepEqual(compare([[text('a', 10, 40, { color: [0, 0, 0, 0.5] })]], [[text('a', 10, 40, { color: [128, 128, 128, 1] })]]).findings, []);
+  const half = ground => text('a', 10, 40, { color: [0, 0, 0, 0.5], ground });
+  assert.deepEqual(compare([[half([255, 255, 255])]], [[text('a', 10, 40, { color: [128, 128, 128, 1] })]]).findings, []);
+});
+
+test('a colour with alpha is laid on the surface behind its item, and without one is not compared', () => {
+  const half = ground => text('a', 10, 40, { color: [0, 0, 0, 0.5], ...(ground && { ground }) });
+  const solid = v => text('a', 10, 40, { color: [v, v, v, 1] });
+  assert.deepEqual(compare([[half([100, 100, 100])]], [[solid(50)]]).findings, []);
+  assert.equal(compare([[half([100, 100, 100])]], [[solid(128)]]).findings[0].property, 'colour');
+  const got = compare([[half()]], [[solid(128)]]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'the surface behind a translucent colour is not known', count: 1 }]);
 });
 
 test('any other size or weight is wrong', () => {
@@ -184,6 +245,134 @@ test('what one side cannot state is not compared, with the reason', () => {
   assert.deepEqual(named.notCompared.map(n => n.reason), ['the pane names no "field-label" part', 'the pane names no "menuitem" part']);
 });
 
+test('a named part that the DOM pane lacks is missing, and a wrapper is not', () => {
+  const separator = control('separator', 10);
+  assert.deepEqual(words([[], [separator]], [[], []]), ['separator 1 is missing']);
+  assert.deepEqual(words([[], []], [[], [separator]]), ['separator 1 is there, and not in the reference']);
+  const got = compare([[], [control('field-label', 10, { bare: true })]], [[], []]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'a "field-label" wrapper has no partner', count: 1 }]);
+  // A part that only a role names: the panes name parts by slot.
+  const cell = compare([[], [control('gridcell', 10, { slot: '' })]], [[], []]);
+  assert.deepEqual(cell.findings, []);
+  assert.deepEqual(cell.notCompared, [{ reason: 'a "gridcell" part with a role and no slot has no partner', count: 1 }]);
+  // A button is no wrapper, however bare.
+  assert.deepEqual(words([[], [control('button', 10, { bare: true })]], [[], []]), ['button 1 is missing']);
+});
+
+test('a part that the two DOM panes name differently is one part', () => {
+  const named = (kind, slot, more) => control(kind, 10, { slot, ...more });
+  assert.deepEqual(words([[], [named('group', 'calendar')]], [[], [named('calendar', 'calendar')]]), []);
+  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption')]]), []);
+});
+
+test('a slot names a part before a role does', () => {
+  const popup = (kind, slot, x = 10) => control(kind, x, { slot });
+  // The reference has the popup and the list in it; the pane gives the popup the role of the list.
+  assert.deepEqual(words([[], [popup('select-content', 'select-content'), popup('listbox', '', 14)]], [[], [popup('listbox', 'select-content')]]), []);
+});
+
+test('a part that is drawn without a name is compared, and is not missing', () => {
+  const line = (y, more) => ({ x: 10, y, width: 200, height: 1, border: { width: 0, color: null }, ...more });
+  const separator = control('separator', 10, line(40));
+  const got = (parts, unnamed, canvas) => compare([[], parts], [[], [], { unnamed, ...(canvas && { canvas }) }]).findings.map(describeFinding);
+  assert.deepEqual(got([separator], [line(40)]), []);
+  assert.deepEqual(got([separator], [line(48)]), ['separator 1: y is 48, in the reference 40']);
+  assert.deepEqual(got([separator], [line(40, { width: 170 })]), ['separator 1: width is 170, in the reference 200']);
+  // Also the other way round, with the name that the pane gives.
+  const icon = control('native-select-icon', 10, { width: 16, height: 16 });
+  const svg = x => ({ x, y: 40, width: 16, height: 16, border: { width: 0, color: null } });
+  assert.deepEqual(compare([[], [], { unnamed: [svg(18)] }], [[], [icon]]).findings.map(describeFinding), ['native-select-icon 1: x is 10, in the reference 18']);
+  // Too far away, or of another size.
+  for (const other of [line(90), line(40, { width: 100 }), line(40, { height: 20 })]) assert.deepEqual(got([separator], [other]), ['separator 1 is missing']);
+  // A line that is not there at all.
+  assert.deepEqual(got([separator], []), ['separator 1 is missing']);
+  assert.deepEqual(got([separator], [line(70)]), ['separator 1 is missing']);
+  // Each element is one part, the nearest.
+  assert.deepEqual(got([separator, control('separator', 10, line(56))], [line(55)]), ['separator 1 is missing']);
+  // What acts has its name, and the canvas pane states no such list.
+  assert.deepEqual(got([control('button', 10)], [{ x: 10, y: 40, width: 100, height: 32 }]), ['button 1 is missing']);
+  const two = [separator, control('separator', 10, line(56))];
+  assert.deepEqual(compare([[], two], [[], [separator], { canvas: true, unnamed: [line(56)] }]).findings.map(describeFinding), ['separator 2 is missing']);
+});
+
+test('wrappers of one kind, one inside the other, are paired by their boxes', () => {
+  const group = (y, height, label) => control('field-group', 10, { y, height, label, bare: true });
+  const got = compare([[], [group(40, 160, 'NameEmailSubmit')]], [[], [group(168, 32, 'Submit'), group(40, 160, 'Name Email Submit ')]]);
+  assert.deepEqual(got.findings, []);
+});
+
+test('a text of another width, beyond what two renderers measure differently', () => {
+  const wide = (width, more) => text('a b c', 10, 40, { width, ...more });
+  const got = width => compare([[wide(100)]], [[wide(width)]]).findings.map(f => `${f.property} ${f.level}`);
+  assert.deepEqual([101.5, 102, 104].map(got), [[], ['width small'], ['width wrong']]);
+  // What another size, weight or a cut field explains has no second finding.
+  assert.deepEqual(compare([[wide(100)]], [[wide(120, { size: 16 })]]).findings.map(f => f.property), ['font size']);
+  assert.deepEqual(compare([[wide(100)]], [[wide(80, { capped: true })]]).findings, []);
+});
+
+test('a space lost or added inside a text is wrong, and a space at a cut is not', () => {
+  assert.deepEqual(words([[text('Click Me', 10, 40, { width: 60 })]], [[text('ClickMe', 10, 40, { width: 60 })]]),
+    ['text "Click Me": text is ClickMe, in the reference Click Me']);
+  const whole = [text('Click Me', 10, 40, { width: 60 })];
+  const cut = [text('Click', 10, 40, { width: 30 }), text('Me', 40, 40, { width: 30 })];
+  assert.deepEqual(words([whole], [cut]), []);
+  assert.deepEqual(words([cut], [whole]), []);
+  const joined = [text('ClickMe', 10, 40, { width: 60 })];
+  assert.deepEqual(words([cut], [joined]), []);
+  // Lines of a wrapped block, broken at the same words.
+  const lines = first => [text(first, 10, 40, { block: 'a', width: 80 }), text('three', 10, 60, { block: 'a', width: 40 })];
+  assert.deepEqual(words([lines('one two')], [lines('onetwo')]), ['text "one two": text is onetwo, in the reference one two']);
+  // Also when the lines break elsewhere.
+  assert.deepEqual(words([lines('one two')], [[text('onetwo three', 10, 40, { block: 'b', width: 96 })]]),
+    ['text "one two": lines is 1, in the reference 2', 'text "one two": text is onetwo three, in the reference one two three']);
+});
+
+test('each edge of a border is compared, and four equal differences are one', () => {
+  const none = { width: 0, color: null }, line = { width: 1, color: black };
+  const boxed = border => [[], [control('button', 10, { border })]];
+  assert.deepEqual(words(boxed(line), boxed({ edges: [line, line, none, line] })), ['button 1: border bottom width is 0, in the reference 1']);
+  assert.deepEqual(words(boxed(none), boxed(line)), ['button 1: border width is 1, in the reference 0']);
+  const red = { width: 1, color: [255, 0, 0, 1] };
+  assert.deepEqual(words(boxed(line), boxed({ edges: [line, red, line, line] })),
+    ['button 1: border right colour is rgb(255 0 0), in the reference rgb(0 0 0)']);
+});
+
+test('a line that the canvas states whole, and the reference clips, is not compared', () => {
+  const clipped = text('one two', 10, 40, { width: 56, clipped: 'one two three' });
+  const got = compare([[clipped]], [[text('one two three', 10, 40, { width: 104 })], [], { canvas: true }]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'the canvas states a line whole that is clipped in part', count: 1 }]);
+  // Nothing of it visible but its edge.
+  const edge = compare([[text('', 10, 40, { width: 4, clipped: 'three' })]], [[text('three', 10, 40)], [], { canvas: true }]);
+  assert.deepEqual(edge.findings, []);
+  // A short text elsewhere on the line is not the clipped one.
+  const far = compare([[clipped]], [[text('one two three', 10, 40, { width: 104 }), text('two', 400)], [], { canvas: true }]);
+  assert.deepEqual(far.findings.map(describeFinding), ['text "two" is there, and not in the reference']);
+  const other = compare([[clipped]], [[text('two', 400)], [], { canvas: true }]);
+  assert.equal(other.findings.length, 2);
+  // Two DOM panes state what is visible.
+  assert.deepEqual(words([[clipped]], [[text('one two three', 10, 40, { width: 104 })]]), ['text "one two" is missing', 'text "one two three" is there, and not in the reference']);
+});
+
+test('parts that moved together have the worst severity and the largest move', () => {
+  const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
+  const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
+  assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+});
+
+test('the DOM reader states the rows that it finds with the texts', async () => {
+  const opened = { id: 'demo', x: 0, y: 0, width: 640, height: 300 };
+  const document = {
+    querySelector: () => ({ getBoundingClientRect: () => opened }), querySelectorAll: () => [], body: {},
+    createRange: () => ({}), createTreeWalker: () => ({ nextNode: () => null }),
+  };
+  const world = vm.createContext({ document, NodeFilter: {}, OffscreenCanvas: class { getContext() { return { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [255, 255, 255, 255] }) }; } },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)' }) });
+  const got = await readPage({ page: { evaluate: async code => vm.runInContext(code, world) } }, [{ ...opened, height: 100 }]);
+  assert.equal(got.rows[0].height, 300);
+});
+
 test('an example has its row below the title, and after opening what appeared', () => {
   const rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 100 }, { id: 'two', x: 0, y: 100, width: 640, height: 100 }];
   const before = { rows, texts: [text('Title', 0, 0), text('Trigger', 10, 40), text('Other', 10, 140)], controls: [] };
@@ -193,6 +382,11 @@ test('an example has its row below the title, and after opening what appeared', 
   const open = { rows: [rows[0], { ...rows[1], y: 130 }], texts: [...before.texts.slice(0, 2), text('Other', 10, 170), text('Option', 10, 150)], controls: [] };
   assert.deepEqual(names(exampleRead(open, 'one', before)), ['Trigger 40', 'Option 150']);
   assert.equal(exampleRead(before, 'three'), null);
+  // What is drawn without a name is of its row too, and was there before opening.
+  const drawn = (x, y) => ({ x, y, width: 16, height: 16 });
+  const was = { ...before, unnamed: [drawn(10, 40), drawn(10, 140)] };
+  assert.deepEqual(exampleRead(was, 'two').unnamed, [drawn(10, 40)]);
+  assert.deepEqual(exampleRead({ ...open, unnamed: [drawn(10, 40), drawn(10, 170), drawn(60, 150)] }, 'one', was).unnamed, [drawn(10, 40), drawn(60, 150)]);
 });
 
 test('the table counts per component and says the worst in words, and parts join', () => {
@@ -205,4 +399,163 @@ test('the table counts per component and says the worst in words, and parts join
   // A part without the list still joins.
   const joined = joinRuns([part('input', [entry]), part('alert', undefined)], { components: ['input', 'alert'] });
   assert.deepEqual(joined.structure, [entry]);
+});
+
+// ---- panels ----
+
+const box = (x, y, width, height) => ({ x, y, width, height });
+/** A read of one open example: a control, its panel and a word in the panel, moved with it. */
+const opened = (panel, { control = box(100, 200, 80, 32), window = box(0, 0, 640, 600) } = {}) => ({
+  rows: [{ id: 'demo', ...box(0, 0, 640, 300) }], controls: [], opened: control, window, panel,
+  texts: [{ ...text('Word', panel.x + 10, panel.y + 10), inPanel: true }],
+});
+const ofPanels = (a, b) => compareStructure(a, b).findings.map(f => [f.part, f.property, f.expected, f.actual, f.level]);
+const below = box(100, 236, 200, 100);
+
+test('a displaced panel is one finding, and its content is compared within it', () => {
+  assert.deepEqual(ofPanels(opened(below), opened(box(112, 236, 200, 100))), [['panel', 'offset', 0, 12, 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(100, 256, 200, 100))), [['panel', 'gap', 4, 24, 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(100, 96, 200, 100))), [['panel', 'side', 'below', 'above', 'wrong']]);
+  assert.deepEqual(ofPanels(opened(below), opened(box(-20, 236, 200, 100))), [
+    ['panel', 'window', 'inside', 'over its left', 'wrong'], ['panel', 'alignment', 'start', 'end', 'wrong']]);
+});
+
+test('a panel is aligned by the edge it shares with its control', () => {
+  assert.deepEqual(ofPanels(opened(below), opened(box(-20, 236, 200, 100), { window: box(-40, 0, 640, 600) })),
+    [['panel', 'alignment', 'start', 'end', 'wrong']]);
+  // As wide as its control, where every edge is shared.
+  const narrow = box(100, 236, 80, 100);
+  assert.deepEqual(ofPanels(opened(narrow), opened(box(112, 236, 80, 100))), [['panel', 'offset', 0, 12, 'wrong']]);
+  // Wider, and still on the same edge: only the width differs.
+  assert.deepEqual(ofPanels(opened(narrow), opened(box(90, 236, 90, 100))), [['panel', 'width', 80, 90, 'wrong']]);
+});
+
+test('a panel that the window places does not follow its control, and one in a window of another size is not placed', () => {
+  for (const placed of [box(170, 200, 300, 200), box(440, 0, 200, 600)]) {
+    assert.deepEqual(ofPanels(opened(placed), opened(placed, { control: box(120, 200, 80, 32) })), []);
+  }
+  // Any other panel does, also where it stays and its control does not.
+  assert.deepEqual(ofPanels(opened(below), opened(below, { control: box(112, 200, 80, 32) })), [['panel', 'offset', 0, -12, 'wrong']]);
+  const other = compareStructure(opened(below), opened(box(100, 96, 200, 100), { window: box(0, 0, 640, 700) }));
+  assert.deepEqual(other, { findings: [], notCompared: [{ reason: 'the two panes had windows of another size', count: 1 }] });
+});
+
+test('a menu of a menubar is the panel, as wide as the reference\'s and placed like it', () => {
+  const panel = faults('menubar/icons', 'open', 'dom').filter(f => f.part === 'panel');
+  assert.deepEqual(panel, []);
+  assert.equal(fixture('menubar-icons-light-open-dom').panel.width, 144);
+});
+
+test('a drawer stands at an edge of the window: its height is named once, and no gap to its control', () => {
+  const panel = faults('drawer/demo', 'open', 'dom').filter(f => f.part === 'panel');
+  assert.deepEqual(panel.map(f => [f.property, f.expected, f.actual]), [['height', 625, 614]]);
+});
+
+test('an edge of the window places a panel that reaches from side to side, and the distance to it is compared', () => {
+  const moved = { control: box(100, 232, 80, 32) };
+  const drawer = box(8, 392, 624, 200);
+  assert.deepEqual(ofPanels(opened(drawer), opened(drawer, moved)), []);
+  // Also where it has left the edge by more than one that stands there keeps.
+  for (const [y, gap] of [[386, 14], [372, 28]]) {
+    assert.deepEqual(ofPanels(opened(drawer), opened(box(8, y, 624, 200), moved)), [['panel', 'gap to the window\'s bottom', 8, gap, 'wrong']]);
+  }
+  assert.deepEqual(ofPanels(opened(box(8, 392, 624, 500)), opened(box(8, 92, 624, 500))), [
+    ['panel', 'gap to the window\'s bottom', -292, 8, 'wrong']]);
+  // A popover near an edge, also a wide one with other room left and right, follows its control.
+  for (const near of [box(432, 236, 200, 356), box(8, 236, 600, 356)]) {
+    assert.deepEqual(ofPanels(opened(near), opened(near, moved)).map(f => f[1]).filter(name => name.startsWith('gap to')), []);
+    assert.ok(ofPanels(opened(near), opened(near, moved)).length, 'placed by the window');
+  }
+});
+
+test('a panel in the middle of the window in one pane only is named by its place there', () => {
+  const centred = box(170, 250, 300, 100);
+  assert.deepEqual(ofPanels(opened(box(-214, 250, 300, 100)), opened(centred)), [['panel', 'window place', 'over its left', 'in its centre', 'wrong']]);
+  assert.deepEqual(ofPanels(opened(centred), opened(box(170, 100, 300, 100))), [['panel', 'window place', 'in its centre', 'off its centre by 0, -150', 'wrong']]);
+  // In the middle only by being beside its control, a panel is its control's.
+  const under = opened(box(220, 250, 200, 100), { control: box(220, 214, 80, 32) });
+  assert.deepEqual(ofPanels(under, opened(box(220, 250, 200, 100), { control: box(232, 214, 80, 32) })), [['panel', 'offset', 0, -12, 'wrong']]);
+});
+
+test('a panel that opened at the pointer is compared with the pointer, whatever the box of its control', () => {
+  const at = (panel, control) => ({ ...opened(panel, { control }), atPointer: true });
+  const wide = at(box(324, 254, 144, 92), box(160, 160, 320, 180));
+  assert.deepEqual(ofPanels(wide, at(box(324, 254, 144, 92), box(168, 165, 304, 170))), []);
+  assert.deepEqual(ofPanels(wide, at(box(336, 254, 144, 92), box(160, 160, 320, 180))), [['panel', 'x from the pointer', 4, 16, 'wrong']]);
+  assert.deepEqual(ofPanels(wide, at(box(324, 154, 144, 92), box(160, 160, 320, 180))), [['panel', 'y side of the pointer', 'below', 'above', 'wrong']]);
+});
+
+/** Runs the reader in a page that has these elements only, each with a box, a style and a parent. */
+function pageOfElements(elements, api = {}) {
+  const none = { position: 'static', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', transform: 'none', opacity: '1', backgroundColor: 'rgb(0, 0, 0)',
+    backgroundImage: 'none', boxShadow: 'none', outlineStyle: 'none', content: 'none', ...Object.fromEntries(['Top', 'Right', 'Bottom', 'Left'].map(side => [`border${side}Style`, 'none'])) };
+  const body = {};
+  const nodes = [], before = new Set();
+  for (const { tag = 'div', in: parent, was, at: [x, y, width, height], ...style } of elements) {
+    const r = { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    nodes.push({ localName: tag, parentElement: parent === undefined ? body : nodes[parent], style: { ...none, ...style }, dataset: {},
+      getAttribute: () => null, checkVisibility: () => true, closest: () => null, getBoundingClientRect: () => r });
+    if (was) before.add(nodes.at(-1));
+  }
+  const matching = selector => (selector === 'body *' ? nodes : selector.startsWith('button,input,') ? nodes.filter(n => ['button', 'input'].includes(n.localName)) : []);
+  const document = { body, documentElement: {}, querySelector: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0 }) }), querySelectorAll: matching,
+    createRange: () => ({}), createTreeWalker: () => ({ nextNode: () => null }) };
+  const world = vm.createContext({ document, api, window: { __before: before }, innerWidth: 640, innerHeight: 600, NodeFilter: {}, SVGElement: class {},
+    OffscreenCanvas: class { getContext() { return { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [255, 255, 255, 255] }) }; } },
+    getComputedStyle: el => el.style ?? none });
+  const evaluate = async code => vm.runInContext(code.replace("import('./pkg-canvas/shadcn_parity.js')", 'Promise.resolve(api)'), world);
+  return { width: 640, height: 600, page: { evaluate }, settle: async () => {} };
+}
+
+test('a fixed popup is not clipped by the bar that it is in', async () => {
+  const pane = pageOfElements([{ was: true, at: [176, 56, 288, 32], overflowX: 'hidden', overflowY: 'hidden' }, { in: 0, at: [176, 92, 144, 101], position: 'fixed' }]);
+  const got = await readPage(pane, [], { x: 180, y: 60, width: 34, height: 24 });
+  assert.deepEqual({ ...got.panel }, box(176, 92, 144, 101));
+});
+
+test('a control in a field is placed by the field, and one in a bar or at the pointer is not', async () => {
+  const bordered = { borderTopStyle: 'solid', borderTopWidth: '1px', borderTopColor: 'rgb(0, 0, 0)' };
+  const opening = async (tag, outer, control, more) => {
+    const pane = pageOfElements([{ at: outer, ...bordered }, { tag, in: 0, at: control }]);
+    const [x, y, width, height] = control;
+    return { ...(await readPage(pane, [], { x, y, width, height, ...more })).opened };
+  };
+  const field = [192, 24, 256, 32];
+  assert.deepEqual(await opening('input', field, [201, 25, 214, 30]), box(...field));
+  assert.deepEqual(await opening('button', field, [201, 28, 242, 24]), box(...field));
+  assert.deepEqual(await opening('button', field, [418, 28, 24, 24]), box(418, 28, 24, 24));
+  assert.deepEqual(await opening('input', field, [201, 25, 214, 30], { atPointer: true }), box(201, 25, 214, 30));
+});
+
+test('the panel of the canvas is that of the open dialog where no overlay is', async () => {
+  const api = Object.fromEntries(Object.entries({
+    debug_texts: [], debug_example_controls: [], debug_example_rows: [], debug_anchored_overlays: {}, debug_select_lists: null,
+    debug_dialogs: [{ open: false, panel: box(0, 0, 9, 9) }, { open: true, panel: box(128, 228, 384, 324) }], debug_alert_dialogs: [],
+  }).map(([name, value]) => [name, () => JSON.stringify(value)]));
+  const got = await readPage({ ...pageOfElements([], api), canvas: true }, [], box(270, 24, 100, 32));
+  assert.deepEqual({ ...got.panel }, box(128, 228, 384, 324));
+});
+
+// A read of one box that scrolls down, with its bar.
+const scrolling = (more = {}, barKind = 'classic') => {
+  const box = { x: 0, y: 40, width: 100, height: 200 };
+  return { ...read([]), barKind, bars: [{ axis: 'y', bar: true, box, track: { ...box, x: 90, width: 10 }, thumb: { height: 50 }, room: 0, ...more }] };
+};
+
+test('the room that a bar takes is not compared between browsers that draw them differently', () => {
+  const got = compareStructure(scrolling(), scrolling({ room: 11 }, 'overlay'));
+  assert.deepEqual(got.findings, []);
+  assert.ok(got.notCompared.some(({ reason }) => reason.endsWith('the room is not compared')));
+  assert.deepEqual(compareStructure(scrolling(), scrolling({ room: 11 })).findings.map(f => f.property), ['room taken']);
+});
+
+test('with scrollbars, only what the read at rest did not state is listed', () => {
+  const finding = { part: 'a', property: 'x', expected: 1, actual: 9, level: 'wrong' };
+  const rest = { findings: [finding], notCompared: [{ reason: 'r', count: 2 }] };
+  const other = { ...finding, property: 'y' };
+  // The same difference between other values is no other finding.
+  assert.deepEqual(beyond({ findings: [{ ...finding, expected: 5, actual: 13 }], notCompared: [] }, rest).findings, []);
+  assert.deepEqual(beyond({ findings: [finding, other], notCompared: [{ reason: 'r', count: 3 }, { reason: 's', count: 1 }] }, rest),
+    { findings: [other], notCompared: [{ reason: 'r', count: 1 }, { reason: 's', count: 1 }] });
+  assert.deepEqual(beyond({ reason: 'not loaded' }, rest), { reason: 'not loaded' });
 });

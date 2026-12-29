@@ -7,8 +7,18 @@ import { paintedStyle, parse } from './measured/style.mjs';
 export const CANVAS_HIDDEN = ['canvas', '#result', '#fallback', '[data-mikui-focus-sentinel]', '[data-mikui-canvas-link]',
   '[data-mikui-canvas-file-input]', '[data-mikui-canvas-text-input]'].join(',');
 
+/** The boxes of the examples `ids`. Runs in the page. */
+export function domRows(ids) {
+  return ids.map(id => {
+    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    return { id, x: r.x, y: r.y, width: r.width, height: r.height };
+  }).filter(Boolean);
+}
+
 // Runs in the page, on its elements.
-function readDom(parse, paintedStyle, skip) {
+function readDom(parse, paintedStyle, skip, opened, overlay) {
   const colour = (value, opacity) => {
     const [r, g, b, a] = parse([value])[0];
     return [...[r, g, b].map(v => Math.round(v * 255)), Math.round(a * opacity * 1000) / 1000];
@@ -29,8 +39,43 @@ function readDom(parse, paintedStyle, skip) {
     return false;
   };
   const shown = el => !skipped(el) && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !unseen(el);
-  // The boxes that clip `el`, its own included, along its containing blocks.
-  const clipsOf = el => {
+  const painted = value => parse([value])[0][3] > 0;
+  // The colour behind what `el` draws: its background and those below it. Null where that is not known:
+  // over a picture or a gradient, and on the canvas page where only the canvas is behind.
+  const surfaceOf = el => {
+    // What is inside a group with an opacity lies over what is behind the group.
+    let from = el;
+    for (let node = el; node && node !== document.body; node = node.parentElement) if (Number(getComputedStyle(node).opacity) < 1) from = node.parentElement;
+    const layers = [];
+    for (let node = from; node; node = node.parentElement) {
+      if (skip && (node === document.body || node === document.documentElement)) return null;
+      const s = getComputedStyle(node);
+      // An image 1px thin that is not repeated is a line, as between two rows, and hides nothing.
+      const line = s.backgroundRepeat === 'no-repeat' && s.backgroundSize.split(' ').includes('1px');
+      if (s.backgroundImage && s.backgroundImage !== 'none' && !line) return null;
+      const layer = colour(s.backgroundColor, 1);
+      if (layer[3]) layers.push(layer);
+      if (layer[3] === 1) break;
+    }
+    return layers.reverse().reduce((under, [r, g, b, a]) => [r, g, b].map((v, i) => Math.round(v * a + under[i] * (1 - a))), [255, 255, 255]);
+  };
+  // Whether `el` itself shows anything, its text and children aside. A wrapper does not.
+  const paints = el => {
+    if (el instanceof SVGElement || ['img', 'canvas', 'video', 'input', 'select', 'textarea', 'hr', 'progress'].includes(el.localName)) return true;
+    return [null, '::before', '::after'].some(pseudo => {
+      const s = getComputedStyle(el, pseudo);
+      if (pseudo && ['none', 'normal'].includes(s.content)) return false;
+      return painted(s.backgroundColor) || s.backgroundImage !== 'none'
+        || ['Top', 'Right', 'Bottom', 'Left'].some(side => s[`border${side}Style`] !== 'none' && parseFloat(s[`border${side}Width`]) > 0 && painted(s[`border${side}Color`]))
+        || (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && painted(s.outlineColor))
+        || shadows(s).some(({ lengths, color }) => lengths.some(Boolean) && painted(color));
+    });
+  };
+  const shadows = s => (s.boxShadow === 'none' ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(shadow => ({
+    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(),
+  })));
+  // The boxes that clip `el`, its own only with `own`, along its containing blocks.
+  const clipsOf = (el, own = true) => {
     const clips = [];
     let position = 'static';
     for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
@@ -38,11 +83,21 @@ function readDom(parse, paintedStyle, skip) {
       if (position === 'fixed') break;
       if (position === 'absolute' && s.position === 'static' && s.transform === 'none') continue;
       position = s.position;
-      if (s.overflowX !== 'visible' || s.overflowY !== 'visible') clips.push(node.getBoundingClientRect());
+      if ((own || node !== el) && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) clips.push(node.getBoundingClientRect());
     }
     return clips;
   };
   const meets = (r, clips) => clips.every(c => r.x < c.right && r.x + r.width > c.left && r.y < c.bottom && r.y + r.height > c.top);
+
+  // A word of which the middle is clipped away is not visible.
+  const visible = (r, clips) => clips.every(c => {
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return x >= c.left && x <= c.right && y >= c.top && y <= c.bottom;
+  });
+  const boxOf = rects => {
+    const x = Math.min(...rects.map(r => r.x)), y = Math.min(...rects.map(r => r.y));
+    return { x, y, width: Math.max(...rects.map(r => r.x + r.width)) - x, height: Math.max(...rects.map(r => r.y + r.height)) - y };
+  };
 
   // One entry per line of a text node, from the boxes of its words.
   const range = document.createRange();
@@ -55,14 +110,9 @@ function readDom(parse, paintedStyle, skip) {
     const lines = [];
     const add = (piece, r, spaced) => {
       const line = lines.at(-1);
-      if (!line || Math.abs(r.y + r.height / 2 - line.y - line.height / 2) > r.height / 2) {
-        lines.push({ text: piece, x: r.x, y: r.y, width: r.width, height: r.height });
-        return;
-      }
-      line.text += (spaced ? ' ' : '') + piece;
-      const right = Math.max(line.x + line.width, r.right);
-      line.x = Math.min(line.x, r.x);
-      line.width = right - line.x;
+      const part = { piece, spaced, x: r.x, y: r.y, width: r.width, height: r.height };
+      if (!line || Math.abs(r.y + r.height / 2 - line[0].y - line[0].height / 2) > r.height / 2) lines.push([part]);
+      else line.push(part);
     };
     for (const word of node.data.matchAll(/\S+/g)) {
       const rects = rectsOf(node, word.index, word.index + word[0].length);
@@ -75,6 +125,15 @@ function readDom(parse, paintedStyle, skip) {
       }
     }
     return lines;
+  };
+  // A line of which a part is clipped keeps the words that are visible, and states the whole in `clipped`.
+  const seen = (parts, clips, how) => {
+    const words = list => transformed(list.map((p, i) => (i && p.spaced ? ' ' : '') + p.piece).join(''), how);
+    const kept = parts.filter(p => visible(p, clips));
+    if (kept.length === parts.length) return { text: words(parts), ...boxOf(parts) };
+    const box = boxOf(kept.length ? kept : parts), whole = boxOf(parts);
+    // `full` is the left edge of the whole line, from that of the box, and its width.
+    return { text: words(kept), ...box, clipped: words(parts), full: [whole.x - box.x, whole.width] };
   };
   const transformed = (text, how) => (how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase()
     : how === 'capitalize' ? text.replace(/(^|\s)(\S)/g, (_, space, c) => space + c.toUpperCase()) : text);
@@ -94,8 +153,9 @@ function readDom(parse, paintedStyle, skip) {
     const lines = linesOf(node);
     if (!lines.length) continue;
     const style = styleOf(el), clips = clipsOf(el), how = getComputedStyle(el).textTransform;
-    for (const line of lines) {
-      if (meets(line, clips)) texts.push({ ...line, text: transformed(line.text, how), ...style, block: blockOf(el) });
+    const ground = surfaceOf(el);
+    for (const parts of lines) {
+      if (meets(boxOf(parts), clips)) texts.push({ ...seen(parts, clips, how), ...style, ground, block: blockOf(el) });
     }
   }
 
@@ -142,39 +202,150 @@ function readDom(parse, paintedStyle, skip) {
         text: line, x: left + (align === 'left' ? 0 : align === 'right' ? width - wide : (width - wide) / 2),
         y: el.localName === 'textarea' ? top + i * lineHeight : top + (height - lineHeight) / 2, width: wide, height: lineHeight,
       };
-      if (line && meets(place, clips)) texts.push({ ...place, ...style, role: placeholder ? 'placeholder' : 'value', block: `field ${n}` });
+      // A text that the field cuts is as wide as the field, whatever the text measures.
+      const capped = measure.measureText(line).width > width;
+      if (line && meets(place, clips)) {
+        texts.push({ ...place, ...style, ...(capped && { capped }), ground: surfaceOf(el), role: placeholder ? 'placeholder' : 'value', block: `field ${n}` });
+      }
     });
   }
 
   const ACTS = { a: 'link', button: 'button', select: 'select', textarea: 'input', summary: 'button' };
-  const controls = [];
-  for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
+  // What an element is, by its role, its tag or its slot; empty without a name.
+  const kindOf = el => {
     const tag = el.localName, role = el.getAttribute('role'), slot = el.dataset.slot ?? '';
-    if (el instanceof SVGElement && !slot) continue;
     const typed = tag === 'input' ? { checkbox: 'checkbox', radio: 'radio', range: 'slider', button: 'button', submit: 'button' }[el.type] ?? 'input' : null;
     let kind = role ?? typed ?? ACTS[tag] ?? slot;
     if (role === 'combobox') kind = tag === 'input' ? 'input' : 'select';
     if (role === 'textbox') kind = 'input';
+    // A role that says "nothing here" does not take a part its name.
+    return ['presentation', 'none', 'generic', 'img'].includes(kind) ? slot : kind;
+  };
+  // The box of a part that is large enough to see and not clipped away.
+  const placed = el => {
+    const r = el.getBoundingClientRect();
+    return r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el, false)) ? null : r;
+  };
+  // The box of `el`, its four edges and the surface behind it.
+  const drawn = (el, r) => {
+    const s = getComputedStyle(el);
+    const edges = ['Top', 'Right', 'Bottom', 'Left'].map(side => {
+      const width = s[`border${side}Style`] === 'none' ? 0 : parseFloat(s[`border${side}Width`]) || 0;
+      const color = width ? colour(s[`border${side}Color`], paintedStyle(el).opacity) : null;
+      return color?.[3] ? { width, color } : { width: 0, color: null };
+    });
+    // An edge that is a shadow is not a border, and not the lack of one.
+    const ring = !edges.some(edge => edge.width) && shadows(s).some(({ lengths: [x, y, blur, spread], color }) => x === 0 && y === 0 && blur === 0 && spread > 0 && painted(color));
+    const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
+    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ground: surfaceOf(el) };
+  };
+  const controls = [];
+  for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
+    const tag = el.localName, slot = el.dataset.slot ?? '';
+    if (el instanceof SVGElement && !slot) continue;
+    const kind = kindOf(el);
     // A transparent native select over what is seen is still the control.
     const unseenSelect = tag === 'select' && !shown(el) && !skipped(el) && el.checkVisibility({ visibilityProperty: true }) && !unseen(el);
-    if (!kind || ['presentation', 'none', 'generic', 'img'].includes(kind) || !(unseenSelect || shown(el))) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || (r.width <= 1 && r.height <= 1) || !meets(r, clipsOf(el.parentElement))) continue;
-    const s = getComputedStyle(el);
-    const width = s.borderTopStyle === 'none' ? 0 : parseFloat(s.borderTopWidth) || 0;
-    const color = width ? colour(s.borderTopColor, paintedStyle(el).opacity) : null;
-    // An edge that is a shadow is not a border, and not the lack of one.
-    const ring = !color?.[3] && s.boxShadow.split(/,(?![^(]*\))/).some(shadow => {
-      const [x, y, blur, spread] = shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [];
-      return x === 0 && y === 0 && blur === 0 && spread > 0 && parse([shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim()])[0][3] > 0;
-    });
+    if (!kind || !(unseenSelect || shown(el))) continue;
+    const r = placed(el);
+    if (!r) continue;
     controls.push({
       kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
-      ...box(r), border: unseenSelect ? 'unseen' : ring ? 'ring' : color?.[3] ? { width, color } : { width: 0, color: null },
+      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true }),
     });
   }
+  // What is drawn without a name: of an svg the outer element, which only a slot names.
+  const unnamed = [];
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.ownerSVGElement || (el instanceof SVGElement ? el.dataset.slot : kindOf(el))) continue;
+    const r = placed(el);
+    if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
+  }
+  // The panel of the control `opened`: of what paints and was not visible before (`__before`), the
+  // largest of the outermost, without what covers the window and what is within the control.
+  let panel = null, field = null;
+  if (opened) {
+    const within = r => r.x >= opened.x - 2 && r.y >= opened.y - 2 && r.right <= opened.x + opened.width + 2 && r.bottom <= opened.y + opened.height + 2;
+    const found = new Set([...document.querySelectorAll('body *')].filter(el => {
+      if (window.__before.has(el) || el.ownerSVGElement) return false;
+      const r = placed(el);
+      return r && !within(r) && r.width * r.height < 0.9 * innerWidth * innerHeight && shown(el) && paints(el);
+    }));
+    const outermost = el => { for (let node = el.parentElement; node; node = node.parentElement) if (found.has(node)) return false; return true; };
+    for (const r of [...found].filter(outermost).map(el => el.getBoundingClientRect())) {
+      if (r.width * r.height > (panel ? panel.width * panel.height : 0)) panel = box(r);
+    }
+  }
+  // The field of `opened`, which its panel is placed against: the control, or else the box with a
+  // border that is hardly higher and holds it, as that of a text input with its buttons. What is
+  // no text input fills its field, so that a button at the end of one stays itself.
+  const at = r => ['x', 'y', 'width', 'height'].every(side => Math.abs(r[side] - opened?.[side]) <= 1);
+  const control = opened && [...document.querySelectorAll('button,input,[role=combobox]')].find(el => at(el.getBoundingClientRect()));
+  for (let node = control; node && node !== document.body && !field; node = node.parentElement) {
+    const s = getComputedStyle(node), r = node.getBoundingClientRect();
+    if (r.height > opened.height + 16 || (control.localName !== 'input' && (opened.x - r.x > 12 || r.right - opened.x - opened.width > 12))) break;
+    if (s.borderTopStyle !== 'none' && parseFloat(s.borderTopWidth) > 0 && painted(s.borderTopColor)) field = box(r);
+  }
+  // The boxes that scroll, one entry for each axis, with the scrollbar there is: one that the page
+  // paints as elements, or the browser's own. `box` is the inside of the borders.
+  const inside = el => {
+    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+    const [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(s[`border${side}Width`]) || 0);
+    return { x: r.x + left, y: r.y + top, width: r.width - left - right, height: r.height - top - bottom, top, right, bottom, left };
+  };
+  const inner = ({ x, y, width, height }) => ({ x, y, width, height });
+  const AXES = { y: ['height', 'width', 'Height', 'Width'], x: ['width', 'height', 'Width', 'Height'] };
+  const scrolls = [], elements = new Map();
+  for (const bar of document.querySelectorAll('[data-slot$="scrollbar"]')) {
+    const owner = bar.closest('[data-slot="scroll-area"]') ?? bar.parentElement;
+    if (!shown(bar) || !placed(bar)) continue;
+    const axis = bar.dataset.orientation === 'horizontal' ? 'x' : 'y';
+    const view = owner.querySelector('[data-slot="scroll-area-viewport"]') ?? owner;
+    const thumb = bar.querySelector('[data-slot$="thumb"]');
+    const [, across, , Across] = AXES[axis];
+    const box = inside(owner);
+    elements.set(owner, `${elements.get(owner) ?? ''}${axis}`);
+    scrolls.push({
+      box: inner(box), axis, bar: true, track: inner(bar.getBoundingClientRect()), ...(thumb && { thumb: inner(thumb.getBoundingClientRect()) }),
+      room: box[across] - view[`client${Across}`],
+    });
+  }
+  for (const el of document.querySelectorAll('body *')) {
+    if (el instanceof SVGElement) continue;
+    const s = getComputedStyle(el);
+    for (const [axis, [along, across, Along, Across]] of Object.entries(AXES)) {
+      const overflow = axis === 'y' ? s.overflowY : s.overflowX;
+      if (!['auto', 'scroll'].includes(overflow) || el[`scroll${Along}`] - el[`client${Along}`] <= 1 || !shown(el) || !placed(el)) continue;
+      const owner = el.matches('[data-slot="scroll-area-viewport"]') ? el.closest('[data-slot="scroll-area"]') ?? el : el;
+      if (elements.get(owner)?.includes(axis)) continue;
+      const box = inside(el), borders = axis === 'y' ? box.left + box.right : box.top + box.bottom;
+      const gutter = Math.max(0, el[`offset${Across}`] - el[`client${Across}`] - borders);
+      // A browser that draws its bars over the content gives them no gutter.
+      const bar = s.scrollbarWidth !== 'none' && (gutter > 0 || overlay);
+      const entry = { box: inner(inside(owner)), axis, bar, room: gutter };
+      if (bar && gutter > 0) {
+        // Where `client` starts after the border, a bar is before the content.
+        const before = (axis === 'y' ? el.clientLeft - box.left : el.clientTop - box.top) > 0;
+        const length = el[`client${Along}`], at = axis === 'y' ? 'x' : 'y', from = axis === 'y' ? 'y' : 'x';
+        entry.track = { [at]: box[at] + (before ? 0 : box[across] - gutter), [from]: box[from], [across]: gutter, [along]: length };
+      }
+      scrolls.push(entry);
+    }
+  }
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, scrolls, ...(opened && { panel, ...(field && { field }) }) };
+}
+
+/**
+ * Which bars the browser of the page draws: `classic` ones beside the content,
+ * or `overlay` ones over it. Runs in the page.
+ */
+function barKind() {
+  const probe = document.body.appendChild(document.createElement('div'));
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:100px;height:100px;overflow:scroll';
+  const kind = probe.offsetWidth > probe.clientWidth ? 'classic' : 'overlay';
+  probe.remove();
+  return kind;
 }
 
 // Runs in the canvas page: what the canvas paints.
@@ -214,20 +385,50 @@ function readCanvas(api) {
     }
   }
   const rows = JSON.parse(api.debug_example_rows()).map(place);
-  return { rows, texts, controls };
+  // The panel of what is open: the front overlay, the open list of a Select, or the open dialog.
+  // No export states that of a Context Menu or a Combobox.
+  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
+  const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
+    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
+    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
+  // The bars as the painter drew them. Null on a build that does not state them.
+  const scrolls = api.debug_scrollbars && JSON.parse(api.debug_scrollbars()).map(({ box, track, thumb }) => ({
+    box: place(box), axis: track.height >= track.width ? 'y' : 'x', bar: true, track: place(track), thumb: place(thumb),
+  }));
+  return { rows, texts, controls, scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
 }
 
-const DOM = skip => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)})`;
+const DOM = (skip, opened, overlay) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay})`;
+// The rows with the texts and controls: opening or choosing can move and grow a row.
+const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay)} })`;
 
 /**
- * `{ rows, texts, controls }` of a loaded pane. `rows` are those of the pane
- * (`{ id, x, y, width, height }`); the canvas page is asked for them again.
+ * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
+ * the pane when it was loaded, of which only the ids are used. With `control`, the
+ * box of the control that was opened, it also states that box, the box of its
+ * `panel` and the `window`, and `atPointer` of a control that opens at the pointer.
+ * On the DOM the box is that of the control's field, as the canvas states it.
+ * `scrolls` are the boxes that scroll and their bars. With `bars`, which needs a
+ * browser that shows its own, it also states their `barKind`.
  */
-export async function readPage(pane, rows) {
-  if (!pane.canvas) return { rows, ...await pane.page.evaluate(DOM('')) };
+export async function readPage(pane, rows, control = null, { bars = false } = {}) {
+  const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
+  const open = opened && { opened, ...(control.atPointer && { atPointer: true }), window: { width: pane.width, height: pane.height } };
+  const kind = bars && await pane.page.evaluate(`(${barKind})()`);
+  const overlay = kind === 'overlay';
+  if (!pane.canvas) {
+    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay));
+    // A control that opens at the pointer was pressed in its own middle.
+    return { ...page, ...open, ...(kind && { barKind: kind }), ...(field && !control.atPointer && { opened: field }) };
+  }
   const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
-  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN));
-  return { canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls] };
+  const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened, overlay));
+  return {
+    canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls],
+    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(kind && { barKind: kind }),
+    // What the canvas has no overlay for is the page's own, as the calendar of a Date Picker.
+    ...(open && { ...open, panel: canvas.panel ?? over.panel }),
+  };
 }

@@ -17,8 +17,8 @@ import {
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
-import { readPage } from './structure-read.mjs';
-import { compareStructure, exampleRead, structureSection } from './viewer-structure.mjs';
+import { domRows, readPage } from './structure-read.mjs';
+import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
@@ -56,6 +56,11 @@ const LOADED = `(async () => {
   for (let i = 0; i < 40 && window.__timers?.size; i++) await limit(50);
   await Promise.race([document.fonts.ready, limit(5000)]);
   await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => {}))), limit(5000)]);
+  // Base UI does not measure its bars again when an image widens what they scroll: their length would depend
+  // on the order in which images load. Only the reference is told to, a stale bar of ours is a fault to report.
+  if (/\\/viewer-reference\\/|\\/shadcn\\.html$/.test(location.pathname)) {
+    for (const el of document.querySelectorAll('[data-slot="scroll-area-viewport"]')) el.dispatchEvent(new Event('scroll'));
+  }
 })()`;
 
 const SETTLE = still => `(async () => {
@@ -75,15 +80,6 @@ const SETTLE = still => `(async () => {
   await Promise.race([window.messagePaintDone?.(), new Promise(done => setTimeout(done, 15000))]);
 })()`;
 
-function domRows(ids) {
-  return ids.map(id => {
-    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
-    if (!row) return null;
-    const r = row.getBoundingClientRect();
-    return { id, x: r.x, y: r.y, width: r.width, height: r.height };
-  }).filter(Boolean);
-}
-
 function domControls(ids) {
   const selector = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=checkbox],'
     + '[role=radio],[role=switch],[role=menuitem],[role=combobox],[role=slider],[tabindex]:not([tabindex="-1"]),[data-slot*="trigger"]';
@@ -102,6 +98,7 @@ function domControls(ids) {
         : { a: 'link', select: 'combobox', textarea: 'textbox' }[tag] ?? tag);
       out.push({
         row: id, index: window.__controls.push(el) - 1, acts, slot, native: tag === 'select',
+        picker: el.matches('[data-name=language-selector],[id$=language-selector]'),
         focusable: el.tabIndex >= 0,
         label: el.getAttribute('aria-label') || el.textContent.trim() || el.placeholder || el.value || el.title || '',
         kind: role ?? (tag === 'input' ? `input:${el.type}` : tag),
@@ -161,6 +158,10 @@ const RECORD_ADAPTER = `if (navigator.gpu) {
   };
 }`;
 
+// The page's own bar would make a pane narrower than the others.
+const NO_PAGE_BAR = `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'),
+  { textContent: 'html{scrollbar-width:none!important}' })));`;
+
 const NO_CARET = `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'),
   { textContent: '*{caret-color:transparent!important}' })));`;
 
@@ -182,11 +183,15 @@ const POPUP_BOX = `(() => {
 
 // ---- one browser ----
 
-async function openBrowser({ withPage, evaluate }, deadline) {
+// Asks for bars beside the content, as a system with a mouse draws them: over it
+// they take no room, and nothing shows what a page gives them.
+const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
+
+async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false } = {}) {
   let release, ready, failed;
   const opened = new Promise((done, fail) => { ready = done; failed = fail; });
   const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
-  const session = withPage(url, cdp => new Promise(done => { release = done; ready(cdp); }), { coldStart: true });
+  const session = withPage(url, cdp => new Promise(done => { release = done; ready(cdp); }), { coldStart: true, scrollbars, args: scrollbars ? [BARS_BESIDE] : [] });
   session.catch(failed);
   const cdp = await opened;
   const page = {
@@ -230,7 +235,7 @@ async function openBrowser({ withPage, evaluate }, deadline) {
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, { component, theme, rows: heights, split }) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split, window: fixed, bars }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -240,11 +245,13 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   const sources = canvas ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
   sources.push(TRACK_TIMERS);
+  if (bars) sources.push(NO_PAGE_BAR);
   if (override.script) sources.push(override.script);
   for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
 
   const width = options.width;
-  let height = heights.reduce((sum, row) => sum + row.height, 0);
+  // A `fixed` height is that of another pane, for a popup to have the same room in both.
+  let height = fixed ?? heights.reduce((sum, row) => sum + row.height, 0);
   const resize = () => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await resize();
   await park(page);
@@ -277,7 +284,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   await settle();
   let rows = await readRows();
   const bottom = Math.ceil(Math.max(0, ...rows.map(row => row.y + row.height)));
-  if (bottom > height) {
+  if (!fixed && bottom > height) {
     height = bottom;
     await resize();
     await settle();
@@ -289,6 +296,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     if (w !== Math.round(cssW) || h !== Math.round(cssH)) throw new PaneError('canvas backing size differs from its CSS size');
     context.adapter ??= await page.evaluate('window.__adapter ?? null');
   }
+  if (bars && await page.evaluate('document.documentElement.clientWidth') !== width) throw new PaneError('a scrollbar of the page takes width');
   const broken = await page.evaluate('[...document.images].filter(i => !i.complete || !i.naturalWidth).length');
   if (broken) context.brokenImages.add(`${component} ${PANE_NAMES[pane]}: ${broken}`);
 
@@ -389,6 +397,14 @@ function targetsOf(rows, controls, states) {
   return targets;
 }
 
+/** Where the first popup control of a right-to-left example picks the language, the example's own, opened for structure only. */
+const ownPopups = (rows, controls) => rows.filter(row => row.id.includes('rtl')).flatMap(row => {
+  const own = controls.filter(c => c.row === row.id);
+  const popups = own.filter(c => c.popup);
+  const control = popups[0]?.picker && popups.find(c => !c.picker);
+  return control ? [{ state: 'open-own', n: 0, row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control) }] : [];
+});
+
 /** The control box grown by 10 px, clipped to the pane. */
 function regionAround(control, pane) {
   const x = Math.max(0, Math.floor(control.x) - 10), y = Math.max(0, Math.floor(control.y) - 10);
@@ -483,11 +499,14 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
   return shots;
 }
 
+/** Whether the control opens its panel at the pointer, with the right button. */
+const atPointer = (component, control) => component === 'context-menu' || Boolean(control.slot?.includes('context-menu'));
+
 async function openControl(page, component, control) {
   const { x, y } = centre(control);
   await mouse(page, 'mouseMoved', x, y);
   if (component === 'hover-card' || control.slot?.includes('hover-card')) return sleep(1200);
-  const right = component === 'context-menu' || control.slot?.includes('context-menu');
+  const right = atPointer(component, control);
   const button = right ? 'right' : 'left';
   await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
   await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
@@ -530,9 +549,9 @@ const pictured = (context, results) => results.some(result => (context.options.p
 
 // ---- structure and text ----
 
-/** `{ page }` or `{ reason }`: a read that fails costs no pixel result. */
-async function pageOf(pane, before = null) {
-  try { return { page: await readPage(pane, pane.rows), before }; }
+/** `{ page }` or `{ reason }`: a read that fails costs no pixel result. `control` is the one that was opened. */
+async function pageOf(pane, before = null, control = null, options = {}) {
+  try { return { page: await readPage(pane, pane.rows, control, options), before }; }
   catch (error) { return { reason: reasonOf(error, pane.where) }; }
 }
 
@@ -546,7 +565,11 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
   const reason = reference.reason ? `reference: ${reference.reason}` : pane.reason
     ?? (reads[0] ? (reads[1] ? null : `row missing in ${PANE_NAMES[renderer]}`) : 'row missing in reference');
-  out.structure.push({ ...entry, ...(reason ? { reason } : compareStructure(...reads)) });
+  // The window of an opened pane, and that of the pane where it is another.
+  const [had, has] = [reference, pane].map(read => read.page?.window);
+  const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
+  const kind = reference.page?.barKind;
+  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads)) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
@@ -595,6 +618,10 @@ async function restJob(context, worker, job, out) {
   const structure = (renderer, read) => {
     for (const row of rows) if (context.wants(renderer, component, row.id, theme, 'rest')) structureOf(context, out, job, row.id, 'rest', renderer, expectedPage, read);
   };
+  // What something can be scrolled in, by the reference or a pane, is read again with scrollbars.
+  const noteScrolls = ({ page }) => {
+    for (const row of rows) if (page && scrollsIn(page, row.id) && renderers.some(r => context.wants(r, component, row.id, theme, 'rest'))) out.scrolls.add(row.id);
+  };
 
   const wants = (renderer, { row, state, n }) => context.wants(renderer, component, row.id, theme, `${state}-${n}`);
 
@@ -633,6 +660,7 @@ async function restJob(context, worker, job, out) {
       continue;
     }
     const read = await pageOf(loaded);
+    noteScrolls(read);
     if (reference) expectedPage = read;
     else structure(pane, read);
     if (!states.length) continue;
@@ -688,16 +716,36 @@ async function restJob(context, worker, job, out) {
   }
 }
 
+/**
+ * The examples that scroll, at rest, in a browser that shows its own scrollbars:
+ * their bars, and what the bars change of boxes, borders and texts. No pictures.
+ */
+async function barsJob(context, worker, job, out) {
+  const { component, theme, renderers, examples } = job;
+  let expected = null;
+  for (const pane of ['reference', ...renderers]) {
+    let read;
+    try {
+      const loaded = await loadPane(context, await worker.page(), pane, { ...job, bars: true });
+      context.barLoads++;
+      read = await pageOf(loaded, null, null, { bars: true });
+    } catch (error) { read = { reason: reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} scrollbars:`) }; }
+    if (pane === 'reference') expected = read;
+    else for (const id of examples) if (context.wants(pane, component, id, theme, 'rest')) structureOf(context, out, job, id, 'scrollbars', pane, expected, read);
+  }
+}
+
 /** Popups and disclosures: whole panes, and a reload after each one. */
 async function openJob(context, worker, job, out) {
   const { component, theme } = job;
   const where = `${component} ${theme} open:`;
   const push = (example, renderer, result) => out.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
-  const load = async pane => loadPane(context, await worker.page(), pane, job);
+  const load = async (pane, window) => loadPane(context, await worker.page(), pane, { ...job, window });
   let targets, loaded;
   try {
     loaded = await load('reference');
-    targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
+    const controls = await loaded.controls();
+    targets = [...targetsOf(loaded.rows, controls, ['open']), ...ownPopups(loaded.rows, controls)];
   } catch (error) {
     const reason = reasonOf(error, where);
     for (const renderer of job.renderers) {
@@ -710,7 +758,9 @@ async function openJob(context, worker, job, out) {
     const id = target.row.id;
     const renderers = job.renderers.filter(renderer => context.wants(renderer, component, id, theme, 'open-0'));
     if (!renderers.length) continue;
-    let reference, popup, expectedOpen, expectedChosen = null;
+    // The example's own popup of a right-to-left example has no pixel result.
+    const measures = target.state === 'open';
+    let reference, popup, height, expectedOpen, expectedChosen = null;
     try {
       if (!loaded) loaded = await load('reference');
       const controls = await loaded.controls();
@@ -721,12 +771,13 @@ async function openJob(context, worker, job, out) {
       const before = await pageOf(loaded);
       reference = { rest, state: await openedPane(loaded, component, control, rest) };
       popup = await loaded.page.evaluate(POPUP_BOX);
-      expectedOpen = before.reason ? before : await pageOf(loaded, before.page);
+      height = loaded.height;
+      expectedOpen = before.reason ? before : await pageOf(loaded, before.page, { ...control, atPointer: atPointer(component, control) });
     } catch (error) {
       const reason = reasonOf(error, where);
       for (const renderer of renderers) {
-        push(id, renderer, notMeasured(`reference: ${reason}`));
-        structureOf(context, out, job, id, 'open', renderer, { reason }, {});
+        if (measures) push(id, renderer, notMeasured(`reference: ${reason}`));
+        structureOf(context, out, job, id, target.state, renderer, { reason }, {});
       }
       loaded = null;
       continue;
@@ -736,7 +787,7 @@ async function openJob(context, worker, job, out) {
     if (opened.status !== 'not-applicable' && isList(id, expectedOpen)) expectedChosen = await chosenOf(loaded, expectedOpen.before);
     loaded = null;
     if (opened.status === 'not-applicable') {
-      for (const renderer of renderers) push(id, renderer, opened);
+      if (measures) for (const renderer of renderers) push(id, renderer, opened);
       continue;
     }
     const images = { reference: reference.state };
@@ -744,17 +795,23 @@ async function openJob(context, worker, job, out) {
     for (const renderer of renderers) {
       let result, pane = null, read = null, before = null;
       try {
-        pane = await load(renderer);
-        const control = findControl(target, pane, await pane.controls());
+        pane = await load(renderer, height);
+        let control = findControl(target, pane, await pane.controls());
+        // Below that window it cannot be pressed: the pane has its own, and the panels are not compared.
+        if (control && centre(control).y >= pane.height) {
+          pane = await load(renderer);
+          control = findControl(target, pane, await pane.controls());
+        }
         if (!control) throw new PaneError(`control not found in ${PANE_NAMES[renderer]}`);
         // The browser draws this popup outside the page: no capture can show it.
         if (control.native) throw new PaneError('a native select opens outside the page');
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
+        await pane.page.evaluate(MARK_VISIBLE);
         const rest = await pane.stable(wholeOf(pane));
         if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
         before = await pageOf(pane);
         const state = fit(await openedPane(pane, component, control, rest));
-        read = before.reason ? before : await pageOf(pane, before.page);
+        read = before.reason ? before : await pageOf(pane, before.page, { ...control, atPointer: atPointer(component, control) });
         images[renderer] = state;
         const own = { rest: fit(rest), state };
         result = compareState('open', reference, own, popup);
@@ -765,13 +822,13 @@ async function openJob(context, worker, job, out) {
       } catch (error) {
         result = notMeasured(reasonOf(error, where));
       }
-      push(id, renderer, result);
+      if (measures) push(id, renderer, result);
       // A pane that could not be opened says so in place of its read.
       read ??= { reason: result.reason ?? 'not reached' };
-      structureOf(context, out, job, id, 'open', renderer, expectedOpen, read);
+      structureOf(context, out, job, id, target.state, renderer, expectedOpen, read);
       if (expectedChosen) structureOf(context, out, job, id, 'chosen', renderer, expectedChosen, read.page ? await chosenOf(pane, before.page) : read);
     }
-    if (pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
+    if (measures && pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
   }
 }
 
@@ -847,7 +904,7 @@ export async function runComparison(input = {}) {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
     id, options, port, adapter: null, browser: null, rows: [], states: [], structure: [], brokenImages: new Set(), unstable: new Set(),
-    pictures: {}, differences: {},
+    pictures: {}, differences: {}, barLoads: 0,
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
   };
@@ -883,14 +940,16 @@ export async function runComparison(input = {}) {
 
   // Seconds per component, summed over the workers: what `WEIGHTS` estimates.
   const spent = {};
-  const worker = async () => {
+  // The examples that scroll, to be read once all panes at rest have said which.
+  const scrolling = [];
+  const worker = async (queue, browser) => {
     let session = null;
     const own = {
       async page() {
         if (session?.page.dead) { await session.close(); session = null; }
         for (let attempt = 1; !session; attempt++) {
           // A launch can fail once on a busy machine.
-          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout)); }
+          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), browser); }
           catch (error) {
             reasonOf(error, 'browser start:');
             if (attempt === 3) throw new PaneError('browser did not start');
@@ -901,11 +960,11 @@ export async function runComparison(input = {}) {
       },
     };
     try {
-      for (let job = jobs.shift(); job; job = jobs.shift()) {
+      for (let job = queue.shift(); job; job = queue.shift()) {
         let out;
         const began = Date.now();
         for (let attempt = 1; ; attempt++) {
-          out = { rows: [], states: [], images: [], structure: [], reads: new Map() };
+          out = { rows: [], states: [], images: [], structure: [], reads: new Map(), scrolls: new Set() };
           try { await job.run(context, own, job, out); }
           catch (error) {
             // The job itself failed: whatever it did not fill stays "not measured".
@@ -914,11 +973,16 @@ export async function runComparison(input = {}) {
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
           }
           // Once more in a new browser when this one stopped.
-          if (attempt === 2 || context.expired() || ![...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED))) break;
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => r.state === 'scrollbars' && r.reason?.endsWith(STOPPED));
+          if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
         context.states.push(...out.states);
-        context.structure.push(...out.structure);
+        // With scrollbars, only what the pane at rest did not show is said again.
+        const atRest = ({ component, example, theme, renderer }) => context.structure.find(r => r.state === 'rest'
+          && r.component === component && r.example === example && r.theme === theme && r.renderer === renderer);
+        context.structure.push(...out.structure.map(r => (r.state === 'scrollbars' ? beyond(r, atRest(r)) : r)));
+        if (out.scrolls.size) scrolling.push({ ...job, run: barsJob, states: [], examples: job.rows.map(row => row.id).filter(id => out.scrolls.has(id)) });
         for (const image of out.images) saveImages(context, image);
         for (const [name, read] of out.reads) {
           const file = join(options.outDir, 'reads', `${name}.json`);
@@ -926,11 +990,17 @@ export async function runComparison(input = {}) {
           writeFileSync(file, `${JSON.stringify(read)}\n`);
         }
         spent[job.component] = (spent[job.component] ?? 0) + (Date.now() - began) / 1000;
-        report(job.component);
+        if (job.run !== barsJob) report(job.component);
       }
     } finally { await session?.close(); }
   };
-  await Promise.all(Array.from({ length: options.jobs }, worker));
+  await Promise.all(Array.from({ length: options.jobs }, () => worker(jobs)));
+  if (scrolling.length) {
+    const count = scrolling.reduce((n, job) => n + job.examples.length, 0);
+    await Promise.all(Array.from({ length: Math.min(options.jobs, scrolling.length) }, () => worker(scrolling, { scrollbars: true })));
+    const kinds = [...new Set(context.structure.flatMap(r => r.barKind ?? []))].join(', ') || 'unknown';
+    options.log(`scrollbars: ${count} reads of an example that scrolls, ${context.barLoads} page loads, browser bars: ${kinds}`);
+  }
   if ((options.renderers || options.only) && !context.adapter) {
     try { context.adapter = await adapterOf(context, { withPage, evaluate }); }
     catch (error) { reasonOf(error, 'adapter:'); }

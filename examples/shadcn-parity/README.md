@@ -278,22 +278,104 @@ and the controls and `data-slot` parts; the WebGPU pane is what its canvas
 paints together with the page's elements over it. What is for screen readers
 only, and what a scroll container clips away, is left out on both sides.
 
-Compared, relative to the example's row: which texts and controls exist, reading
-order, rows, columns and alignment, the box of each control, the place of each
-text, font size and weight, text colour, and the border of a control. A place or
-size up to 1 px is the same, up to 3 px `small` and more `wrong`; a colour up to
-3 of 255, up to 16 and more. Any other font size or weight is `wrong`, as is a
-missing or extra part. Texts that a renderer cuts differently are joined first,
-and what moved together is one finding. A value one side cannot state is listed
-as not compared: the border of a control on the canvas, menu items there, and an
-edge drawn as a shadow. The rules are in
+Compared, relative to the example's row: which texts and parts exist, reading
+order, rows, columns and alignment, the box of each control and part, the place
+and width of each text, font size and weight, the spaces inside a text, text
+colour, and the width and colour of each of the four edges of a border. A place
+or size up to 1 px is the same, up to 3 px `small` and more `wrong`; the width of
+a text is the same up to 1.5 px, because the two renderers measure up to 1 px
+differently. A colour is the same up to 3 of 255, `small` up to 16 and `wrong`
+beyond. Any other font size or weight is `wrong`, as is a missing or extra part
+and a space lost or added. A text with another size, weight, spacing or line
+break has no second finding for its width. Texts that a renderer cuts
+differently are joined first, a space at a cut being no difference, and what
+moved together is one finding, with the worst severity and the largest move.
+
+Both DOM panes name parts by `data-slot`, so a named part that one of them lacks
+is a finding. A part that paints nothing of its own and does not act is a
+wrapper: without a partner it is not compared, nor is a part that only a role
+names, such as a table cell. Between the two DOM panes, a part that does not act
+and has no partner is paired with an element of about its size, close by, that is
+drawn without a name, such as a line or an icon: it is compared like any other
+and counts as missing or extra only without one. What the two panes name
+differently is paired by slot or by box. Of a line that is clipped in part, the
+words whose middle is visible are compared. A colour with alpha is laid on the
+surface behind its item before it is compared with a solid one.
+
+A value one side cannot state is listed as not compared: the border of a control
+on the canvas, the parts that the canvas has no name for, an edge drawn as a
+shadow, a line that the canvas states whole and the reference clips, and a
+translucent colour over an unknown surface (the canvas, a picture or a
+gradient). The surface is that of the element and its ancestors: what another
+element paints behind it is not seen. A field's value that the field itself cuts
+is stated whole. The rules are in
 [viewer-structure.mjs](viewer-structure.mjs).
+
+Opened, both sides also state the box of the control that was opened and that of
+its panel: the largest of the outermost new boxes that paint something, without
+what covers the window; on the canvas the front overlay, the open list of a
+Select or the open dialog, and without one the same of the page's elements over
+the canvas. The canvas exports no panel for a Context Menu or a Combobox: there
+it is not compared. A DOM control in a field, as a text input with its buttons,
+is placed by the box of the field, which is what the canvas states. Named are the
+side of the control that the panel is on (above, below, left, right, over), its
+alignment (start, centre, end), the gap, the offset along the shared edge and the
+size of the panel: one that opens above and is higher than the reference's also
+stands higher, with the same gap. Another side or alignment is `wrong`; a
+distance has the tolerances of places. A panel over an edge of the window is
+`wrong` where the reference's is not. What appeared inside a panel is compared
+relative to the panel, so a displaced panel is one finding and not one for each
+of its parts.
+
+A panel that the window places does not follow its control: one that reaches
+from side to side with the same room at both ends and stands at most 16 px from
+an edge, as a sheet or a drawer, or one in the middle of the window that is not
+just beside its control, as a dialog. Compared are its size, its parts and the
+distance to its edge. Where only one pane has such a panel, or the two stand at
+other edges, the place of each against the window is named. A panel opened with
+the right button is compared with the pointer, which is in the middle of the
+control: on which side of it the panel is, across and down, and how far. The
+pane gets the window of the reference, stated as `window` in the result, because
+the room decides the side a panel takes. Where the control lies below that
+window the pane has its own, stated as `paneWindow`, and the panels are not
+placed.
+
+The first popup of a right-to-left example picks the language. The example's own
+popup is also opened, as the state `open-own`, for structure and text only: it has
+no pixel result and no key in the lock. That is one more page load of the
+reference and of each renderer, per such example and theme.
 
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of
 [viewer-structure.test.mjs](viewer-structure.test.mjs) are such files, and it
 needs no browser.
+
+The comparison's browser hides its scrollbars, which the pixel results depend
+on. Once all panes at rest are read, the examples in which the reference or a
+pane has something to scroll are read again in a browser that shows them, as
+the state `scrollbars`, without pictures: one more page load of each pane, for
+each batch of rows and theme. For each box that scrolls, and each axis, it
+states whether there is a bar, its side, its distance from that side and from
+the start of the box, the thickness and length of its track and thumb, and the
+room it takes from the content. The reference's bars are elements, which are
+there at rest; a DOM pane's are the browser's own, of which the thickness is the
+box less its client size and borders, and its thumb cannot be read: the
+browser draws it shorter than the scroll sizes give; the canvas states what
+it painted (`debug_scrollbars`), and no room that a bar takes, which the sizes
+of its parts show. Another presence or side is `wrong`, and so is a thickness
+or a room that differs by more than 1 px, or a thumb's thickness by more than
+half a pixel; lengths and places have the
+tolerances of sizes and places. A browser can draw its own bars beside the
+content or over it, as macOS does without a mouse: that browser is asked to draw
+them beside it, and `table.md` says which it does. Over the content their place
+and size are not known; where the two sides were read with
+different kinds, the room is not compared. The boxes, borders and texts are
+compared in that read too, the part around a box that scrolls being the same on
+both sides, and only what the read at rest did not state (by
+part, property and difference) is listed. The
+reference's bar and thumb elements are compared as bars only, not as parts, so
+the bars inside an opened panel are not compared.
 
 ### See the results in the viewer (#1334)
 

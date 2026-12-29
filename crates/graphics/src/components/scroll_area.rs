@@ -53,6 +53,21 @@ impl ScrollAreaViewport {
     }
 }
 
+std::thread_local! {
+    static PAINTED: std::cell::RefCell<Vec<ScrollAreaRegions>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+const PAINTED_KEPT: usize = 256;
+
+/// Test/debug: runs `paint` and returns what [`scroll_area`] drew during it,
+/// in the coordinates it was given, before any transform around them.
+#[doc(hidden)]
+pub fn painted_scroll_areas(paint: impl FnOnce()) -> Vec<ScrollAreaRegions> {
+    PAINTED.with_borrow_mut(Vec::clear);
+    paint();
+    PAINTED.with_borrow_mut(std::mem::take)
+}
+
 /// Hit-testable regions returned by [`scroll_area`], modeled on
 /// [`super::slider::SliderRegions`]. `track_rect` additionally serves as the
 /// wheel-hit region some callers may want the whole `viewport_rect` for
@@ -236,6 +251,11 @@ pub fn scroll_area(
         style.min_thumb_len,
     );
     scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
+    PAINTED.with_borrow_mut(|painted| {
+        if painted.len() < PAINTED_KEPT {
+            painted.push(regions);
+        }
+    });
     regions
 }
 
