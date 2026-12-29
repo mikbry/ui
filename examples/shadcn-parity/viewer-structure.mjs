@@ -39,6 +39,8 @@ const PRESENT = 'present';
 const MISSING = 'missing';
 
 const squash = text => String(text).replace(/\s+/g, '');
+// Without the mark of a cut at its end.
+const bare = text => squash(text).replace(/(…|\.\.\.)$/, '');
 const cx = item => item.x + item.width / 2;
 const cy = item => item.y + item.height / 2;
 const rtl = text => /[\u0590-\u08ff]/.test(text);
@@ -178,25 +180,28 @@ function placePanel(reference, pane, add, notCompared) {
   if (['width', 'height'].some(size => reference.window[size] !== pane.window[size])) return notCompared('the two panes had windows of another size');
   // A panel above its control stands higher for being higher: the size says why.
   for (const size of ['width', 'height']) add('panel', size, reference.panel[size], pane.panel[size], placeLevel(pane.panel[size] - reference.panel[size]));
+  const out = leaves(pane);
+  const outside = () => out.length && !leaves(reference).length && add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
+  // What opened at the pointer is its own wherever it is, also in the middle of the window.
+  if (reference.atPointer) {
+    outside();
+    const now = fromPointer(pane);
+    fromPointer(reference).forEach(({ axis, side, gap }, i) => {
+      if (side !== now[i].side) add('panel', `${axis} side of the pointer`, side, now[i].side, 'wrong');
+      else add('panel', `${axis} from the pointer`, round(gap), round(now[i].gap), placeLevel(now[i].gap - gap));
+    });
+    return;
+  }
   let [placed, has] = [reference, pane].map(windowPlace);
   // One that left its edge and still reaches from side to side is told by its distance from it.
   if (!has && placed?.edge && across(pane, placed.edge)) has = placed;
   if (!placed && has?.edge && across(reference, has.edge)) placed = has;
   // Placed otherwise, a panel has no alignment or gap to compare.
   if (Boolean(placed) !== Boolean(has) || placed?.edge !== has?.edge) return add('panel', 'window place', placeName(reference, placed), placeName(pane, has), 'wrong');
-  const out = leaves(pane);
-  if (out.length && !leaves(reference).length) add('panel', 'window', 'inside', `over its ${out.join(' and ')}`, 'wrong');
+  outside();
   if (placed) {
     const { edge } = placed;
     if (edge) add('panel', `gap to the window's ${edge}`, ...[reference, pane].map(read => round(insets(read)[edge])), placeLevel(insets(pane)[edge] - insets(reference)[edge]));
-    return;
-  }
-  if (reference.atPointer) {
-    const now = fromPointer(pane);
-    fromPointer(reference).forEach(({ axis, side, gap }, i) => {
-      if (side !== now[i].side) add('panel', `${axis} side of the pointer`, side, now[i].side, 'wrong');
-      else add('panel', `${axis} from the pointer`, round(gap), round(now[i].gap), placeLevel(now[i].gap - gap));
-    });
     return;
   }
   const [side, now] = [reference, pane].map(read => sideOf(read.panel, read.opened));
@@ -252,11 +257,16 @@ const BAR_PARTS = /^scroll-area-(scrollbar|thumb)$/;
 // The borders of a part that scrolls are no wider than this together.
 const BORDERS = 4;
 
-/** The boxes of one axis that scroll, paired by place; one without a partner has `undefined` beside it. */
+const overlap = (a, b) => [['x', 'width'], ['y', 'height']].every(([at, size]) => a[at] < b[at] + b[size] && b[at] < a[at] + a[size]);
+
+/**
+ * The boxes of one axis that scroll, paired by place, only where they overlap;
+ * one without a partner has `undefined` beside it.
+ */
 function scrollPairs(reference, pane, axis) {
   const [a, b] = [reference, pane].map(read => read.bars.filter(entry => entry.axis === axis).map(entry => ({ ...entry.box, entry })));
   const pairs = [];
-  nearest(a, b, pairs);
+  nearest(a, b, pairs, Infinity, overlap);
   const paired = new Set(pairs.flat());
   return [...pairs, ...a.filter(x => !paired.has(x)).map(x => [x]), ...b.filter(y => !paired.has(y)).map(y => [undefined, y])];
 }
@@ -427,15 +437,25 @@ function runsOf(texts) {
   return runs;
 }
 
+// The step of single letters at even distances, as of code on the canvas. The
+// width stated of such a letter can be another than the room it takes.
+function pitchOf(items) {
+  if (items.length < 3 || items.some(t => t.text.length !== 1)) return null;
+  const at = items.map(t => t.x).sort((a, b) => a - b);
+  const pitch = (at.at(-1) - at[0]) / (at.length - 1);
+  return at.every((x, i) => Math.abs(x - at[0] - i * pitch) <= 0.5) ? pitch : null;
+}
+
 /** Fragments as one text: their common box, and the style of the longest. */
 function joined(items) {
   if (items.length === 1) return items[0];
+  const pitch = pitchOf(items);
   const main = items.reduce((a, b) => (b.text.length > a.text.length ? b : a));
   const x = Math.min(...items.map(t => t.x)), y = Math.min(...items.map(t => t.y));
   return {
     ...main, text: items.map(t => t.text).join(' '), parts: inOrder(items), x, y,
     ...(items.some(t => t.capped) && { capped: true }),
-    width: Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
+    width: pitch ? pitch * items.length : Math.max(...items.map(t => t.x + t.width)) - x, height: Math.max(...items.map(t => t.y + t.height)) - y,
   };
 }
 
@@ -477,28 +497,77 @@ function pairWrapped(reference, pane) {
 }
 
 /**
+ * The pieces that together are the line `whole` with its visible words `shown`,
+ * as one that is painted glyph by glyph; none where they do not have them all.
+ */
+function piecesOf(texts, shown, whole) {
+  const pieces = inOrder([...texts].sort((a, b) => a.x - b.x));
+  const at = pieces.map(t => t.text).map(squash).join('').indexOf(shown);
+  if (at < 0) return [];
+  // Where the line starts in what they join to: a neighbour can reach into it.
+  const start = at - Math.max(0, whole.indexOf(shown));
+  let next = 0;
+  const own = pieces.filter(t => {
+    const from = next;
+    next += squash(t.text).length;
+    return from >= start && from < start + whole.length;
+  });
+  return whole.includes(bare(own.map(t => t.text).join(''))) ? own : [];
+}
+
+/**
+ * The visible words that the other side must have: all of them, without the
+ * letter at an edge that cuts a word, of which only the middle says it is seen.
+ */
+function certain({ text, clipped }) {
+  const from = clipped.indexOf(text), inWord = at => /\S/.test(clipped[at] ?? ' ');
+  if (from < 0) return bare(text);
+  return bare(text).slice(inWord(from - 1) ? 1 : 0, inWord(from + text.length) ? -1 : undefined);
+}
+
+/**
  * Takes from both sides the texts that are clipped on one and stated whole by
- * the canvas on the other: what of them is visible there is not known.
+ * the canvas on the other, in one text or in pieces that together have all of the
+ * visible words: what of them is visible there is not known.
  */
 function pairClipped(reference, pane, canvas, notCompared) {
   const taken = new Set();
-  const bare = text => squash(text).replace(/(…|\.\.\.)$/, '');
   for (const [list, others] of canvas ? [[reference, pane], [pane, reference]] : []) {
     for (const item of list.filter(t => t.clipped)) {
-      const whole = bare(item.clipped);
+      const [shown, whole] = [certain(item), bare(item.clipped)];
       // Where the whole line lies, of which the box is the visible part.
       const [from, width] = item.full ?? [0, item.width];
       const left = item.x + from;
-      const [other] = others.filter(t => !taken.has(t) && !t.clipped && Math.abs(cy(t) - cy(item)) <= Math.max(t.height, item.height) / 2
+      const near = others.filter(t => !taken.has(t) && !t.clipped && Math.abs(cy(t) - cy(item)) <= Math.max(t.height, item.height) / 2
         && t.x < left + width && t.x + t.width > left && bare(t.text) && (whole.includes(bare(t.text)) || bare(t.text).includes(whole)))
         .sort((a, b) => Math.abs(a.x - left) - Math.abs(b.x - left));
-      if (!other) continue;
-      taken.add(item).add(other);
+      const one = near.find(t => bare(t.text).includes(shown));
+      const found = one ? [one] : piecesOf(near, shown, whole);
+      if (!found.length) continue;
+      for (const t of [item, ...found]) taken.add(t);
       notCompared('the canvas states a line whole that is clipped in part');
     }
   }
-  // A clipped line with nothing visible has no text to compare.
-  return [reference, pane].map(list => list.filter(t => !taken.has(t) && t.text));
+  return [reference, pane].map(list => list.filter(t => !taken.has(t)));
+}
+
+/** The texts of both sides as pairs and as wrapped blocks, and those without a partner. */
+function pairTexts(reference, pane, canvas, notCompared) {
+  const rest = pairClipped(reference, pane, canvas, notCompared);
+  const wrapped = pairWrapped(...rest.map(list => list.filter(t => t.text)));
+  const equal = pairEqual(wrapped.reference, wrapped.pane);
+  const used = new Set(equal.flat());
+  const cut = pairRuns(wrapped.reference.filter(t => !used.has(t)), wrapped.pane.filter(t => !used.has(t)));
+  // A clipped line with nothing visible has no text to pair here.
+  const [hidden, paneHidden] = rest.map(list => list.filter(t => !t.text));
+  return { wrapped: wrapped.wrapped, pairs: [...equal, ...cut.pairs], reference: [...cut.reference, ...hidden], pane: [...cut.pane, ...paneHidden] };
+}
+
+/** The same, for two sides with a panel: within the panel and behind it first, then what is left across the two. */
+function pairLayers(reference, pane, canvas, notCompared) {
+  const found = [true, false].map(layer => pairTexts(...[reference, pane].map(list => list.filter(t => Boolean(t.inPanel) === layer)), canvas, notCompared));
+  const across = pairTexts(...['reference', 'pane'].map(side => found.flatMap(part => part[side])), canvas, notCompared);
+  return { ...across, wrapped: [...found, across].flatMap(part => part.wrapped), pairs: [...found, across].flatMap(part => part.pairs) };
 }
 
 /** The smallest of the controls that holds the text. */
@@ -560,16 +629,20 @@ function pairSlots(a, b) {
   return found;
 }
 
+// A wrapper that paints nothing and holds nothing that does.
+const empty = part => Boolean(part.bare && !part.holds);
+
 /**
  * Parts that two DOM panes name differently: the same slot under another kind,
- * or the same box. Not asked of what acts: there the kind is part of it.
+ * or the same box, but not a part that paints and one in which nothing is drawn,
+ * by it or within it (`holds`). Not asked of what acts: there the kind is part of it.
  */
 function pairOtherKinds(a, b) {
   const found = [];
   const free = list => list.filter(c => !INTERACTIVE.has(c.kind) && !found.flat().includes(c));
   for (const x of free(a)) if (x.slot) nearest([x], free(b).filter(y => y.slot === x.slot), found);
   for (const x of free(a)) {
-    nearest([x], free(b).filter(y => ['x', 'y', 'width', 'height'].every(side => Math.abs(x[side] - y[side]) <= PLACE_SMALL)), found);
+    nearest([x], free(b).filter(y => !(empty(x) && !y.bare) && !(empty(y) && !x.bare) && ['x', 'y', 'width', 'height'].every(side => Math.abs(x[side] - y[side]) <= PLACE_SMALL)), found);
   }
   return found;
 }
@@ -724,20 +797,19 @@ export function compareStructure(reference, read) {
   placePanel(reference, read, add, notCompared);
   compareBars(reference, read, add, notCompared);
 
-  const wrapped = pairWrapped(...pairClipped(reference.texts, pane.texts, pane.canvas, notCompared));
-  const equal = pairEqual(wrapped.reference, wrapped.pane);
-  const used = new Set(equal.flat());
-  const cut = pairRuns(wrapped.reference.filter(t => !used.has(t)), wrapped.pane.filter(t => !used.has(t)));
-  const texts = [...equal, ...cut.pairs];
-  for (const [a, b] of wrapped.wrapped) {
+  const pairing = reference.panel && pane.panel ? pairLayers : pairTexts;
+  const found = pairing(reference.texts, pane.texts, pane.canvas, notCompared);
+  const texts = found.pairs;
+  for (const [a, b] of found.wrapped) {
     const [expected, actual] = a.length === b.length ? [a, b].map(lines => lines.map(t => t.text).join(' / ')) : [a.length, b.length];
     add(textName(a[0]), 'lines', expected, actual, 'wrong');
     // A line break is a cut.
     const [here, there] = [a, b].map(lines => ({ text: lines.map(t => t.text).join(' '), parts: lines.flatMap(t => t.parts ?? [t]) }));
     if (spacedOtherwise(here, there)) add(textName(a[0]), 'text', here.text, there.text, 'wrong');
   }
-  for (const t of cut.reference) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
-  for (const t of cut.pane) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
+  // A clipped line with nothing visible has no text to miss.
+  for (const t of found.reference.filter(t => t.text)) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: PRESENT, actual: MISSING });
+  for (const t of found.pane.filter(t => t.text)) absent.push({ kind: 'texts', name: textName(t), label: t.text, expected: MISSING, actual: PRESENT });
 
   // A panel lies over its page: rows and edges are those of one of the two.
   const explained = new Set();

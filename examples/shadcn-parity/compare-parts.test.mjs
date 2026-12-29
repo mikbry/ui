@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPARE_PARTS, joinRuns, order, partComponents, WEIGHTS } from './compare-parts.mjs';
-import { joinFolders, readIndex } from './compare-viewer.mjs';
+import { joinFolders, outOfTime, readIndex } from './compare-viewer.mjs';
 import { record, recordRefusal, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { slotsOf } from './viewer-results.mjs';
 import { documented } from './viewer.mjs';
@@ -217,4 +217,13 @@ test('joined parts of one renderer show no change against the record', () => {
   const [one, onePlain] = tables('one', parts.map(part => (
     { ...part, partial: [...part.partial, 'selection'], rows: dom(part.rows), states: dom(part.states) })));
   assert.equal(one, onePlain);
+});
+
+test('a time budget that ended in any of the reads makes the run partial', () => {
+  const none = { rows: [], states: [], structure: [] };
+  const spent = { result: { status: 'not-measured', reason: 'DOM: time budget used up' } };
+  assert.equal(outOfTime({ ...none, rows: [spent] }), true);
+  // Also where only the reading with scrollbars was cut short.
+  assert.equal(outOfTime({ ...none, structure: [{ state: 'scrollbars', reason: 'reference: time budget used up' }] }), true);
+  assert.equal(outOfTime({ ...none, structure: [{ state: 'rest', findings: [] }] }), false);
 });

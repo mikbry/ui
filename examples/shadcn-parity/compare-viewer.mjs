@@ -873,6 +873,10 @@ async function adapterOf(context, browser) {
   } finally { await session.close(); }
 }
 
+/** Whether the time budget ended before all was read. */
+export const outOfTime = ({ rows, states, structure }) => [...rows.map(r => r.result), ...states.map(r => r.result), ...structure]
+  .some(({ reason }) => reason?.endsWith(BUDGET));
+
 /**
  * Runs the comparison and returns the run (also written by the command).
  * `panes.<reference|dom|webgpu>` may override `url(component, theme)` and add a
@@ -1010,7 +1014,7 @@ export async function runComparison(input = {}) {
   if (options.components.length !== documented.length || documented.some(c => !options.components.includes(c))) partial.push('components');
   if (options.themes.length !== THEMES.length) partial.push('themes');
   if (options.states.length !== STATES.length) partial.push('states');
-  if ([...context.rows, ...context.states].some(r => r.result.reason?.endsWith(BUDGET))) partial.push('time budget');
+  if (outOfTime(context)) partial.push('time budget');
   if (options.panes) partial.push('replaced panes');
   if (options.renderers || options.only) partial.push('selection');
 

@@ -263,7 +263,7 @@ test('a named part that the DOM pane lacks is missing, and a wrapper is not', ()
 test('a part that the two DOM panes name differently is one part', () => {
   const named = (kind, slot, more) => control(kind, 10, { slot, ...more });
   assert.deepEqual(words([[], [named('group', 'calendar')]], [[], [named('calendar', 'calendar')]]), []);
-  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption')]]), []);
+  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption', { bare: true })]]), []);
 });
 
 test('a slot names a part before a role does', () => {
@@ -558,4 +558,63 @@ test('with scrollbars, only what the read at rest did not state is listed', () =
   assert.deepEqual(beyond({ findings: [finding, other], notCompared: [{ reason: 'r', count: 3 }, { reason: 's', count: 1 }] }, rest),
     { findings: [other], notCompared: [{ reason: 'r', count: 1 }, { reason: 's', count: 1 }] });
   assert.deepEqual(beyond({ reason: 'not loaded' }, rest), { reason: 'not loaded' });
+});
+
+test('a bar is paired only with one of a box that overlaps its own', () => {
+  const at = (x, y, height = 200) => scrolling({ box: { x, y, width: 100, height }, track: { x: x + 90, y, width: 10, height } });
+  assert.deepEqual(compareStructure(at(0, 40), at(400, 40)).findings.map(describeFinding),
+    ['vertical scrollbar 1 is missing', 'vertical scrollbar 2 is there, and not in the reference']);
+  // Higher and taller, as beside a bar that takes room, it is the same box.
+  assert.deepEqual(compareStructure(at(0, 40), at(0, 34.5, 209)).findings.filter(f => f.property === 'presence'), []);
+});
+
+test('a clipped line is left out only for a text that has all of its visible words', () => {
+  const clipped = text('one two', 10, 40, { width: 56, clipped: 'one two three' });
+  assert.deepEqual(words([[clipped]], [[text('one', 10)], [], { canvas: true }]),
+    ['text "one two" is missing', 'text "one" is there, and not in the reference']);
+  // Also where the canvas draws the line in pieces, down to single letters: together they have them.
+  const line = { ...clipped, full: [0, 104] };
+  const pieces = (...list) => [list.map(([word, x]) => text(word, x)), [], { canvas: true }];
+  assert.deepEqual(words([[line]], pieces(['o', 10], ['ne', 18], ['two', 42], ['three', 74])), []);
+  assert.ok(words([[line]], pieces(['one', 10], ['three', 74])).includes('text "one two" is missing'));
+  // Letters of the word before it that reach into the line are not of it.
+  assert.deepEqual(words([[line]], pieces(['e', 6], ['one', 14], ['two', 46])), ['text "e" is there, and not in the reference']);
+  // Where the clip cuts a word, its letter at the edge may be seen on one side only.
+  const cut = (shown, x, clipped) => compare([[text(shown, x, 40, { clipped, full: [10 - x, 144] })]],
+    [[text(shown.slice(x > 10 ? 1 : 0, x > 10 ? undefined : -1), x)], [], { canvas: true }]).findings;
+  assert.deepEqual(cut('desk-reference.', 10, 'desk-reference.jpg'), []);
+  assert.deepEqual(cut('reference.jpg', 50, 'desk-reference.jpg'), []);
+  assert.equal(cut('desk reference', 10, 'desk reference jpg').length, 2);
+});
+
+test('letters at even distances take the room of their step, whatever width each states', () => {
+  const letters = (x, step) => [...'ab:'].map((letter, i) => text(letter, x + i * step, 40, { width: [7, 11, 3][i] }));
+  const width = step => compare([[text('ab:', 10, 40, { width: 24 })]], [letters(10, step), [], { canvas: true }]).findings.filter(f => f.property === 'width').map(f => f.actual);
+  assert.deepEqual(width(8), []);
+  assert.deepEqual(width(12), [36]);
+});
+
+test('a painted part and a bare one of the same box are not one part', () => {
+  const painted = control('separator', 10), bare = control('box', 10, { bare: true });
+  assert.deepEqual(words([[], [painted]], [[], [bare]]), ['separator 1 is missing']);
+  assert.deepEqual(words([[], [bare]], [[], [painted]]), ['separator 1 is there, and not in the reference']);
+  // One that holds what is drawn, as a handle around its bar, is not empty.
+  assert.deepEqual(words([[], [painted]], [[], [{ ...bare, holds: true }]]), []);
+});
+
+test('a text of a panel and the same text of the page behind it are not paired crosswise', () => {
+  const [behind, within] = [text('Word', 110, 40), text('Word', 110, 250, { inPanel: true })];
+  const of = texts => ({ ...opened(below), texts });
+  assert.deepEqual(ofPanels(of([behind, within]), of([{ ...behind, y: 400 }, within])), [['text "Word"', 'y', 50, 410, 'wrong']]);
+  // One side that takes it for the page's costs no missing and no extra text.
+  assert.deepEqual(ofPanels(of([within]), of([{ ...within, inPanel: undefined }])), []);
+});
+
+test('a panel that opened at the pointer in the middle of the window is compared with the pointer', () => {
+  const at = (panel, control) => ({ ...opened(panel, { control }), atPointer: true });
+  const centred = box(170, 250, 300, 100);
+  assert.deepEqual(ofPanels(at(centred, box(100, 200, 80, 32)), at(centred, box(112, 200, 80, 32))), [['panel', 'x from the pointer', 30, 18, 'wrong']]);
+  // That it leaves the window is stated too.
+  assert.deepEqual(ofPanels(at(centred, box(100, 200, 80, 32)), at(box(-20, 250, 300, 100), box(100, 200, 80, 32))).map(f => f.slice(0, 2)),
+    [['panel', 'window'], ['panel', 'x side of the pointer']]);
 });

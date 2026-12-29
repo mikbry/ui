@@ -239,6 +239,8 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
     return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ground: surfaceOf(el) };
   };
+  // Whether something is drawn within a part that paints nothing itself.
+  const holds = el => [...el.querySelectorAll('*')].some(child => placed(child) && shown(child) && paints(child));
   const controls = [];
   for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
     const tag = el.localName, slot = el.dataset.slot ?? '';
@@ -251,7 +253,7 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     if (!r) continue;
     controls.push({
       kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
-      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true }),
+      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true, ...(holds(el) && { holds: true }) }),
     });
   }
   // What is drawn without a name: of an svg the outer element, which only a slot names.

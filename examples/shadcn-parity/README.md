@@ -298,13 +298,17 @@ names, such as a table cell. Between the two DOM panes, a part that does not act
 and has no partner is paired with an element of about its size, close by, that is
 drawn without a name, such as a line or an icon: it is compared like any other
 and counts as missing or extra only without one. What the two panes name
-differently is paired by slot or by box. Of a line that is clipped in part, the
-words whose middle is visible are compared. A colour with alpha is laid on the
+differently is paired by slot or by box, but by box not a part
+that paints and one in which nothing is drawn. Of a line that is
+clipped in part, the words whose middle is visible are compared. Where both sides state a panel, the texts in it and those behind it
+are paired among themselves first. A colour with alpha is laid on the
 surface behind its item before it is compared with a solid one.
 
 A value one side cannot state is listed as not compared: the border of a control
 on the canvas, the parts that the canvas has no name for, an edge drawn as a
-shadow, a line that the canvas states whole and the reference clips, and a
+shadow, a line that the reference clips and the canvas states whole (or in
+pieces that together have all of its visible words, but for a letter at an
+edge that cuts a word), and a
 translucent colour over an unknown surface (the canvas, a picture or a
 gradient). The surface is that of the element and its ancestors: what another
 element paints behind it is not seen. A field's value that the field itself cuts
@@ -333,8 +337,8 @@ an edge, as a sheet or a drawer, or one in the middle of the window that is not
 just beside its control, as a dialog. Compared are its size, its parts and the
 distance to its edge. Where only one pane has such a panel, or the two stand at
 other edges, the place of each against the window is named. A panel opened with
-the right button is compared with the pointer, which is in the middle of the
-control: on which side of it the panel is, across and down, and how far. The
+the right button is compared with the pointer, also in the middle of the
+window; the pointer is in the middle of the control: on which side of it the panel is, across and down, and how far. The
 pane gets the window of the reference, stated as `window` in the result, because
 the room decides the side a panel takes. Where the control lies below that
 window the pane has its own, stated as `paneWindow`, and the panels are not
@@ -355,7 +359,8 @@ The comparison's browser hides its scrollbars, which the pixel results depend
 on. Once all panes at rest are read, the examples in which the reference or a
 pane has something to scroll are read again in a browser that shows them, as
 the state `scrollbars`, without pictures: one more page load of each pane, for
-each batch of rows and theme. For each box that scrolls, and each axis, it
+each batch of rows and theme. The boxes of the two sides are paired only where
+they overlap. For each box that scrolls, and each axis, it
 states whether there is a bar, its side, its distance from that side and from
 the start of the box, the thickness and length of its track and thumb, and the
 room it takes from the content. The reference's bars are elements, which are
