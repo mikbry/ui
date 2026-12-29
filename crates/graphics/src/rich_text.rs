@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -111,6 +112,41 @@ impl LineExtents {
 /// newline or U+2029. [`RichText`] drops the others, which are controls.
 fn ends_paragraph(ch: char) -> bool {
     bidi_class(ch) == BidiClass::B
+}
+
+/// What the text system made of a piece of one style without a newline, not
+/// yet taken.
+struct Fragment<'a> {
+    source: Cow<'a, str>,
+    /// The character of the whole source that it starts at.
+    offset: usize,
+    spec: &'a LayoutSpec,
+    runs: Vec<LayoutRun>,
+    clusters: Option<Arc<[TextCluster]>>,
+    /// Its first character is a placeholder.
+    pad: bool,
+}
+
+impl<'a> Fragment<'a> {
+    fn shape(system: &dyn TextSystem, text: &'a str, offset: usize, spec: &'a LayoutSpec) -> Self {
+        // The bitmap wrapper trims leading whitespace even at infinite width.
+        // Keep spaces at a style boundary by shaping them after a placeholder.
+        let pad = spec.font_id == FontId::BITMAP && text.starts_with(char::is_whitespace);
+        let source: Cow<'a, str> = if pad {
+            format!(".{text}").into()
+        } else {
+            text.into()
+        };
+        let (runs, clusters) = system.layout_with_clusters(&source, spec, None);
+        Self {
+            source,
+            offset,
+            spec,
+            runs,
+            clusters,
+            pad,
+        }
+    }
 }
 
 /// One stream of styled advances, with the provider's routed runs retained
@@ -227,24 +263,45 @@ impl PreparedRichText {
                 (range, spec)
             })
             .collect();
-        let mut offset = 0;
-        // A style changes neither direction nor language, so a text system
-        // that lays out clusters takes all parts at once.
-        if let Some(shaped) = system.layout_parts(source, &spec, &parts) {
+        // The fragments first, as plain text is laid out. A style changes
+        // neither direction nor language, so once one comes back in clusters,
+        // a text system that lays those out is asked for all parts at once.
+        let mut fragments = Vec::new();
+        let (mut offset, mut asked, mut shaped) = (0, false, None);
+        'spans: for ((span, ..), (_, part_spec)) in spans.iter().zip(&parts) {
+            for (index, text) in span.split('\n').enumerate() {
+                offset += usize::from(index > 0);
+                if !text.is_empty() {
+                    let fragment = Fragment::shape(system, text, offset, part_spec);
+                    if fragment.clusters.is_some() && !asked {
+                        asked = true;
+                        shaped = system.layout_parts(source, &spec, &parts);
+                        if shaped.is_some() {
+                            break 'spans;
+                        }
+                    }
+                    fragments.push(fragment);
+                }
+                offset += text.chars().count();
+            }
+        }
+        if let Some(shaped) = shaped {
+            let mut offset = 0;
             for ((range, spec), (runs, clusters)) in parts.iter().zip(shaped) {
                 let part = &source[range.clone()];
                 prepared.add(part, offset, spec, runs, Some(clusters), false);
                 offset += part.chars().count();
             }
         } else {
-            for ((span, ..), (_, spec)) in spans.iter().zip(&parts) {
-                for (index, fragment) in span.split('\n').enumerate() {
-                    offset += usize::from(index > 0);
-                    if !fragment.is_empty() {
-                        prepared.shape_fragment(system, fragment, offset, spec);
-                    }
-                    offset += fragment.chars().count();
-                }
+            for fragment in fragments {
+                prepared.add(
+                    &fragment.source,
+                    fragment.offset,
+                    fragment.spec,
+                    fragment.runs,
+                    fragment.clusters,
+                    fragment.pad,
+                );
             }
         }
         if !prepared.grouped.is_empty() {
@@ -261,27 +318,6 @@ impl PreparedRichText {
             }
         }
         prepared
-    }
-
-    fn shape_fragment(
-        &mut self,
-        system: &dyn TextSystem,
-        text: &str,
-        offset: usize,
-        spec: &LayoutSpec,
-    ) {
-        // The bitmap wrapper trims leading whitespace even at infinite width.
-        // Keep spaces at a style boundary by shaping them after a placeholder.
-        let pad = spec.font_id == FontId::BITMAP && text.starts_with(char::is_whitespace);
-        let padded;
-        let source = if pad {
-            padded = format!(".{text}");
-            &padded
-        } else {
-            text
-        };
-        let (runs, clusters) = system.layout_with_clusters(source, spec, None);
-        self.add(source, offset, spec, runs, clusters, pad);
     }
 
     /// Take what was shaped of `source`, which starts at the character

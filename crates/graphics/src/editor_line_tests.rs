@@ -1047,3 +1047,152 @@ fn a_part_without_a_shaped_label_keeps_the_direction_of_the_source() {
     let plain = system.layout(rich.as_str(), &spec, None);
     assert_eq!(brackets(&layout.runs), brackets(&plain));
 }
+
+/// Passes on to a system with the scripted provider, counting the calls of
+/// `layout_parts` and of the two layout functions.
+struct Counting {
+    system: CompositeTextSystem,
+    parts: std::sync::atomic::AtomicUsize,
+    layouts: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    fn new(system: CompositeTextSystem) -> Self {
+        Self {
+            system,
+            parts: Default::default(),
+            layouts: Default::default(),
+        }
+    }
+
+    /// `(calls of layout_parts, calls of the layout functions)`.
+    fn calls(&self) -> (usize, usize) {
+        let count = |counter: &std::sync::atomic::AtomicUsize| {
+            counter.load(std::sync::atomic::Ordering::Relaxed)
+        };
+        (count(&self.parts), count(&self.layouts))
+    }
+}
+
+impl TextSystem for Counting {
+    fn resolve_font(&self, query: &mikui_text::FontQuery) -> Option<FontId> {
+        self.system.resolve_font(query)
+    }
+
+    fn register_font_bytes(
+        &self,
+        bytes: Arc<[u8]>,
+        index: u32,
+    ) -> Result<FontId, mikui_text::TextError> {
+        self.system.register_font_bytes(bytes, index)
+    }
+
+    fn layout(
+        &self,
+        text: &str,
+        spec: &mikui_text::LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> Vec<mikui_text::LayoutRun> {
+        self.layouts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.system.layout(text, spec, max_width_px)
+    }
+
+    fn layout_with_clusters(
+        &self,
+        text: &str,
+        spec: &mikui_text::LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (
+        Vec<mikui_text::LayoutRun>,
+        Option<Arc<[mikui_text::TextCluster]>>,
+    ) {
+        self.layouts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.system.layout_with_clusters(text, spec, max_width_px)
+    }
+
+    fn layout_parts(
+        &self,
+        source: &str,
+        base: &mikui_text::LayoutSpec,
+        parts: &[(std::ops::Range<usize>, mikui_text::LayoutSpec)],
+    ) -> Option<Vec<mikui_text::PartLayout>> {
+        self.parts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.system.layout_parts(source, base, parts)
+    }
+
+    fn rasterize(
+        &self,
+        key: mikui_text::GlyphCacheKey,
+    ) -> Result<mikui_text::GlyphImage, mikui_text::TextError> {
+        self.system.rasterize(key)
+    }
+
+    fn sfnt_face(&self, font_id: FontId) -> Option<&mikui_text::SfntFace> {
+        self.system.sfnt_face(font_id)
+    }
+
+    fn system_line_breaks(&self, paragraph: &str) -> Arc<Vec<usize>> {
+        self.system.system_line_breaks(paragraph)
+    }
+
+    fn families(&self) -> Vec<String> {
+        self.system.families()
+    }
+}
+
+#[test]
+fn covered_rich_text_is_laid_out_once_a_fragment() {
+    let lay = |system: &dyn TextSystem, faces| {
+        let layout = crate::rich_text::PreparedRichText::new(
+            &mikui_runtime::rich_text::RichText::from_markup("<b>(</b>AV 12)\n<small>a b</small>"),
+            system,
+            faces,
+            crate::types::FontWeight::Regular,
+            16.0,
+            24.0,
+        )
+        .layout(None, crate::types::TextAlign::Start);
+        assert!(layout.clusters.is_none());
+        (drawn(&layout.runs), layout.line_boxes)
+    };
+    let fonts = crate::default_fonts();
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(fonts.regular),
+        bold: Some(fonts.bold),
+        medium: Some(fonts.medium),
+    };
+    let plain = lay(&fonts.text_system, faces);
+    fonts.text_system.attach_system_fonts(Arc::new(Scripted));
+    let counting = Counting::new(fonts.text_system);
+    assert_eq!(lay(&counting, faces), plain);
+    // The empty base line, then "(", "AV 12)" and "a b".
+    assert_eq!(counting.calls(), (0, 4));
+}
+
+#[test]
+fn rich_text_that_needs_the_system_asks_for_its_parts_once() {
+    let (system, font) = scripted();
+    let faces = crate::rich_text::TextFaces {
+        regular: Some(font),
+        ..Default::default()
+    };
+    let counting = Counting::new(system);
+    let rich = mikui_runtime::rich_text::RichText::from_markup("ab\n<small>日</small>\n日 cd");
+    let layout = crate::rich_text::PreparedRichText::new(
+        &rich,
+        &counting,
+        faces,
+        crate::types::FontWeight::Regular,
+        16.0,
+        24.0,
+    )
+    .layout(None, crate::types::TextAlign::Start);
+    assert_eq!(counting.calls().0, 1);
+    // Each character is drawn once: what was laid out before is dropped.
+    let characters: Vec<u32> = drawn(&layout.runs).iter().map(|glyph| glyph.0).collect();
+    assert_eq!(characters, [0, 1, 3, 5, 6, 7, 8]);
+    assert!(layout.clusters.is_some());
+}
