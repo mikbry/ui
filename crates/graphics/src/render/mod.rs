@@ -941,6 +941,8 @@ struct NativeFrame {
     /// across frames and resizes — resolution has no bearing on a
     /// texture's own pixels.
     image_textures: SharedImageTextures,
+    /// The number of this window's last frame in the shared `image_textures`.
+    image_frame: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
     /// round 8), built against the linear intermediate's format — same
     /// reasoning as [`Self::ui_pipeline`]/[`Self::image_pipeline`]. Unlike
@@ -1649,6 +1651,7 @@ impl NativeFrame {
             scrim: None,
             image_pipeline: scene.image.clone(),
             image_textures: shared.image_textures.clone(),
+            image_frame: std::sync::Arc::default(),
             shadow_pipeline: scene.shadow.clone(),
             #[cfg(feature = "slug")]
             slug_adapter: scene.slug.clone(),
@@ -1779,10 +1782,13 @@ impl NativeFrame {
         // for its own hinting key, computed fresh every frame exactly like
         // every other per-frame use below.
         let device_pixel_ratio = width as f32 / scene.viewport.width.max(1.0);
+        // Glyph pictures drawn by this frame stay until the next one.
+        self.image_textures.next_frame(&self.image_frame);
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
             || self.slug_font_id_medium.is_some()
+            || text_system.has_system_fonts()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text_in(

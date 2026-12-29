@@ -36,6 +36,7 @@
 //! documented gap, not a target for this round's fix.
 
 use crate::components::text_field::{composing_spans, glyph_offsets};
+use crate::editor_line::EditorLine;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_text::{FontId, TextSystem};
@@ -267,10 +268,7 @@ pub(crate) fn textarea_composing(
         // it visually. `WIDTH_RECOVERY_EPSILON_PX` guards the exact-fit
         // case from `f32` rounding landing a hair under the real width
         // and triggering ellipsis anyway.
-        let real_line_width = glyph_offsets(text_system, line, font_id, &text_style)
-            .last()
-            .copied()
-            .unwrap_or(0.0)
+        let real_line_width = EditorLine::measure(text_system, line, font_id, &text_style).width()
             + mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
         let line_rect = Rect::new(
             Point::new(

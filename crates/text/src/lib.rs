@@ -23,6 +23,8 @@
 //!   registry-owned [`FontIdAllocator`], keeps provider-local face IDs
 //!   private, and routes every request to the owning provider by reverse
 //!   lookup — the router itself never constructs a [`FontId`].
+//! - [`SystemFonts`] — the operating system's fonts, which a host may attach
+//!   for characters that no registered face has.
 //!
 //! The bitmap implementation is permanent debug-fallback and visual
 //! regression oracle — when Sprint 3+ Slug-style rendering lands it stays
@@ -64,6 +66,10 @@ pub mod outline;
 pub mod sfnt;
 pub mod shaping;
 pub mod system;
+pub mod system_fonts;
+mod system_layout;
+#[doc(hidden)]
+pub use system_layout::{may_break_before, wrap_clusters};
 pub mod wrap;
 
 pub use bitmap::{
@@ -77,10 +83,14 @@ pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use fallback::FallbackError;
 pub use font_id::{FontId, FontIdAllocator};
 pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};
-pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
+pub use outline::{cubic_to_quadratics, GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
     FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
-    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextCluster, TextError,
-    TextRenderClass, TextSystem,
+    LayoutGlyph, LayoutRun, LayoutSpec, PartLayout, ShapedGlyph, ShapedText, TextAlign,
+    TextCluster, TextError, TextRenderClass, TextSystem,
+};
+pub use system_fonts::{
+    MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture,
+    SystemRequest, SystemRun, SystemShaped,
 };

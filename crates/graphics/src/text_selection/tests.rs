@@ -640,3 +640,65 @@ mod bidi {
         }
     }
 }
+
+#[test]
+fn the_offsets_of_a_line_are_those_found_one_by_one() {
+    let check = |lines: TextLines, source: &str| {
+        let expected: Vec<f32> = boundaries_of_chars(source)
+            .map(|at| lines.x_of(at))
+            .collect();
+        assert_eq!(lines.offsets(source), expected, "{source:?}");
+    };
+    for provider in providers() {
+        for source in [
+            "",
+            "   ",
+            "  one line ",
+            "fi e\u{301}a\u{200d}b",
+            "ab مرحبا cd",
+            "مُحَمَّد 12 ab",
+        ] {
+            let runs = layout(&provider, case(source, None), LINE);
+            check(TextLines::new(source, &runs, LINE), source);
+            // Words right to left, some of several characters and some
+            // without a glyph.
+            let mut at = 0;
+            let clusters: Vec<_> = source
+                .split_inclusive(' ')
+                .enumerate()
+                .flat_map(|(index, word)| {
+                    let start = at;
+                    at += word.len();
+                    let level = (index % 2) as u8;
+                    let size = 1 + index % 3;
+                    let chars: Vec<_> = word.char_indices().collect();
+                    chars
+                        .chunks(size)
+                        .map(|chunk| {
+                            let (last, ch) = chunk[chunk.len() - 1];
+                            SourceCluster {
+                                bytes: start + chunk[0].0..start + last + ch.len_utf8(),
+                                level,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            check(
+                TextLines::with_clusters(source, &runs, LINE, &clusters),
+                source,
+            );
+            check(
+                TextLines::for_editing(source, &runs, LINE, &clusters),
+                source,
+            );
+        }
+    }
+}
+
+fn boundaries_of_chars(source: &str) -> impl Iterator<Item = usize> + '_ {
+    source
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain([source.len()])
+}

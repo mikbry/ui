@@ -1292,10 +1292,11 @@ pub fn textarea_caret_hit_for_viewport(
         crate::components::textarea_scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
 
     let line = lines.get(line_index).copied().unwrap_or("");
-    let offsets = crate::components::glyph_offsets(text_system, line, font_id, &text_style);
     let target_x = x - text_rect.origin.x + scroll_offset_x;
-    let best_column = crate::components::nearest_caret_column(&offsets, target_x);
-    let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, best_column);
+    let in_line = crate::editor_line::EditorLine::measure(text_system, line, font_id, &text_style)
+        .caret_at(target_x);
+    let line_start = crate::components::byte_offset_for_line_and_column(&value, line_index, 0);
+    let caret = line_start + in_line;
     Some((node_id, caret))
 }
 

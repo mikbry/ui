@@ -137,16 +137,18 @@ pub fn plan_bidi_text(
     candidates: &[FontId],
     direction: ParagraphDirection,
 ) -> Result<BidiPlan, ShapeError> {
-    plan_bidi_text_inner(system, source, size_px, candidates, direction, false)
+    plan_bidi_text_inner(system, source, size_px, candidates, direction, false, None)
 }
 
 /// The label form: a wider repertoire, and `candidates` (primary first) are
-/// chosen character by character.
+/// chosen character by character. `levels`: of each byte, if `source` is a part
+/// of a longer text of one paragraph.
 pub(super) fn plan_bidi_label(
     system: &CompositeTextSystem,
     source: &str,
     size_px: f32,
     candidates: &[FontId],
+    levels: Option<&[u8]>,
 ) -> Result<BidiPlan, ShapeError> {
     plan_bidi_text_inner(
         system,
@@ -155,6 +157,7 @@ pub(super) fn plan_bidi_label(
         candidates,
         ParagraphDirection::Auto,
         true,
+        levels,
     )
 }
 
@@ -165,6 +168,7 @@ fn plan_bidi_text_inner(
     candidates: &[FontId],
     direction: ParagraphDirection,
     label: bool,
+    given: Option<&[u8]>,
 ) -> Result<BidiPlan, ShapeError> {
     if source.len() > MAX_SOURCE_BYTES || candidates.len() > MAX_CANDIDATES {
         return Err(ShapeError::Limit);
@@ -185,7 +189,10 @@ fn plan_bidi_text_inner(
         .paragraphs()
         .iter()
         .map(|p| {
-            let levels = bidi.line_levels(p.range.clone());
+            let levels = given.map_or_else(
+                || bidi.line_levels(p.range.clone()),
+                |levels| levels[p.range.clone()].to_vec(),
+            );
             itemize(source, p.range.clone(), &levels)
         })
         .collect();

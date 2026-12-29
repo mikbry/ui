@@ -38,6 +38,8 @@ pub(crate) struct FallbackState {
     cache: Mutex<HashMap<SelectionKey, Decision>>,
     #[cfg(test)]
     walks: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) questions: std::sync::atomic::AtomicUsize,
 }
 
 impl FallbackState {
@@ -100,11 +102,20 @@ impl CompositeTextSystem {
 
 pub(crate) struct Resolver<'a> {
     system: &'a CompositeTextSystem,
+    lacking: std::cell::Cell<bool>,
 }
 
 impl<'a> Resolver<'a> {
     pub(crate) fn new(system: &'a CompositeTextSystem) -> Self {
-        Self { system }
+        Self {
+            system,
+            lacking: Default::default(),
+        }
+    }
+
+    /// Whether a character that was asked for has no face.
+    pub(crate) fn met_lacking(&self) -> bool {
+        self.lacking.get()
     }
 
     pub(crate) fn face(&self, id: FontId) -> Option<&'a SfntFace> {
@@ -118,6 +129,23 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn select(&self, source: char, spec: &LayoutSpec) -> Decision {
+        let decision = self.decide(source, spec);
+        // Line breaks and joiners need no face.
+        let silent = source.is_control()
+            || matches!(source, '\u{2028}' | '\u{2029}')
+            || crate::system_layout::is_ignorable(source);
+        if decision.target == FontId::BITMAP && !silent {
+            self.lacking.set(true);
+        }
+        decision
+    }
+
+    fn decide(&self, source: char, spec: &LayoutSpec) -> Decision {
+        #[cfg(test)]
+        self.system
+            .fallback
+            .questions
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let key = SelectionKey {
             source,
             glyph: GlyphCacheKey {

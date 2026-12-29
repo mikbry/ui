@@ -63,6 +63,13 @@ pub struct OutlineBounds {
     pub max_y: f32,
 }
 
+impl OutlineBounds {
+    /// The box around every point of `commands`, control points too.
+    pub fn of(commands: &[OutlineCommand]) -> Self {
+        crate::sfnt::bounds_of(commands)
+    }
+}
+
 /// A fully-resolved glyph outline.
 ///
 /// The contour commands are expressed in a documented font-space, y-up
@@ -78,4 +85,51 @@ pub struct GlyphOutline {
     pub ink_bounds: OutlineBounds,
     /// Contour commands in font-space, y-up order.
     pub commands: Vec<OutlineCommand>,
+}
+
+/// Deepest cubic subdivision. Each level halves the parameter range and cuts
+/// the error bound by 8, so real outlines settle within a handful of levels;
+/// this only stops hostile ones. A curve emits at most `2^depth` quadratics.
+pub(crate) const MAX_SUBDIVISION_DEPTH: u32 = 12;
+
+/// Replace the cubic Bézier `[start, control, control, end]` by quadratics
+/// that stay within `tolerance` of it. `emit` gets the control point and the
+/// end of each, in order. The points must be finite.
+pub fn cubic_to_quadratics(
+    points: [[f64; 2]; 4],
+    tolerance: f64,
+    emit: &mut dyn FnMut([f64; 2], [f64; 2]),
+) {
+    subdivide(points, tolerance, 0, emit);
+}
+
+fn subdivide(
+    points: [[f64; 2]; 4],
+    tolerance: f64,
+    depth: u32,
+    emit: &mut dyn FnMut([f64; 2], [f64; 2]),
+) {
+    let [start, first, second, end] = points;
+    // Match the endpoints and midpoint. Degree-elevating the quadratic
+    // gives inner control deltas of ±(P0 - 3P1 + 3P2 - P3) / 6.
+    // The convex hull of these deltas bounds the error at every t.
+    let delta: [f64; 2] =
+        std::array::from_fn(|i| (start[i] - 3.0 * first[i] + 3.0 * second[i] - end[i]) / 6.0);
+    if depth >= MAX_SUBDIVISION_DEPTH || delta[0].hypot(delta[1]) <= tolerance {
+        let control =
+            std::array::from_fn(|i| (3.0 * (first[i] + second[i]) - start[i] - end[i]) / 4.0);
+        emit(control, end);
+        return;
+    }
+
+    // De Casteljau subdivision reduces each half's error bound by 1/8.
+    let midpoint = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let a = midpoint(start, first);
+    let b = midpoint(first, second);
+    let c = midpoint(second, end);
+    let left = midpoint(a, b);
+    let right = midpoint(b, c);
+    let middle = midpoint(left, right);
+    subdivide([start, a, left, middle], tolerance, depth + 1, emit);
+    subdivide([middle, right, c, end], tolerance, depth + 1, emit);
 }

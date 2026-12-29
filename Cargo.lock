@@ -3219,6 +3219,7 @@ dependencies = [
  "harfrust",
  "thiserror 1.0.69",
  "ttf-parser",
+ "unicode-segmentation",
 ]
 
 [[package]]

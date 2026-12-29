@@ -292,6 +292,23 @@ impl Mikui {
         }
     }
 
+    /// The application's language (BCP 47, such as `"ja"`). It picks the
+    /// shapes of Chinese characters in fonts of the system. Only the Graphics
+    /// renderer uses it.
+    pub fn language(self, language: impl Into<String>) -> Self {
+        #[cfg(feature = "wgpu")]
+        {
+            Self {
+                inner: self.inner.language(language),
+            }
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = language.into();
+            self
+        }
+    }
+
     /// Mount responsive navigation and main content in a native WGPU window.
     #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
     pub fn with_sidebar(self, sidebar: graphics::WgpuSidebar) -> Self {

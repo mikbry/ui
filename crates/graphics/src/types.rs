@@ -260,6 +260,17 @@ pub enum ImageSource {
         bytes: std::sync::Arc<[u8]>,
         cache_key: u64,
     },
+    /// Pixels ready to upload: sRGB with straight alpha, row by row from the
+    /// top. Used for the pictures of color glyphs.
+    Pixels {
+        width: u32,
+        height: u32,
+        rgba: std::sync::Arc<[u8]>,
+        /// Names the pixels in the texture store: face, glyph and size.
+        cache_key: (mikui_text::FontId, u32, u32),
+        /// Multiplies the alpha of the pixels, for translucent text.
+        opacity: f32,
+    },
 }
 
 /// A placed `Image` primitive (#196): `rect` is the laid-out box (what the

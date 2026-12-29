@@ -37,6 +37,7 @@ type NSUInteger = usize;
 type CGFloat = f64;
 
 pub(crate) mod input;
+pub(crate) mod system_text;
 pub(crate) mod window;
 
 /// `BOOL`'s underlying representation differs by architecture: real C

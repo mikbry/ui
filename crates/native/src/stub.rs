@@ -31,6 +31,34 @@ pub(crate) fn install_vibrancy(
     VibrancyHandleImpl
 }
 
+pub(crate) mod system_text {
+    use crate::system_text::{FaceId, PathCommand, Picture, ShapeRequest, Shaped};
+
+    pub(crate) fn shape(_request: &ShapeRequest<'_>) -> Shaped {
+        Shaped::default()
+    }
+
+    pub(crate) fn shape_in(_request: &ShapeRequest<'_>, _face: FaceId) -> Option<Shaped> {
+        None
+    }
+
+    pub(crate) fn outline(_face: FaceId, _glyph: u32) -> Option<Vec<PathCommand>> {
+        None
+    }
+
+    pub(crate) fn picture(_face: FaceId, _glyph: u32, _size_px: u32) -> Option<Picture> {
+        None
+    }
+
+    pub(crate) fn language() -> Option<String> {
+        None
+    }
+
+    pub(crate) fn line_breaks(_text: &str, _language: Option<&str>) -> Option<Vec<usize>> {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +83,19 @@ mod tests {
     fn install_status_item_returns_a_handle_and_poll_actions_stays_empty() {
         let _handle = install_status_item(&StatusItem::new().title("42%"));
         assert_eq!(poll_actions(), Vec::new());
+    }
+
+    #[test]
+    fn system_text_covers_nothing() {
+        let request = crate::system_text::ShapeRequest {
+            text: "a",
+            weight: 400,
+            italic: false,
+            language: None,
+            rtl: false,
+        };
+        assert!(system_text::shape(&request).runs.is_empty());
+        assert_eq!(system_text::line_breaks("a", None), None);
     }
 
     #[test]

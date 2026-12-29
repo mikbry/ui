@@ -225,10 +225,12 @@ pub use slider::{
 pub(crate) use slider::{paint_slider, retained_geometry as slider_geometry};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
+pub(crate) use text_field::{
+    byte_index_for_char, glyph_offsets, line_spec, nearest_caret_column, text_field_with_edges,
+};
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
-pub(crate) use text_field::{glyph_offsets, nearest_caret_column, text_field_with_edges};
 pub(crate) use textarea::line_and_column as textarea_line_and_column;
 pub(crate) use textarea::textarea_composing;
 pub use textarea::{
