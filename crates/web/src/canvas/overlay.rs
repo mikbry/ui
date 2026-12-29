@@ -182,6 +182,8 @@ impl TouchScroll {
 ///
 /// Called at `touchmove`. `pointermove` comes first, so the direction is already
 /// decided. A tap that trembles, a sideways pan and a pinch stay the browser's.
+///
+/// Register it only if [`swipes_can_be_claimed`].
 pub(super) fn claim_swipe(app: &RefCell<CanvasApp>, event: &web_sys::Event) {
     let one_finger = event
         .dyn_ref::<web_sys::TouchEvent>()
@@ -194,6 +196,13 @@ pub(super) fn claim_swipe(app: &RefCell<CanvasApp>, event: &web_sys::Event) {
     {
         event.prevent_default();
     }
+}
+
+/// Whether a claimed swipe leaves the browser's pinch alone. WebKit holds back
+/// its pan and its pinch on the same `touchmove` answer, so a claim could stop a
+/// pinch whose second finger lands late. Only WebKit has `GestureEvent`.
+pub(super) fn swipes_can_be_claimed() -> bool {
+    !js_sys::Reflect::has(&js_sys::global(), &"GestureEvent".into()).unwrap_or(false)
 }
 
 /// Keep native control ownership even when the hit is a disabled blocker.
@@ -745,7 +754,7 @@ impl CanvasApp {
     /// browser waits for this listener before it moves the page, so the canvas
     /// has it only while a panel is open.
     fn listen_for_swipes(&mut self) {
-        let open = self.overlay.top().is_some();
+        let open = self.overlay.top().is_some() && swipes_can_be_claimed();
         if open == self.overlay.swipe_claim.is_some() {
             return;
         }

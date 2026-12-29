@@ -440,7 +440,10 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await until(() => read('location.pathname'), path => path === targets.intro[0], 'Enter follows the link that the panel opened on');
   }
 
-  if (scenario === 'pinch-link' || scenario === 'pinch-gap') {
+  if (scenario.startsWith('pinch-')) {
+    // WebKit is known by this name. A claimed move could stop its pinch.
+    const webkit = scenario.endsWith('-webkit');
+    if (webkit) await read('void (window.GestureEvent = class {})');
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: true});
     await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 2});
     await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
@@ -448,15 +451,32 @@ async function verify(cdp, host, width, scenario = 'menu') {
     const opened = await wait(s => s.panels.length === 1 && s.items.length >= 4, 'mobile Components panel');
     const [bounds] = opened.panels;
     const [first, , secondRow] = targets.components.map(href => opened.items.find(item => item.href === href));
-    const gap = scenario === 'pinch-gap';
-    const y = gap ? (first.y + first.height + secondRow.y) / 2 : center(first).y;
-    const points = distance => [-1, 1].map((side, id) => ({id: id + 1, x: center(bounds).x + side * distance, y}));
-    for (const point of points(45)) {
+    const gap = scenario.startsWith('pinch-gap');
+    const late = scenario.includes('-late');
+    const y = gap ? (first.y + first.height + secondRow.y) / 2 : center(late ? secondRow : first).y;
+    // A late second finger lands after the first one has scrolled the panel.
+    // Chrome keeps the first 15 px of a touch from the page.
+    const moved = late ? 30 : 0;
+    const points = (distance, dy = moved) => [-1, 1].map((side, id) => ({id: id + 1, x: center(bounds).x + side * distance, y: y - dy}));
+    for (const point of points(45, 0)) {
       const tag = await read(`document.elementFromPoint(${point.x},${point.y})?.localName`);
       assert.equal(tag, gap ? 'canvas' : 'a', `${scenario} starts on the intended surface`);
     }
     const scale = () => read('visualViewport.scale');
     const before = await scale();
+    if (late) {
+      const offset = () => canvas(`JSON.parse(m.debug_example_controls())
+        .find(item => item.example === 'demo' && item.slot === 'navigation-menu-viewport')?.offset`);
+      const initial = await offset();
+      await read(`void window.addEventListener('touchmove', event => { window.claimedSwipe ||= event.defaultPrevented; })`);
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: points(45, 0).slice(0, 1)});
+      for (const dy of [10, 20, moved]) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: points(45, dy).slice(0, 1)});
+        await delay(35);
+      }
+      await until(offset, now => now > initial, `${scenario} first scrolls the panel with one finger`);
+      assert.equal(await read('Boolean(window.claimedSwipe)'), !webkit, `${scenario} claims the swipe, but not in WebKit`);
+    }
     await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: points(45)});
     for (const distance of [55, 65, 80, 95, 110, 130]) {
       await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: points(distance)});
@@ -605,7 +625,8 @@ try {
     }
     if (host === 'gpu') {
       const params = new URLSearchParams({component, theme: 'light'});
-      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [840, 'flick-link'], [840, 'flick-gap'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
+      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [840, 'flick-link'], [840, 'flick-gap'], [980, 'pinch-link'], [980, 'pinch-gap'],
+        [980, 'pinch-link-late'], [980, 'pinch-gap-late'], [980, 'pinch-link-late-webkit'], [980, 'pinch-gap-late-webkit']]) {
         await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width, scenario));
       }
     }

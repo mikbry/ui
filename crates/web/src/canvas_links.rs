@@ -167,7 +167,7 @@ impl CanvasApp {
                     slot.insert(anchor)
                 }
             };
-            if scroll_at_link {
+            if scroll_at_link && super::overlay::swipes_can_be_claimed() {
                 anchor.claim_swipes(&self.self_weak);
             }
             anchor.update_metadata(link.href, link.name, link.new_tab);
