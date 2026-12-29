@@ -1,8 +1,27 @@
 use std::collections::VecDeque;
 
-use mikui_runtime::{AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass};
+use mikui_runtime::{
+    view_geometry::ContentInsets, AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass,
+};
 
 use super::{Component, LowerToTree, LoweringRegistry, Text, ToggleGroup, ToggleGroupItem, View};
+
+/// Holds the place of a default the caller replaces: the picker rewrites
+/// the library's classes by position.
+const SLOT: &str = "flex";
+
+const HEADER_PADDING: &str = "p-4";
+
+/// Whether `class` has a padding utility of one of these kinds.
+fn pads(class: &str, prefixes: &[&str]) -> bool {
+    class.split_whitespace().any(|token| {
+        prefixes.iter().any(|prefix| {
+            token
+                .strip_prefix(prefix)
+                .is_some_and(|units| units.parse::<u32>().is_ok())
+        })
+    })
+}
 
 /// Inset and gap defaults for a composed card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +75,7 @@ impl CardContent {
         Self::default()
     }
 
+    /// Add utility classes. `p-*` or `px-*` replaces the default inline inset.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -86,6 +106,7 @@ impl CardFooter {
         Self::default()
     }
 
+    /// Add utility classes. `p-*` replaces the default inset.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -111,6 +132,9 @@ enum Part {
 /// promotion process this is the first proof of beyond `Button`.
 pub struct Card {
     class: String,
+    /// What the caller gave [Self::class], without [Self::header]'s own.
+    caller_class: String,
+    has_header: bool,
     retired: mikui_runtime::tree::Retired,
     children: VecDeque<Part>,
     size: CardSize,
@@ -126,6 +150,8 @@ impl Card {
         Self {
             origin: crate::origin::Origin::caller(),
             class: String::new(),
+            caller_class: String::new(),
+            has_header: false,
             retired: Default::default(),
             children: VecDeque::new(),
             size: CardSize::Default,
@@ -179,14 +205,21 @@ impl Card {
         self
     }
 
+    /// Add utility classes. A padding utility replaces the card's default for
+    /// the sides it names. The top below a cover and the bottom above a
+    /// footer stay flush.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self.caller_class = self.class.clone();
+        self.has_header = false;
         self
     }
 
     /// Add a standard title and description with the card's content spacing.
     pub fn header(mut self, title: impl Into<String>, description: impl Into<String>) -> Self {
-        self.class.push_str(" flex flex-col gap-4 p-4");
+        self.class.push_str(" flex flex-col gap-4 ");
+        self.class.push_str(HEADER_PADDING);
+        self.has_header = true;
         self.child(
             View::new()
                 .class("card-header w-full flex flex-col gap-1")
@@ -284,12 +317,38 @@ impl LowerToTree for Card {
             .any(|part| matches!(part, Part::Footer(_)));
         let has_cover = matches!(self.children.front(), Some(Part::Cover(_)));
         let mut class = std::mem::take(&mut self.class);
+        let caller = self.caller_class.as_str();
+        if self.has_header && pads(caller, &["p-"]) {
+            if let Some(at) = class.rfind(HEADER_PADDING) {
+                class.replace_range(at..at + HEADER_PADDING.len(), "");
+            }
+        }
         if composed {
-            let top = if has_cover { 0 } else { spacing };
+            let top = if has_cover {
+                "pt-0".into()
+            } else if pads(caller, &["p-", "py-", "pt-"]) {
+                SLOT.into()
+            } else {
+                format!("pt-{spacing}")
+            };
             let cover_class = if has_cover { "card-has-cover" } else { "" };
-            let bottom = if has_footer { 0 } else { spacing };
+            let bottom = if has_footer {
+                "pb-0".into()
+            } else if pads(caller, &["p-", "py-", "pb-"]) {
+                SLOT.into()
+            } else {
+                format!("pb-{spacing}")
+            };
             let footer_class = if has_footer { "card-has-footer" } else { "" };
-            class = format!("card-composed flex flex-col gap-{spacing} pt-{top} pb-{bottom} {cover_class} {footer_class} {class}");
+            // The flush sides also win over the caller's own `pt-` and `pb-`.
+            let own = class
+                .split_whitespace()
+                .filter(|token| {
+                    !(has_cover && pads(token, &["pt-"]) || has_footer && pads(token, &["pb-"]))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            class = format!("card-composed flex flex-col gap-{spacing} {top} {bottom} {cover_class} {footer_class} {own}");
         }
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
@@ -369,10 +428,14 @@ impl LowerToTree for Card {
                     } else {
                         ""
                     };
-                    let class = format!(
-                        "card-body flex flex-col px-{inset} {edge} {}",
-                        content.class
-                    );
+                    let own_inline = pads(&content.class, &["p-", "px-"]);
+                    let inline = if own_inline {
+                        SLOT.into()
+                    } else {
+                        format!("px-{inset}")
+                    };
+                    let class =
+                        format!("card-body flex flex-col {inline} {edge} {}", content.class);
                     // Treat flush content and its following footer as a
                     // single section, retaining the gap above the content.
                     let flush = content.flush_footer && next_is_footer;
@@ -383,7 +446,7 @@ impl LowerToTree for Card {
                     };
                     let body = tree.push_view(parent, class)?;
                     slot(tree, body, "card-content");
-                    if !content.edge_to_edge {
+                    if !content.edge_to_edge && !own_inline {
                         tree.set_presentation(body, mikui_style::element::SectionInset::Inline);
                     }
                     registry.lower_children(&mut content.children, tree, body)?;
@@ -456,7 +519,7 @@ pub(crate) fn apply_spacing_choice(tree: &mut AppTree, group: NodeId) {
                 for (idx, prefix, suppressed) in
                     [(4, "pt", "card-has-cover"), (5, "pb", "card-has-footer")]
                 {
-                    if !tokens.iter().any(|token| token == suppressed) {
+                    if tokens[idx] != SLOT && !tokens.iter().any(|token| token == suppressed) {
                         tokens[idx] = format!("{prefix}-{spacing}");
                     }
                 }
@@ -468,12 +531,14 @@ pub(crate) fn apply_spacing_choice(tree: &mut AppTree, group: NodeId) {
                 true
             }
             Some("card-body")
-                if tokens.len() > 3 && !tokens.iter().any(|token| token == "card-edge") =>
+                if tokens.len() > 3
+                    && tokens[3] != SLOT
+                    && !tokens.iter().any(|token| token == "card-edge") =>
             {
                 tokens[3] = format!("px-{spacing}");
                 true
             }
-            Some("card-footer") if tokens.len() > 5 => {
+            Some("card-footer") if tokens.len() > 5 && tokens[5] != SLOT => {
                 tokens[5] = format!("p-{spacing}");
                 true
             }
@@ -496,13 +561,29 @@ fn lower_footer(
     tree: &mut AppTree,
     registry: &LoweringRegistry,
 ) -> Result<(), ClassParseError> {
+    let own_padding = pads(&footer.class, &["p-"]);
+    let padding = if own_padding {
+        SLOT.into()
+    } else {
+        format!("p-{spacing}")
+    };
     let class = format!(
-        "card-footer border-t bg-muted flex items-center p-{spacing} {}",
+        "card-footer border-t bg-muted flex items-center {padding} {}",
         footer.class
     );
     let id = tree.push_view(parent, class)?;
     slot(tree, id, "card-footer");
-    tree.set_presentation(id, mikui_style::element::SectionInset::All);
+    if !own_padding {
+        tree.set_presentation(id, mikui_style::element::SectionInset::All);
+    }
+    // The top border takes room, as in CSS.
+    tree.set_presentation(
+        id,
+        ContentInsets {
+            top: 1.,
+            ..ContentInsets::default()
+        },
+    );
     registry.lower_children(&mut footer.children, tree, id)
 }
 
@@ -584,5 +665,194 @@ mod tests {
         assert!(matches!(card.kind, NodeKind::Card(_)));
         assert_eq!(card.class.raw(), "p-6");
         assert_eq!(card.children.len(), 2);
+    }
+
+    /// The one node in the slot `name`.
+    fn part(tree: &AppTree, name: &str) -> NodeId {
+        tree.nodes()
+            .find(|node| {
+                tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(node.id)
+                    .is_some_and(|attributes| attributes.0.iter().any(|(_, value)| value == name))
+            })
+            .expect("a card part")
+            .id
+    }
+
+    /// Inline, top and bottom padding in units, as the classes resolve.
+    fn sides(tree: &AppTree, name: &str) -> [u32; 3] {
+        let style = tree.get(part(tree, name)).unwrap().class.parse().unwrap();
+        let all = style.padding.unwrap_or(0);
+        let block = style.padding_y.unwrap_or(all);
+        [
+            style.padding_x.unwrap_or(all),
+            style.padding_top.unwrap_or(block),
+            style.padding_bottom.unwrap_or(block),
+        ]
+    }
+
+    /// A card with a header and content, and a footer if `footer` has classes.
+    fn composed(card: &str, content: &str, footer: Option<&str>) -> Card {
+        let composed = Card::new()
+            .class(card)
+            .heading(CardHeader::new("Title", "Description"))
+            .content(CardContent::new().class(content));
+        match footer {
+            Some(class) => composed.footer(CardFooter::new().class(class)),
+            None => composed,
+        }
+    }
+
+    #[test]
+    fn a_callers_padding_replaces_the_default_for_the_sides_it_names() {
+        for (class, expected) in [
+            ("", [0, 4, 4]),
+            ("p-0", [0, 0, 0]),
+            ("p-6", [6, 6, 6]),
+            ("px-2", [2, 4, 4]),
+            ("py-2", [0, 2, 2]),
+            ("pt-2", [0, 2, 4]),
+            ("pb-2", [0, 4, 2]),
+            ("md:p-0", [0, 4, 4]),
+        ] {
+            let app = Mikui::new().child(composed(class, "", None));
+            assert_eq!(sides(app.tree(), "card"), expected, "card {class}");
+        }
+        for (class, expected, inset) in [
+            ("", [4, 0, 0], true),
+            ("p-0", [0, 0, 0], false),
+            ("px-2", [2, 0, 0], false),
+            ("py-2", [4, 2, 2], true),
+        ] {
+            let app = Mikui::new().child(composed("", class, None));
+            let tree = app.tree();
+            assert_eq!(sides(tree, "card-content"), expected, "content {class}");
+            let body = part(tree, "card-content");
+            let kept = tree.presentation::<mikui_style::element::SectionInset>(body);
+            assert_eq!(kept.is_some(), inset, "content {class}");
+        }
+        for (class, expected, inset) in [("", [4, 4, 4], true), ("p-0", [0, 0, 0], false)] {
+            let app = Mikui::new().child(composed("", "", Some(class)));
+            let tree = app.tree();
+            assert_eq!(sides(tree, "card-footer"), expected, "footer {class}");
+            let footer = part(tree, "card-footer");
+            let kept = tree.presentation::<mikui_style::element::SectionInset>(footer);
+            assert_eq!(kept.is_some(), inset, "footer {class}");
+        }
+    }
+
+    #[test]
+    fn the_sides_at_a_cover_and_a_footer_stay_flush() {
+        for class in ["p-6", "py-6", "pb-6"] {
+            let app = Mikui::new().child(composed(class, "", Some("")));
+            assert_eq!(sides(app.tree(), "card")[2], 0, "footer {class}");
+        }
+        for class in ["p-6", "py-6", "pt-6"] {
+            let app = Mikui::new().child(composed(class, "", None).cover(Text::new("cover")));
+            assert_eq!(sides(app.tree(), "card")[1], 0, "cover {class}");
+        }
+    }
+
+    #[test]
+    fn the_headers_own_padding_is_not_the_callers() {
+        let lower = |card: Card| {
+            let app = Mikui::new().child(card);
+            sides(app.tree(), "card")
+        };
+        let small = || Card::new().size(CardSize::Sm);
+        assert_eq!(lower(small().header("a", "b")), [4, 3, 3]);
+        assert_eq!(lower(small().class("p-0").header("a", "b")), [0, 0, 0]);
+        // A plain card has no slot to look it up by.
+        let app = Mikui::new().child(Card::new().class("p-6").header("a", "b"));
+        let card = app.tree().get(app.tree().root()).unwrap().children[0];
+        let style = app.tree().get(card).unwrap().class.parse().unwrap();
+        assert_eq!(style.padding, Some(6));
+        // A later class replaces the header's with the rest.
+        assert_eq!(lower(small().header("a", "b").class("w-full")), [0, 3, 3]);
+    }
+
+    #[test]
+    fn the_spacing_picker_keeps_the_callers_padding() {
+        let flush = CardContent::new().class("p-0").edge_to_edge(true);
+        for content in [CardContent::new().class("p-0"), flush] {
+            let mut app = Mikui::new().child(
+                Card::new()
+                    .class("p-2")
+                    .content(content)
+                    .footer(CardFooter::new().class("p-1"))
+                    .spacing_picker([4, 8]),
+            );
+            let tree = app.tree_mut();
+            for label in ["32px", "16px"] {
+                let toggle = tree
+                    .nodes()
+                    .find_map(|node| match &node.kind {
+                        NodeKind::Custom { props, .. } if props["label"] == label => Some(node.id),
+                        _ => None,
+                    })
+                    .unwrap();
+                super::super::toggle_group::activate(tree, toggle).unwrap();
+                assert_eq!(sides(tree, "card"), [2, 2, 0], "{label}");
+                assert_eq!(sides(tree, "card-content"), [0, 0, 0], "{label}");
+                assert_eq!(sides(tree, "card-footer"), [1, 1, 1], "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_without_padding_has_the_size_of_its_content() {
+        use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
+        use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+
+        struct Measure;
+        impl LeafMeasure for Measure {
+            fn measure_text(
+                &self,
+                _: &str,
+                _: TextVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                Measured::new(0., 0.)
+            }
+            fn measure_button(
+                &self,
+                _: &str,
+                _: ButtonVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                Measured::new(0., 0.)
+            }
+            fn measure_text_field(
+                &self,
+                _: &str,
+                _: &str,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                Measured::new(0., 0.)
+            }
+        }
+        let app = Mikui::new().child(
+            View::new().class("flex items-start").child(
+                Card::new()
+                    .class("p-0")
+                    .content(
+                        CardContent::new()
+                            .class("p-0")
+                            .child(View::new().class("w-40 h-20")),
+                    )
+                    .footer(CardFooter::new().child(View::new().class("h-10"))),
+            ),
+        );
+        let tree = app.tree();
+        let layout = compute_layout(tree, Size::new(400., 400.), &Measure);
+        let rect = |name| layout.get(part(tree, name)).unwrap();
+        let (card, body, footer) = (rect("card"), rect("card-content"), rect("card-footer"));
+        assert_eq!(body.origin, card.origin);
+        assert_eq!([card.size.width, body.size.width], [160., 160.]);
+        // The gap above the footer, then its border and inset.
+        assert_eq!(footer.size.height, 1. + 16. + 40. + 16.);
+        assert_eq!(card.size.height, 80. + 16. + footer.size.height);
     }
 }

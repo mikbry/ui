@@ -1,6 +1,7 @@
 // The Calendar's layout against the reference, live: every Calendar example and
 // the calendar in every Date Picker panel, DOM and canvas, at both widths.
-// Boxes are relative to the calendar's own top left corner.
+// Boxes are relative to the calendar's own top left corner. Where the example
+// stands in a card, the card's size and the calendar's place in it count too.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -41,7 +42,9 @@ function readDom(calendar, reference) {
   };
   const pickers = all(`${slot('month-picker')}, ${slot('year-picker')}`, '.rdp-dropdown_root');
   const style = getComputedStyle(calendar);
+  const card = calendar.closest('[data-slot=card]')?.getBoundingClientRect();
   return {
+    card: card && { size: [card.width, card.height], calendar: [origin.x - card.x, origin.y - card.y] },
     left: origin.x,
     top: origin.y,
     size: [origin.width, origin.height],
@@ -74,6 +77,9 @@ async function readCanvas() {
   const module = await import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href);
   const controls = JSON.parse(module.debug_calendars());
   const texts = JSON.parse(module.debug_texts());
+  const examples = JSON.parse(module.debug_example_boxes());
+  const cardBox = node => node?.slot === 'card' ? node.box
+    : (node?.children ?? []).reduce((found, child) => found ?? cardBox(child), undefined);
   const inside = (outer, x, y) => x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
   const painted = (control, name = control.name) => texts.find(text => text.text === name
     && inside(control, text.x + text.width / 2, text.y + text.height / 2));
@@ -88,7 +94,9 @@ async function readCanvas() {
       const text = painted(c);
       return { font: text?.size ?? null, line: text?.height ?? null };
     };
+    const card = cardBox(examples.find(e => e.id === root.sample)?.example);
     result[root.sample] = {
+      card: card && { size: [card[2], card[3]], calendar: [root.x - card[0], root.y - card[1]] },
       left: root.x + document.querySelector('canvas').getBoundingClientRect().x,
       top: root.y + document.querySelector('canvas').getBoundingClientRect().y,
       size: [root.width, root.height],
@@ -242,6 +250,13 @@ function compare(report, where, expected, actual) {
   if (!expected.panel) value('calendar left', expected.left, actual.left);
   value('calendar width', expected.size[0], actual.size[0]);
   value('calendar height', expected.size[1], presets ? actual.monthsBottom : actual.size[1]);
+  if (expected.card) {
+    if (!actual.card) differ('card', 'present', 'missing');
+    else for (const part of ['size', 'calendar']) {
+      value(`card ${part} x`, expected.card[part][0], actual.card[part][0]);
+      value(`card ${part} y`, expected.card[part][1], actual.card[part][1]);
+    }
+  }
   for (const part of ['previous', 'next']) {
     value(`${part} count`, expected[part].length, actual[part].length);
     expected[part].forEach((want, i) => actual[part][i] && box(part, want, actual[part][i]));
@@ -297,6 +312,9 @@ try {
   const [reference, dom, gpu] = await Promise.all(Object.keys(paths).map(pane));
   const differences = [];
   for (const width of widths) {
+    for (const id of ['booked-dates', 'custom-days', 'week-numbers', 'presets', 'time']) {
+      assert.ok(reference[width].calendar[id]?.card, `reference card ${id} at ${width}`);
+    }
     for (const [page, list] of Object.entries(examples)) {
       for (const id of page === 'calendar' ? [...list, ...turned.map(id => `${id} after Previous`)] : list) {
         const expected = reference[width][page][id];

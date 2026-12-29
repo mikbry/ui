@@ -480,6 +480,7 @@
     & .card-description { margin: 0; line-height: 1.25rem; }
     & .card-footer {
       padding: var(--mikui-card-spacing);
+      border-top: 1px solid var(--border, oklch(0.922 0 0));
       background: color-mix(in oklab, var(--muted) 50%, transparent);
     }
   }
