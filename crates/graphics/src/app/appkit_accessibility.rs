@@ -18,8 +18,8 @@ use mikui_core::components::slider;
 use mikui_core::text_access::{editor_state, ShownText, TextUnit};
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityEditor, AccessibilityExtras,
-    AccessibilityNode, AccessibilityRole, AccessibilityTextRequest, AccessibilityValue,
-    AppKitCommandAttachment, AppKitWindow,
+    AccessibilityGeneration, AccessibilityNode, AccessibilityRole, AccessibilityTextRequest,
+    AccessibilityValue, AppKitCommand, AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ScrollAreaLabel},
@@ -38,6 +38,10 @@ pub struct AppKitFrame {
     pub presented: bool,
     pub published: bool,
 }
+
+/// A queued action of assistive technology that was resolved against the
+/// publication it was asked of.
+pub(crate) struct ResolvedAction(Dispatch);
 
 struct TreeVersion {
     identity: Weak<()>,
@@ -277,110 +281,96 @@ impl<'window> AppKitAccessibility<'window> {
 
     fn turn(
         &mut self,
-        dispatch: Option<Dispatch>,
+        dispatch: Option<ResolvedAction>,
         change: impl FnOnce(&mut WgpuApp),
         present: impl FnOnce(&WgpuApp) -> bool,
     ) -> AppKitFrame {
-        let mut result = AppKitFrame::default();
         if self.window.is_closed() {
-            return result;
+            return AppKitFrame::default();
         }
+        let action_applied = self.apply(dispatch, change);
+        let mut result = self.frame(present);
+        result.action_applied = action_applied;
+        self.schedule_idle();
+        self.offer_commands();
+        result
+    }
 
-        let Self {
-            window,
-            app,
-            attachment,
-            tree_identity,
-            published,
-            commands,
-            ..
-        } = self;
-        let attachment = attachment.as_ref();
+    /// The input half of a turn: the action, `change`, then the queued commands
+    /// and writes. Nothing is walked or drawn; [Self::frame] must follow. Returns
+    /// whether an action was applied.
+    pub(crate) fn apply(
+        &mut self,
+        dispatch: Option<ResolvedAction>,
+        change: impl FnOnce(&mut WgpuApp),
+    ) -> bool {
+        if self.window.is_closed() {
+            return false;
+        }
+        let attachment = self.attachment.as_ref();
         // Taken now, run after this turn's input, when the tree is free.
-        let pending = commands
+        let commands = self
+            .commands
             .as_ref()
             .map_or_else(Vec::new, AppKitCommandAttachment::take);
         // An ID is of the publication that the client read, so it is resolved
         // there, before this turn replaces that publication.
         let requests =
             attachment.map_or_else(Vec::new, AccessibilityAttachment::take_text_requests);
-        let written_tree = published.as_ref().map(|p| p.version.identity.clone());
-        let writes: Vec<_> = requests
+        let published = self.published.as_ref();
+        let written_tree = published.map(|p| p.version.identity.clone());
+        let writes = requests
             .into_iter()
             .filter_map(|(id, request)| {
-                let node = *published.as_ref()?.editor_nodes.get(&id)?;
+                let node = *published?.editor_nodes.get(&id)?;
                 Some((node, request))
             })
             .collect();
-        let change = || {
-            result.action_applied = dispatch_action(app, dispatch);
-            {
-                let mut app = app.borrow_mut();
-                change(&mut app);
-                let identity = app.core().map(|core| core.borrow().tree().identity());
-                if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
-                    app.bind_interaction();
-                    *tree_identity = identity;
-                } else if !window.is_closed() {
-                    // A command for a tree that was replaced is dropped.
-                    for command in pending {
-                        app.run_command(command);
-                    }
-                }
-                // After this turn's input, as commands are: earlier, a write
-                // would retire the native editor and lose typed keys. A tree
-                // that was replaced, also by an earlier write's handler, has
-                // none of these nodes.
-                for (node, request) in writes {
-                    let identity = app.core().map(|core| core.borrow().tree().identity());
-                    if !window.is_closed() && same_tree(written_tree.as_ref(), identity.as_ref()) {
-                        write_text(&mut app, node, &request);
-                    }
-                }
-            }
-            let metrics = window.content_view().metrics();
-            let [width, height] = metrics.backing_size.map(|size| size.round() as u32);
-            let mut app = app.borrow_mut();
-            if app.last_surface_size != Some((width, height, metrics.scale_factor)) {
-                app.set_surface_size(width, height, metrics.scale_factor as f32);
-            }
-            drop(app);
-            // Capture the generation after native changes in this turn, before
-            // the walk and the host's potentially reentrant presentation.
-            attachment.and_then(AccessibilityAttachment::generation)
+        // Fence native queries and actions before anything changes.
+        if let Some(attachment) = attachment {
+            attachment.invalidate();
+        }
+        let queued = Queued {
+            commands,
+            written_tree,
+            writes,
         };
+        let window = self.window;
+        apply_to_app(
+            &self.app,
+            &mut self.tree_identity,
+            || window.is_closed(),
+            dispatch.map(|action| action.0),
+            change,
+            queued,
+        )
+    }
 
-        let (generation, walk) = if let Some(attachment) = attachment {
-            WgpuApp::update_owner_frame(app, || attachment.invalidate(), change)
-        } else {
-            change();
-            app.borrow_mut().update_frame();
-            (None, None)
-        };
-
-        let plan = generation.zip(walk).and_then(|(generation, walk)| {
-            plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
-        });
-        if !window.is_closed() && !window.is_occluded() {
-            result.presented = WgpuApp::present_owner_frame(app, present);
+    /// The drawing half of a turn: walk, present and publish what the app holds
+    /// now. The caller arranges the idle timers.
+    pub(crate) fn frame(&mut self, present: impl FnOnce(&WgpuApp) -> bool) -> AppKitFrame {
+        let window = self.window;
+        if window.is_closed() {
+            return AppKitFrame::default();
         }
-        if let Some((generation, mut plan)) = plan {
-            let attachment = attachment.expect("frame has an accessibility lease");
-            let paint = std::mem::take(&mut plan.paint);
-            let mut extras = AccessibilityExtras::default();
-            extras.paint = paint;
-            extras.selection = std::mem::take(&mut plan.selection);
-            extras.editors = std::mem::take(&mut plan.editors);
-            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
-                attachment.publish_with_editors(generation, nodes, focus, values, extras)
-            }) {
-                *published = Some(next);
-                result.published = true;
-            }
-        }
-        if let Some(attachment) = attachment.filter(|_| !result.published) {
-            attachment.note_unpublished_frame();
-        }
+        let app = &self.app;
+        let result = frame_of_app(
+            app,
+            self.attachment.as_ref(),
+            &mut self.published,
+            |app| {
+                let metrics = window.content_view().metrics();
+                let [width, height] = metrics.backing_size.map(|size| size.round() as u32);
+                if app.last_surface_size != Some((width, height, metrics.scale_factor)) {
+                    app.set_surface_size(width, height, metrics.scale_factor as f32);
+                }
+            },
+            || {
+                !window.is_closed()
+                    && !window.is_occluded()
+                    && WgpuApp::present_owner_frame(app, present)
+            },
+        );
         // Both launchers share this owner, so both show the shell's cursor.
         {
             use crate::pointer::PointerCursor;
@@ -391,20 +381,158 @@ impl<'window> AppKitAccessibility<'window> {
                 PointerCursor::Text => AppKitCursor::IBeam,
             });
         }
-        self.schedule_idle();
+        result
+    }
+
+    /// Tell the window which of Copy and Select all would act now.
+    pub(crate) fn offer_commands(&mut self) {
         if let Some(commands) = &self.commands {
             let (copy, select_all) = self.app.borrow_mut().command_availability();
             commands.set_available(copy, select_all);
         }
-        result
     }
 
-    fn resolve_action(&self) -> Option<Dispatch> {
+    pub(crate) fn resolve_action(&self) -> Option<ResolvedAction> {
         let (id, action) = self.attachment.as_ref()?.take_action()?;
         self.published
             .as_ref()?
             .resolve_action(&self.app.borrow(), id, action)
+            .map(ResolvedAction)
     }
+}
+
+/// What the platform queued for one turn besides its input.
+#[derive(Default)]
+struct Queued {
+    commands: Vec<AppKitCommand>,
+    /// The tree that the writes name nodes of.
+    written_tree: Option<Weak<()>>,
+    writes: Vec<(NodeId, AccessibilityTextRequest)>,
+}
+
+/// [AppKitAccessibility::apply] without its window.
+fn apply_to_app(
+    app: &Rc<RefCell<WgpuApp>>,
+    tree_identity: &mut Option<Weak<()>>,
+    closed: impl Fn() -> bool,
+    dispatch: Option<Dispatch>,
+    change: impl FnOnce(&mut WgpuApp),
+    queued: Queued,
+) -> bool {
+    let applied = dispatch_action(app, dispatch);
+    let mut app = app.borrow_mut();
+    change(&mut app);
+    let identity = app.core().map(|core| core.borrow().tree().identity());
+    if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
+        app.bind_interaction();
+        *tree_identity = identity;
+    } else if !closed() {
+        // A command for a tree that was replaced is dropped.
+        for command in queued.commands {
+            app.run_command(command);
+        }
+    }
+    // After this turn's input, as commands are: earlier, a write would retire
+    // the native editor and lose typed keys. A tree that was replaced, also by
+    // an earlier write's handler, has none of these nodes.
+    for (node, request) in queued.writes {
+        let identity = app.core().map(|core| core.borrow().tree().identity());
+        if !closed() && same_tree(queued.written_tree.as_ref(), identity.as_ref()) {
+            write_text(&mut app, node, &request);
+        }
+    }
+    applied
+}
+
+/// The native child lease of a frame, as [AccessibilityAttachment] gives it.
+trait Lease {
+    type Ticket;
+    fn invalidate(&self);
+    fn ticket(&self) -> Option<Self::Ticket>;
+    fn publish(
+        &self,
+        ticket: Self::Ticket,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: ControlValues,
+        extras: AccessibilityExtras,
+    ) -> bool;
+    fn note_unpublished_frame(&self);
+}
+
+impl Lease for AccessibilityAttachment<'_> {
+    type Ticket = AccessibilityGeneration;
+
+    fn invalidate(&self) {
+        self.invalidate();
+    }
+
+    fn ticket(&self) -> Option<Self::Ticket> {
+        self.generation()
+    }
+
+    fn publish(
+        &self,
+        ticket: Self::Ticket,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: ControlValues,
+        extras: AccessibilityExtras,
+    ) -> bool {
+        self.publish_with_editors(ticket, nodes, focus, values, extras)
+    }
+
+    fn note_unpublished_frame(&self) {
+        self.note_unpublished_frame();
+    }
+}
+
+/// [AppKitAccessibility::frame] without its window.
+fn frame_of_app<L: Lease>(
+    app: &Rc<RefCell<WgpuApp>>,
+    lease: Option<&L>,
+    published: &mut Option<Published>,
+    resize: impl FnOnce(&mut WgpuApp),
+    present: impl FnOnce() -> bool,
+) -> AppKitFrame {
+    let mut result = AppKitFrame::default();
+    let change = || {
+        resize(&mut app.borrow_mut());
+        // Capture the generation after native changes in this turn, before
+        // the walk and the host's potentially reentrant presentation.
+        lease.and_then(Lease::ticket)
+    };
+    // A tree that changed without an `apply` retires its publication here.
+    let (generation, walk) = if let Some(lease) = lease {
+        WgpuApp::update_owner_frame(app, || lease.invalidate(), change)
+    } else {
+        change();
+        app.borrow_mut().update_frame();
+        (None, None)
+    };
+
+    let plan = generation.zip(walk).and_then(|(generation, walk)| {
+        plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
+    });
+    result.presented = present();
+    if let Some((generation, mut plan)) = plan {
+        let lease = lease.expect("frame has an accessibility lease");
+        let paint = std::mem::take(&mut plan.paint);
+        let mut extras = AccessibilityExtras::default();
+        extras.paint = paint;
+        extras.selection = std::mem::take(&mut plan.selection);
+        extras.editors = std::mem::take(&mut plan.editors);
+        if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
+            lease.publish(generation, nodes, focus, values, extras)
+        }) {
+            *published = Some(next);
+            result.published = true;
+        }
+    }
+    if let Some(lease) = lease.filter(|_| !result.published) {
+        lease.note_unpublished_frame();
+    }
+    result
 }
 
 impl Published {
@@ -1163,6 +1291,7 @@ mod tests {
     use crate::WgpuRendererRegistry;
     use mikui_core::components::Mikui;
     use mikui_runtime::{ButtonVariant, TextVariant};
+    use std::cell::Cell;
 
     fn buttons() -> (Rc<RefCell<WgpuApp>>, [NodeId; 2]) {
         let mut tree = AppTree::new();
@@ -1183,6 +1312,154 @@ mod tests {
         );
         app.set_surface_size(400, 240, 1.0);
         (Rc::new(RefCell::new(app)), buttons)
+    }
+
+    /// The publication fences of a native lease, without a window.
+    #[derive(Default)]
+    struct FakeLease {
+        generation: Cell<u64>,
+        live: RefCell<Option<Vec<String>>>,
+        tickets: Cell<u32>,
+        unpublished: Cell<u32>,
+    }
+
+    impl Lease for FakeLease {
+        type Ticket = u64;
+
+        fn invalidate(&self) {
+            self.generation.set(self.generation.get() + 1);
+            self.live.take();
+        }
+
+        fn ticket(&self) -> Option<u64> {
+            self.tickets.set(self.tickets.get() + 1);
+            Some(self.generation.get())
+        }
+
+        fn publish(
+            &self,
+            ticket: u64,
+            nodes: Vec<AccessibilityNode>,
+            _: Option<u64>,
+            _: ControlValues,
+            _: AccessibilityExtras,
+        ) -> bool {
+            let current = ticket == self.generation.get();
+            if current {
+                let names = nodes.into_iter().filter_map(|node| node.name).collect();
+                self.live.replace(Some(names));
+            }
+            current
+        }
+
+        fn note_unpublished_frame(&self) {
+            self.unpublished.set(self.unpublished.get() + 1);
+        }
+    }
+
+    fn frame_with(
+        app: &Rc<RefCell<WgpuApp>>,
+        lease: &FakeLease,
+        published: &mut Option<Published>,
+        presented: bool,
+    ) -> AppKitFrame {
+        frame_of_app(app, Some(lease), published, |_| {}, || presented)
+    }
+
+    fn rename(app: &mut WgpuApp, button: NodeId, label: &str) {
+        let core = app.core().unwrap();
+        assert!(core.borrow_mut().tree_mut().set_button_label(button, label));
+    }
+
+    fn identity_of(app: &Rc<RefCell<WgpuApp>>) -> Option<Weak<()>> {
+        let app = app.borrow();
+        let identity = app.core().unwrap().borrow().tree().identity();
+        Some(identity)
+    }
+
+    #[test]
+    fn input_applied_apart_from_its_frame_is_walked_and_published_once() {
+        let (app, [first, second]) = buttons();
+        let lease = FakeLease::default();
+        let mut published = None;
+        let mut identity = identity_of(&app);
+        // Twice before one frame.
+        for label in ["Once", "Applied"] {
+            lease.invalidate();
+            apply_to_app(
+                &app,
+                &mut identity,
+                || false,
+                None,
+                |app| rename(app, first, label),
+                Queued::default(),
+            );
+        }
+        assert!(app.borrow().core().unwrap().borrow().tree().is_dirty());
+        assert_eq!(lease.tickets.get(), 0);
+        rename(&mut app.borrow_mut(), second, "Later");
+        assert!(frame_with(&app, &lease, &mut published, true).published);
+        assert_eq!(lease.tickets.get(), 1);
+        let names = lease.live.borrow().clone().unwrap();
+        assert_eq!(names, ["Applied", "Later"]);
+    }
+
+    #[test]
+    fn a_frame_without_input_retires_the_old_publication() {
+        let (app, [first, _]) = buttons();
+        let lease = FakeLease::default();
+        let mut published = None;
+        assert!(frame_with(&app, &lease, &mut published, true).published);
+        rename(&mut app.borrow_mut(), first, "Changed");
+        // Nothing presented, nothing published: the old one is gone all the same.
+        assert!(!frame_with(&app, &lease, &mut published, false).published);
+        assert!(lease.live.borrow().is_none());
+        assert_eq!(lease.unpublished.get(), 1);
+        assert!(frame_with(&app, &lease, &mut published, true).published);
+        assert_eq!(lease.live.borrow().as_ref().unwrap()[0], "Changed");
+        assert!(published
+            .unwrap()
+            .version
+            .is_current(app.borrow().core().unwrap().borrow().tree()));
+    }
+
+    #[test]
+    fn a_press_runs_in_apply_unless_its_tree_changed_first() {
+        let (app, [first, second]) = buttons();
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        {
+            let app = app.borrow();
+            let mut core = app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            let action = tree
+                .actions_mut()
+                .register_local(move |_| count.set(count.get() + 1));
+            assert!(tree.set_button_props(first, "First", ButtonVariant::Primary, Some(action)));
+        }
+        let lease = FakeLease::default();
+        let mut published = None;
+        let mut identity = identity_of(&app);
+        let mut press = |published: &Option<Published>| {
+            let published = published.as_ref().unwrap();
+            let id = *published.controls.iter().min().unwrap();
+            let action = published.resolve_action(&app.borrow(), id, AccessibilityAction::Press);
+            apply_to_app(
+                &app,
+                &mut identity,
+                || false,
+                action,
+                |_| {},
+                Queued::default(),
+            )
+        };
+        frame_with(&app, &lease, &mut published, true);
+        assert!(press(&published));
+        assert_eq!(calls.get(), 1);
+        frame_with(&app, &lease, &mut published, true);
+        rename(&mut app.borrow_mut(), second, "Other");
+        assert!(!press(&published));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
