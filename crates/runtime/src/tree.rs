@@ -2359,6 +2359,21 @@ impl AppTree {
         changed
     }
 
+    /// [`AppTree::set_text`] for inline text, which keeps its formatting. The
+    /// same words with another formatting are a change too.
+    pub fn set_rich_text(&mut self, id: NodeId, rich_text: crate::rich_text::RichText) -> bool {
+        if !matches!(self.get(id).map(|node| &node.kind), Some(NodeKind::Text(_)))
+            || self.rich_text(id) == Some(&rich_text)
+        {
+            return false;
+        }
+        if !self.set_text(id, rich_text.as_str()) {
+            self.touch(id);
+        }
+        self.nodes[id.index as usize].rich_text = Some(Box::new(rich_text));
+        true
+    }
+
     /// Overwrite a `Button` node's label in place. Same no-op-on-equal
     /// contract as [`AppTree::set_text`].
     pub fn set_button_label(&mut self, id: NodeId, label: &str) -> bool {
@@ -3931,6 +3946,21 @@ mod tests {
         assert_eq!(rich.index(), plain.index());
         assert!(tree.rich_text(rich).is_none());
         assert!(tree.rich_text(plain).is_none());
+    }
+
+    #[test]
+    fn the_same_words_formatted_anew_are_a_change() {
+        let markup = |text| crate::rich_text::RichText::from_markup(text);
+        let mut tree = AppTree::new();
+        let id = tree.push_rich_text_unchecked(
+            tree.root(),
+            markup("<b>a</b> b"),
+            TextVariant::Body,
+            StyleClass::default(),
+        );
+        assert!(!tree.set_rich_text(id, markup("<b>a</b> b")));
+        assert!(tree.set_rich_text(id, markup("a <b>b</b>")));
+        assert_eq!(tree.rich_text(id), Some(&markup("a <b>b</b>")));
     }
 
     #[test]

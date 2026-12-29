@@ -43,7 +43,6 @@ pub(crate) struct FallbackState {
 }
 
 impl FallbackState {
-    #[cfg(feature = "opentype-shaping")]
     pub(crate) fn chain(&self, primary: FontId) -> &[FontId] {
         self.chains
             .get(&primary)

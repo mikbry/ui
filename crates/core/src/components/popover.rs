@@ -1,7 +1,8 @@
 //! A non-modal, anchored panel containing ordinary component children.
 use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 use crate::{
-    geometry::{Rect, Size},
+    components::overlay::{AnchorAlign, PanelPosition},
+    geometry::{Point, Rect, Size},
     headless::{ButtonVariant, TextVariant},
     overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, PopoverState, Side},
 };
@@ -224,6 +225,19 @@ impl Popovers {
             self.close();
         }
     }
+}
+
+/// A popup's panel below its trigger, centred, by the shared collision rule.
+pub fn place_popup(anchor: Rect, size: Size, viewport: Size, gap: f32) -> Rect {
+    let mut position = PanelPosition::new(Side::Bottom, AnchorAlign::Center, gap);
+    position.fallback_axis = true;
+    let size = Size::new(
+        size.width.min(viewport.width),
+        size.height.min(viewport.height),
+    );
+    position
+        .place(anchor, size, Rect::new(Point::ZERO, viewport))
+        .rect
 }
 
 /// Match the catalogue's bottom/center placement, flipping before clamping.

@@ -302,6 +302,7 @@ pub struct WgpuRendererRegistry {
     /// [`WgpuRenderCtx`], which code outside this crate can construct.
     pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
+    pub(crate) device_pixel_ratio: f32,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -360,6 +361,14 @@ impl WgpuRendererRegistry {
         self.visible_viewport = viewport;
     }
 
+    /// Set the physical pixels per logical one of the surface the next walks
+    /// paint, which places underlines on its pixel rows. It is 1 until set.
+    pub fn set_device_pixel_ratio(&mut self, ratio: f32) {
+        if ratio.is_finite() && ratio > 0.0 {
+            self.device_pixel_ratio = ratio;
+        }
+    }
+
     /// Set the host clock for animated paint, or disable motion.
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
@@ -385,6 +394,7 @@ impl WgpuRendererRegistry {
             spinner_rotation: 0.0,
             text_faces: Default::default(),
             animation_seconds: None,
+            device_pixel_ratio: 1.0,
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
@@ -2791,9 +2801,20 @@ pub mod builtins {
                         .map(|v| v as f32)
                 })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
-            let recipe = ctx
+            let mut recipe = ctx
                 .tree
-                .presentation::<mikui_style::element::ChoiceField>(node.id);
+                .presentation::<mikui_style::element::ChoiceField>(node.id)
+                .copied();
+            // A Calendar's select keeps its label's sides from right to left:
+            // 4 before the month and 6 after the arrow.
+            if let Some(recipe) = recipe.as_mut().filter(|_| {
+                mikui_core::components::calendar::is_picker(node)
+                    && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl
+            }) {
+                recipe.padding_start -= 2.;
+                recipe.padding_end += 2.;
+                recipe.icon_inset += 2.;
+            }
             let trigger_height = recipe.map_or_else(
                 || crate::components::select::trigger_height(props),
                 |r| r.height,
@@ -2853,11 +2874,16 @@ pub mod builtins {
             } else {
                 list_top
             };
+            // A trigger as narrow as its label still opens a readable list.
+            let list_width = ctx
+                .tree
+                .presentation::<mikui_style::element::ListMinWidth>(node.id)
+                .map_or(width, |min| width.max(min.0));
             let whole_top = y.min(list_top);
             let whole_rect = Rect::new(
                 Point::new(x, whole_top),
                 Size::new(
-                    width,
+                    if open { list_width } else { width },
                     trigger_rect.height_end().max(list_top + list_height) - whole_top,
                 ),
             );
@@ -2935,6 +2961,9 @@ pub mod builtins {
                     });
                 }
             }
+            if mikui_core::components::calendar::is_picker(node) {
+                trigger_style.text_style.weight = crate::types::FontWeight::Medium;
+            }
             if disabled {
                 trigger_style = dim_input_style(
                     trigger_style,
@@ -2973,6 +3002,7 @@ pub mod builtins {
                 selected,
                 &trigger_style,
                 &list_style,
+                list_width,
                 select::is_native(props),
                 icon,
                 recipe.is_some() && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
@@ -3006,7 +3036,7 @@ pub mod builtins {
             // puts it over the trigger, hit testing still distinguishes them.
             let popup = recipe
                 .filter(|_| open)
-                .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height)));
+                .map(|_| Rect::new(Point::new(x, list_top), Size::new(list_width, list_height)));
             let mut add_hit = |rect, radius, value_rect| {
                 ctx.hits.push(HitTestEntry {
                     rect,

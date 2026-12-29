@@ -37,6 +37,8 @@ export const ENVIRONMENTS = {
 
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
+// One entry per component: all of them take about 3 minutes.
+const panels = (name, seconds) => check(`panel-placement-${name}`, seconds, 'webgpu-pointer', 'verify-panel-placement.mjs', [name]);
 const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
 
 // `seconds` is the slowest of several CI runs; a run prints the times again
@@ -75,7 +77,9 @@ export const CHECKS = [
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.
   check('device-loss', 60),
-  check('calendar', 27),
+  // It hovers a day: the reference shows that only to a mouse.
+  check('calendar', 116, 'webgpu-pointer'),
+  check('calendar-layout', 60),
   check('card', 11),
   check('carousel', 27),
   check('chart', 7),
@@ -121,6 +125,13 @@ export const CHECKS = [
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),
+  panels('popover', 33),
+  panels('dropdown-menu', 18),
+  panels('combobox', 29),
+  panels('select', 18),
+  panels('hover-card', 43),
+  panels('date-picker', 45),
+  panels('kbd', 20),
   check('popover', 43),
   check('progress', 29),
   check('questionnaire', 267),

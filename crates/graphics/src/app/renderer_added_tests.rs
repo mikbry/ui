@@ -56,6 +56,7 @@ fn components() -> Vec<(&'static str, Make)> {
         Button: Button::new("a"),
         ButtonGroup: ButtonGroup::new().input(field()).child(Button::new("a")),
         Calendar: Calendar::new(date()),
+        CalendarPresets: Calendar::new(date()).preset_row(),
         Card: Card::new().header("a", "b").spacing_picker([4, 8]),
         Carousel: Carousel::new(Button::new("a"), Button::new("b")).slide(Text::new("c")),
         Chart: Chart::new(

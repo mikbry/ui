@@ -1,6 +1,7 @@
 use super::{canvas_origin, CanvasApp, CanvasError, CanvasHandle};
 use crate::{date_picker::WebDatePicker, dialog::WebDialog};
 use mikui_graphics::{rect_contains, Point, Rect};
+use mikui_runtime::rich_text::RichText;
 use mikui_runtime::{NodeId, NodeKind, StyleClass};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +17,20 @@ pub(super) struct BrowserDatePicker {
     picker: Rc<WebDatePicker>,
     input: Option<NodeId>,
     before_open: Rc<dyn Fn(Option<String>)>,
+}
+
+/// Put a picker's own, unseen trigger over the painted one.
+fn stand_anchor(anchor: &HtmlElement, canvas: &web_sys::DomRect, rect: Rect) {
+    let style = anchor.style();
+    let _ = style.set_property("position", "fixed");
+    for (name, value) in [
+        ("left", canvas.left() + f64::from(rect.origin.x)),
+        ("top", canvas.top() + f64::from(rect.origin.y)),
+        ("width", f64::from(rect.size.width)),
+        ("height", f64::from(rect.size.height)),
+    ] {
+        let _ = style.set_property(name, &format!("{value}px"));
+    }
 }
 
 impl CanvasHandle {
@@ -55,7 +70,8 @@ impl CanvasHandle {
         })
     }
 
-    /// Reflect a browser picker selection in the painted controls.
+    /// Reflect a browser picker selection in the painted controls. A
+    /// description made from markup reads the new message as markup too.
     pub fn date_picker_binding(
         &self,
         trigger: NodeId,
@@ -105,7 +121,11 @@ impl CanvasHandle {
                     }
                 }
                 if let Some((id, message)) = description.zip(note) {
-                    tree.set_text(id, message);
+                    if tree.rich_text(id).is_some() {
+                        tree.set_rich_text(id, RichText::from_markup(message));
+                    } else {
+                        tree.set_text(id, message);
+                    }
                 }
                 app.rebuild_and_render();
             });
@@ -204,18 +224,7 @@ impl CanvasApp {
         let before_open = Rc::clone(&binding.before_open);
         wasm_bindgen_futures::spawn_local(async move {
             let anchor = picker.trigger_element();
-            let style = anchor.style();
-            let _ = style.set_property("position", "fixed");
-            let _ = style.set_property(
-                "left",
-                &format!("{}px", bounds.left() + f64::from(rect.origin.x)),
-            );
-            let _ = style.set_property(
-                "top",
-                &format!("{}px", bounds.top() + f64::from(rect.origin.y)),
-            );
-            let _ = style.set_property("width", &format!("{}px", rect.size.width));
-            let _ = style.set_property("height", &format!("{}px", rect.size.height));
+            stand_anchor(&anchor, &bounds, rect);
             if picker.is_open() {
                 let _ = picker.close();
             } else {
@@ -223,6 +232,24 @@ impl CanvasApp {
                 let _ = picker.open();
             }
         });
+    }
+
+    /// Keep open pickers at their painted triggers, which move with the page,
+    /// with a painted scroll area and with the layout.
+    pub(super) fn follow_browser_date_pickers(&self) {
+        if self.browser_date_pickers.is_empty() {
+            return;
+        }
+        let bounds = self.canvas.get_bounding_client_rect();
+        for (trigger, binding) in &self.browser_date_pickers {
+            let Some(layout) = self.layouts.iter().find(|layout| layout.node == *trigger) else {
+                continue;
+            };
+            let rect = layout.rect;
+            binding
+                .picker
+                .follow_anchor(|anchor| stand_anchor(anchor, &bounds, rect));
+        }
     }
 
     pub(super) fn open_browser_dialog(&self, trigger: NodeId) {

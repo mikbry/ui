@@ -516,6 +516,8 @@ impl<'window> AppKitTextWindow<'window> {
             return Ok(false);
         };
         let viewport = geometry.viewport(self.zoom);
+        self.registry
+            .set_device_pixel_ratio((geometry.scale * self.zoom) as f32);
         let theme = WgpuTheme::default();
         let focused_node = self.tree.focused_text_field();
         let options = WalkOptions {

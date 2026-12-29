@@ -1378,6 +1378,9 @@ impl CanvasApp {
                 CanvasRenderMode::ReadableSrgb => EmbeddedColorSpace::Linear.into(),
             },
         };
+        // As the renderer has it: the surface can be clamped.
+        self.registry
+            .set_device_pixel_ratio(self.config.width as f32 / viewport.width.max(1.0));
         self.popovers.reconcile(self.core.tree());
         // A dialog is centred in the canvas's own window while it can be seen
         // there; a fixed panel and what hangs off an anchor stay clear of
@@ -1531,6 +1534,7 @@ impl CanvasApp {
         // source (not `hit_tests`) and same reasoning as the native
         // `WgpuApp::focus_order`'s own doc comment.
         self.layouts = output.layouts.clone();
+        self.follow_browser_date_pickers();
         if self.reveal_list_item() {
             return self.layout_scene(remaining);
         }
@@ -9234,7 +9238,9 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .unwrap_or(1.0)
         .max(0.0001);
     CanvasApp::update(app, |app| {
-        app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr)
+        app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+        // A moved canvas of the same size does not draw again.
+        app.follow_browser_date_pickers();
     });
 }
 
@@ -9242,6 +9248,7 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
         app.place_graphics_message();
+        app.follow_browser_date_pickers();
         if !app.confirm_dialog.is_open() && app.overlay.top().is_none() && !app.has_raised_focus() {
             return;
         }

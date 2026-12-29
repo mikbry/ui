@@ -231,6 +231,8 @@ fn wrapping_keeps_the_faces_and_aligns_each_line() {
     let baseline = runs[0].line_y_baseline_px;
     for (run, line) in runs.iter().zip([0.0, 0.0, 1.0, 1.0, 2.0]) {
         near(run.line_y_baseline_px, baseline + line * LINE);
+        // The line's top goes down with its baseline.
+        near(run.origin_y_px, line * LINE);
     }
     near(runs[0].origin_x_px, width - first);
     near(right_edge(&runs[1]), width);

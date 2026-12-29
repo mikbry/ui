@@ -187,7 +187,6 @@ type Written = (
 const WRITTEN: &[Written] = &[
     ("attachment/trigger", "Dialog", WEBGPU, "viewer_attachment", ".attach_browser_dialog("),
     ("button/button-group", "Button Group around three groups", BOTH, "viewer_button", "fn grouped() -> View"),
-    ("calendar/time", "Field", BOTH, "viewer_calendar", "fn time_field(label: &str, id: &str, value: &str) -> View"),
     ("code-block/chat", "Message", BOTH, "viewer_code_block", r#".child(question("How do I stream a response?"))"#),
     ("code-block/markdown", "Message with Markdown", BOTH, "viewer_code_block", r#".child(words("Wrap the value"#),
     ("code-block/trace", "Trace", BOTH, "viewer_code_block", r#"Collapsible::new("Ran node --version")"#),
@@ -223,7 +222,6 @@ const WRITTEN: &[Written] = &[
     ("questionnaire/card questionnaire/validation", "Card", BOTH, "questionnaire/parts", "tree.set_presentation(form, style::CARD_SURFACE)"),
     ("skeleton/card", "Card header", BOTH, "viewer_skeleton", r#".class("flex flex-col gap-1")"#),
     ("collapsible/file-tree", "Card header", BOTH, "viewer_collapsible", "CardContent::new().child(\n                Tabs::new()"),
-    ("calendar/presets", "Card footer", BOTH, "viewer_calendar", "calendar = calendar.preset(label,"),
     ("carousel/demo carousel/size carousel/spacing carousel/api carousel/plugin carousel/rtl", "Card content", BOTH, "viewer_carousel", "Card::new().class(\"flex flex-col py-4\").child(\n                AspectRatio::new()"),
     ("carousel/orientation", "Card content", BOTH, "viewer_carousel", ".class(\"flex items-center justify-center\")\n                .child(text)\n        } else {"),
     ("input/inline", "Field", BOTH, "viewer_input", "fn inline() -> FieldGroup"),

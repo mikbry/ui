@@ -7,9 +7,10 @@ use crate::{
     render::{clipped_viewport, embedding_frames},
 };
 use mikui_core::{
+    components::overlay::{AnchorAlign, PanelPosition},
     geometry::{Point, Rect, Size},
     headless::{Calendar, CalendarDate, CalendarRange, DatePicker},
-    overlay::{place_anchored, Anchor, OverlayStack, Side},
+    overlay::{OverlayStack, Side},
 };
 use mikui_runtime::NodeId;
 use std::{
@@ -259,6 +260,7 @@ struct Projection {
     return_focus: Option<Rc<dyn Fn()>>,
     align: DatePickerAlign,
     gap: f32,
+    align_offset: f32,
 }
 
 /// Horizontal alignment of the popup against its anchor.
@@ -314,32 +316,47 @@ impl Projection {
         let style = self.popup.style();
         style.set_property("max-width", &format!("{}px", viewport.size.width))?;
         style.set_property("max-height", &format!("{}px", viewport.size.height))?;
+        // Measured from the window's corner: at its old place a panel near an
+        // edge would be squeezed.
+        style.set_property("left", "0px")?;
+        style.set_property("top", "0px")?;
         let content = self.popup.get_bounding_client_rect();
-        let rtl = self.popup.matches(":dir(rtl)")?;
-        let (x, width) = match (self.align, rtl) {
-            (DatePickerAlign::Start, false) | (DatePickerAlign::End, true) => {
-                (r.left(), content.width())
-            }
-            (DatePickerAlign::End, false) | (DatePickerAlign::Start, true) => {
-                (r.right() - content.width(), content.width())
-            }
-            (DatePickerAlign::Center, _) => (r.left(), r.width()),
+        let align = match self.align {
+            DatePickerAlign::Start => AnchorAlign::Start,
+            DatePickerAlign::Center => AnchorAlign::Center,
+            DatePickerAlign::End => AnchorAlign::End,
         };
-        let mut rect = place_anchored(
-            Anchor::Element(Rect::new(
-                Point::new(
-                    x as f32 - viewport.origin.x,
-                    r.y() as f32 - viewport.origin.y,
+        let mut position = PanelPosition::new(Side::Bottom, align, self.gap);
+        position.align_offset = self.align_offset;
+        // The page's direction, as in the reference, whose panel stands in the
+        // body: a `dir` on the panel or around the trigger does not turn it.
+        position.rtl = match document.body() {
+            Some(body) => body.matches(":dir(rtl)")?,
+            None => false,
+        };
+        position.fallback_axis = true;
+        let mut rect = position
+            .place(
+                Rect::new(
+                    Point::new(r.x() as f32, r.y() as f32),
+                    Size::new(r.width() as f32, r.height() as f32),
                 ),
-                Size::new(width as f32, r.height() as f32),
-            )),
-            Size::new(content.width() as f32, content.height() as f32),
-            Side::Bottom,
-            self.gap,
-            viewport.size,
-        );
-        rect.origin.x += viewport.origin.x;
-        rect.origin.y += viewport.origin.y;
+                Size::new(content.width() as f32, content.height() as f32),
+                viewport,
+            )
+            .rect;
+        // Cut to the window's height above, the panel can only be read whole
+        // when it fills the window.
+        if rect.size.height + 0.5 >= viewport.size.height {
+            rect.origin.y = viewport.origin.y;
+        }
+        // On the device's pixel grid, as the reference's: between two pixels the
+        // rows paint one lower.
+        let ratio = document
+            .default_view()
+            .map_or(1.0, |window| window.device_pixel_ratio()) as f32;
+        rect.origin.x = (rect.origin.x * ratio).round() / ratio;
+        rect.origin.y = (rect.origin.y * ratio).round() / ratio;
         style.set_property("left", &format!("{}px", rect.origin.x))?;
         style.set_property("top", &format!("{}px", rect.origin.y))?;
         if self.layer.stack.borrow().top_node() == Some(self.node) {
@@ -507,6 +524,7 @@ impl WebDatePicker {
             return_focus: None,
             align: DatePickerAlign::Center,
             gap: 4.0,
+            align_offset: 0.0,
         }));
         let weak = Rc::downgrade(&projection);
         let notify = projection.borrow().calendar.notifier();
@@ -613,6 +631,31 @@ impl WebDatePicker {
         p.place()
     }
 
+    /// Move an aligned panel along its trigger, in CSS pixels. As in the
+    /// reference, the sign follows the inline direction, and with `End` a
+    /// negative offset moves the panel past the trigger's end.
+    pub fn set_align_offset(&self, offset: f32) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        p.align_offset = offset;
+        p.place()
+    }
+
+    /// Run `anchor` to move the trigger of an open picker, then place the panel
+    /// again. Writes styles only, so a caller may hold its own state borrowed.
+    #[cfg(feature = "webgpu")]
+    pub(crate) fn follow_anchor(&self, anchor: impl FnOnce(&HtmlElement)) {
+        let Ok(p) = self.projection.try_borrow() else {
+            return;
+        };
+        if !p.model.is_open() {
+            return;
+        }
+        anchor(&p.trigger);
+        if let Err(error) = p.place() {
+            web_sys::console::error_1(&error);
+        }
+    }
+
     /// Keep anchoring and dismissal while projecting a richer Calendar panel.
     pub fn set_calendar_content(&self, content: HtmlElement) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();
@@ -621,9 +664,14 @@ impl WebDatePicker {
         }
         p.calendar.element().set_hidden(true);
         p.clear.set_hidden(true);
+        // The panel takes the Popover's frame from the stylesheet: a ring and a
+        // shadow outside, so the content has the whole panel.
         let style = p.popup.style();
         style.set_property("padding", "0")?;
-        style.set_property("background", "var(--popover,var(--background))")?;
+        for name in ["border", "border-radius", "background", "color"] {
+            style.remove_property(name)?;
+        }
+        p.popup.class_list().add_1("date-picker-calendar-panel")?;
         p.popup.append_child(&content)?;
         p.custom_content = Some(content);
         p.place()

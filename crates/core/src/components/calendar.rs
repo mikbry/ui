@@ -1,9 +1,17 @@
 //! Retained calendar composition backed by a civil-date model. Navigation
 //! mutates existing cells so keyboard focus need not outlive a removed node.
+use std::{cell::Cell, rc::Rc};
+
+use mikui_runtime::view_geometry::{
+    ContentInsets, ContentWidth, ElementAttributes, EqualShare, ShownAt, Square, ViewGeometry,
+    WideSquare,
+};
 use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
 use crate::headless::{CalendarDate, CalendarLocale, CalendarRange};
+
+use mikui_style::element::{ChoiceField, LabelBox, ListMinWidth};
 
 use super::{
     Button, ButtonIconPosition, ButtonSize, Component, LowerToTree, LoweringRegistry, Select, Text,
@@ -22,12 +30,100 @@ const MONTH_PICKER: &str = "calendar-month-picker";
 const CAPTION: &str = "calendar-caption";
 const PRESET: &str = "calendar-preset";
 const WEEK_NUMBER: &str = "calendar-week-number";
+const WEEK_NUMBER_TEXT: &str = "calendar-week-number-text";
+const BLANK: &str = "calendar-blank";
+/// Weekday names and week numbers keep the line height ratio around them.
+const SMALL_TEXT: &str = "text-[0.8rem] text-muted-foreground text-center";
+/// The viewport width from which months stand side by side and cells may grow.
+const WIDE_FROM: f32 = mikui_runtime::style::BREAKPOINT_MD_PX;
 
 pub struct Calendar {
     state: Value,
     class: String,
     presets: Vec<(String, CalendarDate)>,
+    /// Where the root's node goes, for a preset row that stands elsewhere.
+    detached: Option<Rc<Cell<Option<NodeId>>>>,
     origin: crate::origin::Origin,
+}
+
+/// A Calendar's preset buttons as a row of their own, from
+/// [Calendar::preset_row].
+pub struct CalendarPresets {
+    presets: Vec<(String, CalendarDate)>,
+    button_class: String,
+    calendar: Rc<Cell<Option<NodeId>>>,
+    origin: crate::origin::Origin,
+}
+
+impl CalendarPresets {
+    /// Add utility classes to every button.
+    pub fn button_class(mut self, class: impl Into<String>) -> Self {
+        self.button_class = class.into();
+        self
+    }
+}
+
+impl Component for CalendarPresets {}
+
+impl LowerToTree for CalendarPresets {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
+        let row = lower_presets(tree, parent, registry, &self.presets, &self.button_class)?;
+        if let Some(root) = self.calendar.get() {
+            let buttons = tree.get(row).map(|node| node.children.clone());
+            for id in buttons.into_iter().flatten() {
+                tree.set_binding(id, PresetTarget(root));
+                tree.declare_ids::<PresetTarget>(id);
+            }
+        }
+        Ok(row)
+    }
+}
+
+/// The calendar that a preset outside it sets.
+#[derive(Clone, Copy, PartialEq)]
+struct PresetTarget(NodeId);
+
+impl mikui_runtime::reconcile::RemapIds for PresetTarget {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
+/// Whether this preset button stands outside its calendar.
+pub fn is_detached_preset(tree: &AppTree, id: NodeId) -> bool {
+    tree.binding::<PresetTarget>(id).is_some()
+}
+
+fn lower_presets(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    presets: &[(String, CalendarDate)],
+    button_class: &str,
+) -> Result<NodeId, ClassParseError> {
+    let row = View::new()
+        .class("calendar-presets flex flex-wrap w-full gap-2")
+        .lower_to_tree(tree, parent, registry)?;
+    for (label, date) in presets {
+        let date = date_number(*date);
+        let id = Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .class(format!("{PRESET} calendar-date-{date} {button_class}"))
+            .on_press(|| {})
+            .lower_to_tree(tree, row, registry)?;
+        // The canvas's `flex-1`: equal shares of a line, not text plus a share.
+        if button_class.split_whitespace().any(|c| c == "flex-1") {
+            tree.set_presentation(id, EqualShare);
+        }
+    }
+    Ok(row)
 }
 
 impl Calendar {
@@ -41,6 +137,7 @@ impl Calendar {
               "months": 1, "cell": 28}),
             class: String::new(),
             presets: Vec::new(),
+            detached: None,
         }
     }
 
@@ -86,6 +183,13 @@ impl Calendar {
         self
     }
 
+    /// Use cells of this side from a viewport 768 px wide. Below that they
+    /// keep [`Self::cell_size`].
+    pub fn wide_cell_size(mut self, pixels: u32) -> Self {
+        self.state["wide_cell"] = json!(pixels.clamp(20, 64));
+        self
+    }
+
     pub fn padding(mut self, pixels: u32) -> Self {
         self.state["padding"] = json!(pixels.min(32) / 4);
         self
@@ -127,6 +231,18 @@ impl Calendar {
     pub fn preset(mut self, label: impl Into<String>, date: CalendarDate) -> Self {
         self.presets.push((label.into(), date));
         self
+    }
+
+    /// Take the presets added so far as a row that stands outside the calendar,
+    /// such as in a CardFooter. Add the row to the page after the calendar.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn preset_row(&mut self) -> CalendarPresets {
+        CalendarPresets {
+            presets: std::mem::take(&mut self.presets),
+            button_class: String::new(),
+            calendar: self.detached.get_or_insert_with(Default::default).clone(),
+            origin: crate::origin::Origin::caller(),
+        }
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -228,9 +344,10 @@ pub fn is_root(node: &mikui_runtime::Node) -> bool {
     has_token(node, ROOT)
 }
 
-pub fn narrow_width(tree: &AppTree, root: NodeId) -> Option<u32> {
+/// The cell sides of a Calendar: below 768 px, and from there up.
+pub fn cell_sides(tree: &AppTree, root: NodeId) -> Option<(u32, u32)> {
     let (_, state) = state_for(tree, root)?;
-    Some(grid_width(&state) + 2 * padding(&state))
+    Some((side(&state), wide_side(&state)))
 }
 
 pub fn padding_width(tree: &AppTree, root: NodeId) -> Option<u32> {
@@ -241,8 +358,10 @@ fn padding(state: &Value) -> u32 {
     4 * state["padding"].as_u64().unwrap_or(2) as u32
 }
 
-fn grid_width(state: &Value) -> u32 {
-    side(state) * if state["week_numbers"] == true { 8 } else { 7 }
+fn wide_side(state: &Value) -> u32 {
+    state["wide_cell"]
+        .as_u64()
+        .map_or_else(|| side(state), |wide| wide as u32)
 }
 
 pub fn is_button(node: &mikui_runtime::Node) -> bool {
@@ -314,6 +433,7 @@ pub fn control_slot(node: &mikui_runtime::Node) -> Option<&'static str> {
         NEXT,
         PRESET,
         WEEK_NUMBER,
+        WEEK_NUMBER_TEXT,
         "calendar-weekday",
         CAPTION,
         MONTH_PICKER,
@@ -337,111 +457,180 @@ impl LowerToTree for Calendar {
         let state = &self.state;
         let locale = locale(state);
         let pad = state["padding"].as_u64().unwrap_or(2);
-        let frame = if state["bordered"] == true {
+        let bordered = state["bordered"] == true;
+        let frame = if bordered {
             "calendar-bordered border rounded-lg"
         } else {
             ""
         };
-        let width = grid_width(state) + 8 * pad as u32;
-        let layout = if month_count(state) > 1 {
+        let two = month_count(state) > 1;
+        let layout = if two {
             "calendar-multimonth md:flex-row"
         } else {
             ""
         };
         let class = format!(
-            "{ROOT} flex flex-col gap-4 p-{pad} w-{} {layout} {frame} {}",
-            width.div_ceil(4),
+            "{ROOT} flex flex-col gap-4 p-{pad} {layout} {frame} {}",
             self.class
         );
         let root = View::new()
             .class(class)
             .direction(locale.direction())
             .lower_to_tree(tree, parent, registry)?;
-        tree.push_custom(root, STATE, state.clone(), "hidden")?;
-        let unit = side(state).div_ceil(4);
-        let week_numbers = state["week_numbers"] == true;
-        let columns = if week_numbers { 8 } else { 7 };
-        for month_index in 0..month_count(state) {
-            let month_class = format!(
-                "{MONTH} flex flex-col gap-2 w-{}",
-                (side(state) * columns).div_ceil(4)
+        if let Some(slot) = &self.detached {
+            slot.set(Some(root));
+        }
+        // As wide as its content, and the border adds to it.
+        tree.set_presentation(root, ContentWidth);
+        if bordered {
+            tree.set_presentation(
+                root,
+                ContentInsets {
+                    inline: 1.,
+                    top: 1.,
+                    bottom: 1.,
+                },
             );
+        }
+        tree.push_custom(root, STATE, state.clone(), "hidden")?;
+        let cell = side(state);
+        let week_numbers = state["week_numbers"] == true;
+        for month_index in 0..month_count(state) {
             let month = View::new()
-                .class(month_class)
+                .class(format!("{MONTH} flex flex-col gap-2"))
                 .lower_to_tree(tree, root, registry)?;
             let caption = View::new()
                 .class("calendar-header mb-2 flex items-center justify-between w-full")
                 .lower_to_tree(tree, month, registry)?;
+            // One Previous and one Next for all the months. Side by side they
+            // stand at the two ends, and under each other in the first header.
+            let rtl = locale.direction() == mikui_runtime::Direction::Rtl;
+            let next = || {
+                action_button("", NEXT, cell)
+                    .icon(ButtonIconPosition::Start, chevron(!rtl))
+                    .accessible_name("Next month")
+            };
             if month_index == 0 {
-                let rtl = locale.direction() == mikui_runtime::Direction::Rtl;
-                action_button("", PREVIOUS, unit)
+                action_button("", PREVIOUS, cell)
                     .icon(ButtonIconPosition::Start, chevron(rtl))
                     .accessible_name("Previous month")
                     .lower_to_tree(tree, caption, registry)?;
                 lower_caption(tree, caption, registry, state)?;
-                action_button("", NEXT, unit)
-                    .icon(ButtonIconPosition::Start, chevron(!rtl))
-                    .accessible_name("Next month")
-                    .lower_to_tree(tree, caption, registry)?;
+                let id = next().lower_to_tree(tree, caption, registry)?;
+                if two {
+                    shown_at(tree, id, false);
+                    let spacer = lower_spacer(tree, caption, registry, cell)?;
+                    shown_at(tree, spacer, true);
+                }
             } else {
+                lower_spacer(tree, caption, registry, cell)?;
+                Text::new("")
+                    .class(format!("{CAPTION} text-sm text-center font-medium flex-1"))
+                    .lower_to_tree(tree, caption, registry)?;
+                let id = next().lower_to_tree(tree, caption, registry)?;
+                shown_at(tree, id, true);
+                let spacer = lower_spacer(tree, caption, registry, cell)?;
+                shown_at(tree, spacer, false);
+            }
+            let headings = View::new()
+                .class("calendar-weekdays flex items-center")
+                .lower_to_tree(tree, month, registry)?;
+            if week_numbers {
                 Text::new("")
                     .class(format!(
-                        "{CAPTION} text-sm text-center font-medium w-full h-{unit}"
+                        "calendar-week-number-heading calendar-cell-{cell} {SMALL_TEXT}"
                     ))
-                    .lower_to_tree(tree, caption, registry)?;
-            }
-            let mut headings = View::new().class("flex items-center");
-            if week_numbers {
-                headings = headings.child(weekday_text("", unit, side(state)));
+                    .lower_to_tree(tree, headings, registry)?;
             }
             for day in locale.weekdays() {
-                headings = headings.child(weekday_text(day, unit, side(state)));
+                let id = Text::new(day)
+                    .class(format!("calendar-weekday {SMALL_TEXT} flex-1"))
+                    .lower_to_tree(tree, headings, registry)?;
+                tree.set_presentation(id, EqualShare);
             }
-            headings.lower_to_tree(tree, month, registry)?;
             for _ in 0..6 {
                 let row = View::new()
                     .class(format!("{ROW} flex items-center"))
                     .lower_to_tree(tree, month, registry)?;
                 if week_numbers {
-                    Text::new("")
+                    View::new()
                         .class(format!(
-                            "{WEEK_NUMBER} calendar-cell-{} text-xs text-muted-foreground text-center w-{unit}", side(state)
+                            "{WEEK_NUMBER} calendar-cell-{cell} flex items-center justify-center"
                         ))
+                        .child(Text::new("").class(format!("{WEEK_NUMBER_TEXT} {SMALL_TEXT}")))
                         .lower_to_tree(tree, row, registry)?;
                 }
                 for _ in 0..7 {
-                    action_button("", DAY, unit).lower_to_tree(tree, row, registry)?;
+                    action_button("", DAY, cell).lower_to_tree(tree, row, registry)?;
                 }
             }
         }
         if !self.presets.is_empty() {
-            let actions = View::new()
-                .class("calendar-presets flex flex-wrap w-full gap-2")
-                .lower_to_tree(tree, root, registry)?;
-            for (label, date) in &self.presets {
-                Button::new(label)
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .class(format!("{PRESET} calendar-date-{}", date_number(*date)))
-                    .on_press(|| {})
-                    .lower_to_tree(tree, actions, registry)?;
-            }
+            lower_presets(tree, root, registry, &self.presets, "")?;
         }
         sync(tree, root, state);
+        let wide = wide_side(state);
+        if !self.presets.is_empty() {
+            // The presets wrap inside the grid's width instead of widening it.
+            let columns = if week_numbers { 8 } else { 7 };
+            let months = month_count(state) as u32;
+            let frame = 8 * pad as u32 + if bordered { 2 } else { 0 };
+            tree.set_presentation(
+                root,
+                ViewGeometry {
+                    max_width: Some(wide * columns * months + 16 * (months - 1) + frame),
+                    ..Default::default()
+                },
+            );
+        }
         for id in descendant_ids(tree, root) {
             if tree.get(id).and_then(cell_width).is_some() {
-                tree.set_presentation(id, mikui_runtime::view_geometry::Square(side(state)));
+                tree.set_presentation(id, Square(cell));
+                if wide != cell {
+                    tree.set_presentation(
+                        id,
+                        WideSquare {
+                            from: WIDE_FROM,
+                            side: wide,
+                        },
+                    );
+                }
             }
         }
         Ok(root)
     }
 }
 
-fn action_button(label: &str, class: &str, unit: u32) -> Button {
+/// Show only from the wide width up, or only below it.
+fn shown_at(tree: &mut AppTree, id: NodeId, wide: bool) {
+    tree.set_presentation(
+        id,
+        ShownAt {
+            from: WIDE_FROM,
+            narrow: !wide,
+            wide,
+        },
+    );
+}
+
+/// The room of an arrow, so that a caption stays centred and its row keeps the
+/// height of a cell.
+fn lower_spacer(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    cell: u32,
+) -> Result<NodeId, ClassParseError> {
+    View::new()
+        .class(format!("calendar-spacer calendar-cell-{cell} shrink-0"))
+        .lower_to_tree(tree, parent, registry)
+}
+
+fn action_button(label: &str, class: &str, cell: u32) -> Button {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::IconSm)
-        .class(format!("{class} w-{unit} h-{unit} shrink-0"))
+        .size(ButtonSize::Icon)
+        .class(format!("{class} calendar-cell-{cell} shrink-0"))
         .on_press(|| {})
 }
 
@@ -483,12 +672,6 @@ fn chevron(points_right: bool) -> mikui_vector::Document {
     }
 }
 
-fn weekday_text(day: &str, unit: u32, side: u32) -> Text {
-    Text::new(day).class(format!(
-        "calendar-weekday calendar-cell-{side} text-xs text-muted-foreground text-center w-{unit}"
-    ))
-}
-
 fn lower_caption(
     tree: &mut AppTree,
     header: NodeId,
@@ -502,51 +685,84 @@ fn lower_caption(
         return Ok(());
     }
     let wrapper = View::new()
-        .class("calendar-pickers flex items-center gap-1")
+        .class("calendar-pickers flex items-center justify-center")
         .lower_to_tree(tree, header, registry)?;
+    tree.set_presentation(
+        wrapper,
+        ViewGeometry {
+            gap: Some(6),
+            ..Default::default()
+        },
+    );
     let locale = locale(state);
+    let long = state["long_month_names"] == true;
     let mut months = (1..=12).fold(
         Select::native("Choose the month")
-            .legacy_geometry()
             .small(true)
-            .class(format!(
-                "{MONTH_PICKER} w-{}",
-                if state["long_month_names"] == true {
-                    26
-                } else {
-                    18
-                }
-            )),
-        |select, month| select.option(locale.month_name(month, state["long_month_names"] != true)),
+            .class(MONTH_PICKER),
+        |select, month| select.option(locale.month_name(month, !long)),
     );
     let months = months.lower_to_tree(tree, wrapper, registry)?;
-    compact_picker(tree, months);
+    compact_picker(tree, months, if long { 104. } else { 72. });
     let (start, end) = bounds(state);
     let mut years = (locale.parts(start).0..=locale.parts(end).0).rev().fold(
         Select::native("Choose the year")
-            .legacy_geometry()
             .small(true)
-            .class(format!("{YEAR_PICKER} w-16")),
+            .class(YEAR_PICKER),
         |select, year| select.option(locale.number(year)),
     );
     let years = years.lower_to_tree(tree, wrapper, registry)?;
-    compact_picker(tree, years);
+    compact_picker(tree, years, 64.);
     Ok(())
 }
 
-fn compact_picker(tree: &mut AppTree, id: NodeId) {
+/// Border 1, padding 6 and 4, gap 4 and a 14 px icon around the chosen label.
+const PICKER_INSET: f32 = 30.;
+
+fn compact_picker(tree: &mut AppTree, id: NodeId, list_width: f32) {
     // The pickers follow the calendar's month, not a choice of their own.
     tree.set_facts(id, &mikui_runtime::reconcile::Facts::NONE);
+    if let Some(field) = tree.presentation::<ChoiceField>(id).copied() {
+        tree.set_presentation(
+            id,
+            ChoiceField {
+                height: 26.,
+                radius: 8.,
+                padding_start: 6.,
+                padding_end: PICKER_INSET - 8.,
+                icon_size: 14.,
+                icon_inset: 5.,
+                ..field
+            },
+        );
+    }
+    tree.set_presentation(id, ListMinWidth(list_width));
     if let Some(NodeKind::Custom { props, .. }) = tree.get_mut(id).map(|node| &mut node.kind) {
         props["visible_rows"] = json!(6);
-        props["trigger_height"] = json!(26);
     }
+}
+
+/// A closed picker is as wide as the label it shows.
+fn fit_picker(tree: &mut AppTree, id: NodeId) {
+    let (Some(field), Some(NodeKind::Custom { props, .. })) = (
+        tree.presentation::<ChoiceField>(id).copied(),
+        tree.get(id).map(|node| &node.kind),
+    ) else {
+        return;
+    };
+    let sizing = LabelBox {
+        labels: vec![super::select::trigger_label(props).to_owned()],
+        font_size: field.font_size,
+        line_height: field.line_height,
+        inline_inset: PICKER_INSET,
+        height: field.height,
+    };
+    tree.set_presentation(id, sizing);
 }
 
 fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
     let locale = locale(state);
     let side = side(state);
-    let unit = side.div_ceil(4);
     let view = date(&state["view"]).expect("Calendar always has a view");
     let selected = date(&state["selected"]);
     let end = date(&state["selected_end"]);
@@ -581,7 +797,6 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                     tree,
                     child,
                     PREVIOUS,
-                    unit,
                     side,
                     locale
                         .offset_month(view, -1)
@@ -591,7 +806,6 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                     tree,
                     child,
                     NEXT,
-                    unit,
                     side,
                     locale
                         .offset_month(view, month_count(state) as i32)
@@ -620,18 +834,41 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                             .iter()
                             .flatten()
                             .next()
-                            .map(|&day| locale.number(locale.week_number(day)))
+                            .map(|&day| {
+                                // Two digits, in the locale's own.
+                                let week = locale.week_number(day);
+                                let zero = if week < 10 {
+                                    locale.number(0)
+                                } else {
+                                    String::new()
+                                };
+                                zero + &locale.number(week)
+                            })
                             .unwrap_or_default();
-                        tree.set_text(children[0], &number);
+                        let text = tree.get(children[0]).map(|cell| cell.children[0]);
+                        if let Some(text) = text {
+                            tree.set_text(text, &number);
+                        }
                     }
                     for (id, day) in dates.zip(week) {
-                        let mut class =
-                            format!("{DAY} calendar-cell-{side} w-{unit} h-{unit} shrink-0");
+                        let mut class = format!("{DAY} calendar-cell-{side} shrink-0");
                         let mut label = String::new();
                         let mut full = String::new();
                         let mut disabled = true;
                         let mut variant = ButtonVariant::Ghost;
-                        if let Some(day) = *day {
+                        // Days of another month beyond the first or last one
+                        // that can be reached keep their cell, empty.
+                        let reachable = |day: &CalendarDate| {
+                            let shown = locale.offset_month(*day, 0);
+                            shown == Some(month)
+                                || (shown >= locale.offset_month(start, 0)
+                                    && shown <= locale.offset_month(limit, 0))
+                        };
+                        let day = day.filter(reachable);
+                        if day.is_none() {
+                            class.push_str(&format!(" {BLANK}"));
+                        }
+                        if let Some(day) = day {
                             let (_, _, day_of_month) = locale.parts(day);
                             let outside = locale.offset_month(day, 0) != Some(month);
                             class.push_str(&format!(" calendar-date-{}", date_number(day)));
@@ -665,6 +902,15 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                             if selected == Some(day) || end == Some(day) {
                                 variant = ButtonVariant::Primary;
                                 class.push_str(" calendar-selected");
+                                // A range rounds and backs its two ends.
+                                if state["range_mode"] == true {
+                                    if selected == Some(day) {
+                                        class.push_str(" calendar-range-start");
+                                    }
+                                    if end == Some(day) {
+                                        class.push_str(" calendar-range-end");
+                                    }
+                                }
                             } else if selected.is_some_and(|start| start < day)
                                 && end.is_some_and(|end| day < end)
                             {
@@ -673,6 +919,13 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                             }
                         }
                         set_day(tree, id, label, full, disabled, variant, &class);
+                        // An empty cell is nothing to assistive tools.
+                        if day.is_none() {
+                            let hidden = vec![("aria-hidden", "true".to_owned())];
+                            tree.set_presentation(id, ElementAttributes(hidden));
+                        } else if tree.presentation::<ElementAttributes>(id).is_some() {
+                            tree.set_presentation(id, ElementAttributes(Vec::new()));
+                        }
                     }
                 }
                 _ => {}
@@ -702,16 +955,13 @@ fn set_day(
     let _ = tree.set_class(id, class);
 }
 
-fn update_nav(tree: &mut AppTree, id: NodeId, class: &str, unit: u32, side: u32, disabled: bool) {
+fn update_nav(tree: &mut AppTree, id: NodeId, class: &str, side: u32, disabled: bool) {
     let Some(NodeKind::Button(button)) = tree.get(id).map(|node| &node.kind) else {
         return;
     };
     let label = button.label.clone();
     tree.set_button_state(id, &label, disabled);
-    let _ = tree.set_class(
-        id,
-        &format!("{class} calendar-cell-{side} w-{unit} h-{unit} shrink-0"),
-    );
+    let _ = tree.set_class(id, &format!("{class} calendar-cell-{side} shrink-0"));
 }
 
 fn update_picker(tree: &mut AppTree, id: NodeId, index: usize) {
@@ -724,6 +974,7 @@ fn update_picker(tree: &mut AppTree, id: NodeId, index: usize) {
         props["highlighted"] = json!(index);
     }
     tree.set_custom_props(id, &props);
+    fit_picker(tree, id);
 }
 
 fn set_view(state: &mut Value, day: CalendarDate) {
@@ -762,7 +1013,10 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<NodeId> {
     if button.disabled || !is_button(node) {
         return None;
     }
-    let root = ancestor(tree, id, ROOT)?;
+    let root = match tree.binding::<PresetTarget>(id) {
+        Some(target) => target.0,
+        None => ancestor(tree, id, ROOT)?,
+    };
     let (state_id, mut state) = state_for(tree, root)?;
     let locale = locale(&state);
     let view = date(&state["view"])?;
@@ -980,6 +1234,22 @@ mod tests {
             tree.get(date_control(tree, february)).unwrap(),
             "calendar-active"
         ));
+    }
+
+    /// The reference's arrows have the default button's 10 px corners, not a
+    /// small icon button's 8.
+    #[test]
+    fn the_arrows_have_the_corners_of_a_default_button() {
+        let mut app = Mikui::new().child(Calendar::new(day(1)));
+        let tree = app.tree_mut();
+        for arrow in [PREVIOUS, NEXT] {
+            let id = control(tree, arrow);
+            let Some(NodeKind::Button(button)) = tree.get(id).map(|node| &node.kind) else {
+                panic!("{arrow} is a button");
+            };
+            let size = button.details.as_ref().and_then(|details| details.size);
+            assert_eq!(size, Some(ButtonSize::Icon));
+        }
     }
 
     #[test]

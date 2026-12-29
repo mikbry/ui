@@ -153,3 +153,117 @@ fn grouped_trigger_joins_the_correct_edges_in_ltr_rtl_and_vertical_groups() {
     drop(menu);
     host.remove();
 }
+
+async fn frames(count: usize) {
+    for _ in 0..count {
+        let painted = js_sys::Promise::new(&mut |done, _| {
+            web_sys::window()
+                .unwrap()
+                .request_animation_frame(&done)
+                .unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(painted).await.unwrap();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_cut_menu_keeps_its_place_when_scrolled_and_grows_again() {
+    let document = document();
+    let host = document.create_element("div").unwrap();
+    let stylesheet = document.create_element("style").unwrap();
+    stylesheet.set_text_content(Some(DEFAULT_COMPONENT_CSS));
+    host.append_child(&stylesheet).unwrap();
+    document.body().unwrap().append_child(&host).unwrap();
+    let layer = WebDropdownLayer::new(&document).unwrap();
+    let items: Vec<String> = (0..80).map(|at| format!("Item {at}")).collect();
+    let menu = WebDropdown::new(&layer, "Long", Dropdown::builder().items(items).build()).unwrap();
+    host.append_child(&menu.element()).unwrap();
+    let popup: HtmlElement = menu
+        .element()
+        .query_selector("[data-slot=dropdown-content]")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    menu.element()
+        .first_element_child()
+        .unwrap()
+        .unchecked_into::<HtmlElement>()
+        .click();
+    let limit = popup.style().get_property_value("max-height").unwrap();
+    frames(3).await;
+    assert!(popup.scroll_height() > popup.client_height() + 100);
+
+    let events = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&events);
+    let listener = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        seen.set(seen.get() + 1);
+    });
+    popup
+        .add_event_listener_with_callback("scroll", listener.as_ref().unchecked_ref())
+        .unwrap();
+    popup.set_scroll_top(50);
+    frames(5).await;
+    let early = events.get();
+    frames(10).await;
+    assert_eq!(popup.scroll_top(), 50);
+    assert_eq!((early, events.get()), (1, 1), "scroll events");
+
+    popup.style().set_property("max-height", "40px").unwrap();
+    web_sys::window()
+        .unwrap()
+        .dispatch_event(&web_sys::Event::new("resize").unwrap())
+        .unwrap();
+    assert_eq!(
+        popup.style().get_property_value("max-height").unwrap(),
+        limit
+    );
+
+    drop(menu);
+    host.remove();
+}
+
+/// Rows and borders of heights that are not whole leave no rounded-off cut.
+#[wasm_bindgen_test]
+fn a_menu_that_fits_grows_back_to_its_whole_height() {
+    let document = document();
+    let host = document.create_element("div").unwrap();
+    let stylesheet = document.create_element("style").unwrap();
+    host.append_child(&stylesheet).unwrap();
+    document.body().unwrap().append_child(&host).unwrap();
+    let layer = WebDropdownLayer::new(&document).unwrap();
+    let model = Dropdown::builder().items(["One", "Two", "Three"]).build();
+    let menu = WebDropdown::new(&layer, "Short", model).unwrap();
+    host.append_child(&menu.element()).unwrap();
+    let popup: HtmlElement = menu
+        .element()
+        .query_selector("[data-slot=dropdown-content]")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    let trigger: HtmlElement = menu
+        .element()
+        .first_element_child()
+        .unwrap()
+        .unchecked_into();
+    for row in ["20.2px", "20.4px", "20.6px", "20.8px"] {
+        stylesheet.set_text_content(Some(&format!(
+            "{DEFAULT_COMPONENT_CSS} [data-slot=dropdown-content] {{ border: 1px solid; padding: 4.3px; }} \
+             [data-slot=dropdown-content] > * {{ height: {row}; min-height: 0; padding-block: 0; }}"
+        )));
+        trigger.click();
+        let whole = popup.get_bounding_client_rect().height();
+        popup.style().set_property("max-height", "40px").unwrap();
+        web_sys::window()
+            .unwrap()
+            .dispatch_event(&web_sys::Event::new("resize").unwrap())
+            .unwrap();
+        let grown = popup.get_bounding_client_rect().height();
+        assert!((grown - whole).abs() < 0.05, "{row}: {grown}, not {whole}");
+        assert_eq!(popup.scroll_height(), popup.client_height(), "{row}");
+        trigger.click();
+    }
+    drop(menu);
+    host.remove();
+}

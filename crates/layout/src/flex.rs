@@ -1271,7 +1271,7 @@ fn asked_width(
 /// A `Button`'s `w-*`, within its `max-w-*`, as a browser sizes it. `None`
 /// leaves it as wide as its content, or as the side of a square one.
 fn authored_button_width(tree: &AppTree, node: &Node, viewport_width: f32) -> Option<f32> {
-    if square_side(tree, node).is_some() {
+    if square_side(tree, node, viewport_width).is_some() {
         return None;
     }
     let style = &node.resolved.at_viewport(viewport_width);
@@ -1574,7 +1574,7 @@ fn natural_width(
         let width = explicit_width_px(&node.resolved).unwrap_or(0.0);
         return container_cap(tree, id, &node.resolved).map_or(width, |max| width.min(max));
     }
-    if let Some(side) = square_side(tree, node) {
+    if let Some(side) = square_side(tree, node, viewport_width) {
         return side;
     }
     if tree.presentation::<geometry::LayeredBox>(node.id).is_some()
@@ -1947,7 +1947,9 @@ fn min_content_width(
         // whatever width it's given, so its floor is a small fixed
         // minimum, not its (potentially much wider) value/placeholder
         // content width.
-        NodeKind::TextField(_) => TEXT_FIELD_MIN_WIDTH_PX,
+        NodeKind::TextField(field) => measure
+            .text_field_min_width(field, &node.resolved)
+            .unwrap_or(TEXT_FIELD_MIN_WIDTH_PX),
     }
 }
 
@@ -2224,9 +2226,10 @@ fn layout_subtree_inner(
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width = (square_side(tree, node).unwrap_or(avail_width) - pad_x * 2.0
-                + WIDTH_RECOVERY_EPSILON_PX)
-                .max(0.0);
+            let inner_avail_width =
+                (square_side(tree, node, viewport_width).unwrap_or(avail_width) - pad_x * 2.0
+                    + WIDTH_RECOVERY_EPSILON_PX)
+                    .max(0.0);
             let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
             let height = if matches!(
                 node.class.conversation(),
@@ -2277,6 +2280,8 @@ fn layout_subtree_inner(
                 // One that also grows keeps the space its row allots.
                 || (style.flex_grow && class_has_token(node, "w-full"))
                 || (force_width && takes_allotted_width(node, &style, measure))
+                // An equal share is painted whole, as CSS does a flex item.
+                || (force_width && tree.presentation::<geometry::EqualShare>(id).is_some())
             {
                 size.width = avail_width.max(0.0);
             }
@@ -2385,9 +2390,12 @@ fn layer_size(node: &Node) -> Size {
     Size::new(width, height)
 }
 
-fn square_side(tree: &AppTree, node: &Node) -> Option<f32> {
-    tree.presentation::<geometry::Square>(node.id)
-        .map(|size| size.0 as f32)
+fn square_side(tree: &AppTree, node: &Node, viewport_width: f32) -> Option<f32> {
+    let side = tree.presentation::<geometry::Square>(node.id)?.0;
+    let wide = tree
+        .presentation::<geometry::WideSquare>(node.id)
+        .filter(|wide| viewport_width >= wide.from);
+    Some(wide.map_or(side, |wide| wide.side) as f32)
 }
 
 fn button_end_content<'a>(
@@ -2414,7 +2422,7 @@ fn button_layout_size(
     viewport_width: f32,
     width: Option<f32>,
 ) -> Size {
-    if let Some(side) = square_side(tree, node) {
+    if let Some(side) = square_side(tree, node, viewport_width) {
         return Size::new(side, side);
     }
     let mut size = measure
@@ -2587,7 +2595,11 @@ fn layout_container(
     // offers (e.g. a Column's stretch alignment handing every child its
     // own full `inner_width`). When `force_width` is set, the caller has
     // already resolved the width using flex allocation or a sizing cap.
-    let mut box_width = if force_width {
+    // A square View is a cell of exactly its side, as a square control is.
+    let square = square_side(tree, node, viewport_width);
+    let mut box_width = if let Some(side) = square {
+        side
+    } else if force_width {
         avail_width.max(0.0)
     } else {
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
@@ -2653,9 +2665,8 @@ fn layout_container(
     // `avail_height` must win outright over `explicit` instead of the
     // other way around; everything downstream (the budget this box hands
     // its own children below) then derives from that forced size too.
-    let explicit = geometry
-        .height
-        .map(|px| px as f32)
+    let explicit = square
+        .or(geometry.height.map(|px| px as f32))
         .or_else(|| explicit_height_px(style));
     let definite_target = if force_height {
         avail_height
@@ -3156,7 +3167,11 @@ fn table_box_and_budget(
 ) -> (f32, TableColumnPlan, f32) {
     let style = &node.resolved;
     let pad_x = padding_x_px(style);
-    let mut box_width = if force_width {
+    // A square View is a cell of exactly its side, as a square control is.
+    let square = square_side(tree, node, viewport_width);
+    let mut box_width = if let Some(side) = square {
+        side
+    } else if force_width {
         avail_width.max(0.0)
     } else {
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
@@ -3858,6 +3873,11 @@ fn layout_column_children(
                 });
                 return (preferred.min(cap), true);
             }
+            if tree.presentation::<geometry::ContentWidth>(p.id).is_some() {
+                let cap = container_cap(tree, p.id, &resolved).unwrap_or(f32::INFINITY);
+                let content = natural_width(tree, measure, viewport_width, p.id);
+                return (content.min(cap).min(inner_width), true);
+            }
             if let Some(share) = share {
                 let cap = container_cap(tree, p.id, &resolved);
                 return (cap.map_or(share, |max| share.min(max)), true);
@@ -4107,6 +4127,42 @@ fn layout_column_children(
     (out, Size::new(inner_width, cursor_y))
 }
 
+/// Divide the room of the line's [`geometry::EqualShare`] children among them.
+/// A child whose content is wider than its share keeps that width, and the
+/// others share what is left.
+fn share_equally(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    plans: &[ChildPlan],
+    widths: &mut [f32],
+) {
+    let mut open: Vec<usize> = (0..plans.len())
+        .filter(|&i| {
+            tree.presentation::<geometry::EqualShare>(plans[i].id)
+                .is_some()
+        })
+        .collect();
+    let mut room: f32 = open.iter().map(|&i| widths[i]).sum();
+    let content = |i: usize| natural_width(tree, measure, viewport_width, plans[i].id);
+    while !open.is_empty() {
+        let share = room / open.len() as f32;
+        let (wide, rest): (Vec<usize>, Vec<usize>) =
+            open.iter().partition(|&&i| content(i) > share);
+        if wide.is_empty() {
+            for i in rest {
+                widths[i] = share;
+            }
+            return;
+        }
+        for i in wide {
+            widths[i] = content(i);
+            room -= widths[i];
+        }
+        open = rest;
+    }
+}
+
 fn layout_row_children(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
@@ -4143,9 +4199,10 @@ fn layout_row_children(
                 return 0.0;
             }
             let resolved = child.resolved.at_viewport(viewport_width);
-            // Only a box that takes its slot gets a share of the row, and
-            // `w-full` otherwise keeps its content basis here.
-            let shared = p.grow == 0 && (p.allotted || (p.is_view && partial_share(&resolved)));
+            // Only a container or a leaf that takes its slot starts from a
+            // share of the row; `w-full` on any other leaf keeps its content.
+            let shared =
+                p.grow == 0 && (p.allotted || (p.is_view && resolved.width_fraction.is_some()));
             if let Some(share) = shared
                 .then(|| asked_width(child, &resolved, inner_width, measure))
                 .flatten()
@@ -4278,6 +4335,7 @@ fn layout_row_children(
             })
             .collect();
         distribute_main_axis(&line_plans, &mut line_basis, &line_min, &line_max, free);
+        share_equally(tree, measure, viewport_width, &line_plans, &mut line_basis);
 
         let mut line_computed: Vec<ComputedNode> = line_plans
             .iter()
@@ -4344,7 +4402,12 @@ fn layout_row_children(
             }
         };
 
-        let mut cursor_x = leading_x;
+        let end = tree.presentation::<mikui_runtime::view_geometry::JustifyEnd>(node.id);
+        let mut cursor_x = if end.is_some() {
+            remaining.max(0.0)
+        } else {
+            leading_x
+        };
         for (idx, p) in line_plans.iter().enumerate() {
             let w = line_basis[idx];
             let child = std::mem::replace(&mut line_computed[idx], ComputedNode::leaf(Size::ZERO));

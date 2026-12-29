@@ -14,7 +14,7 @@
 //! callback rather than a hardcoded constant — button height/padding are
 //! theme data, not a layout-engine concern.
 
-use mikui_runtime::{ButtonVariant, NodeId, ResolvedStyle, TextProps, TextVariant};
+use mikui_runtime::{ButtonVariant, NodeId, ResolvedStyle, TextFieldProps, TextProps, TextVariant};
 
 use crate::geometry::{Insets, Size};
 
@@ -161,6 +161,12 @@ pub trait LeafMeasure {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured;
+
+    /// The narrowest a text field may shrink to, for a backend whose field
+    /// cannot go below its content. `None` leaves the layout's own floor.
+    fn text_field_min_width(&self, _field: &TextFieldProps, _style: &ResolvedStyle) -> Option<f32> {
+        None
+    }
 
     /// Measure a `Custom` extension node. `mikui-layout` has no registry for
     /// these — it knows only `type_name` + the opaque `props` JSON payload

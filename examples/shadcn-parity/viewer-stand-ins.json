@@ -12,12 +12,6 @@
     "button/button-group": [
       {"part": "Button Group around three groups", "shown": "a plain View", "missing": "a Button Group that takes other groups", "renderers": ["dom", "webgpu"]}
     ],
-    "calendar/presets": [
-      {"part": "Card footer", "shown": "a row of buttons that Calendar draws itself", "missing": "the presets as Buttons of the example in a Card footer", "renderers": ["dom", "webgpu"]}
-    ],
-    "calendar/time": [
-      {"part": "Field", "shown": "a View with a Label", "missing": "nothing in the library: the example does not use Field", "renderers": ["dom", "webgpu"]}
-    ],
     "carousel/demo": [
       {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
     ],

@@ -227,7 +227,7 @@ pub(super) fn paint(
         ) else {
             continue;
         };
-        let rect = from_core_rect(placed);
+        let rect = from_core_rect(placed.rect);
         let mut panel = ctx.theme.panel_style();
         panel.padding =
             Insets::all(pad.min(((rect.size.height - style.line_height_px) / 2.).max(0.)));

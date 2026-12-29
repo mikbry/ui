@@ -20,9 +20,10 @@ pub(crate) struct PreferAbove;
 
 mod anchor;
 mod hover;
+mod position;
 pub(crate) use anchor::{
     aligned_to_trigger, bind_anchor, bind_route, close_anchor, routed_focus, set_anchor_focus,
-    AnchorPlacement, AnchorSpec, PerpendicularFallback,
+    AnchorPlacement, AnchorSpec, CollisionRule,
 };
 pub use anchor::{
     anchor_auto_height, anchor_auto_width, anchored, fit_anchor_width, fit_trigger_width, outputs,
@@ -34,6 +35,7 @@ pub use hover::{
     hover_triggers, immediate_focus, opens_on_press, passive_preview, preview_active,
     preview_on_focus, update_hover_anchor, update_preview, PreviewInput, Previews,
 };
+pub use position::{PanelPosition, Placed, COLLISION_PADDING};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {

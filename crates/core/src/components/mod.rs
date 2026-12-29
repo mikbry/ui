@@ -127,7 +127,7 @@ pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
 pub use button_group::*;
-pub use calendar::Calendar;
+pub use calendar::{Calendar, CalendarPresets};
 pub use card::*;
 pub use carousel::Carousel;
 pub use code_block::CodeBlock;
@@ -410,6 +410,7 @@ impl LoweringRegistry {
         reg.register::<InputButtonGroup>();
         reg.register::<Card>();
         reg.register::<Calendar>();
+        reg.register::<calendar::CalendarPresets>();
         reg.register::<Carousel>();
         reg.register::<CodeBlock>();
         reg.register::<DataTableView>();

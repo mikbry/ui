@@ -269,7 +269,7 @@ mod text {
             ink.frame = frame;
             let [x0, y0, x1, y1] = ink.edges;
             let (at, [x, y]) = (text.rect.origin, self.pixel_ratios);
-            // Two pixels to spare: a small baseline snaps to the pixels, and
+            // Two pixels to spare: a baseline snaps to the pixels, and
             // the sums here round.
             let edges = [
                 (at.x + x0) * x - 2.0,

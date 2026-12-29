@@ -2306,6 +2306,16 @@ impl WgpuApp {
             // loop (rather than ending, via NLL, at this iteration's last
             // use of it) would conflict with that.
             let core = self.core.as_ref().expect("checked Some above");
+            // The scale of the viewport: a host reports its own without a window.
+            let os_scale = match (&self.state, self.last_surface_size) {
+                (Some(state), _) => state.window.scale_factor(),
+                (None, Some((_, _, scale))) => scale,
+                (None, None) => 1.0,
+            };
+            let scale = self.effective_scale_factor_for(os_scale) as f32;
+            if let Some(registry) = self.registry.as_mut() {
+                registry.set_device_pixel_ratio(scale);
+            }
             let registry = self.registry.as_ref().expect("checked Some above");
             let ring = self
                 .core

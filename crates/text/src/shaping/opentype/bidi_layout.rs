@@ -285,6 +285,8 @@ fn layout_wrapped(
         let bytes = line.bytes();
         let visible_end = bytes.start + source[bytes.clone()].trim_end().len();
         let mut line_template = template.clone();
+        // The line's top and its baseline, both.
+        line_template.origin_y_px += index as f32 * spec.line_height_px;
         line_template.line_y_baseline_px += index as f32 * spec.line_height_px;
         let first_run = runs.len();
         let mut line_start = None;

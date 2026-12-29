@@ -2,14 +2,15 @@ use std::time::Duration;
 
 use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, Frameless, ViewGeometry},
+    view_geometry::{ElementAttributes, Frameless, Unbordered, ViewGeometry},
     AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass, TextVariant,
 };
 use serde_json::json;
 
-use crate::geometry::{Rect, Size};
-use crate::overlay::{place_anchored, Anchor, Side};
+use crate::geometry::{Point, Rect, Size};
+use crate::overlay::Side;
 
+use super::overlay::{AnchorAlign, PanelPosition, Placed};
 use super::{overlay, Button, Component, LowerToTree, LoweringRegistry, Text, View};
 pub use crate::headless::preview::{pending_deadline, should_be_open};
 pub use overlay::AnchorSide as HoverCardSide;
@@ -247,6 +248,8 @@ impl HoverCard {
                 draft.set_presentation(panel, ViewGeometry::default());
                 let viewport = draft.push_scroll_area(panel, style.viewport)?;
                 draft.set_presentation(viewport, Frameless);
+            // The panel has a ring, not a border: the scroll area adds no pixel.
+            draft.set_presentation(viewport, Unbordered);
                 part(draft, viewport, "hover-card-viewport");
                 let body = draft.push_view(viewport, style.content)?;
                 draft.set_presentation(
@@ -297,6 +300,7 @@ impl HoverCard {
                 if children.children_len() > 0 {
                     children.lower_to_tree(draft, body, registry)?;
                 }
+                draft.set_presentation(panel, overlay::CollisionRule::Popup);
                 overlay::bind_anchor(
                     draft,
                     root,
@@ -477,13 +481,9 @@ pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
 /// The pinned registry's w-64 default.
 pub const WIDTH: f32 = 256.0;
 
-/// Center with sideOffset=4. Shrink to the larger free side before
-/// flipping so a constrained preview never covers its trigger.
-pub fn placement(anchor: Rect, height: f32, viewport: Size) -> Option<Rect> {
-    const GAP: f32 = 4.0;
-    let above = anchor.origin.y - GAP;
-    let below = viewport.height - anchor.origin.y - anchor.size.height - GAP;
-    let size = Size::new(WIDTH.min(viewport.width), height.min(above.max(below)));
+/// Below the trigger and centred, by the shared collision rule.
+pub fn placement(anchor: Rect, height: f32, viewport: Size) -> Option<Placed> {
+    let size = Size::new(WIDTH.min(viewport.width), height.min(viewport.height));
     if size.width <= 0.0
         || size.height <= 0.0
         || anchor.size.width <= 0.0
@@ -491,13 +491,10 @@ pub fn placement(anchor: Rect, height: f32, viewport: Size) -> Option<Rect> {
     {
         return None;
     }
-    Some(place_anchored(
-        Anchor::Element(anchor),
-        size,
-        Side::Bottom,
-        GAP,
-        viewport,
-    ))
+    let mut position = PanelPosition::new(Side::Bottom, AnchorAlign::Center, 4.0);
+    position.align_offset = mikui_style::hover_card::hover_card().align_offset;
+    position.fallback_axis = true;
+    Some(position.place(anchor, size, Rect::new(Point::ZERO, viewport)))
 }
 
 /// Timing for a single live trigger. The backend supplies monotonic instants
@@ -995,9 +992,15 @@ mod tests {
         use crate::geometry::Point;
         let anchor = Rect::new(Point::new(155., 60.), Size::new(50., 20.));
         let below = placement(anchor, 48., Size::new(360., 150.)).unwrap();
-        assert_eq!(below.origin, Point::new(52., 84.));
+        assert_eq!(below.rect.origin, Point::new(56., 84.));
+        assert_eq!(below.side, Side::Bottom);
+        // No side has room: it keeps its height on the side that lacks less.
         let above = placement(anchor, 96., Size::new(200., 120.)).unwrap();
-        assert_eq!(above, Rect::new(Point::new(0., 0.), Size::new(200., 56.)));
+        assert_eq!(
+            above.rect,
+            Rect::new(Point::new(5., -40.), Size::new(200., 96.))
+        );
+        assert_eq!(above.side, Side::Top);
         assert_eq!(placement(anchor, 96., Size::new(0., 120.)), None);
     }
 }

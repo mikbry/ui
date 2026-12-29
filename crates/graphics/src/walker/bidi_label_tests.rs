@@ -31,8 +31,13 @@ fn system() -> (CompositeTextSystem, FontId) {
     (system, lato)
 }
 
-/// The underlines of an open alert dialog's description link.
-fn underlines(before: &'static str, label: &'static str, after: &'static str) -> usize {
+/// An open alert dialog with a link in its description: what is painted and
+/// the link's underlines.
+fn dialog(
+    before: &'static str,
+    label: &'static str,
+    after: &'static str,
+) -> (crate::Scene, Vec<crate::types::Quad>) {
     let (text_system, lato) = system();
     let mut core = CoreMikui::new().child(
         AlertDialog::new("Delete chat")
@@ -70,15 +75,52 @@ fn underlines(before: &'static str, label: &'static str, after: &'static str) ->
     };
     let registry = WgpuRendererRegistry::with_defaults();
     let painted = walk_app_tree(core.tree(), &registry, &options).unwrap();
-    painted
+    let lines = painted
         .scene
         .primitives
         .iter()
-        .filter(|primitive| {
-            matches!(primitive, Primitive::Quad(quad)
-                if quad.fill == line_color && quad.rect.size.height == 1.0)
+        .filter_map(|primitive| match primitive {
+            Primitive::Quad(quad) if quad.fill == line_color && quad.rect.size.height == 1.0 => {
+                Some(*quad)
+            }
+            _ => None,
         })
-        .count()
+        .collect();
+    (painted.scene, lines)
+}
+
+fn underlines(before: &'static str, label: &'static str, after: &'static str) -> usize {
+    dialog(before, label, after).1.len()
+}
+
+/// The line stands two pixels under the row the description's glyphs stand on.
+#[test]
+fn a_link_underline_keeps_its_distance_from_the_painted_glyphs() {
+    let (scene, lines) = dialog("View ", "Settings", " now.");
+    let description = scene
+        .primitives
+        .iter()
+        .find(|p| matches!(p, Primitive::Text(text) if text.content == "View Settings now."))
+        .expect("the description");
+    let (system, lato) = system();
+    let glyph = crate::slug_text::expand_slug_text(
+        std::slice::from_ref(description),
+        Some(lato),
+        None,
+        None,
+        HintingMode::None,
+        1.0,
+        &system,
+        &mut SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
+    )
+    .into_iter()
+    .find_map(|p| match p {
+        Primitive::SlugGlyph(glyph) => Some(glyph.origin_px[1]),
+        _ => None,
+    })
+    .expect("a glyph");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].rect.origin.y, glyph.round() + 2.0);
 }
 
 #[test]

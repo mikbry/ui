@@ -105,7 +105,7 @@ fn range_label(start: CalendarDate, end: CalendarDate) -> String {
 
 fn note(date: CalendarDate) -> String {
     format!(
-        "Your post will be published on {}.",
+        r#"Your post will be published on <span class="font-medium">{}</span>."#,
         format_picker_date(date, false, true)
     )
 }
@@ -147,7 +147,11 @@ fn basic() -> View {
     column(
         "w-44",
         "Date",
-        trigger(Example::Basic, "Pick a date", "w-full justify-start"),
+        trigger(
+            Example::Basic,
+            "Pick a date",
+            "w-full justify-start font-normal",
+        ),
     )
 }
 
@@ -159,7 +163,7 @@ fn range() -> View {
         trigger(
             Example::Range,
             &range_label(start, end),
-            "w-full justify-start",
+            "w-full justify-start font-normal",
         ),
     )
 }
@@ -168,22 +172,28 @@ fn dob() -> View {
     column(
         "w-44",
         "Date of birth",
-        trigger(Example::Dob, "Select date", "w-full justify-start"),
+        trigger(
+            Example::Dob,
+            "Select date",
+            "w-full justify-start font-normal",
+        ),
     )
 }
 
 fn editor(kind: Example, label: &str, value: &str, placeholder: &str, class: &str) -> View {
     let id = kind.input_id().expect("text date picker");
-    let group = InputGroup::new(TextField::new(value).id(id).placeholder(placeholder)).action(
-        InputGroupAlign::InlineEnd,
-        Button::new("")
-            .accessible_name("Select date")
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconXs)
-            .icon(ButtonIconPosition::Start, document(CALENDAR))
-            .class(format!("date-picker-example date-picker-{}", kind.id()))
-            .on_press(|| {}),
-    );
+    let group = InputGroup::new(TextField::new(value).id(id).placeholder(placeholder))
+        .nova()
+        .action(
+            InputGroupAlign::InlineEnd,
+            Button::new("")
+                .accessible_name("Select date")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .icon(ButtonIconPosition::Start, document(CALENDAR))
+                .class(format!("date-picker-example date-picker-{}", kind.id()))
+                .on_press(|| {}),
+        );
     View::new()
         .class(format!("flex flex-col gap-2 {class}"))
         .child(
@@ -205,13 +215,24 @@ fn input() -> View {
     )
 }
 
-// The reference's row: its date field takes what the browser's own time field
-// leaves. That one is 124 px wide with a 12-hour clock, less with 24 hours.
+// The reference's row: a full-width field and a `w-32` one, which both shrink.
 fn time() -> View {
+    let field = TextField::new("10:30:00")
+        .kind(TextFieldKind::Time)
+        .id("time-picker-optional")
+        // The reference's text is larger below `md`.
+        .class("w-full h-8 max-md:text-[1rem]");
+    // The canvas paints no AM or PM, but its column stops shrinking where the
+    // browser's field does, which has them with a 12-hour clock.
+    #[cfg(any(test, feature = "webgpu-canvas"))]
+    let field = View::new()
+        .class("w-full flex flex-col")
+        .child(field)
+        .child(View::new().class(super::viewer_browser_widths::TIME));
     View::new()
         .class("w-full max-w-80 flex gap-5")
         .child(column(
-            "flex-1 min-w-0",
+            "w-full",
             "Date",
             trigger(
                 Example::Time,
@@ -221,18 +242,13 @@ fn time() -> View {
         ))
         .child(
             View::new()
-                .class("w-31 shrink-0 flex flex-col gap-2")
+                .class("w-32 flex flex-col gap-2")
                 .child(
                     Label::new("Time")
                         .class("text-sm leading-snug font-medium")
                         .for_id("time-picker-optional"),
                 )
-                .child(
-                    TextField::new("10:30:00")
-                        .kind(TextFieldKind::Time)
-                        .id("time-picker-optional")
-                        .class("w-full h-8"),
-                ),
+                .child(field),
         )
 }
 
@@ -245,8 +261,10 @@ fn natural_language() -> View {
         "w-full max-w-80",
     )
     .child(
-        Text::new(note(today().checked_add_days(2).expect("near-future date")))
-            .class("date-picker-note px-1 text-sm text-muted-foreground"),
+        Text::from_markup(&note(
+            today().checked_add_days(2).expect("near-future date"),
+        ))
+        .class("date-picker-note px-1 text-sm text-muted-foreground"),
     )
 }
 
@@ -379,8 +397,8 @@ mod host {
             }
             Example::Dob | Example::Time | Example::Natural => {
                 let years = CalendarRange::new(
-                    CalendarDate::new(1920, 1, 1).unwrap(),
-                    today.checked_add_months(120).unwrap(),
+                    CalendarDate::new(today.year().saturating_sub(100).max(1), 1, 1).unwrap(),
+                    CalendarDate::new(today.year(), 12, 31).unwrap(),
                 )
                 .unwrap();
                 calendar = calendar.caption_dropdown(years);
@@ -440,6 +458,9 @@ mod host {
             _ => (DatePickerAlign::Start, 4.0),
         };
         picker.set_placement(align, gap)?;
+        if example == Example::Input {
+            picker.set_align_offset(-8.0)?;
+        }
         if matches!(
             locale(example),
             CalendarLocale::Arabic | CalendarLocale::Hebrew
@@ -569,7 +590,7 @@ mod host {
                     }
                 }
                 if let Some((note, summary)) = note.zip(summary.as_ref()) {
-                    summary.set_text_content(Some(note));
+                    summary.set_inner_html(note);
                 }
             });
             let (mut owner, update) = mount(&document, &layer, example, Some(trigger), publish)?;
