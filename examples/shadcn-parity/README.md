@@ -626,8 +626,8 @@ itself scrolls.
 ### Slider
 
 The core `Slider` is built from the reference's parts, and the layout engine
-places them as `slider-positions.json` has them. The DOM renderer draws and
-drives it; canvas, graphics and native windows are to follow. `slider.spec.json` and
+places them as `slider-positions.json` has them. The DOM, Graphics and canvas
+renderers draw and drive it from the measured values. `slider.spec.json` and
 `slider-positions.cases.json` hold what the reference shows, and the generator
 writes `measured/shadcn_nova/slider.rs` and the `.slider-*` rules. Sizes that
 layout decides (the length of the root, control and track, and of the range)
@@ -640,8 +640,14 @@ the same cases and steps and compares. One difference is expected: the reference
 start value that is off its step (33 with step 10) where ours snaps it.
 
 `node measured/verify.mjs slider` compares every state and position on the DOM
-and on the canvas.
-Ours shows the hover ring for keyboard focus.
+and on the canvas; `slider-cells.mjs` reads the canvas's states, at one and two
+device pixels to a CSS pixel. `node verify-slider.mjs` drives the viewer's
+Slider examples in all three panes. Ours shows the hover ring for keyboard
+focus.
+
+To assistive technology each thumb is a slider: a hidden range input on the DOM
+and the canvas, and on macOS an element with increment and decrement. Linux and
+Windows read its value and cannot set it.
 
 What the reference does:
 
@@ -752,7 +758,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
-| [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
+| [slider](#slider-recipe) | `Slider`, with [measured values](#slider) | Yes | Yes | Yes | Yes |
 | switch | [`Switch`](../../crates/core/src/components/switch.rs), with [measured values](#measured-components-1367) | Yes | Yes | Yes | Yes |
 | toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs` (#662) | Yes | Yes | Yes | Yes |
@@ -917,8 +923,8 @@ Qualifications and evidence:
   behavior. The historical comparison fixture still uses `Toggle::checked`,
   which is the same control, and the required
   single selection in `SegmentedSelect`. The interactive catalogue exercises
-  the separate pressed button and group recipes below. Native Slider supports
-  pointer and keyboard input. Canvas Slider still has pointer handling only.
+  the separate pressed button and group recipes below. Slider takes
+  pointer and keyboard input in the DOM, on the canvas and in native windows.
   In the DOM `Select::new()` is the reference's Select ([measured](#select)) and
   `Select::native` the browser's `<select>`. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -1006,8 +1012,8 @@ The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
 values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
 in steps of one. The first starts at 60 and the disabled one stays at 30.
 
-- **Native WGPU and DOM** — the elements are not yet drawn from the measured
-  values.
+- **Native WGPU and DOM** — the elements are drawn from the
+  [measured values](#slider).
 - **Console** — page down to **Inputs → Slider** or use `--slider`.
   Left and Right adjust the enabled row. Up and Down navigate.
 
@@ -2416,7 +2422,7 @@ with no browser, as part of `cargo test --workspace`.
 | Scroll Area focus ring once `Tab`-reached (#353, fixed by #387, ring technique updated by #394) | Visible — paints a themed `--ring`-colored ring via the `:where(.scroll-area:focus-visible)` rule in `DEFAULT_COMPONENT_CSS` (`crates/web/styles.css`), the same `border-color` + `0 0 0 3px` box-shadow ring at 50% opacity recipe `.text-field:focus-visible` uses, plus a transparent `2px solid` `outline` (invisible normally, a required fallback for `forced-colors: active`/Windows High Contrast, which strips `box-shadow` entirely — not `outline: none`, which would leave keyboard users there with no focus indicator at all). #387 originally gave this rule a solid, fully-opaque 2px `outline`; #394 switched both `.scroll-area` and `.text-field` from that `outline` recipe to the translucent box-shadow ring (keeping a transparent outline alongside it), since a solid opaque outline reads visibly darker/heavier than shadcn's `ring-ring/50`. Previously this row documented the browser's own default blue outline painting instead, since `.scroll-area` carried no override at all. The underlying `Tab`-reachability mechanism (confirmed via a real screenshot in the row above) is unchanged — only the ring's technique/color changed — but this specific row hasn't been re-verified with a fresh `Tab`-plus-screenshot walk since #394 landed; treat it as expected-from-the-CSS-change until that re-capture happens. | Not visible, despite `scroll-area-viewport` carrying `focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1` in its own pinned class string — confirmed via the same real-`Tab`-plus-screenshot method: the box looks identical to its unfocused state. `getComputedStyle`/`:matches(':focus-visible')` read back inconsistently for this specific focus path in headless Chrome (even on elements a real screenshot confirms *do* show a ring), so this row is screenshot-verified, not computed-style-verified. Likely cause: real Radix sets its own explicit `tabIndex` on the mounted viewport at runtime (Chromium's focus-visible heuristic treats an explicitly-tabindexed keyboard focus differently than the browser's own native scroller-focusability fallback this static reproduction falls back to) — not visible in `scroll-area.tsx`'s own source, so not something this fixture's "pin the file's own JSX verbatim" approach would ever reproduce without running real Radix. **Net effect of #387**: this reference pane's own blank ring is unrelated to and unaffected by #387's mikui-web-side fix, so the two panes now diverge on this row — mikui-web paints a visible themed ring, this reference pane still paints none — the opposite of #387's goal of visually matching this pane. Re-verify both sides together on the next screenshot-capture run before treating this as settled. |
 | Badge DOM structure/CSS (#580/#598) | `<span class="badge badge-{variant}[ badge-sm]">` — variant color recipes live in this fixture's own `mikui.css` (`crates/web/src/render.rs`'s own doc: application-level, not library-level). Computed-style verified: zero `compare-computed-styles.mjs` mismatches across all 6 variants and all 8 theme/width/focus combinations, including the `line-height: calc(1/.75)` and `border-radius: calc(infinity * 1px)` formulas Tailwind v4's `text-xs`/`rounded-full` utilities actually compile to (not `9999px` — a literal `9999px` and `calc(infinity * 1px)` report as different `getComputedStyle` values despite rendering identically). | `<span data-slot="badge" data-variant="{variant}" class="{cva output}">` (`badge.tsx`). `dark:bg-destructive/60` gives the `destructive` variant a softer fill in dark mode; mirrored on the mikui side via `color-mix(in oklab, var(--destructive) 60%, transparent)`. |
 | Switch DOM structure (**structural difference**, #580/#598 — not expected to converge) | `<input type="checkbox" class="switch" role="switch">`, with a `<label>` around it only when the control has its own text. A native checkbox drives the interaction, and a pseudo-element draws the thumb, so `switch (#580/#598)` stays in `NOT_COMPARABLE`; `measured/verify.mjs` compares it instead (#1367). | `<button type="button" role="switch" aria-checked="…" data-state="checked"\|"unchecked" data-slot="switch">` wrapping a `<span data-slot="switch-thumb">` (`switch.tsx`) — Radix's track/thumb split, no native form control involved at all (the hidden form-bubble `<input>` Radix mounts only while `isFormControl` is true unmounts itself once `button.closest('form')` resolves `null`, which it always does here — no `<form>` ancestor). |
-| Slider DOM structure (**structural difference**, #580/#598 — not expected to converge) | `<input type="range" class="slider">` — a real native range input; same native-widget-chrome reasoning as Switch/Toggle above, so `slider (#580/#598)` is listed in `NOT_COMPARABLE`. | `<span data-slot="slider">` wrapping Track/Range spans plus an absolutely-positioned Thumb wrapper (`slider.tsx`) whose `left: calc({percent}% + {offset}px)` uses Radix's own `getThumbInBoundsOffset` formula: `halfWidth - (halfWidth * percent / 50)` for `direction=1`/ltr, where `halfWidth` is half the thumb's own width (`size-4` = 16px, so `halfWidth = 8`). This fixture's two sliders (`value=60`/`100`, `value=30`/`100` disabled) resolve to `offset = 8 - 9.6 = -1.6px` and `offset = 8 - 4.8 = 3.2px` respectively — see `shadcn.html`'s own comment at the slider row for the full derivation. |
+| Slider DOM structure (**structural difference**, #580/#598 — not expected to converge) | A `<div class="slider-root w-full" data-slot="slider">` with its control, track, range and thumbs, each thumb holding a visually hidden `<input type="range">`. These are not paired with this page's static markup, so `slider (#580/#598)` is listed in `NOT_COMPARABLE`; `measured/verify.mjs slider` compares them with the reference. | `<span data-slot="slider">` wrapping Track/Range spans plus an absolutely-positioned Thumb wrapper (`slider.tsx`) whose `left: calc({percent}% + {offset}px)` uses Radix's own `getThumbInBoundsOffset` formula: `halfWidth - (halfWidth * percent / 50)` for `direction=1`/ltr, where `halfWidth` is half the thumb's own width (`size-4` = 16px, so `halfWidth = 8`). This fixture's two sliders (`value=60`/`100`, `value=30`/`100` disabled) resolve to `offset = 8 - 9.6 = -1.6px` and `offset = 8 - 4.8 = 3.2px` respectively — see `shadcn.html`'s own comment at the slider row for the full derivation. |
 | ToggleGroup DOM structure/CSS (#580/#598) | `<div class="segmented-select[ extraclass]" role="radiogroup"><button class="segmented-select-option" role="radio" aria-checked="…" [disabled]>text</button>…</div>`. Computed-style verified: zero `compare-computed-styles.mjs` mismatches for every item across all 8 combinations, once `crates/web/styles.css`'s `.segmented-select-option` rule was corrected to match real `toggleVariants`' `size="default"` box model (`height: 2.25rem; padding: 0 0.75rem; font-size: 0.875rem; line-height: calc(1.25/.875)` — previously had unwanted vertical padding and an inherited, not explicit, font-size). | `<div data-slot="toggle-group" role="group" data-spacing="0">` wrapping `<button data-slot="toggle-group-item" role="radio" aria-checked="…" data-state="on"\|"off">` (`toggle-group.tsx`). No `data-variant`/`data-size` attributes anywhere: both are plain destructured props with no default value, so when this fixture never passes them they come through as `undefined` and React omits the attribute entirely — confirmed by reading the real Radix dist, not assumed. `role="group"` on the root (not `"radiogroup"`); items get `role="radio"` with **no** `aria-pressed` at all (`ToggleGroupItemImpl`'s own `aria-pressed: void 0` cancels the base `Toggle` primitive's `aria-pressed={pressed}` — confirmed via reading `radix-ui-react-toggle`'s dist). |
 | Dropdown/Select/Combobox trigger row (#271, deliberately not compared) | `shadcn_parity::menu_triggers()`: three plain outline buttons ("Dropdown"/"Select an option"/"Search options"), no `parity-*` marker class, no `data-slot`/structural pairing with `shadcn.html` at all. | No counterpart in `shadcn.html` — this row does not exist on the reference pane. A pinned source exists for all three (`select.tsx`/`dropdown-menu.tsx`/`combobox.tsx` are each single registry files at this fixture's pinned commit) and #580 already proved `NodeKind::Custom` + per-backend-renderer + vendored-markup treatment doesn't need a dedicated `NodeKind`, so this is not a "can't be done" row — #580's own CHANGELOG entry deferred this exact component family's full treatment until after #271 (this PR) landed. Not built here; see `menu_triggers()`'s own doc comment. |
 
