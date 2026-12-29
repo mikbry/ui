@@ -45,17 +45,25 @@ impl Drop for Page {
 
 impl Page {
     fn new(view: impl Component + 'static) -> Self {
+        Self::styled(
+            view,
+            concat!(
+                include_str!("../styles.css"),
+                ".w-full{width:100%}",
+                ".slider-control[data-orientation=vertical]{height:200px}",
+            ),
+        )
+    }
+
+    /// With `css` as the page's only stylesheet.
+    fn styled(view: impl Component + 'static, css: &str) -> Self {
         let doc = document();
         let host = doc.create_element("div").unwrap();
         host.set_id("app");
         host.set_attribute("style", "width:320px;height:240px")
             .unwrap();
         let style = doc.create_element("style").unwrap();
-        style.set_text_content(Some(concat!(
-            include_str!("../styles.css"),
-            ".w-full{width:100%}",
-            ".slider-control[data-orientation=vertical]{height:200px}",
-        )));
+        style.set_text_content(Some(css));
         doc.head().unwrap().append_child(&style).unwrap();
         doc.body().unwrap().append_child(&host).unwrap();
         let app = mikui_web::prelude::Mikui::new().unwrap();
@@ -452,4 +460,83 @@ fn in_a_scrolled_right_to_left_parent_the_pointer_still_finds_its_place() {
     assert_eq!(page.values(), ["70"]);
     assert!((centre(&thumb) - x).abs() < 1.5, "{} {x}", centre(&thumb));
     slider_pointer(&control, "pointerup", x, y, "mouse");
+}
+
+fn computed(element: &Element, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(element)
+        .unwrap()
+        .unwrap()
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// The opt-in stylesheet is opt-in: without it a slider is drawn and dragged.
+#[wasm_bindgen_test]
+fn without_the_stylesheet_a_slider_is_drawn_and_takes_the_pointer() {
+    // In a block, and in a flex row, where nothing gives it a width.
+    for css in ["", "[data-mikui-root]{display:flex}"] {
+        let page = Page::styled(percent(100.0).value(20.0), css);
+        // `element_from_point` finds nothing outside the viewport.
+        page.host.scroll_into_view();
+        let control = page.one(".slider-control");
+        let track = page.one(".slider-track");
+        let thumb = page.one(".slider-thumb");
+        let rail = track.get_bounding_client_rect();
+        assert_eq!((rail.width(), rail.height()), (320., 4.), "{css}");
+        for part in [&track, &page.one(".slider-range"), &thumb] {
+            let fill = computed(part, "background-color");
+            assert_ne!(fill, "rgba(0, 0, 0, 0)", "{}", part.class_name());
+        }
+        assert_eq!(computed(&thumb, "border-top-width"), "1px");
+        let knob = thumb.get_bounding_client_rect();
+        assert_eq!((knob.width(), knob.height()), (12., 12.));
+        let (x, y) = at(&control, 0.2, false);
+        assert!((knob.left() + 6. - x).abs() < 1., "{} {x}", knob.left());
+        assert!((knob.top() + 6. - y).abs() < 1., "{} {y}", knob.top());
+        // The page itself finds the control under the pointer.
+        let (x, y) = at(&control, 0.7, false);
+        let hit = document()
+            .element_from_point(x as f32, y as f32)
+            .expect("something under the pointer");
+        assert!(control.contains(Some(&hit)), "{}", hit.class_name());
+        slider_pointer(&hit, "pointerdown", x, y, "mouse");
+        slider_pointer(&control, "pointerup", x, y, "mouse");
+        assert_eq!(page.values(), ["70"], "{css}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn without_the_stylesheet_a_vertical_slider_has_a_height() {
+    let page = Page::styled(
+        percent(100.0)
+            .value(20.0)
+            .orientation(SliderOrientation::Vertical),
+        "",
+    );
+    page.host.scroll_into_view();
+    let control = page.one(".slider-control");
+    let rail = page.one(".slider-track").get_bounding_client_rect();
+    assert_eq!((rail.width(), rail.height()), (4., 160.));
+    let (x, y) = at(&control, 0.75, true);
+    let hit = document()
+        .element_from_point(x as f32, y as f32)
+        .expect("something under the pointer");
+    slider_pointer(&hit, "pointerdown", x, y, "mouse");
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+    assert_eq!(page.values(), ["75"]);
+}
+
+/// The fallback loses to every other rule, in a layer or not.
+#[wasm_bindgen_test]
+fn any_rule_of_the_page_wins_over_the_fallback() {
+    let page = Page::styled(
+        percent(100.0).value(20.0),
+        "@layer mikui-defaults{:where(.slider-track){background-color:rgb(1,2,3)}}
+         :where(.slider-range){background-color:rgb(4,5,6)}",
+    );
+    let fill = |part| computed(&page.one(part), "background-color");
+    assert_eq!(fill(".slider-track"), "rgb(1, 2, 3)");
+    assert_eq!(fill(".slider-range"), "rgb(4, 5, 6)");
 }

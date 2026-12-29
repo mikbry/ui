@@ -12,8 +12,38 @@ pub(super) use mikui_core::components::slider::part;
 const HIDDEN: &str = "position:absolute;top:0;left:0;width:100%;height:100%;margin:-1px;\
     padding:0;border:0;overflow:hidden;white-space:nowrap;clip-path:inset(50%);pointer-events:none";
 
-/// Whether the stylesheet alone draws this node: the values the tree has for
-/// other renderers are not written inline.
+const FALLBACK_STYLE_ID: &str = "mikui-slider-fallback-style";
+
+/// The generated Slider rules of `styles.css`, in a layer of their own. A test
+/// below holds the two together.
+const FALLBACK_CSS: &str = include_str!("slider_fallback.css");
+
+/// What the page's utility classes and the rest of `styles.css` add: a slider
+/// in a flex row has no width without its `w-full`, and reduced motion.
+const FALLBACK_EXTRAS: &str = "@layer mikui-slider-fallback{\
+    :where([data-mikui-root] :is(.slider-root,.slider-control).w-full){width:100%}\
+    :where(:root[data-mikui-reduced-motion] [data-mikui-root] .slider-thumb){transition-property:none}}";
+
+/// Draw sliders on a page that does not load the opt-in stylesheet. The rules
+/// are in a layer, and that layer is the document's first, so the stylesheet
+/// and any rule of the page win; see `ensure_transformable_box`.
+pub(super) fn ensure_fallback_stylesheet(document: &Document) -> Result<(), JsValue> {
+    if document.get_element_by_id(FALLBACK_STYLE_ID).is_some() {
+        return Ok(());
+    }
+    let head = document
+        .head()
+        .ok_or_else(|| JsValue::from_str("document has no <head> for the slider's styles"))?;
+    let style = document.create_element("style")?;
+    style.set_id(FALLBACK_STYLE_ID);
+    style.set_text_content(Some(&format!("{FALLBACK_CSS}{FALLBACK_EXTRAS}")));
+    head.insert_before(&style, head.first_child().as_ref())?;
+    Ok(())
+}
+
+/// Whether stylesheets alone draw this node, the opt-in one or the fallback:
+/// the values the tree has for other renderers are not written inline, where
+/// they would win over the rules for hover, press and focus.
 pub(super) fn styled(tree: &AppTree, id: NodeId) -> bool {
     part(tree, id).is_some()
 }
@@ -160,4 +190,22 @@ pub(super) fn sync(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_fallback_is_the_stylesheets_generated_block() {
+        let end = "/* generated: slider, end */";
+        let block = crate::DEFAULT_COMPONENT_CSS
+            .split_once("/* generated: slider, start */")
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map(|(rules, _)| format!("/* generated: slider, start */{rules}{end}"))
+            .unwrap();
+        assert_eq!(
+            super::FALLBACK_CSS.trim_end(),
+            block.replace("@layer mikui-defaults {", "@layer mikui-slider-fallback {"),
+            "copy the generated block of styles.css to slider_fallback.css, in its own layer"
+        );
+    }
 }

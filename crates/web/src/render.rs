@@ -627,9 +627,15 @@ fn render_node(
                     element_presentation::surface(&el, surface)?;
                 }
             }
-            if slider::part(tree, id) == Some(mikui_core::components::slider::SliderPart::Thumb) {
+            match slider::part(tree, id) {
+                Some(mikui_core::components::slider::SliderPart::Root) => {
+                    slider::ensure_fallback_stylesheet(document)?;
+                }
                 // Before the Field's part, which names the input it finds.
-                slider::add_input(document, &el)?;
+                Some(mikui_core::components::slider::SliderPart::Thumb) => {
+                    slider::add_input(document, &el)?;
+                }
+                _ => {}
             }
             if let Some(hover) = tree.presentation::<mikui_style::element::HoverForeground>(id) {
                 el.set_attribute("data-mikui-hover-foreground", "")?;
