@@ -59,21 +59,22 @@ async function verifyCanvas(cdp, width, theme) {
   const context = `webgpu ${width}px ${theme}`;
   const {wheel, key} = await input(cdp);
   const probe = name => evaluate(cdp, `import('./pkg-canvas/shadcn_parity.js').then(m => String(m.${name}()))`, {awaitPromise: true});
-  const offset = async () => Number(await probe('debug_scroll_offset_sum'));
+  const area = async example => JSON.parse(await probe('debug_example_controls'))
+    .find(part => part.kind === 'scroll-area' && part.example === example);
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 1200, deviceScaleFactor: 1, mobile: false});
   await delay(350);
   await wheel(width / 2, 172, 0, 100);
-  assert.equal(await offset(), 100, context + ' vertical wheel');
-  // Known gap: the canvas host scrolls a ScrollArea on one axis only.
+  assert.equal((await area('demo')).offset, 100, context + ' vertical wheel');
   await wheel(width / 2, 560, 100, 0);
-  assert.equal(await offset(), 100, context + ' horizontal wheel');
+  const x = (await area('horizontal-demo')).offsetX;
+  assert.notEqual(x, null, context + ' horizontal wheel: the canvas states no x offset');
+  assert.equal(x, 100, context + ' horizontal wheel');
   await wheel(width / 2, 1040, 0, 100);
-  assert.equal(await offset(), 200, context + ' RTL wheel');
+  assert.equal((await area('rtl')).offset, 100, context + ' RTL wheel');
   await key('Tab');
   assert.equal(await probe('debug_focused_control'), 'ScrollArea', context + ' focus');
-  // The focused area is the first one; assert its own offset, not the sum.
-  const focused = async () => Number(JSON.parse(await probe('debug_example_controls'))
-    .find(part => part.kind === 'scroll-area' && part.example === 'demo').offset);
+  // The focused area is the first one.
+  const focused = async () => Number((await area('demo')).offset);
   const before = await focused();
   await key('PageDown');
   assert.ok(await focused() > before, context + ' PageDown scrolls the focused area');
