@@ -52,6 +52,13 @@ impl CanvasSliders {
     pub(super) fn element(&self, id: NodeId) -> Option<&HtmlInputElement> {
         self.thumbs.get(&id).map(|proxy| &proxy.element)
     }
+
+    /// Whether `element` is an input of this canvas, and not of another one.
+    pub(super) fn holds(&self, element: &Element) -> bool {
+        self.thumbs
+            .values()
+            .any(|proxy| element == proxy.element.unchecked_ref::<Element>())
+    }
 }
 
 impl CanvasApp {
