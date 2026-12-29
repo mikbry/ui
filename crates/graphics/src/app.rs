@@ -5754,7 +5754,7 @@ impl WgpuApp {
                 }
             }
         }
-        self.scroll_rect_into_view(&areas, target_rect)
+        self.scroll_rect_into_view(target, &areas, target_rect)
     }
 
     /// The shared scroll-adjustment loop [`WgpuApp::scroll_into_view`] and
@@ -5766,10 +5766,20 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn scroll_rect_into_view(
         &mut self,
+        target: NodeId,
         areas: &[(NodeId, crate::types::Rect)],
         mut target_rect: crate::types::Rect,
     ) -> bool {
-        let mut changed = false;
+        let moved_x = match &self.core {
+            Some(core) => {
+                let core = core.borrow();
+                self.scroll_model(core.tree())
+                    .reveal_x(target, target_rect, |_| true)
+            }
+            None => Vec::new(),
+        };
+        let mut changed = !moved_x.is_empty();
+        self.interaction.scroll_offsets_x.extend(moved_x);
         for &(scroll_id, outer_rect) in areas {
             // #513 review round 8: `outer_rect` (from `self.scroll_areas`)
             // is the box's own border box — `target_rect` (from
@@ -5881,7 +5891,7 @@ impl WgpuApp {
         else {
             return false;
         };
-        self.scroll_rect_into_view(&areas, option_rect)
+        self.scroll_rect_into_view(select_id, &areas, option_rect)
     }
 
     /// Decide and apply a mouse click's consequence for
@@ -6575,6 +6585,9 @@ impl WgpuApp {
         let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
             return false;
         };
+        if let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) = physical_key {
+            return self.apply_arrow_x(scroll_id, code == KeyCode::ArrowRight);
+        }
         // #513 review round 8: clamps against the border-inset viewport
         // height, matching `apply_scroll_offsets`'s own authoritative
         // scroll limit — `rect` alone (the outer box) used to let Page/
@@ -6623,6 +6636,31 @@ impl WgpuApp {
         self.interaction
             .scroll_offsets
             .insert(scroll_id, new_offset);
+        true
+    }
+
+    /// Left and Right, for the area that takes Up and Down. A shortcut and a
+    /// text field keep them.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_arrow_x(&mut self, area: NodeId, right: bool) -> bool {
+        if self.alt_held || self.ctrl_held || self.cmd_held || self.shift_held {
+            return false;
+        }
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let offset = {
+            let core = core.borrow();
+            if core.tree().focused_text_field().is_some() {
+                return false;
+            }
+            self.scroll_model(core.tree())
+                .arrow_x(area, right, WHEEL_LINE_HEIGHT_PX)
+        };
+        let Some(offset) = offset else {
+            return false;
+        };
+        self.interaction.scroll_offsets_x.insert(area, offset);
         true
     }
 
@@ -14390,6 +14428,9 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     mod scroll_bar_input;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod scroll_keys;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

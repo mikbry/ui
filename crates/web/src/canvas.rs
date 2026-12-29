@@ -3217,7 +3217,8 @@ impl CanvasApp {
         if self.in_list(target) {
             return false;
         }
-        let horizontally_revealed = self.reveal_attachment_child(target);
+        let attachment_moved = self.reveal_attachment_child(target);
+        let horizontally_revealed = attachment_moved.is_some();
         let areas = self.ancestor_scroll_areas(target);
         if areas.is_empty() {
             return horizontally_revealed;
@@ -3230,6 +3231,10 @@ impl CanvasApp {
         else {
             return horizontally_revealed;
         };
+        // The layouts are from before an attachment row moved.
+        let mut moved_rect = target_rect;
+        moved_rect.origin.x += attachment_moved.unwrap_or(0.0);
+        let revealed_x = self.reveal_x(target, moved_rect);
         let viewports: Vec<(NodeId, Rect)> = areas
             .into_iter()
             .map(|(scroll_id, outer_rect)| {
@@ -3252,7 +3257,8 @@ impl CanvasApp {
             target_rect,
             &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
-        ) || horizontally_revealed
+        ) || revealed_x
+            || horizontally_revealed
     }
 
     /// Scroll every ancestor `ScrollArea` of `select_id` just far enough
@@ -3296,6 +3302,7 @@ impl CanvasApp {
         } else {
             select_highlighted_option_rect(select_rect, highlighted)
         };
+        let revealed_x = self.reveal_x(select_id, option_rect);
         let viewports: Vec<(NodeId, Rect)> = areas
             .into_iter()
             .map(|(scroll_id, outer_rect)| {
@@ -3318,7 +3325,7 @@ impl CanvasApp {
             option_rect,
             &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
-        )
+        ) || revealed_x
     }
 
     /// Click-to-focus/blur a canvas `TextField` (#372): applies
@@ -4399,7 +4406,8 @@ impl CanvasApp {
         // arrow/Page keys — a `<div tabindex="0">` with no keyboard
         // behavior behind it, and the event would otherwise fall through
         // unconsumed to the browser's own native page-scroll default.
-        if self.apply_key_to_scroll_area(&key) {
+        let plain = !(event.shift_key() || event.ctrl_key() || event.meta_key() || event.alt_key());
+        if self.apply_key_to_scroll_area(&key, plain) {
             event.prevent_default();
             self.rebuild_and_render();
         } else if self.overlay_modal_open()
@@ -5240,7 +5248,7 @@ impl CanvasApp {
     /// past) the real max offset the next rebuild would then clamp to
     /// anyway — the same #513 review round 8 bug the native walker fixed,
     /// never ported to this consumer.
-    fn apply_key_to_scroll_area(&mut self, key: &Key) -> bool {
+    fn apply_key_to_scroll_area(&mut self, key: &Key, plain: bool) -> bool {
         // A modal can focus a choice inside a viewport without its own Tab
         // stop. Chain through its ancestors when an inner area cannot move.
         // Once focus owns a scroll chain, reaching its boundary must not
@@ -5251,15 +5259,24 @@ impl CanvasApp {
                 if !chain.is_empty() {
                     return chain
                         .into_iter()
-                        .any(|(area, rect)| self.scroll_by_key(key, area, rect));
+                        .any(|(area, rect)| self.scroll_by_key(key, plain, area, rect));
                 }
             }
         }
         self.scroll_area_for_key()
-            .is_some_and(|(area, rect)| self.scroll_by_key(key, area, rect))
+            .is_some_and(|(area, rect)| self.scroll_by_key(key, plain, area, rect))
     }
 
-    fn scroll_by_key(&mut self, key: &Key, scroll_id: NodeId, outer_rect: Rect) -> bool {
+    fn scroll_by_key(
+        &mut self,
+        key: &Key,
+        plain: bool,
+        scroll_id: NodeId,
+        outer_rect: Rect,
+    ) -> bool {
+        if matches!(key, Key::Left | Key::Right) {
+            return plain && self.apply_arrow_x(scroll_id, *key == Key::Right);
+        }
         let viewport_rect = self
             .scroll_viewports
             .get(&scroll_id)

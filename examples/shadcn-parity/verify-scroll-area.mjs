@@ -8,7 +8,7 @@ const viewports = {
   'mikui.html': id => `.sample-id-${id} .scroll-area-viewport`,
   'viewer-reference/index.html': id => `[data-example=${id}] [data-slot=scroll-area-viewport]`,
 };
-const codes = {Tab: 9, PageDown: 34, End: 35, ArrowRight: 39, ArrowDown: 40};
+const codes = {Tab: 9, PageDown: 34, End: 35, ArrowLeft: 37, ArrowRight: 39, ArrowDown: 40};
 
 async function input(cdp) {
   return {
@@ -226,6 +226,56 @@ async function verifyBars(cdp, path) {
   if (process.env.SCROLL_AREA_PLACES) console.log(JSON.stringify(thumbs));
 }
 
+// Right then Left on the focused horizontal example: the content goes away
+// from its start and comes back.
+async function verifyArrows(cdp, path) {
+  const started = performance.now();
+  const canvas = !(path in viewports);
+  const viewport = canvas ? null : `document.querySelector(${JSON.stringify(viewports[path]('horizontal-demo'))})`;
+  const offsets = () => evaluate(cdp, canvas
+    ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
+        const areas = JSON.parse(m.debug_example_controls()).filter(part => part.kind === 'scroll-area');
+        const by = example => areas.find(part => part.example === example);
+        return [by('horizontal-demo').offsetX, by('demo').offset, by('rtl').offset].map(Number);
+      })`
+    : `[${viewport}.scrollLeft, 0, 0]`, {awaitPromise: true});
+  const press = async key => {
+    // The page scrolls smoothly, and a key sent meanwhile is lost.
+    if (!canvas) {
+      await evaluate(cdp, `window.arrowEnded = false; ${viewport}.addEventListener('scrollend', () => window.arrowEnded = true, {once: true})`);
+    }
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: codes[key]});
+    }
+  };
+  // The offset, once the scroll has ended and it is as `done` says.
+  const until = async (step, done) => {
+    let now;
+    for (let tries = 0; tries < 200; tries++) {
+      const ended = canvas || await evaluate(cdp, 'window.arrowEnded');
+      now = await offsets();
+      if (ended && done(now[0])) {
+        assert.deepEqual(now.slice(1), [0, 0], `${path} ${step}: another area moved`);
+        return now[0];
+      }
+      await delay(10);
+    }
+    assert.fail(`${path} ${step} ${now}`);
+  };
+  if (canvas) {
+    // The second Tab stop.
+    await press('Tab');
+    await press('Tab');
+  } else {
+    await evaluate(cdp, `${viewport}.focus()`);
+  }
+  await press('ArrowRight');
+  const right = await until('ArrowRight', offset => offset > 0);
+  await press('ArrowLeft');
+  await until('ArrowLeft', offset => offset === 0);
+  console.log(`Arrows: ${path} ${right} px and back, ${((performance.now() - started) / 1000).toFixed(1)} s`);
+}
+
 async function verifyDom(cdp, path, width, theme) {
   const context = `${path} ${width}px ${theme}`;
   const {wheel, key} = await input(cdp);
@@ -296,6 +346,12 @@ try {
         await verifyCanvas(cdp, width, theme);
       });
       if (width === 320 && theme === 'light') {
+        for (const path of [...Object.keys(viewports), 'webgpu.html']) {
+          await withPage(`${origin}/${path}?component=scroll-area&theme=${theme}`, async cdp => {
+            await delay(300);
+            await verifyArrows(cdp, path);
+          });
+        }
         // A new page: nothing has the focus there.
         await withPage(`${origin}/webgpu.html?component=scroll-area&theme=${theme}`, async cdp => {
           await verifyBars(cdp, 'webgpu.html');

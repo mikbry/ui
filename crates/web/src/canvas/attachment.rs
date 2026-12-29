@@ -348,7 +348,8 @@ impl CanvasApp {
         true
     }
 
-    pub(super) fn reveal_attachment_child(&mut self, target: NodeId) -> bool {
+    /// How far what `target` shows moved on the screen, if a row scrolled.
+    pub(super) fn reveal_attachment_child(&mut self, target: NodeId) -> Option<f32> {
         let tree = self.core.tree();
         let mut child = target;
         while let Some(parent) = tree.get(child).and_then(|node| node.parent) {
@@ -367,14 +368,15 @@ impl CanvasApp {
                         let position = (offset + shift).clamp(0.0, max);
                         if (position - offset).abs() > 0.5 {
                             self.interaction.scroll_offsets.insert(parent, position);
-                            return true;
+                            let moved = position - offset;
+                            return Some(if rtl { moved } else { -moved });
                         }
                     }
                 }
             }
             child = parent;
         }
-        false
+        None
     }
 
     pub(super) fn handle_attachment_key(&mut self, key: &str) -> bool {

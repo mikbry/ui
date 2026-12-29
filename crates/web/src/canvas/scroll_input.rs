@@ -25,6 +25,32 @@ impl CanvasApp {
         }
     }
 
+    /// Left and Right, for the area that takes Up and Down. A text field
+    /// keeps them.
+    pub(super) fn apply_arrow_x(&mut self, area: NodeId, right: bool) -> bool {
+        if self.core.tree().focused_text_field().is_some() {
+            return false;
+        }
+        let offset = self
+            .scroll_model()
+            .arrow_x(area, right, Self::WHEEL_LINE_HEIGHT_PX);
+        let Some(offset) = offset else {
+            return false;
+        };
+        self.interaction.scroll_offsets_x.insert(area, offset);
+        true
+    }
+
+    /// Focus into view sideways: `rect` is what `target` shows.
+    pub(super) fn reveal_x(&mut self, target: NodeId, rect: Rect) -> bool {
+        let moved = self
+            .scroll_model()
+            .reveal_x(target, rect, |id| self.overlay_scroll_parent(target, id));
+        let changed = !moved.is_empty();
+        self.interaction.scroll_offsets_x.extend(moved);
+        changed
+    }
+
     /// Whether the overlays and an open dialog let `id` scroll at `point`.
     fn scroll_allowed(&self, id: NodeId, point: Point, dialog: Option<NodeId>) -> bool {
         self.overlay_hit_allowed(id, point)

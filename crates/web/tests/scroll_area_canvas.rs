@@ -1,9 +1,10 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 //! The wheel and the bars of a canvas `ScrollArea`, with dispatched events.
 use mikui_core::components::{
-    AlertDialog, Button, Combobox, Dialog, Mikui, ScrollArea, Select, TextField, View,
+    AlertDialog, Button, Combobox, Dialog, Mikui, ScrollArea, Select, Tabs, TextField, View,
 };
 use mikui_graphics::{Point, WgpuRendererRegistry, WgpuTheme};
+use mikui_runtime::view_geometry::Frameless;
 use mikui_runtime::{Direction, NodeId, NodeKind, TextFieldKind};
 use mikui_web::{canvas::CanvasHandle, document};
 use wasm_bindgen::{prelude::*, JsCast};
@@ -25,6 +26,11 @@ export function pointer(canvas, type, clientX, clientY, pointerId, buttons) {
 }
 export function arrowDown() {
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+}
+export function press(key, modifier) {
+    const event = new KeyboardEvent('keydown', {key, shiftKey: modifier === 'shift', ctrlKey: modifier === 'ctrl', altKey: modifier === 'alt', metaKey: modifier === 'meta', bubbles: true, cancelable: true});
+    document.activeElement.dispatchEvent(event);
+    return event.defaultPrevented;
 }
 export function under(x, y) { return document.elementFromPoint(x, y)?.tagName ?? ''; }
 ")]
@@ -49,6 +55,8 @@ extern "C" {
         buttons: u16,
     ) -> bool;
     fn under(x: f64, y: f64) -> String;
+    /// A keydown on the focused element; true if it was taken.
+    fn press(key: &str, modifier: &str) -> bool;
     #[wasm_bindgen(js_name = arrowDown)]
     fn arrow_down();
 }
@@ -632,4 +640,181 @@ async fn a_link_and_a_file_input_leave_the_bars_over_them_the_pointer() {
     assert_eq!(cursor(), "pointer");
     pointer(&page.canvas, "pointermove", track.center().0, button, 1, 0);
     assert_eq!(cursor(), "default");
+}
+
+/// One area over 500 px, focused by Tab.
+async fn focused_wide(direction: Direction) -> Mounted {
+    let area = ScrollArea::new()
+        .class("w-48 h-24")
+        .child(View::new().class("w-125 h-12 shrink-0"));
+    let page = mounted(Mikui::new().child(View::new().direction(direction).child(area))).await;
+    page.canvas.focus().unwrap();
+    press("Tab", "");
+    page
+}
+
+#[wasm_bindgen_test]
+async fn left_and_right_move_the_focused_area_as_the_screen_does() {
+    for (direction, away, back) in [
+        (Direction::Ltr, "ArrowRight", "ArrowLeft"),
+        (Direction::Rtl, "ArrowLeft", "ArrowRight"),
+    ] {
+        let page = focused_wide(direction).await;
+        let id = page.areas()[0];
+        assert!(!press(back, ""), "at the start");
+        for modifier in ["shift", "ctrl", "alt", "meta"] {
+            assert!(!press(away, modifier), "{modifier}");
+        }
+        assert_eq!(page.offsets(id), (0.0, 0.0));
+        assert!(press(away, ""));
+        let step = page.offsets(id).0;
+        assert!(step > 0.0);
+        assert!(press(away, ""));
+        assert!(press(back, ""));
+        assert_eq!(page.offsets(id).0, step);
+        for _ in 0..40 {
+            press(away, "");
+        }
+        assert_eq!(page.offsets(id).0, 310.0);
+        assert!(!press(away, ""), "at the end");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_text_field_and_tabs_keep_left_and_right() {
+    let content = View::new()
+        .child(TextField::new("a").class("w-24"))
+        .child(Tabs::new().tab("One", View::new()))
+        .child(View::new().class("w-125 h-12 shrink-0"));
+    let area = ScrollArea::new().class("w-48 h-72").child(content);
+    let page = mounted(Mikui::new().child(area)).await;
+    let id = page.areas()[0];
+    page.canvas.focus().unwrap();
+    // The area, then the field, then the tabs.
+    press("Tab", "");
+    press("Tab", "");
+    for key in ["ArrowLeft", "ArrowRight", "ArrowRight", "ArrowRight"] {
+        press(key, "");
+    }
+    assert_eq!(page.offsets(id).0, 0.0, "the field");
+    press("Tab", "");
+    for key in ["ArrowRight", "ArrowLeft"] {
+        assert!(press(key, ""), "the tabs take {key}");
+    }
+    assert_eq!(page.offsets(id).0, 0.0, "the tabs");
+}
+
+/// A button `class` wide, 400 px of content on each side of it.
+fn between(class: &str) -> View {
+    View::new()
+        .class("flex flex-row shrink-0")
+        .child(View::new().class("w-100 h-8 shrink-0"))
+        .child(
+            Button::new("Go")
+                .on_press(|| {})
+                .class(format!("{class} h-8 shrink-0")),
+        )
+        .child(View::new().class("w-100 h-8 shrink-0"))
+}
+
+fn wide_area() -> ScrollArea {
+    ScrollArea::new().class("w-48 h-24 shrink-0")
+}
+
+#[wasm_bindgen_test]
+async fn tab_brings_a_target_into_view_sideways() {
+    // The far side of the target, seen from the inline start, or its near
+    // side when it is wider than the viewport.
+    for (direction, class, expected) in [
+        (Direction::Ltr, "w-12", 258.0),
+        (Direction::Rtl, "w-12", 258.0),
+        (Direction::Ltr, "w-64", 400.0),
+        (Direction::Rtl, "w-64", 400.0),
+    ] {
+        let area = wide_area().child(between(class));
+        let page = mounted(Mikui::new().child(View::new().direction(direction).child(area))).await;
+        let id = page.areas()[0];
+        page.canvas.focus().unwrap();
+        press("Tab", "");
+        press("Tab", "");
+        assert_eq!(page.offsets(id), (expected, 0.0), "{direction:?} {class}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn tab_moves_every_area_around_the_target() {
+    let inner = wide_area().child(between("w-12"));
+    let outer = ScrollArea::new().class("w-32 h-32").child(
+        View::new()
+            .class("flex flex-row shrink-0")
+            .child(View::new().class("w-100 h-8 shrink-0"))
+            .child(inner),
+    );
+    let page = mounted(Mikui::new().child(outer)).await;
+    // By box size: the inner one is the larger.
+    let [inner, outer] = page.areas()[..] else {
+        panic!("two areas")
+    };
+    page.canvas.focus().unwrap();
+    for _ in 0..3 {
+        press("Tab", "");
+    }
+    assert_eq!(page.offsets(inner).0, 258.0);
+    // The button now ends where the inner area does, 592 along the outer one.
+    let outer_x = page.offsets(outer).0;
+    assert!(outer_x > 400.0, "{outer_x}");
+}
+
+#[wasm_bindgen_test]
+async fn a_row_that_scrolls_itself_is_not_counted_twice() {
+    let mut group = View::new().class("flex flex-row w-64 overflow-x-auto shrink-0");
+    for label in ["a", "b", "c", "d"] {
+        group = group.child(
+            Button::new(label)
+                .on_press(|| {})
+                .class("w-32 h-8 shrink-0"),
+        );
+    }
+    let area = wide_area().child(
+        View::new()
+            .class("flex flex-row shrink-0")
+            .child(group)
+            .child(View::new().class("w-150 h-8 shrink-0")),
+    );
+    let page = mounted(Mikui::new().child(area)).await;
+    let id = page.areas()[0];
+    page.canvas.focus().unwrap();
+    for _ in 0..5 {
+        press("Tab", "");
+    }
+    // The last button ends at the row's end, 256 along the content.
+    assert_eq!(page.offsets(id).0, 66.0);
+}
+
+#[wasm_bindgen_test]
+async fn a_dialog_panel_still_moves_down_to_an_area_that_moves_sideways() {
+    let content = View::new()
+        .child(View::new().class("h-200 shrink-0"))
+        .child(wide_area().child(between("w-12")));
+    let core = Mikui::new().child(Dialog::new("Open", "Edit").scrollable(true).child(content));
+    let page = mounted(core).await;
+    page.click(page.center_of(|kind| {
+        matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+    }));
+    let areas = page.areas();
+    let built_in = |id: NodeId| {
+        page.handle
+            .inspect(|tree, _| tree.presentation::<Frameless>(id).is_some())
+    };
+    let inner = *areas.iter().find(|&&id| !built_in(id)).expect("the area");
+    let panel = *areas.iter().find(|&&id| built_in(id)).expect("the panel");
+    page.canvas.focus().unwrap();
+    for _ in 0..8 {
+        if page.offsets(inner).0 > 0.0 {
+            break;
+        }
+        press("Tab", "");
+    }
+    assert_eq!(page.offsets(inner).0, 258.0);
+    assert!(page.offsets(panel).1 > 0.0, "the panel did not move");
 }

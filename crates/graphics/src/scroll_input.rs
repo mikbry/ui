@@ -1,5 +1,5 @@
-//! Where a wheel, a press and a drag go among scroll areas. Both canvas hosts
-//! ask here; bar geometry comes from [`AreaBar`].
+//! Where a wheel, a press, a drag and a key go among scroll areas, and how
+//! focus moves them sideways. Both canvas hosts ask here; bar geometry comes from [`AreaBar`].
 //!
 //! "Frameless" is a built-in panel's area: it keeps its vertical wheel and
 //! its own thumb drag, which stay in the host.
@@ -70,7 +70,32 @@ struct Extent {
     viewport: ScrollAreaViewport,
 }
 
+/// The smallest move of the screen that brings `target` into `view`, as CSS
+/// `nearest`. Each is a start and a length on one axis. Nothing moves for a
+/// target that is inside the view or covers all of it.
+fn nearest((start, len): (f32, f32), (view_start, view_len): (f32, f32)) -> Option<f32> {
+    let before = start < view_start;
+    let after = start + len > view_start + view_len;
+    if before == after {
+        return None;
+    }
+    Some(if before != (len > view_len) {
+        start - view_start
+    } else {
+        start + len - (view_start + view_len)
+    })
+}
+
 impl ScrollAreas<'_> {
+    /// Right to left, the offset grows towards the left of the screen.
+    fn towards(&self, id: NodeId) -> f32 {
+        if AreaBar::of(self.tree, id) == (AreaBar::Reference { rtl: true }) {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
     fn frameless(&self, id: NodeId) -> bool {
         self.tree.presentation::<Frameless>(id).is_some()
     }
@@ -195,12 +220,7 @@ impl ScrollAreas<'_> {
     fn along(&self, id: NodeId, axis: BarAxis, point: Point) -> f32 {
         match axis {
             BarAxis::Vertical => point.y,
-            BarAxis::Horizontal
-                if AreaBar::of(self.tree, id) == (AreaBar::Reference { rtl: true }) =>
-            {
-                -point.x
-            }
-            BarAxis::Horizontal => point.x,
+            BarAxis::Horizontal => self.towards(id) * point.x,
         }
     }
 
@@ -312,8 +332,7 @@ impl ScrollAreas<'_> {
             .take_while(|&id| !self.frameless(id))
             .find_map(|id| {
                 // The offset counts from the inline start.
-                let rtl = AreaBar::of(self.tree, id) == (AreaBar::Reference { rtl: true });
-                let delta = if rtl { -x } else { x };
+                let delta = self.towards(id) * x;
                 Some((id, self.moved(id, BarAxis::Horizontal, delta, pages)?))
             })
     }
@@ -337,6 +356,47 @@ impl ScrollAreas<'_> {
                 Some(WheelY::Area(id, offset))
             })
             .unwrap_or_default()
+    }
+
+    /// The offset of `id` after an arrow key towards the `right` of the
+    /// screen or away from it, `line` pixels far. `None` at the edge and for
+    /// a built-in panel.
+    pub fn arrow_x(&self, id: NodeId, right: bool, line: f32) -> Option<f32> {
+        if self.frameless(id) {
+            return None;
+        }
+        let step = if right { line } else { -line };
+        self.moved(id, BarAxis::Horizontal, self.towards(id) * step, false)
+    }
+
+    /// The new offsets along `x` that bring `rect`, what `target` shows, into
+    /// view: innermost area first, `rect` moving with each. `allowed` says
+    /// which areas may scroll.
+    pub fn reveal_x(
+        &self,
+        target: NodeId,
+        mut rect: Rect,
+        allowed: impl Fn(NodeId) -> bool,
+    ) -> Vec<(NodeId, f32)> {
+        self.chain(target)
+            .filter(|&id| id != target && !self.frameless(id) && allowed(id))
+            .filter_map(|id| {
+                let Extent {
+                    mut state,
+                    viewport,
+                } = self.extent(id, BarAxis::Horizontal)?;
+                let view = viewport.rect;
+                let by = nearest(
+                    (rect.origin.x, rect.size.width),
+                    (view.origin.x, view.size.width),
+                )?;
+                let before = state.offset();
+                state.scroll_by(self.towards(id) * by);
+                let applied = state.offset() - before;
+                rect.origin.x -= self.towards(id) * applied;
+                (applied != 0.0).then(|| (id, state.offset()))
+            })
+            .collect()
     }
 
     /// Who takes a wheel at `point`. `x` and `y` are logical pixels, positive
@@ -439,6 +499,10 @@ mod tests {
                     .direction(direction)
                     .child(ScrollArea::new().horizontal_scrollbar()),
             );
+            Self::of(core, size, content)
+        }
+
+        fn of(core: Mikui, size: (f32, f32), content: (f32, f32)) -> Self {
             let id = core
                 .tree()
                 .nodes()
@@ -574,6 +638,60 @@ mod tests {
                 .model()
                 .wheel(point, (20.0, 10.0), false, |_| false, |_| false);
             assert_eq!(refused, Wheel::default());
+        }
+    }
+
+    #[test]
+    fn an_arrow_moves_by_the_direction_of_the_screen() {
+        for (direction, away) in [(Direction::Ltr, true), (Direction::Rtl, false)] {
+            let mut walked = Walked::new(direction, (192.0, 288.0), (500.0, 600.0));
+            let id = walked.areas[0].0;
+            assert_eq!(walked.model().arrow_x(id, away, 20.0), Some(20.0));
+            assert_eq!(walked.model().arrow_x(id, !away, 20.0), None);
+            walked.offsets_x.insert(id, 309.8);
+            assert_eq!(walked.model().arrow_x(id, away, 20.0), None, "the edge");
+            assert_eq!(walked.model().arrow_x(id, !away, 20.0), Some(289.8));
+            walked.core.tree_mut().set_presentation(id, Frameless);
+            assert_eq!(walked.model().arrow_x(id, !away, 20.0), None);
+        }
+    }
+
+    #[test]
+    fn nearest_moves_the_least_that_shows_the_target() {
+        let view = (100.0, 200.0);
+        for (target, moved) in [
+            ((120.0, 50.0), None),
+            // Covers the view.
+            ((50.0, 300.0), None),
+            ((60.0, 50.0), Some(-40.0)),
+            ((280.0, 50.0), Some(30.0)),
+            // Wider than the view: its near edge goes to the view's.
+            ((150.0, 300.0), Some(50.0)),
+            ((-50.0, 300.0), Some(-50.0)),
+        ] {
+            assert_eq!(nearest(target, view), moved, "{target:?}");
+        }
+    }
+
+    #[test]
+    fn a_target_is_revealed_sideways_from_both_directions() {
+        // 400 along the content from the inline start, 251 past the view inside
+        // its border.
+        for (direction, x) in [(Direction::Ltr, 400.0), (Direction::Rtl, -250.0)] {
+            let core = Mikui::new().child(
+                View::new()
+                    .direction(direction)
+                    .child(ScrollArea::new().child(View::new())),
+            );
+            let walked = Walked::of(core, (200.0, 100.0), (900.0, 100.0));
+            let area = walked.areas[0].0;
+            let child = walked.core.tree().get(area).expect("the area").children[0];
+            let rect = Rect::new(Point::new(x, 10.0), Size::new(50.0, 20.0));
+            let model = walked.model();
+            assert_eq!(model.reveal_x(child, rect, |_| true), [(area, 251.0)]);
+            assert!(model.reveal_x(child, rect, |_| false).is_empty());
+            // Not for itself.
+            assert!(model.reveal_x(area, rect, |_| true).is_empty());
         }
     }
 
