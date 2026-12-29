@@ -68,6 +68,11 @@ try {
     }
     const canvas = of(got.rows, 'webgpu', 'alert');
     assert.ok(canvas.length && canvas.every(r => r.result.status === 'measured'), unmeasured(canvas).join('\n'));
+    // The canvas names a button that opens something by what it opens; it is a button all the same.
+    const named = of(got.structure, 'webgpu').filter(r => r.component !== 'alert' && r.findings);
+    assert.ok(named.length, 'no canvas structure read');
+    assert.deepEqual(named.flatMap(r => r.findings.filter(f => f.property === 'presence' && f.part.startsWith('button '))
+      .map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
   });
 
   check('the reference against itself has no finding in structure or text, after choosing too', async () => {

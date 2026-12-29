@@ -9,24 +9,26 @@ import { partition } from './checks.mjs';
  * One machine can take three times as long as another for the same part, so
  * the parts are short.
  */
-export const COMPARE_PARTS = 6;
+export const COMPARE_PARTS = 10;
 
 /**
  * The seconds of each component in CI, summed over the workers of a part (four
- * at a time): the median of three runs. A run prints its own. A new component
- * gets `DEFAULT_WEIGHT`.
+ * at a time): the median of three runs, times what the reads in time, with the
+ * keyboard and at 2x added (measured on six components, 1.9 for the others). A
+ * run prints its own. A new component gets `DEFAULT_WEIGHT`.
  */
 export const WEIGHTS = {
-  accordion: 519, alert: 45, 'alert-dialog': 142, 'aspect-ratio': 28, attachment: 76, avatar: 60, badge: 32,
-  breadcrumb: 98, bubble: 98, button: 86, calendar: 583, card: 621, carousel: 458, chart: 51, checkbox: 94,
-  'code-block': 1581, collapsible: 156, combobox: 319, command: 68, 'context-menu': 1327, 'data-table': 93,
-  'date-picker': 181, dialog: 145, direction: 49, drawer: 292, 'dropdown-menu': 249, empty: 269, field: 326,
-  'hover-card': 93, input: 278, 'input-group': 426, 'input-otp': 259, item: 329, kbd: 58, label: 59, marker: 89,
-  menubar: 133, message: 40, 'message-scroller': 668, 'native-select': 36, 'navigation-menu': 46, pagination: 54,
-  popover: 104, progress: 26, questionnaire: 271, 'radio-group': 122, resizable: 13, 'scroll-area': 53, select: 87,
-  separator: 28, sheet: 34, sidebar: 11, skeleton: 34, slider: 32, spinner: 29, switch: 46,
+  accordion: 916, alert: 87, 'alert-dialog': 274, 'aspect-ratio': 54, attachment: 147, avatar: 116, badge: 62,
+  breadcrumb: 189, bubble: 189, button: 166, calendar: 1755, card: 1140, carousel: 884, chart: 98,
+  checkbox: 181, 'code-block': 3226, collapsible: 301, combobox: 616, command: 131, 'context-menu': 1998,
+  'data-table': 179, 'date-picker': 349, dialog: 280, direction: 95, drawer: 564, 'dropdown-menu': 481,
+  empty: 519, field: 629, 'hover-card': 179, input: 537, 'input-group': 822, 'input-otp': 500, item: 635,
+  kbd: 112, label: 114, marker: 172, menubar: 257, message: 77, 'message-scroller': 1214, 'native-select': 69,
+  'navigation-menu': 89, pagination: 104, popover: 201, progress: 50, questionnaire: 523, 'radio-group': 235,
+  resizable: 25, 'scroll-area': 102, select: 168, separator: 54, sheet: 66, sidebar: 21, skeleton: 66,
+  slider: 62, spinner: 56, switch: 89,
 };
-export const DEFAULT_WEIGHT = 200;
+export const DEFAULT_WEIGHT = 400;
 
 /** The components of part `index` (from 1) of `count`, in their given order. */
 export function partComponents(components, index, count) {

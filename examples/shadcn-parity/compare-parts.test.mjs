@@ -73,7 +73,7 @@ function assertSame(joined, whole) {
 }
 
 test('the parts take every component once', () => {
-  for (let count = 1; count <= 8; count++) {
+  for (let count = 1; count <= 12; count++) {
     const parts = Array.from({ length: count }, (_, i) => partComponents(documented, i + 1, count));
     assert.deepEqual(parts.flat().sort(), [...documented].sort());
   }

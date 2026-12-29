@@ -437,8 +437,8 @@ function readCanvas(api, motion) {
   for (const c of items) {
     if (['icon', 'image', 'scroll-area'].includes(c.kind) || c.hidden || !(c.width > 0 && c.height > 0) || !inList(c)) continue;
     let kind = c.kind === 'textarea' ? 'input' : c.kind === 'combobox' ? (c.slot?.includes('input') ? 'input' : 'select') : c.kind;
-    // The Switch is painted as a `toggle`.
-    if (kind === 'toggle') kind = 'switch';
+    // The canvas has its own name for some roles: the Switch is a `toggle`, and a button that opens something says what.
+    kind = { toggle: 'switch', toggle_button: 'button', disclosure_trigger: 'button', alert_dialog_trigger: 'button', spinner: 'status' }[kind] ?? kind;
     if (c.href !== undefined || (['button', 'badge'].includes(kind) && linked(c))) kind = 'link';
     const common = { x: c.x, y: c.y, width: c.width, height: c.height, border: null };
     controls.push(place({ ...common, kind, slot: c.slot ?? '', label: c.label || c.text || c.placeholder || '', placeholder: c.placeholder ?? undefined }));
