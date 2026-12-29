@@ -6,7 +6,7 @@
 mod clip;
 use super::{CanvasApp, PendingKeyOp};
 use crate::render;
-use clip::{silhouette, uncovered, Polygon};
+use clip::{rectangle, silhouette, uncovered, Polygon};
 use mikui_core::components::overlay;
 use mikui_graphics::{HitTestEntry, Point, Rect, Size};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
@@ -140,6 +140,7 @@ impl CanvasApp {
             let visible = hit.and_then(|(_, hit)| visible_rect(hit, viewport));
             let scroll_at_link =
                 visible.is_some_and(|rect| self.overlay_scroll_area_at(rect.center()).is_some());
+            let bars: Vec<Rect> = self.scroll_model().tracks_over(entry.node).collect();
             // The plane has no layout size. Sharing the canvas's DOM parent
             // lets it follow ordinary page scrolling without a scroll handler.
             let layer = if let Some(layer) = &self.links.layer {
@@ -190,6 +191,7 @@ impl CanvasApp {
                         &self.hit_tests,
                         viewport,
                     );
+                    occlusion.extend(bars.iter().map(|&bar| rectangle(bar)));
                     occlusion.extend(raised.iter().filter_map(|&(order, raised_hit, bounds)| {
                         let overlap = visible.intersect(bounds);
                         (order > index && overlap.size.width > 0. && overlap.size.height > 0.)

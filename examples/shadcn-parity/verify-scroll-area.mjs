@@ -25,10 +25,39 @@ async function input(cdp) {
   };
 }
 
-// Press, drag and wheel on the DOM bars. The steps and assertions are the same
-// for both pages; then the thumbs must be in the same places.
+// Press, drag and wheel on the bars. The steps and assertions are the same for
+// the three pages; then the thumbs must be in the same places.
 const thumbs = {};
 let barsMs = 0;
+
+// Runs in the canvas page: what `read` of `verifyBars` states for a DOM page.
+async function readCanvasBar(example, axis) {
+  const m = await import(new URL('./pkg-canvas/shadcn_parity.js', document.baseURI).href);
+  const canvas = document.querySelector('canvas').getBoundingClientRect();
+  const area = JSON.parse(m.debug_example_controls())
+    .find(part => part.kind === 'scroll-area' && part.example === example);
+  if (!area) return null;
+  const horizontal = axis === 'x';
+  const bar = JSON.parse(m.debug_scrollbars()).find(bar =>
+    bar.box.x >= area.x - 1 && bar.box.y >= area.y - 1
+    && bar.box.x + bar.box.width <= area.x + area.width + 1
+    && bar.box.y + bar.box.height <= area.y + area.height + 1
+    && (bar.track.width > bar.track.height) === horizontal);
+  if (!bar) return null;
+  const {track, thumb} = bar;
+  const page = document.scrollingElement;
+  return {
+    offset: horizontal ? area.offsetX : area.offset,
+    track: horizontal ? [canvas.x + track.x, track.width] : [canvas.y + track.y, track.height],
+    thumb: horizontal ? [canvas.x + thumb.x, thumb.width] : [canvas.y + thumb.y, thumb.height],
+    centre: [canvas.x + thumb.x + thumb.width / 2, canvas.y + thumb.y + thumb.height / 2],
+    middle: [canvas.x + area.x + area.width / 2, canvas.y + area.y + area.height / 2],
+    place: [thumb.x - area.x, thumb.y - area.y, thumb.width, thumb.height],
+    pageY: scrollY, roomBelow: page.scrollHeight - innerHeight - scrollY,
+    // A press on a bar leaves the focus where it was: nowhere.
+    focused: document.activeElement === document.body,
+  };
+}
 
 async function verifyBars(cdp, path) {
   const started = performance.now();
@@ -43,10 +72,19 @@ async function verifyBars(cdp, path) {
 
   for (const [id, axis] of [['demo', 'y'], ['horizontal-demo', 'x'], ['rtl', 'y']]) {
     const context = `${path} ${id}`;
-    const viewport = `document.querySelector(${JSON.stringify(viewports[path](id))})`;
+    const canvas = !(path in viewports);
+    const viewport = canvas ? null : `document.querySelector(${JSON.stringify(viewports[path](id))})`;
+    // The content's length less the viewport's. The canvas states neither.
+    let canvasMax;
     const i = axis === 'x' ? 0 : 1;
     // The bar as it stands, along its axis.
-    const read = () => evaluate(cdp, `(() => {
+    const read = async () => {
+      if (!canvas) return readDom();
+      const now = await evaluate(cdp, `(${readCanvasBar})(${JSON.stringify(id)}, ${JSON.stringify(axis)})`,
+        {awaitPromise: true});
+      return now && {...now, max: canvasMax};
+    };
+    const readDom = () => evaluate(cdp, `(() => {
       const e = ${viewport}, root = e.parentElement;
       const bar = root.querySelector('[data-slot=scroll-area-scrollbar][data-orientation=${axis === 'x' ? 'horizontal' : 'vertical'}]');
       const thumb = bar?.querySelector('[data-slot=scroll-area-thumb]');
@@ -72,7 +110,7 @@ async function verifyBars(cdp, path) {
         if (now) {
           const [at, length] = now.thumb;
           const stands = now.track[0] + 1 + (now.track[1] - length - 2) * now.offset / now.max;
-          if (Math.abs(at - stands) < 1 && done(now)) return now;
+          if ((now.max === undefined || Math.abs(at - stands) < 1) && done(now)) return now;
         }
         await delay(10);
       }
@@ -81,20 +119,47 @@ async function verifyBars(cdp, path) {
     const record = (step, now) => { places[`${id} ${step}`] = now.place; };
     const moved = (point, by) => point.map((value, axis_) => axis_ === i ? value + by : value);
 
-    await evaluate(cdp, `(() => {const e = ${viewport}; e.scrollTo(0, 0); e.scrollIntoView({block: 'center'}); e.focus({preventScroll: true});})()`);
-    let box = await until('start', now => now.offset === 0);
+    // Scrolls the area to its start or its end.
+    const jump = async end => {
+      if (!canvas) {
+        const to = axis => end ? axis : '0';
+        await evaluate(cdp, `${viewport}.scrollTo(${axis === 'x' ? to('1e5') : 0}, ${axis === 'y' ? to('1e5') : 0})`);
+        return;
+      }
+      // A wheel at the edge would move the page.
+      const now = await until('jump');
+      if (now.offset === (end ? canvasMax : 0)) return;
+      const by = end ? 1e5 : -1e5;
+      await scroll(now.middle, axis === 'x' ? by : 0, axis === 'y' ? by : 0);
+      await until('jumped', next => next.offset !== now.offset);
+    };
+
+    let box;
+    if (canvas) {
+      canvasMax = undefined;
+      box = await until('start');
+      await evaluate(cdp, `scrollBy(0, ${box.middle[1]} - innerHeight / 2)`);
+      await jump(true);
+      canvasMax = (await until('end', now => now.offset > 0)).offset;
+      await jump(false);
+    } else {
+      await evaluate(cdp, `(() => {const e = ${viewport}; e.scrollTo(0, 0); e.scrollIntoView({block: 'center'}); e.focus({preventScroll: true});})()`);
+    }
+    box = await until('start', now => now.offset === 0);
     assert.ok(box.max > 100 && box.focused, `${context} overflows and has the focus`);
 
     // Selected text must survive the press and the drag.
     const selection = () => evaluate(cdp, 'getSelection().toString()');
-    await evaluate(cdp, `getSelection().selectAllChildren(${viewport})`);
+    await evaluate(cdp, `getSelection().selectAllChildren(${canvas
+      ? "document.body.appendChild(Object.assign(document.createElement('span'), {textContent: 'selected'}))"
+      : viewport})`);
     const selected = await selection();
     assert.notEqual(selected, '', `${context} a selection`);
     const press = moved(box.centre, box.track[0] + box.track[1] * 0.6 - box.centre[i]);
     await mouse('mousePressed', press, 1);
     box = await until('press on the track', now => Math.abs(now.centre[i] - press[i]) <= 1.5);
     // The reference lets the press take the focus; ours keeps it.
-    if (path === 'mikui.html') assert.ok(box.focused, `${context} the press keeps the focus`);
+    if (path !== 'viewer-reference/index.html') assert.ok(box.focused, `${context} the press keeps the focus`);
     record('press', box);
 
     let from = box.thumb[0];
@@ -122,7 +187,7 @@ async function verifyBars(cdp, path) {
 
     // At an edge, or across the bar's axis, the wheel scrolls the page.
     const forward = box.roomBelow > 0;
-    await evaluate(cdp, `${viewport}.scrollTo(${axis === 'x' && forward ? '1e5' : 0}, ${axis === 'y' && forward ? '1e5' : 0})`);
+    await jump(forward);
     box = await until('edge', now => now.offset === (forward ? now.max : 0));
     const by = forward ? 40 : -40;
     pageY = box.pageY;
@@ -136,7 +201,7 @@ async function verifyBars(cdp, path) {
     await until('wheel to the page', now => (now.pageY - pageY) * by > 0);
 
     if (id !== 'demo') continue;
-    await evaluate(cdp, `${viewport}.scrollTo(0, 0)`);
+    await jump(false);
     box = await until('touch start', now => now.offset === 0);
     from = box.thumb[0];
     pageY = box.pageY;
@@ -149,13 +214,15 @@ async function verifyBars(cdp, path) {
   }
 
   barsMs += performance.now() - started;
-  const reference = thumbs['viewer-reference/index.html'], own = thumbs['mikui.html'];
-  if (!reference || !own) return;
-  for (const [step, place] of Object.entries(reference)) {
-    assert.ok(place.every((value, n) => Math.abs(value - own[step][n]) <= 1),
-      `${step}: the thumb is ${own[step]} not ${place}`);
+  if (path !== 'webgpu.html') return;
+  const reference = thumbs['viewer-reference/index.html'];
+  for (const [own, places] of Object.entries(thumbs)) {
+    for (const [step, place] of Object.entries(reference)) {
+      assert.ok(place.every((value, n) => Math.abs(value - places[step][n]) <= 1),
+        `${own} ${step}: the thumb is ${places[step]} not ${place}`);
+    }
   }
-  console.log(`Bar input: ${Object.keys(reference).length} thumb places agree, ${(barsMs / 1000).toFixed(1)} s`);
+  console.log(`Bar input: ${Object.keys(reference).length} thumb places agree on ${Object.keys(thumbs).length} pages, ${(barsMs / 1000).toFixed(1)} s`);
   if (process.env.SCROLL_AREA_PLACES) console.log(JSON.stringify(thumbs));
 }
 
@@ -228,6 +295,12 @@ try {
       await withPage(`${origin}/webgpu.html?component=scroll-area&theme=${theme}`, async cdp => {
         await verifyCanvas(cdp, width, theme);
       });
+      if (width === 320 && theme === 'light') {
+        // A new page: nothing has the focus there.
+        await withPage(`${origin}/webgpu.html?component=scroll-area&theme=${theme}`, async cdp => {
+          await verifyBars(cdp, 'webgpu.html');
+        });
+      }
     }
   }
   for (const [lang, heading] of [['en', 'Tags'], ['he', 'תגיות'], ['ar', 'العلامات']]) {

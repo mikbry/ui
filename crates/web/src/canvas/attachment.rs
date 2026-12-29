@@ -414,10 +414,19 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
         } else {
             dx
         };
-        if app.scroll_preformatted(cursor, horizontal, if event.shift_key() { 0.0 } else { dy }) {
+        let over_area = app.wheel_over_drawn_area(cursor);
+        // Ctrl zooms the page: nothing in an area moves.
+        if event.ctrl_key() && over_area {
+            return false;
+        }
+        // Over a bar, nothing that lies under it takes the wheel.
+        let on_bar = app.bar_under(cursor).is_some();
+        if !on_bar
+            && app.scroll_preformatted(cursor, horizontal, if event.shift_key() { 0.0 } else { dy })
+        {
             return true;
         }
-        if horizontal != 0.0 && (event.shift_key() || dx.abs() >= dy.abs()) {
+        if !on_bar && horizontal != 0.0 && (event.shift_key() || dx.abs() >= dy.abs()) {
             if let Some(group) = app.attachment_group_over(cursor) {
                 let rtl = app.core.tree().direction(group) == mikui_runtime::Direction::Rtl;
                 let direction = horizontal.signum() as f32 * if rtl { -1.0 } else { 1.0 };
@@ -433,6 +442,7 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
             dx,
             dy,
             event.delta_mode(),
+            event.shift_key(),
         )
     })
 }

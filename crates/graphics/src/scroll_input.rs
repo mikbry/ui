@@ -235,6 +235,19 @@ impl ScrollAreas<'_> {
         Some(Self::dragged(&laid, &extent, drag.axis, drag.offset, moved))
     }
 
+    /// The tracks of the bars that are painted over what `node` shows.
+    pub fn tracks_over(&self, node: NodeId) -> impl Iterator<Item = Rect> + '_ {
+        self.chain(node)
+            .flat_map(|id| [(id, BarAxis::Vertical), (id, BarAxis::Horizontal)])
+            .filter_map(|(id, axis)| Some(self.bar(id, axis)?.0.regions.track_rect))
+    }
+
+    /// Whether a drawn area, or its bar, is under `point`.
+    pub fn over_drawn_area(&self, point: Point, allowed: impl Fn(NodeId) -> bool) -> bool {
+        self.area_at(point, &allowed)
+            .is_some_and(|id| !self.frameless(id))
+    }
+
     /// The innermost area that can be seen under `point`.
     fn area_at(&self, point: Point, allowed: &impl Fn(NodeId) -> bool) -> Option<NodeId> {
         let under: Vec<(NodeId, Rect)> = self
@@ -259,8 +272,14 @@ impl ScrollAreas<'_> {
     }
 
     /// Where `id` moves to by `delta`, unless it is at that edge.
-    fn moved(&self, id: NodeId, axis: BarAxis, delta: f32) -> Option<f32> {
+    fn moved(&self, id: NodeId, axis: BarAxis, delta: f32, pages: bool) -> Option<f32> {
         let mut state = self.extent(id, axis)?.state;
+        // A page is the size of the area that takes it.
+        let delta = if pages {
+            delta * state.viewport_len()
+        } else {
+            delta
+        };
         let left = if delta > 0.0 {
             state.max_offset() - state.offset()
         } else {
@@ -285,6 +304,7 @@ impl ScrollAreas<'_> {
         &self,
         first: NodeId,
         x: f32,
+        pages: bool,
         allowed: &impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, f32)> {
         // A built-in panel takes no `x`, and nothing chains out of it.
@@ -294,11 +314,17 @@ impl ScrollAreas<'_> {
                 // The offset counts from the inline start.
                 let rtl = AreaBar::of(self.tree, id) == (AreaBar::Reference { rtl: true });
                 let delta = if rtl { -x } else { x };
-                Some((id, self.moved(id, BarAxis::Horizontal, delta)?))
+                Some((id, self.moved(id, BarAxis::Horizontal, delta, pages)?))
             })
     }
 
-    fn down(&self, first: NodeId, y: f32, allowed: &impl Fn(NodeId) -> bool) -> WheelY {
+    fn down(
+        &self,
+        first: NodeId,
+        y: f32,
+        pages: bool,
+        allowed: &impl Fn(NodeId) -> bool,
+    ) -> WheelY {
         if y == 0.0 {
             return WheelY::Nobody;
         }
@@ -307,7 +333,8 @@ impl ScrollAreas<'_> {
                 if self.frameless(id) {
                     return Some(WheelY::Frameless(id));
                 }
-                Some(WheelY::Area(id, self.moved(id, BarAxis::Vertical, y)?))
+                let offset = self.moved(id, BarAxis::Vertical, y, pages)?;
+                Some(WheelY::Area(id, offset))
             })
             .unwrap_or_default()
     }
@@ -319,7 +346,31 @@ impl ScrollAreas<'_> {
     pub fn wheel(
         &self,
         point: Point,
+        delta: (f32, f32),
+        shift: bool,
+        allowed: impl Fn(NodeId) -> bool,
+        bars: impl Fn(NodeId) -> bool,
+    ) -> Wheel {
+        self.wheel_in(point, delta, false, shift, allowed, bars)
+    }
+
+    /// [`Self::wheel`] with `x` and `y` in pages.
+    pub fn wheel_pages(
+        &self,
+        point: Point,
+        delta: (f32, f32),
+        shift: bool,
+        allowed: impl Fn(NodeId) -> bool,
+        bars: impl Fn(NodeId) -> bool,
+    ) -> Wheel {
+        self.wheel_in(point, delta, true, shift, allowed, bars)
+    }
+
+    fn wheel_in(
+        &self,
+        point: Point,
         (mut x, mut y): (f32, f32),
+        pages: bool,
         shift: bool,
         allowed: impl Fn(NodeId) -> bool,
         bars: impl Fn(NodeId) -> bool,
@@ -341,9 +392,9 @@ impl ScrollAreas<'_> {
             _ => Some(start),
         };
         let taken_x =
-            above(BarAxis::Horizontal).and_then(|first| self.sideways(first, x, &allowed));
+            above(BarAxis::Horizontal).and_then(|first| self.sideways(first, x, pages, &allowed));
         let taken_y = above(BarAxis::Vertical)
-            .map(|first| self.down(first, y, &allowed))
+            .map(|first| self.down(first, y, pages, &allowed))
             .unwrap_or_default();
         let mut wheel = Wheel {
             x: taken_x,
