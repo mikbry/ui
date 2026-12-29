@@ -5,9 +5,10 @@
 //! something queued or a redraw is asked for, a pending wake, the due timers,
 //! [`PlatformEvent::Redraw`] for a window that can show it, then
 //! [`PlatformEvent::Waiting`]. Each native dispatch and a resignation of the
-//! key window are delivered as `Native` when they happen. A window the user
-//! closes, or Command-Q, ends the loop and then delivers
-//! [`PlatformEvent::CloseRequested`].
+//! key window are delivered as `Native` when they happen; a host that leaves
+//! the event of a dispatch in place gets it once more, after a wake and a
+//! redraw. A window the user closes, or Command-Q, ends the loop and then
+//! delivers [`PlatformEvent::CloseRequested`].
 //!
 //! The clipboard is the general pasteboard unless the platform is given a
 //! [`PlatformHost`]. Share reports [`PlatformError::Unsupported`], menus do
@@ -43,8 +44,6 @@ const MAX_SIZE: f64 = 9_900.0;
 
 /// What is behind the [`PlatformEvent::Native`] being delivered.
 #[derive(Debug)]
-// Read by the retained host, which does not run on this platform yet.
-#[allow(dead_code)]
 pub(crate) enum Native {
     BeforeDispatch(AppKitRetainedEvent),
     AfterDispatch,
@@ -59,6 +58,8 @@ pub(crate) struct Shared {
     windows: Vec<(WindowId, &'static AppKitWindow)>,
     /// Set while the event it belongs to is delivered.
     pub(crate) native: Option<Native>,
+    /// The event in `native` is delivered for the second and last time.
+    pub(crate) again: bool,
     /// The host cannot return an error: it leaves it here, the loop ends, and
     /// whoever ran the application returns it.
     pub(crate) failure: Option<MikuiError>,
@@ -78,6 +79,10 @@ impl Shared {
             .map(|&(_, window)| window)
     }
 
+    pub(crate) fn redraw_asked(&self) -> bool {
+        self.redraw
+    }
+
     /// Mark a redraw. True when the loop has to be told.
     fn ask_redraw(&mut self) -> bool {
         !std::mem::replace(&mut self.redraw, true)
@@ -94,6 +99,10 @@ impl Shared {
 #[derive(Debug, PartialEq, Eq)]
 enum Delivery {
     Native,
+    /// `Native` for an event AppKit has yet to dispatch.
+    Event,
+    /// That event once more, after what had to come before it.
+    Again,
     Wake,
     Timer(TimerToken),
     Redraw,
@@ -110,6 +119,9 @@ trait Turning {
     fn take_redraw(&mut self) -> bool;
     /// Take the host's urgent input, with the wake and redraw it needs.
     fn take_urgent(&mut self) -> bool;
+    /// Whether the host left the event of a dispatch in [`Shared`].
+    fn holds_event(&mut self) -> bool;
+    fn release_event(&mut self);
     /// False once the application has ended: deliver nothing more.
     fn deliver(&mut self, delivery: Delivery) -> bool;
 }
@@ -137,12 +149,26 @@ fn before_waiting(turn: &mut impl Turning) -> Option<Instant> {
     }
 }
 
-/// After the `Native` of a dispatch: what an urgent input needs comes before
-/// AppKit handles the next event.
-fn after_dispatch(turn: &mut impl Turning) {
-    if turn.take_urgent() && turn.deliver(Delivery::Wake) && turn.take_redraw() {
-        turn.deliver(Delivery::Redraw);
+/// The `Native` of an event AppKit has yet to dispatch. A host with edits or
+/// commands waiting applies them and leaves the event: it is captured against
+/// the text session, so the views run and the frame is drawn before it is
+/// delivered again.
+fn before_dispatch(turn: &mut impl Turning) {
+    if turn.deliver(Delivery::Event)
+        && turn.holds_event()
+        && after_dispatch(turn)
+        && turn.holds_event()
+    {
+        turn.deliver(Delivery::Again);
     }
+    turn.release_event();
+}
+
+/// After the `Native` of a dispatch: what an urgent input needs comes before
+/// AppKit handles the next event. False once the application has ended.
+fn after_dispatch(turn: &mut impl Turning) -> bool {
+    !turn.take_urgent()
+        || turn.deliver(Delivery::Wake) && (!turn.take_redraw() || turn.deliver(Delivery::Redraw))
 }
 
 /// What the platform holds whether or not the loop runs.
@@ -476,6 +502,11 @@ impl Driver<'_> {
     fn deliver_native(&mut self, id: WindowId, native: Native) {
         self.state.shared.borrow_mut().native = Some(native);
         self.deliver(PlatformEvent::Native(id));
+        self.drop_native();
+    }
+
+    /// Dropped outside the borrow: releasing an event calls into AppKit.
+    fn drop_native(&mut self) {
         let delivered = self.state.shared.borrow_mut().native.take();
         drop(delivered);
     }
@@ -495,7 +526,16 @@ impl Driver<'_> {
                 window.wake_at(next);
                 return;
             }
-            AppKitEvent::BeforeDispatch(event) => Native::BeforeDispatch(event.retain()),
+            AppKitEvent::BeforeDispatch(event) => {
+                let event = Native::BeforeDispatch(event.retain());
+                self.state.shared.borrow_mut().native = Some(event);
+                before_dispatch(&mut InLoop {
+                    driver: self,
+                    id,
+                    window,
+                });
+                return;
+            }
             AppKitEvent::AfterDispatch => Native::AfterDispatch,
             AppKitEvent::ResignedKey => {
                 self.deliver_native(id, Native::ResignedKey);
@@ -572,9 +612,26 @@ impl Turning for InLoop<'_, '_> {
         urgent
     }
 
+    fn holds_event(&mut self) -> bool {
+        matches!(
+            self.driver.state.shared.borrow().native,
+            Some(Native::BeforeDispatch(_))
+        )
+    }
+
+    fn release_event(&mut self) {
+        self.driver.drop_native();
+    }
+
     fn deliver(&mut self, delivery: Delivery) -> bool {
         match delivery {
             Delivery::Native => self.driver.deliver_native(self.id, Native::Turn),
+            Delivery::Event => self.driver.deliver(PlatformEvent::Native(self.id)),
+            Delivery::Again => {
+                self.driver.state.shared.borrow_mut().again = true;
+                self.driver.deliver(PlatformEvent::Native(self.id));
+                self.driver.state.shared.borrow_mut().again = false;
+            }
             Delivery::Wake => self.driver.deliver(PlatformEvent::Wake),
             Delivery::Timer(token) => self.driver.deliver(PlatformEvent::Timer(token)),
             Delivery::Redraw => self.driver.deliver(PlatformEvent::Redraw(self.id)),

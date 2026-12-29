@@ -263,6 +263,14 @@ required-features = ["appkit-host"]
 harness = false
 path = "tests/appkit_platform.rs"
 
+# A core application with views and states in the AppKit window: one process
+# for each case.
+[[test]]
+name = "appkit_application"
+required-features = ["appkit-host"]
+harness = false
+path = "tests/appkit_application.rs"
+
 # These examples drive the winit shell or compare against winit events.
 [[example]]
 name = "appkit_input_probe"

@@ -10,7 +10,7 @@ use mikui_core::error::MikuiError;
 use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
 
 use super::super::*;
-use super::{run_headless, Shell, ShellHost};
+use super::{rect_of, run_headless, Shell, ShellHost};
 use crate::winit_platform::{DebugInput, Delivered, Measure, Native, Shared, WinitPlatform};
 
 /// The app, and what it shares with the platform.
@@ -245,14 +245,7 @@ pub struct DebugWindow<'a> {
 impl DebugWindow<'_> {
     /// Where `node` was last laid out: left, top, width and height.
     pub fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
-        let layout = self.app.layouts.iter().find(|layout| layout.node == node)?;
-        let rect = layout.rect;
-        Some([
-            rect.origin.x,
-            rect.origin.y,
-            rect.size.width,
-            rect.size.height,
-        ])
+        rect_of(self.app, node)
     }
 
     /// Lose the graphics device as a driver loss does.

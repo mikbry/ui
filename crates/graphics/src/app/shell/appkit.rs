@@ -1,0 +1,309 @@
+//! The shell's host on the owned AppKit window: what runs a core
+//! [`Application`] on [`AppKitPlatform`]. Not the default yet.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use mikui_core::application::{Application, EventContext};
+use mikui_core::error::MikuiError;
+use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
+use mikui_native::appkit::AppKitWindow;
+use mikui_runtime::NodeId;
+
+use super::super::*;
+use super::{rect_of, run_headless, Shell, ShellHost};
+use crate::appkit_host::AppKitHost;
+use crate::appkit_platform::{AppKitPlatform, Native, Shared};
+
+/// The app, and the host of its window once it has one.
+struct RetainedHost {
+    /// Until the window exists.
+    app: Option<Box<WgpuApp>>,
+    host: Option<Box<AppKitHost<'static>>>,
+    shared: Rc<RefCell<Shared>>,
+    /// The platform is to be asked for a redraw at the next `settle`.
+    ask: bool,
+    /// The redraw asked for is the retry of a frame that did not settle.
+    retry: bool,
+}
+
+impl RetainedHost {
+    fn new() -> Result<Self, MikuiError> {
+        let core = mikui_core::components::Mikui::new();
+        let mut app = crate::high_level::Mikui::from_core(core)?.into_app();
+        // No outbox: the host has its own pasteboard, text session and cursor.
+        app.ime_platform = std::env::consts::OS;
+        Ok(Self {
+            app: Some(Box::new(app)),
+            host: None,
+            shared: Rc::default(),
+            ask: false,
+            retry: false,
+        })
+    }
+
+    /// Whether a frame of `window` could be seen.
+    fn shows(window: &AppKitWindow) -> bool {
+        !window.is_occluded()
+            && window
+                .content_view()
+                .metrics()
+                .backing_size
+                .iter()
+                .all(|&side| side >= 0.5)
+    }
+
+    fn native(&mut self, id: WindowId) -> Result<(), MikuiError> {
+        let (native, window, again) = {
+            let mut shared = self.shared.borrow_mut();
+            (shared.native.take(), shared.window(id), shared.again)
+        };
+        let (Some(host), Some(window)) = (self.host.as_mut(), window) else {
+            return Ok(());
+        };
+        host.watch_device();
+        let takes_input = host.follow_key(matches!(native, Some(Native::ResignedKey)));
+        let shows = Self::shows(window);
+        // What must be applied now. A window that cannot be seen keeps its
+        // input, but not the commands, which later input must not pass.
+        let waiting = if shows {
+            host.has_waiting()
+        } else {
+            host.has_commands()
+        };
+        let discrete = shows && host.has_discrete_input();
+        let queued = host.has_queued();
+        match native {
+            Some(Native::BeforeDispatch(event)) if takes_input => {
+                if waiting && !again {
+                    // The event is captured against the text session, so the
+                    // views run first, and the session follows them.
+                    self.apply(shows)?;
+                    let mut shared = self.shared.borrow_mut();
+                    shared.urgent = true;
+                    shared.native = Some(Native::BeforeDispatch(event));
+                } else {
+                    host.capture(&event);
+                }
+            }
+            // Motion and scrolling coalesce until the loop is to sleep.
+            Some(Native::AfterDispatch) if waiting || discrete => {
+                self.apply(shows)?;
+                self.shared.borrow_mut().urgent = true;
+            }
+            Some(Native::AfterDispatch) => self.shared.borrow_mut().queued |= queued,
+            Some(Native::Turn) if shows && (queued || self.shared.borrow().redraw_asked()) => {
+                self.apply(shows)?;
+            }
+            _ if !shows && waiting => self.apply(shows)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The input half of a turn; in a window that cannot be seen, which gets
+    /// no redraw, with the frame that nothing shows.
+    fn apply(&mut self, shows: bool) -> Result<(), MikuiError> {
+        let Some(host) = self.host.as_mut() else {
+            return Ok(());
+        };
+        let applied = if shows {
+            host.apply_input()?
+        } else {
+            host.run_unshown_commands()?;
+            true
+        };
+        if applied {
+            self.retry = false;
+        }
+        self.shared.borrow_mut().queued = false;
+        // It emptied the native tree, which only a frame fills again.
+        self.ask = true;
+        Ok(())
+    }
+
+    fn redraw(&mut self) -> Result<(), MikuiError> {
+        let Some(host) = self.host.as_mut() else {
+            return Ok(());
+        };
+        // A commit can come with no event of the window, and the text session
+        // cannot follow the frame before it is applied.
+        if host.has_waiting() && host.apply_input()? {
+            self.retry = false;
+        }
+        let fresh = !std::mem::take(&mut self.retry);
+        host.draw_frame(fresh)?;
+        // The platform draws only what is asked of it.
+        if host.wants_retry() {
+            self.retry = true;
+            self.ask = true;
+        }
+        Ok(())
+    }
+}
+
+impl ShellHost for RetainedHost {
+    fn with_app<R>(&mut self, run: impl FnOnce(&mut WgpuApp) -> R) -> R {
+        match (&self.host, &mut self.app) {
+            (Some(host), _) => run(&mut host.app().borrow_mut()),
+            (None, Some(app)) => run(app),
+            (None, None) => unreachable!("the app is in one of the two"),
+        }
+    }
+
+    fn tree_replaced(&mut self) {
+        self.with_app(WgpuApp::tree_replaced);
+        if let Some(host) = self.host.as_mut() {
+            host.tree_replaced();
+        }
+    }
+
+    fn settle(&mut self, window: WindowId, platform: &mut dyn Platform) {
+        let native = self.shared.borrow().window(window);
+        let (Some(host), Some(native)) = (self.host.as_mut(), native) else {
+            return;
+        };
+        if !Self::shows(native) {
+            // A view may have just changed the tree under the text session.
+            if let Err(error) = host.sync_unshown_text() {
+                self.shared.borrow_mut().failure = Some(error);
+            }
+        }
+        // The window's own request wakes no loop of this platform.
+        let asked = native.take_redraw_request();
+        if std::mem::take(&mut self.ask) || asked {
+            platform.request_redraw(window);
+        }
+    }
+
+    fn start(&mut self, window: WindowId) -> Result<(), MikuiError> {
+        let native = self
+            .shared
+            .borrow()
+            .window(window)
+            .ok_or_else(|| MikuiError::initialization("no window"))?;
+        let Some(app) = self.app.take() else {
+            return Ok(());
+        };
+        // Made with the tree lent, so that accessibility knows it.
+        self.host
+            .insert(Box::new(AppKitHost::detached(native, *app)))
+            .attach()
+    }
+
+    fn event(
+        &mut self,
+        window: WindowId,
+        event: &PlatformEvent,
+        outdated: &mut bool,
+    ) -> Result<(), MikuiError> {
+        match event {
+            PlatformEvent::Native(_) => self.native(window),
+            PlatformEvent::Redraw(_) => {
+                // A wake's redraw is served before AppKit dispatches again, so
+                // no press meets a layout that is behind its view.
+                *outdated = false;
+                self.redraw()
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn waiting(&mut self) -> Option<Instant> {
+        let host = self.host.as_mut()?;
+        host.watch_device();
+        let app = Rc::clone(host.app());
+        let (due, deadline) = app.borrow_mut().owner_tick();
+        self.ask |= due || host.dark_changed();
+        deadline
+    }
+
+    fn close(&mut self) {
+        if let Some(host) = self.host.as_mut() {
+            host.finish();
+            // The renderer goes before the platform closes its window.
+            host.drop_renderer();
+        }
+    }
+
+    fn fail(&mut self, error: MikuiError) {
+        self.shared.borrow_mut().failure = Some(error);
+    }
+}
+
+/// The app of an observed run, for tests.
+#[doc(hidden)]
+pub struct DebugApp<'a>(&'a RefCell<WgpuApp>);
+
+impl DebugApp<'_> {
+    /// Where `node` was last laid out: left, top, width and height.
+    pub fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
+        rect_of(&self.0.borrow(), node)
+    }
+
+    /// The frames presented so far.
+    pub fn frames(&self) -> u64 {
+        self.0.borrow().presented_frame_count()
+    }
+}
+
+/// Run `application`, which has one window, on the AppKit loop, with `host`'s
+/// clipboard in place of the pasteboard. With `HEADLESS` set, its content is
+/// laid out once and no window opens.
+// The default entry points do not use this host yet.
+#[allow(dead_code)]
+pub(crate) fn run_application_on_appkit(
+    application: Application,
+    host: Option<Rc<dyn PlatformHost>>,
+) -> Result<(), MikuiError> {
+    if std::env::var_os("HEADLESS").is_some() {
+        return run_headless(RetainedHost::new()?, application);
+    }
+    run_shell(application, host, |_, _, _| {})
+}
+
+/// [`run_application_on_appkit`], with `observe` seeing each event after the
+/// host has handled it, once the window has its host, for tests.
+#[doc(hidden)]
+pub fn __debug_run_application_on_appkit(
+    application: Application,
+    observe: impl FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow) + 'static,
+) -> Result<(), MikuiError> {
+    run_shell(application, None, observe)
+}
+
+fn run_shell(
+    mut application: Application,
+    host: Option<Rc<dyn PlatformHost>>,
+    mut observe: impl FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow) + 'static,
+) -> Result<(), MikuiError> {
+    let mut retained = RetainedHost::new()?;
+    let mut platform = AppKitPlatform::new();
+    if let Some(app) = retained.app.as_mut() {
+        if let Some(host) = host {
+            app.set_platform_host(Rc::clone(&host));
+            platform.set_platform_host(host);
+        }
+    }
+    if let Some(handler) = application.take_graphics_lost() {
+        let app = retained.app.take();
+        retained.app = app.map(|app| Box::new(app.on_graphics_lost(handler)));
+    }
+    let shared = platform.shared();
+    retained.shared = Rc::clone(&shared);
+    let mut shell = Shell::with_host(retained);
+    let result = application.run_on(&mut platform, move |mut context| {
+        shell.deliver(&mut context);
+        let window = context.shared.window_ids().first().copied();
+        let window = window.and_then(|id| shell.host.shared.borrow().window(id));
+        if let (Some(host), Some(window)) = (&shell.host.host, window) {
+            observe(&mut context, &DebugApp(host.app()), window);
+        }
+    });
+    let failure = shared.borrow_mut().failure.take();
+    match failure {
+        Some(failure) => Err(failure),
+        None => result,
+    }
+}

@@ -208,6 +208,9 @@ pub use app::shell::{
     __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
     __debug_run_application, DebugWindow,
 };
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[doc(hidden)]
+pub use app::shell::{__debug_run_application_on_appkit, DebugApp};
 #[cfg(winit_shell)]
 pub use app::shell::{run_application, run_application_with_host};
 #[cfg(winit_shell)]

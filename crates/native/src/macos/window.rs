@@ -63,6 +63,8 @@ struct Events {
     resigned: Cell<bool>,
     driver: Cell<Option<application::DriverRef>>,
     closed: Cell<bool>,
+    /// A test without a screen has the window count as visible and key.
+    assume_shown: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
     key_session: Cell<Option<AppKitInputSessionId>>,
     key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
@@ -480,7 +482,17 @@ impl AppKitWindow {
     pub fn is_occluded(&self) -> bool {
         const VISIBLE: usize = 1 << 1; // NSWindowOcclusionStateVisible
         self.is_closed()
-            || unsafe { send0::<usize>(self.window.as_ptr(), sel("occlusionState")) & VISIBLE == 0 }
+            || !self.events.assume_shown.get()
+                && unsafe {
+                    send0::<usize>(self.window.as_ptr(), sel("occlusionState")) & VISIBLE == 0
+                }
+    }
+
+    /// Have [`Self::is_occluded`] answer false and [`Self::is_key`] true until
+    /// the window closes, for tests that run where no window can be seen.
+    #[doc(hidden)]
+    pub fn __debug_assume_shown(&self) {
+        self.events.assume_shown.set(true);
     }
 
     /// Request a content size in AppKit points. Read actual geometry from
