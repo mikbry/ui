@@ -30,6 +30,9 @@ pub(super) struct CanvasLinks {
 
 struct Anchor {
     element: HtmlAnchorElement,
+    /// Whether this anchor claims a swipe from the browser. See
+    /// [`Anchor::claim_swipes`].
+    claims_swipes: bool,
     listeners: Vec<(&'static str, Listener)>,
 }
 
@@ -164,6 +167,9 @@ impl CanvasApp {
                     slot.insert(anchor)
                 }
             };
+            if scroll_at_link && super::overlay::swipes_can_be_claimed() {
+                anchor.claim_swipes(&self.self_weak);
+            }
             anchor.update_metadata(link.href, link.name, link.new_tab);
             let current = tree
                 .presentation::<mikui_runtime::view_geometry::ElementAttributes>(entry.node)
@@ -327,6 +333,7 @@ impl Anchor {
         element.set_tab_index(-1);
         let mut anchor = Self {
             element,
+            claims_swipes: false,
             listeners: Vec::new(),
         };
         anchor.listen("focus", owner, move |app, _| {
@@ -562,6 +569,18 @@ impl Anchor {
             .add_event_listener_with_callback(kind, listener.as_ref().unchecked_ref())?;
         self.listeners.push((kind, listener));
         Ok(())
+    }
+
+    /// See [`super::overlay::claim_swipe`]. Only an anchor in a scrollable
+    /// panel listens, since the browser waits for this before it moves the page.
+    fn claim_swipes(&mut self, owner: &Weak<RefCell<CanvasApp>>) {
+        if !self.claims_swipes {
+            self.claims_swipes = self
+                .listen("touchmove", owner, |app, event| {
+                    super::overlay::claim_swipe(app, &event);
+                })
+                .is_ok();
+        }
     }
 
     fn update_metadata(&self, href: &str, name: &str, new_tab: bool) {
