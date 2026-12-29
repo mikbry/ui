@@ -391,6 +391,25 @@ pixels do not tell from it, too little contrast, a side that is too short or tha
 the reference does not show whole, an edge that is a shadow, a dashed line, and a
 translucent border between two surfaces or on another surface than is beside it. The measure is [viewer-edge.mjs](viewer-edge.mjs).
 
+The **colours of each pair of controls** are read in the same captures, at rest in
+both themes and, after opening, in the panel and at the control that opened it.
+The `surface` is the colour that most of the inside has, without the border, the
+corners, the texts and the controls inside; there is none where no colour has
+half of it, as with a picture or a gradient, or where hardly anything is left.
+The `ring` is read outside the box where the reference states a shadow that only
+spreads, or an outline: missing (or there only in the pane) is `wrong`, and so is
+one 0.6 px wider or narrower; `ring colour` is that of its middle. One only in the pane
+is named at a control that acts, where it starts at the box. Controls that stand at
+another turn among those of their kind are not compared: one may be taken for another. Where the
+canvas states no border, `border colour` is that of the pixels that the line
+covers whole: a 1 px line on half a pixel has none and is not compared. Colours
+have the limits of texts. A finding names the state that the reference states
+(disabled, invalid, checked, pressed), and four or more parts with the same
+difference are one. Of controls drawn by the tests, one moved by half a pixel
+differs in nothing, a ring 1 px narrower and one of half the alpha are named, and
+`muted` against white is `small`. The measure is
+[viewer-surface.mjs](viewer-surface.mjs).
+
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of

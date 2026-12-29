@@ -242,7 +242,16 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
     const radius = edges.some(edge => edge.width) && radiusOf(s, r);
     // A blurred shadow outside lies beside the line, and is not told from it in the pixels.
     const soft = radius && shadows(s).some(({ lengths: [, , blur], color, inset }) => !inset && blur > 0 && painted(color));
-    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ...(radius && { radius }), ...(soft && { shadow: true }), ground: surfaceOf(el) };
+    // Where a ring lies outside the box, in CSS pixels: a shadow that only spreads, or an outline.
+    const spread = Math.max(0, ...shadows(s).filter(({ lengths: [x, y, blur, by], color, inset }) => !inset && x === 0 && y === 0 && blur === 0 && by > 0 && painted(color)).map(shadow => shadow.lengths[3]));
+    const offset = Math.max(0, parseFloat(s.outlineOffset) || 0), line = s.outlineStyle !== 'none' && painted(s.outlineColor) ? parseFloat(s.outlineWidth) || 0 : 0;
+    const band = spread ? { from: 0, to: spread } : line && { from: offset, to: offset + line };
+    // The corners of a part without a border, for what is inside them.
+    const corners = !radius && radiusOf(s, r);
+    return {
+      ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ...(radius && { radius }), ...(corners && corners.some(Boolean) && { corners }),
+      ...(soft && { shadow: true }), ...(band && { ring: band }), ground: surfaceOf(el),
+    };
   };
   // The radii of the outer corners as painted, from the top left on: those that do not fit the box are scaled down.
   const radiusOf = (s, r) => {
@@ -266,8 +275,11 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
     if (!kind || !(unseenSelect || shown(el))) continue;
     const r = placed(el);
     if (!r) continue;
+    const is = [['disabled', el.matches(':disabled,[aria-disabled="true"],[data-disabled]:not([data-disabled="false"])')],
+      ['invalid', el.getAttribute('aria-invalid') === 'true'], ['checked', el.checked === true || el.getAttribute('aria-checked') === 'true'],
+      ['pressed', el.getAttribute('aria-pressed') === 'true']].filter(([, so]) => so).map(([word]) => word).join(', ');
     controls.push({
-      kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
+      ...(is && { is }), kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
       ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true, ...(holds(el) && { holds: true }) }),
     });
   }

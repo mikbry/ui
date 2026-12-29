@@ -5,6 +5,7 @@
 import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
 import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
+import { COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
 
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
@@ -12,9 +13,7 @@ export const PLACE_SMALL = 3;
 // Widths of a text. Of 2,246 equal texts in the same size and weight, two DOM
 // panes measured none differently and the two renderers none by more than 1 px.
 export const WIDTH_SAME = 1.5;
-// The largest channel difference of a colour, out of 255.
-export const COLOUR_SAME = 3;
-export const COLOUR_SMALL = 16;
+export { COLOUR_SAME, COLOUR_SMALL };
 // Controls with other names, and no text to tell them by, are the same one only this close.
 const PAIR_NEAR = 48;
 // What is drawn without a name is a part only this close: room for a line that stands some
@@ -230,7 +229,7 @@ const isPanel = (item, panel) => Boolean(panel) && ['x', 'y', 'width', 'height']
 function withinPanel(reference, pane) {
   if (!reference.panel || !pane.panel) return pane;
   const [dx, dy] = ['x', 'y'].map(at => reference.panel[at] - pane.panel[at]);
-  const moved = list => list?.map(item => (item.inPanel ? { ...item, x: round(item.x + dx), y: round(item.y + dy), } : item));
+  const moved = list => list?.map(item => (item.inPanel ? { ...item, x: round(item.x + dx), y: round(item.y + dy), from: item } : item));
   return { ...pane, panel: { ...pane.panel, x: reference.panel.x, y: reference.panel.y }, texts: moved(pane.texts), controls: moved(pane.controls), ...(pane.unnamed && { unnamed: moved(pane.unnamed) }) };
 }
 
@@ -731,7 +730,6 @@ const controlName = (c, controls) => {
   if (c.label) return `${c.kind} ${quoted(c.label)}`;
   return `${c.kind} ${controls.filter(other => other.kind === c.kind).indexOf(c) + 1}`;
 };
-const colourWords = ([r, g, b, a]) => `rgb(${r} ${g} ${b}${a < 1 ? ` / ${a}` : ''})`;
 const over = ([r, g, b, a], ground) => [r, g, b].map((v, i) => v * a + ground[i] * (1 - a));
 const UNKNOWN_SURFACE = 'the surface behind a translucent colour is not known';
 /**
@@ -892,8 +890,11 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
  * texts and the edges of the parts too: `images` are `{ image, origin }` of the
  * reference and the pane, with `scale` pixels per CSS pixel and `origin` where the
  * read's row is in them. With `only`, nothing but ink and edges is stated.
+ * Without `only`, and with `shown`, which is as `ink`, the colours of the
+ * controls' surfaces, borders and rings too: with `open` in `shown`, only of the
+ * control that was opened and of those in its panel.
  */
-export function compareStructure(reference, read, ink = null) {
+export function compareStructure(reference, read, ink = null, shown = null) {
   const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
   const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
@@ -1045,7 +1046,59 @@ export function compareStructure(reference, read, ink = null) {
     compareInk(inked, ink, pane.canvas, add, notCompared);
     compareEdges(edged, ink, pane.canvas, add, notCompared);
   }
+  // At 2x the colours are those of 1x.
+  const surfaces = ink && !ink.only ? ink : shown;
+  if (surfaces) compareSurfaces(edged, reference, read, surfaces, add, notCompared);
   return { findings, notCompared: [...reasons].map(([reason, count]) => ({ reason, count })) };
+}
+
+// ---- the surfaces of controls ----
+
+/** Whether a control is in the panel, or is the one that was opened. */
+const ofOpening = (a, { opened }) => a.inPanel || (opened && a.width <= opened.width + 2 && a.height <= opened.height + 2
+  && cx(a) > opened.x && cx(a) < opened.x + opened.width && cy(a) > opened.y && cy(a) < opened.y + opened.height);
+
+/** Whether a panel of one side lies over a control that is not in it: what is seen there is the panel. */
+const covered = (item, { panel }) => !item.inPanel && Boolean(panel) && item.x < panel.x + panel.width - 1 && item.x + item.width > panel.x + 1
+  && item.y < panel.y + panel.height - 1 && item.y + item.height > panel.y + 1;
+
+const inOrderOf = (controls, item) => controls.filter(c => c.kind === item.kind).sort((p, q) => p.y - q.y || p.x - q.x).indexOf(item);
+/** Whether two paired controls stand at another turn among the same number of their kind: then one may be taken for another. */
+const swapped = (a, b, reference, pane) => {
+  const [had, has] = [[reference, a], [pane, b]].map(([read, item]) => read.controls.filter(c => c.kind === item.kind).length);
+  return a.kind === b.kind && had === has && inOrderOf(reference.controls, a) !== inOrderOf(pane.controls, b);
+};
+
+/**
+ * Of paired controls `[a, b, name]`: the colours of surface, border and ring as
+ * the two captures show them. `pane` is as read, not moved onto the reference's panel.
+ */
+function compareSurfaces(pairs, reference, pane, { scale, images, open }, add, notCompared) {
+  const found = [];
+  for (const [a, b, name] of pairs) {
+    if (!a.kind || b.border === 'unseen' || (open && !ofOpening(a, reference))) continue;
+    // What paints nothing and does not act has the surface of its page.
+    if (a.bare && !INTERACTIVE.has(a.kind)) continue;
+    const there = b.from ?? b;
+    if (open && (covered(a, reference) || covered(there, pane))) {
+      notCompared('surface: the control is under the panel');
+      continue;
+    }
+    if (swapped(a, there, reference, pane)) {
+      notCompared('surface: which control is which is not sure');
+      continue;
+    }
+    const result = compareSurface(images, scale, a, there, [reference, pane], pane.canvas, INTERACTIVE.has(a.kind));
+    for (const reason of result.skipped) notCompared(reason);
+    for (const finding of result.found) found.push({ ...finding, name: a.is ? `${name}, ${a.is}` : name, label: a.label || a.kind });
+  }
+  for (const group of grouped(found, f => `${f.property}|${f.expected}|${f.actual}`).values()) {
+    if (group.length < ALIKE) for (const f of group) add(f.name, f.property, f.expected, f.actual, f.level);
+    else {
+      const [{ property, expected, actual }] = group;
+      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)));
+    }
+  }
 }
 
 // The findings of viewer-motion.mjs, stated as what each side does.

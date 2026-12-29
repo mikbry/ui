@@ -128,6 +128,17 @@ try {
     }
   });
 
+  check('a disabled control with another surface, and an invalid one without its ring, are named', async () => {
+    const got = await run({
+      components: ['input'],
+      dom: { script: style('input:disabled { background: rgb(255, 0, 0) !important } input[aria-invalid="true"] { box-shadow: none !important }') },
+    });
+    const all = of(got.structure, 'dom').filter(r => r.state === 'rest').flatMap(r => r.findings);
+    const words = all.map(describeFinding).join('\n') || 'no finding';
+    assert.ok(all.some(f => f.property === 'surface' && f.part.endsWith(', disabled') && f.level === 'wrong'), words);
+    assert.ok(all.some(f => f.property === 'ring' && f.part.endsWith(', invalid') && f.actual === 'missing'), words);
+  });
+
   check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">

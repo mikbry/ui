@@ -40,7 +40,7 @@ function pixelsOf(image, box, scale, [x, y]) {
 }
 
 /** The colour that most of the pixels have, and its share of them. */
-function groundOf(pixels) {
+export function groundOf(pixels) {
   const counts = new Map();
   for (const [r, g, b] of pixels) {
     const key = (r << 16) | (g << 8) | b;

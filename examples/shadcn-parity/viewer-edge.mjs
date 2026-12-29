@@ -16,6 +16,8 @@ const NEAR = 1;
 // of the two surfaces where a translucent border does not say which lies under it.
 const CONTRAST = 16;
 const SURFACE_SAME = 8;
+// Pixels of one colour.
+const SAME = 3;
 // The least coverage, in the middle of a side, that is a line.
 const LINE_LEAST = 0.15;
 // Of the steps of a side, so many must have been measured.
@@ -159,6 +161,43 @@ export function edgeOf(image, scale, origin, item, { widths, radius, color }) {
     // The corner after side `i` is between it and the next.
     corners: placed.corners.map((points, i) => read(points, found[i] === null && found[(i + 1) % 4] === null ? null : {}, start)),
   };
+}
+
+/**
+ * `{ colour }` of the line of the border of `item`, `width` CSS pixels wide, as
+ * the image paints it, or `{ reason }`. Only pixels that the line covers whole
+ * count: no colour that only the smoothing made. `color` is that which the line
+ * is looked for by; where none is found, it is read where the box puts it.
+ */
+export function lineColourOf(image, scale, origin, item, { width, radius, color }) {
+  const box = { x: (origin.x + item.x) * scale, y: (origin.y + item.y) * scale, width: item.width * scale, height: item.height * scale };
+  const wide = width * scale, reach = Math.ceil(wide / 2) + 2;
+  const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= SAME);
+  const colours = [];
+  let steps = 0, bare = false;
+  for (const points of outline(box, radius.map(r => r * scale), wide).sides) {
+    if (!points.length) continue;
+    const there = offsetOf(image, points, wide / 2 + NEAR, color, SEARCH * scale)?.offset ?? 0;
+    for (const p of points.filter((_, i) => i % Math.round(1 / STEP) === 0)) {
+      // Whole pixels along the normal, about the middle of the line.
+      const pixels = [];
+      for (let s = -reach; s <= reach; s++) {
+        const [x, y] = [p.x + p.nx * (there + s), p.y + p.ny * (there + s)].map(v => Math.floor(v) + 0.5);
+        pixels.push(sample(image, x, y));
+      }
+      if (pixels.some(pixel => !pixel)) return { reason: 'the edge reaches the edge of the picture' };
+      steps++;
+      const [inner, outer] = [pixels[0], pixels.at(-1)];
+      const run = pixels.filter(pixel => !alike(pixel, inner) && !alike(pixel, outer));
+      if (run.length === Math.round(wide) && run.every(pixel => alike(pixel, run[0]))) colours.push(run[0]);
+      else if (!run.length && alike(inner, outer)) colours.push(inner);
+      else if (!run.length) bare = true;
+    }
+  }
+  if (!colours.length || colours.length < steps * SIDE_LEAST) {
+    return { reason: bare ? 'the border has the colour of a surface beside it' : 'the line is not on whole pixels' };
+  }
+  return { colour: [0, 1, 2].map(c => Math.round(colours.map(p => p[c]).sort((a, b) => a - b)[colours.length >> 1])) };
 }
 
 // The reference's side shows its line whole where its thickness is about that stated.

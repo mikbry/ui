@@ -1185,7 +1185,7 @@ async function pageOf(pane, before = null, control = null, options = {}) {
  * `ink`, `{ scale, images, only }` of the two panes, the ink of texts and the edges
  * of parts are compared.
  */
-function structureOf(context, out, job, example, state, renderer, reference, pane, ink = null) {
+function structureOf(context, out, job, example, state, renderer, reference, pane, ink = null, open = null) {
   const { component, theme } = job;
   const entry = { ...(example === '*' ? wholePane(job) : { component, example, theme }), renderer, state };
   const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
@@ -1196,10 +1196,10 @@ function structureOf(context, out, job, example, state, renderer, reference, pan
   const windows = had && { window: had, ...(has && (has.width !== had.width || has.height !== had.height) && { paneWindow: has }) };
   const kind = reference.page?.barKind;
   // Where the row is in the picture of each pane, from which the read is placed.
-  const inked = () => ink && {
-    ...ink, images: [reference, pane].map((read, i) => ({ image: ink.images[i], origin: read.page.rows.find(row => row.id === example) })),
+  const placed = shown => shown && {
+    ...shown, images: [reference, pane].map((read, i) => ({ image: shown.images[i], origin: read.page.rows.find(row => row.id === example) })),
   };
-  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads, inked())) });
+  out.structure.push({ ...entry, ...windows, ...(kind && { barKind: kind }), ...(reason ? { reason } : compareStructure(...reads, placed(ink), placed(open))) });
   if (!context.options.reads) return;
   ['reference', renderer].forEach((name, i) => reads[i] && out.reads.set(`${component}/${example}-${theme}-${state}-${name}`,
     { component, example, theme, state, pane: name, ...reads[i] }));
@@ -1486,7 +1486,8 @@ async function openJob(context, worker, job, out) {
       if (measures) push(id, renderer, result);
       // A pane that could not be opened says so in place of its read.
       read ??= { reason: result.reason ?? 'not reached' };
-      structureOf(context, out, job, id, target.state, renderer, expectedOpen, read);
+      const shown = images[renderer] && { scale: 1, images: [images.reference, images[renderer]], open: true };
+      structureOf(context, out, job, id, target.state, renderer, expectedOpen, read, null, shown);
       if (expectedChosen) structureOf(context, out, job, id, 'chosen', renderer, expectedChosen, read.page ? await chosenOf(pane, before.page) : read);
     }
     if (measures && pictured(context, measured)) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]), differences]);
