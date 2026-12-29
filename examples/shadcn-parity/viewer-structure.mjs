@@ -1052,8 +1052,13 @@ export function compareStructure(reference, read, ink = null) {
 const IN_TIME = ['moves', 'duration', 'curve'];
 
 /** A finding in plain words. */
-export function describeFinding({ part, property, expected, actual }) {
+export function describeFinding({ part, property, expected, actual, count }) {
   const is = /^\d/.test(part) ? 'are' : 'is';
+  // The walk with the Tab key: the first control by name, and how many there are like it.
+  if (property === 'keyboard') {
+    const more = count > 1 ? `, the first of ${count} such controls` : '';
+    return `${part} ${actual}${more}; the reference ${count > 1 ? expected.replace(/\bit\b/, 'them') : expected}`;
+  }
   if (property === 'presence') return `${part} ${is} ${actual === MISSING ? 'missing' : 'there, and not in the reference'}`;
   if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
   if (property === 'place') return `${part} ${actual}`;

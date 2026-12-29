@@ -392,6 +392,20 @@ try {
     }
   });
 
+  // The reference as the pane, the page put back after each scroll to the focus.
+  const keyboardOf = async script => {
+    const got = await run({ components: ['button'], renderers: ['dom'], dom: script ? { script } : {} });
+    const list = got.structure.filter(r => r.state === 'keyboard');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    return list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`));
+  };
+
+  check('a page that does not scroll to the focused control is named', async () => {
+    assert.deepEqual(await keyboardOf(), []);
+    const found = await keyboardOf("addEventListener('focusin', () => setTimeout(() => scrollTo(0, 0)), true);");
+    assert.ok(found.some(line => /^outline focused control "Outline" is \d+ px below the window; the reference scrolls it into view$/.test(line)), found.join('\n') || 'no finding');
+  });
+
   check('a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],

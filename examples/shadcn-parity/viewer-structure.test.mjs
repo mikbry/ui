@@ -119,8 +119,8 @@ test('a scrollbar on the right where the reference has it on the left', () => {
 });
 
 test('a read against itself has no finding', () => {
-  // Those over time are read by their own rules.
-  const names = readdirSync(folder).filter(name => name.endsWith('.json') && !name.includes('-motion-'));
+  // Those over time and the walks with the Tab key are read by their own rules.
+  const names = readdirSync(folder).filter(name => name.endsWith('.json') && !/-(motion|keyboard)-/.test(name));
   assert.ok(names.length >= 8);
   for (const name of names) {
     const read = fixture(name.replace(/\.json$/, ''));

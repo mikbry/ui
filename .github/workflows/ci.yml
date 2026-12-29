@@ -1061,7 +1061,7 @@ jobs:
       - name: Block the hosts of the upstream reference
         run: examples/shadcn-parity/block-reference-hosts.sh
       - name: Run the tool tests
-        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs
+        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs
       # The stored copy of the upstream reference: texts, examples, catalogue,
       # vendored sources and styles, with their digests. Needs no network.
       # parity-reference.yml compares the same files with the pinned pages.

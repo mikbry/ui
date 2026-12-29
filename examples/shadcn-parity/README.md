@@ -481,6 +481,30 @@ Listed as not compared: closing, a panel that does not open with the clock held,
 one that a script timer of the page still changes, a native select, and a panel
 that the canvas paints otherwise on the way than it states.
 
+#### The Tab key in a low window
+
+At rest, in the light theme, each pane is loaded once more in a window 500 px
+high, lower than most pages of examples and higher than any one control, and
+Tab is pressed with real key events until the focus leaves the page, comes
+round, or 90 presses reach nothing new (600 at most). After each press, once
+the page is still, the focused control and its box in the window are read, cut
+by what scrolls around it. A canvas says which of its controls has the focus;
+where a DOM element over it holds the focus and can be seen, its box is taken.
+The results are in the state `keyboard`, without pictures, and `--reads` writes
+each walk.
+
+Each control that the reference focuses and shows must show in a pane too: all
+of it, or as much as the window holds when it is higher, within 1 px. An example
+has at most one finding of each sort, with the first control by name and the
+number of controls: how far the far edge of the first is out of the window and
+on which side (of the window, or of a scroll area that cuts it), and, where the walk of the pane ended by itself, that a control
+is not reached with the Tab key. Not compared, and listed: a control that the
+reference itself does not show, one that is not found in the pane (as a radio
+that a canvas states only as its group), and a page that the window holds. A
+canvas states no ancestors of its controls, so a scroll area cuts only a control
+whose middle is inside it. The rules are in
+[viewer-keyboard.mjs](viewer-keyboard.mjs).
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for

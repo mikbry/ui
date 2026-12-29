@@ -22,6 +22,8 @@ import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
 import { compareMotion, comparePanels, FRAME, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, exampleRead, scrollsIn, structureSection } from './viewer-structure.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
+import { compareWalks, focusedIn, nothing } from './viewer-keyboard.mjs';
+import { centre, contains, findControl, inOrderControl, squash } from './viewer-pairing.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 // Without these a few image pixels are rasterised differently from one repaint to
@@ -356,32 +358,6 @@ function samePixels(a, b) {
     if (a.data[i] !== b.data[j] || a.data[i + 1] !== b.data[j + 1] || a.data[i + 2] !== b.data[j + 2]) return false;
   }
   return true;
-}
-
-const centre = c => ({ x: c.x + c.width / 2, y: c.y + c.height / 2 });
-const contains = (box, p) => p.x >= box.x && p.x < box.x + box.width && p.y >= box.y && p.y < box.y + box.height;
-const squash = text => String(text).replace(/\s+/g, '');
-// A box much larger than the reference's control is a container, not that control.
-const near = (c, control) => c.width <= 2 * control.width + 16 && c.height <= 2 * control.height + 16;
-
-/** By row + label + index among equal labels, then by place. Never the reference's own position. */
-function findControl(target, pane, controls) {
-  const { control, row, index } = target;
-  const paneRow = pane.rows.find(r => r.id === row.id);
-  if (!paneRow) return null;
-  const inRow = controls.filter(c => (pane.canvas ? contains(paneRow, centre(c)) : c.row === row.id));
-  const label = squash(control.label);
-  let same = label ? inRow.filter(c => squash(c.label) === label) : [];
-  if (pane.canvas && same.some(c => ['button', 'input', 'select'].includes(c.kind))) same = same.filter(c => ['button', 'input', 'select'].includes(c.kind));
-  if (same[index]) return same[index];
-  const at = { x: paneRow.x + centre(control).x - row.x, y: paneRow.y + centre(control).y - row.y };
-  if (!pane.canvas) {
-    const alike = inRow.filter(c => (c.acts === control.acts || (control.slot && c.slot === control.slot))
-      && (Math.hypot(centre(c).x - at.x, centre(c).y - at.y) <= 16 || (contains(c, at) && near(c, control))));
-    return alike.sort((a, b) => Math.hypot(centre(a).x - at.x, centre(a).y - at.y) - Math.hypot(centre(b).x - at.x, centre(b).y - at.y))[0] ?? null;
-  }
-  return inRow.filter(c => contains(c, at) && near(c, control))
-    .sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? null;
 }
 
 function targetsOf(rows, controls, states) {
@@ -782,16 +758,6 @@ function panelRead({ frames, end }, control, window, rest, { beside, near }) {
   return done(frames.map(frame => ({ ...(frame.stated && { panel: frame.stated }) })), { panel: end.stated });
 }
 
-/**
- * The control of `pane` where its box is too unlike for `findControl`, as a radio that is a row with
- * its label: the same one in order among those that act alike in the row, where both have as many.
- */
-function inOrderControl({ row, acts, nth, of }, pane, controls) {
-  const paneRow = pane.rows.find(r => r.id === row.id);
-  const alike = controls.filter(c => (pane.canvas ? paneRow && contains(paneRow, centre(c)) && c.kind === (acts === 'switch' ? 'toggle' : acts) : c.row === row.id && c.acts === acts));
-  return alike.length === of ? alike[nth] : null;
-}
-
 /** One result of an example that has a control of each kind: in place, and with a panel. */
 function mergedMotion(parts) {
   // The run counts as out of time by the reason of a result.
@@ -907,6 +873,146 @@ async function motionJob(context, worker, job, out) {
       const [renderer, id] = JSON.parse(key);
       out.structure.push({ component, example: id, theme, renderer, state: MOTION, ...mergedMotion(parts) });
     }
+  }
+}
+
+// ---- the walk with the Tab key ----
+
+// Lower than most pages of examples, so that the walk has to scroll, and higher than any one control.
+const KEYBOARD_WINDOW = 500;
+// A walk that goes on finding new stops is cut here.
+const KEYBOARD_STEPS = 600;
+
+// What has the focus of a DOM pane, and its box in the window: as it is, and as far as what scrolls
+// around it leaves it. `control` counts in the controls read at rest, `other` what is not among them.
+const DOM_FOCUS = `(() => {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return null;
+  const seen = window.__seen ??= [];
+  if (!seen.includes(el)) seen.push(el);
+  const box = ({ x, y, width, height }) => ({ x, y, width, height });
+  const rect = el.getBoundingClientRect();
+  let shown = box(rect), position = 'static';
+  for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    const s = getComputedStyle(node);
+    if (position === 'fixed') break;
+    if (position === 'absolute' && s.position === 'static' && s.transform === 'none') continue;
+    position = s.position;
+    if (node === el || (s.overflowX === 'visible' && s.overflowY === 'visible')) continue;
+    const c = node.getBoundingClientRect(), x = Math.max(shown.x, c.left), y = Math.max(shown.y, c.top);
+    shown = { x, y, width: Math.max(0, Math.min(shown.x + shown.width, c.right) - x), height: Math.max(0, Math.min(shown.y + shown.height, c.bottom) - y) };
+  }
+  const named = (el.getAttribute('aria-labelledby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+  // A control that is a plain element has its name in its label.
+  const name = el.getAttribute('aria-label') || el.textContent.trim() || named || el.labels?.[0]?.textContent.trim()
+    || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.textContent.trim()) || el.placeholder || el.title || el.localName;
+  const sample = el.closest('[data-example], [class*="sample-id-"]');
+  const row = sample?.dataset.example ?? sample?.className.match(/sample-id-([\\w-]+)/)?.[1];
+  return { control: (window.__controls ?? []).indexOf(el), other: seen.indexOf(el), row, name: name.slice(0, 80), box: box(rect), shown, scroll: Math.round(scrollY) };
+})()`;
+
+// The controls of a canvas, and what it says has the focus: itself, or an element of the page over it.
+const CANVAS_WALK = canvasApi(`
+  const controls = JSON.parse(api.debug_example_controls())
+    .filter(c => !['icon', 'image'].includes(c.kind) && !c.hidden && c.width > 0 && c.height > 0)
+    .map(c => place({ kind: c.kind, slot: c.slot ?? '', label: c.label || c.text || c.placeholder || '', x: c.x, y: c.y, width: c.width, height: c.height }));
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return { controls, focus: null };
+  const c = api.debug_focused_control_center();
+  let holder = null;
+  if (el !== document.querySelector('canvas')) {
+    const r = el.getBoundingClientRect();
+    const seen = r.width > 4 && r.height > 4 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    holder = { tag: el.localName, name: el.getAttribute('aria-label') || el.textContent.trim().slice(0, 80) || el.localName,
+      ...(seen && { box: { x: r.x, y: r.y, width: r.width, height: r.height } }) };
+  }
+  return { controls, focus: { name: api.debug_focused_control(), at: c.length ? { x: c[0] + at.x, y: c[1] + at.y } : null,
+    canvas: c.length ? { x: Math.round(c[0]), y: Math.round(c[1]) } : null, holder }, scroll: Math.round(scrollY) };`);
+
+/** What the focus of a canvas is on, as a step of a walk. `rest` are the controls as read before it. */
+function canvasStep({ controls, focus, scroll }, rest) {
+  if (!focus) return null;
+  const { at, holder } = focus;
+  const here = at ? controls.filter(c => Math.abs(centre(c).x - at.x) < 0.5 && Math.abs(centre(c).y - at.y) < 0.5) : [];
+  const kind = { Button: 'button', TextField: 'input', 'Invalid TextField': 'input', ScrollArea: 'scroll-area' }[focus.name.split(':')[0]];
+  const found = here.find(c => c.kind === kind) ?? here.find(c => !['text', 'scroll-area'].includes(c.kind)) ?? here[0];
+  // What it is among all that are alike keeps when something scrolls.
+  const alike = (list, c) => list.filter(o => o.kind === c.kind && squash(o.label) === squash(c.label));
+  const control = found ? rest.indexOf(alike(rest, found)[alike(controls, found).indexOf(found)]) : -1;
+  // A DOM element that a person sees has its own box; an unseen one stands for what is painted.
+  const box = holder?.box ?? (found && { x: found.x, y: found.y, width: found.width, height: found.height });
+  // `at` is where it is with the page not scrolled, as the controls and rows of a walk are.
+  if (!box) return { control: -1, other: `${focus.name}@${focus.canvas?.x},${focus.canvas?.y}`, name: focus.name, scroll, ...(at && { at: { x: at.x, y: at.y + scroll } }), ...(holder && { holder: holder.tag }) };
+  // The canvas states no ancestors: a scroll area cuts the control whose middle is in it.
+  let shown = box;
+  for (const area of controls.filter(c => c.kind === 'scroll-area' && c !== found && contains(c, centre(box)))) {
+    const x = Math.max(shown.x, area.x), y = Math.max(shown.y, area.y);
+    shown = { x, y, width: Math.max(0, Math.min(shown.x + shown.width, area.x + area.width) - x), height: Math.max(0, Math.min(shown.y + shown.height, area.y + area.height) - y) };
+  }
+  return { control, other: `${focus.name}@${focus.canvas?.x},${focus.canvas?.y}`, name: found?.label || focus.name, box, shown, scroll, ...(holder && { holder: holder.tag }) };
+}
+
+/** Tab with real keys from the start of the page, until it leaves, comes round or finds nothing new. */
+async function walkOf(context, loaded) {
+  const { page, canvas } = loaded;
+  const controls = canvas ? (await page.evaluate(CANVAS_WALK)).controls : await loaded.controls();
+  await page.evaluate("document.body.tabIndex = -1; document.body.focus({ preventScroll: true }); document.body.removeAttribute('tabindex'); scrollTo(0, 0)");
+  const read = async () => (canvas ? canvasStep(await page.evaluate(CANVAS_WALK), controls) : page.evaluate(DOM_FOCUS));
+  // Scrolling to the focus may be smooth, or late: two reads apart must agree.
+  const still = async () => {
+    let step, before;
+    for (let i = 0; i < 20; i++) {
+      await loaded.settle();
+      step = await read();
+      const now = JSON.stringify(step);
+      if (now === before) break;
+      before = now;
+      await sleep(60);
+    }
+    return step;
+  };
+  const steps = [], seen = new Set();
+  let ended = 'cap', last = null;
+  for (let idle = 0; idle < TAB_CAP && steps.length < KEYBOARD_STEPS; idle++) {
+    if (context.expired()) throw new PaneError(BUDGET);
+    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    const step = await still();
+    if (!step) { ended = 'left'; break; }
+    const key = focusedIn(step);
+    steps.push(step);
+    // A date input holds the focus for several presses: that is no round.
+    if (key !== last) {
+      if (seen.has(key)) { ended = 'round'; break; }
+      idle = -1;
+    }
+    seen.add(key);
+    last = key;
+  }
+  const height = await page.evaluate('document.documentElement.scrollHeight');
+  return { canvas, window: { width: loaded.width, height: loaded.height }, height, rows: loaded.rows, controls, steps, ended };
+}
+
+/** The walk of each pane in a low window, in the light theme, at rest: one load of each. */
+async function keyboardJob(context, worker, job, out) {
+  const { component, theme, renderers, rows, split } = job;
+  const wanted = (renderer, id) => context.wants(renderer, component, id, theme, 'rest');
+  let expected = null;
+  for (const pane of ['reference', ...renderers]) {
+    let walk, reason;
+    try {
+      const loaded = await loadPane(context, await worker.page(), pane, { ...job, window: KEYBOARD_WINDOW });
+      // A page that the window holds has nothing to scroll to.
+      if (pane === 'reference' && await loaded.page.evaluate('document.documentElement.scrollHeight') <= KEYBOARD_WINDOW) walk = null;
+      else walk = await walkOf(context, loaded);
+    } catch (error) { reason = reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} ${KEYBOARD}:`); }
+    if (context.options.reads && walk) out.reads.set(`${component}/${split ? `${rows[0].id}-` : ''}${theme}-${KEYBOARD}-${pane}`, { component, theme, state: KEYBOARD, pane, ...walk });
+    if (pane === 'reference') { expected = { walk, reason }; if (walk === null) break; continue; }
+    const own = reason ?? (expected.reason && `reference: ${expected.reason}`);
+    const results = own ? null : compareWalks(expected.walk, walk);
+    for (const { id } of rows) if (wanted(pane, id)) out.structure.push({ component, example: id, theme, renderer: pane, state: KEYBOARD, ...(own ? { reason: own } : results.get(id) ?? nothing('the reference focuses nothing in it')) });
+  }
+  if (expected.walk === null) {
+    for (const renderer of renderers) for (const { id } of rows) if (wanted(renderer, id)) out.structure.push({ component, example: id, theme, renderer, state: KEYBOARD, ...nothing('the page is not higher than the window') });
   }
 }
 
@@ -1133,6 +1239,8 @@ const INK_SCALE = 2;
 const INK_STATE = `rest-${INK_SCALE}x`;
 /** The state of a read over time, after a click: at rest, in the light theme, without pictures. */
 const MOTION = 'motion';
+/** The state of the walk with the Tab key: at rest, in the light theme, without pictures. */
+const KEYBOARD = 'keyboard';
 
 /** Rows at rest at two device pixels per CSS pixel: one more load of each pane, and no pictures. */
 async function inkJob(context, worker, job, out) {
@@ -1360,7 +1468,7 @@ export async function runComparison(input = {}) {
       }
       for (const batch of batchRows(rows.filter(r => r.component === component))) {
         const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
-        if (wanted.length) jobs.push({ run: motionJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
+        for (const run of [motionJob, keyboardJob]) if (wanted.length) jobs.push({ run, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
       }
     }
   }
@@ -1378,6 +1486,8 @@ export async function runComparison(input = {}) {
 
   // Seconds per component, summed over the workers: what `WEIGHTS` estimates.
   const spent = {};
+  // Of those, the walks with the Tab key.
+  const walked = {};
   // The examples that scroll, to be read once all panes at rest have said which.
   const scrolling = [];
   const worker = async (queue, browser) => {
@@ -1409,11 +1519,11 @@ export async function runComparison(input = {}) {
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
-            const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : null;
+            const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : job.run === keyboardJob ? KEYBOARD : null;
             if (own) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: own, reason: result.reason });
           }
           // Once more in a new browser when this one stopped.
-          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE, MOTION].includes(r.state) && r.reason?.endsWith(STOPPED));
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE, MOTION, KEYBOARD].includes(r.state) && r.reason?.endsWith(STOPPED));
           if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
@@ -1429,7 +1539,9 @@ export async function runComparison(input = {}) {
           mkdirSync(dirname(file), { recursive: true });
           writeFileSync(file, `${JSON.stringify(read)}\n`);
         }
-        spent[job.component] = (spent[job.component] ?? 0) + (Date.now() - began) / 1000;
+        const seconds = (Date.now() - began) / 1000;
+        spent[job.component] = (spent[job.component] ?? 0) + seconds;
+        if (job.run === keyboardJob) walked[job.component] = (walked[job.component] ?? 0) + seconds;
         if (job.run !== barsJob) report(job.component);
       }
     } finally { await session?.close(); }
@@ -1455,6 +1567,7 @@ export async function runComparison(input = {}) {
   if (options.renderers || options.only) partial.push('selection');
 
   options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
+  if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
   return {
