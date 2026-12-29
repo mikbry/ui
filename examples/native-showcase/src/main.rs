@@ -741,10 +741,10 @@ mod tests {
         );
         assert_eq!(scroll_area.children.len(), 10, "ten overflowing rows");
 
-        // #580: Badge/Toggle/Slider/Toggle-Group each lower through
+        // #580: Badge/Toggle/Toggle-Group each lower through
         // `NodeKind::Custom` (see `mikui_core::components::Badge`'s own doc
         // comment for why — not a dedicated `NodeKind` variant), so these
-        // four rows are asserted by their `type_name` rather than a
+        // three rows are asserted by their `type_name` rather than a
         // `NodeKind` pattern match the way Button/TextField/ScrollArea
         // above are.
         let assert_custom_row =
@@ -765,8 +765,26 @@ mod tests {
 
         assert_custom_row(4, 6, "badge", "badge");
         assert_custom_row(5, 3, "toggle", "toggle");
-        assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
+
+        // A Slider is built from elements: a group with one slider in it.
+        fn slider_states(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> Vec<bool> {
+            let node = tree.get(id).unwrap();
+            let semantics = mikui_runtime::semantics::tree_access_semantics(tree, node);
+            let own =
+                (semantics.role == mikui_runtime::AccessRole::Slider).then_some(semantics.disabled);
+            let below = node.children.iter().flat_map(|&c| slider_states(tree, c));
+            own.into_iter().chain(below).collect()
+        }
+        let sliders = app.tree().get(wrapper.children[6]).unwrap();
+        assert_eq!(sliders.children.len(), 2, "slider row length");
+        for (&id, disabled) in sliders.children.iter().zip([false, true]) {
+            let node = app.tree().get(id).unwrap();
+            let root = mikui_runtime::semantics::tree_access_semantics(app.tree(), node);
+            assert_eq!(root.role, mikui_runtime::AccessRole::Group);
+            assert_eq!(root.disabled, disabled);
+            assert_eq!(slider_states(app.tree(), id), [disabled]);
+        }
 
         // #271: decorative-only Dropdown/Select/Combobox trigger visuals —
         // see `shadcn_parity::menu_triggers`'s own doc comment for why

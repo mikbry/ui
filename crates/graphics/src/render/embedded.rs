@@ -3657,9 +3657,8 @@ mod tests {
         /// real, correct group-opacity semantics (mix the real enabled
         /// colors first, dim the one mixed result once) diverge — dimming
         /// is not distributive over that interpolation. This test samples
-        /// a real 1px hairline stroke at a half-pixel-offset rect origin,
-        /// guaranteeing the inner transition falls at a fractional
-        /// sub-pixel position, and reproduces `walker::render_button`'s
+        /// a 1.5px stroke on a whole-pixel rect, whose inner edge falls in
+        /// the middle of a texel, and reproduces `walker::render_button`'s
         /// own `use_shader_group_opacity` primitive sequence exactly
         /// (`PushTransform{opacity: DISABLED_CSS_ALPHA_FACTOR}` around the
         /// real, undimmed `Quad`, then `PopTransform`) rather than
@@ -3701,14 +3700,13 @@ mod tests {
             let fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
             let stroke = Color::rgba(0.0, 0.0, 0.0, 1.0);
 
-            // A real 1px hairline, at a half-pixel-offset origin —
-            // guarantees the stroke's own inner AA transition falls at a
-            // fractional sub-pixel position rather than landing neatly on
-            // a texel boundary.
-            let stroke_width = 1.0f32;
+            // A stroked quad is put on whole pixels, so a half-pixel of
+            // stroke width is what leaves the inner AA transition inside a
+            // texel.
+            let stroke_width = 1.5f32;
             let rect = crate::Rect::new(
-                crate::Point::new(10.5, 10.5),
-                crate::Size::new(size as f32 - 21.0, size as f32 - 21.0),
+                crate::Point::new(10.0, 10.0),
+                crate::Size::new(size as f32 - 20.0, size as f32 - 20.0),
             );
             let sample_y = size / 2;
             // `quad_color`'s own inner transition (`t == 0.5`,

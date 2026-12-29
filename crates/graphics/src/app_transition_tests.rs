@@ -6,9 +6,9 @@ use mikui_core::components::select::{Select, SelectOption};
 use mikui_core::components::{Mikui, Toggle, View};
 use mikui_runtime::animation::set_reduced_motion;
 use mikui_runtime::{NodeId, NodeKind};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::*;
+use crate::platform::{KeyCode, PhysicalKey};
 use crate::transitions::tests::preference;
 use crate::types::{Point, Primitive, Size};
 use crate::WgpuRendererRegistry;
