@@ -126,3 +126,156 @@ fn a_ligature_forms_at_the_end_of_a_very_long_text() {
         );
     }
 }
+
+const SIZE: f32 = 14.0;
+/// Words with `ffi`, `fi`, `ff`, `ft` and `tt` ligatures.
+const LIGATED: &[&str] = &[
+    "office",
+    "ffi",
+    "fi",
+    "ff",
+    "ft",
+    "tt",
+    "offices",
+    "affix",
+    "fifty",
+    "left after",
+    "butter otter",
+    "office\nfinal office",
+];
+
+/// `(clusters, width)` of every line. One face, so each line is one run.
+fn lines(text: &str, max_width: Option<f32>, max_lines: Option<usize>) -> Vec<(Vec<u32>, f32)> {
+    let (system, id) = lato();
+    let spec = LayoutSpec {
+        max_lines,
+        ..spec(id, SIZE)
+    };
+    system
+        .layout(text, &spec, max_width)
+        .iter()
+        .map(|run| {
+            let clusters = run.glyphs.iter().map(|g| g.cluster).collect();
+            let width = run.glyphs.iter().map(|g| g.x_advance_px).sum();
+            (clusters, width)
+        })
+        .collect()
+}
+
+/// Widths from narrower than any letter to wider than any word here.
+fn widths() -> impl Iterator<Item = f32> {
+    (16..=480).map(|step| step as f32 * 0.125)
+}
+
+fn too_wide(text: &str, max_lines: Option<usize>) -> Vec<(f32, Vec<u32>, f32)> {
+    let mut wrong = Vec::new();
+    for max in widths() {
+        for (clusters, width) in lines(text, Some(max), max_lines) {
+            // One character, or nothing but the ellipsis, may not fit.
+            let real = clusters
+                .iter()
+                .filter(|&&c| (c as usize) < text.chars().count())
+                .count();
+            let ellipsis = real < clusters.len();
+            let allowed = if ellipsis { real == 0 } else { real == 1 };
+            if width > max && !allowed {
+                wrong.push((max, clusters, width));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
+fn a_line_that_cuts_the_office_ligature_fits() {
+    for (clusters, width) in lines("office", Some(17.0), None) {
+        assert!(width <= 17.0, "{clusters:?} is {width} px wide");
+    }
+}
+
+#[test]
+fn no_line_is_too_wide_because_a_ligature_was_cut() {
+    for text in LIGATED {
+        let wrong = too_wide(text, None);
+        assert!(wrong.is_empty(), "{text:?} (max, line, width): {wrong:?}");
+        // Every character but the breaking space stays, once and in order.
+        let kept: Vec<u32> = (0u32..)
+            .zip(text.chars())
+            .filter(|(_, c)| !c.is_whitespace())
+            .map(|(i, _)| i)
+            .collect();
+        for max in widths() {
+            let got: Vec<u32> = lines(text, Some(max), None)
+                .into_iter()
+                .flat_map(|line| line.0)
+                .filter(|&c| !text.chars().nth(c as usize).unwrap().is_whitespace())
+                .collect();
+            assert_eq!(got, kept, "{text:?} at {max}");
+        }
+    }
+}
+
+#[test]
+fn a_ligature_cut_at_the_start_or_end_of_a_line_is_measured_as_letters() {
+    // `ffi` is clusters 1..4 of "office".
+    let (mut at_start, mut at_end) = (false, false);
+    for max in widths() {
+        for (clusters, width) in lines("office", Some(max), None) {
+            let start = matches!(clusters.first(), Some(2 | 3));
+            let end = matches!(clusters.last(), Some(1 | 2));
+            at_start |= start;
+            at_end |= end;
+            if (start || end) && clusters.len() > 1 {
+                assert!(width <= max, "{clusters:?} at {max} is {width} px wide");
+            }
+        }
+    }
+    assert!(at_start && at_end);
+}
+
+#[test]
+fn a_line_that_starts_inside_a_ligature_fits() {
+    // The second letter of `ft` and of `tt` opens a line.
+    for (text, max, from) in [("left after", 12.25, 7), ("butter otter", 17.375, 9)] {
+        let lines = lines(text, Some(max), None);
+        assert!(lines.iter().any(|line| line.0[0] == from), "{lines:?}");
+        for (clusters, width) in &lines {
+            assert!(*width <= max, "{text:?}: {clusters:?} is {width} px wide");
+        }
+    }
+}
+
+#[test]
+fn an_ellipsis_line_fits_after_a_cut_ligature() {
+    for text in LIGATED {
+        for max_lines in 1..=3 {
+            let wrong = too_wide(text, Some(max_lines));
+            assert!(wrong.is_empty(), "{text:?}, {max_lines}: {wrong:?}");
+            for max in widths() {
+                assert!(lines(text, Some(max), Some(max_lines)).len() <= max_lines);
+            }
+        }
+    }
+}
+
+#[test]
+fn lines_that_cut_no_ligature_are_unchanged() {
+    for text in ["Show Dialog and Resend Code", "office office offices"] {
+        let (glyphs, _) = shape(text, None);
+        // Room for the longest word, so no break falls inside one.
+        let longest = text
+            .split(' ')
+            .map(|word| shape(word, None).1[0])
+            .fold(0.0f32, f32::max);
+        for max in widths().filter(|&max| max >= longest) {
+            let chars: Vec<char> = text.chars().collect();
+            let (ranges, _) =
+                mikui_text::wrap::wrap_width_based(&chars, |i| glyphs[i].2, Some(max), usize::MAX);
+            let expected: Vec<_> = ranges
+                .into_iter()
+                .flat_map(|r| glyphs[r].to_vec())
+                .collect();
+            assert_eq!(shape(text, Some(max)).0, expected, "{text:?} at {max}");
+        }
+    }
+}

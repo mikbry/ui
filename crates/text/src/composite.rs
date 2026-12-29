@@ -768,9 +768,9 @@ impl FontProvider for SfntProvider {
         self.kern(&chars, &mut shaped, 1..chars.len(), spec, resolver);
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
-        let (line_ranges, truncated) = crate::wrap::wrap_width_based(
+        let (line_ranges, truncated) = crate::wrap::wrap_line_dependent(
             &chars,
-            |i| shaped[i].advance_px,
+            |i, line| drawn(&shaped, &plain, i, &line).advance_px,
             max_width_px,
             max_lines,
         );

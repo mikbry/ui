@@ -25,7 +25,7 @@ pub fn is_rich_wrap_whitespace(ch: char) -> bool {
 #[allow(clippy::single_range_in_vec_init)]
 fn wrap_paragraph_by_width(
     chars: &[char],
-    advance_at: impl Fn(usize) -> f32,
+    advance_in: impl Fn(usize, Range<usize>) -> f32,
     start: usize,
     end: usize,
     max_width_px: Option<f32>,
@@ -61,7 +61,8 @@ fn wrap_paragraph_by_width(
         let mut width = 0.0f32;
         let mut last_break: Option<usize> = None;
         while cursor < end {
-            let advance = advance_at(cursor);
+            // The line's end is still open here; only its start is known.
+            let advance = advance_in(cursor, pos..end);
             if width + advance > max_width && cursor > pos {
                 break;
             }
@@ -96,9 +97,15 @@ fn wrap_paragraph_by_width(
             _ => {
                 // Prefer a fitting boundary. If the glued group starts the
                 // line and cannot fit, keep it together even if it overflows.
+                // Ending here can change the advances, as in a cut ligature.
+                let fits = |at: usize| {
+                    let line = pos..at;
+                    let width: f32 = line.clone().map(|i| advance_in(i, line.clone())).sum();
+                    width <= max_width
+                };
                 let hard_end = (pos + 1..=cursor)
                     .rev()
-                    .find(|&at| can_hard_break(at))
+                    .find(|&at| can_hard_break(at) && (at == pos + 1 || fits(at)))
                     .unwrap_or_else(|| {
                         (cursor + 1..end)
                             .find(|&at| breakable_space(chars[at]) || can_hard_break(at))
@@ -122,7 +129,18 @@ pub fn wrap_width_based(
     max_width_px: Option<f32>,
     max_lines: usize,
 ) -> (Vec<Range<usize>>, bool) {
-    wrap_width_based_inner(chars, advance_at, max_width_px, max_lines, false)
+    wrap_width_based_inner(chars, |i, _| advance_at(i), max_width_px, max_lines, false)
+}
+
+/// [`wrap_width_based`] for advances that depend on the line: `advance_in`
+/// gets a character index and the range of the line that holds it.
+pub(crate) fn wrap_line_dependent(
+    chars: &[char],
+    advance_in: impl Fn(usize, Range<usize>) -> f32,
+    max_width_px: Option<f32>,
+    max_lines: usize,
+) -> (Vec<Range<usize>>, bool) {
+    wrap_width_based_inner(chars, advance_in, max_width_px, max_lines, false)
 }
 
 /// Wrap rich text while retaining nonbreaking spaces and keeping the
@@ -132,12 +150,12 @@ pub fn wrap_rich_width_based(
     advance_at: impl Fn(usize) -> f32,
     max_width_px: Option<f32>,
 ) -> Vec<Range<usize>> {
-    wrap_width_based_inner(chars, advance_at, max_width_px, usize::MAX, true).0
+    wrap_width_based_inner(chars, |i, _| advance_at(i), max_width_px, usize::MAX, true).0
 }
 
 fn wrap_width_based_inner(
     chars: &[char],
-    advance_at: impl Fn(usize) -> f32,
+    advance_in: impl Fn(usize, Range<usize>) -> f32,
     max_width_px: Option<f32>,
     max_lines: usize,
     keep_nonbreaking_spaces: bool,
@@ -157,7 +175,7 @@ fn wrap_width_based_inner(
         }
         let para_lines = wrap_paragraph_by_width(
             chars,
-            &advance_at,
+            &advance_in,
             para_start,
             para_end,
             max_width_px,
