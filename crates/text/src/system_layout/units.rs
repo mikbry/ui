@@ -111,6 +111,20 @@ impl Fonts<'_> {
         self.bitmap_glyph(normalize_bitmap_char(c) as u32, Some(c))
     }
 
+    /// The character to name the box of a cluster by: one that no font of the
+    /// application has. The bitmap face draws some of these; they come last, as
+    /// their box would look like the character, without what is missing.
+    fn lacked(&self, chars: impl Iterator<Item = char>) -> Option<char> {
+        let mut drawn = None;
+        for c in chars.filter(|&c| self.lacks(c)) {
+            if !in_bitmap(c) {
+                return Some(c);
+            }
+            drawn = drawn.or(Some(c));
+        }
+        drawn
+    }
+
     /// The application's own glyphs for every visible character of `cluster`.
     fn own_cluster(&self, cluster: &str, level: u8) -> Vec<Glyph> {
         cluster
@@ -194,8 +208,8 @@ struct Shaped {
     glyphs: Vec<Glyph>,
     /// A glyph stands for its first visible character, not only for marks.
     has_base: bool,
-    /// Its first character that no font has.
-    uncovered: Option<char>,
+    /// Its characters that no font has, or all when no one font has them all.
+    uncovered: Vec<char>,
     /// The face of each glyph, with the byte it stands for.
     faces: Vec<(u32, SystemFaceKey)>,
 }
@@ -233,9 +247,7 @@ fn shape_span(
             .get(byte as usize..)
             .and_then(|rest| rest.chars().next());
         if let Some(c) = c.filter(|&c| !is_ignorable(c)) {
-            clusters[cluster_of(byte as usize)]
-                .uncovered
-                .get_or_insert(c);
+            clusters[cluster_of(byte as usize)].uncovered.push(c);
         }
     }
     for run in shaped.runs.iter() {
@@ -285,7 +297,7 @@ fn in_one_face(
                 .collect();
         }
     }
-    match request.text.chars().find(|&c| fonts.lacks(c)) {
+    match fonts.lacked(request.text.chars()) {
         Some(c) => vec![fonts.missing(c)],
         // Only the emoji form was asked of the system.
         None => fonts.own_cluster(request.text, level),
@@ -366,7 +378,7 @@ pub(super) fn units(
             let bytes = at..at + cluster.len();
             let chars = cluster.chars().count() as u32;
             let glyphless = !has_base && !cluster.chars().all(is_ignorable);
-            if uncovered.is_none() && glyphless && units.len() > span_first {
+            if uncovered.is_empty() && glyphless && units.len() > span_first {
                 // A glyph of the cluster before stands for this one too.
                 let previous = units.last_mut().expect("span has a unit");
                 previous.bytes.end = bytes.end;
@@ -378,13 +390,15 @@ pub(super) fn units(
                 continue;
             }
             // The text's own face may have what was only asked in emoji form.
-            let lacking = uncovered
-                .or_else(|| cluster.chars().find(|&c| glyphless && fonts.lacks(c)))
-                .filter(|_| cluster.chars().any(|c| fonts.lacks(c)));
-            if let Some(c) = lacking {
+            let boxed = glyphless || !uncovered.is_empty();
+            let lacking = boxed.then(|| {
+                let listed = fonts.lacked(uncovered.iter().copied());
+                listed.or_else(|| fonts.lacked(cluster.chars()))
+            });
+            if let Some(c) = lacking.flatten() {
                 // Parts of a cluster are no use: one box.
                 glyphs = vec![fonts.missing(c)];
-            } else if glyphless || uncovered.is_some() {
+            } else if boxed {
                 // Only the emoji form was missing.
                 glyphs = fonts.own_cluster(cluster, level);
             }

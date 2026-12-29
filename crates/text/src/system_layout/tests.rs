@@ -85,7 +85,7 @@ impl SystemFonts for Scripted {
                     && ('\u{1f1e6}'..='\u{1f1ff}').contains(&previous))
                 || (previous == '\u{644}' && c == '\u{627}');
             previous = if joined { ' ' } else { c };
-            if c >= '\u{10fffb}' || c == '\u{1ab1}' || c == '7' {
+            if c >= '\u{10fffb}' || matches!(c, '\u{1ab1}' | '\u{1ab2}' | '7') {
                 uncovered.push(byte as u32);
                 continue;
             }
@@ -597,6 +597,28 @@ fn an_uncovered_mark_makes_its_whole_cluster_one_box() {
     assert_eq!(runs[1].glyphs.len(), 1);
     assert_eq!(runs[1].glyphs[0].fallback_char, Some('\u{1ab1}'));
     assert_eq!(provider.shapes.load(Ordering::Relaxed), 1);
+}
+
+/// A system may list all of a cluster that no one font has. The box is then named
+/// by what is missing, not by a base that the application can draw.
+#[test]
+fn a_box_is_named_by_the_mark_and_not_by_the_base_before_it() {
+    let named = Arc::new(Mutex::new(Vec::new()));
+    let (system, spec, _) = attached(Scripted::default());
+    let names = named.clone();
+    system.set_missing_glyph_hook(Arc::new(move |missing| {
+        names.lock().unwrap().push(missing.ch);
+    }));
+    // The scripted system lists both characters. No other test may use this mark:
+    // a character is named once per process.
+    let runs = system.layout("A7\u{1ab2}B", &spec, None);
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].font_id, FontId::BITMAP);
+    assert_eq!(runs[1].glyphs.len(), 1);
+    assert_eq!(runs[1].glyphs[0].fallback_char, Some('\u{1ab2}'));
+    if cfg!(debug_assertions) {
+        assert_eq!(*named.lock().unwrap(), ['\u{1ab2}']);
+    }
 }
 
 #[test]

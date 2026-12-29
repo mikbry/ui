@@ -653,6 +653,17 @@ impl State {
         None
     }
 
+    /// Whether a font of the list has `c`.
+    fn any_covers(&mut self, key: &ListKey, c: char) -> bool {
+        let Some(list) = self.list(key) else {
+            return false;
+        };
+        let text = c.encode_utf8(&mut [0; 4]).to_owned();
+        self.fonts(list)
+            .iter()
+            .any(|&font| self.covers(font, &text))
+    }
+
     /// Whether the face has glyphs for `unit` and shows them. A font may list
     /// characters that FreeType cannot read the outlines of, or that only a
     /// newer colour format draws.
@@ -788,11 +799,19 @@ impl State {
                 _ => self.choose(&key(unit.emoji), part, request.language),
             };
             if face.is_none() {
-                uncovered.extend(
-                    part.char_indices()
-                        .filter(|&(_, c)| !is_ignorable(c))
-                        .map(|(at, _)| (unit.bytes.start + at) as u32),
-                );
+                let visible = part.char_indices().filter(|&(_, c)| !is_ignorable(c));
+                let missing: Vec<usize> = visible
+                    .clone()
+                    .filter(|&(_, c)| !self.any_covers(&key(unit.emoji), c))
+                    .map(|(at, _)| at)
+                    .collect();
+                // Each has a font, but no one font has them all.
+                let missing = if missing.is_empty() {
+                    visible.map(|(at, _)| at).collect()
+                } else {
+                    missing
+                };
+                uncovered.extend(missing.iter().map(|at| (unit.bytes.start + at) as u32));
             }
             match segments.last_mut() {
                 Some((last, bytes)) if *last == face => bytes.end = unit.bytes.end,
@@ -906,7 +925,7 @@ impl State {
         if sizes.is_empty() {
             return vec![None];
         }
-        let wanted = c_long::from(size_px) * 64;
+        let wanted = size_px as c_long * 64;
         let mut order: Vec<usize> = (0..sizes.len()).collect();
         order.sort_by_key(|&i| {
             let ppem = sizes[i].y_ppem;
@@ -1019,7 +1038,7 @@ impl State {
         // SAFETY: the outline of the slot, which holds one, and a live matrix.
         unsafe {
             if face.embolden {
-                (ft.FT_Outline_Embolden)(&mut (*slot).outline, c_long::from(em / 24));
+                (ft.FT_Outline_Embolden)(&mut (*slot).outline, (em / 24) as c_long);
             }
             if let Some(matrix) = &face.matrix {
                 (ft.FT_Outline_Transform)(&(*slot).outline, matrix);
@@ -1533,6 +1552,43 @@ mod machine_tests {
             .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.byte))
             .collect();
         assert_eq!(bytes, [0, 7]);
+    }
+
+    /// The character that has a font is not listed with the mark that has none.
+    #[test]
+    fn only_what_no_font_has_is_listed_of_a_cluster() {
+        let uncovered = |text: &str| {
+            let request = ShapeRequest {
+                text,
+                weight: 400,
+                italic: false,
+                language: None,
+                rtl: false,
+            };
+            shape(&request).uncovered
+        };
+        // Marks that few fonts have.
+        let marks = ['\u{1abf}', '\u{1ace}', '\u{1e4ec}', '\u{10efd}'];
+        let mut tried = 0;
+        for mark in marks {
+            if uncovered(&mark.to_string()).is_empty() {
+                continue;
+            }
+            for base in ["A", "क"] {
+                if !uncovered(base).is_empty() {
+                    continue;
+                }
+                let listed = uncovered(&format!("{base}{mark}"));
+                assert_eq!(listed, [base.len() as u32], "{base} {mark:?}");
+                tried += 1;
+            }
+        }
+        if tried == 0 {
+            skip(
+                "a mark that no font has",
+                "no libraries, or a font has them all",
+            );
+        }
     }
 
     /// Some fonts list characters whose outlines FreeType cannot read, such as
