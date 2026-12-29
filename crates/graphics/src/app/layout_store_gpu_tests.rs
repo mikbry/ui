@@ -370,3 +370,45 @@ fn left_out_draws_and_shared_masks_give_the_same_picture() {
         }
     }
 }
+
+/// What a text drew while it was transparent must not hide it once it is not:
+/// the box of a missing character is triangles, and a transparent one has none.
+#[test]
+fn a_text_that_fades_in_shows_all_of_its_characters() {
+    let mut from = scene();
+    from.app.rebuild_scene_from_tree();
+    let mut text = from
+        .app
+        .scene
+        .primitives
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .expect("the walk paints text");
+    // An outline, then a character that no font has.
+    text.content = "W\u{10fffd}".into();
+    text.rect = Rect::new(Point::new(100.0, 100.0), Size::new(200.0, 48.0));
+    text.style.font_size_px = 40.0;
+    text.style.line_height_px = 48.0;
+    let mut frame = DebugFrame::new(WIDTH, HEIGHT).expect("these tests need a GPU");
+    let mut draw = |alpha: f32, keep_hidden: bool| {
+        text.style.color.a = alpha;
+        let mut scene = crate::types::Scene::new(Size::new(WIDTH as f32, HEIGHT as f32));
+        // Only the second character is in the clip.
+        scene.push_clip(Rect::new(Point::new(145.0, 90.0), Size::new(60.0, 70.0)));
+        scene.push(Primitive::Text(text.clone()));
+        scene.pop_clip();
+        frame.switches().keep_hidden = keep_hidden;
+        frame.picture(&scene, from.system.as_ref(), from.ids)
+    };
+    let nothing = draw(0.0, true);
+    let whole = draw(1.0, true);
+    assert!(whole != nothing, "the character shows");
+    assert!(draw(0.0, false) == nothing);
+    assert!(
+        draw(1.0, false) == whole,
+        "it shows after it was transparent"
+    );
+}

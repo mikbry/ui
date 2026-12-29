@@ -305,10 +305,16 @@ mod text {
                         }
                     }
                     // Spaces and missing characters: the very triangles
-                    // that would be drawn.
-                    Primitive::PositionedText { .. } => {
+                    // that would be drawn. Opaque, as a transparent one has
+                    // none, and the box is kept when the colour changes.
+                    Primitive::PositionedText { run, origin, color } => {
+                        let opaque = Primitive::PositionedText {
+                            run: run.clone(),
+                            origin: *origin,
+                            color: crate::types::Color { a: 1.0, ..*color },
+                        };
                         for triangle in tessellate_primitives_with_scale(
-                            std::slice::from_ref(primitive),
+                            std::slice::from_ref(&opaque),
                             self.text_system,
                             ratio,
                             1.0,
