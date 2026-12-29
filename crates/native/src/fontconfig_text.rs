@@ -120,6 +120,19 @@ fn units(text: &str, is_mark: impl Fn(char) -> bool) -> Vec<Unit> {
     units
 }
 
+/// Each character of a unit, with the invisible ones after it.
+fn characters(unit: &str) -> Vec<Range<usize>> {
+    let mut characters: Vec<Range<usize>> = Vec::new();
+    for (at, c) in unit.char_indices() {
+        let end = at + c.len_utf8();
+        match characters.last_mut() {
+            Some(last) if is_ignorable(c) => last.end = end,
+            _ => characters.push(at..end),
+        }
+    }
+    characters
+}
+
 /// The language of the first of these variables that is set and not empty, as
 /// BCP 47: `ja_JP.UTF-8` is `ja-JP`; `C` and `POSIX` are none.
 fn posix_language(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
@@ -653,17 +666,6 @@ impl State {
         None
     }
 
-    /// Whether a font of the list has `c`.
-    fn any_covers(&mut self, key: &ListKey, c: char) -> bool {
-        let Some(list) = self.list(key) else {
-            return false;
-        };
-        let text = c.encode_utf8(&mut [0; 4]).to_owned();
-        self.fonts(list)
-            .iter()
-            .any(|&font| self.covers(font, &text))
-    }
-
     /// Whether the face has glyphs for `unit` and shows them. A font may list
     /// characters that FreeType cannot read the outlines of, or that only a
     /// newer colour format draws.
@@ -775,6 +777,13 @@ impl State {
             language: language.clone(),
         };
         let mut uncovered = Vec::new();
+        // What was chosen in this text, by unit: a mark may come many times.
+        let mut chosen: HashMap<(bool, &str), Option<u64>> = HashMap::new();
+        let mut choose = |state: &mut Self, emoji: bool, part| {
+            *chosen
+                .entry((emoji, part))
+                .or_insert_with(|| state.choose(&key(emoji), part, request.language))
+        };
         // Neighbouring units of one face; `None` for what no font draws.
         let mut segments: Vec<(Option<u64>, Range<usize>)> = Vec::new();
         for unit in self.units(text) {
@@ -796,26 +805,35 @@ impl State {
                 {
                     Some(id)
                 }
-                _ => self.choose(&key(unit.emoji), part, request.language),
+                _ => choose(self, unit.emoji, part),
             };
-            if face.is_none() {
-                let visible = part.char_indices().filter(|&(_, c)| !is_ignorable(c));
-                let missing: Vec<usize> = visible
-                    .clone()
-                    .filter(|&(_, c)| !self.any_covers(&key(unit.emoji), c))
-                    .map(|(at, _)| at)
-                    .collect();
-                // Each has a font, but no one font has them all.
-                let missing = if missing.is_empty() {
-                    visible.map(|(at, _)| at).collect()
+            // No one font has all of it. What has a font alone is still drawn, as
+            // layout may see more than one cluster here; the rest is listed.
+            let parts = if face.is_none() && !unit.emoji {
+                characters(part)
+            } else {
+                std::iter::once(0..part.len()).collect()
+            };
+            let whole = parts.len() == 1;
+            for part in parts {
+                let bytes = unit.bytes.start + part.start..unit.bytes.start + part.end;
+                let face = if whole {
+                    face
                 } else {
-                    missing
+                    choose(self, false, &text[bytes.clone()])
                 };
-                uncovered.extend(missing.iter().map(|at| (unit.bytes.start + at) as u32));
-            }
-            match segments.last_mut() {
-                Some((last, bytes)) if *last == face => bytes.end = unit.bytes.end,
-                _ => segments.push((face, unit.bytes)),
+                if face.is_none() {
+                    let characters = text[bytes.clone()].char_indices();
+                    uncovered.extend(
+                        characters
+                            .filter(|&(_, c)| !is_ignorable(c))
+                            .map(|(at, _)| (bytes.start + at) as u32),
+                    );
+                }
+                match segments.last_mut() {
+                    Some((last, segment)) if *last == face => segment.end = bytes.end,
+                    _ => segments.push((face, bytes)),
+                }
             }
         }
         let mut pieces = Vec::new();
@@ -1524,6 +1542,11 @@ fn skip(what: &str, why: &str) {
     println!("SKIPPED {what}: {why}");
 }
 
+/// Characters that no font has, on this machine's fonts.
+#[cfg(test)]
+#[path = "fontconfig_text_tests.rs"]
+mod uncovered_tests;
+
 /// What is particular to fontconfig and FreeType, on this machine's fonts.
 #[cfg(test)]
 mod machine_tests {
@@ -1552,43 +1575,6 @@ mod machine_tests {
             .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.byte))
             .collect();
         assert_eq!(bytes, [0, 7]);
-    }
-
-    /// The character that has a font is not listed with the mark that has none.
-    #[test]
-    fn only_what_no_font_has_is_listed_of_a_cluster() {
-        let uncovered = |text: &str| {
-            let request = ShapeRequest {
-                text,
-                weight: 400,
-                italic: false,
-                language: None,
-                rtl: false,
-            };
-            shape(&request).uncovered
-        };
-        // Marks that few fonts have.
-        let marks = ['\u{1abf}', '\u{1ace}', '\u{1e4ec}', '\u{10efd}'];
-        let mut tried = 0;
-        for mark in marks {
-            if uncovered(&mark.to_string()).is_empty() {
-                continue;
-            }
-            for base in ["A", "क"] {
-                if !uncovered(base).is_empty() {
-                    continue;
-                }
-                let listed = uncovered(&format!("{base}{mark}"));
-                assert_eq!(listed, [base.len() as u32], "{base} {mark:?}");
-                tried += 1;
-            }
-        }
-        if tried == 0 {
-            skip(
-                "a mark that no font has",
-                "no libraries, or a font has them all",
-            );
-        }
     }
 
     /// Some fonts list characters whose outlines FreeType cannot read, such as
