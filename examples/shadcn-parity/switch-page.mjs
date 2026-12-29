@@ -12,6 +12,20 @@ function readDom(id, wanted) {
   const root = document.querySelector(`.sample-id-${id}, [data-example="${id}"]`);
   const box = e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; };
   const opacity = e => { let all = 1; for (; e; e = e.parentElement) all *= getComputedStyle(e).opacity; return all; };
+  // A colour as the browser converts it: 8-bit channels and alpha.
+  const rgba = color => {
+    const context = new OffscreenCanvas(1, 1).getContext('2d', {willReadFrequently: true});
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const backdrop = e => {
+    for (; e; e = e.parentElement) {
+      const color = rgba(getComputedStyle(e).backgroundColor);
+      if (color[3] === 255) return color;
+    }
+    return rgba('Canvas');
+  };
   const byId = name => name && document.getElementById(name)?.textContent.trim();
   const texts = wanted
     ? wanted.map(text => [...root.querySelectorAll('*')].find(e => !e.children.length && e.textContent.trim() === text))
@@ -25,7 +39,8 @@ function readDom(id, wanted) {
       invalid: e.getAttribute('aria-invalid') === 'true',
       name: e.getAttribute('aria-label') ?? byId(e.getAttribute('aria-labelledby')) ?? e.labels?.[0]?.textContent.trim() ?? '',
     })),
-    texts: texts.map(e => e && {...box(e), text: e.textContent.trim(), opacity: opacity(e)}),
+    texts: texts.map(e => e && {...box(e), text: e.textContent.trim(), opacity: opacity(e),
+      color: rgba(getComputedStyle(e).color), backdrop: backdrop(e)}),
     cards: [...root.querySelectorAll('label.field-option, [data-slot=field-label]:has(> [data-slot=field])')].map(box),
     order: [...root.querySelectorAll('*')].flatMap(e => e.getAttribute('role') === 'switch' ? ['switch']
       : !e.children.length && (wanted ?? texts.map(t => t.textContent.trim())).includes(e.textContent.trim())
@@ -48,7 +63,7 @@ async function readGpu(cdp, id, wanted) {
   return {
     switches,
     texts: wanted.map(text => found.texts.filter(t => t.text === text)
-      .map(t => ({text, x: t.x + x, y: t.y + y, width: t.width, height: t.height, opacity: t.opacity}))
+      .map(t => ({text, x: t.x + x, y: t.y + y, width: t.width, height: t.height, opacity: t.opacity, painted: t.color}))
       .sort((a, b) => Math.abs(a.y - near) - Math.abs(b.y - near))[0]),
     cards: found.cards.map(({box: [left, top, width, height]}) => ({x: left + x, y: top + y, width, height}))
       .filter(card => switches.some(s => s.y >= card.y && s.y < card.y + card.height)),
@@ -60,6 +75,18 @@ export async function snapshot(cdp, pane, id, reference) {
   const wanted = reference?.texts.map(t => t.text);
   if (pane === 'gpu') return readGpu(cdp, id, wanted);
   return evaluate(cdp, `(${readDom})(${JSON.stringify(id)}, ${JSON.stringify(wanted ?? null)})`);
+}
+
+// The canvas may paint a faded group into its colours instead of its opacity:
+// the fade is what the painted colour shows between the backdrop and the
+// reference's colour, on the channel where those are furthest apart.
+function fade(found, want) {
+  if (!found.painted) return found.opacity;
+  const page = want.backdrop.map(v => v / 255), ink = want.color.map(v => v / 255);
+  const i = [0, 1, 2].reduce((best, c) => Math.abs(ink[c] - page[c]) > Math.abs(ink[best] - page[best]) ? c : best);
+  const alpha = found.opacity * found.painted[3];
+  const shown = found.painted[i] * alpha + page[i] * (1 - alpha);
+  return (shown - page[i]) / ((ink[i] - page[i]) * ink[3]);
 }
 
 /**
@@ -91,8 +118,9 @@ export function compare(ours, reference, context, {rtl = false} = {}) {
     near(rtl ? found.x + found.width : found.x, rtl ? want.x + want.width : want.x, `${want.text} start`);
     near(found.y, want.y, `${want.text} y`);
     near(found.height, want.height, `${want.text} height`);
-    assert.ok(Math.abs(found.opacity - want.opacity) <= 0.005,
-      `${context} ${want.text} opacity: ${found.opacity}, reference ${want.opacity}`);
+    const faded = fade(found, want);
+    assert.ok(Math.abs(faded - want.opacity) <= 0.005,
+      `${context} ${want.text} opacity: ${faded}, reference ${want.opacity}`);
   });
   assert.equal(ours.cards.length, reference.cards.length, `${context} cards`);
   reference.cards.forEach((want, i) => {
