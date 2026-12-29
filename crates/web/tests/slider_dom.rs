@@ -817,3 +817,131 @@ fn a_set_value_moves_a_controlled_progress() {
         assert!(text.contains(&format!("{value}%")), "{given}: {text}");
     }
 }
+
+fn centre(element: &Element) -> (f64, f64) {
+    let rect = element.get_bounding_client_rect();
+    (
+        rect.left() + rect.width() / 2.,
+        rect.top() + rect.height() / 2.,
+    )
+}
+
+/// Press and drag where the browser draws the thumb at 25 and at 75, on the
+/// track and 40px beside it.
+fn press_where_drawn(page: &Page, case: &str, failed: &mut Vec<String>) {
+    let control = page.one(".slider-control");
+    let thumb = page.one(".slider-thumb");
+    let input = page.inputs().remove(0);
+    // By the input, which works in a shadow root too.
+    let set = |value: f32| {
+        if input.value() != value.to_string() {
+            set_input(&input, &value.to_string());
+        }
+    };
+    let drawn = |value: f32| {
+        set(value);
+        centre(&thumb)
+    };
+    let (start, end) = (drawn(0.), drawn(100.));
+    let length = (end.0 - start.0).hypot(end.1 - start.1);
+    let beside = (
+        -(end.1 - start.1) / length * 40.,
+        (end.0 - start.0) / length * 40.,
+    );
+    let mut check = |what: String, expected: f32| {
+        let found = page.values().remove(0);
+        if found != expected.to_string() {
+            failed.push(format!("{case}: {what}: {found}, not {expected}"));
+        }
+    };
+    for value in [25., 75.] {
+        for (place, off) in [("on the track", 0.), ("beside it", 1.)] {
+            let at = drawn(value);
+            let (x, y) = (at.0 + off * beside.0, at.1 + off * beside.1);
+            set(50.);
+            slider_pointer(&control, "pointerdown", x, y, "mouse");
+            slider_pointer(&control, "pointerup", x, y, "mouse");
+            check(format!("press {place}"), value);
+        }
+    }
+    let (from, to) = (drawn(25.), drawn(75.));
+    set(50.);
+    slider_pointer(&control, "pointerdown", from.0, from.1, "mouse");
+    let (x, y) = (to.0 + beside.0, to.1 + beside.1);
+    slider_pointer(&control, "pointermove", x, y, "mouse");
+    check("drag".into(), 75.);
+    slider_pointer(&control, "pointerup", x, y, "mouse");
+}
+
+fn fine() -> Slider {
+    Slider::new().max(100.0).step(1.0).value(50.0)
+}
+
+/// A transform of the slider, or of anything around it, turns its track.
+#[wasm_bindgen_test]
+fn a_rotated_slider_takes_the_pointer_where_it_is_drawn() {
+    let mut failed = Vec::new();
+    let vertical = || fine().orientation(SliderOrientation::Vertical);
+    let rtl = || View::new().direction(Direction::Rtl).child(fine());
+    let around = |page: Page, css: &str, case: &str, failed: &mut Vec<String>| {
+        let style = format!("width:320px;height:240px;{css}");
+        page.host.set_attribute("style", &style).unwrap();
+        press_where_drawn(&page, case, failed);
+    };
+    for degrees in [90.0_f32, 180., 30.] {
+        let page = transformed(fine(), SliderPart::Root, |tree, id| {
+            tree.set_rotation(id, degrees.to_radians());
+        });
+        press_where_drawn(&page, &format!("slider {degrees}"), &mut failed);
+        let css = format!("transform:rotate({degrees}deg)");
+        let case = format!("parent {degrees}");
+        around(Page::new(fine()), &css, &case, &mut failed);
+    }
+    for (css, case) in [
+        ("rotate:90deg", "the rotate property"),
+        ("transform:rotate(30deg) scale(1.5,0.5)", "rotated, scaled"),
+        ("rotate:30deg;scale:1.5 0.5", "the two properties"),
+        ("transform:scale(-1,1)", "mirrored"),
+    ] {
+        around(Page::new(fine()), css, case, &mut failed);
+    }
+    let turned = "transform:rotate(90deg)";
+    around(Page::new(vertical()), turned, "vertical 90", &mut failed);
+    let turned = "transform:rotate(30deg)";
+    around(Page::new(vertical()), turned, "vertical 30", &mut failed);
+    around(Page::new(rtl()), turned, "right to left 30", &mut failed);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[wasm_bindgen_test]
+async fn a_rotated_shadow_host_turns_the_pointer_too() {
+    let page = Page::new(fine());
+    let css = include_str!("../styles.css");
+    let shadow = shadow_in(&page, web_sys::ShadowRootMode::Closed, css);
+    shadow.append_child(page.mount().root()).unwrap();
+    shadow
+        .host()
+        .set_attribute("style", "width:320px;transform:rotate(90deg)")
+        .unwrap();
+    frames(3).await;
+    let mut failed = Vec::new();
+    press_where_drawn(&page, "shadow host 90", &mut failed);
+
+    // Turned by what stands around the slot that shows the slider.
+    let page = Page::new(fine());
+    let shadow = shadow_in(&page, web_sys::ShadowRootMode::Open, "");
+    let around = document().create_element("div").unwrap();
+    around
+        .set_attribute("style", "width:320px;transform:rotate(90deg)")
+        .unwrap();
+    around.set_inner_html("<slot></slot>");
+    shadow.append_child(&around).unwrap();
+    shadow.host().append_child(page.mount().root()).unwrap();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(css));
+    document().head().unwrap().append_child(&style).unwrap();
+    frames(3).await;
+    press_where_drawn(&page, "slot 90", &mut failed);
+    style.remove();
+    assert!(failed.is_empty(), "{failed:#?}");
+}

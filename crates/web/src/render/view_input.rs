@@ -179,6 +179,107 @@ fn track_length(element: &Element, vertical: bool) -> Option<f64> {
     Some(length)
 }
 
+/// The linear part, `[a, b, c, d]` as in CSS `matrix()`, of what turns or
+/// scales `element` on the page: its own `rotate`, `scale` and `transform`,
+/// and those of everything around it.
+fn linear_transform(element: &Element) -> [f64; 4] {
+    // `first`, then `then`.
+    fn after(then: [f64; 4], first: [f64; 4]) -> [f64; 4] {
+        let [a, b, c, d] = then;
+        let [e, f, g, h] = first;
+        [a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h]
+    }
+    let mut total = [1., 0., 0., 1.];
+    let mut next = Some(web_sys::Node::from(element.clone()));
+    while let Some(node) = next {
+        // A slot of an open shadow root stands around what it shows.
+        next = js_sys::Reflect::get(&node, &"assignedSlot".into())
+            .ok()
+            .filter(|slot| slot.is_object())
+            .map(|slot| slot.unchecked_into())
+            .or_else(|| node.parent_node())
+            .or_else(|| super::shadow_host(&node));
+        if node.node_type() != web_sys::Node::ELEMENT_NODE {
+            continue;
+        }
+        let Ok(Some(style)) = crate::utils::window().get_computed_style(node.unchecked_ref())
+        else {
+            continue;
+        };
+        let value = |name: &str| style.get_property_value(name).unwrap_or_default();
+        let transform = value("transform");
+        if let Some((kind, list)) = transform.trim_end_matches(')').split_once('(') {
+            let list: Vec<f64> = list
+                .split(',')
+                .filter_map(|at| at.trim().parse().ok())
+                .collect();
+            let at = match (kind, list.len()) {
+                ("matrix", 6) => Some([0, 1, 2, 3]),
+                ("matrix3d", 16) => Some([0, 1, 4, 5]),
+                _ => None,
+            };
+            if let Some(at) = at {
+                total = after(at.map(|i| list[i]), total);
+            }
+        }
+        let scale: Vec<f64> = value("scale")
+            .split_whitespace()
+            .filter_map(|at| at.parse().ok())
+            .collect();
+        if let Some(&x) = scale.first() {
+            let y = scale.get(1).copied().unwrap_or(x);
+            total = after([x, 0., 0., y], total);
+        }
+        // Only about the z axis, which is written as an angle alone.
+        if let Some(degrees) = value("rotate")
+            .strip_suffix("deg")
+            .and_then(|at| at.parse::<f64>().ok())
+        {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            total = after([cos, sin, -sin, cos], total);
+        }
+    }
+    total
+}
+
+/// The pointer's distance along a turned track, in the track's own box, whose
+/// centre stays the centre of the bounding rectangle. `None` when nothing
+/// turns it, so the rectangle's own edges say the distance.
+fn turned_distance(
+    element: &Element,
+    (x, y): (f64, f64),
+    length: f64,
+    vertical: bool,
+    rtl: bool,
+    mirrors: bool,
+) -> Option<f64> {
+    let [a, b, c, d] = linear_transform(element);
+    let level = b.abs() < 1e-9 && c.abs() < 1e-9;
+    let flipped = if mirrors {
+        a < 0. || d < 0.
+    } else {
+        a < 0. && d < 0.
+    };
+    let determinant = a * d - b * c;
+    if level && !flipped || determinant.abs() < 1e-9 {
+        return None;
+    }
+    let rect = element.get_bounding_client_rect();
+    let dx = x - (rect.left() + rect.width() / 2.);
+    let dy = y - (rect.top() + rect.height() / 2.);
+    let along = if vertical {
+        (b * dx - a * dy) / determinant
+    } else {
+        let right = (d * dx - c * dy) / determinant;
+        if rtl {
+            -right
+        } else {
+            right
+        }
+    };
+    Some(length / 2. + along)
+}
+
 fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> Result<(), JsValue> {
     let (styled, vertical) = {
         let tree = projection.owner.borrow();
@@ -271,14 +372,22 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
                     .and_then(|at| at.as_f64())
                     .unwrap_or_else(|| f64::from(whole))
             };
-            let distance = if vertical {
-                rect.bottom() - client("clientY", event.client_y())
-            } else if rtl {
-                rect.right() - client("clientX", event.client_x())
+            let x = client("clientX", event.client_x());
+            let y = client("clientY", event.client_y());
+            // A Slider follows a mirrored track, as its native input would.
+            let turned = turned_distance(&element, (x, y), length, vertical, rtl, styled);
+            let fraction = if let Some(distance) = turned {
+                (distance / length) as f32
             } else {
-                client("clientX", event.client_x()) - rect.left()
+                let distance = if vertical {
+                    rect.bottom() - y
+                } else if rtl {
+                    rect.right() - x
+                } else {
+                    x - rect.left()
+                };
+                (distance / extent) as f32
             };
-            let fraction = (distance / extent) as f32;
             if p.change(ViewEvent::Drag {
                 surface,
                 width: length as f32,
