@@ -238,9 +238,16 @@ row or control, no WebGPU adapter, a blank canvas, an example taller than the
 adapter's largest texture, a native select (the browser draws its popup outside
 the page), a browser that stops twice, or the time budget running out. The table lists each reason with its count, and what
 the check never measures: motion, the pressed state, unsampled controls, other
-widths, right-to-left beyond the RTL examples, differences under the threshold
-and anything the page draws over the canvas. "Does not differ" is not
-"identical". The canvas is read from its render attachment.
+widths, right-to-left beyond the RTL examples and differences under the
+threshold. "Does not differ" is not "identical". The canvas is read from its
+render attachment. Where elements of the page stand over it, such as the
+calendar of a Date Picker, a screenshot of them without the canvas is laid on it;
+a backdrop filter of theirs then has no canvas to blur. Changes over time are
+read from the canvas alone.
+
+Where the reference opens a panel for the pointer or the focus, such as a
+tooltip, each pane is captured once its panel is there and stands still, or
+after 3 s without one.
 
 **Recording.** `--record` stores the summary in `viewer-comparison.json` under
 `<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later

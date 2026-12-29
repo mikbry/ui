@@ -12,7 +12,7 @@ import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { joinRuns, order, partComponents } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, loadRows, MAX_PANE_HEIGHT, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
+  batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, layOver, loadRows, MAX_PANE_HEIGHT, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
   RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, UNREAD, WIDTH,
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
@@ -126,13 +126,45 @@ const CANVAS_CONTROLS = canvasApi(`return JSON.parse(api.debug_example_controls(
 const CANVAS_FOCUS = canvasApi(`const c = api.debug_focused_control_center();
   return c.length ? { x: c[0] + at.x, y: c[1] + at.y } : null;`);
 
+// What the canvas page has for its harness, not for a person: never in a picture.
+const PAGE_CHROME = '#result,#fallback';
+
+// Whether an element of the page is seen over the canvas, in or near the region.
+// One that paints nothing there after all leaves the capture as the canvas has it.
+function overCanvas({ x, y, width, height }, chrome) {
+  const reach = 64;
+  const paints = el => {
+    const s = getComputedStyle(el);
+    return /^(img|svg|input|textarea|select|video|canvas|iframe)$/.test(el.localName) || s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.backgroundImage !== 'none'
+      || s.boxShadow !== 'none' || (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0)
+      || ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(s[`border${side}Width`]) > 0)
+      || [...el.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+  };
+  const canvas = document.querySelector('canvas');
+  return [...document.querySelectorAll('body *')].some(el => {
+    if (el === canvas || el.ownerSVGElement || el.closest(chrome) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > x - reach && r.left < x + width + reach && r.bottom > y - reach && r.top < y + height + reach && paints(el);
+  });
+}
+
+// For a screenshot of what is over the canvas alone. Opacity, not visibility, keeps the
+// focus where it is, and an adopted sheet changes nothing that the page can observe.
+const SEE_THROUGH = `(() => {
+  const sheet = window.__seeThrough = new CSSStyleSheet();
+  sheet.replaceSync('html,body{background:transparent!important}body>canvas,${PAGE_CHROME}{opacity:0!important}'
+    + 'html,body,body>canvas,${PAGE_CHROME}{transition:none!important}*{caret-color:transparent!important}');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+})()`;
+const SEE_CANVAS = 'document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== window.__seeThrough)';
+
 const CANVAS_REGION = ({ x, y, width, height }) => `(async () => {
   const image = await readMessagePaint(${x}, ${y}, ${width}, ${height});
   const stream = new Blob([image.data]).stream().pipeThrough(new CompressionStream('deflate'));
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   let text = '';
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return { width: image.width, height: image.height, data: btoa(text) };
+  return { width: image.width, height: image.height, data: btoa(text), over: (${overCanvas})(${JSON.stringify({ x, y, width, height })}, '${PAGE_CHROME}') };
 })()`;
 
 // Examples may move on a timer after mounting (the Progress demo, at 500 ms): the
@@ -308,7 +340,25 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   if (broken) context.brokenImages.add(`${component} ${PANE_NAMES[pane]}: ${broken}`);
 
   let unread = 0;
-  const capture = async region => {
+  const screenshot = async region => {
+    const shot = await page.send('Page.captureScreenshot', { format: 'png', clip: { ...region, scale: 1 }, optimizeForSpeed: true });
+    return decodePixels(Buffer.from(shot.data, 'base64'));
+  };
+  /** The canvas as read, with the elements of the page over it; `bare` is then the canvas alone. */
+  const withPage = async (region, bare) => {
+    try {
+      await page.evaluate(SEE_THROUGH);
+      await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+      return { ...layOver(bare, await screenshot(region)), bare };
+    } finally {
+      if (!page.dead) {
+        await page.send('Emulation.setDefaultBackgroundColorOverride');
+        await page.evaluate(SEE_CANVAS);
+      }
+    }
+  };
+  /** With `alone`, a canvas pane gives its canvas only, as for what is compared over time. */
+  const capture = async (region, alone = false) => {
     if (canvas) {
       // A canvas that stays silent must not use up the time of the others.
       if (unread === 2) throw new PaneError(UNREAD);
@@ -324,10 +374,10 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
           }
         }
       }
-      return { width: got.width, height: got.height, channels: 4, data: inflateSync(Buffer.from(got.data, 'base64')) };
+      const bare = { width: got.width, height: got.height, channels: 4, data: inflateSync(Buffer.from(got.data, 'base64')) };
+      return got.over && !alone ? withPage(region, bare) : bare;
     }
-    const shot = await page.send('Page.captureScreenshot', { format: 'png', clip: { ...region, scale: 1 }, optimizeForSpeed: true });
-    return decodePixels(Buffer.from(shot.data, 'base64'));
+    return screenshot(region);
   };
   return {
     page, canvas, width, height, rows, where: `${component} ${theme} ${PANE_NAMES[pane]}:`,
@@ -335,10 +385,12 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     capture,
     /** Two identical consecutive frames, with a limit. */
     async stable(region) {
-      await settle();
+      // On a canvas pane this ends what moves in the elements over it: the canvas has no animations of the page.
+      const still = () => page.evaluate(SETTLE(true));
+      await still();
       let previous = await capture(region);
       for (let attempt = 0; attempt < 8; attempt++) {
-        await settle();
+        await still();
         const next = await capture(region);
         if (previous.data.equals(next.data)) return next;
         previous = next;
@@ -394,6 +446,92 @@ function regionAround(control, pane) {
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
+// ---- a panel that the pointer or the focus opens ----
+
+// A tooltip or a hover card opens late, and a busy machine later.
+const PANEL_WAIT = 3000;
+// The controls that open a panel without a press.
+const OPENS_UNPRESSED = /(tooltip|hover-card|navigation-menu)-trigger/;
+// Fewer changed pixels than these, away from the control, and nothing has opened.
+const OPENED_PIXELS = 400;
+// A shadow reaches this far around its panel, and a panel that grows or fades changes this much of
+// its inside at its edge. Further in, its content may change on its own.
+const SHADOW = 16, EDGE = 4, RING = 6, NEAR = 400;
+
+/** How many pixels of `b` differ from `a`, of those that `keep` takes. */
+function changedPixels(a, b, keep) {
+  let count = 0;
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
+      if ((a.data[i] !== b.data[j] || a.data[i + 1] !== b.data[j + 1] || a.data[i + 2] !== b.data[j + 2]) && keep({ x, y })) count++;
+    }
+  }
+  return count;
+}
+
+const grown = ({ x, y, width, height }, by) => ({ x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by });
+
+/**
+ * Looks for the panel that `control` opens in a pane marked with `PANEL_MARK`: `snap` reads it and
+ * `shows` says whether it is there, as elements of the page, or over a canvas as the box that the
+ * canvas states or as pixels unlike those of `rest` away from the control. With no `own`, no part
+ * is left out as the control's.
+ */
+function panelWatch(pane, control, own, rest) {
+  const { page, canvas } = pane;
+  const window = { width: pane.width, height: pane.height };
+  const beside = at => !own || !contains(grown(own, RING), at);
+  // Only around the control: a tall canvas takes long to read, and this is asked again and again.
+  const top = Math.max(0, Math.floor(control.y) - NEAR);
+  const near = { x: 0, y: top, width: pane.width, height: Math.min(pane.height - top, Math.ceil(control.height) + 2 * NEAR) };
+  const before = canvas && crop(rest.bare ?? rest, near.x, near.y, near.width, near.height);
+  const snap = async () => ({ parts: await page.evaluate(panelSnap(canvas ? CANVAS_HIDDEN : '')), ...(canvas && { stated: await page.evaluate(CANVAS_PANEL) }) });
+  const shows = async (state = null) => {
+    state ??= await snap();
+    return Boolean(state.stated) || panelOf(state.parts, own, window).panel >= 0
+      || (canvas && changedPixels(before, await pane.capture(near, true), at => beside({ x: at.x, y: at.y + top })) > OPENED_PIXELS);
+  };
+  return { window, beside, near, snap, shows };
+}
+
+/** Whether `met` came true within `limit`; it is asked once at least. */
+async function until(met, limit) {
+  for (const started = Date.now(); ; await sleep(40)) {
+    if (await met()) return true;
+    if (Date.now() - started >= limit) return false;
+  }
+}
+
+/** Once the panel of `watch` is there: waits until two reads of it are alike, with its animations ended. */
+async function panelStill(pane, watch) {
+  let last;
+  await until(async () => {
+    await pane.page.evaluate(SETTLE(true));
+    const now = JSON.stringify(await watch.snap());
+    const same = now === last;
+    last = now;
+    return same;
+  }, PANEL_WAIT);
+}
+
+/**
+ * After the pointer or the focus reached the control of `target`. The reference says whether a panel
+ * opens, `target.opens`, and waits for one only where its control or a short timer says so. A pane
+ * waits for it up to the limit; one in which none comes is captured as it is.
+ */
+async function panelShown(pane, target, watch, reference) {
+  if (reference) {
+    await pane.settle();
+    const late = OPENS_UNPRESSED.test(target.control.slot) || await pane.page.evaluate('window.__timers.size > 0');
+    target.opens = await until(() => watch.shows(), late ? PANEL_WAIT : 0);
+    if (target.opens) await panelStill(pane, watch);
+  } else if (target.opens && await until(() => watch.shows(), PANEL_WAIT)) await panelStill(pane, watch);
+}
+
+/** A panel still closing would be in the next capture. */
+const panelGone = async (target, watch) => { if (target.opens) await until(async () => !await watch.shows(), PANEL_WAIT / 2); };
+
 // ---- hover and focus ----
 
 /** `{ rest, state }` or `{ reason }` for every wanted hover and focus target of a loaded pane. */
@@ -437,23 +575,31 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
         if (!hoverable) { shots.set(target, { reason: `hover media query is false in ${name}` }); continue; }
         const rest = restOf(region);
         const { x, y } = centre(control);
+        const watch = panelWatch(pane, control, control, whole);
         let state;
         // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
         for (let attempt = 0; attempt < 2 && (!state || samePixels(state, rest)); attempt++) {
           if (attempt) await sleep(300);
+          if (reference || target.opens) await page.evaluate(PANEL_MARK);
           await mouse(page, 'mouseMoved', x, y);
+          await panelShown(pane, target, watch, reference);
           state = await pane.stable(region);
           await park(page);
+          await panelGone(target, watch);
         }
         shots.set(target, { rest, state });
       } else if (canvas) {
         walk.push({ ...item, rest: restOf(region) });
       } else {
         const rest = restOf(region);
+        const watch = panelWatch(pane, control, control, whole);
+        if (reference || target.opens) await page.evaluate(PANEL_MARK);
         const reached = await page.evaluate(`(el => { el.focus({ focusVisible: true, preventScroll: true }); return document.activeElement === el; })(window.__controls[${control.index}])`);
         if (!reached) { shots.set(target, { reason: `focus did not reach the control in ${name}` }); continue; }
+        await panelShown(pane, target, watch, reference);
         shots.set(target, { rest, state: await pane.stable(region) });
         await page.evaluate('document.activeElement?.blur()');
+        await panelGone(target, watch);
       }
     } catch (error) { shots.set(target, { reason: reasonOf(error, where) }); }
   }
@@ -462,13 +608,17 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
     // One walk with Tab, capturing each target as it is reached.
     await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
     for (let steps = 0; steps < TAB_CAP && waiting() && !context.expired(); steps++) {
+      if (walk.some(item => item.target.opens)) await page.evaluate(PANEL_MARK);
       for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await pane.settle();
       const at = await page.evaluate(CANVAS_FOCUS);
       for (let i = walk.length - 1; at && i >= 0; i--) {
         if (!contains(walk[i].control, at)) continue;
         if (!walk[i].skip) {
-          try { shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) }); }
+          try {
+            await panelShown(pane, walk[i].target, panelWatch(pane, walk[i].control, walk[i].control, whole), false);
+            shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) });
+          }
           catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
         }
         walk.splice(i, 1);
@@ -483,10 +633,18 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
 /** Whether the control opens its panel at the pointer, with the right button. */
 const atPointer = (component, control) => component === 'context-menu' || Boolean(control.slot?.includes('context-menu'));
 
-async function openControl(page, component, control) {
+async function openControl(pane, component, control, rest) {
+  const { page } = pane;
   const { x, y } = centre(control);
+  // A hover card opens under the pointer, late.
+  if (component === 'hover-card' || control.slot?.includes('hover-card')) {
+    const watch = panelWatch(pane, control, control, rest);
+    await page.evaluate(PANEL_MARK);
+    await mouse(page, 'mouseMoved', x, y);
+    if (await until(() => watch.shows(), PANEL_WAIT)) await panelStill(pane, watch);
+    return;
+  }
   await mouse(page, 'mouseMoved', x, y);
-  if (component === 'hover-card' || control.slot?.includes('hover-card')) return sleep(1200);
   const right = atPointer(component, control);
   const button = right ? 'right' : 'left';
   await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
@@ -496,7 +654,7 @@ async function openControl(page, component, control) {
 
 /** The pane after opening. A busy browser can open late: until then only the control itself has changed. */
 async function openedPane(pane, component, control, rest) {
-  await openControl(pane.page, component, control);
+  await openControl(pane, component, control, rest);
   let state = await pane.stable(wholeOf(pane));
   for (const wait of [500, 1500]) {
     if (openedOutside(rest, state, control)) break;
@@ -633,24 +791,6 @@ const SCRIPTED = 'the change is driven by script timers that the test clock does
 const openedBy = (component, control) => (['tooltip', 'hover-card'].includes(component) || /tooltip|hover-card/.test(control.slot) ? 'hover'
   : control.slot === 'navigation-menu-trigger' ? 'menu' : atPointer(component, control) ? 'right' : 'press');
 
-/** How many pixels of `b` differ from `a`, of those that `keep` takes. */
-function changedPixels(a, b, keep) {
-  let count = 0;
-  for (let y = 0; y < a.height; y++) {
-    for (let x = 0; x < a.width; x++) {
-      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
-      if ((a.data[i] !== b.data[j] || a.data[i + 1] !== b.data[j + 1] || a.data[i + 2] !== b.data[j + 2]) && keep({ x, y })) count++;
-    }
-  }
-  return count;
-}
-
-const grown = ({ x, y, width, height }, by) => ({ x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by });
-// A shadow reaches this far around its panel, and a panel that grows or fades changes this much of
-// its inside at its edge. Further in, its content may change on its own.
-const SHADOW = 16, EDGE = 4, RING = 6, NEAR = 400;
-// Fewer changed pixels than these, away from the control, and nothing has opened.
-const OPENED_PIXELS = 400;
 const NO_PANEL = 'no panel opened with the clock held';
 const PAINTED_ON_THE_WAY = 'the canvas paints a panel otherwise on the way than it states';
 
@@ -662,23 +802,16 @@ const PAINTED_ON_THE_WAY = 'the canvas paints a panel otherwise on the way than 
 async function panelFramesOf(pane, control, by) {
   const { page, canvas } = pane;
   const { x, y } = centre(control);
-  const window = { width: pane.width, height: pane.height };
   // A menu at the pointer opens inside its control. Any other control changes on its own, as by the
   // fade of its focus ring, which is not its panel.
   const own = by === 'right' ? null : control;
-  const beside = at => !own || !contains(grown(own, RING), at);
   await park(page);
   await pane.settle();
   await page.evaluate(PANEL_MARK);
-  const rest = canvas ? await pane.capture(wholeOf(pane)) : null;
+  const rest = canvas ? await pane.capture(wholeOf(pane), true) : null;
   const wait = () => (canvas ? pane.settle() : page.evaluate(FRAMES));
-  const snap = async () => ({ parts: await page.evaluate(panelSnap(canvas ? CANVAS_HIDDEN : '')), ...(canvas && { stated: await page.evaluate(CANVAS_PANEL) }) });
-  const shot = async state => (canvas ? { ...state, image: await pane.capture(wholeOf(pane)) } : state);
-  // Only around the control: a tall canvas takes long to read, and this is asked again and again.
-  const top = Math.max(0, Math.floor(control.y) - NEAR);
-  const near = { x: 0, y: top, width: pane.width, height: Math.min(pane.height - top, Math.ceil(control.height) + 2 * NEAR) };
-  const appeared = async state => state.stated || panelOf(state.parts, own, window).panel >= 0
-    || (canvas && changedPixels(crop(rest, near.x, near.y, near.width, near.height), await pane.capture(near), at => beside({ x: at.x, y: at.y + top })) > OPENED_PIXELS);
+  const { window, beside, near, snap, shows } = panelWatch(pane, control, own, rest);
+  const shot = async state => (canvas ? { ...state, image: await pane.capture(wholeOf(pane), true) } : state);
   const press = async () => {
     const button = by === 'right' ? 'right' : 'left';
     await mouse(page, 'mousePressed', x, y, { button, buttons: by === 'right' ? 2 : 1, clickCount: 1 });
@@ -694,7 +827,7 @@ async function panelFramesOf(pane, control, by) {
     let from = 0, found = false;
     for (const started = Date.now(); !found && (Date.now() - started < 2500 || (canvas && from < 1500));) {
       await wait();
-      found = await appeared(await snap());
+      found = await shows(await snap());
       if (found) break;
       if (canvas) await page.evaluate(`window.__clock.at(${from += FRAME})`);
       await sleep(50);
@@ -1132,7 +1265,7 @@ async function restJob(context, worker, job, out) {
     try {
       loaded = await loadPane(context, await worker.page(), pane, job);
       whole = await loaded.stable(wholeOf(loaded));
-      if (loaded.canvas && isOneColour(whole)) throw new PaneError('canvas capture is blank');
+      if (loaded.canvas && isOneColour(whole.bare ?? whole)) throw new PaneError('canvas capture is blank');
       for (const row of rows) {
         const box = loaded.rows.find(r => r.id === row.id);
         const image = box && crop(whole, 0, Math.round(box.y), whole.width, Math.min(row.height, whole.height - Math.round(box.y)));
@@ -1252,7 +1385,7 @@ async function inkJob(context, worker, job, out) {
       const loaded = await loadPane(context, await worker.page(), pane, { ...job, scale: INK_SCALE });
       image = await loaded.stable(wholeOf(loaded));
       if (image.width !== loaded.width * INK_SCALE) throw new PaneError(`capture is not at ${INK_SCALE}x`);
-      if (loaded.canvas && isOneColour(image)) throw new PaneError('canvas capture is blank');
+      if (loaded.canvas && isOneColour(image.bare ?? image)) throw new PaneError('canvas capture is blank');
       read = await pageOf(loaded);
     } catch (error) { read = { reason: reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]} ${INK_SCALE}x:`) }; }
     if (pane === 'reference') expected = { read, image };
@@ -1336,7 +1469,7 @@ async function openJob(context, worker, job, out) {
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
         await pane.page.evaluate(MARK_VISIBLE);
         const rest = await pane.stable(wholeOf(pane));
-        if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
+        if (pane.canvas && isOneColour(rest.bare ?? rest)) throw new PaneError('canvas capture is blank');
         before = await pageOf(pane);
         const state = fit(await openedPane(pane, component, control, rest));
         read = before.reason ? before : await pageOf(pane, before.page, { ...control, atPointer: atPointer(component, control) });

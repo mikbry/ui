@@ -6,6 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runComparison } from './compare-viewer.mjs';
+import { decodePixels } from './matrix-metrics.mjs';
 import { closeServer } from './measure-input-text.mjs';
 import { paneUrls } from './viewer.mjs';
 import { describeFinding } from './viewer-structure.mjs';
@@ -194,6 +195,46 @@ try {
     assert.ok(list.some(r => r.result.status === 'measured'), 'no open state measured');
     assert.deepEqual(differing(list), []);
     assert.deepEqual(unmeasured(list), []);
+  });
+
+  // Kbd's tooltips open late in the reference too: the pane waits for what the reference shows.
+  const tooltipOf = async script => {
+    const got = await run({ components: ['kbd'], renderers: ['dom'], states: ['hover'], dom: script ? { script } : {} });
+    const list = of(got.states, 'dom');
+    assert.ok(list.some(r => r.example === 'tooltip' && r.result.status === 'measured'), unmeasured(list).join('\n') || 'no tooltip hover measured');
+    return differing(list);
+  };
+
+  check('a tooltip that opens 400 ms late is not a difference', async () => {
+    const late = `new MutationObserver(records => {
+      for (const node of records.flatMap(record => [...record.addedNodes])) {
+        for (const tip of node.querySelectorAll?.('[data-slot="tooltip-content"]') ?? []) {
+          tip.style.visibility = 'hidden';
+          setTimeout(() => { tip.style.visibility = ''; }, 400);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });`;
+    assert.deepEqual(await tooltipOf(late), []);
+  });
+
+  check('a tooltip that never opens is reported', async () => {
+    const found = await tooltipOf(style('[data-slot="tooltip-content"] { display: none !important }'));
+    assert.ok(found.some(line => line.startsWith('kbd/tooltip/light hover')), found.join('\n') || 'no state differs');
+  });
+
+  check('a DOM panel laid over a canvas pane is in its picture', async () => {
+    const panel = `addEventListener('DOMContentLoaded', () => document.body.append(Object.assign(document.createElement('div'),
+      { style: 'position:absolute;left:8px;top:8px;width:60px;height:30px;border-radius:8px;background:rgb(255,0,255)' })));`;
+    const got = await run({ components: ['alert'], renderers: ['webgpu'], webgpu: { script: panel } });
+    const folder = join(got.outDir, 'images', got.id, 'alert');
+    const painted = readdirSync(folder).filter(name => !name.endsWith('-diff.png')).map(name => {
+      const { data, channels } = decodePixels(readFileSync(join(folder, name)));
+      let count = 0;
+      for (let i = 0; i < data.length; i += channels) if (data[i] === 255 && !data[i + 1] && data[i + 2] === 255) count++;
+      return count;
+    });
+    // All but its rounded corners.
+    assert.ok(painted.length && Math.max(...painted) > 1600 && Math.max(...painted) < 1800, `painted ${painted}`);
   });
 
   check('a 21px line height on the 14px/20px text is reported', async () => {

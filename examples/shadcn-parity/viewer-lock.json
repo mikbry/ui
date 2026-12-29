@@ -709,10 +709,8 @@
   "dom/kbd/demo/light/rest",
   "dom/kbd/rtl/dark/rest",
   "dom/kbd/rtl/light/rest",
-  "dom/kbd/tooltip/dark/hover-0",
   "dom/kbd/tooltip/dark/open-0",
   "dom/kbd/tooltip/dark/rest",
-  "dom/kbd/tooltip/light/hover-0",
   "dom/kbd/tooltip/light/open-0",
   "dom/kbd/tooltip/light/rest",
   "dom/label/demo/dark/focus-0",
@@ -1533,9 +1531,7 @@
   "webgpu/kbd/button/dark/rest",
   "webgpu/kbd/button/light/hover-0",
   "webgpu/kbd/button/light/rest",
-  "webgpu/kbd/tooltip/dark/hover-0",
   "webgpu/kbd/tooltip/dark/open-0",
-  "webgpu/kbd/tooltip/light/hover-0",
   "webgpu/kbd/tooltip/light/open-0",
   "webgpu/label/field/dark/hover-1",
   "webgpu/marker/demo/dark/rest",
@@ -1714,7 +1710,12 @@
   "webgpu/switch/sizes/dark/rest",
   "webgpu/switch/sizes/light/rest"
  ],
- "removed": {},
+ "removed": {
+  "dom/kbd/tooltip/dark/hover-0": "It matched only because it was captured before the tooltip opened. With the tooltip open, the reference has an arrow and the pane has none.",
+  "dom/kbd/tooltip/light/hover-0": "It matched only because it was captured before the tooltip opened. With the tooltip open, the reference has an arrow and the pane has none.",
+  "webgpu/kbd/tooltip/dark/hover-0": "It matched only because it was captured before the tooltip opened. With the tooltip open, the reference has an arrow and the pane has none.",
+  "webgpu/kbd/tooltip/light/hover-0": "It matched only because it was captured before the tooltip opened. With the tooltip open, the reference has an arrow and the pane has none."
+ },
  "notProtected": {
   "dom/accordion/rtl/dark/focus-0": "the control driven is the example's language picker",
   "dom/accordion/rtl/dark/hover-0": "the control driven is the example's language picker",

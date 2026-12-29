@@ -90,6 +90,22 @@ export function crop(image, x, y, width, height) {
   return { width, height, channels, data };
 }
 
+/**
+ * `over`, whose alpha is straight as in a PNG, laid on `under`: what a person sees
+ * where `over` was captured without what is behind it. Without a fourth channel it
+ * is opaque.
+ */
+export function layOver(under, over) {
+  if (under.width !== over.width || under.height !== over.height) throw new Error('the two captures differ in size');
+  const data = Buffer.from(under.data);
+  for (let i = 0, j = 0; i < data.length; i += under.channels, j += over.channels) {
+    const alpha = over.channels === 4 ? over.data[j + 3] : 255;
+    if (!alpha) continue;
+    for (let c = 0; c < 3; c++) data[i + c] = Math.round((over.data[j + c] * alpha + data[i + c] * (255 - alpha)) / 255);
+  }
+  return { width: under.width, height: under.height, channels: under.channels, data };
+}
+
 export function isOneColour({ data, channels }) {
   for (let i = channels; i < data.length; i++) if (data[i] !== data[i % channels]) return false;
   return true;
