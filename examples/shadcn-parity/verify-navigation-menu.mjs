@@ -316,7 +316,25 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await closed();
   }
 
-  async function touchScrollFromLink() {
+  // A finger that leaves the panel at speed. Each event is sent at the time it
+  // carries, whatever the page still has to do: a browser reads the speed from
+  // those times, and takes more than 40 ms between two moves for a stop.
+  async function flick(x, y, distance) {
+    const start = Date.now() + 40;
+    const sent = [];
+    const at = async (after, type, touchPoints) => {
+      while (Date.now() < start + after) await delay(1);
+      sent.push(cdp.send('Input.dispatchTouchEvent', {type, touchPoints, timestamp: (start + after) / 1000}));
+    };
+    await at(0, 'touchStart', [{x, y}]);
+    for (const [index, fraction] of [0.2, 0.45, 0.7, 1].entries()) {
+      await at(16 * (index + 1), 'touchMove', [{x, y: y - distance * fraction}]);
+    }
+    await at(80, 'touchEnd', []);
+    await Promise.all(sent);
+  }
+
+  async function touchScrollFromLink(quick = false, fromGap = false) {
     const shortHeight = 380;
     const trigger = copy.en.triggers[1];
     const destination = targets.components.at(-1);
@@ -368,12 +386,20 @@ async function verify(cdp, host, width, scenario = 'menu') {
       const action = await read(`getComputedStyle(document.elementFromPoint(${x}, ${y})).touchAction`);
       assert.match(action, /pinch-zoom/, 'a scrollable link still permits browser zoom');
       const maximum = Math.min(84, y - bounds.y - 3);
-      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
-      for (const fraction of [0.2, 0.45, 0.7, 1]) {
-        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y - maximum * fraction}]});
-        await delay(20);
+      if (quick) {
+        // Between the two columns the canvas itself takes the swipe.
+        const from = fromGap ? bounds.x + bounds.width / 2 : x;
+        assert.equal(await read(`document.elementFromPoint(${from}, ${y}).localName`), fromGap ? 'canvas' : 'a',
+          `${context} the flick starts on the intended surface`);
+        await flick(from, y, maximum);
+      } else {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+        for (const fraction of [0.2, 0.45, 0.7, 1]) {
+          await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y - maximum * fraction}]});
+          await delay(20);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
       }
-      await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
       await until(viewport, area => area?.offset > initial.offset + 10, 'swipe starting on a link scrolls the panel');
       assert.deepEqual(await read('({url:location.href,y:scrollY})'), before, `${context} swiping keeps the page and URL unchanged`);
       assert.equal((await state()).openLayers, 1, `${context} scroll keeps Components open`);
@@ -414,7 +440,10 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await until(() => read('location.pathname'), path => path === targets.intro[0], 'Enter follows the link that the panel opened on');
   }
 
-  if (scenario === 'pinch-link' || scenario === 'pinch-gap') {
+  if (scenario.startsWith('pinch-')) {
+    // WebKit is known by this name. A claimed move could stop its pinch.
+    const webkit = scenario.endsWith('-webkit');
+    if (webkit) await read('void (window.GestureEvent = class {})');
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: true});
     await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 2});
     await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
@@ -422,15 +451,32 @@ async function verify(cdp, host, width, scenario = 'menu') {
     const opened = await wait(s => s.panels.length === 1 && s.items.length >= 4, 'mobile Components panel');
     const [bounds] = opened.panels;
     const [first, , secondRow] = targets.components.map(href => opened.items.find(item => item.href === href));
-    const gap = scenario === 'pinch-gap';
-    const y = gap ? (first.y + first.height + secondRow.y) / 2 : center(first).y;
-    const points = distance => [-1, 1].map((side, id) => ({id: id + 1, x: center(bounds).x + side * distance, y}));
-    for (const point of points(45)) {
+    const gap = scenario.startsWith('pinch-gap');
+    const late = scenario.includes('-late');
+    const y = gap ? (first.y + first.height + secondRow.y) / 2 : center(late ? secondRow : first).y;
+    // A late second finger lands after the first one has scrolled the panel.
+    // Chrome keeps the first 15 px of a touch from the page.
+    const moved = late ? 30 : 0;
+    const points = (distance, dy = moved) => [-1, 1].map((side, id) => ({id: id + 1, x: center(bounds).x + side * distance, y: y - dy}));
+    for (const point of points(45, 0)) {
       const tag = await read(`document.elementFromPoint(${point.x},${point.y})?.localName`);
       assert.equal(tag, gap ? 'canvas' : 'a', `${scenario} starts on the intended surface`);
     }
     const scale = () => read('visualViewport.scale');
     const before = await scale();
+    if (late) {
+      const offset = () => canvas(`JSON.parse(m.debug_example_controls())
+        .find(item => item.example === 'demo' && item.slot === 'navigation-menu-viewport')?.offset`);
+      const initial = await offset();
+      await read(`void window.addEventListener('touchmove', event => { window.claimedSwipe ||= event.defaultPrevented; })`);
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: points(45, 0).slice(0, 1)});
+      for (const dy of [10, 20, moved]) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: points(45, dy).slice(0, 1)});
+        await delay(35);
+      }
+      await until(offset, now => now > initial, `${scenario} first scrolls the panel with one finger`);
+      assert.equal(await read('Boolean(window.claimedSwipe)'), !webkit, `${scenario} claims the swipe, but not in WebKit`);
+    }
     await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: points(45)});
     for (const distance of [55, 65, 80, 95, 110, 130]) {
       await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: points(distance)});
@@ -440,8 +486,8 @@ async function verify(cdp, host, width, scenario = 'menu') {
     await until(scale, current => current > before * 1.1, `${scenario} increases browser zoom`);
     return;
   }
-  if (scenario === 'swipe') {
-    await touchScrollFromLink();
+  if (['swipe', 'flick-link', 'flick-gap'].includes(scenario)) {
+    await touchScrollFromLink(scenario !== 'swipe', scenario === 'flick-gap');
     return;
   }
   if (scenario === 'held-frames') {
@@ -579,7 +625,8 @@ try {
     }
     if (host === 'gpu') {
       const params = new URLSearchParams({component, theme: 'light'});
-      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
+      for (const [width, scenario] of [[840, 'held-frames'], [840, 'swipe'], [840, 'flick-link'], [840, 'flick-gap'], [980, 'pinch-link'], [980, 'pinch-gap'],
+        [980, 'pinch-link-late'], [980, 'pinch-gap-late'], [980, 'pinch-link-late-webkit'], [980, 'pinch-gap-late-webkit']]) {
         await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width, scenario));
       }
     }
