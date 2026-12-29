@@ -3,14 +3,17 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mikui_core::components::{Button, ScrollArea, Text, View};
+use mikui_core::components::{Button, Carousel, Drawer, ScrollArea, Text, View};
 use mikui_runtime::view_geometry::Frameless;
 use mikui_web::prelude::*;
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
-use web_sys::{Element, HtmlElement};
+use web_sys::{
+    Element, HtmlElement, MouseEvent, MouseEventInit, PointerEvent, PointerEventInit, WheelEvent,
+    WheelEventInit,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -365,4 +368,367 @@ async fn a_dropped_mount_stops_the_bars() {
     settle().await;
     assert_eq!(styles(), before);
     host.remove();
+}
+
+/// Dispatches a pointer event `at` px from the left and the top of `bar`.
+/// Returns whether its default was prevented.
+fn pointer(
+    target: &Element,
+    bar: &Element,
+    kind: &str,
+    at: [f64; 2],
+    id: i32,
+    button: i16,
+) -> bool {
+    let rect = bar.get_bounding_client_rect();
+    let init = PointerEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_pointer_id(id);
+    init.set_is_primary(true);
+    init.set_pointer_type("mouse");
+    init.set_button(button);
+    init.set_buttons(u16::from(kind != "pointerup"));
+    init.set_client_x((rect.left() + at[0]).round() as i32);
+    init.set_client_y((rect.top() + at[1]).round() as i32);
+    let event = PointerEvent::new_with_event_init_dict(kind, &init).unwrap();
+    !target.dispatch_event(&event).unwrap()
+}
+
+/// Whether the wheel's default was prevented.
+fn wheel(target: &Element, delta: [f64; 2], mode: u32, ctrl: bool) -> bool {
+    let init = WheelEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_delta_x(delta[0]);
+    init.set_delta_y(delta[1]);
+    init.set_delta_mode(mode);
+    init.set_ctrl_key(ctrl);
+    let event = WheelEvent::new_with_event_init_dict("wheel", &init).unwrap();
+    !target.dispatch_event(&event).unwrap()
+}
+
+fn mousedown(target: &Element) -> bool {
+    let init = MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let event = MouseEvent::new_with_mouse_event_init_dict("mousedown", &init).unwrap();
+    !target.dispatch_event(&event).unwrap()
+}
+
+fn near(actual: i32, expected: f64) {
+    assert!(
+        (f64::from(actual) - expected).abs() <= 4.,
+        "{actual} is not {expected}"
+    );
+}
+
+/// The demo's size: track 286, thumb 42.5, travel 241.5, largest offset 1626.
+async fn tall() -> (Element, DomMount, HtmlElement, HtmlElement, HtmlElement) {
+    let (host, mount) = mount(area());
+    let (root, viewport) = parts(&mount);
+    root.set_attribute("style", BOX).unwrap();
+    sized(&viewport, "height:1912px");
+    settle().await;
+    let track = bar(&root, "vertical");
+    (host, mount, root, viewport, track)
+}
+
+#[wasm_bindgen_test]
+async fn a_press_on_the_track_centres_the_thumb_and_goes_on_as_a_drag() {
+    let (host, _mount, root, viewport, track) = tall().await;
+    let offset = |at: f64| (at - 21.25 - 1.) / 241.5 * 1626.;
+    for at in [200., 80.] {
+        pointer(&track, &track, "pointerdown", [5., at], 1, 0);
+        near(viewport.scroll_top(), offset(at));
+        settle().await;
+        let grip = place(&root, &thumb(&track));
+        assert!((grip[1] + grip[3] / 2. - 1. - at).abs() < 1., "{grip:?}");
+        pointer(&track, &track, "pointermove", [5., at + 24.], 1, 0);
+        near(viewport.scroll_top(), offset(at + 24.));
+        pointer(&track, &track, "pointerup", [5., at + 24.], 1, 0);
+    }
+    let after = viewport.scroll_top();
+    pointer(&track, &track, "pointermove", [5., 250.], 1, 0);
+    assert_eq!(viewport.scroll_top(), after);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_thumb_drag_stays_in_range_and_belongs_to_one_pointer() {
+    let (host, _mount, _root, viewport, track) = tall().await;
+    let grip = thumb(&track);
+    let step = |px: f64| px / 241.5 * 1626.;
+    viewport.set_scroll_top(100);
+    settle().await;
+
+    // The right button.
+    pointer(&grip, &track, "pointerdown", [5., 30.], 1, 2);
+    pointer(&grip, &track, "pointermove", [5., 90.], 1, 0);
+    pointer(&track, &track, "pointerdown", [5., 200.], 1, 2);
+    assert_eq!(viewport.scroll_top(), 100);
+
+    pointer(&grip, &track, "pointerdown", [5., 30.], 1, 0);
+    assert_eq!(viewport.scroll_top(), 100);
+    // A second pointer.
+    pointer(&track, &track, "pointerdown", [5., 200.], 2, 0);
+    pointer(&track, &track, "pointermove", [5., 220.], 2, 0);
+    assert_eq!(viewport.scroll_top(), 100);
+    pointer(&track, &track, "pointermove", [5., 60.], 1, 0);
+    near(viewport.scroll_top(), 100. + step(30.));
+    pointer(&track, &track, "pointermove", [5., 999.], 1, 0);
+    assert_eq!(viewport.scroll_top(), 1626);
+    pointer(&track, &track, "pointermove", [5., -999.], 1, 0);
+    assert_eq!(viewport.scroll_top(), 0);
+
+    // Content that grows gives the range at the move.
+    sized(&viewport, "height:3000px");
+    pointer(&track, &track, "pointermove", [5., 999.], 1, 0);
+    assert_eq!(viewport.scroll_top(), 2714);
+    pointer(&track, &track, "pointerup", [5., 999.], 1, 0);
+
+    for end in ["pointercancel", "lostpointercapture"] {
+        viewport.set_scroll_top(100);
+        pointer(&grip, &track, "pointerdown", [5., 30.], 3, 0);
+        pointer(&track, &track, end, [5., 30.], 3, 0);
+        pointer(&track, &track, "pointermove", [5., 90.], 3, 0);
+        assert_eq!(viewport.scroll_top(), 100, "{end}");
+    }
+
+    // A bar that disappears ends the drag.
+    pointer(&grip, &track, "pointerdown", [5., 30.], 4, 0);
+    sized(&viewport, "height:10px");
+    settle().await;
+    assert!(!shown(&track));
+    sized(&viewport, "height:1912px");
+    settle().await;
+    pointer(&track, &track, "pointermove", [5., 90.], 4, 0);
+    assert_eq!(viewport.scroll_top(), 0);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn the_horizontal_bar_follows_the_pointer_in_both_directions() {
+    for rtl in [false, true] {
+        let (host, mount) = mount(area().horizontal_scrollbar());
+        if rtl {
+            host.set_attribute("dir", "rtl").unwrap();
+        }
+        let (root, viewport) = parts(&mount);
+        root.set_attribute("style", BOX).unwrap();
+        sized(&viewport, "width:500px;height:600px");
+        settle().await;
+        let track = bar(&root, "horizontal");
+        let sign = if rtl { -1. } else { 1. };
+        // Track 180, thumb 68.4, travel 109.6, largest offset 310.
+        let from_start = |x: f64| if rtl { 180. - x } else { x };
+        let grip = thumb(&track);
+        // No pointer 7 exists, so its capture fails.
+        pointer(&grip, &track, "pointerdown", [from_start(20.), 5.], 7, 0);
+        pointer(&track, &track, "pointermove", [from_start(60.), 5.], 7, 0);
+        near(viewport.scroll_left(), sign * 40. / 109.6 * 310.);
+        pointer(&track, &track, "pointermove", [from_start(999.), 5.], 7, 0);
+        near(viewport.scroll_left(), sign * 310.);
+        pointer(&track, &track, "pointerup", [from_start(999.), 5.], 7, 0);
+
+        pointer(&track, &track, "pointerdown", [from_start(80.), 5.], 7, 0);
+        near(viewport.scroll_left(), sign * (80. - 35.2) / 109.6 * 310.);
+        pointer(&track, &track, "pointermove", [from_start(-99.), 5.], 7, 0);
+        near(viewport.scroll_left(), 0.);
+        pointer(&track, &track, "pointerup", [from_start(-99.), 5.], 7, 0);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_wheel_over_a_bar_scrolls_its_axis_and_chains_at_an_edge() {
+    for rtl in [false, true] {
+        let (host, mount) = mount(area().horizontal_scrollbar());
+        if rtl {
+            host.set_attribute("dir", "rtl").unwrap();
+        }
+        let (root, viewport) = parts(&mount);
+        root.set_attribute("style", BOX).unwrap();
+        sized(&viewport, "width:500px;height:600px");
+        settle().await;
+        let (down, across) = (bar(&root, "vertical"), bar(&root, "horizontal"));
+        // Toward the end of the line.
+        let end = if rtl { -1. } else { 1. };
+
+        for (bar, forward, at_start) in [
+            (&down, [0., 40.], [0., -40.]),
+            (&across, [40. * end, 0.], [-40. * end, 0.]),
+        ] {
+            let now = || {
+                if bar == &down {
+                    viewport.scroll_top()
+                } else {
+                    viewport.scroll_left().abs()
+                }
+            };
+            assert!(!wheel(bar, at_start, 0, false), "at the start");
+            assert!(!wheel(bar, forward, 0, true), "ctrl");
+            assert!(
+                !wheel(bar, [forward[1], forward[0]], 0, false),
+                "other axis"
+            );
+            assert_eq!(now(), 0);
+            assert!(wheel(&thumb(bar), forward, 0, false));
+            assert_eq!(now(), 40);
+            // Two lines.
+            assert!(wheel(bar, [forward[0] / 20., forward[1] / 20.], 1, false));
+            assert_eq!(now(), 120);
+            assert!(wheel(bar, [forward[0] * 99., forward[1] * 99.], 0, false));
+            assert!(!wheel(bar, forward, 0, false), "at the end");
+        }
+        assert_eq!(viewport.scroll_top(), 314);
+        assert_eq!(viewport.scroll_left().abs(), 310);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_press_on_a_bar_keeps_the_focus_and_the_selection() {
+    let (host, _mount, _root, _viewport, track) = tall().await;
+    for target in [track.clone(), thumb(&track)] {
+        assert!(mousedown(&target));
+        // The press goes on to what closes a popup elsewhere.
+        for kind in ["pointerdown", "pointerup"] {
+            assert!(!pointer(&target, &track, kind, [5., 100.], 1, 0));
+        }
+    }
+    let style = web_sys::window()
+        .unwrap()
+        .get_computed_style(&track)
+        .unwrap()
+        .unwrap();
+    for (name, value) in [("touch-action", "none"), ("user-select", "none")] {
+        assert_eq!(style.get_property_value(name).unwrap(), value);
+    }
+    assert_eq!(style.get_property_value("pointer-events").unwrap(), "auto");
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_drag_ends_with_its_area_and_no_listener_stays() {
+    let (host, _mount, root, viewport, track) = tall().await;
+    let grip = thumb(&track);
+    pointer(&grip, &track, "pointerdown", [5., 30.], 1, 0);
+    root.remove();
+    pointer(&track, &track, "pointermove", [5., 90.], 1, 0);
+    settle().await;
+    pointer(&track, &track, "pointerup", [5., 90.], 1, 0);
+    host.append_child(&root).unwrap();
+    settle().await;
+
+    dispose_windowed_collections(&root);
+    viewport.set_scroll_top(100);
+    pointer(&grip, &track, "pointerdown", [5., 30.], 1, 0);
+    pointer(&track, &track, "pointermove", [5., 90.], 1, 0);
+    pointer(&track, &track, "pointerdown", [5., 200.], 1, 0);
+    assert!(!mousedown(&track));
+    assert!(!wheel(&track, [0., 40.], 0, false));
+    assert_eq!(viewport.scroll_top(), 100);
+    host.remove();
+}
+
+/// A drag of the mouse by `by` px.
+fn swipe(target: &Element, by: [f64; 2]) {
+    let rect = target.get_bounding_client_rect();
+    let at = [rect.width() / 2., rect.height() / 2.];
+    pointer(target, target, "pointerdown", at, 1, 0);
+    let to = [at[0] + by[0], at[1] + by[1]];
+    pointer(target, target, "pointermove", to, 1, 0);
+    pointer(target, target, "pointerup", to, 1, 0);
+}
+
+fn tall_area() -> ScrollArea {
+    ScrollArea::new().child(View::new().child(Text::new("long words ".repeat(300))))
+}
+
+fn mount_in_body<C: mikui_core::components::Component + 'static>(child: C) -> (Element, DomMount) {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new().unwrap().child(child).mount().unwrap();
+    host.remove_attribute("id").unwrap();
+    (host, mount)
+}
+
+#[wasm_bindgen_test]
+async fn a_press_on_a_bar_inside_a_drawer_or_a_carousel_starts_no_swipe() {
+    let (host, mount) =
+        mount_in_body(Drawer::new(Button::new("Open"), "Title").child(tall_area().class("h-32")));
+    find(mount.root(), "button").click();
+    settle().await;
+    let body = document().body().unwrap();
+    let panel = find(&body, "dialog[open][data-slot=drawer-content]");
+    let track = find(&panel, "[data-slot=scroll-area-scrollbar]");
+    let down = [0., 400.];
+    swipe(&track, down);
+    assert!(panel.has_attribute("open"), "the bar swiped the drawer");
+    // The same drag beside the bar does close it.
+    swipe(&panel, down);
+    assert!(!panel.has_attribute("open"));
+    drop(mount);
+    host.remove();
+
+    let (host, mount) = mount_in_body(
+        Carousel::new(Button::new("Back"), Button::new("Next"))
+            .slide(tall_area().class("h-32"))
+            .slide(Text::new("Two")),
+    );
+    settle().await;
+    let next = find(mount.root(), "[data-slot=carousel-next]");
+    let back = find(mount.root(), "[data-slot=carousel-previous]");
+    let unmoved = || back.has_attribute("disabled") && !next.has_attribute("disabled");
+    assert!(unmoved());
+    let left = [-200., 0.];
+    swipe(
+        &find(mount.root(), "[data-slot=scroll-area-scrollbar]"),
+        left,
+    );
+    assert!(unmoved(), "the bar swiped the carousel");
+    swipe(
+        &find(mount.root(), "[data-slot=scroll-area-viewport]"),
+        left,
+    );
+    assert!(!unmoved());
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_wheel_chains_at_an_edge_of_a_fractional_size() {
+    for rtl in [false, true] {
+        for part in [0.2, 0.4, 0.5, 0.6, 0.8] {
+            let (host, mount) = mount(area().horizontal_scrollbar());
+            if rtl {
+                host.set_attribute("dir", "rtl").unwrap();
+            }
+            let (root, viewport) = parts(&mount);
+            root.set_attribute(
+                "style",
+                &format!("width:{}px;height:{}px", 192. + part, 288. + part),
+            )
+            .unwrap();
+            sized(
+                &viewport,
+                &format!("width:{}px;height:{}px", 500.7 - part, 600.7 - part),
+            );
+            settle().await;
+            viewport.set_scroll_left(if rtl { -9999 } else { 9999 });
+            viewport.set_scroll_top(9999);
+            settle().await;
+            let end = if rtl { -40. } else { 40. };
+            let down = bar(&root, "vertical");
+            let across = bar(&root, "horizontal");
+            assert!(!wheel(&down, [0., 40.], 0, false), "down {part} {rtl}");
+            assert!(!wheel(&across, [end, 0.], 0, false), "across {part} {rtl}");
+            // Back toward the start the bar still takes it.
+            assert!(wheel(&down, [0., -40.], 0, false), "up {part} {rtl}");
+            assert!(wheel(&across, [-end, 0.], 0, false), "back {part} {rtl}");
+            host.remove();
+        }
+    }
 }

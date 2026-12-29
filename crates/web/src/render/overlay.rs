@@ -2104,7 +2104,11 @@ impl Router {
             return;
         };
         if origin
-            .closest("button, input, select, textarea, a[href], label, [contenteditable=true]")
+            // A Scroll Area's bar has its own drag.
+            .closest(
+                "button, input, select, textarea, a[href], label, [contenteditable=true], \
+                 [data-slot=scroll-area-scrollbar]",
+            )
             .ok()
             .flatten()
             .is_some_and(|control| panel.element.contains(Some(&control)))

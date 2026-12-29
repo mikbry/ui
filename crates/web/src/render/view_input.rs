@@ -393,6 +393,20 @@ pub(super) fn wire(
                     return;
                 }
                 if kind == "pointerdown" {
+                    // A Scroll Area's bar has its own drag.
+                    let on_bar = event
+                        .target()
+                        .and_then(|target| target.dyn_into::<Element>().ok())
+                        .and_then(|target| {
+                            target
+                                .closest("[data-slot=scroll-area-scrollbar]")
+                                .ok()
+                                .flatten()
+                        });
+                    if on_bar.is_some() {
+                        projection.start.set(None);
+                        return;
+                    }
                     projection.start.set(Some((
                         event.pointer_id(),
                         event.client_x(),

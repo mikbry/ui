@@ -661,10 +661,11 @@
   :where(.scroll-area-viewport)::-webkit-scrollbar {
     display: none;
   }
-  /* The bars take no pointer input yet, so the wheel reaches the viewport. */
   :where(.scroll-area-scrollbar) {
     position: absolute;
-    pointer-events: none;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
   :where(.scroll-area-scrollbar[data-orientation="vertical"]) {
     top: 0;

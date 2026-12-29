@@ -25,6 +25,140 @@ async function input(cdp) {
   };
 }
 
+// Press, drag and wheel on the DOM bars. The steps and assertions are the same
+// for both pages; then the thumbs must be in the same places.
+const thumbs = {};
+let barsMs = 0;
+
+async function verifyBars(cdp, path) {
+  const started = performance.now();
+  const places = thumbs[path] = {};
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 840, height: 500, deviceScaleFactor: 1, mobile: false});
+  const mouse = (type, [x, y], buttons) =>
+    cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons, clickCount: 1});
+  const touch = (type, ...points) =>
+    cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y]) => ({x, y}))});
+  const scroll = (at, deltaX, deltaY) =>
+    cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: at[0], y: at[1], deltaX, deltaY});
+
+  for (const [id, axis] of [['demo', 'y'], ['horizontal-demo', 'x'], ['rtl', 'y']]) {
+    const context = `${path} ${id}`;
+    const viewport = `document.querySelector(${JSON.stringify(viewports[path](id))})`;
+    const i = axis === 'x' ? 0 : 1;
+    // The bar as it stands, along its axis.
+    const read = () => evaluate(cdp, `(() => {
+      const e = ${viewport}, root = e.parentElement;
+      const bar = root.querySelector('[data-slot=scroll-area-scrollbar][data-orientation=${axis === 'x' ? 'horizontal' : 'vertical'}]');
+      const thumb = bar?.querySelector('[data-slot=scroll-area-thumb]');
+      if (!thumb) return null;
+      const r = root.getBoundingClientRect(), b = bar.getBoundingClientRect(), t = thumb.getBoundingClientRect();
+      const page = document.scrollingElement;
+      return {
+        offset: Math.abs(e.${axis === 'x' ? 'scrollLeft' : 'scrollTop'}),
+        max: e.${axis === 'x' ? 'scrollWidth - e.clientWidth' : 'scrollHeight - e.clientHeight'},
+        track: ${axis === 'x' ? '[b.x, b.width]' : '[b.y, b.height]'},
+        thumb: ${axis === 'x' ? '[t.x, t.width]' : '[t.y, t.height]'},
+        centre: [t.x + t.width / 2, t.y + t.height / 2],
+        place: [t.x - r.x, t.y - r.y, t.width, t.height],
+        pageY: scrollY, roomBelow: page.scrollHeight - innerHeight - scrollY,
+        focused: document.activeElement === e,
+      };
+    })()`);
+    // Waits until the thumb stands for the offset and `done` holds.
+    const until = async (step, done = () => true) => {
+      let now;
+      for (let tries = 0; tries < 200; tries++) {
+        now = await read();
+        if (now) {
+          const [at, length] = now.thumb;
+          const stands = now.track[0] + 1 + (now.track[1] - length - 2) * now.offset / now.max;
+          if (Math.abs(at - stands) < 1 && done(now)) return now;
+        }
+        await delay(10);
+      }
+      assert.fail(`${context} ${step} ${JSON.stringify(now)}`);
+    };
+    const record = (step, now) => { places[`${id} ${step}`] = now.place; };
+    const moved = (point, by) => point.map((value, axis_) => axis_ === i ? value + by : value);
+
+    await evaluate(cdp, `(() => {const e = ${viewport}; e.scrollTo(0, 0); e.scrollIntoView({block: 'center'}); e.focus({preventScroll: true});})()`);
+    let box = await until('start', now => now.offset === 0);
+    assert.ok(box.max > 100 && box.focused, `${context} overflows and has the focus`);
+
+    // Selected text must survive the press and the drag.
+    const selection = () => evaluate(cdp, 'getSelection().toString()');
+    await evaluate(cdp, `getSelection().selectAllChildren(${viewport})`);
+    const selected = await selection();
+    assert.notEqual(selected, '', `${context} a selection`);
+    const press = moved(box.centre, box.track[0] + box.track[1] * 0.6 - box.centre[i]);
+    await mouse('mousePressed', press, 1);
+    box = await until('press on the track', now => Math.abs(now.centre[i] - press[i]) <= 1.5);
+    // The reference lets the press take the focus; ours keeps it.
+    if (path === 'mikui.html') assert.ok(box.focused, `${context} the press keeps the focus`);
+    record('press', box);
+
+    let from = box.thumb[0];
+    await mouse('mouseMoved', moved(press, 20), 1);
+    box = await until('drag on', now => Math.abs(now.thumb[0] - from - 20) <= 1);
+    record('drag on', box);
+    await mouse('mouseReleased', moved(press, 20), 0);
+    assert.equal(await selection(), selected, `${context} the selection stays`);
+
+    const grip = box.centre;
+    const offset = box.offset;
+    from = box.thumb[0];
+    await mouse('mousePressed', grip, 1);
+    assert.equal((await until('press on the thumb')).offset, offset, `${context} a press on the thumb`);
+    await mouse('mouseMoved', moved(grip, -30), 1);
+    box = await until('drag the thumb', now => Math.abs(now.thumb[0] - from + 30) <= 1);
+    record('drag', box);
+    await mouse('mouseReleased', moved(grip, -30), 0);
+
+    let {offset: before, pageY} = box;
+    await scroll(box.centre, axis === 'x' ? -40 : 0, axis === 'y' ? -40 : 0);
+    box = await until('wheel', now => Math.abs(now.offset - before + 40) <= 1);
+    assert.equal(box.pageY, pageY, `${context} the wheel leaves the page`);
+    record('wheel', box);
+
+    // At an edge, or across the bar's axis, the wheel scrolls the page.
+    const forward = box.roomBelow > 0;
+    await evaluate(cdp, `${viewport}.scrollTo(${axis === 'x' && forward ? '1e5' : 0}, ${axis === 'y' && forward ? '1e5' : 0})`);
+    box = await until('edge', now => now.offset === (forward ? now.max : 0));
+    const by = forward ? 40 : -40;
+    pageY = box.pageY;
+    if (axis === 'x') {
+      await evaluate(cdp, "delete window.barWheel; addEventListener('wheel', e => window.barWheel = e.defaultPrevented, {once: true, passive: true})");
+      await scroll(box.centre, by, 0);
+      for (let tries = 0; tries < 200 && await evaluate(cdp, 'window.barWheel === undefined'); tries++) await delay(10);
+      assert.equal(await evaluate(cdp, 'window.barWheel'), false, `${context} the wheel at the edge is left alone`);
+    }
+    await scroll(box.centre, 0, by);
+    await until('wheel to the page', now => (now.pageY - pageY) * by > 0);
+
+    if (id !== 'demo') continue;
+    await evaluate(cdp, `${viewport}.scrollTo(0, 0)`);
+    box = await until('touch start', now => now.offset === 0);
+    from = box.thumb[0];
+    pageY = box.pageY;
+    await touch('touchStart', box.centre);
+    await touch('touchMove', moved(box.centre, 40));
+    box = await until('touch drag', now => Math.abs(now.thumb[0] - from - 40) <= 1);
+    assert.equal(box.pageY, pageY, `${context} a touch drag leaves the page`);
+    record('touch', box);
+    await touch('touchEnd');
+  }
+
+  barsMs += performance.now() - started;
+  const reference = thumbs['viewer-reference/index.html'], own = thumbs['mikui.html'];
+  if (!reference || !own) return;
+  for (const [step, place] of Object.entries(reference)) {
+    assert.ok(place.every((value, n) => Math.abs(value - own[step][n]) <= 1),
+      `${step}: the thumb is ${own[step]} not ${place}`);
+  }
+  console.log(`Bar input: ${Object.keys(reference).length} thumb places agree, ${(barsMs / 1000).toFixed(1)} s`);
+  if (process.env.SCROLL_AREA_PLACES) console.log(JSON.stringify(thumbs));
+}
+
 async function verifyDom(cdp, path, width, theme) {
   const context = `${path} ${width}px ${theme}`;
   const {wheel, key} = await input(cdp);
@@ -53,6 +187,8 @@ async function verifyDom(cdp, path, width, theme) {
     await key(axis === 'y' ? 'PageDown' : 'ArrowRight');
     assert.ok(offset(await measure()) > 0, `${context} ${id} keyboard`);
   }
+  // Input does not depend on the width or the theme.
+  if (width === 320 && theme === 'light') await verifyBars(cdp, path);
 }
 
 async function verifyCanvas(cdp, width, theme) {
