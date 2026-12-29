@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CANVAS_PAINT, canvasPicture } from './canvas-paint.mjs';
+import { CANVAS_PAINT, canvasPicture, sameLines } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const hosts = { dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html' };
@@ -333,9 +333,7 @@ async function verifyLook() {
       const actual = records[pane][name];
       if (actual === undefined) continue;
       const near = expected.lines
-        ? expected.lines.length === actual.lines.length
-          && expected.lines.every((line, i) => line.every((v, j) => Math.abs(v - actual.lines[i][j]) <= 1.01))
-          && JSON.stringify(expected.size) === JSON.stringify(actual.size)
+        ? sameLines(expected, actual)
         : expected.offset
           ? expected.offset.every((v, i) => Math.abs(v - actual.offset[i]) <= 0.1)
           : JSON.stringify(expected) === JSON.stringify(actual);

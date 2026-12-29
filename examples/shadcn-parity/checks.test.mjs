@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { trackMessagePaint } from './canvas-paint.mjs';
+import { sameLines, trackMessagePaint } from './canvas-paint.mjs';
 import { CHECKS, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
@@ -128,6 +128,23 @@ test('the Calendar and Date Picker checks read the canvas, not a screenshot of i
     assert.match(text, /&canvasRenderMode=readable/, `${name}: the canvas is not readable`);
     assert.match(text, /\$\{canvasPicture\}/, `${name}: the canvas is not read`);
   }
+});
+
+test('painted lines agree when each edge is within a pixel', () => {
+  const same = (expected, actual) => sameLines({ lines: expected }, { lines: actual });
+  // As CI painted them: a row more above and below.
+  assert.ok(same([[12, 10.75, 66, 10]], [[12, 9.75, 66, 12]]));
+  assert.ok(same([[11, 10.75, 68, 10]], [[11, 9.75, 68, 12]]));
+  assert.ok(same([[4, 44.75, 274, 12], [4, 64.75, 35, 10]], [[4, 43.75, 273, 14], [4, 63.75, 35, 11]]));
+
+  const line = [12, 10, 66, 10];
+  assert.ok(!same([line], [[12, 12, 66, 10]]), 'moved down by 2');
+  assert.ok(!same([line], [[10, 10, 66, 10]]), 'moved left by 2');
+  assert.ok(!same([line], [[12, 11, 66, 11]]), 'the bottom is 2 lower');
+  assert.ok(!same([line], [[12, 10, 66, 12]]), 'the bottom alone is 2 lower');
+  assert.ok(!same([line], [line, line]), 'a line more');
+  assert.ok(!same([line], []), 'no line');
+  assert.ok(!sameLines({ size: [24, 24], lines: [line] }, { size: [16, 24], lines: [line] }), 'another size');
 });
 
 /** `readMessagePaint` as a page gets it, over a device that maps with `mapAsync`. */
