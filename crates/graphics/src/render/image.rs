@@ -520,6 +520,19 @@ fn pictures_to_drop(
     dropped
 }
 
+/// Whether [`drop_list`] drops nothing from `entries` pictures of `bytes`
+/// bytes, whatever their frames.
+fn within_limits(
+    entries: usize,
+    bytes: u64,
+    incoming: Option<u64>,
+    max_entries: usize,
+    max_bytes: u64,
+) -> bool {
+    entries < max_entries + usize::from(incoming.is_none())
+        && bytes + incoming.unwrap_or(0) <= max_bytes
+}
+
 /// [`pictures_to_drop`] where the pictures of every frame in `kept` stay: each
 /// window of an application has its own latest frame, still on its screen.
 fn drop_list(
@@ -557,6 +570,8 @@ pub(crate) struct ImageTextures {
     // once (#331).
     decoded: HashMap<u64, Option<DecodedTexture>>,
     pictures: HashMap<PictureKey, DecodedTexture>,
+    /// The bytes of `pictures`.
+    picture_bytes: u64,
     frame: u64,
     /// The latest frame of each window that draws from this store. A closed
     /// window drops its number.
@@ -581,6 +596,7 @@ impl ImageTextures {
             sampler: image_sampler(device),
             decoded: HashMap::new(),
             pictures: HashMap::new(),
+            picture_bytes: 0,
             frame: 0,
             windows: Vec::new(),
             allocated_bytes: 0,
@@ -663,6 +679,16 @@ impl ImageTextures {
     /// Bring the pictures under their limits, with room for a new one of
     /// `incoming` bytes if there is one.
     fn drop_pictures(&mut self, incoming: Option<u64>, kept: &[u64]) {
+        // Every frame comes here: most have nothing to copy and sort.
+        if within_limits(
+            self.pictures.len(),
+            self.picture_bytes,
+            incoming,
+            MAX_PICTURE_TEXTURES,
+            MAX_PICTURE_TEXTURE_BYTES,
+        ) {
+            return;
+        }
         let stored = self
             .pictures
             .iter()
@@ -677,6 +703,7 @@ impl ImageTextures {
         ) {
             if let Some(texture) = self.pictures.remove(&old) {
                 self.cached_bytes -= texture.bytes;
+                self.picture_bytes -= texture.bytes;
             }
         }
     }
@@ -708,6 +735,7 @@ impl ImageTextures {
             };
             self.allocated_bytes += bytes;
             self.cached_bytes += bytes;
+            self.picture_bytes += bytes;
             self.pictures.insert(key, texture);
         }
         let texture = self.pictures.get_mut(&key)?;
@@ -897,6 +925,37 @@ mod tests {
         // The full number of entries may stay, but no more.
         assert_eq!(drop_list(stored([1, 2, 3]), None, &[4], 3, 100), []);
         assert_eq!(drop_list(stored([1, 2, 3]), None, &[4], 2, 100), [key(0)]);
+    }
+
+    #[test]
+    fn nothing_is_dropped_exactly_at_a_limit() {
+        let ids = mikui_text::FontIdAllocator::new();
+        let face = ids.allocate().unwrap();
+        let key = |glyph| (face, glyph, 64);
+        // Three pictures of 10 bytes, none drawn by a kept frame.
+        let stored = vec![(key(0), 10, 1), (key(1), 10, 2), (key(2), 10, 3)];
+        // `(incoming, most entries, most bytes, dropped)`
+        for (incoming, entries, bytes, dropped) in [
+            (None, 3, 30, false),
+            (None, 2, 30, true),
+            (None, 3, 29, true),
+            (Some(5), 4, 35, false),
+            (Some(5), 3, 35, true),
+            (Some(5), 4, 34, true),
+        ] {
+            let case = (incoming, entries, bytes);
+            assert_eq!(
+                within_limits(3, 30, incoming, entries, bytes),
+                !dropped,
+                "{case:?}"
+            );
+            let expected: &[PictureKey] = if dropped { &[key(0)] } else { &[] };
+            assert_eq!(
+                drop_list(stored.clone(), incoming, &[4], entries, bytes),
+                expected,
+                "{case:?}"
+            );
+        }
     }
 
     #[test]
@@ -1107,6 +1166,11 @@ mod tests {
             }
         }
 
+        fn check_total(textures: &ImageTextures) {
+            let kept: u64 = textures.pictures.values().map(|t| t.bytes).sum();
+            assert_eq!(textures.picture_bytes, kept);
+        }
+
         fn face() -> mikui_text::FontId {
             mikui_text::FontIdAllocator::new().allocate().unwrap()
         }
@@ -1122,6 +1186,7 @@ mod tests {
                 draw(&mut textures, &renderer, 0..5, face);
                 assert_eq!(textures.allocated_bytes, 0, "nothing uploaded again");
                 assert_eq!(textures.cached_bytes, 5 * BYTES);
+                check_total(&textures);
             }
         }
 
@@ -1136,6 +1201,7 @@ mod tests {
                 draw(&mut textures, &renderer, 0..part, face);
                 textures.begin_frame();
                 assert_eq!(textures.cached_bytes, 4 * BYTES);
+                check_total(&textures);
                 draw(&mut textures, &renderer, 0..part, face);
                 assert_eq!(textures.allocated_bytes, 0, "what was just drawn stays");
             }
@@ -1159,11 +1225,13 @@ mod tests {
             }
             assert_eq!(textures.allocated_bytes, 6 * BYTES, "each uploaded once");
             assert_eq!(textures.cached_bytes, 6 * BYTES);
+            check_total(&textures);
 
             // The first window draws none any more.
             textures.next_frame(&first);
             textures.next_frame(&second);
             assert_eq!(textures.cached_bytes, 4 * BYTES);
+            check_total(&textures);
             draw(&mut textures, &renderer, 3..6, face);
             assert_eq!(textures.allocated_bytes, 6 * BYTES);
         }
@@ -1178,9 +1246,11 @@ mod tests {
             draw(&mut textures, &renderer, 0..6, face);
             textures.next_frame(&open);
             assert_eq!(textures.cached_bytes, 6 * BYTES);
+            check_total(&textures);
             drop(closed);
             textures.next_frame(&open);
             assert_eq!(textures.cached_bytes, 4 * BYTES);
+            check_total(&textures);
         }
 
         #[test]
@@ -1201,6 +1271,7 @@ mod tests {
             textures.begin_frame();
             textures.begin_frame();
             assert_eq!(textures.pictures.len(), MAX_PICTURE_TEXTURES);
+            check_total(&textures);
         }
 
         #[test]
