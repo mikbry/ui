@@ -2970,12 +2970,16 @@
       border-block-end: 1.5px solid currentColor;
       transform: translateY(-1px) rotate(45deg);
     }
+    & .combobox-toggle[data-action="clear"] {
+      border-radius: calc(var(--radius, .625rem) - 3px);
+    }
     & .combobox-toggle[data-action="clear"] .combobox-toggle-icon {
-      width: .75rem;
-      height: .75rem;
+      width: 1rem;
+      height: 1rem;
       border: 0;
       transform: none;
-      &::after { content: '×'; font-size: .875rem; line-height: .75rem; }
+      background: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
     }
     & .combobox-popup {
       z-index: 20;
@@ -3393,6 +3397,8 @@
   background-color: var(--mikui-action-fill);
   opacity: 1;
 }
+/* The reference's clear button takes the full ink, its chevron stays muted. */
+[data-mikui-action-hover] .combobox-field button[data-action="clear"]:enabled:hover { color: var(--foreground); }
 
 /* generated: skeleton, start */
 /* From shadcn-nova/skeleton.json, sha256 6b35f05b000c1d6ecea6bb334ad20b99fb9dabcad6c436f21974f6d5b2282b73. Do not edit. */

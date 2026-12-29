@@ -2344,6 +2344,30 @@ fn nova(items: usize, popup: bool, multiple: bool) -> Combobox {
     )
 }
 
+/// The reference's clear button: a 16 px cross in a 24 px button.
+#[wasm_bindgen_test]
+fn the_clear_button_draws_a_cross_of_the_reference_size() {
+    let combo = Combobox::new("Placed")
+        .appearance(ComboboxAppearance {
+            nova: true,
+            clearable: true,
+            ..Default::default()
+        })
+        .item("Astro")
+        .value(0);
+    let page = placed(combo, 40.0);
+    let button = find(&page.root, r#".combobox-toggle[data-action="clear"]"#);
+    let icon = find(&page.root, ".combobox-toggle-icon");
+    let (outer, inner) = (
+        button.get_bounding_client_rect(),
+        icon.get_bounding_client_rect(),
+    );
+    assert_eq!([outer.width(), outer.height()], [24.0, 24.0]);
+    assert_eq!([inner.width(), inner.height()], [16.0, 16.0]);
+    assert_eq!(inner.x() - outer.x(), 4.0);
+    assert_eq!(inner.y() - outer.y(), 4.0);
+}
+
 fn window_height() -> f64 {
     let window = web_sys::window().unwrap();
     window.inner_height().unwrap().as_f64().unwrap()
