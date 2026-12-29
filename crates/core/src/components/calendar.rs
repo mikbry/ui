@@ -629,7 +629,7 @@ fn lower_spacer(
 fn action_button(label: &str, class: &str, cell: u32) -> Button {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::IconSm)
+        .size(ButtonSize::Icon)
         .class(format!("{class} calendar-cell-{cell} shrink-0"))
         .on_press(|| {})
 }
@@ -1234,6 +1234,22 @@ mod tests {
             tree.get(date_control(tree, february)).unwrap(),
             "calendar-active"
         ));
+    }
+
+    /// The reference's arrows have the default button's 10 px corners, not a
+    /// small icon button's 8.
+    #[test]
+    fn the_arrows_have_the_corners_of_a_default_button() {
+        let mut app = Mikui::new().child(Calendar::new(day(1)));
+        let tree = app.tree_mut();
+        for arrow in [PREVIOUS, NEXT] {
+            let id = control(tree, arrow);
+            let Some(NodeKind::Button(button)) = tree.get(id).map(|node| &node.kind) else {
+                panic!("{arrow} is a button");
+            };
+            let size = button.details.as_ref().and_then(|details| details.size);
+            assert_eq!(size, Some(ButtonSize::Icon));
+        }
     }
 
     #[test]

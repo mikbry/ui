@@ -97,9 +97,7 @@ pub(crate) fn runs<'a>(
                 None => {
                     let top = (baseline + underline.resolve(run.font_size_px).0).round();
                     #[cfg(feature = "slug")]
-                    let top = painted
-                        .underline_top(origin, run, underline)
-                        .unwrap_or(top);
+                    let top = painted.underline_top(origin, run, underline).unwrap_or(top);
                     lines.push((baseline, left, right, top, run.font_size_px));
                 }
             }

@@ -77,6 +77,9 @@ function readDom(calendar, reference, presets) {
       + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth),
     previous: all(slot('previous-month'), '.rdp-button_previous').map(e => box(e.getBoundingClientRect())),
     next: all(slot('next-month'), '.rdp-button_next').map(e => box(e.getBoundingClientRect())),
+    // The arrows' corners show in their hover fill and their focus ring.
+    arrowCorners: all(`${slot('previous-month')}, ${slot('next-month')}`, '.rdp-button_previous, .rdp-button_next')
+      .map(e => getComputedStyle(e).borderRadius),
     captions: pickers.length ? [] : all(slot('caption'), '.rdp-caption_label').map(e => {
       const b = textBox(e);
       return { name: e.textContent.trim(), x: b[0], width: b[2], middle: b[1] + b[3] / 2 };
@@ -367,6 +370,8 @@ function compare(report, where, expected, actual) {
       });
     }
   }
+  // The canvas reports no corners: a test of the core library keeps them.
+  if (actual.arrowCorners) value('arrow corners', expected.arrowCorners.join(' '), actual.arrowCorners.join(' '));
   for (const part of ['previous', 'next']) {
     value(`${part} count`, expected[part].length, actual[part].length);
     expected[part].forEach((want, i) => actual[part][i] && box(part, want, actual[part][i]));
