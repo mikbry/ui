@@ -28,13 +28,15 @@ fn script(body: &str, element: &JsValue, a: f64, b: f64) {
         .unwrap();
 }
 
+/// Counted in frames: a busy machine may draw none in a fixed time, and the
+/// scroll event and the canvas both wait for one.
 async fn settle() {
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        window()
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 100)
-            .unwrap();
-    });
-    wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+    for _ in 0..6 {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            window().request_animation_frame(&resolve).unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+    }
 }
 
 /// A canvas 220 px from the left of the page, with a picker on its Button.

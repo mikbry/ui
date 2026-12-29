@@ -32,13 +32,15 @@ fn element(style: &str) -> HtmlElement {
     element
 }
 
+/// The browser sends a scroll event with the next frame, before the callbacks of
+/// that frame, however late a busy machine draws it.
 async fn settle() {
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        window()
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 100)
-            .unwrap();
-    });
-    wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+    for _ in 0..2 {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            window().request_animation_frame(&resolve).unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+    }
 }
 
 /// A picker whose panel has a size of the test's own.
