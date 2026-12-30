@@ -1085,11 +1085,15 @@ async function motionJob(context, worker, job, out) {
             if (!target.panel) got = await framesOf(loaded, id, control);
             else {
               const by = openedBy(component, target.control);
-              got = await panelFramesOf(loaded, control, by);
-              if (got.after !== undefined) {
+              const opened = async at => {
+                const read = await panelFramesOf(loaded, at, by);
+                if (read.after === undefined) return read;
                 const again = await ready();
-                got = await panelFramesOf(loaded, again, by, got.after);
-              }
+                return panelFramesOf(loaded, again, by, read.after);
+              };
+              got = await opened(control);
+              // A slow machine can lose a click: only a panel that stays shut in a new load too does not open.
+              if (got.reason === NO_PANEL && !context.expired()) got = await opened(await ready());
             }
             // That of the load that was read: `ready` can load again.
             if (reference) target.window = loaded.height;

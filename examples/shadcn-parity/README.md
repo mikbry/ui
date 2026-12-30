@@ -541,7 +541,7 @@ picture over and over, and the adapter would fall behind. A run prints the longe
 of these reads.
 
 Listed as not compared: closing, a panel that does not open with the clock held,
-one that a script timer of the page still changes, a native select, and a panel
+also not in a second load, one that a script timer of the page still changes, a native select, and a panel
 that the canvas paints otherwise on the way than it states.
 
 #### The Tab key in a low window
