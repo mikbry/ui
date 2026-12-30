@@ -374,7 +374,13 @@ function item(constant, label, type, chosen, axes, arms, enums) {
     const pattern = chosen.map((axis, i) => parameters[i].say(at[axis]));
     return `        ${pattern.length > 1 ? `(${pattern.join(', ')})` : pattern[0]} => ${indent(value, 2)},\n`;
   }).join('');
-  return `pub const fn ${constant.toLowerCase()}_${label.toLowerCase()}(${signature}) -> ${returns} {
+  const name = `${constant.toLowerCase()}_${label.toLowerCase()}`;
+  let head = `pub const fn ${name}(${signature}) -> ${returns} {`;
+  // As rustfmt breaks a line over its width.
+  if (head.length > 100) {
+    head = `pub const fn ${name}(\n${signature.split(', ').map(one => `    ${one},\n`).join('')}) -> ${returns} {`;
+  }
+  return `${head}
     match ${subject} {
 ${body}    }
 }

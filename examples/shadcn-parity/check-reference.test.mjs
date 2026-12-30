@@ -201,3 +201,11 @@ test('CI checks the reference offline, and only its own workflow reads the pinne
       .map(file => `examples/shadcn-parity/${file}`),
   ]);
 });
+
+test('the right-to-left Button Group is the pinned one with logical sides', () => {
+  const read = file => readFileSync(join(here, 'viewer-reference', file), 'utf8');
+  const converted = read('ui/button-group.tsx')
+    .replace(/\b(rounded|border)-([lr])(?=-)/g, (_, kind, side) => `${kind}-${side === 'l' ? 's' : 'e'}`)
+    .replace('"./separator"', '"./ui/separator"');
+  assert.equal(read('button-group-rtl.tsx').replace(/^(\/\/.*\n)+/, ''), converted);
+});

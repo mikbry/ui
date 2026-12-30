@@ -5,6 +5,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider"
 import { Button, buttonVariants } from "./ui/button"
 import { Button as ButtonRtl, buttonVariants as buttonVariantsRtl } from "./ui/button-rtl"
 import { ButtonGroup } from "./ui/button-group"
+import { ButtonGroup as ButtonGroupRtl } from "./button-group-rtl"
 
 const flags = [false, true]
 const variants = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const
@@ -36,6 +37,7 @@ function Mark({ at }: { at?: "start" | "end" }) {
 export function ButtonSpecimens() {
   const rtl = (new URLSearchParams(location.search).get("lang") ?? "en") !== "en"
   const Control = rtl ? ButtonRtl : Button
+  const Group = rtl ? ButtonGroupRtl : ButtonGroup
   const dir = rtl ? "rtl" : "ltr"
   const classes = rtl ? buttonVariantsRtl : buttonVariants
   const content = (size: string, icon: string) => (
@@ -64,7 +66,7 @@ export function ButtonSpecimens() {
           return (
             <div key={`${size}-${icon}-${group}`} data-specimen-size={size} data-specimen-icon={icon}
               data-specimen-group={group}>
-              {group ? <ButtonGroup>{button}</ButtonGroup> : button}
+              {group ? <Group>{button}</Group> : button}
             </div>
           )
         })}
@@ -74,11 +76,11 @@ export function ButtonSpecimens() {
           return (
             <div key={`${position}-${orientation}`} data-specimen-position={position}
               data-specimen-orientation={orientation}>
-              <ButtonGroup orientation={orientation}>
+              <Group orientation={orientation}>
                 {(position === "middle" || position === "last") && other}
                 {measured}
                 {(position === "first" || position === "middle") && other}
-              </ButtonGroup>
+              </Group>
             </div>
           )
         })}

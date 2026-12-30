@@ -33,7 +33,7 @@
   },
   "on": {
     "group": {
-      "true": ":is([data-slot=button-group] > *)"
+      "true": ":is([data-slot=button-group] *)"
     },
     "icon": {
       "end": ":has([data-icon=inline-end])",
@@ -2529,7 +2529,7 @@
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "d930f89402836da3c8acc2a8f8b2c82c28a57261199a147cd802ae240788b4f8",
+  "served": "ce61f8fed36d1fda015b8873119e5e5f44a0229bf1fbbd5870cfffff27bceca3",
   "system": "shadcn-nova",
   "variables": {
     "dark": {
