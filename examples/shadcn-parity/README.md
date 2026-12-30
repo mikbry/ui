@@ -517,6 +517,14 @@ control and its focus ring are left out, as they change on their own. A menu at
 the pointer is inside its control, which is then not left out. A panel that the
 canvas page has as elements is read from them.
 
+A canvas paints all of itself at each step of its clock, which takes seconds on a
+software adapter. A panel that opens after a delay is therefore looked for in steps
+of six frames, and then once more in a new load, from the last step without it, one
+frame at a time. While the clock stands, frames of the page run only while the tool
+waits for them: a canvas that waits for a delay would otherwise paint the same
+picture over and over, and the adapter would fall behind. A run prints the longest
+of these reads.
+
 Listed as not compared: closing, a panel that does not open with the clock held,
 one that a script timer of the page still changes, a native select, and a panel
 that the canvas paints otherwise on the way than it states.

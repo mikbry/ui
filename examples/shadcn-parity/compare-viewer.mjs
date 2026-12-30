@@ -78,7 +78,9 @@ const SETTLE = still => `(async () => {
       if (!a.effect.pseudoElement) { a.commitStyles(); a.cancel(); }
     } catch {}
   }
+  window.__clock?.open();
   await frames();
+  window.__clock?.shut();
   // Without this a software adapter collects frames faster than it draws them,
   // and the next read of the canvas waits for all of them.
   await Promise.race([window.messagePaintDone?.(), new Promise(done => setTimeout(done, 15000))]);
@@ -730,27 +732,45 @@ async function openedPane(pane, component, control, rest) {
 // ---- a change in time ----
 
 // The canvas takes its time from the page: it stands still from `hold` and moves when told.
-// `asked` counts the frames that are still to come.
+// `asked` counts the frames that are still to come. While it stands they run only between
+// `open` and `shut`, as the tool waits: a canvas that waits for a delay asks for one after
+// another, and a software adapter would be behind by all those equal pictures.
 const CLOCK = `{
   const real = performance.now.bind(performance), frame = requestAnimationFrame.bind(window), cancel = cancelAnimationFrame.bind(window);
-  const waiting = new Set();
-  let held = null, from = 0, ahead = 0;
+  const waiting = new Set(), kept = new Map();
+  let held = null, from = 0, ahead = 0, closed = false;
+  // By our own id: a frame that is kept is asked for again.
+  const asked = new Map();
+  let last = 0;
+  const ask = (id, run) => frame(() => {
+    if (held !== null && closed) { kept.set(id, run); return; }
+    waiting.delete(id);
+    asked.delete(id);
+    run(performance.now());
+  });
+  const open = () => {
+    closed = false;
+    for (const [id, run] of kept) asked.set(id, ask(id, run));
+    kept.clear();
+  };
   performance.now = () => held ?? real() + ahead;
   window.requestAnimationFrame = run => {
-    const id = frame(() => { waiting.delete(id); run(performance.now()); });
+    const id = ++last;
     waiting.add(id);
+    asked.set(id, ask(id, run));
     return id;
   };
-  window.cancelAnimationFrame = id => { waiting.delete(id); cancel(id); };
+  window.cancelAnimationFrame = id => { waiting.delete(id); kept.delete(id); cancel(asked.get(id)); asked.delete(id); };
   window.__clock = {
     asked: () => waiting.size,
-    hold() { held = from = performance.now(); },
+    open, shut() { closed = true; },
+    hold() { held = from = performance.now(); closed = true; },
     at(ms) { held = from + ms; },
-    release() { if (held !== null) ahead = held - real(); held = null; },
+    release() { if (held !== null) ahead = held - real(); held = null; open(); },
   };
 }`;
 
-const FRAMES = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
+const FRAMES = '(window.__clock?.open(), new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => window.__clock?.shut()))';
 // Whether an animation ends: one that follows a scroll position has no time, one can repeat for ever.
 const TIMED = `(a => a.timeline instanceof DocumentTimeline && a.effect?.getComputedTiming().iterations !== Infinity)`;
 // Each animation that started since the click, `ms` after it, or after the step that first saw it.
@@ -854,6 +874,8 @@ const SCRIPTED = 'the change is driven by script timers that the test clock does
 const openedBy = (component, control) => (['tooltip', 'hover-card'].includes(component) || /tooltip|hover-card/.test(control.slot) ? 'hover'
   : control.slot === 'navigation-menu-trigger' ? 'menu' : atPointer(component, control) ? 'right' : 'press');
 
+// Six frames: a delay of 700 ms takes 8 steps and at most 6 more, in place of 44.
+const LOOK = 6 * FRAME;
 const NO_PANEL = 'no panel opened with the clock held';
 const PAINTED_ON_THE_WAY = 'the canvas paints a panel otherwise on the way than it states';
 
@@ -861,8 +883,12 @@ const PAINTED_ON_THE_WAY = 'the canvas paints a panel otherwise on the way than 
  * The panel and backdrop that `control` opens, at each of `TIMES` after they appear and at the end,
  * as `{ before, frames, end }` of `{ panel, backdrop }`. `{ reason }` where that cannot be told.
  * The clocks of the canvas and of the page's animations both stand before the pointer moves.
+ *
+ * A canvas paints all of itself at each step of its clock, which on a software adapter takes
+ * seconds: a panel with a delay is looked for in steps of `LOOK` first. The result is then
+ * `{ after }`, the last step without it: a new load goes on from there, one frame at a time.
  */
-async function panelFramesOf(pane, control, by) {
+async function panelFramesOf(pane, control, by, after = null) {
   const { page, canvas } = pane;
   const { x, y } = centre(control);
   // A menu at the pointer opens inside its control. Any other control changes on its own, as by the
@@ -892,11 +918,15 @@ async function panelFramesOf(pane, control, by) {
       await wait();
       found = await shows(await snap());
       if (found) break;
-      if (canvas) await page.evaluate(`window.__clock.at(${from += FRAME})`);
+      if (canvas) {
+        from = after === null ? from + LOOK : from < after ? after : from + FRAME;
+        await page.evaluate(`window.__clock.at(${from})`);
+      }
       await sleep(50);
       if (by === 'menu' && Date.now() - started > 800) { by = 'press'; await press(); }
     }
     if (!found) return { reason: NO_PANEL };
+    if (from && after === null) return { after: from - LOOK };
     await wait();
     const still = async () => JSON.stringify(await snap());
     const first = await still();
@@ -1028,6 +1058,7 @@ async function motionJob(context, worker, job, out) {
         // What changes in place is all read from the first load.
         for (const target of [...todo].sort((a, b) => a.panel - b.panel)) {
           const id = target.row.id;
+          const began = Date.now();
           if (context.expired()) {
             if (reference) frames.set(target, { reason: BUDGET });
             else state(pane, id, { reason: BUDGET });
@@ -1035,20 +1066,30 @@ async function motionJob(context, worker, job, out) {
           }
           let got;
           try {
-            // A panel has the reference's window, to have the same room.
-            if (target.panel) loaded = await load(target.window);
-            let control = await find(target);
-            // An example that opened above it, or a lower window, can push it out.
-            if (!control || centre(control).y >= loaded.height) {
-              loaded = await load();
-              control = await find(target);
-            }
-            if (!control) throw new PaneError(`control not found in ${PANE_NAMES[pane]}`);
+            const ready = async () => {
+              // A panel has the reference's window, to have the same room.
+              if (target.panel) loaded = await load(target.window);
+              let control = await find(target);
+              // An example that opened above it, or a lower window, can push it out.
+              if (!control || centre(control).y >= loaded.height) {
+                loaded = await load();
+                control = await find(target);
+              }
+              if (!control) throw new PaneError(`control not found in ${PANE_NAMES[pane]}`);
+              return control;
+            };
+            const control = await ready();
             if (reference) target.window = loaded.height;
             if (target.panel && control.native) throw new PaneError('a native select opens outside the page');
-            got = target.panel ? await panelFramesOf(loaded, control, openedBy(component, target.control)) : await framesOf(loaded, id, control);
+            if (!target.panel) got = await framesOf(loaded, id, control);
+            else {
+              const by = openedBy(component, target.control);
+              got = await panelFramesOf(loaded, control, by);
+              if (got.after !== undefined) got = await panelFramesOf(loaded, await ready(), by, got.after);
+            }
           } catch (error) { got = { reason: reasonOf(error, loaded.where) }; }
           const what = target.panel ? `${MOTION}-panel` : MOTION;
+          context.reads.push({ name: `${component} ${id} ${what} ${PANE_NAMES[pane]}`, seconds: (Date.now() - began) / 1000 });
           if (context.options.reads && !got.reason) out.reads.set(`${component}/${id}-${theme}-${what}-${pane}`, { component, example: id, theme, state: MOTION, pane, ...got });
           if (reference) frames.set(target, got);
           else if (got.reason) state(pane, id, { reason: got.reason });
@@ -1676,7 +1717,7 @@ export async function runComparison(input = {}) {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
     id, options, port, adapter: null, browser: null, rows: [], states: [], structure: [], brokenImages: new Set(), unstable: new Set(),
-    pictures: {}, differences: {}, barLoads: 0,
+    pictures: {}, differences: {}, barLoads: 0, reads: [],
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
   };
@@ -1824,6 +1865,7 @@ export async function runComparison(input = {}) {
 
   options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
   options.log(`longest jobs, seconds: ${times.sort((a, b) => b.seconds - a.seconds).slice(0, 5).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
+  if (context.reads.length) options.log(`longest reads over time, seconds: ${context.reads.sort((a, b) => b.seconds - a.seconds).slice(0, 8).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
   if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
