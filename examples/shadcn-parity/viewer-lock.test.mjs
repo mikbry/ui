@@ -302,6 +302,12 @@ test('a part that was repaired makes no room for another that broke', () => {
   const controls = (...names) => ({ ...keyboard, part: names[0], count: names.length, members: names });
   const walk = structureOf(structured(read('keyboard', [controls('one', 'three')])), listed({ [entry]: { keyboard: { one: 1, two: 1 } } }));
   assert.deepEqual([walk.ok, walk.failures.map(f => f.part)], [false, ['three']]);
+  // Of parts that moved together only those that are wrong by themselves are known: the first can still become wrong.
+  const moved = wrong => ({ part: '3 texts and controls ("a", "b", "c")', property: 'place', expected: '', actual: 'moved 0 right, 4 down', level: 'wrong', members: ['a', 'b', 'c'], ...(wrong && { wrong }) });
+  const some = knownWrong([rest], listed(), [structured(read('rest', [moved(['b', 'c'])]))]);
+  assert.deepEqual(some.wrong, { [rest]: { place: { b: 1, c: 1 } } });
+  assert.equal(structureOf(structured(read('rest', [moved(['b', 'c'])])), some).ok, true);
+  assert.deepEqual(structureOf(structured(read('rest', [moved()])), some).failures.map(f => f.part), ['a']);
   // A part that is missing is not the one that is there too much.
   const presence = actual => read('rest', [{ part: 'separator 2', property: 'presence', expected: '', actual, level: 'wrong' }]);
   const missing = knownWrong([rest], listed(), [structured(presence('missing'))]);
@@ -388,6 +394,11 @@ test('growth compares the known wrong findings with those of the base', () => {
     assert.match(growthSince(base, root).problems[0], /rose to 3/);
     write(1);
     assert.deepEqual(growthSince(base, root).problems, []);
+    // A base whose list has no parts, only counts: said of the base, not of the list here.
+    writeFileSync(join(root, WRONG_FILE), JSON.stringify({ raised: {}, wrong: { [entry]: { keyboard: 1 } } }));
+    const older = commit();
+    write(1);
+    assert.throws(() => growthSince(older, root), new RegExp(`the list of ${older} cannot be compared with.*needs a count for each part`));
     unlinkSync(join(root, WRONG_FILE));
     assert.match(growthSince(base, root).problems[0], /is gone/);
   } finally { rmSync(root, { recursive: true, force: true }); }

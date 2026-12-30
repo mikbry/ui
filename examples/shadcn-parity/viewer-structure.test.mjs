@@ -609,6 +609,9 @@ test('parts that moved together have the worst severity and the largest move', (
   const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
   const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
   assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+  assert.deepEqual([finding.members, finding.wrong], [['text "a"', 'text "b"', 'text "c"'], ['text "b"', 'text "c"']]);
+  // Named apart only where they differ.
+  assert.equal(compare([at([0, 0, 0])], [at([4, 4, 4])]).findings[0].wrong, undefined);
 });
 
 test('a finding about several parts names each of them, as one about it alone does', () => {

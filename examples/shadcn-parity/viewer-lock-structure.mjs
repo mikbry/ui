@@ -60,12 +60,13 @@ function statesOf(key) {
 /**
  * The parts that a finding is about, by name. How many parts share a finding changes
  * when one of them is repaired, so the words of a group are no name; one that does not
- * name its parts could hide a new one among them, and is refused.
+ * name its parts could hide a new one among them, and is refused. Of parts that are
+ * not all wrong by themselves, those that are: another that becomes wrong later is new.
  */
-function partsOf({ part, property, actual, count, members }) {
+function partsOf({ part, property, actual, count, members, wrong }) {
   if (!members && (count > 1 || /^(?:\d+ (?:texts|controls|parts)\b|texts ")/.test(part))) throw new Error(`the run does not name each part of "${part}" (${property}): compare again`);
   // A part that is missing and one that is there too much are two.
-  return (members ?? [part]).map(name => (property === 'presence' ? `${name}, ${actual === 'missing' ? 'missing' : 'extra'}` : name));
+  return (wrong ?? members ?? [part]).map(name => (property === 'presence' ? `${name}, ${actual === 'missing' ? 'missing' : 'extra'}` : name));
 }
 
 /** What is wrong in the protected entries of a run: `{ entry: { property: { part: { count, words } } } }`. */

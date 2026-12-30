@@ -909,7 +909,8 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
  * The findings `{ part, property, expected, actual, level }` of one example in
  * one state, `level` being `small` or `wrong`, and what was not compared, as
  * `{ reason, count }`. A finding about several parts has in `members` the name of
- * each, as a finding about it alone has it in `part`.
+ * each, as a finding about it alone has it in `part`; where only some of them are
+ * wrong by themselves, `wrong` has the names of those.
  * With `ink`, `{ scale, images, only }`, the ink of the
  * texts and the edges of the parts too: `images` are `{ image, origin }` of the
  * reference and the pane, with `scale` pixels per CSS pixel and `origin` where the
@@ -923,8 +924,10 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
 export function compareStructure(reference, read, ink = null, shown = null) {
   const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
-  const add = (part, property, expected, actual, how, members = [part]) => how
-    && findings.push({ part, property, expected, actual, level: how, ...(members.length > 1 && { members }) });
+  const add = (part, property, expected, actual, how, members = [part], levels = []) => {
+    const wrong = members.filter((_, i) => levels[i] === 'wrong');
+    if (how) findings.push({ part, property, expected, actual, level: how, ...(members.length > 1 && { members }), ...(wrong.length && wrong.length < members.length && { wrong }) });
+  };
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
   const held = shown?.held;
@@ -1069,8 +1072,9 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     if (together.length >= SHIFTED) {
       for (const p of together) moved.splice(moved.indexOf(p), 1);
       const far = together.reduce((a, b) => (Math.hypot(b.dx, b.dy) > Math.hypot(a.dx, a.dy) ? b : a));
+      const levels = together.map(p => worse(placeLevel(p.dx), placeLevel(p.dy)));
       add(`${together.length} texts and controls (${listed([...new Set(together.map(p => p.label))])})`, 'place',
-        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])), together.map(p => p.name));
+        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...levels), together.map(p => p.name), levels);
       continue;
     }
     moved.shift();
@@ -1085,7 +1089,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
       if (group.length < from) findings.push(...group.map(({ name, label, ...s }) => ({ part: name, ...s })));
       else {
         const { property, expected, actual } = group[0];
-        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)), group.map(s => s.name));
+        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)), group.map(s => s.name), group.map(s => s.level));
       }
     }
   }
@@ -1152,7 +1156,7 @@ function compareSurfaces(pairs, reference, pane, { scale, images, open, held }, 
     if (group.length < ALIKE) for (const f of group) add(f.name, f.property, f.expected, f.actual, f.level);
     else {
       const [{ property, expected, actual }] = group;
-      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)), group.map(f => f.name));
+      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)), group.map(f => f.name), group.map(f => f.level));
     }
   }
 }

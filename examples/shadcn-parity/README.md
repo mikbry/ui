@@ -671,7 +671,9 @@ names the parts of each, per state and property, and a part that it does not nam
 fails, also when another one was repaired. The number beside a part is how many of
 that name are wrong: parts of one name in an example are not told apart. A known
 difference that gets larger is not seen. A finding about several parts has all their
-names in `members` of `result.json`; a run without them is refused. `structure.md`
+names in `members` of `result.json`; a run without them is refused. Where parts that
+moved together are not all wrong by themselves, `wrong` names those that are, and only they
+get into the list. `structure.md`
 lists the parts that can go after a fix; write the list anew from one or more full
 runs in CI:
 

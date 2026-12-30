@@ -1079,14 +1079,18 @@ async function motionJob(context, worker, job, out) {
               return control;
             };
             const control = await ready();
-            if (reference) target.window = loaded.height;
             if (target.panel && control.native) throw new PaneError('a native select opens outside the page');
             if (!target.panel) got = await framesOf(loaded, id, control);
             else {
               const by = openedBy(component, target.control);
               got = await panelFramesOf(loaded, control, by);
-              if (got.after !== undefined) got = await panelFramesOf(loaded, await ready(), by, got.after);
+              if (got.after !== undefined) {
+                const again = await ready();
+                got = await panelFramesOf(loaded, again, by, got.after);
+              }
             }
+            // That of the load that was read: `ready` can load again.
+            if (reference) target.window = loaded.height;
           } catch (error) { got = { reason: reasonOf(error, loaded.where) }; }
           const what = target.panel ? `${MOTION}-panel` : MOTION;
           context.reads.push({ name: `${component} ${id} ${what} ${PANE_NAMES[pane]}`, seconds: (Date.now() - began) / 1000 });
