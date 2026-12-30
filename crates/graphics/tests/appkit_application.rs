@@ -38,7 +38,7 @@ mod cases {
     use mikui_native::appkit::AppKitWindow;
     use mikui_runtime::{NodeId, NodeKind};
 
-    use super::visible::{report_visible, COVERED};
+    use super::visible::{placed, report_visible, COVERED};
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_APPKIT_CASE";
@@ -166,6 +166,7 @@ mod cases {
                 .node(|kind| format!("{kind:?}").starts_with(control))
                 .expect("the control");
             let [x, y, width, height] = self.app.rect(node).expect("laid out");
+            assert!(placed(), "a place in this window can still change");
             self.window
                 .__debug_post_click(f64::from(x + width / 2.0), f64::from(y + height / 2.0));
         }
