@@ -1347,9 +1347,10 @@
   @media (min-width: 48rem) {
     :where(.text-field, .textarea, .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }
   }
-  /* The taller line leaves the Input as high as the button beside it, 32px. */
+  /* The reference's `h-8`: the taller line leaves the Input as high as the button
+     beside it. A size class of the caller gives it the height of its own line. */
   @media (width < 48rem) {
-    :where(.text-field) { padding-block: 0.1875rem; }
+    :where(.text-field:not([data-slot="input-group-control"], .text-xs, .text-sm, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) { box-sizing: border-box; height: 2rem; }
   }
   /* The input among the chips is small at every width. */
   :where(.combobox[data-combobox-multiple] .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }

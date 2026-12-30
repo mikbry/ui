@@ -208,3 +208,28 @@ fn fields_have_the_references_text_on_both_sides_of_the_breakpoint() {
         frame.remove();
     }
 }
+
+/// Below the breakpoint the line is taller, the Input is not; one that has a
+/// size class is as high as its own line.
+#[wasm_bindgen_test]
+fn a_narrow_input_keeps_its_height_and_padding() {
+    let (frame, inner, root) = mount(600);
+    for (selector, height) in [
+        (".plain input", "32px"),
+        (".own-text-xs input", "26px"),
+        (".own-text-xl input", "38px"),
+    ] {
+        let input = root.query_selector(selector).unwrap().expect(selector);
+        assert_eq!(
+            read(
+                &style(&inner, &input, ""),
+                ["padding-top", "padding-bottom"]
+            ),
+            ["4px", "4px"],
+            "{selector}"
+        );
+        let box_height = input.get_bounding_client_rect().height();
+        assert_eq!(format!("{box_height}px"), height, "{selector}");
+    }
+    frame.remove();
+}
