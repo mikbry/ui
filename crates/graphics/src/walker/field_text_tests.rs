@@ -1,0 +1,287 @@
+//! The text styles of the canvas's editors, against the reference's record.
+
+use std::collections::HashMap;
+
+use mikui_core::components::{
+    combobox::ComboboxAppearance, Combobox, Field, InputGroup, Mikui, TextField, Textarea, View,
+};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_text::{BitmapTextSystem, FontId};
+
+use super::{
+    walk_app_tree_cached_with_capabilities, FieldPaint, WalkCache, WalkOptions, WalkOutput,
+};
+use crate::theme::WgpuTheme;
+use crate::types::{Color, Size};
+use crate::BlendSpace;
+use crate::WgpuRendererRegistry;
+
+const RECORD: &str =
+    include_str!("../../../../examples/shadcn-parity/measured/shadcn-nova/input-text.json");
+
+/// The `(size, line)` the reference gave entry `index` of an example.
+fn reference(component: &str, width: u32, example: &str, index: usize) -> (f32, f32) {
+    let record: serde_json::Value = serde_json::from_str(RECORD).unwrap();
+    let entry = &record["components"][component][width.to_string()][example][index];
+    (
+        entry["size"].as_f64().unwrap() as f32,
+        entry["line"].as_f64().unwrap() as f32,
+    )
+}
+
+fn walk(
+    tree: &AppTree,
+    width: f32,
+    backdrop: Option<Color>,
+) -> (WalkOutput, HashMap<NodeId, FieldPaint>) {
+    let system = BitmapTextSystem::new();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let offsets = HashMap::new();
+    let options = WalkOptions {
+        viewport: Size::new(width, 900.0),
+        theme: WgpuTheme::default(),
+        text_system: &system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &offsets,
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: backdrop,
+        blend_space: BlendSpace::Linear,
+    };
+    registry.debug_record_field_paint();
+    let (out, _) = walk_app_tree_cached_with_capabilities(
+        tree,
+        &registry,
+        &options,
+        &mut WalkCache::default(),
+        true,
+    )
+    .unwrap();
+    let paints = registry.debug_take_field_paint().into_iter().collect();
+    (out, paints)
+}
+
+/// Text fields and textareas, in tree order.
+fn editors(tree: &AppTree) -> Vec<NodeId> {
+    tree.nodes()
+        .filter(|node| match &node.kind {
+            NodeKind::TextField(_) => true,
+            NodeKind::Custom { type_name, .. } => type_name == "textarea",
+            _ => false,
+        })
+        .map(|node| node.id)
+        .collect()
+}
+
+/// The first editor, after focusing it.
+fn focused(core: &mut Mikui) -> NodeId {
+    let editor = editors(core.tree())[0];
+    core.tree_mut().focus_text_field(editor);
+    editor
+}
+
+fn size_and_line(paint: &FieldPaint) -> (f32, f32) {
+    (paint.text.font_size_px, paint.text.line_height_px)
+}
+
+/// A combobox with the editor the native host gives it.
+fn combobox(multiple: bool, disabled: bool) -> (Mikui, NodeId) {
+    let mut core = Mikui::new().child(
+        Combobox::new("Framework")
+            .item("Next.js")
+            .disabled(disabled)
+            .appearance(ComboboxAppearance {
+                nova: true,
+                multiple,
+                ..Default::default()
+            }),
+    );
+    let tree = core.tree_mut();
+    let owner = tree
+        .nodes()
+        .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "combobox"))
+        .unwrap()
+        .id;
+    let editor = tree
+        .push_text_field(owner, "", "", "Add", false, false, None)
+        .unwrap();
+    tree.set_text_field_state(editor, "", 0, None, "Add", disabled);
+    (core, editor)
+}
+
+#[test]
+fn the_caret_has_the_colour_of_the_value() {
+    let theme = WgpuTheme::default();
+    assert_eq!(theme.input(true).caret_color, theme.input(true).text_color);
+    assert_eq!(
+        theme.input(false).caret_color,
+        theme.input(false).text_color
+    );
+    for class in ["", "text-destructive", "focus:text-muted-foreground"] {
+        let mut core = Mikui::new().child(TextField::new("a").class(class));
+        let id = focused(&mut core);
+        let (_, paints) = walk(core.tree(), 840.0, None);
+        let paint = &paints[&id];
+        assert_eq!(paint.caret, paint.text.color, "{class}");
+        let expected = match class {
+            "text-destructive" => theme.tokens.destructive,
+            "focus:text-muted-foreground" => theme.tokens.muted_foreground,
+            _ => theme.input(true).text_color,
+        };
+        assert_eq!(paint.text.color, expected, "{class}");
+
+        let mut core = Mikui::new().child(Textarea::new("a").class(class));
+        let id = focused(&mut core);
+        let (_, paints) = walk(core.tree(), 840.0, None);
+        assert_eq!(paints[&id].caret, expected, "textarea {class}");
+        assert_eq!(paints[&id].text.color, expected, "textarea {class}");
+    }
+    let mut core = Mikui::new().child(Field::new("Name", TextField::new("a")).invalid(true));
+    let id = focused(&mut core);
+    let (_, paints) = walk(core.tree(), 840.0, None);
+    assert_eq!(paints[&id].caret, theme.tokens.destructive);
+}
+
+#[test]
+fn a_textarea_has_the_size_of_the_viewport() {
+    for width in [600, 840] {
+        let (size, line) = reference("field", width, "textarea", 0);
+        let mut core = Mikui::new().child(Textarea::new("a\nb").rows(3));
+        let id = focused(&mut core);
+        let (out, paints) = walk(core.tree(), width as f32, None);
+        assert_eq!(size_and_line(&paints[&id]), (size, line), "{width}");
+        let rect = out
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect;
+        assert_eq!(rect.size.height, 3.0 * line + 16.0, "{width}");
+
+        // A click in the middle of line 2.
+        let text = paints[&id].text_rect;
+        let (_, caret) = crate::pointer::textarea_caret_hit_for_viewport(
+            core.tree(),
+            &out.hit_tests,
+            &BitmapTextSystem::new(),
+            FontId::BITMAP,
+            &WgpuTheme::default(),
+            Some(id),
+            text.origin.x + 500.0,
+            text.origin.y + line * 1.5,
+            width as f32,
+        )
+        .unwrap();
+        assert_eq!(caret, 3, "{width}");
+    }
+}
+
+#[test]
+fn a_size_class_wins_and_a_container_does_not() {
+    for width in [600, 840] {
+        // The block-start example's textarea is `font-mono text-sm`.
+        let wanted = reference("input-group", width, "block-start", 1);
+        let mut core = Mikui::new().child(InputGroup::textarea(
+            Textarea::new("").class("font-mono text-sm"),
+        ));
+        let id = focused(&mut core);
+        let (_, paints) = walk(core.tree(), width as f32, None);
+        assert_eq!(size_and_line(&paints[&id]), wanted, "{width}");
+
+        let plain = reference("field", width, "textarea", 0);
+        for (class, wanted) in [("text-lg", (18.0, 28.0)), ("text-xs", (12.0, 16.0))] {
+            let mut core = Mikui::new()
+                .child(TextField::new("a").class(class))
+                .child(Textarea::new("a").class(class));
+            focused(&mut core);
+            let (_, paints) = walk(core.tree(), width as f32, None);
+            for id in editors(core.tree()) {
+                assert_eq!(size_and_line(&paints[&id]), wanted, "{class} {width}");
+            }
+        }
+        let mut core = Mikui::new().child(
+            View::new()
+                .class("text-xs")
+                .child(TextField::new("a"))
+                .child(Textarea::new("a")),
+        );
+        focused(&mut core);
+        let (_, paints) = walk(core.tree(), width as f32, None);
+        for id in editors(core.tree()) {
+            assert_eq!(size_and_line(&paints[&id]), plain, "container {width}");
+        }
+    }
+}
+
+#[test]
+fn the_input_among_the_chips_is_small_with_a_half_strength_placeholder() {
+    for width in [600, 840] {
+        let wanted = reference("combobox", width, "multiple", 0);
+        let (mut core, id) = combobox(true, false);
+        core.tree_mut().focus_text_field(id);
+        let (_, paints) = walk(core.tree(), width as f32, None);
+        let paint = &paints[&id];
+        assert_eq!(size_and_line(paint), wanted, "{width}");
+        let placeholder = paint.placeholder.unwrap();
+        assert_eq!(
+            (placeholder.font_size_px, placeholder.line_height_px),
+            wanted,
+            "{width}"
+        );
+        assert_eq!(placeholder.color, paint.text.color.multiply_alpha(0.5));
+
+        // A click on the painted caret finds it again.
+        core.tree_mut()
+            .set_text_field_state(id, "abcdefgh", 5, None, "Add", false);
+        let (out, paints) = walk(core.tree(), width as f32, None);
+        let caret = paints[&id].caret_rect.unwrap();
+        let (_, _, at) = crate::pointer::text_field_caret_hit(
+            core.tree(),
+            &out.hit_tests,
+            &BitmapTextSystem::new(),
+            FontId::BITMAP,
+            &WgpuTheme::default(),
+            width as f32,
+            Some(id),
+            caret.origin.x,
+        )
+        .unwrap();
+        assert_eq!(at, 5, "{width}");
+    }
+}
+
+#[test]
+fn a_disabled_editor_is_half_and_a_disabled_combobox_a_quarter() {
+    let theme = WgpuTheme::default();
+    let value = theme.input(false).text_color;
+    let muted = theme.tokens.muted_foreground;
+    // Opaque: dimmed colours. Transparent: one layer.
+    for backdrop in [None, Some(Color::rgba(0.0, 0.0, 0.0, 0.0))] {
+        for textarea in [false, true] {
+            let core = if textarea {
+                Mikui::new().child(Textarea::new("").placeholder("p").disabled(true))
+            } else {
+                Mikui::new().child(TextField::new("").placeholder("p").disabled(true))
+            };
+            let id = editors(core.tree())[0];
+            let (_, paints) = walk(core.tree(), 840.0, backdrop);
+            let paint = &paints[&id];
+            assert_eq!(paint.text.color, value.multiply_alpha(0.5), "{textarea}");
+            assert_eq!(
+                paint.placeholder.unwrap().color,
+                muted.multiply_alpha(0.5),
+                "{textarea}"
+            );
+        }
+        let (core, id) = combobox(false, true);
+        let (_, paints) = walk(core.tree(), 840.0, backdrop);
+        let paint = &paints[&id];
+        assert_eq!(paint.text.color, value.multiply_alpha(0.25));
+        assert_eq!(paint.placeholder.unwrap().color, muted.multiply_alpha(0.25));
+    }
+}

@@ -171,6 +171,8 @@ mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
 #[cfg(test)]
+mod field_text_tests;
+#[cfg(test)]
 mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
@@ -2430,7 +2432,23 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
                 .leaf
                 .measure_custom_leaf(tree, id, type_name, props, style, max_width_px);
         }
-        self.measure_custom(type_name, props, style, max_width_px)
+        let mut measured = self.measure_custom(type_name, props, style, max_width_px);
+        // The rows of a textarea have the line it paints.
+        if type_name == "textarea"
+            && mikui_layout::explicit_height_px(style).is_none()
+            && props.get("height").is_none()
+        {
+            if let Some(node) = tree.get(id) {
+                let theme = self.leaf.theme;
+                let width = self.leaf.viewport_width;
+                let mut text = theme.input_for_viewport(false, width).text_style;
+                input_group::own_text(tree, node, width, &mut text);
+                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+                measured.size.height +=
+                    rows * (text.line_height_px - theme.input(true).text_style.line_height_px);
+            }
+        }
+        measured
     }
 
     fn measure_custom(
@@ -9557,7 +9575,7 @@ fn render_button(
 /// value/selection with no caret, matching a real `<input>` that has lost
 /// focus. `invalid` gets its own destructive-stroke chrome
 /// ([`WgpuTheme::input_invalid`]) regardless of focus; `disabled` dims
-/// fill/stroke/text/caret by [`DISABLED_ALPHA_FACTOR`] — `render_button`'s
+/// fill/stroke/text/caret by [`DISABLED_CSS_ALPHA_FACTOR`] — `render_button`'s
 /// own disabled dimming moved to a separate, sRGB-correct helper (#506:
 /// [`crate::components::disabled_dim`]), which this field-chrome path
 /// doesn't share — and leaves a non-activating hit blocker (never
@@ -9588,6 +9606,16 @@ pub(crate) struct TextFieldStyleInput<'a> {
     pub inherited: Option<Color>,
 }
 
+/// The text colour the node's class names.
+pub(crate) fn class_text_colour(
+    theme: &WgpuTheme,
+    resolved: &ResolvedStyle,
+    viewport_width: f32,
+) -> Option<Color> {
+    let role = resolved.at_viewport(viewport_width).foreground?;
+    Some(color_role_foreground(role, theme))
+}
+
 /// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
 /// (fill/stroke/text/caret color, corner radius, text style) for the
 /// current frame (#589, promoted from `render_text_field`'s own inline
@@ -9597,7 +9625,7 @@ pub(crate) struct TextFieldStyleInput<'a> {
 /// Returns `(style, base_style)` (#558 vibrancy review round 8, extending
 /// round 6's own audit beyond `Button`): `style` is this function's
 /// original single-`InputStyle` result (dimmed by
-/// [`DISABLED_ALPHA_FACTOR`] when disabled, unchanged otherwise);
+/// [`DISABLED_CSS_ALPHA_FACTOR`] when disabled, unchanged otherwise);
 /// `base_style` is the same resolution with disabled-dimming never
 /// applied — equal to `style` whenever `input.disabled` is `false`.
 /// `render_text_field` paints `base_style`'s colors instead of `style`'s
@@ -9665,6 +9693,11 @@ pub(crate) fn resolve_text_field_style(
     } else {
         idle_style
     };
+    let base_style = InputStyle {
+        text_color: class_text_colour(theme, input.resolved, input.viewport_width)
+            .unwrap_or(base_style.text_color),
+        ..base_style
+    };
     // #359: while focused, a class-declared `focus:` override picks the
     // fill/text-color *role* in place of the theme's own built-in focus
     // look — mirroring how #294's `hover:` override wins over
@@ -9693,17 +9726,25 @@ pub(crate) fn resolve_text_field_style(
     {
         Some(color) => InputStyle {
             text_color: color,
-            caret_color: color,
             ..base_style
         },
         None => base_style,
     };
+    // As CSS's `caret-color: auto`.
+    let base_style = InputStyle {
+        caret_color: base_style.text_color,
+        ..base_style
+    };
     if input.disabled {
         let dimmed = InputStyle {
-            fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            text_color: base_style.text_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            caret_color: base_style.caret_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
+            fill: base_style.fill.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            stroke: base_style.stroke.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            text_color: base_style
+                .text_color
+                .multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            caret_color: base_style
+                .caret_color
+                .multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
             ..base_style
         };
         (dimmed, base_style)
@@ -9715,7 +9756,7 @@ pub(crate) fn resolve_text_field_style(
 /// A `TextField`'s placeholder color (#589, promoted from
 /// `render_text_field`'s own inline logic for the same reason as
 /// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
-/// [`DISABLED_ALPHA_FACTOR`] while disabled.
+/// [`DISABLED_CSS_ALPHA_FACTOR`] while disabled.
 ///
 /// Returns `(color, base_color)` (#558 vibrancy review round 8, same
 /// reason [`resolve_text_field_style`]'s own return grew a second
@@ -9727,7 +9768,7 @@ pub(crate) fn resolve_text_field_placeholder_color(
 ) -> (Color, Color) {
     let base = theme.tokens.muted_foreground;
     if disabled {
-        (base.multiply_alpha(DISABLED_ALPHA_FACTOR), base)
+        (base.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR), base)
     } else {
         (base, base)
     }
@@ -9809,10 +9850,14 @@ fn render_text_field(
         field.disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
     if use_layer {
         ctx.scene
-            .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+            .push_layer_with_opacity(rect, DISABLED_CSS_ALPHA_FACTOR);
     }
-    let paint_style =
-        input_group::editor_style(tree, node, if use_layer { base_style } else { style });
+    let paint_style = input_group::editor_style(
+        tree,
+        node,
+        ctx.viewport_width,
+        if use_layer { base_style } else { style },
+    );
 
     let committed;
     let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
@@ -9906,10 +9951,16 @@ fn render_text_field(
     // untouched by this promotion.
     if state.text().is_empty() && !field.placeholder.is_empty() && text_rect.size.width >= 1.0 {
         let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
+        let color = input_group::placeholder_color(
+            tree,
+            node,
+            paint_style.text_color,
+            if use_layer { base_muted } else { muted },
+        );
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
-            color: if use_layer { base_muted } else { muted },
-            ..style.text_style
+            color,
+            ..paint_style.text_style
         };
         ctx.scene.text(Text {
             rect: text_rect,
@@ -9920,7 +9971,7 @@ fn render_text_field(
     }
     ctx.registry.note_field_paint(node.id, || {
         let layer = if use_layer {
-            DISABLED_ALPHA_FACTOR
+            DISABLED_CSS_ALPHA_FACTOR
         } else {
             1.0
         };
@@ -10154,7 +10205,7 @@ fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
 }
 
 /// Resolve a `text-*` [`ColorRole`] to a concrete text color.
-fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
+pub(crate) fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
         ColorRole::Card => theme.tokens.card_fill,
         ColorRole::CardForeground => theme.tokens.surface_foreground,
@@ -21171,10 +21222,8 @@ mod tests {
     /// (`ctx.supports_disabled_layers && backdrop.a < 1.0`), per the
     /// user's own explicit decision to extend round 8's fix to `TextField`
     /// too in this PR (see the PR description's own "Review round 8"
-    /// heading). The opacity carried on the marker is `DISABLED_ALPHA_FACTOR`
-    /// — `TextField`'s own long-standing disabled-dim factor (#245/#270),
-    /// distinct from `Button`'s `DISABLED_CSS_ALPHA_FACTOR` — proving the
-    /// marker threads the right one through, not a shared hardcoded value.
+    /// heading). The opacity carried on the marker is the CSS
+    /// `disabled:opacity-50`.
     #[test]
     fn disabled_text_field_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
     ) {
@@ -21234,10 +21283,8 @@ mod tests {
             unreachable!("checked above")
         };
         assert!(
-            (marker.opacity - DISABLED_ALPHA_FACTOR).abs() < f32::EPSILON,
-            "the layer's own opacity must be TextField's own DISABLED_ALPHA_FACTOR \
-             constant, not Button's DISABLED_CSS_ALPHA_FACTOR or a hardcoded guess — \
-             got {}",
+            (marker.opacity - DISABLED_CSS_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be the CSS factor, got {}",
             marker.opacity
         );
 

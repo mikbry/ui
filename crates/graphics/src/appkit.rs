@@ -453,7 +453,12 @@ impl<'window> AppKitTextWindow<'window> {
         edit: &TextEditState,
         width: f32,
     ) -> Option<AppKitTextCaret> {
-        let style = WgpuTheme::default().input_for_viewport(true, width);
+        let style = crate::walker::input_group::editor_style(
+            &self.tree,
+            self.tree.get(node)?,
+            width,
+            WgpuTheme::default().input_for_viewport(true, width),
+        );
         let rect = hits.iter().find(|hit| hit.node == node)?.rect;
         Some(text_caret(
             rect,

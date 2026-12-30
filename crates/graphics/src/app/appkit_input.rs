@@ -546,7 +546,15 @@ impl<'window> AppKitRetainedInput<'window> {
                     &edit
                 }
             };
-            let style = app.theme.input_for_viewport(true, app.scene.viewport.width);
+            let width = app.scene.viewport.width;
+            let mut style = app.theme.input_for_viewport(true, width);
+            if let Some(core) = app.core() {
+                let core = core.borrow();
+                if let Some(editor) = core.tree().get(node) {
+                    style =
+                        crate::walker::input_group::editor_style(core.tree(), editor, width, style);
+                }
+            }
             text_caret(
                 hit.rect,
                 &style,

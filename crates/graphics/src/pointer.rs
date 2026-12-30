@@ -1088,6 +1088,7 @@ pub fn text_field_caret_hit(
     let style = crate::walker::input_group::editor_style(
         tree,
         node,
+        viewport_width,
         theme.input_for_viewport(true, viewport_width),
     );
     let caret = caret_for_x(text_system, &display, font_id, style, field_rect, x);
@@ -1129,6 +1130,7 @@ pub fn text_field_word_click_hit(
     let style = crate::walker::input_group::editor_style(
         tree,
         node,
+        viewport_width,
         theme.input_for_viewport(true, viewport_width),
     );
     let at = word_click_byte_at_x(text_system, &display, font_id, style, field_rect, x);

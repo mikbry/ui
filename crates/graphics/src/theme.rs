@@ -916,7 +916,7 @@ pub struct BadgeSizeTokens {
     pub label: FontMetrics,
 }
 
-const TEXT_SM: FontMetrics = FontMetrics {
+pub(crate) const TEXT_SM: FontMetrics = FontMetrics {
     font_size_px: 14.0,
     line_height_px: 20.0,
 };
@@ -2495,7 +2495,7 @@ impl WgpuTheme {
                 // `selection:bg-primary` has no opacity suffix.
                 selection_fill: self.tokens.input_selection_fill,
                 selected_text_color: self.tokens.primary_foreground,
-                caret_color: self.tokens.primary_ring,
+                caret_color: self.tokens.surface_foreground.with_alpha(1.0),
             }
         } else {
             InputStyle {
@@ -2525,7 +2525,7 @@ impl WgpuTheme {
                 // branch's own comment above.
                 selection_fill: self.tokens.input_selection_fill,
                 selected_text_color: self.tokens.primary_foreground,
-                caret_color: self.tokens.primary_ring,
+                caret_color: self.tokens.surface_foreground.with_alpha(1.0),
                 padding,
             }
         }

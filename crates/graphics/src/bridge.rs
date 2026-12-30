@@ -1086,7 +1086,7 @@ pub mod builtins {
                 disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
             if use_layer {
                 ctx.scene
-                    .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+                    .push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
             }
             let text_rect = crate::components::text_field_editable(
                 ctx.scene,
@@ -3249,8 +3249,21 @@ pub mod builtins {
                 && mikui_core::components::input_group::slot_parent(ctx.tree, node).is_none()
             {
                 base_style.text_color = ctx.theme.tokens.destructive;
-                base_style.caret_color = ctx.theme.tokens.destructive;
             }
+            if let Some(color) =
+                crate::walker::class_text_colour(ctx.theme, &node.resolved, ctx.viewport_width)
+            {
+                base_style.text_color = color;
+            }
+            if let Some(role) = node
+                .resolved
+                .focus_colors()
+                .filter(|_| focused)
+                .and_then(|(_, text)| text)
+            {
+                base_style.text_color = crate::walker::color_role_foreground(role, ctx.theme);
+            }
+            base_style.caret_color = base_style.text_color;
             let line_height = base_style
                 .text_style
                 .line_height_px
@@ -3302,7 +3315,7 @@ pub mod builtins {
             let use_layer =
                 disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
             let style = if disabled && !use_layer {
-                dim_input_style(base_style, DISABLED_ALPHA_FACTOR)
+                dim_input_style(base_style, crate::components::DISABLED_CSS_ALPHA_FACTOR)
             } else {
                 base_style
             };
@@ -3323,7 +3336,7 @@ pub mod builtins {
             };
             if use_layer {
                 ctx.scene
-                    .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+                    .push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
             }
             let mark = ctx
                 .registry
@@ -3351,7 +3364,7 @@ pub mod builtins {
             }
             ctx.registry.note_field_paint(node.id, || {
                 let layer = if use_layer {
-                    DISABLED_ALPHA_FACTOR
+                    crate::components::DISABLED_CSS_ALPHA_FACTOR
                 } else {
                     1.0
                 };
@@ -5003,7 +5016,7 @@ mod tests {
             let primitive_opacity = if expected_layer {
                 1.0
             } else {
-                crate::components::DISABLED_ALPHA_FACTOR
+                crate::components::DISABLED_CSS_ALPHA_FACTOR
             };
             let expected_fill = theme
                 .input_and_blend_space(false, blend_space, backdrop)
@@ -5020,7 +5033,7 @@ mod tests {
             assert!(primitives.iter().any(|p| matches!(p, Primitive::Text(t) if t.content == "Type here" && t.style.color == expected_placeholder)));
             if expected_layer {
                 assert!(
-                    matches!(primitives.first(), Some(Primitive::PushLayer(layer)) if layer.opacity == crate::components::DISABLED_ALPHA_FACTOR)
+                    matches!(primitives.first(), Some(Primitive::PushLayer(layer)) if layer.opacity == crate::components::DISABLED_CSS_ALPHA_FACTOR)
                 );
                 assert!(matches!(primitives.last(), Some(Primitive::PopLayer)));
             } else {
