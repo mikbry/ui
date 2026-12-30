@@ -655,6 +655,8 @@
     border-radius: var(--radius-md, calc(var(--radius, 0.625rem) * 0.8));
   }
   :where(.scroll-area-viewport) {
+    /* Holds a child that is positioned, so it scrolls and is clipped. */
+    position: relative;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
@@ -695,6 +697,10 @@
   :where([data-orientation="horizontal"] > .scroll-area-thumb) {
     bottom: 1px;
     height: 7px;
+  }
+  /* The browser replaces the fill, and its own bar is hidden. */
+  @media (forced-colors: active) {
+    :where(.scroll-area-thumb) { background-color: CanvasText; }
   }
 
   /* The scroller fills its card, so the reference gives it a line, no ring. */

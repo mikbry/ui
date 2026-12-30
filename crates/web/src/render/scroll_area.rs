@@ -298,6 +298,26 @@ impl Bar {
         }
     }
 
+    /// A distance on the screen in the track's own px: a CSS scale on the area
+    /// or above it makes the two differ.
+    fn own_px(&self, distance: f64) -> f64 {
+        let rect = self.track.get_bounding_client_rect();
+        let (side, seen) = if self.across {
+            ("width", rect.width())
+        } else {
+            ("height", rect.height())
+        };
+        // The computed size keeps its fraction; `offsetHeight` rounds it.
+        let size = web_sys::window()
+            .and_then(|window| window.get_computed_style(&self.track).ok().flatten())
+            .and_then(|style| style.get_property_value(side).ok())
+            .and_then(|size| size.strip_suffix("px")?.parse::<f64>().ok());
+        match size {
+            Some(size) if size > 0. && seen > 0. => distance * size / seen,
+            _ => distance,
+        }
+    }
+
     fn press(&self, viewport: &Element, event: &PointerEvent) {
         let pointer = event.pointer_id();
         if event.button() != 0 || self.drag.get().is_some_and(|d| d.pointer != pointer) {
@@ -316,7 +336,7 @@ impl Bar {
             let start = if self.across { rect.left() } else { rect.top() };
             let half = thumb(bar, client, content, 0.).1 / 2.;
             let centre = if rtl { bar - 1. - half } else { 1. + half };
-            let moved = self.along(event) - start - centre;
+            let moved = self.own_px(self.along(event) - start) - centre;
             if let Some(offset) = dragged(bar, client, content, 0., moved, rtl) {
                 self.scroll(viewport, offset);
                 from = offset;
@@ -342,7 +362,7 @@ impl Bar {
             // Without capture the release can happen elsewhere.
             "pointermove" if event.buttons() & 1 != 0 => {
                 let (bar, client, content) = self.sizes(viewport);
-                let moved = self.along(event) - drag.press;
+                let moved = self.own_px(self.along(event) - drag.press);
                 let rtl = self.rtl(viewport);
                 if let Some(offset) = dragged(bar, client, content, drag.from, moved, rtl) {
                     self.scroll(viewport, offset);

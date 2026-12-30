@@ -338,6 +338,42 @@ async function verifyArrows(cdp, path) {
   console.log(`Arrows: ${path} ${right} px and back, ${((performance.now() - started) / 1000).toFixed(1)} s`);
 }
 
+// With forced colours the browser replaces fills: the thumb must still be seen.
+async function verifyForcedColors(cdp) {
+  const selector = JSON.stringify(viewports['mikui.html']('demo'));
+  await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'forced-colors', value: 'active'}]});
+  try {
+    await delay(300);
+    // The middle of the thumb, and the area beside the track on the same row.
+    const points = await evaluate(cdp, `(() => {
+      const e = document.querySelector(${selector});
+      e.scrollIntoView({block: 'center'});
+      const bar = e.parentElement.querySelector('[data-slot=scroll-area-scrollbar]');
+      const track = bar.getBoundingClientRect(), thumb = bar.firstElementChild.getBoundingClientRect();
+      const y = thumb.y + thumb.height / 2;
+      return [[thumb.x + thumb.width / 2, y], [track.x - 3, y]];
+    })()`);
+    await delay(100);
+    const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'});
+    const [thumb, beside] = await evaluate(cdp, `(async () => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,${data}';
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return ${JSON.stringify(points)}.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+    })()`, {awaitPromise: true});
+    assert.ok(thumb.some((value, n) => Math.abs(value - beside[n]) > 100),
+      `forced colours: the thumb is ${thumb}, beside it ${beside}`);
+    console.log(`Forced colours: the thumb is ${thumb}, beside it ${beside}`);
+  } finally {
+    await cdp.send('Emulation.setEmulatedMedia', {features: []});
+  }
+}
+
 async function verifyDom(cdp, path, width, theme) {
   const context = `${path} ${width}px ${theme}`;
   const {wheel, key} = await input(cdp);
@@ -366,8 +402,11 @@ async function verifyDom(cdp, path, width, theme) {
     await key(axis === 'y' ? 'PageDown' : 'ArrowRight');
     assert.ok(offset(await measure()) > 0, `${context} ${id} keyboard`);
   }
-  // Input does not depend on the width or the theme.
-  if (width === 320 && theme === 'light') await verifyBars(cdp, path);
+  // Neither depends on the width or the theme.
+  if (width === 320 && theme === 'light') {
+    if (path === 'mikui.html') await verifyForcedColors(cdp);
+    await verifyBars(cdp, path);
+  }
 }
 
 async function verifyCanvas(cdp, width, theme) {

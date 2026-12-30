@@ -844,3 +844,133 @@ async fn a_wheel_chains_at_an_edge_of_a_fractional_size() {
         }
     }
 }
+
+#[wasm_bindgen_test]
+async fn an_absolute_child_scrolls_with_the_content() {
+    let (host, mount) = mount(area());
+    let (root, viewport) = parts(&mount);
+    root.set_attribute("style", BOX).unwrap();
+    sized(&viewport, "height:1912px");
+    let child = document().create_element("div").unwrap();
+    child
+        .set_attribute("style", "position:absolute;top:50px;left:0;height:10px")
+        .unwrap();
+    viewport
+        .first_element_child()
+        .unwrap()
+        .append_child(&child)
+        .unwrap();
+    settle().await;
+    let top = || child.get_bounding_client_rect().top();
+    let before = top();
+    viewport.set_scroll_top(30);
+    settle().await;
+    assert!(
+        (before - top() - 30.).abs() < 0.5,
+        "moved {}",
+        before - top()
+    );
+    let held = child.unchecked_ref::<HtmlElement>().offset_parent();
+    assert!(held.as_ref() == Some(viewport.as_ref()));
+    host.remove();
+}
+
+/// Dispatches a pointer event at the client point `at`, fractions kept.
+fn pointer_at(target: &Element, kind: &str, at: [f64; 2]) {
+    let init = PointerEventInit::new();
+    init.set_bubbles(true);
+    init.set_pointer_id(1);
+    init.set_buttons(u16::from(kind != "pointerup"));
+    for (name, value) in [("clientX", at[0]), ("clientY", at[1])] {
+        js_sys::Reflect::set(&init, &name.into(), &value.into()).unwrap();
+    }
+    let event = PointerEvent::new_with_event_init_dict(kind, &init).unwrap();
+    target.dispatch_event(&event).unwrap();
+}
+
+/// The thumb's centre on the screen.
+fn centre(track: &HtmlElement) -> [f64; 2] {
+    let rect = thumb(track).get_bounding_client_rect();
+    [
+        rect.left() + rect.width() / 2.,
+        rect.top() + rect.height() / 2.,
+    ]
+}
+
+#[wasm_bindgen_test]
+async fn a_press_and_a_drag_follow_the_pointer_in_a_scaled_area() {
+    for (orientation, rtl) in [
+        ("vertical", false),
+        ("horizontal", false),
+        ("horizontal", true),
+    ] {
+        let (host, mount) = mount(area().horizontal_scrollbar());
+        host.set_attribute("style", "transform:scale(2);transform-origin:0 0")
+            .unwrap();
+        if rtl {
+            host.set_attribute("dir", "rtl").unwrap();
+        }
+        let (root, viewport) = parts(&mount);
+        root.set_attribute("style", BOX).unwrap();
+        sized(&viewport, "width:500px;height:600px");
+        settle().await;
+        let track = bar(&root, orientation);
+        let axis = usize::from(orientation == "vertical");
+        let toward_end = if rtl { -1. } else { 1. };
+
+        let rect = track.get_bounding_client_rect();
+        let mut press = [
+            rect.left() + rect.width() / 2.,
+            rect.top() + rect.height() / 2.,
+        ];
+        let length = [rect.width(), rect.height()][axis];
+        press[axis] += toward_end * length * 0.05;
+        pointer_at(&track, "pointerdown", press);
+        settle().await;
+        let at = centre(&track)[axis];
+        assert!(
+            (at - press[axis]).abs() <= 2.,
+            "{orientation} {rtl}: the thumb is at {at}, pressed at {}",
+            press[axis]
+        );
+
+        let mut to = press;
+        to[axis] += toward_end * 20.;
+        pointer_at(&track, "pointermove", to);
+        settle().await;
+        let moved = (centre(&track)[axis] - at) * toward_end;
+        assert!(
+            (moved - 20.).abs() <= 2.,
+            "{orientation} {rtl}: the thumb moved {moved}"
+        );
+        pointer_at(&track, "pointerup", to);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn an_unscaled_area_of_a_fractional_size_has_scale_one() {
+    let (host, mount) = mount(area());
+    let (root, viewport) = parts(&mount);
+    // The track is 98.5 px long; a rounded size would be 0.5% off.
+    root.set_attribute("style", "width:192px;height:100.5px")
+        .unwrap();
+    sized(&viewport, "height:1912px");
+    settle().await;
+    let track = bar(&root, "vertical");
+    assert_eq!(track.get_bounding_client_rect().height(), 98.5);
+    let client = f64::from(viewport.client_height());
+    // The shortest thumb, 16 px.
+    let each = (1912. - client) / (client - 18.);
+    let [x, y] = centre(&track);
+    pointer_at(&thumb(&track), "pointerdown", [x, y]);
+    pointer_at(&track, "pointermove", [x, y + 60.]);
+    let offset = f64::from(viewport.scroll_top());
+    assert!(
+        (offset - 60. * each).abs() <= 1.,
+        "{offset} is not {}",
+        60. * each
+    );
+    pointer_at(&track, "pointerup", [x, y + 60.]);
+    host.remove();
+}
