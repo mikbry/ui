@@ -126,6 +126,11 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
 
 extern "C" fn resigned_key(_observer: Id, _selector: Sel, notification: Id) {
     with_window_events(notification, |events| {
+        // It counts as key for the whole test: another application that takes
+        // the keyboard must not end a press or an edit.
+        if events.assume_shown.get() {
+            return;
+        }
         events.resigned.set(true);
         events.deactivate_input();
     });
@@ -489,10 +494,28 @@ impl AppKitWindow {
     }
 
     /// Have [`Self::is_occluded`] answer false and [`Self::is_key`] true until
-    /// the window closes, for tests that run where no window can be seen.
+    /// the window closes, whatever resigns it, for tests that run where no
+    /// window can be seen.
     #[doc(hidden)]
     pub fn __debug_assume_shown(&self) {
         self.events.assume_shown.set(true);
+    }
+
+    /// Report that the window resigned key, as AppKit does when another window
+    /// or application takes it, for tests.
+    #[doc(hidden)]
+    pub fn __debug_post_resigned_key(&self) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let post: unsafe extern "C" fn(Id, Sel, Id, Id) =
+                std::mem::transmute(objc_msgSend as *const ());
+            post(
+                self.center,
+                sel("postNotificationName:object:"),
+                NSWindowDidResignKeyNotification,
+                self.window.as_ptr(),
+            );
+        }
     }
 
     /// Request a content size in AppKit points. Read actual geometry from

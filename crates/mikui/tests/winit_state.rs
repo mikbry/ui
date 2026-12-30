@@ -94,6 +94,8 @@ mod cases {
 
     const CASES: &[(&str, fn())] = &[
         ("state_a_view_a_row_a_resource_and_a_task", parts),
+        #[cfg(target_os = "macos")]
+        ("a_held_press_outlives_a_change_of_key_window", held),
         ("a_remote_update_wakes_a_sleeping_window", remote),
         ("the_live_table_keeps_what_the_user_left", table),
         ("a_shorter_list_clamps_the_scroll_offset", shorter),
@@ -211,6 +213,9 @@ mod cases {
             lines: f32,
         },
         Type(String),
+        /// Another window takes the keyboard. Nothing in a winit window.
+        #[cfg(target_os = "macos")]
+        ResignKey,
         /// For a system that does not paint a hidden window.
         Redraw,
         Close,
@@ -289,6 +294,8 @@ mod cases {
 
         fn send(&self, input: Input) {
             match self {
+                #[cfg(all(target_os = "macos", feature = "macos-winit"))]
+                Host::Winit(_) if matches!(input, Input::ResignKey) => {}
                 #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
                 Host::Winit(host) => host.send(match input {
                     Input::Move { x, y } => DebugInput::Move { x, y },
@@ -298,6 +305,8 @@ mod cases {
                     Input::Type(text) => DebugInput::Type(text),
                     Input::Redraw => DebugInput::Redraw,
                     Input::Close => DebugInput::Close,
+                    #[cfg(target_os = "macos")]
+                    Input::ResignKey => unreachable!("handled above"),
                 }),
                 #[cfg(target_os = "macos")]
                 Host::AppKit {
@@ -328,6 +337,7 @@ mod cases {
                     window.__debug_post_key(key_code(character), &character.to_string());
                 }
             }
+            Input::ResignKey => window.__debug_post_resigned_key(),
             // AppKit draws a window that shows.
             Input::Redraw => {}
             Input::Close => window.close(),
@@ -518,6 +528,16 @@ mod cases {
                 return;
             };
             let then = step(&mut window);
+            if !matches!(then, Then::Next) && self.since.elapsed() >= PATIENCE {
+                // All there is to go by where nobody sees the window.
+                panic!(
+                    "stuck at step {} of {} after {} frames, showing {:?}",
+                    self.done.get(),
+                    self.total,
+                    window.host.frames(),
+                    window.texts()
+                );
+            }
             match then {
                 Then::Next => {
                     self.steps.next();
@@ -528,12 +548,7 @@ mod cases {
                         return;
                     }
                 }
-                Then::Again | Then::Wait => assert!(
-                    self.since.elapsed() < PATIENCE,
-                    "stuck at step {} of {}",
-                    self.done.get(),
-                    self.total
-                ),
+                Then::Again | Then::Wait => {}
             }
             if !matches!(then, Then::Wait) {
                 let token = AGAIN;
@@ -671,6 +686,44 @@ mod cases {
                         && window.shows("row 7 at 1 saw 0")
                         && window.shows("the task ran")
                 }),
+            ],
+        );
+    }
+
+    /// The first window of a machine can lose the key state while it starts.
+    /// The cases take it as key, so that must not end a press.
+    #[cfg(target_os = "macos")]
+    fn held() {
+        let program = || {
+            use mikui::prelude::*;
+
+            mikui::run(|cx: Cx| {
+                let count = cx.state(|| 0);
+                View::new()
+                    .child(Text::new(format!("count {}", count.get())))
+                    .child(Button::new("Add").on_press(move || count.update(|count| *count += 1)))
+            })
+        };
+        let pressed = Rc::new(Cell::new(0));
+        let before = Rc::clone(&pressed);
+        drive(
+            program,
+            vec![
+                until(|window| {
+                    let button = window.button("Add");
+                    window.laid_out(button)
+                }),
+                once(move |window| {
+                    let add = window.button("Add").expect("there");
+                    window.point_at(add, None);
+                    window.host.send(Input::Press);
+                    before.set(window.host.frames());
+                }),
+                // The press is applied with a frame of its own.
+                until(move |window| window.host.presented(pressed.get())),
+                once(|window| window.host.send(Input::ResignKey)),
+                once(|window| window.host.send(Input::Release)),
+                until(|window| window.shows("count 1")),
             ],
         );
     }
