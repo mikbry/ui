@@ -709,8 +709,19 @@ pub(crate) fn emit_halo(
     under: f32,
     color: Color,
 ) {
-    let outset = FOCUS_RING_HALO_WIDTH_PX;
-    emit_outset(scene, rect, radii, outset, outset + under, color);
+    emit_halo_of(scene, rect, radii, FOCUS_RING_HALO_WIDTH_PX, under, color);
+}
+
+/// [`emit_halo`] of another width, as one that moves has.
+pub(crate) fn emit_halo_of(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    width: f32,
+    under: f32,
+    color: Color,
+) {
+    emit_outset(scene, rect, radii, width, width + under, color);
 }
 
 /// A CSS `box-shadow: 0 0 0 width color` around a box with `radii`.

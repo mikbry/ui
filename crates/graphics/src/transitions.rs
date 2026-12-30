@@ -48,7 +48,6 @@ impl Channel {
     /// Let the walk cache replay what asks here once the value is settled.
     /// Only for a target that follows from what the cache keys an entry on,
     /// evicts it for or is flushed for.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn replayable(self) -> Self {
         Self {
             replayable: true,
@@ -360,6 +359,21 @@ impl Transitions {
             let key = (tree as *const AppTree as usize, placed.layer.trigger);
             self.next.places.insert(key, placed);
         }
+    }
+
+    /// The nodes of `tree` that the last frame showed moved down.
+    pub(crate) fn pressed(&self, tree: &AppTree) -> Vec<NodeId> {
+        let tree = tree as *const AppTree as usize;
+        self.shown
+            .values
+            .iter()
+            .filter(|(channel, run)| {
+                channel.tree == tree
+                    && channel.part == "press"
+                    && (run.from != run.to || run.to[0] != 0.)
+            })
+            .map(|(channel, _)| channel.node)
+            .collect()
     }
 
     /// The nodes whose values the last frame showed.

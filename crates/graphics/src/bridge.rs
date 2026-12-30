@@ -1586,6 +1586,7 @@ pub mod builtins {
                     ctx,
                     node.id,
                     [&mut fill, &mut stroke_color, &mut label_color],
+                    false,
                 );
             }
             let corner_radii = CornerRadii::all(style.corner_radius);

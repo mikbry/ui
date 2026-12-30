@@ -218,7 +218,7 @@ fn oklch_to_color(oklch: Oklch) -> Color {
 
 #[cfg(test)]
 #[path = "button_paint_tests.rs"]
-mod button_paint_tests;
+pub(crate) mod button_paint_tests;
 
 #[cfg(test)]
 mod oklch_to_color_tests {

@@ -168,7 +168,8 @@ fn the_trigger_of_an_open_popover_takes_the_expanded_fill() {
 /// One cache kept across the steps of a test, and the walk without one that
 /// every frame of it has to equal.
 struct Warm {
-    core: Mikui,
+    /// Boxed: as in a host, the tree stays where it is while the cache lives.
+    core: Box<Mikui>,
     popovers: Popovers,
     cache: WalkCache,
     registry: WgpuRendererRegistry,
@@ -186,7 +187,7 @@ struct Warm {
 impl Warm {
     fn new(core: Mikui) -> Self {
         Self {
-            core,
+            core: Box::new(core),
             popovers: Popovers::default(),
             cache: WalkCache::new(),
             registry: WgpuRendererRegistry::with_defaults(),
@@ -622,7 +623,7 @@ fn a_disabled_button_fades_the_inherited_colour() {
     );
 }
 
-fn chevron() -> mikui_vector::Document {
+pub(crate) fn chevron() -> mikui_vector::Document {
     use mikui_vector::{
         Affine2, Bounds, Document, FillRule, Paint as Ink, PathCommand, Shape, Stroke, Vec2,
         VectorPath,

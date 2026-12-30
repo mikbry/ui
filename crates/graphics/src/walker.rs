@@ -146,6 +146,7 @@ use crate::types::{
 
 mod avatar;
 mod button_group;
+mod button_motion;
 mod calendar;
 mod context_surface;
 mod dashed_border;
@@ -4391,15 +4392,33 @@ fn walk_app_tree_inner_with_snapshot(
         &mut scrolled.viewports,
         &mut stats.raised,
     );
-    if let Some((end, offset)) = options.armed_node.and_then(|id| {
-        let NodeKind::Button(button) = &tree.get(id)?.kind else {
-            return None;
+    // Move the passive contents by the same visual offset as their button.
+    let mut pressed = registry.transitions.borrow().pressed(tree);
+    pressed.extend(options.armed_node.filter(|id| !pressed.contains(id)));
+    for id in pressed {
+        let Some(node) = tree.get(id) else {
+            continue;
+        };
+        let NodeKind::Button(button) = &node.kind else {
+            continue;
+        };
+        let Some(end) = tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)
+        else {
+            continue;
         };
         let link = button.details.as_ref().is_some_and(|d| d.href.is_some());
-        let end = tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)?;
-        (!button.disabled).then(|| (end, press_offset(tree, id, link)))
-    }) {
-        // Move the passive contents by the same visual offset as their button.
+        let down = options.armed_node == Some(id) && !button.disabled;
+        let target = if down {
+            press_offset(tree, id, link)
+        } else {
+            0.0
+        };
+        let offset = if button_moves(tree, node, button) {
+            let mut motion = registry.transitions.borrow_mut();
+            button_motion::press(&mut motion, tree, id, link, target)
+        } else {
+            target
+        };
         let shift = mikui_layout::Point::new(0.0, offset);
         layout_result.translate(end.child, shift);
         for id in subtree_node_ids(tree, end.child, false) {
@@ -8630,6 +8649,25 @@ pub(crate) fn button_colors(
     expanded: bool,
     invalid: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
+    button_paints(
+        theme, variant, size, input, grouped, sized, expanded, invalid, false,
+    )
+}
+
+/// [`button_colors`], or with `raw` the CSS paints it composites, for which
+/// `input.blend_space` has to be [`BlendSpace::SrgbDirect`].
+#[allow(clippy::too_many_arguments)]
+fn button_paints(
+    theme: &WgpuTheme,
+    variant: ThemeButtonVariant,
+    size: ButtonSize,
+    input: ButtonColorInput<'_>,
+    grouped: bool,
+    sized: Option<(bool, Color)>,
+    expanded: bool,
+    invalid: bool,
+    raw: bool,
+) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
     // `BlendSpace::Linear`/`tokens.card_fill` guess — `ButtonVariant::
@@ -8671,7 +8709,7 @@ pub(crate) fn button_colors(
         };
         let fill = |light, dark| {
             let paint = resolve(light, dark);
-            if variant == "destructive" {
+            if variant == "destructive" && !raw {
                 composite_over(paint, input.backdrop, BlendSpace::SrgbDirect)
             } else {
                 crate::theme::css_neutral_fill(paint, input.backdrop, input.blend_space)
@@ -8694,7 +8732,7 @@ pub(crate) fn button_colors(
         style.focus_ring_color = if variant == "outline" {
             // In dark this is the idle border, so it is resolved like one.
             border(light.focus_border, dark.focus_border)
-        } else if variant == "destructive" && input.backdrop.a >= 1.0 {
+        } else if variant == "destructive" && input.backdrop.a >= 1.0 && !raw {
             // The reference clips the fill to the padding box, so this
             // translucent border lies over the page, not over the fill.
             crate::theme::srgb_over(
@@ -8707,7 +8745,7 @@ pub(crate) fn button_colors(
         if invalid {
             // Over the page like the one above, whatever the state.
             let paint = resolve(light.invalid_border, dark.invalid_border);
-            let paint = if input.backdrop.a >= 1.0 {
+            let paint = if input.backdrop.a >= 1.0 && !raw {
                 crate::theme::srgb_over(paint, input.backdrop)
             } else {
                 paint
@@ -8944,21 +8982,16 @@ pub(crate) fn shared_colors(
     ctx: &crate::bridge::WgpuRenderCtx<'_>,
     id: NodeId,
     [fill, stroke, label]: [&mut Color; 3],
+    // Leave each paint as CSS names it.
+    raw: bool,
 ) -> [bool; 3] {
     use mikui_style::element::{Foreground, HoverFill, HoverForeground};
     let (tree, theme) = (ctx.tree, ctx.theme);
     let composite = |color: Color, under: Color| {
-        if color.a == 0.0 {
-            return color;
-        }
-        // The linear-light approximation holds for greys; a coloured fill
-        // over an opaque ground is composited per channel.
-        let channels = [color.r, color.g, color.b];
-        let grey = channels.iter().all(|c| (c - color.r).abs() < 0.1);
-        if !grey && under.a >= 1.0 {
-            crate::theme::srgb_over(color, under)
+        if raw {
+            color
         } else {
-            crate::theme::css_neutral_fill(color, under, ctx.blend_space)
+            button_motion::composite(color, under, ctx.blend_space)
         }
     };
     let mut replaced = [false; 3];
@@ -8998,12 +9031,42 @@ pub(crate) fn shared_colors(
         (replaced[0], replaced[1]) = (true, true);
     }
     // Translucent text, blended over its ground as CSS does.
-    if tree.presentation::<Foreground>(id).is_some() && label.a < 1.0 {
+    if !raw && tree.presentation::<Foreground>(id).is_some() && label.a < 1.0 {
         let under = crate::theme::srgb_over(*fill, ctx.current_background);
         *label = crate::theme::srgb_over(*label, under);
         replaced[2] = true;
     }
     replaced
+}
+
+/// A Breadcrumb link: the browser's own outline, and no recipe around it.
+fn is_plain_link(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    button: &mikui_runtime::ButtonProps,
+) -> bool {
+    button.variant == ButtonVariant::Link
+        && button.details.as_ref().is_some_and(|d| d.href.is_some())
+        && node
+            .parent
+            .is_some_and(|parent| data_slot(tree, parent) == Some("breadcrumb-item"))
+}
+
+/// Whether the reference has a transition on this button: a sized one that is
+/// not inline, or an action of an Input Group.
+fn button_moves(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    button: &mikui_runtime::ButtonProps,
+) -> bool {
+    let sized = button.details.as_deref().is_some_and(|details| {
+        let size = details.size.map(mikui_runtime::ButtonSize::as_str);
+        details.size != Some(mikui_runtime::ButtonSize::Inline)
+            && mikui_style::button::sized(size, details.has_adornments(), details.href.is_some())
+                .is_some()
+    });
+    mikui_core::components::input_group::slot_parent(tree, node).is_some()
+        || (sized && !is_plain_link(tree, node, button))
 }
 
 /// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
@@ -9086,6 +9149,38 @@ fn render_button(
         style.corner_radius = rect.size.height / 2.0;
     }
     let bubble = conversation::bubble_colors(ctx, node);
+    let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
+    let plain_link = is_plain_link(ctx.tree, node, button);
+    let moves = button_moves(ctx.tree, node, button) && bubble.is_none();
+    let mut raw = moves.then(|| {
+        let (raw_style, .., fill, border, label) = button_paints(
+            theme,
+            variant,
+            ButtonSize::Default,
+            ButtonColorInput {
+                resolved: &node.resolved,
+                disabled: button.disabled,
+                hovered: ctx.hovered_node == Some(node.id),
+                armed: ctx.armed_node == Some(node.id),
+                highlighted: ctx.highlighted_node == Some(node.id),
+                backdrop: ctx.current_background,
+                blend_space: BlendSpace::SrgbDirect,
+            },
+            grouped,
+            sized.is_some().then_some((link, ctx.current_foreground)),
+            open,
+            invalid,
+            true,
+        );
+        let paints = button_motion::Paints {
+            fill,
+            border,
+            label,
+            ring: Color::TRANSPARENT,
+            ring_width: 0.0,
+        };
+        (paints, raw_style.focus_ring_color)
+    });
     if let Some((bubble_fill, ink, radius, border)) = bubble {
         let hover = ctx.hovered_node == Some(node.id) && !button.disabled;
         fill = if hover {
@@ -9112,13 +9207,19 @@ fn render_button(
         let end = calendar_model::has_token(node, "calendar-range-end");
         // A disabled button's own colours come dimmed; a day dims its own.
         (fill, label_color) = (base_fill, base_label);
-        if middle || today {
-            fill = theme.tokens.muted;
-            label_color = theme.tokens.surface_foreground;
-        }
         let quiet = button.disabled || calendar_model::has_token(node, "calendar-outside");
-        if quiet && !selected && !middle {
-            label_color = theme.tokens.muted_foreground;
+        let dress = |fill: &mut Color, label: &mut Color| {
+            if middle || today {
+                *fill = theme.tokens.muted;
+                *label = theme.tokens.surface_foreground;
+            }
+            if quiet && !selected && !middle {
+                *label = theme.tokens.muted_foreground;
+            }
+        };
+        dress(&mut fill, &mut label_color);
+        if let Some((raw, _)) = &mut raw {
+            dress(&mut raw.fill, &mut raw.label);
         }
         let small = theme.tokens.spacing.radius_card;
         let mut radius = if today || start || end {
@@ -9195,7 +9296,19 @@ fn render_button(
             ctx,
             node.id,
             [&mut fill, &mut stroke_color, &mut label_color],
+            false,
         );
+        if let Some((raw, _)) = &mut raw {
+            shared_colors(
+                ctx,
+                node.id,
+                [&mut raw.fill, &mut raw.border, &mut raw.label],
+                true,
+            );
+            if invalid {
+                raw.border = sized_invalid_border(theme, button.variant.as_str(), link);
+            }
+        }
         if filled {
             base_fill = fill;
             solid = ctx
@@ -9213,26 +9326,27 @@ fn render_button(
             (stroke_color, base_stroke) = (style.idle_stroke, style.idle_stroke);
         }
     }
-    let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
     if inline {
         style.label_style.weight = FontWeight::Regular;
     }
     let focused = !button.disabled && ctx.focused_node == Some(node.id);
     // A Breadcrumb link is a plain link: it takes the browser's own outline.
     // Another button in a Breadcrumb keeps the Button's ring.
-    let plain_link = variant == ThemeButtonVariant::Link
-        && link
-        && node
-            .parent
-            .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
     if focused && sized.is_some() && !plain_link && !invalid {
-        stroke_color = if attribute(ctx.tree, node.id, "data-focus-border") == Some("ring") {
-            theme.tokens.primary_ring
-        } else {
-            style.focus_ring_color
+        let ring_border = attribute(ctx.tree, node.id, "data-focus-border") == Some("ring");
+        let border = |own: Color| {
+            if ring_border {
+                theme.tokens.primary_ring
+            } else {
+                own
+            }
         };
+        stroke_color = border(style.focus_ring_color);
+        if let Some((raw, focus_border)) = &mut raw {
+            raw.border = border(*focus_border);
+        }
     }
-    let ring = if invalid {
+    let mut ring = if invalid {
         Some(sized_invalid_ring(theme, button.variant.as_str(), link))
     } else if focused && sized.is_some() {
         Some(sized_focus_ring(
@@ -9246,24 +9360,92 @@ fn render_button(
     } else {
         None
     };
+    let pressed = !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id);
+    let press = if pressed {
+        press_offset(ctx.tree, node.id, link)
+    } else {
+        0.0
+    };
+    let mut shift = press;
+    let mut ring_width = crate::components::FOCUS_RING_HALO_WIDTH_PX;
+    let mut moving_border = None;
+    // A disabled day is faded as a whole, at once.
+    if let Some((mut wanted, _)) = raw.filter(|_| !(calendar_day && button.disabled)) {
+        if let Some(ring) = ring {
+            (wanted.ring, wanted.ring_width) = (ring, ring_width);
+        }
+        let mut motion = ctx.registry.transitions.borrow_mut();
+        let shown = button_motion::paints(&mut motion, ctx.tree, node.id, link, wanted);
+        shift = button_motion::press(&mut motion, ctx.tree, node.id, link, press);
+        let (under, space) = (ctx.current_background, ctx.blend_space);
+        let dim = |color: Color| {
+            if button.disabled {
+                disabled_dim(color, under, under, space)
+            } else {
+                color
+            }
+        };
+        if let Some(paint) = shown.fill {
+            base_fill = button_motion::composite(paint, under, space);
+            fill = dim(base_fill);
+            solid = sized.is_some() && paint.a >= OPAQUE;
+        }
+        if let Some(paint) = shown.border {
+            base_stroke = button_motion::composite(paint, under, space);
+            stroke_color = if button.disabled {
+                let visible = composite_over(base_fill, under, space);
+                disabled_stroke_color(
+                    base_stroke,
+                    base_fill,
+                    visible,
+                    under,
+                    space,
+                    StrokeDrawShape::Combined,
+                )
+            } else {
+                base_stroke
+            };
+        }
+        if let Some(paint) = shown.label {
+            let translucent = paint.a < 1.0
+                && ctx
+                    .tree
+                    .presentation::<mikui_style::element::Foreground>(node.id)
+                    .is_some();
+            base_label = if translucent {
+                let ground = crate::theme::srgb_over(base_fill, under);
+                crate::theme::srgb_over(paint, ground)
+            } else {
+                paint
+            };
+            label_color = if button.disabled {
+                let visible = composite_over(base_fill, under, space);
+                disabled_dim(base_label, visible, under, space)
+            } else {
+                base_label
+            };
+        }
+        // A ring that is fully gone paints nothing.
+        ring = (shown.ring_width > 0.0 && shown.ring.a > 0.0).then_some(shown.ring);
+        ring_width = shown.ring_width;
+        moving_border = shown.border_under_ring;
+    }
     // A segment of a Button Group shares its edges with the next one.
     let alone = sized.is_some() && !grouped && !calendar_day && bubble.is_none() && !edges.joined();
     // A browser paints the ring under the border too where the fill is opaque.
     let under_ring = ring.filter(|_| alone && solid && (invalid || !plain_link));
     if let Some(ring) = under_ring {
-        let border = if invalid {
-            sized_invalid_border(theme, button.variant.as_str(), link)
-        } else {
-            stroke_color
+        let border = match moving_border {
+            Some(paint) if ctx.current_background.a >= 1.0 => paint,
+            None if invalid => sized_invalid_border(theme, button.variant.as_str(), link),
+            _ => stroke_color,
         };
         let border = border_over_ring(border, ring, ctx.current_background);
         (stroke_color, base_stroke) = (border, border);
     }
     let hit_rect = rect;
     let mut rect = rect;
-    if !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id) {
-        rect.origin.y += press_offset(ctx.tree, node.id, link);
-    }
+    rect.origin.y += shift;
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
     // chrome into an offscreen layer instead of baking a dimmed color
@@ -9425,8 +9607,8 @@ fn render_button(
         // to grow; nothing about where the button's own chrome is drawn
         // does.
         let mut bounds = rect.union(label_rect);
-        if invalid {
-            bounds = bounds.union(rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX));
+        if ring.is_some() {
+            bounds = bounds.union(rect.expand(ring_width));
         }
         ctx.scene.push_layer(bounds);
     }
@@ -9455,7 +9637,7 @@ fn render_button(
         && !grouped
         && !calendar_day
         && bubble.is_none()
-        && (base_stroke.a <= 0.0 || focused || invalid || (alone && base_stroke.a < 1.0));
+        && (base_stroke.a <= 0.0 || focused || ring.is_some() || (alone && base_stroke.a < 1.0));
     // Without a layer or group opacity, what is disabled is faded here.
     let faded = button.disabled && !use_layer && !use_shader_group_opacity;
     let under = ctx.current_background;
@@ -9487,7 +9669,14 @@ fn render_button(
     let paint_ring = |scene: &mut Scene| match ring {
         Some(ring) if plain_link && !invalid => emit_link_outline(scene, rect, ring),
         Some(ring) => {
-            crate::components::emit_halo(scene, rect, corner_radii, under_width, ring);
+            crate::components::emit_halo_of(
+                scene,
+                rect,
+                corner_radii,
+                ring_width,
+                under_width,
+                ring,
+            );
         }
         None => {}
     };
@@ -9606,18 +9795,24 @@ fn render_button(
             rect.origin.x + (rect.size.width - content_width) / 2.0 + bias
         };
         let text_x = content_x + left;
+        // Snapped to device pixels where it rests, and moved from there.
+        let adorn = |x: f32| {
+            let ratio = ctx.registry.device_pixel_ratio;
+            if shift == press {
+                parts.adornment_rect(x, rect, ratio)
+            } else {
+                let mut at = parts.adornment_rect(x, hit_rect, ratio);
+                at.origin.y += shift;
+                at
+            }
+        };
         if let Some(indicator) = indicator {
             let x = if rtl {
                 content_x + content_width - parts.metrics.icon as f32
             } else {
                 content_x
             };
-            icon::render_document(
-                &indicator,
-                ctx.scene,
-                parts.adornment_rect(x, rect, ctx.registry.device_pixel_ratio),
-                text_color,
-            );
+            icon::render_document(&indicator, ctx.scene, adorn(x), text_color);
         }
         if !button.label.is_empty() {
             let link_hovered = !button.disabled
@@ -9670,7 +9865,7 @@ fn render_button(
             } else {
                 text_x + parts.label_width + parts.metrics.gap as f32
             };
-            let icon_rect = parts.adornment_rect(icon_x, rect, ctx.registry.device_pixel_ratio);
+            let icon_rect = adorn(icon_x);
             if details.loading == Some(position) {
                 crate::components::spinner::paint(ctx, icon_rect, text_color);
             } else if let Some(icon) = icon {
