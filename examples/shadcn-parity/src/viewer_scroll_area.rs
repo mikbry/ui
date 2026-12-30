@@ -62,6 +62,7 @@ fn horizontal_demo() -> ScrollArea {
     );
     ScrollArea::new()
         .class("w-full max-w-96 shrink-0 rounded-md border whitespace-nowrap")
+        .horizontal_scrollbar()
         .child(gallery)
 }
 

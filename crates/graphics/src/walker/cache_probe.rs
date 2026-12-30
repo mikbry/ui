@@ -187,6 +187,8 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
                 layouts: Vec::new(),
                 scroll_offsets: HashMap::new(),
                 scroll_content_lens: HashMap::new(),
+                scroll_offsets_x: HashMap::new(),
+                scroll_content_widths: HashMap::new(),
                 scroll_viewports: HashMap::new(),
                 select_lists: Vec::new(),
             };

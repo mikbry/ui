@@ -295,14 +295,16 @@ impl Output {
         let mut previous = self.classes.borrow_mut();
         let next = node.class.raw();
         if *previous != next {
-            let classes = self.element.class_list();
-            for class in previous.split_whitespace() {
-                if !next.split_whitespace().any(|token| token == class) {
-                    classes.remove_1(class)?;
+            if !super::scroll_area::change_class(&self.element, &previous, next)? {
+                let classes = self.element.class_list();
+                for class in previous.split_whitespace() {
+                    if !next.split_whitespace().any(|token| token == class) {
+                        classes.remove_1(class)?;
+                    }
                 }
-            }
-            for class in next.split_whitespace() {
-                classes.add_1(class)?;
+                for class in next.split_whitespace() {
+                    classes.add_1(class)?;
+                }
             }
             next.clone_into(&mut previous);
         }
@@ -535,6 +537,7 @@ impl Panel {
         let parts = element.children();
         let scrolled: Vec<_> = (0..parts.length())
             .filter_map(|index| parts.item(index))
+            .map(|part| super::scroll_area::children_holder(&part))
             .map(|part| (part.scroll_top(), part))
             .collect();
         let style = self.element.style();
@@ -2101,7 +2104,11 @@ impl Router {
             return;
         };
         if origin
-            .closest("button, input, select, textarea, a[href], label, [contenteditable=true]")
+            // A Scroll Area's bar has its own drag.
+            .closest(
+                "button, input, select, textarea, a[href], label, [contenteditable=true], \
+                 [data-slot=scroll-area-scrollbar]",
+            )
             .ok()
             .flatten()
             .is_some_and(|control| panel.element.contains(Some(&control)))

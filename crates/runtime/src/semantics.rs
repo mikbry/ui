@@ -247,6 +247,9 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
         }
         _ => access_semantics(node),
     };
+    if let Some(label) = tree.presentation::<crate::view_geometry::ScrollAreaLabel>(node.id) {
+        semantics.name = Some(label.0.clone());
+    }
     if semantics.role != AccessRole::Generic {
         if let Some(name) = explicit_accessible_name(tree, node.id) {
             semantics.name = Some(name.to_owned());
@@ -597,6 +600,19 @@ mod tests {
     use crate::props::{ButtonVariant, TextVariant};
     use crate::tree::AppTree;
     use crate::view_geometry::ElementAttributes;
+
+    #[test]
+    fn a_scroll_area_is_named_by_its_label_only() {
+        use crate::view_geometry::ScrollAreaLabel;
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let semantics = |tree: &AppTree| tree_access_semantics(tree, tree.get(area).unwrap());
+        assert_eq!(semantics(&tree).role, AccessRole::ScrollView);
+        assert_eq!(semantics(&tree).name, None);
+        tree.set_presentation(area, ScrollAreaLabel("Notes".into()));
+        assert_eq!(semantics(&tree).role, AccessRole::ScrollView);
+        assert_eq!(semantics(&tree).name.as_deref(), Some("Notes"));
+    }
 
     #[test]
     fn a_declared_alert_role_is_kept_on_a_component_element() {

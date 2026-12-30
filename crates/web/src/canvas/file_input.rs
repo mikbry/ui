@@ -123,7 +123,8 @@ impl CanvasApp {
                 let hit = hits
                     .iter()
                     .find(|hit| hit.node == node.id && hit.rect == layout.rect);
-                Some((node, field, hit))
+                let bars: Vec<Rect> = self.scroll_model().tracks_over(node.id).collect();
+                Some((node, field, hit, bars))
             })
             .collect::<Vec<_>>();
         let layer = &mut self.files.layer;
@@ -147,7 +148,7 @@ impl CanvasApp {
         let Some(parent) = self.canvas.parent_node() else {
             return;
         };
-        for (node, field, hit) in entries {
+        for (node, field, hit, bars) in entries {
             let layer = if let Some(layer) = layer.as_ref() {
                 layer
             } else {
@@ -189,6 +190,8 @@ impl CanvasApp {
             else {
                 continue;
             };
+            // A bar painted over the input keeps its own strip.
+            let visible = bars.into_iter().fold(visible, beside);
             if self.confirm_dialog.is_open()
                 || self.dropdowns.covers_link(visible)
                 || !self.overlay.allows_anchor(tree, node.id, visible)
@@ -345,6 +348,25 @@ impl Drop for FileInput {
         }
         self.element.remove();
     }
+}
+
+/// `rect` without the strip of a bar along one of its edges.
+fn beside(mut rect: Rect, bar: Rect) -> Rect {
+    let shared = rect.intersect(bar);
+    if shared.size.width <= 0.0 || shared.size.height <= 0.0 {
+        return rect;
+    }
+    if bar.size.height > bar.size.width {
+        if bar.center().x > rect.center().x {
+            rect.size.width = shared.origin.x - rect.origin.x;
+        } else {
+            rect.size.width = rect.width_end() - shared.width_end();
+            rect.origin.x = shared.width_end();
+        }
+    } else {
+        rect.size.height = shared.origin.y - rect.origin.y;
+    }
+    rect
 }
 
 fn positioned(hit: &HitTestEntry, visible: Rect, left: f64, top: f64) -> String {

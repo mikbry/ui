@@ -552,18 +552,14 @@ mod tests {
 
     fn scroll_thumb_center(app: &WgpuApp, area: NodeId) -> Point {
         let frame = app.scroll_viewports[&area];
-        crate::components::scroll_area_regions(
-            frame.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            frame.corner_radius,
-            &crate::scroll::ScrollState::new(
-                app.scroll_content_lens[&area],
-                frame.rect.size.height,
-            ),
-            app.theme.scrollbar().min_thumb_len,
-        )
-        .thumb_rect
-        .center()
+        let state =
+            crate::scroll::ScrollState::new(app.scroll_content_lens[&area], frame.rect.size.height);
+        let core = app.core.as_ref().expect("app built with a tree").borrow();
+        crate::components::AreaBar::of(core.tree(), area)
+            .lay(frame, &state, app.theme.scrollbar().min_thumb_len)
+            .regions
+            .thumb_rect
+            .center()
     }
 
     #[test]

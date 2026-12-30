@@ -57,7 +57,7 @@ async function verifyDom(cdp, host) {
     })()`);
     assert.deepEqual(spacing, { gap: `${pixels}px`, inset: pixels, value: 'local@example.com', label: 'true' }, host);
   }
-  const scroll = `[...document.querySelectorAll('[data-slot=card]')][3].querySelector('.scroll-area, .overflow-y-scroll')`;
+  const scroll = `[...document.querySelectorAll('[data-slot=card]')][3].querySelector('.scroll-area-viewport, .overflow-y-scroll')`;
   const scrolled = await evaluate(cdp, `(() => {
     const box = ${scroll};
     box.scrollTop = box.scrollHeight;

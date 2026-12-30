@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Scroll Area with both bars</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="./dist/reference.css">
+    <style>
+      :is([data-example=padded], [data-example=deep]) [data-slot=scroll-area-viewport] { padding: 1rem }
+    </style>
+    <script>
+      const dark = new URLSearchParams(location.search).get("theme") === "dark"
+      document.documentElement.classList.toggle("dark", dark)
+    </script>
+    <script type="module" src="../dist/scroll-area-both.js"></script>
+  </head>
+  <body>
+    <main></main>
+  </body>
+</html>

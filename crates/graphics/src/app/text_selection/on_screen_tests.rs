@@ -1730,7 +1730,9 @@ fn a_shift_press_after_a_row_left_and_came_back() {
         scroll(&mut w, area, 480.0);
         suffix.set(changed);
         scroll(&mut w, area, 0.0);
-        let to = w.end(&format!("row 2{changed}"));
+        // Left of the scroll bar, which takes its own presses.
+        let end = w.end(&format!("row 2{changed}"));
+        let to = crate::types::Point::new(end.x - 10.0, end.y);
         w.app.shift_held = true;
         w.click(to);
         assert_eq!(w.selected().as_deref(), selected, "{changed:?}");

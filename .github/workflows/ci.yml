@@ -1093,6 +1093,12 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
         run: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
+      - name: Run the Scroll Area tests inside the library in the browser
+        env:
+          WASM_BINDGEN_USE_BROWSER: "1"
+        run: |
+          wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
+          wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 
   shadcn-parity-tools:
     # The tests of the parity tools that need no build and no browser, so that

@@ -10,7 +10,7 @@ use mikui_core::components::select::{
 };
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 
-use crate::components::{scroll_area_regions, ScrollAreaViewport};
+use crate::components::{AreaBar, ScrollAreaViewport};
 use crate::scroll::ScrollState;
 use crate::types::{Point, Rect};
 use crate::walker::select_list::{arrow_rect, arrows};
@@ -69,6 +69,7 @@ struct Arrow {
 /// scroll area.
 pub struct ListThumb {
     viewport: NodeId,
+    bar: AreaBar,
     state: ScrollState,
 }
 
@@ -93,23 +94,22 @@ impl ListThumb {
         if !state.is_scrollable() {
             return None;
         }
-        let regions = scroll_area_regions(
-            area.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            area.corner_radius,
-            &state,
-            min_len,
-        );
-        if !crate::types::rect_contains(regions.thumb_rect, point) {
+        let bar = AreaBar::of(tree, viewport);
+        let laid = bar.lay(*area, &state, min_len);
+        let thumb = laid.regions.thumb_rect;
+        if !crate::types::rect_contains(thumb, point) {
             return None;
         }
-        let top = regions.track_rect.origin.y;
         state.begin_drag(
-            point.y - top,
-            regions.thumb_rect.origin.y - top,
-            regions.thumb_rect.size.height,
+            point.y - laid.rail_start,
+            thumb.origin.y - laid.rail_start,
+            thumb.size.height,
         );
-        Some(Self { viewport, state })
+        Some(Self {
+            viewport,
+            bar,
+            state,
+        })
     }
 
     /// Scroll with the pointer at `point`. Returns whether the list is still
@@ -128,17 +128,11 @@ impl ListThumb {
             return false;
         };
         self.state.set_extent(content, area.rect.size.height);
-        let regions = scroll_area_regions(
-            area.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            area.corner_radius,
-            &self.state,
-            min_len,
-        );
+        let laid = self.bar.lay(*area, &self.state, min_len);
         self.state.drag_to(
-            regions.track_rect.size.height,
-            regions.thumb_rect.size.height,
-            point.y - regions.track_rect.origin.y,
+            laid.rail_len,
+            laid.regions.thumb_rect.size.height,
+            point.y - laid.rail_start,
         );
         frame.offsets.insert(self.viewport, self.state.offset());
         true

@@ -470,6 +470,19 @@ impl Comboboxes {
             })
     }
 
+    /// Whether an open popup is painted at `point`.
+    pub(super) fn covers(&self, point: Point) -> bool {
+        self.popup
+            .is_some_and(|(_, rect)| mikui_graphics::rect_contains(rect, point))
+    }
+
+    /// Closes the open popup and leaves the focus where it is.
+    pub(super) fn dismiss(&mut self, tree: &mut AppTree) {
+        if let Some((editor, _)) = self.popup {
+            self.act(tree, editor, Interaction::Dismiss);
+        }
+    }
+
     pub(super) fn press(&mut self, cursor: Point, pointer: i32) -> bool {
         if self.press.is_some() {
             return true;

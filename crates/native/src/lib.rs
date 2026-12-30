@@ -116,10 +116,10 @@ pub mod appkit {
         AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityEditor,
         AccessibilityExtras, AccessibilityGeneration, AccessibilityNode, AccessibilityRole,
         AccessibilityTextRequest, AccessibilityValue, AppKitApplication, AppKitCommand,
-        AppKitCommandAttachment, AppKitContentView, AppKitEvent, AppKitEventRef, AppKitTextCaret,
-        AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
-        AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
+        AppKitCommandAttachment, AppKitContentView, AppKitEvent, AppKitEventRef,
+        AppKitRetainedEvent, AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus,
+        AppKitTextGeneration, AppKitTextInputError, AppKitTextInputSession, AppKitTextState,
+        AppKitTextVersion, AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
     };
     pub use crate::macos::{
         __debug_private_pasteboard_round_trip, pasteboard_text, set_cursor, set_pasteboard_text,

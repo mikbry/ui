@@ -6,7 +6,7 @@
 mod appkit {
     use mikui_core::components::input_otp::InputOtp;
     use mikui_core::components::{
-        AlertDialog, Combobox, Mikui, ScrollArea, TextField, TextFieldKind, Textarea,
+        AlertDialog, Button, Combobox, Mikui, ScrollArea, TextField, TextFieldKind, Textarea,
     };
     use mikui_core::platform::{apply_composition, CompositionEvent};
     use mikui_graphics::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
@@ -1114,7 +1114,58 @@ mod appkit {
         println!("macos_text_access: a slotted one-time code, passed");
     }
 
+    /// A turn's input and frame, as the owner runs them: a press is applied, one
+    /// for a changed tree is refused, and a focus that stays is not announced
+    /// again.
+    fn a_press_is_applied_and_focus_is_announced_once() {
+        let window = window();
+        let presses = Rc::new(std::cell::Cell::new(0));
+        let count = presses.clone();
+        let mut page = Page::new(&window, |_| {
+            Mikui::new()
+                .child(Button::new("Go").on_press(move || count.set(count.get() + 1)))
+                .child(TextField::new("one").accessible_name("Name"))
+        });
+        let focus_announced = || {
+            POSTED.with(|posted| {
+                let posted = posted.borrow();
+                let focus = posted
+                    .iter()
+                    .filter(|(_, name)| name == "AXFocusedUIElementChanged");
+                focus.count()
+            })
+        };
+        unsafe {
+            let yes = Bool::from(true);
+            pass::<_, ()>(page.element("Name"), c"setAccessibilityFocused:", yes);
+        }
+        assert!(page.turn().action_applied);
+        assert_eq!(focus_announced(), 1, "the focus moved");
+        page.forget();
+        page.turn();
+        page.turn();
+        assert_eq!(focus_announced(), 0, "it did not");
+
+        let _: Bool = unsafe { query(page.element("Go"), c"accessibilityPerformPress") };
+        assert!(page.turn().action_applied);
+        assert_eq!(presses.get(), 1);
+
+        let _: Bool = unsafe { query(page.element("Go"), c"accessibilityPerformPress") };
+        let button = page.node(0);
+        assert!(page
+            .core
+            .borrow_mut()
+            .tree_mut()
+            .set_button_label(button, "Stop"));
+        assert!(!page.turn().action_applied);
+        assert_eq!(presses.get(), 1);
+        page.element("Stop");
+        page.finish();
+        println!("macos_text_access: press and focus announcements, passed");
+    }
+
     pub fn run() {
+        a_press_is_applied_and_focus_is_announced_once();
         each_editor_takes_a_value_a_range_and_a_selected_text();
         a_closed_combobox_filters_and_opens();
         a_slotted_code_is_written();

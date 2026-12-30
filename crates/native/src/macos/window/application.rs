@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 type Cf = *const c_void;
 
@@ -57,8 +58,25 @@ extern "C" {
     ) -> Cf;
     fn CFRunLoopAddObserver(run_loop: Cf, observer: Cf, mode: Cf);
     fn CFRunLoopObserverInvalidate(observer: Cf);
+    fn CFAbsoluteTimeGetCurrent() -> f64;
+    fn CFRunLoopTimerCreate(
+        allocator: Cf,
+        fire_date: f64,
+        interval: f64,
+        flags: usize,
+        order: isize,
+        callback: unsafe extern "C" fn(Cf, Id),
+        context: *mut c_void,
+    ) -> Cf;
+    fn CFRunLoopAddTimer(run_loop: Cf, timer: Cf, mode: Cf);
+    fn CFRunLoopTimerSetNextFireDate(timer: Cf, fire_date: f64);
+    fn CFRunLoopTimerInvalidate(timer: Cf);
     fn CFRelease(object: Cf);
 }
+
+/// Seconds no timer lives to see. A timer that does not repeat is gone once it
+/// fires, so the run's timer repeats this far apart and is moved instead.
+const NEVER: f64 = 1.0e10;
 
 /// Borrow of one NSEvent, valid only before AppKit dispatch.
 pub struct AppKitEventRef<'event>(&'event Id);
@@ -68,6 +86,42 @@ impl AppKitEventRef<'_> {
     pub fn snapshot(&self, session: &AppKitInputSession<'_>) -> Option<AppKitInputSnapshot> {
         // SAFETY: constructed only inside NSWindow.sendEvent: on main.
         unsafe { session.snapshot(*self.0) }
+    }
+
+    /// Keep the event beyond its dispatch.
+    pub fn retain(&self) -> AppKitRetainedEvent {
+        // SAFETY: the event is alive during dispatch; `drop` balances this.
+        unsafe { AppKitRetainedEvent(send0(*self.0, sel("retain"))) }
+    }
+}
+
+/// One NSEvent with its own reference. It stays on the main thread.
+///
+/// ```compile_fail
+/// fn send<T: Send>() {}
+/// send::<mikui_native::appkit::AppKitRetainedEvent>();
+/// ```
+pub struct AppKitRetainedEvent(Id);
+
+impl AppKitRetainedEvent {
+    /// As [`AppKitEventRef::snapshot`].
+    pub fn snapshot(&self, session: &AppKitInputSession<'_>) -> Option<AppKitInputSnapshot> {
+        // SAFETY: retained, and the type cannot leave the main thread.
+        unsafe { session.snapshot(self.0) }
+    }
+}
+
+impl Drop for AppKitRetainedEvent {
+    fn drop(&mut self) {
+        // SAFETY: the reference `retain` took.
+        unsafe { send0::<()>(self.0, sel("release")) }
+    }
+}
+
+impl std::fmt::Debug for AppKitRetainedEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppKitRetainedEvent")
+            .finish_non_exhaustive()
     }
 }
 
@@ -138,6 +192,12 @@ impl AppKitWake {
     #[doc(hidden)]
     pub fn __debug_is_waiting(&self) -> bool {
         unsafe { CFRunLoopIsWaiting(CFRunLoopGetMain()) != 0 }
+    }
+
+    /// Wake the main loop without asking for a redraw. Returns false after
+    /// teardown.
+    pub fn wake(&self) -> bool {
+        self.signal(false)
     }
 
     /// Wake the main loop for one redraw. Returns false after teardown.
@@ -213,6 +273,7 @@ impl AppKitApplication {
             window,
             callback: RefCell::new(&mut callback),
             wake: &self.wake,
+            timer: Cell::new(ptr::null()),
             stopped: Cell::new(false),
             panic: Cell::new(None),
         };
@@ -278,6 +339,28 @@ impl AppKitWindow {
         }
     }
 
+    /// Have the standalone loop take a turn at `at`, with no redraw request,
+    /// also while a menu is open or the window is resized. One time is
+    /// pending: this replaces it, and `None` clears it. Call on the main
+    /// thread inside the run; a no-op outside it.
+    pub fn wake_at(&self, at: Option<Instant>) {
+        if let Some(driver) = self.events.driver.get() {
+            // SAFETY: as in `wake_for_retry`.
+            let driver = unsafe { &*driver.0.cast::<Driver<'_>>() };
+            let delay = at.map_or(NEVER, |at| {
+                at.saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    .min(NEVER)
+            });
+            unsafe {
+                CFRunLoopTimerSetNextFireDate(
+                    driver.timer.get(),
+                    CFAbsoluteTimeGetCurrent() + delay,
+                );
+            }
+        }
+    }
+
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()
@@ -289,6 +372,8 @@ struct Driver<'a> {
     window: &'a AppKitWindow,
     callback: RefCell<&'a mut dyn FnMut(AppKitEvent<'_>)>,
     wake: &'a AppKitWake,
+    /// The run's one timer, while it is registered.
+    timer: Cell<Cf>,
     stopped: Cell<bool>,
     panic: Cell<Option<Box<dyn std::any::Any + Send>>>,
 }
@@ -342,9 +427,13 @@ unsafe extern "C" fn before_waiting(_: Cf, _: usize, info: Id) {
     DriverRef(info).deliver(AppKitEvent::BeforeWaiting);
 }
 
+// The wake itself is the effect: the observer runs before the loop sleeps again.
+unsafe extern "C" fn timer_fired(_: Cf, _: Id) {}
+
 struct Registration<'a> {
     window: &'a AppKitWindow,
     observer: Cf,
+    timer: Cf,
 }
 
 impl<'a> Registration<'a> {
@@ -367,8 +456,24 @@ impl<'a> Registration<'a> {
                 CFRunLoopObserverCreate(ptr::null(), 1 << 5, 1, 0, before_waiting, &mut context);
             assert!(!observer.is_null());
             CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+            let timer = CFRunLoopTimerCreate(
+                ptr::null(),
+                CFAbsoluteTimeGetCurrent() + NEVER,
+                NEVER,
+                0,
+                0,
+                timer_fired,
+                ptr::null_mut(),
+            );
+            assert!(!timer.is_null());
+            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+            driver.timer.set(timer);
             window.events.driver.set(Some(DriverRef(info)));
-            Self { window, observer }
+            Self {
+                window,
+                observer,
+                timer,
+            }
         }
     }
 }
@@ -379,6 +484,8 @@ impl Drop for Registration<'_> {
         unsafe {
             CFRunLoopObserverInvalidate(self.observer);
             CFRelease(self.observer);
+            CFRunLoopTimerInvalidate(self.timer);
+            CFRelease(self.timer);
         }
     }
 }

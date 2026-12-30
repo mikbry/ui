@@ -287,7 +287,7 @@ impl WgpuApp {
 
     pub(super) fn page_hover(&self, scale: f64) -> Option<NodeId> {
         // Nothing is hovered while a drag selects text.
-        if self.over_toast() || self.dragging_text() {
+        if self.over_toast() || self.dragging_text() || self.on_scroll_bar(scale) {
             return None;
         }
         self.pointer.hovered(&self.hit_tests, scale)

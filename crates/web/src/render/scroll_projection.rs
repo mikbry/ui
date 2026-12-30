@@ -50,7 +50,7 @@ pub(super) fn wire(
     };
     let missing = || JsValue::from_str("Missing scroll projection element");
     let resolve = |&target| descendant(tree, id, root, target).ok_or_else(missing);
-    let area = resolve(&binding.viewport)?;
+    let area = super::scroll_area::children_holder(&resolve(&binding.viewport)?);
     let content = resolve(&binding.content)?;
     let items = binding
         .items

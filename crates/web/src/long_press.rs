@@ -45,7 +45,17 @@ impl LongPress {
             }
             let blocked = gesture.borrow_mut().take().is_some();
             let (x, y) = (f64::from(event.client_x()), f64::from(event.client_y()));
-            if blocked || !event.is_primary() || !allowed(x, y) {
+            // A Scroll Area's bar has its own drag.
+            let on_bar = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .and_then(|target| {
+                    target
+                        .closest("[data-slot=scroll-area-scrollbar]")
+                        .ok()
+                        .flatten()
+                });
+            if blocked || on_bar.is_some() || !event.is_primary() || !allowed(x, y) {
                 return;
             }
             let Some(window) = web_sys::window() else {
@@ -115,6 +125,49 @@ impl Drop for LongPress {
             let _ = self
                 .target
                 .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use super::LongPress;
+    use std::{cell::Cell, rc::Rc};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_test::*;
+
+    #[wasm_bindgen_test]
+    async fn a_hold_on_a_scroll_bar_opens_nothing() {
+        let document = crate::utils::document();
+        let target = document.create_element("div").unwrap();
+        let bar = document.create_element("div").unwrap();
+        bar.set_attribute("data-slot", "scroll-area-scrollbar")
+            .unwrap();
+        target.append_child(&bar).unwrap();
+        let opened = Rc::new(Cell::new(0));
+        let count = opened.clone();
+        let _press = LongPress::new(
+            target.clone().into(),
+            |_, _| true,
+            move |_, _, _| count.set(count.get() + 1),
+        )
+        .unwrap();
+        for (element, expected) in [(bar, 0), (target, 1)] {
+            let init = web_sys::PointerEventInit::new();
+            init.set_bubbles(true);
+            init.set_is_primary(true);
+            init.set_pointer_type("touch");
+            let down =
+                web_sys::PointerEvent::new_with_event_init_dict("pointerdown", &init).unwrap();
+            element.dispatch_event(down.unchecked_ref()).unwrap();
+            let held = js_sys::Promise::new(&mut |resolve, _| {
+                web_sys::window()
+                    .unwrap()
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 600)
+                    .unwrap();
+            });
+            wasm_bindgen_futures::JsFuture::from(held).await.unwrap();
+            assert_eq!(opened.get(), expected);
         }
     }
 }
