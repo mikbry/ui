@@ -1725,7 +1725,7 @@ fn natural_width(
         }
         NodeKind::TextField(f) => {
             measure
-                .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
+                .measure_text_field_leaf(tree, node.id, &f.value, &f.placeholder, &node.resolved)
                 .size
                 .width
         }

@@ -162,6 +162,20 @@ pub trait LeafMeasure {
         max_width_px: Option<f32>,
     ) -> Measured;
 
+    /// The max-content measure of a text field, for a host whose field has
+    /// text of its own, which `style` does not tell.
+    fn measure_text_field_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+    ) -> Measured {
+        let _ = (tree, id);
+        self.measure_text_field(value, placeholder, style, None)
+    }
+
     /// The narrowest a text field may shrink to, for a backend whose field
     /// cannot go below its content. `None` leaves the layout's own floor.
     fn text_field_min_width(&self, _field: &TextFieldProps, _style: &ResolvedStyle) -> Option<f32> {

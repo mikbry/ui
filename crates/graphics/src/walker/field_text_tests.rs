@@ -285,3 +285,37 @@ fn a_disabled_editor_is_half_and_a_disabled_combobox_a_quarter() {
         assert_eq!(paint.placeholder.unwrap().color, muted.multiply_alpha(0.25));
     }
 }
+
+#[test]
+fn a_content_sized_field_is_measured_with_the_text_it_paints() {
+    const VALUE: &str = "a value that is long enough to see";
+    let width_of = |core: Mikui, viewport: f32| {
+        let id = editors(core.tree())[0];
+        let (out, _) = walk(core.tree(), viewport, None);
+        let hit = out.hit_tests.iter().find(|hit| hit.node == id).unwrap();
+        hit.rect.size.width
+    };
+    let row = |container: &str, class: &str| {
+        Mikui::new().child(
+            View::new()
+                .class(format!("flex items-center {container}"))
+                .child(TextField::new(VALUE).class(class)),
+        )
+    };
+    let plain = width_of(row("", ""), 840.0);
+    assert!(width_of(row("", "text-4xl"), 840.0) > plain * 1.5);
+    assert_eq!(width_of(row("text-4xl", ""), 840.0), plain);
+}
+
+#[test]
+fn a_grouped_textarea_has_the_height_of_its_lines() {
+    let height = |viewport: f32| {
+        let core = Mikui::new().child(InputGroup::textarea(Textarea::new("").rows(3)));
+        let id = editors(core.tree())[0];
+        let (out, _) = walk(core.tree(), viewport, None);
+        let hit = out.hit_tests.iter().find(|hit| hit.node == id).unwrap();
+        hit.rect.size.height
+    };
+    // Three lines, each 4px taller below the breakpoint.
+    assert_eq!(height(600.0) - height(840.0), 12.0);
+}

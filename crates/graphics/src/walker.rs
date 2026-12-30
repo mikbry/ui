@@ -1306,6 +1306,65 @@ impl WgpuLeafMeasure<'_> {
     }
 }
 
+impl WgpuLeafMeasure<'_> {
+    fn text_field_measure(
+        &self,
+        text_style: TextStyle,
+        value: &str,
+        placeholder: &str,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let input_style = self.theme.input_for_viewport(false, self.viewport_width);
+        let height = self.theme.tokens.spacing.input_height;
+        match max_width_px {
+            Some(width) => Measured::new(width, height),
+            None => {
+                // #437: measure against the painted `text_style`'s own
+                // font size/line-height, not a `TextVariant`-derived one —
+                // `render_text_field` never reads `_style`'s resolved
+                // weight *or* `TextVariant::Body`'s flat (viewport-
+                // independent) 16px at all, it always paints at
+                // `WgpuTheme::input_for_viewport`'s own resolved
+                // `text_style`, so measuring against anything else is
+                // exactly the "measured box disagrees with painted font
+                // size" bug this issue exists to close (pre-#437, this
+                // measured a fixed `TextVariant::Body` size — 16px,
+                // unrelated to `WgpuTheme::input`'s 14px `md:text-sm` —
+                // regardless of viewport). Regular weight, same reasoning
+                // as `measure_button`'s fixed `Medium` above: the paint
+                // path never resolves a weight from `_style` either.
+                let value_width = self
+                    .measure_sized_text(
+                        value,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
+                    .size
+                    .width;
+                let placeholder_width = self
+                    .measure_sized_text(
+                        placeholder,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
+                    .size
+                    .width;
+                let content_width = value_width.max(placeholder_width);
+                Measured::new(
+                    content_width + input_style.padding.left + input_style.padding.right,
+                    height,
+                )
+            }
+        }
+    }
+}
+
 impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn balanced_wrap_width(
         &self,
@@ -1489,55 +1548,29 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         _style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let input_style = self.theme.input_for_viewport(false, self.viewport_width);
-        let height = self.theme.tokens.spacing.input_height;
-        match max_width_px {
-            Some(width) => Measured::new(width, height),
-            None => {
-                // #437: measure against `input_style.text_style`'s own
-                // font size/line-height, not a `TextVariant`-derived one —
-                // `render_text_field` never reads `_style`'s resolved
-                // weight *or* `TextVariant::Body`'s flat (viewport-
-                // independent) 16px at all, it always paints at
-                // `WgpuTheme::input_for_viewport`'s own resolved
-                // `text_style`, so measuring against anything else is
-                // exactly the "measured box disagrees with painted font
-                // size" bug this issue exists to close (pre-#437, this
-                // measured a fixed `TextVariant::Body` size — 16px,
-                // unrelated to `WgpuTheme::input`'s 14px `md:text-sm` —
-                // regardless of viewport). Regular weight, same reasoning
-                // as `measure_button`'s fixed `Medium` above: the paint
-                // path never resolves a weight from `_style` either.
-                let text_style = input_style.text_style;
-                let value_width = self
-                    .measure_sized_text(
-                        value,
-                        text_style.font_size_px,
-                        text_style.line_height_px,
-                        TextAlign::Start,
-                        None,
-                        crate::types::FontWeight::Regular,
-                    )
-                    .size
-                    .width;
-                let placeholder_width = self
-                    .measure_sized_text(
-                        placeholder,
-                        text_style.font_size_px,
-                        text_style.line_height_px,
-                        TextAlign::Start,
-                        None,
-                        crate::types::FontWeight::Regular,
-                    )
-                    .size
-                    .width;
-                let content_width = value_width.max(placeholder_width);
-                Measured::new(
-                    content_width + input_style.padding.left + input_style.padding.right,
-                    height,
-                )
-            }
+        let text = self
+            .theme
+            .input_for_viewport(false, self.viewport_width)
+            .text_style;
+        self.text_field_measure(text, value, placeholder, max_width_px)
+    }
+
+    fn measure_text_field_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        _style: &ResolvedStyle,
+    ) -> Measured {
+        let mut text = self
+            .theme
+            .input_for_viewport(false, self.viewport_width)
+            .text_style;
+        if let Some(node) = tree.get(id) {
+            input_group::own_text(tree, node, self.viewport_width, &mut text);
         }
+        self.text_field_measure(text, value, placeholder, None)
     }
 
     /// Mirrors `bridge.rs::builtins::BadgeRenderer`'s own `width`/`height`
@@ -2413,6 +2446,18 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
     ) -> Measured {
         self.leaf
             .measure_text_field(value, placeholder, style, max_width_px)
+    }
+
+    fn measure_text_field_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+    ) -> Measured {
+        self.leaf
+            .measure_text_field_leaf(tree, id, value, placeholder, style)
     }
 
     fn measure_custom_leaf(
