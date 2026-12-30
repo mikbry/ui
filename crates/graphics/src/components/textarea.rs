@@ -35,7 +35,7 @@
 //! caller-adjustable state, which this v1 does not model. Known,
 //! documented gap, not a target for this round's fix.
 
-use crate::components::text_field::{composing_spans, field_label, line_left};
+use crate::components::text_field::{field_label, line_left};
 use crate::editor_line::EditorLine;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
@@ -156,11 +156,21 @@ pub(crate) fn caret_scroll_x(
     let start = value[..caret].rfind('\n').map_or(0, |at| at + 1);
     let line = value[start..].split('\n').next().unwrap_or("");
     let line = EditorLine::measure(text_system, line, font_id, text_style);
-    let x = line.x(caret - start);
-    let width = text_rect.size.width;
+    scroll_x_to(
+        &line,
+        caret - start,
+        text_style.base_direction,
+        text_rect.size.width,
+    )
+}
+
+/// [`caret_scroll_x`] for a caret at the byte `at` of a measured `line`, in a
+/// box `width` wide.
+fn scroll_x_to(line: &EditorLine<'_>, at: usize, base: BaseDirection, width: f32) -> f32 {
+    let x = line.x(at);
     // How far the caret is from the side the line starts at. At the far left
     // of a right-to-left line its width is inside the box already.
-    if text_style.base_direction == BaseDirection::Rtl {
+    if base == BaseDirection::Rtl {
         scroll_offset_x(Some(line.width() - x), width, 0.0)
     } else {
         scroll_offset_x(Some(x), width, CARET_WIDTH_PX)
@@ -285,11 +295,23 @@ pub(crate) fn textarea_composing(
     let caret_line_and_column = caret.map(|caret| line_and_column(value, caret));
     let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
     let scroll_offset_y = scroll_offset_y(value, caret, visible_rows, line_height);
-    let scroll_x = caret_scroll_x(text_system, font_id, &text_style, value, caret, text_rect);
     let base = text_style.base_direction;
+    // Laying out a long line is most of a frame's work: each is measured once.
+    let measured: Vec<EditorLine<'_>> = lines
+        .iter()
+        .map(|line| EditorLine::measure(text_system, line, font_id, &text_style))
+        .collect();
+    // The caret's line, and its byte offset in it.
+    let caret_at = caret.zip(caret_line_and_column).map(|(caret, (row, _))| {
+        let start = byte_offset_for_line_and_column(value, row, 0);
+        (row, caret.min(value.len()) - start)
+    });
+    let scroll_x = caret_at.map_or(0.0, |(row, at)| {
+        scroll_x_to(&measured[row], at, base, text_rect.size.width)
+    });
     // The left of a line on screen, and its width.
-    let place = |line: &str| {
-        let width = EditorLine::measure(text_system, line, font_id, &text_style).width();
+    let place = |row: usize| {
+        let width = measured[row].width();
         (line_origin_x(text_rect, width, base, scroll_x), width)
     };
 
@@ -310,7 +332,7 @@ pub(crate) fn textarea_composing(
         // it visually. `WIDTH_RECOVERY_EPSILON_PX` guards the exact-fit
         // case from `f32` rounding landing a hair under the real width
         // and triggering ellipsis anyway.
-        let (left, width) = place(line);
+        let (left, width) = place(line_index);
         let rect_width =
             (width + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(text_rect.size.width);
         // A right-to-left line is painted from its right end.
@@ -338,9 +360,8 @@ pub(crate) fn textarea_composing(
             // An empty composition still marks its place.
             if from < to || (start == end && from == to) {
                 let range = (from - line_start, to - line_start);
-                let (origin, _) = place(line);
-                for (left, right) in composing_spans(text_system, line, font_id, &text_style, range)
-                {
+                let (origin, _) = place(line_index);
+                for (left, right) in measured[line_index].spans(range.0, range.1) {
                     let width = (right - left).max(text_style.font_size_px * 0.125);
                     scene.quad(Quad {
                         rect: Rect::new(
@@ -363,12 +384,9 @@ pub(crate) fn textarea_composing(
     }
 
     let mut caret_rect = None;
-    if let Some((caret, (line_index, _))) = caret.zip(caret_line_and_column) {
-        let line = lines.get(line_index).copied().unwrap_or("");
-        let start = byte_offset_for_line_and_column(value, line_index, 0);
-        let x = EditorLine::measure(text_system, line, font_id, &text_style)
-            .x(caret.min(value.len()) - start);
-        let caret_screen_x = mark_x(text_rect, place(line).0 + x, CARET_WIDTH_PX, base);
+    if let Some((line_index, at)) = caret_at {
+        let x = measured[line_index].x(at);
+        let caret_screen_x = mark_x(text_rect, place(line_index).0 + x, CARET_WIDTH_PX, base);
         let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
         let painted = Rect::new(
             Point::new(caret_screen_x, caret_y),
@@ -403,6 +421,63 @@ mod tests {
 
     fn text_system() -> mikui_text::BitmapTextSystem {
         mikui_text::BitmapTextSystem::new()
+    }
+
+    /// Counts the layouts that a paint asks for.
+    struct Counting(mikui_text::BitmapTextSystem, std::sync::atomic::AtomicUsize);
+
+    impl TextSystem for Counting {
+        fn resolve_font(&self, query: &mikui_text::FontQuery) -> Option<FontId> {
+            self.0.resolve_font(query)
+        }
+        fn register_font_bytes(
+            &self,
+            bytes: std::sync::Arc<[u8]>,
+            index: u32,
+        ) -> Result<FontId, mikui_text::TextError> {
+            self.0.register_font_bytes(bytes, index)
+        }
+        fn layout(
+            &self,
+            text: &str,
+            spec: &mikui_text::LayoutSpec,
+            max_width_px: Option<f32>,
+        ) -> Vec<mikui_text::LayoutRun> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.layout(text, spec, max_width_px)
+        }
+        fn rasterize(
+            &self,
+            key: mikui_text::GlyphCacheKey,
+        ) -> Result<mikui_text::GlyphImage, mikui_text::TextError> {
+            self.0.rasterize(key)
+        }
+        fn families(&self) -> Vec<String> {
+            self.0.families()
+        }
+    }
+
+    /// A long line takes most of a frame, so typing in a full box is slow if
+    /// the caret, the scroll and the underline each lay it out again.
+    #[test]
+    fn a_focused_textarea_lays_out_each_line_once() {
+        for composing in [None, Some((7, 9))] {
+            let system = Counting(text_system(), Default::default());
+            let mut scene = Scene::new(Size::new(300.0, 200.0));
+            textarea_composing(
+                &mut scene,
+                Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 80.0)),
+                "first\nsecond\nthird",
+                Some(9),
+                20.0,
+                &style(),
+                &system,
+                FontId::BITMAP,
+                composing,
+                true,
+            );
+            assert_eq!(system.1.into_inner(), 3, "{composing:?}");
+        }
     }
 
     #[test]

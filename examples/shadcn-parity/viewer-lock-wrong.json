@@ -1,5 +1,5 @@
 {
- "raised": {"dom/sheet/rtl/dark/open-own":"The fields have the size of the reference now (#1427), so each label and its group are off by the same amount as before, but by one shared amount: the comparison names that one place instead of x and y.","dom/sheet/rtl/light/open-own":"The fields have the size of the reference now (#1427), so each label and its group are off by the same amount as before, but by one shared amount: the comparison names that one place instead of x and y."},
+ "raised": {"dom/sheet/rtl/dark/open-own":"The fields have the size of the reference now (#1427), so each label and its group are off by the same amount as before, but by one shared amount: the comparison names that one place instead of x and y.","dom/sheet/rtl/light/open-own":"The fields have the size of the reference now (#1427), so each label and its group are off by the same amount as before, but by one shared amount: the comparison names that one place instead of x and y.","webgpu/combobox/disabled/light/rest-2x":"A disabled text is blended as the browser blends it now (#1427). It was drawn too strong, which hid that the canvas draws light texts at 2x with 92 to 95 % of the reference's ink: this one now has the ink of the enabled ones.","webgpu/native-select/disabled/light/rest-2x":"A disabled text is blended as the browser blends it now (#1427). It was drawn too strong, which hid that the canvas draws light texts at 2x with 92 to 95 % of the reference's ink: this one now has the ink of the enabled ones."},
  "wrong": {
   "dom/accordion/basic/light/motion": {"moves":{"accordion \"How do I reset my password?Can I change…\", size":1,"accordion-item \"Can I change my subscription plan?\", place":1,"accordion-item \"How do I reset my password?\", size":1,"accordion-item \"What payment methods do you accept?\", place":1,"accordion-trigger-icon 2, place":1,"accordion-trigger-icon 3, place":1,"button \"Can I change my subscription plan?\", place":1,"button \"What payment methods do you accept?\", place":1,"text \"Can I change my subscription plan?\", place":1,"text \"What payment methods do you accept?\", place":1}},
   "dom/accordion/borders/dark/rest": {"width":{"region \"We offer monthly and annual subscriptio…\"":1},"x":{"region \"We offer monthly and annual subscriptio…\"":1}},
@@ -280,6 +280,7 @@
   "webgpu/button/secondary/light/keyboard": {"keyboard":{"focused control \"Secondary\"":1}},
   "webgpu/collapsible/basic/dark/rest": {"ink":{"text \"Product details\" at 1x":1}},
   "webgpu/combobox/disabled/light/rest": {"presence":{"button 1, missing":1,"select \"Framework\", extra":1},"width":{"input \"Select a framework\"":1}},
+  "webgpu/combobox/disabled/light/rest-2x": {"ink":{"text \"Select a framework\" at 2x":1}},
   "webgpu/command/basic/dark/rest": {"ink":{"text \"Open Menu\" at 1x":1}},
   "webgpu/command/basic/light/rest-2x": {"ink":{"text \"Open Menu\" at 2x":1}},
   "webgpu/command/groups/dark/rest": {"ink":{"text \"Open Menu\" at 1x":1}},
@@ -409,6 +410,7 @@
   "webgpu/message-scroller/demo/light/open": {"height":{"card-header \"New ChatHow can I help you today?\"":1,"group \"Send\"":1},"width":{"card-description \"How can I help you today?\"":1,"card-title \"New Chat\"":1,"empty-title \"Morning, shadcn!\"":1,"group \"Send\"":1,"text \"Morning, shadcn!\"":1},"x":{"empty-title \"Morning, shadcn!\"":1,"group \"Send\"":1,"text \"Morning, shadcn!\"":1},"y":{"card-header \"New ChatHow can I help you today?\"":1,"group \"Send\"":1}},
   "webgpu/message-scroller/streaming/light/focus-0": {"ring colour":{"button \"Add files\"":1}},
   "webgpu/native-select/demo/dark/rest": {"ink":{"text \"Select status\" at 1x":1}},
+  "webgpu/native-select/disabled/light/rest-2x": {"ink":{"text \"Disabled\" at 2x":1}},
   "webgpu/native-select/invalid/dark/rest": {"ink":{"text \"Error state\" at 1x":1}},
   "webgpu/navigation-menu/rtl/dark/rest": {"ink":{"text \"Arabic (العربية)\" at 1x":1,"text \"البدء\" at 1x":1,"text \"الوثائق\" at 1x":1}},
   "webgpu/navigation-menu/rtl/light/keyboard": {"keyboard":{"focused control \"Language\"":1,"focused control \"البدء\"":1,"focused control \"مع أيقونة\"":1}},

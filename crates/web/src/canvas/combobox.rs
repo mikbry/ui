@@ -824,7 +824,7 @@ impl Comboboxes {
                     let color = |paint| mikui_graphics::paint_color(paint, theme);
                     match over {
                         Some(_) => color(tone.hover_foreground),
-                        None => mikui_graphics::css_fill(
+                        None => mikui_graphics::css_text(
                             color(tone.foreground).multiply_alpha(tone.rest_opacity),
                             theme.tokens.muted,
                             paint.blend,
@@ -1309,6 +1309,68 @@ mod tests {
         });
         assert!(boxes.controls.is_empty());
         assert!(paint.scene.primitives.is_empty());
+    }
+
+    /// The glyph shader blends the mark as CSS does, so an alpha already solved
+    /// for a linear target, as a fill needs, would correct it twice.
+    #[wasm_bindgen_test]
+    fn a_resting_chips_mark_is_blended_once() {
+        let mut core = Mikui::new().child(
+            Combobox::new("Language")
+                .item("Rust")
+                .values([0])
+                .appearance(ComboboxAppearance {
+                    nova: true,
+                    multiple: true,
+                    ..Default::default()
+                }),
+        );
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(core.tree_mut(), None);
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let hit = HitTestEntry {
+            node: core.tree().get(parent).unwrap().children[0],
+            rect: rect(0., 0., 200., 36.),
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(4.),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        };
+        let viewport = rect(0., 0., 240., 180.);
+        let space = mikui_graphics::BlendSpace::Linear;
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let mut scene = Scene::new(viewport.size);
+            let mut paint = Paint {
+                queries: Vec::new(),
+                scene: &mut scene,
+                theme: &theme,
+                system: &mikui_text::BitmapTextSystem::new(),
+                font: mikui_text::FontId::BITMAP,
+                caret: None,
+                cursor: None,
+                blend: space,
+            };
+            boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
+                true
+            });
+            let mark = scene
+                .primitives
+                .iter()
+                .find_map(|primitive| match primitive {
+                    Primitive::Text(text) if text.content == "×" => Some(text.style.color),
+                    _ => None,
+                });
+            let mark = mark.expect("a chip with its mark");
+            let ink = mikui_graphics::paint_color(mikui_style::element::Paint::Foreground, &theme);
+            let half = ink.multiply_alpha(0.5);
+            let chip = theme.tokens.muted;
+            assert_eq!(mark, mikui_graphics::css_text(half, chip, space));
+            let twice = mikui_graphics::css_fill(half, chip, space);
+            assert!((mark.a - twice.a).abs() > 0.05, "{mark:?}, {twice:?}");
+        }
     }
 
     #[wasm_bindgen_test]

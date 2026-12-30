@@ -355,7 +355,8 @@ pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect, see_
 /// Give each colour of `painted` the alpha that shows it over `under` as CSS
 /// `opacity` would. A linear target blends in proportion to alpha, so what
 /// counts is how the colour looks at rest, through the opacity it already has
-/// from a transform above it, as a disabled item's does.
+/// from a transform above it, as a disabled item's does. The glyph shader has a
+/// curve of its own for text, which gets the alpha that comes out of it right.
 pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space: BlendSpace) {
     let mut above = vec![1.];
     for primitive in painted {
@@ -371,6 +372,10 @@ pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space:
             // A colour that looks as what is under it has no alpha to solve for.
             color.multiply_alpha(if factor.is_finite() { factor } else { opacity })
         };
+        let faded_text = |color: Color| {
+            let shown = color.with_alpha(crate::theme::text_alpha_shown(color, space));
+            crate::theme::text_shown_at(color, faded(shown).a, space)
+        };
         match primitive {
             Primitive::PushTransform(transform) => above.push(rest * transform.opacity),
             Primitive::PopTransform => {
@@ -383,8 +388,8 @@ pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space:
                     stroke.color = faded(stroke.color);
                 }
             }
-            Primitive::Text(text) => text.style.color = faded(text.style.color),
-            Primitive::PositionedText { color, .. } => *color = faded(*color),
+            Primitive::Text(text) => text.style.color = faded_text(text.style.color),
+            Primitive::PositionedText { color, .. } => *color = faded_text(*color),
             Primitive::Icon(icon) => icon.tint = faded(icon.tint),
             #[cfg(feature = "slug")]
             Primitive::VectorPath(path) => {
@@ -394,7 +399,8 @@ pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space:
             #[cfg(feature = "slug")]
             Primitive::SlugGlyph(glyph) => {
                 let [r, g, b, a] = glyph.color;
-                let color = faded(Color::rgba(r, g, b, a));
+                let color = Color::rgba(r, g, b, a);
+                let color = faded_text(color);
                 glyph.color = [color.r, color.g, color.b, color.a];
             }
             _ => {}
@@ -677,4 +683,75 @@ pub(super) fn frame_of(
             opacity: 1.,
         },
     })
+}
+
+#[cfg(all(test, feature = "slug"))]
+mod tests {
+    use super::*;
+    use mikui_color::{linear_to_srgb, srgb_to_linear, text_coverage_for_linear_blend};
+
+    /// While a list fades its text and its shapes both show CSS's pixel, though
+    /// only text passes the glyph shader's curve.
+    #[test]
+    fn text_and_shapes_fade_to_the_css_blend() {
+        let grey = |level: f32| Color::from_srgb(level / 255., level / 255., level / 255.);
+        let at = Rect::new(Point::new(0., 0.), Size::new(10., 10.));
+        for (ink, ground) in [(10., 255.), (250., 23.), (250., 10.)] {
+            for opacity in [0.1, 0.41, 0.8] {
+                // At rest, and half through an item's own transform.
+                for own in [1., 0.5] {
+                    let linear = srgb_to_linear(ink / 255.);
+                    let under = srgb_to_linear(ground / 255.);
+                    let mut scene = crate::types::Scene::new(Size::new(20., 20.));
+                    scene.push_transform(NodeTransform {
+                        pivot: at.origin,
+                        rotation: 0.,
+                        scale: 1.,
+                        opacity: own,
+                    });
+                    crate::components::label(
+                        &mut scene,
+                        at,
+                        "a".to_owned(),
+                        TextStyle {
+                            color: grey(ink),
+                            ..WgpuTheme::default().body_style()
+                        },
+                    );
+                    scene.quad(Quad {
+                        rect: at,
+                        fill: grey(ink),
+                        corner_radii: CornerRadii::all(0.),
+                        stroke: None,
+                    });
+                    scene.pop_transform();
+                    let painted = &mut scene.primitives[..];
+                    fade(painted, opacity, grey(ground), BlendSpace::Linear);
+                    let pixel = |alpha: f32| {
+                        let alpha = alpha * own;
+                        linear_to_srgb(linear * alpha + under * (1. - alpha)) * 255.
+                    };
+                    let rest = pixel(1.);
+                    let want = ground + (rest - ground) * opacity;
+                    let mut seen = 0;
+                    for primitive in &scene.primitives {
+                        let got = match primitive {
+                            Primitive::Text(text) => {
+                                let alpha = text.style.color.a;
+                                pixel(text_coverage_for_linear_blend(alpha, [linear; 3]))
+                            }
+                            Primitive::Quad(quad) => pixel(quad.fill.a),
+                            _ => continue,
+                        };
+                        seen += 1;
+                        assert!(
+                            (got - want).abs() < 0.6,
+                            "{ink} over {ground} at {opacity}, {own}: {got}, not {want}"
+                        );
+                    }
+                    assert_eq!(seen, 2);
+                }
+            }
+        }
+    }
 }

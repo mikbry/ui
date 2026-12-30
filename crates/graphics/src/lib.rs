@@ -205,6 +205,12 @@ pub fn paint_color(paint: mikui_style::element::Paint, theme: &WgpuTheme) -> Col
 pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
     theme::css_neutral_fill(fill, backdrop, space)
 }
+
+/// [`css_fill`] for text, whose shader blends as CSS does itself.
+#[doc(hidden)]
+pub fn css_text(text: Color, backdrop: Color, space: BlendSpace) -> Color {
+    theme::text_for_backdrop(text, backdrop, space)
+}
 #[cfg(winit_shell)]
 #[doc(hidden)]
 pub use app::shell::{

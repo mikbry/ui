@@ -81,12 +81,23 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
     assert_typed(root, "p.text-xl", "20px", "28px");
     // Its size stays; its line is the container's ratio, as before.
     assert_typed(root, "div.text-sm > h1", "32px", "45.7143px");
-    // A field has a size of its own: 16/24 in the test's narrow window.
-    assert_typed(root, "div.text-sm > input", "16px", "24px");
-    assert_typed(root, "div.text-lg > input", "16px", "24px");
+    // A field has a size of its own, which only the window's width changes.
+    let wide = web_sys::window()
+        .unwrap()
+        .match_media("(min-width: 768px)")
+        .unwrap()
+        .unwrap()
+        .matches();
+    let (size, line) = if wide {
+        ("14px", "20px")
+    } else {
+        ("16px", "24px")
+    };
+    assert_typed(root, "div.text-sm > input", size, line);
+    assert_typed(root, "div.text-lg > input", size, line);
     assert_typed(root, "td p.e", "18px", "28px");
     assert_typed(root, "td h1", "28px", "43.5556px");
-    assert_typed(root, "td input", "16px", "24px");
+    assert_typed(root, "td input", size, line);
     assert_typed(root, "table.text-xs h1", "24px", "37.3333px");
 
     // A list is a container too.
@@ -97,14 +108,14 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
     );
     root.append_child(&list).unwrap();
     assert_typed(root, "ol h1", "32px", "49.7778px");
-    assert_typed(root, "ol input", "16px", "24px");
+    assert_typed(root, "ol input", size, line);
     assert_typed(root, "ol select", "16px", "normal");
     list.remove();
 
     // Also on a page with another size.
     body.set_attribute("style", "font-size: 14px").unwrap();
     assert_typed(root, "div.text-sm > h1", "28px", "40px");
-    assert_typed(root, "div.text-sm > input", "16px", "24px");
+    assert_typed(root, "div.text-sm > input", size, line);
     body.set_attribute("style", "font-size: 16px").unwrap();
 
     // Inside a component with a text size of its own, that one counts.
@@ -118,7 +129,7 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
             r#"<div {inner}><h4>a</h4><input class="text-field"><select class="select"></select></div>"#
         ));
         root.append_child(&item).unwrap();
-        for (part, size) in [("h4", "14px"), ("input", "16px"), ("select", "14px")] {
+        for (part, size) in [("h4", "14px"), ("input", size), ("select", "14px")] {
             let found = item.query_selector(part).unwrap().unwrap();
             assert_eq!(typed(&found)[0], size, "{part} in {inner}");
         }

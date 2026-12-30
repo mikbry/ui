@@ -15,20 +15,23 @@ fn outline(label: &str) -> Button {
         .size(ButtonSize::Default)
 }
 
-/// The reference has its plain Label here, not the Field's taller one.
+/// The reference has its plain Label here, not the Field's taller one, and its
+/// Input is `h-8` at every width.
 fn field(label: &str, value: &str) -> Field {
-    Field::new(label, TextField::new(value)).label_class("leading-none")
+    Field::new(label, TextField::new(value).class("h-8")).label_class("leading-none")
+}
+
+fn profile_fields(name: &str, username: &str) -> FieldGroup {
+    FieldGroup::new()
+        .child(field(name, "Pedro Duarte"))
+        .child(field(username, "@peduarte"))
 }
 
 fn profile(copy: [&str; 7]) -> Dialog {
     let [trigger, title, description, name, username, cancel, save] = copy;
     Dialog::new(trigger, title)
         .description(description)
-        .child(
-            FieldGroup::new()
-                .child(field(name, "Pedro Duarte"))
-                .child(field(username, "@peduarte")),
-        )
+        .child(profile_fields(name, username))
         .footer_close(outline(cancel))
         .footer_button(Button::new(save).size(ButtonSize::Default).on_press(|| {}))
 }
@@ -53,7 +56,7 @@ fn close_button() -> Dialog {
         .description("Anyone who has this link will be able to view this.")
         .child(
             TextField::new("https://ui.shadcn.com/docs/installation")
-                .class("w-full")
+                .class("w-full h-8")
                 .read_only(true),
         )
         .footer_at_start(true)
@@ -129,4 +132,43 @@ pub(super) fn examples() -> View {
         .sample("scrollable-content", scrollable_content())
         .sample("rtl", rtl())
         .finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::Mikui;
+    use mikui_graphics::{walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry};
+
+    /// Two fields of a 14 px label, 8 px and an `h-8` Input, 20 px apart, as in
+    /// the reference below and above its 768 px breakpoint.
+    #[test]
+    fn the_fields_of_the_profile_have_the_references_height() {
+        let app = Mikui::new().child(profile_fields("Name", "Username"));
+        let tree = app.tree();
+        let group = tree.get(tree.root()).unwrap().children[0];
+        let text = mikui_text::BitmapTextSystem::new();
+        for width in [320.0, 448.0, 640.0, 800.0] {
+            let options = WalkOptions {
+                viewport: Size::new(width, 820.0),
+                theme: crate::light_theme(),
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: false,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &Default::default(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            let output = walk_app_tree(tree, &WgpuRendererRegistry::with_defaults(), &options);
+            let layouts = output.unwrap().layouts;
+            let rect = layouts.iter().find(|layout| layout.node == group);
+            assert_eq!(rect.unwrap().rect.size.height, 128.0, "{width}");
+        }
+    }
 }

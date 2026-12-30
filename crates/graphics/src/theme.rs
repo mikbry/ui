@@ -106,17 +106,40 @@ pub(crate) fn stroke_for_blend_space(
 /// A translucent text colour for a painter that knows what lies behind it. The
 /// glyph shader blends text as CSS does over the page it assumes from the
 /// colour; this is the alpha that gives CSS's pixel over `backdrop` instead.
+/// Without that shader text is blended as any other fill.
 pub(crate) fn text_for_backdrop(text: Color, backdrop: Color, space: BlendSpace) -> Color {
     if space == BlendSpace::SrgbDirect || text.a >= 1.0 || backdrop.a < 1.0 {
         return text;
     }
+    text_shown_at(
+        text,
+        linear_alpha_for_srgb_blend(text, backdrop, text.a),
+        space,
+    )
+}
+
+/// The alpha a target blends `text` with where a glyph covers a pixel whole.
+pub(crate) fn text_alpha_shown(text: Color, space: BlendSpace) -> f32 {
+    if space == BlendSpace::SrgbDirect || cfg!(not(feature = "slug")) {
+        return text.a;
+    }
     let rgb = [text.r, text.g, text.b].map(mikui_color::srgb_to_linear);
-    let wanted = linear_alpha_for_srgb_blend(text, backdrop, text.a);
+    mikui_color::text_coverage_for_linear_blend(text.a, rgb)
+}
+
+/// `text` with the alpha whose [`text_alpha_shown`] is `wanted`.
+pub(crate) fn text_shown_at(text: Color, wanted: f32, space: BlendSpace) -> Color {
+    if space == BlendSpace::SrgbDirect || cfg!(not(feature = "slug")) {
+        return text.with_alpha(wanted);
+    }
+    if wanted <= 0.0 || wanted >= 1.0 {
+        return text.with_alpha(wanted.clamp(0.0, 1.0));
+    }
     // The curve rises with the alpha, so halving finds the one that gives it.
     let (mut low, mut high) = (0.0_f32, 1.0_f32);
     for _ in 0..24 {
         let middle = (low + high) / 2.0;
-        if mikui_color::text_coverage_for_linear_blend(middle, rgb) < wanted {
+        if text_alpha_shown(text.with_alpha(middle), space) < wanted {
             low = middle;
         } else {
             high = middle;

@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use mikui_core::components::{
-    combobox::ComboboxAppearance, Combobox, Field, InputGroup, Mikui, TextField, Textarea, View,
-};
+#[cfg(native_shell)]
+use mikui_core::components::{combobox::ComboboxAppearance, Combobox};
+use mikui_core::components::{Field, InputGroup, Mikui, TextField, Textarea, View};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_text::{BitmapTextSystem, CompositeTextSystem, FontId, TextSystem};
+use mikui_text::{BitmapTextSystem, FontId, TextSystem};
 
 use super::{
     walk_app_tree_cached_with_capabilities, FieldPaint, WalkCache, WalkOptions, WalkOutput,
@@ -98,7 +98,9 @@ fn size_and_line(paint: &FieldPaint) -> (f32, f32) {
     (paint.text.font_size_px, paint.text.line_height_px)
 }
 
-/// A combobox with the editor the native host gives it.
+/// A combobox with the editor the native host gives it. A build without that
+/// host has no renderer for one.
+#[cfg(native_shell)]
 fn combobox(multiple: bool, disabled: bool) -> (Mikui, NodeId) {
     let mut core = Mikui::new().child(
         Combobox::new("Framework")
@@ -227,6 +229,7 @@ fn a_size_class_wins_and_a_container_does_not() {
     }
 }
 
+#[cfg(native_shell)]
 #[test]
 fn the_input_among_the_chips_is_small_with_a_half_strength_placeholder() {
     for width in [600, 840] {
@@ -266,11 +269,11 @@ fn the_input_among_the_chips_is_small_with_a_half_strength_placeholder() {
 
 // The reference gives this input no height, so a browser places its line as
 // any other. A field of a set height is centred on the font instead.
-#[cfg(feature = "slug")]
+#[cfg(all(feature = "slug", native_shell))]
 #[test]
 fn only_a_field_of_a_set_height_is_centred_on_its_font() {
     let lato = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
-    let mut system = CompositeTextSystem::new();
+    let mut system = mikui_text::CompositeTextSystem::new();
     let font = system
         .register_sfnt_face(std::sync::Arc::from(&lato[..]), 0)
         .unwrap();
@@ -319,11 +322,14 @@ fn a_disabled_editor_is_half_and_a_disabled_combobox_a_quarter() {
                 "{textarea}"
             );
         }
-        let (core, id) = combobox(false, true);
-        let (_, paints) = walk(core.tree(), 840.0, backdrop);
-        let paint = &paints[&id];
-        assert_eq!(paint.text.color, value.multiply_alpha(0.25));
-        assert_eq!(paint.placeholder.unwrap().color, muted.multiply_alpha(0.25));
+        #[cfg(native_shell)]
+        {
+            let (core, id) = combobox(false, true);
+            let (_, paints) = walk(core.tree(), 840.0, backdrop);
+            let paint = &paints[&id];
+            assert_eq!(paint.text.color, value.multiply_alpha(0.25));
+            assert_eq!(paint.placeholder.unwrap().color, muted.multiply_alpha(0.25));
+        }
     }
 }
 
@@ -363,6 +369,8 @@ fn a_grouped_textarea_has_the_height_of_its_lines() {
 
 /// The glyph shader blends translucent text as CSS does over the page it assumes,
 /// here the real one; solved for the target as well, the text was too strong.
+/// Without that shader the alpha is the one solved for the target.
+#[cfg(feature = "slug")]
 #[test]
 fn a_disabled_selects_label_keeps_the_css_alpha() {
     use mikui_core::components::Select;
@@ -384,6 +392,7 @@ fn a_disabled_selects_label_keeps_the_css_alpha() {
 
 /// Over a ground that is not the page the shader assumes, the text still lands
 /// on CSS's pixel.
+#[cfg(feature = "slug")]
 #[test]
 fn text_for_a_backdrop_lands_on_the_css_blend_after_the_shaders_curve() {
     use mikui_color::{linear_to_srgb, srgb_to_linear, text_coverage_for_linear_blend};
@@ -407,4 +416,17 @@ fn text_for_a_backdrop_lands_on_the_css_blend_after_the_shaders_curve() {
             assert_eq!(encoded, css);
         }
     }
+}
+
+/// No shader corrects the text of a build without outlines, so it needs the
+/// alpha that any other fill does.
+#[cfg(not(feature = "slug"))]
+#[test]
+fn text_for_a_backdrop_is_solved_as_a_fill_without_the_shaders_curve() {
+    let text = Color::from_srgb(0.04, 0.04, 0.04).with_alpha(0.5);
+    let ground = Color::from_srgb(1.0, 1.0, 1.0);
+    let given = crate::theme::text_for_backdrop(text, ground, BlendSpace::Linear);
+    let fill = crate::theme::css_neutral_fill(text, ground, BlendSpace::Linear);
+    assert!((given.a - fill.a).abs() < 1e-3, "{given:?}, not {fill:?}");
+    assert!(given.a > 0.7, "{given:?}");
 }

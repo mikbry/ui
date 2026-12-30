@@ -33,19 +33,8 @@ const wanted = key => !only.length || only.some(arg => key === arg || key.starts
 
 // What still differs by more than 1 px, with its cause. An entry that no
 // longer differs fails the run.
-const widths = [320, 448, 640, 800];
-const listed = (host, keys, cause, fields) => keys.flatMap(key => fields.map(field => ({host, key, field, cause})));
-const at = (...indices) => widths.flatMap(width => indices.map(index => `${width}/${index}`));
-// Dialog's own spacing around the body is compared as gaps, which hold.
-const inputs = 'the label and the input have their own heights here (input fields are not part of Dialog), '
-  + 'so the body, and what follows it, differ by that much';
-const moved = (host, key, fields) => listed(host, [key], inputs, fields);
-const differences = [
-  // Demo and the right-to-left example have two footer buttons, Share one.
-  ...at(0, 5).flatMap(key => moved('gpu', key, ['button 1.y'])),
-  ...at(0, 1, 5).flatMap(key => moved('gpu', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
-  ...at(1).flatMap(key => moved('dom', key, ['panel.height', 'body.height', 'footer.y', 'button 0.y'])),
-];
+// Each is `{host, key, field, cause}`.
+const differences = [];
 
 // The open panel of a DOM page, in window coordinates, its parts relative to it.
 const DOM_STATE = host => `(() => {
