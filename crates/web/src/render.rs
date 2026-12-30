@@ -1148,10 +1148,9 @@ fn render_node(
                     button.set_attribute("aria-description", &name)?;
                 }
                 content.set_attribute("aria-hidden", "true")?;
-                content.set_attribute("data-icon", "inline-end")?;
+                content.set_attribute("data-button-end", "")?;
                 let style = button.unchecked_ref::<web_sys::HtmlElement>().style();
-                style.set_property("--button-pad-end", &format!("{}px", end.padding))?;
-                style.remove_property("--button-width")?;
+                style.set_property("--mikui-button-end-padding", &format!("{}px", end.padding))?;
                 button.append_child(&content)?;
             }
             button
@@ -7229,7 +7228,7 @@ fn paint_button_content(
     if let Some(metrics) = metrics {
         let size = explicit_size.unwrap_or("default");
         element.set_attribute("data-size", size)?;
-        apply_sized_button_style(element, b.variant, size, metrics, details)?;
+        apply_inline_button_style(element, b.variant, size, metrics, details)?;
     }
     // Adornments select a sized recipe even without an explicit size.
     let icon_size = metrics.map_or(0, |metrics| metrics.icon);
@@ -7264,7 +7263,9 @@ fn paint_button_content(
     Ok(())
 }
 
-fn apply_sized_button_style(
+/// The measured sizes take their look from the stylesheet. `inline` is not
+/// measured, so its element carries the values; another size has none of them.
+fn apply_inline_button_style(
     element: &Element,
     variant: ButtonVariant,
     size: &str,
@@ -7274,6 +7275,15 @@ fn apply_sized_button_style(
     use mikui_style::button;
 
     let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
+    if size != "inline" {
+        for index in (0..style.length()).rev() {
+            let property = style.item(index);
+            if property.starts_with("--button-") && property != "--button-icon-size" {
+                style.remove_property(&property)?;
+            }
+        }
+        return Ok(());
+    }
     for (name, value) in [
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
@@ -7298,32 +7308,15 @@ fn apply_sized_button_style(
         "--button-disabled-opacity",
         &button::DISABLED_OPACITY.to_string(),
     )?;
-    if metrics.square {
-        style.set_property("--button-width", "var(--button-height)")?;
-    } else {
-        style.remove_property("--button-width")?;
-    }
-    let radius = metrics.radius;
-    if radius.factor == 1.0 && radius.max.is_none() {
-        style.remove_property("--button-radius")?;
-    } else {
-        let scaled = format!("calc(var(--radius, 8px) * {})", radius.factor);
-        let value = radius
-            .max
-            .map_or(scaled.clone(), |max| format!("min({scaled}, {max}px)"));
-        style.set_property("--button-radius", &value)?;
-    }
-
-    let inline = size == "inline";
     let link = details.href.is_some();
-    let decoration = if button::colors(variant.as_str(), false, inline, link).underline_on_hover {
+    let decoration = if button::colors(variant.as_str(), false, true, link).underline_on_hover {
         "underline"
     } else {
         "none"
     };
     style.set_property("--button-hover-decoration", decoration)?;
     for (scheme, dark) in [("light", false), ("dark", true)] {
-        let colors = button::colors(variant.as_str(), dark, inline, link);
+        let colors = button::colors(variant.as_str(), dark, true, link);
         for (name, color) in [
             ("fill", colors.idle.fill),
             ("text", colors.idle.text),
@@ -8709,3 +8702,7 @@ mod tests {
             .all(|c| BASE64_ALPHABET.contains(&(c as u8))));
     }
 }
+
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "render/button_style_tests.rs"]
+mod button_style_tests;

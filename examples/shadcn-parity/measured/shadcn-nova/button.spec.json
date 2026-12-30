@@ -1,6 +1,6 @@
 {
   "page": "button-specimens",
-  "rendered": false,
+  "panels": true,
   "specimen": "[data-specimen-variant={variant}][data-specimen-disabled={disabled}][data-specimen-invalid={invalid}][data-specimen-popup={popup}][data-specimen-expanded={expanded}]",
   "axes": {
     "variant": [

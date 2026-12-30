@@ -17,6 +17,8 @@ import { STATES, cellValues, easing, expand } from './measure.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const stylesheet = 'crates/web/styles.css';
+// The root of a tree, and what holds its parts outside it.
+const panels = ':is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content)';
 const sides = ['top', 'right', 'bottom', 'left'];
 const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
 const transitions = ['transition-behavior', 'transition-delay', 'transition-duration', 'transition-property',
@@ -216,6 +218,29 @@ function condition(where, on, axes, axis, value) {
   return `:not(${others.join(', ')})`;
 }
 
+// The values of an axis in `combines` can hold together, as an icon at each
+// end does. A property then follows the presence of one of them at most.
+function combined(where, combines = [], chosen, cases) {
+  return combines.filter(axis => chosen.includes(axis)).reduce((list, axis) => {
+    const groups = new Map();
+    for (const one of list) {
+      const { [axis]: _, ...others } = one.at;
+      const id = JSON.stringify([others, one.without]);
+      groups.set(id, [...groups.get(id) ?? [], one]);
+    }
+    return [...groups.values()].flatMap(group => {
+      const { [axis]: _, ...others } = group[0].at;
+      const [first, second, third] = [...new Set(group.map(one => JSON.stringify(one.value)))]
+        .map(value => group.filter(one => JSON.stringify(one.value) === value));
+      if (!second) return [{ ...first[0], at: others }];
+      const alone = [second, first].find(same => same.length === 1);
+      if (third || !alone) fail(where, `a value that follows more than the presence of one ${axis}`);
+      const rest = alone === first ? second : first;
+      return [alone[0], { ...rest[0], at: others, without: { ...rest[0].without, [axis]: alone[0].at[axis] } }];
+    });
+  }, cases);
+}
+
 // Declarations by condition, without their order deciding anything.
 function declarations(where, data, part, cells, axes) {
   // A fallback is the light value in every rule, as in the hand-written ones.
@@ -245,12 +270,13 @@ function declarations(where, data, part, cells, axes) {
   const rules = new Map(), hovered = new Map();
   const add = (conditions, text, target = rules) => target.set(conditions, [...target.get(conditions) ?? [], text]);
   for (const [property, { axes: chosen, cases }] of [...found].sort(([a], [b]) => a < b ? -1 : 1)) {
-    for (const { at, value } of cases) {
+    for (const { at, value, without } of combined(where, part.combines, chosen, cases)) {
       // A touch leaves `:hover` on what it pressed: without hover, the rule
       // for a resting pointer has to apply.
       const into = at.hover === 'true' ? hovered : rules;
       const conditions = chosen.filter(axis => axis !== 'hover' || at.hover === 'true')
-        .map(axis => condition(where, on, axes, axis, at[axis])).join('');
+        .map(axis => without?.[axis] ? `:not(${on[axis][without[axis]]})`
+          : axis in at ? condition(where, on, axes, axis, at[axis]) : '').join('');
       // A pseudo element of the reference's part may be an element of its own,
       // which has no content to say: the DOM's needs some to exist.
       const css = property === 'content' && value === 'normal' && pseudo ? '""'
@@ -685,7 +711,8 @@ function css(data, source, parts) {
     if (motion) return phaseRules(where, `mikui-${data.component}${suffix}`, data, part, cells, axes);
     const { rules, hovered, pseudo } = declarations(where, data, part, cells, axes);
     const element = web.slice(0, web.length - pseudo.length);
-    const scope = conditions => `:where([data-mikui-root] ${element}${conditions})${pseudo}`;
+    const within = part.panels ? panels : '[data-mikui-root]';
+    const scope = conditions => `:where(${within} ${element}${conditions})${pseudo}`;
     const name = `mikui-${data.component}${suffix}`;
     // An animation wins over the inline opacity of the node's transform, so its
     // frames multiply with it. Set here, the value is not inherited.
@@ -763,7 +790,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
-      const { ring, rendered, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
+      const { ring, rendered, combines, panels: inPanels, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       const parts = Object.entries(data.parts).map(([id, part]) => {
@@ -784,6 +811,8 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           sources: specified[id].sources,
           motion: part.motion,
           ring: ring?.part === id ? ring : undefined,
+          combines,
+          panels: inPanels,
           constant: short.toUpperCase().replaceAll('-', '_'),
           suffix: short === 'root' ? '' : `-${short}`,
         };

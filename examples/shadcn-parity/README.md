@@ -475,7 +475,8 @@ one, and every report shows the removals.
 
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Switch, Select, the choice card of a Switch or
-Checkbox and Slider are measured; Button is measured and not yet drawn from it. A viewer example that uses one needs no stand-in entry, and
+Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
+from its generated rules. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -605,6 +606,10 @@ the canvas page cannot disable one. A change of theme is painted at once.
   theme's radius to Rust.
 - `"rendered": false` also keeps the DOM rules out of the stylesheet: they are
   built, and not written.
+- `"panels": true` also scopes the DOM rules to what holds parts outside the
+  root: a dialog, a drawer, a sheet, a toast viewport or a hover card.
+- `"combines"` lists the axes whose values one element can carry together, as an
+  icon at each end. A property then follows the presence of one value at most.
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
   pointer away). Each instance and state is opened afresh with the pointer and
@@ -651,10 +656,12 @@ are specs of their own because a part has one DOM target element, and a link has
 no disabled and no group axis. A button with a link target takes these values; a
 pagination link is a merged Button and keeps the button's.
 
-The renderers take these values through `mikui_style::button`. The DOM rules,
-which are not written yet, select `.btn[data-size]:not([data-size=inline])`,
-with `a` for the two link specs: a button without a size keeps the theme's own
-metrics, and `inline` has no counterpart in the reference.
+The DOM draws a sized Button from the generated rules of the four specs other
+than `button-group`, which are in `styles.css` under
+`.btn[data-size]:not([data-size=inline])`: a button without a size keeps the
+theme's own metrics. `inline` has no counterpart in the reference, so the
+element carries its values, from `mikui_style::button`, as variables. The other
+renderers take every value through that module.
 
 In a Button Group, `button-size` and `button-group` both give a radius and
 border widths, at equal specificity: `button-group` wins, so its rules come
