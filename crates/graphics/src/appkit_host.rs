@@ -5,7 +5,7 @@
 //! accessibility projection, with no winit. Hosts with their own mutations
 //! (for example the Catalogue) drive the same [`AppKitHost`] through
 //! [`AppKitHooks`].
-use crate::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
+use crate::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput, HeldAction};
 use crate::render::{report, AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
@@ -97,6 +97,8 @@ pub struct AppKitHost<'a> {
     input: Vec<Option<AppKitInputSnapshot>>,
     retry: bool,
     dark: Option<bool>,
+    /// An action of the platform that waits for the next publication.
+    held: Option<HeldAction>,
 }
 
 impl<'a> AppKitHost<'a> {
@@ -120,6 +122,7 @@ impl<'a> AppKitHost<'a> {
             input: Vec::new(),
             retry: false,
             dark: None,
+            held: None,
         }
     }
 
@@ -252,6 +255,8 @@ impl<'a> AppKitHost<'a> {
     /// window that cannot be seen: later input must not get ahead of a command.
     pub(crate) fn run_unshown_commands(&mut self) -> Result<(), MikuiError> {
         self.apply_input()?;
+        // Nothing is published for a window that cannot be seen.
+        self.held = None;
         self.owner.frame(|_| false);
         self.owner.offer_commands();
         self.owner.sync_text_input(&mut self.keyboard)
@@ -330,6 +335,26 @@ impl<'a> AppKitHost<'a> {
     /// Draw and publish what the app holds. The caller has taken the redraw
     /// request (`fresh`) and checked that the window can be seen and has a size.
     pub(crate) fn draw_frame(&mut self, fresh: bool) -> Result<AppKitFrame, MikuiError> {
+        // The frame would discard a queued action, and a view that ran since
+        // the last one has left it nothing to resolve against.
+        self.held = self.held.or_else(|| self.owner.take_action());
+        let mut frame = self.publish_frame(fresh)?;
+        // Only a new publication can tell whether its element is still there.
+        if frame.published {
+            if let Some(dispatch) = self
+                .held
+                .take()
+                .and_then(|held| self.owner.resolve_held(held))
+            {
+                self.owner.apply(Some(dispatch), |_| {});
+                // It emptied the native tree: AppKit must not see it so.
+                frame = self.publish_frame(true)?;
+            }
+        }
+        Ok(frame)
+    }
+
+    fn publish_frame(&mut self, fresh: bool) -> Result<AppKitFrame, MikuiError> {
         self.render_frame(fresh, &mut NoHooks, |host, _, present| {
             let frame = host.owner.frame(present);
             host.owner.offer_commands();

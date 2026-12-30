@@ -403,13 +403,31 @@ impl<'window> AppKitAccessibility<'window> {
     }
 
     pub(crate) fn resolve_action(&self) -> Option<ResolvedAction> {
+        let held = self.take_action()?;
+        self.resolve_held(held)
+    }
+
+    /// The queued action, still unresolved: it names an element of a
+    /// publication. The next frame would discard it.
+    pub(crate) fn take_action(&self) -> Option<HeldAction> {
         let (id, action) = self.attachment.as_ref()?.take_action()?;
+        Some(HeldAction(id, action))
+    }
+
+    /// Resolve `held` against the current publication. An element that is no
+    /// longer in it has no action.
+    pub(crate) fn resolve_held(&self, held: HeldAction) -> Option<ResolvedAction> {
+        let HeldAction(id, action) = held;
         self.published
             .as_ref()?
             .resolve_action(&self.app.borrow(), id, action)
             .map(ResolvedAction)
     }
 }
+
+/// An action of the platform that waits to be resolved.
+#[derive(Clone, Copy)]
+pub(crate) struct HeldAction(u64, AccessibilityAction);
 
 /// What the platform queued for one turn besides its input.
 #[derive(Default)]
