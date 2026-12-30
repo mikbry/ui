@@ -8,6 +8,7 @@ pub use mikui_core::application::{Cx, Window};
 use mikui_core::components::Component;
 use mikui_core::error::MikuiError;
 use mikui_core::state::{Resource, State, Task};
+use mikui_core::theme::ThemeMode;
 
 /// An application and its windows.
 ///
@@ -32,6 +33,10 @@ pub struct Application {
     /// Only the Graphics renderer reads it.
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     language: Option<String>,
+    /// Kept for the entry point that gets the window without the core's
+    /// application.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    appearance: ThemeMode,
 }
 
 impl Application {
@@ -56,6 +61,7 @@ impl Application {
                 inner,
                 windows: 0,
                 language: None,
+                appearance: ThemeMode::System,
             })
         }
     }
@@ -134,6 +140,14 @@ impl Application {
     /// process.
     pub fn language(mut self, language: impl Into<String>) -> Self {
         self.language = Some(language.into());
+        self
+    }
+
+    /// Light, dark or the system's choice, which is the default. Only the
+    /// Graphics renderer uses it so far.
+    pub fn appearance(mut self, mode: ThemeMode) -> Self {
+        self.appearance = mode;
+        self.inner = self.inner.appearance(mode);
         self
     }
 
@@ -217,6 +231,10 @@ impl Application {
         if let Some(size) = options.size {
             app = app.with_window_size(mikui_graphics::Size::new(size.width, size.height));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app = app.with_theme_mode(self.appearance);
+        }
         Ok(app)
     }
 }
@@ -292,6 +310,37 @@ mod tests {
     fn assert_refused(windows: usize) {
         let error = app(windows).run().expect_err("not one window").to_string();
         assert!(error.contains(&format!("has {windows}")), "{error}");
+    }
+
+    #[test]
+    fn the_appearance_reaches_the_core() {
+        use mikui_core::platform::{PlatformEvent, TestPlatform, WindowId};
+
+        for (app, expected) in [
+            (app(1), ThemeMode::System),
+            (app(1).appearance(ThemeMode::Dark), ThemeMode::Dark),
+        ] {
+            let mut platform = TestPlatform::new();
+            platform.push_event(PlatformEvent::CloseRequested(WindowId::new(1)));
+            let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+            let told = std::rc::Rc::clone(&seen);
+            app.inner
+                .run_on(&mut platform, move |context| {
+                    told.set(Some(context.shared.appearance()));
+                })
+                .expect("run");
+            assert_eq!(seen.get(), Some(expected));
+        }
+    }
+
+    /// The entry point without the core's application has it too.
+    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_appearance_reaches_the_graphics_app() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
+            let app = app(1).appearance(mode).prepare().expect("one window");
+            assert_eq!(app.into_app().theme_mode(), mode);
+        }
     }
 
     #[test]

@@ -106,6 +106,8 @@ pub(super) struct Shell<H: ShellHost> {
     outdated: bool,
     /// A redraw was asked for a view and has not come.
     asked: bool,
+    /// The application's light or dark setting as the app was told it last.
+    appearance: Option<ThemeMode>,
 }
 
 /// Swaps the tree and the state back when dropped, also by a panic.
@@ -136,6 +138,7 @@ impl<H: ShellHost> Shell<H> {
             lent: None,
             outdated: false,
             asked: false,
+            appearance: None,
         }
     }
 
@@ -160,6 +163,18 @@ impl<H: ShellHost> Shell<H> {
         // the app of a new tree.
         self.lent = Some(tree);
         run(&mut *lent.host)
+    }
+
+    /// Tell the app the application's light or dark setting if it is not the
+    /// one told last: at each event it would undo a theme set on the app since.
+    /// Says whether it replaced one told before.
+    fn follow_appearance(&mut self, window: &mut RunningWindow, mode: ThemeMode) -> bool {
+        let told = self.appearance.replace(mode);
+        if told == Some(mode) {
+            return false;
+        }
+        self.lend(window, |host| host.with_app(|app| app.set_theme_mode(mode)));
+        told.is_some()
     }
 
     /// [`lend`](Self::lend), then hand what the app asked of its window to
@@ -203,6 +218,16 @@ impl<H: ShellHost> Shell<H> {
         let Some(window) = context.windows.get_mut(id) else {
             return;
         };
+        // First before the host starts, so that the first frame has it. A
+        // redraw draws a later change, which otherwise asks for one.
+        if self.follow_appearance(window, context.shared.appearance())
+            && !matches!(
+                context.event,
+                PlatformEvent::Redraw(_) | PlatformEvent::CloseRequested(_)
+            )
+        {
+            context.platform.request_redraw(id);
+        }
         let mut result = Ok(());
         match context.event {
             PlatformEvent::Started => {

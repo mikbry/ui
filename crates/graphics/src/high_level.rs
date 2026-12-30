@@ -56,6 +56,9 @@ pub struct Mikui {
     registry: Option<WgpuRendererRegistry>,
     #[cfg(not(target_arch = "wasm32"))]
     graphics_lost: Option<GraphicsLost>,
+    /// What [`Mikui::into_app`] sets; without it the app is light.
+    #[cfg(not(target_arch = "wasm32"))]
+    theme_mode: Option<mikui_core::theme::ThemeMode>,
     /// Optional explicitly-supplied text system (#66). When `Some`, it is
     /// threaded into the `WgpuApp` on `.run()` so the declarative path renders
     /// against a custom/composite text system instead of the bitmap default,
@@ -174,6 +177,8 @@ impl Mikui {
             window_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             graphics_lost: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            theme_mode: None,
         })
     }
 
@@ -204,6 +209,8 @@ impl Mikui {
             window_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             graphics_lost: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            theme_mode: None,
         })
     }
 
@@ -243,6 +250,8 @@ impl Mikui {
             window_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             graphics_lost: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            theme_mode: None,
         })
     }
 
@@ -380,6 +389,14 @@ impl Mikui {
         self
     }
 
+    /// Light, dark or the system's choice, for `mikui::Application`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn with_theme_mode(mut self, mode: mikui_core::theme::ThemeMode) -> Self {
+        self.theme_mode = Some(mode);
+        self
+    }
+
     /// Arm the F6 light/dark theme-toggle keybinding (#552). `run` threads
     /// it into the live [`WgpuApp`] via
     /// [`WgpuApp::set_theme_toggle_enabled`]; leaving it unset (`false`,
@@ -494,6 +511,8 @@ impl Mikui {
             window_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             graphics_lost: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            theme_mode: None,
         }
     }
 
@@ -612,7 +631,14 @@ impl Mikui {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_app(mut self) -> WgpuApp {
         let graphics_lost = self.graphics_lost.take();
-        let app = self.build_app();
+        #[cfg(not(target_arch = "wasm32"))]
+        let theme_mode = self.theme_mode;
+        #[allow(unused_mut)]
+        let mut app = self.build_app();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(mode) = theme_mode {
+            app.set_theme_mode(mode);
+        }
         match graphics_lost {
             Some(handler) => app.on_graphics_lost(handler),
             None => app,

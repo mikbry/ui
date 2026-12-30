@@ -345,6 +345,13 @@ impl Application {
         self.shared.scope
     }
 
+    /// Light, dark or the system's choice, which is the default. Only the
+    /// Graphics renderer uses it so far.
+    pub fn appearance(mut self, mode: ThemeMode) -> Self {
+        self.shared.appearance = mode;
+        self
+    }
+
     /// Data that the application loads by itself, as
     /// [`Cx::resource`] does for a view. The load starts when the loop runs and
     /// ends with the application; it goes on when a window closes. Until then
