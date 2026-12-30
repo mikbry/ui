@@ -3104,7 +3104,11 @@ pub mod builtins {
                     )
                 };
                 trigger_style.stroke = ink(trigger_style.stroke);
-                trigger_style.text_color = ink(trigger_style.text_color);
+                trigger_style.text_color = crate::theme::text_for_backdrop(
+                    trigger_style.text_color,
+                    crate::theme::srgb_over(trigger_style.fill, ctx.current_background),
+                    ctx.blend_space,
+                );
                 icon = icon.map(|(inset, size, color)| (inset, size, ink(color)));
                 trigger_style.fill = crate::theme::css_neutral_fill(
                     trigger_style.fill,

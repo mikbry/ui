@@ -360,3 +360,51 @@ fn a_grouped_textarea_has_the_height_of_its_lines() {
     // Three lines, each 4px taller below the breakpoint.
     assert_eq!(height(600.0) - height(840.0), 12.0);
 }
+
+/// The glyph shader blends translucent text as CSS does over the page it assumes,
+/// here the real one; solved for the target as well, the text was too strong.
+#[test]
+fn a_disabled_selects_label_keeps_the_css_alpha() {
+    use mikui_core::components::Select;
+    let ink = |disabled| {
+        let core = Mikui::new().child(Select::native("Fruit").option("One").disabled(disabled));
+        let (out, _) = walk(core.tree(), 1024.0, Some(Color::from_srgb(1.0, 1.0, 1.0)));
+        let label = out.scene.primitives.iter().find_map(|p| match p {
+            crate::types::Primitive::Text(text) if !text.content.is_empty() => {
+                Some(text.style.color)
+            }
+            _ => None,
+        });
+        label.expect("the label is painted")
+    };
+    let (enabled, disabled) = (ink(false), ink(true));
+    assert_eq!(enabled.a, 1.0);
+    assert!((disabled.a - 0.5).abs() < 1e-3, "{disabled:?}");
+}
+
+/// Over a ground that is not the page the shader assumes, the text still lands
+/// on CSS's pixel.
+#[test]
+fn text_for_a_backdrop_lands_on_the_css_blend_after_the_shaders_curve() {
+    use mikui_color::{linear_to_srgb, srgb_to_linear, text_coverage_for_linear_blend};
+    let grey = |level: f32| Color::from_srgb(level / 255.0, level / 255.0, level / 255.0);
+    for (text, ground) in [(250.0, 15.0), (250.0, 38.0), (10.0, 255.0), (10.0, 229.0)] {
+        for alpha in [0.25, 0.5, 0.8] {
+            let css = grey(text).with_alpha(alpha);
+            let given = crate::theme::text_for_backdrop(css, grey(ground), BlendSpace::Linear);
+            let linear = srgb_to_linear(text / 255.0);
+            let blended = text_coverage_for_linear_blend(given.a, [linear; 3]);
+            let got =
+                linear_to_srgb(linear * blended + srgb_to_linear(ground / 255.0) * (1.0 - blended))
+                    * 255.0;
+            let want = text * alpha + ground * (1.0 - alpha);
+            assert!(
+                (got - want).abs() < 0.5,
+                "{text} over {ground}: {got}, not {want}"
+            );
+            let encoded =
+                crate::theme::text_for_backdrop(css, grey(ground), BlendSpace::SrgbDirect);
+            assert_eq!(encoded, css);
+        }
+    }
+}

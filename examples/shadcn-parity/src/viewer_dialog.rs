@@ -15,14 +15,19 @@ fn outline(label: &str) -> Button {
         .size(ButtonSize::Default)
 }
 
+/// The reference has its plain Label here, not the Field's taller one.
+fn field(label: &str, value: &str) -> Field {
+    Field::new(label, TextField::new(value)).label_class("leading-none")
+}
+
 fn profile(copy: [&str; 7]) -> Dialog {
     let [trigger, title, description, name, username, cancel, save] = copy;
     Dialog::new(trigger, title)
         .description(description)
         .child(
             FieldGroup::new()
-                .child(Field::new(name, TextField::new("Pedro Duarte")))
-                .child(Field::new(username, TextField::new("@peduarte"))),
+                .child(field(name, "Pedro Duarte"))
+                .child(field(username, "@peduarte")),
         )
         .footer_close(outline(cancel))
         .footer_button(Button::new(save).size(ButtonSize::Default).on_press(|| {}))

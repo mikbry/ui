@@ -103,6 +103,28 @@ pub(crate) fn stroke_for_blend_space(
     css_neutral_fill(stroke, srgb_over(fill, backdrop), space)
 }
 
+/// A translucent text colour for a painter that knows what lies behind it. The
+/// glyph shader blends text as CSS does over the page it assumes from the
+/// colour; this is the alpha that gives CSS's pixel over `backdrop` instead.
+pub(crate) fn text_for_backdrop(text: Color, backdrop: Color, space: BlendSpace) -> Color {
+    if space == BlendSpace::SrgbDirect || text.a >= 1.0 || backdrop.a < 1.0 {
+        return text;
+    }
+    let rgb = [text.r, text.g, text.b].map(mikui_color::srgb_to_linear);
+    let wanted = linear_alpha_for_srgb_blend(text, backdrop, text.a);
+    // The curve rises with the alpha, so halving finds the one that gives it.
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..24 {
+        let middle = (low + high) / 2.0;
+        if mikui_color::text_coverage_for_linear_blend(middle, rgb) < wanted {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    text.with_alpha((low + high) / 2.0)
+}
+
 /// Resolves the translucent `border`/`card_border` tokens on the primitives a
 /// component painter pushed since `from` (#1240), for painters that take only
 /// a theme and so cannot resolve their own chrome against a blend space. A

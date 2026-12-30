@@ -399,7 +399,13 @@ impl LabelStyle {
         invalid: bool,
     ) -> Result<(), ClassParseError> {
         let recipe = field_recipe();
-        let leading = if self.title { "" } else { recipe.label_leading };
+        // A line height of the caller's replaces the label's own.
+        let mut own = self.classes.split_whitespace();
+        let leading = if self.title || own.any(|c| c.starts_with("leading-")) {
+            ""
+        } else {
+            recipe.label_leading
+        };
         let class = format!(
             "{} {leading} {}",
             recipe.label(invalid, self.normal),
@@ -1569,6 +1575,22 @@ mod tests {
     use crate::components::{checkbox, Mikui};
     use mikui_runtime::NodeKind;
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn a_label_class_with_a_line_height_replaces_the_labels_own() {
+        let class = |label_class: &str| {
+            let app =
+                Mikui::new().child(Field::new("Name", TextField::new("")).label_class(label_class));
+            let label = parts(app.tree(), FieldSlot::Label)[0];
+            app.tree().get(label).unwrap().class.raw().to_owned()
+        };
+        assert!(class("font-normal").contains("leading-snug"));
+        let own = class("leading-none");
+        assert!(
+            own.ends_with("leading-none") && !own.contains("leading-snug"),
+            "{own}"
+        );
+    }
 
     #[test]
     fn field_labels_target_grouped_editors_and_keep_their_own_slots() {
