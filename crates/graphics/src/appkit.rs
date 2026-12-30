@@ -11,6 +11,7 @@ use crate::{
     text_field_caret_hit, BlendSpace, HitTestEntry, RenderOutcome, Size, TextEditState, WalkCache,
     WalkOptions, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_core::components::view_input::{EditorInput, EditorProjection};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
     AppKitEvent, AppKitInput, AppKitInputSessionId, AppKitPointerPosition, AppKitTextCaret,
@@ -353,12 +354,23 @@ impl<'window> AppKitTextWindow<'window> {
         let Some(mut edit) = field(&self.tree, node) else {
             return Ok(());
         };
-        if matches!(code, 123 | 124)
-            && !crate::walker::arrow_moves_back(&self.tree, node, code == 123, shift)
-        {
-            apply = TextEditState::move_right;
+        let arrow = matches!(code, 123 | 124);
+        let input = EditorInput::Arrow {
+            left: code == 123,
+            extend: shift,
+        };
+        // A one-time code moves by slot, with its own rule for the direction.
+        if arrow && EditorProjection::edit(&mut self.tree, node, input) {
+            let Some(moved) = field(&self.tree, node) else {
+                return Ok(());
+            };
+            edit = moved;
+        } else {
+            if arrow && !crate::walker::arrow_moves_back(&self.tree, node, code == 123, shift) {
+                apply = TextEditState::move_right;
+            }
+            apply(&mut edit, shift);
         }
-        apply(&mut edit, shift);
         if let Some(session) = self.input.text_input() {
             session
                 .update(session.version(), edit.text(), selection(&edit))

@@ -7951,6 +7951,8 @@ impl WgpuApp {
         logical_key: Option<&Key>,
         text: Option<&str>,
     ) -> bool {
+        use mikui_core::components::view_input::{EditorInput, EditorProjection};
+
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -7966,6 +7968,23 @@ impl WgpuApp {
         }) else {
             return false;
         };
+
+        // A one-time code moves by slot, with its own rule for the direction.
+        if let PhysicalKey::Code(arrow @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) = physical_key
+        {
+            let input = EditorInput::Arrow {
+                left: arrow == KeyCode::ArrowLeft,
+                extend: self.shift_held,
+            };
+            let moved = !self.ctrl_held
+                && !self.cmd_held
+                && EditorProjection::edit(core.borrow_mut().tree_mut(), id, input);
+            if moved {
+                self.fire_action_reports();
+                self.restart_caret_blink();
+                return true;
+            }
+        }
 
         let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
         let extend = self.shift_held;

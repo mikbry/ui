@@ -193,10 +193,9 @@ fn the_arrows_are_as_before_left_to_right_and_in_a_telephone_field() {
     }
 }
 
-/// The query of a command palette is not laid out right to left, and the
-/// keys of a one-time code are left as they were.
+/// The query of a command palette is not laid out right to left.
 #[test]
-fn a_command_query_and_a_one_time_code_keep_their_arrows() {
+fn a_command_query_keeps_its_arrows() {
     for value in VALUES {
         let core = Mikui::new().child(
             View::new()
@@ -227,30 +226,45 @@ fn a_command_query_and_a_one_time_code_keep_their_arrows() {
         let last = value.chars().next_back().unwrap().len_utf8();
         assert_eq!(press(LEFT, None), end - last, "{value}");
     }
+}
 
-    let core = Mikui::new().child(
-        View::new()
-            .direction(Direction::Rtl)
-            .child(InputOtp::new(4).value("12").display_slots()),
-    );
-    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
-    app.rebuild_scene_from_tree();
-    let id = {
-        let core = app.core.as_ref().unwrap().borrow();
-        let found = core
-            .tree()
-            .nodes()
-            .find(|n| matches!(n.kind, NodeKind::TextField(_)));
-        found.expect("editor").id
-    };
-    let mut core = app.core.as_ref().unwrap().borrow_mut();
-    core.tree_mut().focus_text_field(id);
-    core.tree_mut().edit_text_field(id, "12", 2, None);
-    drop(core);
-    let mut page = Page {
-        app,
-        id,
-        area: false,
-    };
-    assert_eq!(page.press(LEFT, false), (1, None));
+/// A one-time code goes from slot to slot, by the side on the screen.
+#[test]
+fn the_arrows_go_from_slot_to_slot_in_a_one_time_code() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let core = Mikui::new().child(
+            View::new()
+                .direction(direction)
+                .child(InputOtp::new(4).value("123").display_slots()),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        let id = {
+            let mut core = app.core.as_ref().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            let found = tree
+                .nodes()
+                .find(|n| matches!(n.kind, NodeKind::TextField(_)));
+            let id = found.expect("editor").id;
+            tree.focus_text_field(id);
+            tree.edit_text_field(id, "123", 3, None);
+            id
+        };
+        app.rebuild_scene_from_tree();
+        let mut page = Page {
+            app,
+            id,
+            area: false,
+        };
+        let (back, forward) = match direction {
+            Direction::Ltr => (LEFT, RIGHT),
+            Direction::Rtl => (RIGHT, LEFT),
+        };
+        let mut slot = |key| {
+            let (caret, anchor) = page.press(key, false);
+            caret.min(anchor.unwrap_or(caret))
+        };
+        let slots = [back, back, back, back, forward, forward, forward].map(&mut slot);
+        assert_eq!(slots, [2, 1, 0, 0, 1, 2, 3], "{direction:?}");
+    }
 }
