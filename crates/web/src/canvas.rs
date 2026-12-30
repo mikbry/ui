@@ -6671,8 +6671,13 @@ fn apply_focused_text_field_key(
     }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     match key {
-        Key::Left => state.move_left(shift),
-        Key::Right => state.move_right(shift),
+        Key::Left | Key::Right => {
+            if mikui_graphics::arrow_moves_back(tree, id, *key == Key::Left, shift) {
+                state.move_left(shift)
+            } else {
+                state.move_right(shift)
+            }
+        }
         Key::Home => state.move_home(shift),
         Key::End => state.move_end(shift),
         Key::Backspace => state.backspace(),
@@ -6763,8 +6768,13 @@ fn apply_focused_textarea_key(
     let mut state =
         TextareaEditState::from_parts(value, caret, anchor).with_preferred_column(preferred_column);
     match key {
-        Key::Left => state.move_left(shift),
-        Key::Right => state.move_right(shift),
+        Key::Left | Key::Right => {
+            if mikui_graphics::arrow_moves_back(tree, id, *key == Key::Left, shift) {
+                state.move_left(shift)
+            } else {
+                state.move_right(shift)
+            }
+        }
         Key::Up => state.move_up(shift),
         Key::Down => state.move_down(shift),
         Key::Home => state.move_home(shift),

@@ -577,12 +577,6 @@ async fn a_click_beside_chips_or_an_icon_finds_the_character_right_to_left_too()
         for letter in ["s", "k", "-", "."] {
             screen.key(letter);
         }
-        screen.key("Escape");
-        if screen.state()["input"] != "sk-." {
-            for letter in ["s", "k", "-", "."] {
-                screen.key(letter);
-            }
-        }
         next_frame().await;
         assert_eq!(screen.state()["input"], "sk-.", "{case}");
         let (left, right, top) = painted(&screen, "sk-.");
@@ -598,5 +592,14 @@ async fn a_click_beside_chips_or_an_icon_finds_the_character_right_to_left_too()
         screen.key("A");
         next_frame().await;
         assert_eq!(screen.state()["input"], "sAk-.", "{case}");
+        // Right to left, Left moves forward.
+        screen.key("ArrowLeft");
+        screen.key("B");
+        let typed = if direction == Direction::Rtl {
+            "sAkB-."
+        } else {
+            "sBAk-."
+        };
+        assert_eq!(screen.state()["input"], typed, "{case}");
     }
 }

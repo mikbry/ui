@@ -256,6 +256,8 @@ pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
 #[doc(hidden)]
+pub use walker::arrow_moves_back;
+#[doc(hidden)]
 pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 #[doc(hidden)]

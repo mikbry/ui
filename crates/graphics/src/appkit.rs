@@ -338,11 +338,11 @@ impl<'window> AppKitTextWindow<'window> {
             return Ok(());
         }
         // Printable text comes only from NSTextInputClient.
-        let apply: fn(&mut TextEditState, bool) = match code {
+        let mut apply: fn(&mut TextEditState, bool) = match code {
             51 => |edit, _| edit.backspace(),
             117 => |edit, _| edit.delete(),
-            123 => TextEditState::move_left,
-            124 => TextEditState::move_right,
+            // Left and Right, which the field's direction settles below.
+            123 | 124 => TextEditState::move_left,
             115 => TextEditState::move_home,
             119 => TextEditState::move_end,
             _ => return Ok(()),
@@ -353,6 +353,11 @@ impl<'window> AppKitTextWindow<'window> {
         let Some(mut edit) = field(&self.tree, node) else {
             return Ok(());
         };
+        if matches!(code, 123 | 124)
+            && !crate::walker::arrow_moves_back(&self.tree, node, code == 123, shift)
+        {
+            apply = TextEditState::move_right;
+        }
         apply(&mut edit, shift);
         if let Some(session) = self.input.text_input() {
             session

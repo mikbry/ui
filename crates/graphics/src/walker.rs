@@ -154,6 +154,7 @@ pub mod frames;
 pub(crate) mod hover_card;
 pub(crate) mod icon;
 pub(crate) mod input_group;
+pub use input_group::arrow_moves_back;
 #[cfg(native_shell)]
 pub(crate) mod menubar;
 

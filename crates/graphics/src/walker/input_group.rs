@@ -2,9 +2,10 @@
 //! their hit geometry, text editing, selection and IME paths intact.
 use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
+use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{Node, TextFieldKind};
 use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
-use mikui_text::bidi::BaseDirection;
+use mikui_text::bidi::{BaseDirection, BidiInfo};
 
 use crate::theme::TEXT_SM;
 
@@ -88,6 +89,53 @@ pub(crate) fn text_direction(tree: &AppTree, node: &Node) -> BaseDirection {
     } else {
         BaseDirection::Ltr
     }
+}
+
+/// Whether the Left key (`left`) or the Right key moves the caret of the
+/// editor `id` back in its text. Right to left the two trade places, as in a
+/// browser: the field's direction decides, not the letters'. A selection that
+/// collapses is the exception: between two left-to-right letters it keeps the
+/// sides.
+pub fn arrow_moves_back(tree: &AppTree, id: NodeId, left: bool, extend: bool) -> bool {
+    let turned = tree.get(id).is_some_and(|node| {
+        // Not a projected editor (a one-time code): its keys are left to it.
+        tree.binding::<EditorProjection>(id).is_none()
+            && text_direction(tree, node) == BaseDirection::Rtl
+            && (extend || !collapses_left_to_right(node))
+    });
+    left != turned
+}
+
+/// Whether both ends of the selection are at left-to-right letters.
+fn collapses_left_to_right(node: &Node) -> bool {
+    let (value, caret, anchor) = match &node.kind {
+        NodeKind::TextField(f) if f.kind != TextFieldKind::Password => {
+            (f.value.as_str(), f.caret, f.anchor)
+        }
+        NodeKind::Custom { props, .. } => {
+            let offset = |name| props.get(name).and_then(|v| v.as_u64()).map(|v| v as usize);
+            let value = props.get("value").and_then(|v| v.as_str());
+            (
+                value.unwrap_or_default(),
+                offset("caret").unwrap_or(0),
+                offset("anchor"),
+            )
+        }
+        // A password shows bullets, which follow the line.
+        _ => return false,
+    };
+    let Some(anchor) = anchor.filter(|&anchor| anchor != caret) else {
+        return false;
+    };
+    let info = BidiInfo::new(value, BaseDirection::Rtl);
+    [caret, anchor].into_iter().all(|offset| {
+        // The letter after the offset, or before it at the end of a line.
+        let ends_line = value
+            .get(offset..)
+            .is_none_or(|rest| rest.starts_with('\n') || rest.is_empty());
+        let at = offset.saturating_sub(usize::from(ends_line));
+        info.levels().get(at).is_some_and(|level| level % 2 == 0)
+    })
 }
 
 pub(crate) fn editor_style(

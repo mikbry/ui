@@ -294,6 +294,61 @@ async fn a_field_in_a_right_to_left_page_is_typed_in_and_clicked_from_the_right(
 }
 
 #[wasm_bindgen_test]
+async fn left_moves_forward_through_right_to_left_editors() {
+    let page = mount(
+        Mikui::new().child(
+            View::new()
+                .direction(Direction::Rtl)
+                .child(TextField::new("ab שלום"))
+                .child(Textarea::new("ab שלום")),
+        ),
+    )
+    .await;
+    page.canvas.focus().unwrap();
+    for id in page.editors() {
+        page.press(id);
+        // The selection in UTF-16, and whether it runs backwards.
+        let press = |name: &str, shift: bool| {
+            let element = proxy();
+            let prevented = script(
+                "return !el.dispatchEvent(new KeyboardEvent('keydown',
+                    {key: a, shiftKey: b, bubbles: true, cancelable: true}))",
+                &element,
+                &name.into(),
+                &shift.into(),
+            );
+            assert_eq!(
+                prevented.as_bool(),
+                Some(true),
+                "the browser moves no caret"
+            );
+            script(
+                "return [el.selectionStart, el.selectionEnd,
+                    el.selectionDirection === 'backward'].join()",
+                &proxy(),
+                &JsValue::NULL,
+                &JsValue::NULL,
+            )
+            .as_string()
+            .unwrap()
+        };
+        assert_eq!(press("Home", false), "0,0,false");
+        assert_eq!(press("ArrowRight", false), "0,0,false");
+        assert_eq!(press("ArrowLeft", false), "1,1,false");
+        assert_eq!(press("ArrowLeft", false), "2,2,false");
+        assert_eq!(press("ArrowRight", false), "1,1,false");
+        assert_eq!(press("ArrowLeft", true), "1,2,false");
+        assert_eq!(press("Home", false), "0,0,false");
+        assert_eq!(press("End", true), "0,7,false");
+        // Right goes to the right of the screen: the start of this line.
+        assert_eq!(press("ArrowRight", false), "0,0,false");
+        assert_eq!(press("End", false), "7,7,false");
+        assert_eq!(press("ArrowLeft", false), "7,7,false");
+        assert_eq!(press("ArrowRight", true), "6,7,true");
+    }
+}
+
+#[wasm_bindgen_test]
 async fn a_field_and_a_textarea_compose_confirm_and_cancel() {
     let reports = Reports::default();
     let page = mount(form(&reports)).await;

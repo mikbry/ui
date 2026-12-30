@@ -1145,6 +1145,45 @@ mod tests {
     }
 
     #[test]
+    fn left_moves_forward_through_a_right_to_left_field() {
+        use mikui_core::components::View;
+
+        let core = Mikui::new().child(
+            View::new()
+                .direction(mikui_runtime::Direction::Rtl)
+                .child(TextField::new("abc")),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        let node = tree(&app, |tree| {
+            let id = tree
+                .nodes()
+                .find(|n| matches!(n.kind, mikui_runtime::NodeKind::TextField(_)))
+                .unwrap()
+                .id;
+            tree.focus_text_field(id);
+            tree.edit_text_field(id, "abc", 1, None);
+            id
+        });
+        let caret = |app: &WgpuApp| {
+            tree(app, |tree| match &tree.get(node).unwrap().kind {
+                mikui_runtime::NodeKind::TextField(f) => (f.caret, f.anchor),
+                _ => unreachable!(),
+            })
+        };
+        app.appkit_key(KeyCode::ArrowLeft.into(), true, false, false);
+        assert_eq!(caret(&app), (2, None));
+        app.appkit_key(KeyCode::ArrowRight.into(), true, false, true);
+        assert_eq!(caret(&app), (1, Some(2)), "Shift+Right");
+        // "abc" runs left to right: its left end is the lower offset.
+        app.appkit_key(KeyCode::ArrowLeft.into(), true, false, false);
+        assert_eq!(caret(&app), (1, None));
+        app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
+        assert_eq!(caret(&app), (0, None));
+    }
+
+    #[test]
     fn a_one_time_code_waits_for_marked_text_to_end() {
         use mikui_core::components::view_input::EditorProjection;
         use mikui_core::components::{input_otp::InputOtp, ViewUpdate};
