@@ -3249,6 +3249,7 @@ fn apply_scroll_offsets(
     dialog: Option<NodeId>,
     border_width: f32,
     corner_radius: f32,
+    viewport_width: f32,
 ) -> Scrolled {
     // As layout does, an unbordered scroll area adds no pixel.
     let border_of = |id| {
@@ -3355,6 +3356,25 @@ fn apply_scroll_offsets(
         // there's nothing to scroll to, even though real content extends
         // further. Walk the whole subtree instead.
         let descendant_ids = subtree_node_ids(tree, scroll_id, false);
+        // As in the DOM: the end padding comes after a direct child in flow,
+        // not after what overflows a box further down.
+        let framed = tree
+            .presentation::<mikui_runtime::view_geometry::Frameless>(scroll_id)
+            .is_none();
+        let (end_padding, bottom_padding) =
+            mikui_layout::end_padding_px(tree, scroll_id, viewport_width);
+        let in_flow: Vec<Rect> = node
+            .children
+            .iter()
+            .filter(|&&id| {
+                framed
+                    && dialog != Some(id)
+                    && tree
+                        .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+                        .is_none()
+            })
+            .filter_map(|&id| node_rect(layout, id))
+            .collect();
         let content_len =
             if let Some(extent) = mikui_layout::windowed_content_height(tree, scroll_id) {
                 extent.max(viewport_height)
@@ -3373,16 +3393,37 @@ fn apply_scroll_offsets(
                 ids.iter()
                     .filter_map(|&id| node_rect(layout, id))
                     .map(|rect| rect.height_end() - viewport_top)
+                    .chain(
+                        in_flow
+                            .iter()
+                            .map(|rect| rect.height_end() - viewport_top + bottom_padding),
+                    )
                     .fold(viewport_height, f32::max)
             };
+        // A rounding error of a box that fits is no overflow.
+        let content_len = if framed && content_len - viewport_height < 0.5 {
+            viewport_height
+        } else {
+            content_len
+        };
         content_lens.insert(scroll_id, content_len);
-        if tree
-            .presentation::<mikui_runtime::view_geometry::Frameless>(scroll_id)
-            .is_none()
-        {
+        if framed {
             let rtl = layout.is_rtl(scroll_id);
             let width = viewport.rect.size.width;
-            let mut extent = inline_extent(tree, layout, node, viewport.rect, rtl, dialog);
+            let mut extent = in_flow
+                .iter()
+                .map(|rect| {
+                    end_padding
+                        + if rtl {
+                            viewport.rect.width_end() - rect.origin.x
+                        } else {
+                            rect.width_end() - viewport.rect.origin.x
+                        }
+                })
+                .fold(
+                    inline_extent(tree, layout, node, viewport.rect, rtl, dialog),
+                    f32::max,
+                );
             if extent - width < 0.5 {
                 extent = width;
             }
@@ -4211,6 +4252,7 @@ fn walk_app_tree_inner_with_snapshot(
         dialog,
         hairline,
         radius,
+        options.viewport.width,
     );
     for layer in &mut layers {
         // See `lists_within`.
@@ -4301,6 +4343,7 @@ fn walk_app_tree_inner_with_snapshot(
             } else {
                 radius
             },
+            options.viewport.width,
         );
         scrolled.extend(fixed);
     }
@@ -4577,6 +4620,7 @@ fn walk_app_tree_inner_with_snapshot(
                         dialog,
                         0.,
                         0.,
+                        options.viewport.width,
                     );
                     // The context lends the maps of the nodes already laid out;
                     // the list draws with its own added.
@@ -4828,8 +4872,17 @@ fn walk_app_tree_inner_with_snapshot(
             let nodes = subtree_node_ids(tree, layer.panel, false)
                 .into_iter()
                 .chain(std::iter::once(layer.panel));
-            let list =
-                apply_scroll_offsets(tree, &mut geometry, nodes, &offsets, None, None, 0., 0.);
+            let list = apply_scroll_offsets(
+                tree,
+                &mut geometry,
+                nodes,
+                &offsets,
+                None,
+                None,
+                0.,
+                0.,
+                options.viewport.width,
+            );
             stats.select_lists.push((layer.panel, placed.state));
             let painted = fixed_layers::paint(
                 tree,

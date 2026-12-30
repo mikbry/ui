@@ -20,7 +20,7 @@ const states = ['rest', 'over the area', 'over the thumb', 'while scrolling', 'i
 const TOLERANCE = 1.01;
 const WHEEL = 100;
 // The bars of each specimen (`src/viewer_scroll_area_specimens.rs`).
-const specimens = { both: ['x', 'y'], long: ['y'] };
+const specimens = { both: ['x', 'y'], long: ['y'], padded: ['x', 'y'], deep: ['x', 'y'] };
 const directions = ['ltr', 'rtl'];
 const specimenStates = ['rest', 'in the middle', 'at the end', 'back at the start'];
 // Past every end: the area stops there.
@@ -529,8 +529,8 @@ try {
   for (const direction of directions) {
     for (const [example, axes] of Object.entries(specimens)) {
       for (const state of specimenStates) {
-        // `both` at rest: see `measureBoth`.
-        const want = both[direction][example][example === 'both' && state === 'rest' ? 'back at the start' : state];
+        // With both bars, at rest: see `measureBoth`.
+        const want = both[direction][example][axes.length === 2 && state === 'rest' ? 'back at the start' : state];
         for (const pane of ['dom', 'canvas']) {
           const got = specimenReadings[`${pane} ${direction}`]?.[example]?.[state];
           const name = `${example} ${direction}`;

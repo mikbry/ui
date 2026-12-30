@@ -5,6 +5,9 @@
     <title>Scroll Area with both bars</title>
     <link rel="stylesheet" href="../tokens.css">
     <link rel="stylesheet" href="./dist/reference.css">
+    <style>
+      :is([data-example=padded], [data-example=deep]) [data-slot=scroll-area-viewport] { padding: 1rem }
+    </style>
     <script>
       const dark = new URLSearchParams(location.search).get("theme") === "dark"
       document.documentElement.classList.toggle("dark", dark)

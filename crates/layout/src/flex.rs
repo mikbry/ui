@@ -2538,6 +2538,64 @@ fn layout_layers(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> Co
     layout
 }
 
+/// A container's own padding, without added insets.
+struct OwnPadding {
+    start: f32,
+    end: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// `border` is added to each side. `limit` is the most a symmetric inline
+/// padding may take with its border.
+fn own_padding(
+    tree: &AppTree,
+    node: &Node,
+    style: &ResolvedStyle,
+    border: f32,
+    limit: f32,
+) -> OwnPadding {
+    let geometry = view_geometry::for_node(tree, node.id);
+    let inline = (geometry
+        .padding_inline
+        .or(geometry.padding)
+        .map_or_else(|| padding_x_px(style), |px| px as f32)
+        + border)
+        .min(limit);
+    let block = |explicit: Option<u32>| {
+        explicit.map_or_else(
+            || {
+                geometry
+                    .padding
+                    .map_or_else(|| padding_y_px(style), |px| px as f32)
+            },
+            |value| value as f32 * TAILWIND_UNIT_PX,
+        ) + border
+    };
+    let (start, end) = tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+        .map_or((inline, inline), |edges| {
+            (edges.start as f32 + border, edges.end as f32 + border)
+        });
+    OwnPadding {
+        start,
+        end,
+        top: block(style.padding_top),
+        bottom: block(style.padding_bottom),
+    }
+}
+
+/// The inline-end and bottom padding of a node, without its border. A scroll
+/// range adds them after the area's direct children.
+pub fn end_padding_px(tree: &AppTree, id: NodeId, viewport_width: f32) -> (f32, f32) {
+    let Some(node) = tree.get(id) else {
+        return (0.0, 0.0);
+    };
+    let style = node.resolved.at_viewport(viewport_width);
+    let padding = own_padding(tree, node, style.as_ref(), 0.0, f32::INFINITY);
+    (padding.end, padding.bottom)
+}
+
 #[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; see `layout_subtree_inner`'s matching allow.
 fn layout_container(
     tree: &AppTree,
@@ -2586,26 +2644,12 @@ fn layout_container(
     let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
     let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(tree, node, measure);
-    let mut pad_x = geometry
-        .padding_inline
-        .or(geometry.padding)
-        .map_or_else(|| padding_x_px(style), |px| px as f32)
-        + scroll_area_inset;
-    if node.class.conversation().is_some() {
-        pad_x = pad_x.min(avail_width.max(0.0) / 2.0);
-    }
-    let block_padding = |explicit: Option<u32>| {
-        explicit.map_or_else(
-            || {
-                geometry
-                    .padding
-                    .map_or_else(|| padding_y_px(style), |px| px as f32)
-            },
-            |value| value as f32 * TAILWIND_UNIT_PX,
-        ) + scroll_area_inset
+    let limit = if node.class.conversation().is_some() {
+        avail_width.max(0.0) / 2.0
+    } else {
+        f32::INFINITY
     };
-    let padding_top = block_padding(style.padding_top);
-    let padding_bottom = block_padding(style.padding_bottom);
+    let padding = own_padding(tree, node, style, scroll_area_inset, limit);
     let mut insets = custom_insets.unwrap_or_default();
     // A border line takes a pixel of its own, outside the padding.
     if matches!(node.kind, NodeKind::View(_)) && !style.border {
@@ -2627,14 +2671,12 @@ fn layout_container(
         insets.top += extra.top;
         insets.bottom += extra.bottom;
     }
-    let (start, end) = tree
-        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
-        .map_or((pad_x, pad_x), |edges| {
-            (
-                edges.start as f32 + scroll_area_inset,
-                edges.end as f32 + scroll_area_inset,
-            )
-        });
+    let OwnPadding {
+        start,
+        end,
+        top: padding_top,
+        bottom: padding_bottom,
+    } = padding;
     let content_offset = Point::new(start + insets.left, padding_top + insets.top);
     let horizontal_padding = content_offset.x + (end + insets.right);
     let vertical_padding = content_offset.y + (padding_bottom + insets.bottom);

@@ -416,3 +416,68 @@ fn an_open_menu_follows_its_trigger_on_x_and_leaves_with_it_as_on_y() {
     assert_eq!(frame(&across, panel), frame(&down, panel));
     assert_eq!(frame(&across, panel), None);
 }
+
+/// `scrollWidth` and `scrollHeight` of the DOM page: the end padding comes
+/// after a direct child, not after what overflows a child of its own.
+#[test]
+fn end_padding_follows_a_direct_child_only() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        for (deep, width, height) in [(false, 532., 632.), (true, 516., 616.)] {
+            let content = View::new().class("w-125 h-150 shrink-0");
+            let area = ScrollArea::new()
+                .class("w-48 h-72 shrink-0 border p-4")
+                .horizontal_scrollbar();
+            let area = if deep {
+                area.child(View::new().class("w-24 h-24 shrink-0").child(content))
+            } else {
+                area.child(content)
+            };
+            let mut app = Mikui::new().child(View::new().direction(direction).child(area));
+            let area = areas(&app)[0];
+            let (out, _) = walk(&mut app, &[(area, 1000.)], &[(area, 1000.)]);
+            let found = [
+                out.scroll_content_widths[&area],
+                out.scroll_content_lens[&area],
+                out.scroll_offsets_x[&area],
+                out.scroll_offsets[&area],
+            ];
+            // The border takes 2 px of the 192 x 288.
+            assert_eq!(
+                found,
+                [width, height, width - 190., height - 286.],
+                "{direction:?}, deep {deep}"
+            );
+        }
+    }
+}
+
+#[test]
+fn padding_around_content_that_fits_is_no_overflow() {
+    let mut app = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-48 border p-4")
+            .horizontal_scrollbar()
+            .child(View::new().class("h-10 shrink-0"))
+            .child(Text::new("end")),
+    );
+    let area = areas(&app)[0];
+    let (out, bars) = walk(&mut app, &[], &[]);
+    assert!(bars.is_empty(), "{bars:?}");
+    assert_eq!(out.scroll_content_widths[&area], 190.);
+    let viewport = rect_of(&out, area).size.height - 2.;
+    assert_eq!(out.scroll_content_lens[&area], viewport);
+}
+
+#[test]
+fn a_frameless_area_keeps_its_range_without_the_end_padding() {
+    let mut app = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-48 h-72 shrink-0 p-4")
+            .child(View::new().class("w-125 h-150 shrink-0")),
+    );
+    let area = areas(&app)[0];
+    app.tree_mut().set_presentation(area, Frameless);
+    let (out, _) = walk(&mut app, &[], &[]);
+    // The start padding, then the child. The border is not counted.
+    assert_eq!(out.scroll_content_lens[&area], 616.);
+}
