@@ -1275,6 +1275,7 @@
   :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
          .input-group-row > button:first-child) { margin-inline-start: 0.3rem; }
   /* A picker that takes over an action button stands around it. */
+  :where(.input-group-row > .mikui-date-picker) { display: flex; }
   :where(.input-group-row > :is(input,textarea) ~ button:last-child,
          .input-group-row > :is(input,textarea) ~ .mikui-date-picker:last-child > button:first-child) { margin-inline-end: 0.3rem; }
   :where([data-slot="input-group-addon"], [data-input-group-addon]) {
