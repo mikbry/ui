@@ -253,6 +253,33 @@ pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
     (range.start, range.end)
 }
 
+/// Where the line of a single-line field is. With the screen's pixel ratio, it
+/// stands as the value of a browser's `<input>` of a set height does.
+pub(crate) fn field_text_rect(
+    rect: Rect,
+    style: &InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    device_pixel_ratio: Option<f32>,
+) -> Rect {
+    let text_rect = rect.inset(style.padding);
+    #[cfg(feature = "slug")]
+    if let Some((face, dpr)) = text_system.sfnt_face(font_id).zip(device_pixel_ratio) {
+        let size = style.text_style.font_size_px;
+        let line = style.text_style.line_height_px.max(size);
+        let center =
+            rect.origin.y + (rect.size.height + style.padding.top - style.padding.bottom) / 2.0;
+        let top = center + crate::slug_text::input_line_top(face, size, line, dpr);
+        return Rect::new(
+            Point::new(text_rect.origin.x, top),
+            Size::new(text_rect.size.width, line),
+        );
+    }
+    #[cfg(not(feature = "slug"))]
+    let _ = (text_system, font_id, device_pixel_ratio);
+    text_rect
+}
+
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
@@ -307,8 +334,8 @@ pub fn text_field_editable(
 }
 
 /// The paint of [`text_field_editable`], with the composing range and its
-/// selected clause given apart from `state`. With the screen's pixel ratio, the
-/// line stands where a browser puts the value of an `<input>`. Returns the text rect and where
+/// selected clause given apart from `state`. The pixel ratio is
+/// [`field_text_rect`]'s. Returns the text rect and where
 /// the caret is, painted or in its blink-off phase.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn text_field_with_edges(
@@ -331,27 +358,13 @@ pub(crate) fn text_field_with_edges(
     if chrome != rect {
         scene.pop_clip();
     }
-    let mut text_rect = rect.inset(style.padding);
+    // Value, caret, selection, underline and placeholder all go by this.
+    let text_rect = field_text_rect(rect, &style, text_system, font_id, device_pixel_ratio);
     let text_style = TextStyle {
         align: TextAlign::Start,
         color: style.text_color,
         ..style.text_style
     };
-    // Value, caret, selection, underline and placeholder all go by `text_rect`.
-    #[cfg(feature = "slug")]
-    if let Some((face, dpr)) = text_system.sfnt_face(font_id).zip(device_pixel_ratio) {
-        let center =
-            rect.origin.y + (rect.size.height + style.padding.top - style.padding.bottom) / 2.0;
-        text_rect.origin.y = center
-            + crate::slug_text::input_line_top(
-                face,
-                text_style.font_size_px,
-                text_style.line_height_px.max(text_style.font_size_px),
-                dpr,
-            );
-    }
-    #[cfg(not(feature = "slug"))]
-    let _ = device_pixel_ratio;
     let text = state.text();
     let line = EditorLine::measure(text_system, text, font_id, &text_style);
     // Clamped to the text box's edge (#351 review follow-up): once the value

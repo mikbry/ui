@@ -2,7 +2,7 @@
 //!
 //! The standalone example owns application policy. This adapter borrows its
 //! window and pairs the last presented hit list with the native input session.
-use crate::components::{line_left, shown_x};
+use crate::components::{field_text_rect, line_left, shown_x};
 use crate::editor_line::EditorLine;
 use crate::input_router::appkit::AppKitInputRouter;
 use crate::render::{report, AppKitRenderer, LostHandler};
@@ -471,9 +471,10 @@ impl<'window> AppKitTextWindow<'window> {
         edit: &TextEditState,
         width: f32,
     ) -> Option<AppKitTextCaret> {
+        let field = self.tree.get(node)?;
         let style = crate::walker::input_group::editor_style(
             &self.tree,
-            self.tree.get(node)?,
+            field,
             width,
             WgpuTheme::default().input_for_viewport(true, width),
         );
@@ -485,6 +486,11 @@ impl<'window> AppKitTextWindow<'window> {
             self.font,
             edit,
             self.zoom,
+            crate::walker::input_group::set_height_ratio(
+                &self.tree,
+                field,
+                self.registry.device_pixel_ratio,
+            ),
         ))
     }
 
@@ -698,8 +704,9 @@ pub(crate) fn text_caret(
     font: FontId,
     edit: &TextEditState,
     zoom: f64,
+    device_pixel_ratio: Option<f32>,
 ) -> AppKitTextCaret {
-    let rect = rect.inset(style.padding);
+    let rect = field_text_rect(rect, style, text, font, device_pixel_ratio);
     let line = EditorLine::measure(text, edit.text(), font, &style.text_style);
     let base = style.text_style.base_direction;
     let left = line_left(rect, line.width(), base);

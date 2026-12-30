@@ -449,8 +449,10 @@ fn the_platforms_caret_follows_a_right_to_left_line_in_a_scaled_view() {
             field.font,
             &edit,
             2.0,
+            Some(1.0),
         );
         near(platform.position[0] as f32, caret.origin.x * 2.0);
+        near(platform.position[1] as f32, caret.origin.y * 2.0);
     }
 }
 

@@ -548,11 +548,19 @@ impl<'window> AppKitRetainedInput<'window> {
             };
             let width = app.scene.viewport.width;
             let mut style = app.theme.input_for_viewport(true, width);
+            let mut ratio = None;
             if let Some(core) = app.core() {
                 let core = core.borrow();
                 if let Some(editor) = core.tree().get(node) {
                     style =
                         crate::walker::input_group::editor_style(core.tree(), editor, width, style);
+                    ratio = app.registry.as_ref().and_then(|registry| {
+                        crate::walker::input_group::set_height_ratio(
+                            core.tree(),
+                            editor,
+                            registry.device_pixel_ratio,
+                        )
+                    });
                 }
             }
             text_caret(
@@ -562,6 +570,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 app.text_field_font_id(),
                 visible,
                 zoom,
+                ratio,
             )
         };
         if let Some((editor, session)) = self.editor.as_mut().zip(self.router.text_input()) {

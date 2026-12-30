@@ -27,6 +27,12 @@ fn combobox_props<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a serde_json::
     }
 }
 
+/// The screen's pixel ratio for a field of a set height, which places its line.
+/// The input among chips has none: a browser places it as any line.
+pub(crate) fn set_height_ratio(tree: &AppTree, node: &Node, ratio: f32) -> Option<f32> {
+    (!among_chips(tree, node)).then_some(ratio)
+}
+
 /// The text size and line an editor has of its own.
 pub(crate) fn own_text(tree: &AppTree, node: &Node, viewport: f32, text: &mut TextStyle) {
     if among_chips(tree, node) {

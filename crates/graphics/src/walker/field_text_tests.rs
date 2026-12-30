@@ -6,7 +6,7 @@ use mikui_core::components::{
     combobox::ComboboxAppearance, Combobox, Field, InputGroup, Mikui, TextField, Textarea, View,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_text::{BitmapTextSystem, FontId};
+use mikui_text::{BitmapTextSystem, CompositeTextSystem, FontId, TextSystem};
 
 use super::{
     walk_app_tree_cached_with_capabilities, FieldPaint, WalkCache, WalkOptions, WalkOutput,
@@ -34,14 +34,23 @@ fn walk(
     width: f32,
     backdrop: Option<Color>,
 ) -> (WalkOutput, HashMap<NodeId, FieldPaint>) {
-    let system = BitmapTextSystem::new();
+    walk_in(tree, width, backdrop, &BitmapTextSystem::new(), None)
+}
+
+fn walk_in(
+    tree: &AppTree,
+    width: f32,
+    backdrop: Option<Color>,
+    system: &dyn TextSystem,
+    font: Option<FontId>,
+) -> (WalkOutput, HashMap<NodeId, FieldPaint>) {
     let registry = WgpuRendererRegistry::with_defaults();
     let offsets = HashMap::new();
     let options = WalkOptions {
         viewport: Size::new(width, 900.0),
         theme: WgpuTheme::default(),
-        text_system: &system,
-        slug_font_id: None,
+        text_system: system,
+        slug_font_id: font,
         slug_font_id_bold: None,
         slug_font_id_medium: None,
         caret_visible: true,
@@ -252,6 +261,38 @@ fn the_input_among_the_chips_is_small_with_a_half_strength_placeholder() {
         )
         .unwrap();
         assert_eq!(at, 5, "{width}");
+    }
+}
+
+// The reference gives this input no height, so a browser places its line as
+// any other. A field of a set height is centred on the font instead.
+#[cfg(feature = "slug")]
+#[test]
+fn only_a_field_of_a_set_height_is_centred_on_its_font() {
+    let lato = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
+    let mut system = CompositeTextSystem::new();
+    let font = system
+        .register_sfnt_face(std::sync::Arc::from(&lato[..]), 0)
+        .unwrap();
+    let set = Mikui::new().child(TextField::new("a").class("text-sm"));
+    let (chips, chips_id) = combobox(true, false);
+    for (mut core, id, moved) in [(chips, Some(chips_id), 0.0), (set, None, 0.5)] {
+        let id = id.unwrap_or_else(|| editors(core.tree())[0]);
+        core.tree_mut().focus_text_field(id);
+        // How far below the top of its box the caret is, without and with a
+        // font of outlines.
+        let top = |(out, paints): (WalkOutput, HashMap<NodeId, FieldPaint>)| {
+            let rect = out
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == id)
+                .unwrap()
+                .rect;
+            paints[&id].caret_rect.unwrap().origin.y - rect.origin.y
+        };
+        let plain = top(walk(core.tree(), 840.0, None));
+        let outlines = top(walk_in(core.tree(), 840.0, None, &system, Some(font)));
+        assert_eq!(outlines - plain, moved);
     }
 }
 

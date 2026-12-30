@@ -1361,7 +1361,7 @@ mod tests {
                         font,
                         true,
                         (rect, crate::types::CornerRadii::all(0.0)),
-                        None,
+                        Some((0, 4)),
                         None,
                         Some(dpr),
                     );
@@ -1376,6 +1376,13 @@ mod tests {
                     // The caret goes with the text.
                     assert_eq!(caret.origin.y, text.rect.origin.y);
                     assert_eq!(text_rect.origin.y, text.rect.origin.y);
+                    // And all are as high as the line, whatever the padding.
+                    assert_eq!(caret.size.height, line);
+                    let underline = scene.primitives.iter().any(|p| {
+                        matches!(p, Primitive::Quad(quad) if quad.rect.size.height == 1.0
+                            && quad.rect.origin.y == text.rect.origin.y + line - 1.0)
+                    });
+                    assert!(underline, "{size} {height} {padding}");
                     let (_, runs) =
                         layout_text(&text, [Some(font), None, None], HintingMode::None, &sys)
                             .expect("Lato lays out");
