@@ -65,7 +65,7 @@ mod cases {
 
     use super::live_table;
     #[cfg(target_os = "macos")]
-    use super::visible::report_visible;
+    use super::visible::{placed, report_visible};
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_WINIT_CASE";
@@ -292,6 +292,16 @@ mod cases {
             }
         }
 
+        /// Whether a place in the window stays what it is.
+        fn placed(&self) -> bool {
+            match self {
+                #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+                Host::Winit(_) => true,
+                #[cfg(target_os = "macos")]
+                Host::AppKit { .. } => placed(),
+            }
+        }
+
         fn send(&self, input: Input) {
             match self {
                 #[cfg(all(target_os = "macos", feature = "macos-winit"))]
@@ -319,6 +329,14 @@ mod cases {
     /// Put `input` in AppKit's own queue.
     #[cfg(target_os = "macos")]
     fn post(window: &AppKitWindow, pointer: &Cell<Pointer>, input: Input) {
+        let pointed = matches!(
+            input,
+            Input::Move { .. } | Input::Press | Input::Release | Input::Wheel { .. }
+        );
+        assert!(
+            !pointed || placed(),
+            "a place in this window can still change"
+        );
         let mut at = pointer.get();
         match input {
             Input::Move { x, y } => {
@@ -463,9 +481,10 @@ mod cases {
             self.host.send(Input::Wheel { lines });
         }
 
-        /// Whether `node` can be hit, which needs a layout.
+        /// Whether `node` can be hit, which needs a layout and a window that has
+        /// its place.
         fn laid_out(&mut self, node: Option<NodeId>) -> bool {
-            node.is_some_and(|node| self.host.rect(node).is_some())
+            self.host.placed() && node.is_some_and(|node| self.host.rect(node).is_some())
         }
     }
 
