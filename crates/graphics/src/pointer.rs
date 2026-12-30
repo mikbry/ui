@@ -1167,7 +1167,7 @@ pub fn text_field_word_click_hit(
 /// click must subtract that same offset back out before inverting `x`
 /// into a column, exactly mirroring the vertical fix above. Column
 /// resolution now measures real per-char glyph positions
-/// (`crate::components::glyph_offsets`, via `text_system`/`font_id` —
+/// (`crate::editor_line::EditorLine`, via `text_system`/`font_id` —
 /// the same real font/shaping `components::textarea`'s own paint pass
 /// measures against, not a flat per-char approximation) instead of a
 /// uniform `avg_advance`, so a click always resolves to the same column

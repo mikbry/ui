@@ -910,6 +910,9 @@ impl Comboboxes {
                 } else {
                     ink
                 };
+                if !state.appearance.popup {
+                    paint.queries.push((editor, slot));
+                }
                 label(paint.scene, theme, slot, value, color, 14.0, rtl);
             }
         }

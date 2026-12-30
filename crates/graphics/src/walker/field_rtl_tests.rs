@@ -629,6 +629,9 @@ fn clicks_on_two_lines_select_across_them() {
     let anchor = area.hit(&painted, from.origin.x, from.origin.y + 2.0);
     let caret = area.hit(&painted, to.origin.x, to.origin.y + 2.0);
     assert_eq!((anchor, caret), (3, TWO.len()));
+    let state = TextareaEditState::from_parts(TWO, caret, Some(anchor));
+    let (from, to) = state.selection().unwrap();
+    assert_eq!(&TWO[from..to], "...\nשלום");
 }
 
 #[test]

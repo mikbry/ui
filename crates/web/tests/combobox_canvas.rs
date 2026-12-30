@@ -546,19 +546,29 @@ fn painted(screen: &Screen, text: &str) -> (f64, f64, f64) {
     (at(1), at(2), found["y"].as_f64().unwrap())
 }
 
-/// The text next to the chips starts at them, not at the box's edge.
+/// The text beside the chips or the icon does not start at the box's edge.
 #[wasm_bindgen_test]
-async fn a_click_next_to_chips_finds_the_character_right_to_left_too() {
-    for direction in [Direction::Ltr, Direction::Rtl] {
+async fn a_click_beside_chips_or_an_icon_finds_the_character_right_to_left_too() {
+    for (direction, multiple) in [
+        (Direction::Ltr, true),
+        (Direction::Rtl, true),
+        (Direction::Ltr, false),
+        (Direction::Rtl, false),
+    ] {
+        let case = format!("{direction:?}, chips: {multiple}");
+        let icon = mikui_svg::parse_svg(r#"<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#)
+            .unwrap()
+            .into();
         let combo = Combobox::new("Framework")
             .item("Angular")
             .item("Astro")
             .appearance(ComboboxAppearance {
                 nova: true,
-                multiple: true,
+                multiple,
+                leading_icon: (!multiple).then_some(icon),
                 ..Default::default()
-            })
-            .values([0]);
+            });
+        let combo = if multiple { combo.values([0]) } else { combo };
         let column = View::new().direction(direction).child(combo);
         let core = Mikui::new().child(column);
         let id = core.tree().root();
@@ -568,27 +578,25 @@ async fn a_click_next_to_chips_finds_the_character_right_to_left_too() {
             screen.key(letter);
         }
         screen.key("Escape");
-        for letter in ["s", "k", "-", "."] {
-            screen.key(letter);
+        if screen.state()["input"] != "sk-." {
+            for letter in ["s", "k", "-", "."] {
+                screen.key(letter);
+            }
         }
         next_frame().await;
-        let shown = screen.state()["input"].as_str().unwrap().to_owned();
-        let chip = painted(&screen, "Angular");
-        let (left, right, top) = painted(&screen, &shown);
-        // Right to left, the line shows as ".-ks" mirrored: it starts at the
-        // right with "s", beside the chip.
-        let rtl = direction == Direction::Rtl;
-        assert_eq!(right < chip.0, rtl, "{shown}: {right} {}", chip.0);
-        // Just inside the start of the line: before the first character.
-        let x = if rtl { right - 1. } else { left + 1. };
+        assert_eq!(screen.state()["input"], "sk-.", "{case}");
+        let (left, right, top) = painted(&screen, "sk-.");
+        // Right to left the line shows as ".-sk". Between "s" and "k".
+        let quarter = (right - left) / 4.0;
+        let x = if direction == Direction::Rtl {
+            right - quarter
+        } else {
+            left + quarter
+        };
         screen.pointer("pointerdown", (x, top + 8.));
         screen.pointer("pointerup", (x, top + 8.));
         screen.key("A");
         next_frame().await;
-        assert_eq!(
-            screen.state()["input"],
-            format!("A{shown}"),
-            "{direction:?}"
-        );
+        assert_eq!(screen.state()["input"], "sAk-.", "{case}");
     }
 }

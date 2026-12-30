@@ -2,7 +2,7 @@
 //!
 //! Review follow-up (round 3): this used to place the caret via a flat
 //! per-char advance-width approximation (`font_size_px * 0.5`) instead of
-//! `text_field_editable`'s own real `glyph_offsets` measurement —
+//! `text_field_editable`'s own real `EditorLine` measurement —
 //! reasonable-looking for a monospace guess, but a real proportional
 //! font's wide glyphs (confirmed repro: 100 `W`s in the bundled Lato
 //! font) advance well past that guess, so the *approximated* scroll math
@@ -10,7 +10,7 @@
 //! `max_width_px`-gated ellipsis synthesis (#182) then truncated the
 //! caret's own line — exactly the "editing is invisible" bug the
 //! approximation was meant to avoid in the first place. This now reuses
-//! the same per-line `glyph_offsets` call `text_field_editable` does, so
+//! the same per-line `EditorLine` measurement `text_field_editable` does, so
 //! caret placement, horizontal auto-scroll, and hit-testing
 //! ([`crate::pointer::textarea_caret_hit`]) all measure against the same
 //! real glyph positions the tessellation pass will actually paint.
@@ -108,7 +108,7 @@ pub fn scroll_offset_y(
 /// textarea_caret_hit`]'s inverse x → column resolution, which must
 /// agree with whatever position this function says is actually on
 /// screen — shift every line *left* by, so a caret whose own real
-/// pixel position (`caret_x`, from `glyph_offsets` against the
+/// pixel position (`caret_x`, from `EditorLine` against the
 /// caret's own line — *not* a column count: see this module's own doc
 /// for why a flat per-char approximation under/over-shoots a real
 /// proportional font's glyph widths) has scrolled past the visible
@@ -230,7 +230,7 @@ pub fn byte_offset_for_line_and_column(value: &str, line_index: usize, column: u
 /// invisible. Every line now shifts *left* by [`scroll_offset_x`] too,
 /// the exact horizontal counterpart of the vertical auto-scroll above,
 /// keeping a focused caret's own real pixel position in view the same
-/// way — measured via `glyph_offsets` against `text_system`/`font_id`
+/// way — measured via `EditorLine` against `text_system`/`font_id`
 /// (the real font/shaping the tessellation pass will paint with, not a
 /// flat per-char approximation: see this module's own doc for why that
 /// approximation itself caused a real ellipsis-truncation bug).
