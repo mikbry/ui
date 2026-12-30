@@ -492,22 +492,9 @@ mod cases {
             .expect("a field")
     }
 
-    type Id = *mut std::ffi::c_void;
-
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Range(usize, usize);
-
-    #[link(name = "objc")]
-    extern "C" {
-        fn objc_getClass(name: *const std::ffi::c_char) -> Id;
-        fn sel_registerName(name: *const std::ffi::c_char) -> Id;
-        fn objc_msgSend();
-    }
-
-    unsafe fn selector(name: &std::ffi::CStr) -> Id {
-        sel_registerName(name.as_ptr())
-    }
 
     /// The first responder of `window`: the text input view of the field.
     unsafe fn input_view(window: &AppKitWindow) -> Id {
@@ -533,9 +520,7 @@ mod cases {
             let get: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(send);
             let text = get(attributed, selector(c"string"));
             let utf8 = get(text, selector(c"UTF8String"));
-            std::ffi::CStr::from_ptr(utf8.cast())
-                .to_string_lossy()
-                .into_owned()
+            CStr::from_ptr(utf8.cast()).to_string_lossy().into_owned()
         }
     }
 
@@ -545,7 +530,7 @@ mod cases {
         // SAFETY: as in `native_document`.
         unsafe {
             let send = objc_msgSend as *const ();
-            let string: unsafe extern "C" fn(Id, Id, *const std::ffi::c_char) -> Id =
+            let string: unsafe extern "C" fn(Id, Id, *const c_char) -> Id =
                 std::mem::transmute(send);
             let text = string(
                 objc_getClass(c"NSString".as_ptr()),
