@@ -717,6 +717,9 @@ ${body}`;
 
 function css(data, source, parts) {
   const { light } = data.variables;
+  // What a host's own recipe must not bring back, in any layer of its own: the
+  // edges a part has none of. Moved out of the layer, so that no copy is left.
+  let outside = '';
   const sheets = parts.map(part => {
     const { suffix, web, cells, axes, animation, motion, where } = part;
     if (motion) return phaseRules(where, `mikui-${data.component}${suffix}`, data, part, cells, axes);
@@ -729,9 +732,25 @@ function css(data, source, parts) {
     // frames multiply with it. Set here, the value is not inherited.
     const fades = animation?.property === 'opacity';
     if (fades) rules.set('', [...rules.get('') ?? [], '--mikui-node-opacity: 1;']);
+    if (part.unlayered) {
+      for (const [conditions, lines] of rules) {
+        const none = lines.filter(line => /^border(-[a-z]+)*-(width|radius): 0px;$/.test(line));
+        if (!none.length) continue;
+        outside += `${scope(conditions)}:is(${part.unlayered}) {\n${none.map(line => `  ${line}\n`).join('')}}\n`;
+        rules.set(conditions, lines.filter(line => !none.includes(line)));
+        if (!rules.get(conditions).length) rules.delete(conditions);
+      }
+    }
     const written = (list, space) => [...list].map(([conditions, lines]) =>
       `${space}${scope(conditions)} {\n${lines.map(line => `${space}  ${line}\n`).join('')}${space}}\n`).join('');
-    const text = written(rules, '  ')
+    // Elements that take the declarations of a state, where the part's own
+    // selector does not reach them.
+    const also = Object.entries(part.also ?? {}).map(([state, selectors]) => {
+      const lines = rules.get((part.on?.[state] ?? data.on?.[state])?.true);
+      if (!lines) fail(where, `declarations for ${state} to give ${selectors.join(', ')}`);
+      return `  :where(${selectors.map(one => `${within} ${one}`).join(',\n    ')}) {\n${lines.map(line => `    ${line}\n`).join('')}  }\n`;
+    }).join('');
+    const text = written(rules, '  ') + also
       + (hovered.size ? `  @media (hover: hover) {\n${written(hovered, '    ')}  }\n` : '')
       // After the rules of the other states, which it has to win over.
       + (part.ring ? ringRules(where, hovered, scope, part.ring) : '');
@@ -757,7 +776,7 @@ ${frames}  }
   return `/* From ${source}. Do not edit. */
 @layer mikui-defaults {
 ${sheets.join('\n')}}
-`;
+${outside}`;
 }
 
 // A ring that the reference has on one state, on a selector the spec names too.
@@ -821,6 +840,8 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           on: part.on,
           sources: specified[id].sources,
           motion: part.motion,
+          also: specified[id].also,
+          unlayered: specified[id].unlayered,
           ring: ring?.part === id ? ring : undefined,
           combines,
           inert,

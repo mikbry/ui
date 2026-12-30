@@ -8,7 +8,8 @@
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
 // "node" in the WebGPU pane. A spec with "verify" instead has every stored
-// cell driven on the pages of its specimens: "renderers" says which are
+// cell driven on the pages of its specimens (a part's "dom" finds it there
+// where "web", the selector of its rules, matches others too): "renderers" says which are
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
 // "webgpu" also needs, among it "unhovered": the axis values of the instances
@@ -701,7 +702,7 @@ async function verifyCells(system, spec, data, page) {
   const url = `${origin}/mikui.html${new URL(address, origin).search}`;
   const skipped = values => Object.entries(skip).some(([axis, value]) => values[axis] === value);
   const parts = Object.entries(spec.parts).map(([id, part]) => {
-    const [selector, pseudo] = part.web.split('::');
+    const [selector, pseudo] = (part.dom ?? part.web).split('::');
     // A part that is an element of its own in the reference and a pseudo
     // element here has a `content` only to exist.
     const made = !!pseudo && !part.pseudo;

@@ -335,6 +335,15 @@ pub(super) fn mount() -> Result<(), wasm_bindgen::JsValue> {
         for (name, value) in &specimen.axes {
             wrapper.set_attribute(name, value)?;
         }
+        // In a group's specimen, the Button that stands in the named place.
+        if let ("data-specimen-position", position) = specimen.axes[0] {
+            let place = u32::from(matches!(position, "middle" | "last"));
+            wrapper
+                .first_element_child()
+                .and_then(|group| group.children().item(place))
+                .ok_or_else(missing)?
+                .set_attribute("data-measured", "")?;
+        }
     }
     Ok(())
 }

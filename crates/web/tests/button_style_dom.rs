@@ -183,6 +183,118 @@ fn a_button_group_keeps_its_joined_edges() {
     }
 }
 
+const HOST: &str = ".btn { border: 3px solid; border-radius: 20px }
+    .btn.btn-outline { border: 3px solid; border-radius: 20px }";
+
+#[wasm_bindgen_test]
+fn a_button_group_stays_joined_under_a_host_recipe() {
+    // A recipe outside any layer, then one in a layer above ours.
+    for host in [HOST.to_string(), format!("@layer components {{ {HOST} }}")] {
+        joined_under(&host);
+    }
+}
+
+fn joined_under(host: &str) {
+    let buttons: String = ["first", "middle", "last"]
+        .map(|id| button(id, "default", ""))
+        .concat();
+    let page = Page::new(
+        &format!("<div data-slot=button-group>{buttons}</div>"),
+        &format!("{STILL}{host}"),
+    );
+    let group = page.get("[data-slot=button-group]");
+    for direction in ["ltr", "rtl"] {
+        group.set_attribute("dir", direction).unwrap();
+        for orientation in ["horizontal", "vertical"] {
+            group
+                .set_attribute("data-orientation", orientation)
+                .unwrap();
+            // The corners and the edge toward the item before, then toward
+            // the one after.
+            let (before, after, edge) = match (orientation, direction) {
+                ("vertical", _) => ([0, 1], [2, 3], "top"),
+                (_, "ltr") => ([0, 3], [1, 2], "left"),
+                _ => ([1, 2], [0, 3], "right"),
+            };
+            let edge = format!("border-{edge}-width");
+            for (id, first, last) in [
+                ("#first", true, false),
+                ("#middle", false, false),
+                ("#last", false, true),
+            ] {
+                let at = format!("{direction} {orientation} {id}");
+                for (corners, outer) in [(before, first), (after, last)] {
+                    for corner in corners {
+                        let value = if outer { "20px" } else { "0px" };
+                        assert_eq!(page.css(id, CORNERS[corner]), value, "{at} {corner}");
+                    }
+                }
+                let value = if first { "3px" } else { "0px" };
+                assert_eq!(page.css(id, &edge), value, "{at}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_button_group_raises_the_focused_control_alone() {
+    let group = |id: &str| {
+        format!(
+            "<div data-slot=button-group data-orientation=horizontal>{}{}
+             <div data-slot=dropdown>{}</div><div data-group-member>{}</div></div>",
+            button(id, "default", ""),
+            button(&format!("{id}-invalid"), "default", "aria-invalid=true"),
+            button(
+                &format!("{id}-menu"),
+                "default",
+                "data-slot=dropdown-trigger"
+            ),
+            button(&format!("{id}-member"), "default", ""),
+        )
+    };
+    let page = Page::new(&group("root"), STILL);
+    // A panel is drawn outside the root.
+    let panel = document().create_element("div").unwrap();
+    panel.set_class_name("mikui-dialog");
+    panel.set_inner_html(&group("panel"));
+    document().body().unwrap().append_child(&panel).unwrap();
+    for id in ["root", "panel"] {
+        let find = |selector: String| {
+            document()
+                .query_selector(&selector)
+                .unwrap()
+                .unwrap()
+                .unchecked_into::<HtmlElement>()
+        };
+        let own = find(format!("#{id}"));
+        assert_eq!(
+            css(&find(format!("#{id}-invalid")), "border-top-left-radius"),
+            "0px"
+        );
+        own.focus().unwrap();
+        let raised = css(&own, "z-index");
+        assert_ne!(raised, "auto", "{id}");
+        assert_eq!(css(&own, "position"), "relative", "{id}");
+        assert_eq!(
+            css(&find(format!("#{id}-invalid")), "z-index"),
+            "auto",
+            "{id}"
+        );
+        find(format!("#{id}-menu")).focus().unwrap();
+        assert_eq!(
+            css(&find(format!("#{id}-menu")), "z-index"),
+            raised,
+            "{id} menu"
+        );
+        assert_eq!(css(&own, "z-index"), "auto", "{id}");
+        find(format!("#{id}-member")).focus().unwrap();
+        let member = find(format!("#{id}-member")).parent_element().unwrap();
+        assert_eq!(css(&member, "z-index"), raised, "{id} member");
+    }
+    drop(page);
+    panel.remove();
+}
+
 #[wasm_bindgen_test]
 fn component_rules_win_on_their_buttons() {
     let page = Page::new(

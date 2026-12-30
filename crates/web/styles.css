@@ -2154,13 +2154,6 @@
     flex-direction: column;
   }
 
-  :where([data-slot="button-group"] > button:focus-visible,
-         [data-slot="button-group"] > [data-group-member]:focus-within,
-         [data-slot="button-group"] > [data-slot="dropdown"] > [data-slot="dropdown-trigger"]:focus-visible) {
-    position: relative;
-    z-index: 1;
-  }
-
   :where([data-slot="button-group-separator"]) {
     align-self: stretch;
     margin: 0;
@@ -2177,9 +2170,10 @@
 }
 
 /* Join only the inner edges, including when a host's unlayered .btn
-   variant sets a border and radius on all four sides. */
+   variant sets a border and radius on all four sides. A sized Button's inner
+   edges are among the generated rules below, outside the layer too. */
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:first-child),
-:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:first-child),
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:first-child),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:first-child)) > button.btn {
   border-inline-start-width: 0;
@@ -2187,14 +2181,14 @@
   border-end-start-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:last-child),
-:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:last-child),
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:last-child),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:last-child)) > button.btn {
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:first-child),
-:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:first-child),
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:first-child),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:first-child)) > button.btn {
   border-top-width: 0;
@@ -2202,7 +2196,7 @@
   border-top-right-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:last-child),
-:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:last-child),
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:last-child),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:last-child)) > button.btn {
   border-bottom-left-radius: 0;
@@ -5138,6 +5132,216 @@
 }
 /* The reference's clear button takes the full ink, its chevron stays muted. */
 [data-mikui-action-hover] .combobox-field button[data-action="clear"]:enabled:hover { color: var(--foreground); }
+
+/* generated: button-group, start */
+/* From shadcn-nova/button-group.json, sha256 7414696ef27e7f4bbe81b6bcf766d6720e2e81deee463e9ef83fd4d5a1bd6485. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline])) {
+    align-items: center;
+    appearance: button;
+    border-bottom-style: solid;
+    border-bottom-width: 1px;
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    display: flex;
+    flex-shrink: 0;
+    justify-content: center;
+    text-wrap-mode: nowrap;
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):first-child:not(:last-child):is([data-orientation=horizontal] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):first-child:not(:last-child):is([data-orientation=vertical] > *)) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):last-child:not(:first-child):is([data-orientation=horizontal] > *)) {
+    border-bottom-right-radius: var(--radius, 10px);
+    border-right-width: 1px;
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):last-child:not(:first-child):is([data-orientation=vertical] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):not(:first-child, :last-child):is([data-orientation=horizontal] > *)) {
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):not(:first-child, :last-child):is([data-orientation=vertical] > *)) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):only-child:is([data-orientation=horizontal] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):only-child:is([data-orientation=vertical] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):first-child:not(:last-child):is([data-orientation=horizontal] > *)) {
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):first-child:not(:last-child):is([data-orientation=vertical] > *)) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):last-child:not(:first-child):is([data-orientation=horizontal] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):last-child:not(:first-child):is([data-orientation=vertical] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):not(:first-child, :last-child):is([data-orientation=horizontal] > *)) {
+    border-left-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):not(:first-child, :last-child):is([data-orientation=vertical] > *)) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):only-child:is([data-orientation=horizontal] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):only-child:is([data-orientation=vertical] > *)) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):first-child:not(:last-child):is([data-orientation=horizontal] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):first-child:not(:last-child):is([data-orientation=vertical] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):last-child:not(:first-child):is([data-orientation=horizontal] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):not(:first-child, :last-child):is([data-orientation=horizontal] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):only-child:is([data-orientation=horizontal] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):only-child:is([data-orientation=vertical] > *)) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):not(:focus-visible)) {
+    position: static;
+    z-index: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):focus-visible) {
+    position: relative;
+    z-index: 10;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > button:not(.btn[data-size]:not([data-size=inline])):focus-visible,
+    :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > [data-group-member]:focus-within,
+    :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible) {
+    position: relative;
+    z-index: 10;
+  }
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):first-child:not(:last-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-right-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):first-child:not(:last-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):last-child:not(:first-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-left-width: 0px;
+  border-top-left-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):last-child:not(:first-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):not(:first-child, :last-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-left-width: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(ltr):not(:first-child, :last-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):first-child:not(:last-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-top-left-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):first-child:not(:last-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):last-child:not(:first-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-right-radius: 0px;
+  border-right-width: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):last-child:not(:first-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):not(:first-child, :last-child):is([data-orientation=horizontal] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-right-width: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):dir(rtl):not(:first-child, :last-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):last-child:not(:first-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-width: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > .btn[data-size]:not([data-size=inline]):not(:first-child, :last-child):is([data-orientation=vertical] > *)):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-width: 0px;
+}
+/* generated: button-group, end */
 
 /* generated: skeleton, start */
 /* From shadcn-nova/skeleton.json, sha256 cec415e661312afd6c5208d95ad816f88cba596fd50fc306dcf024c4787d8614. Do not edit. */

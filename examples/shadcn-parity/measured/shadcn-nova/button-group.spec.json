@@ -1,6 +1,10 @@
 {
   "page": "button-specimens",
-  "rendered": false,
+  "panels": true,
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} [data-measured]"
+  },
   "specimen": "[data-specimen-position={position}][data-specimen-orientation={orientation}]",
   "axes": {
     "position": [
@@ -26,9 +30,18 @@
     "button-group/root": {
       "selector": "{specimen} [data-measured]",
       "web": "[data-slot=button-group] > .btn[data-size]:not([data-size=inline])",
+      "dom": "[data-measured]",
+      "unlayered": ":is(button, a).btn:not([data-size=inline])",
       "target": {
         "tag": "button",
         "type": "button"
+      },
+      "also": {
+        "focus": [
+          "[data-slot=button-group] > button:not(.btn[data-size]:not([data-size=inline])):focus-visible",
+          "[data-slot=button-group] > [data-group-member]:focus-within",
+          "[data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible"
+        ]
       }
     }
   },
