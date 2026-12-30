@@ -102,15 +102,23 @@ fn size_and_line(paint: &FieldPaint) -> (f32, f32) {
 /// host has no renderer for one.
 #[cfg(native_shell)]
 fn combobox(multiple: bool, disabled: bool) -> (Mikui, NodeId) {
+    combobox_as(
+        disabled,
+        ComboboxAppearance {
+            nova: true,
+            multiple,
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(native_shell)]
+fn combobox_as(disabled: bool, appearance: ComboboxAppearance) -> (Mikui, NodeId) {
     let mut core = Mikui::new().child(
         Combobox::new("Framework")
             .item("Next.js")
             .disabled(disabled)
-            .appearance(ComboboxAppearance {
-                nova: true,
-                multiple,
-                ..Default::default()
-            }),
+            .appearance(appearance),
     );
     let tree = core.tree_mut();
     let owner = tree
@@ -324,11 +332,37 @@ fn a_disabled_editor_is_half_and_a_disabled_combobox_a_quarter() {
         }
         #[cfg(native_shell)]
         {
-            let (core, id) = combobox(false, true);
-            let (_, paints) = walk(core.tree(), 840.0, backdrop);
-            let paint = &paints[&id];
-            assert_eq!(paint.text.color, value.multiply_alpha(0.25));
-            assert_eq!(paint.placeholder.unwrap().color, muted.multiply_alpha(0.25));
+            // Only a Nova field that holds the input fades it a second time,
+            // as the page's `.combobox-field` does.
+            for (nova, multiple, popup, alpha) in [
+                (true, false, false, 0.25),
+                (false, false, false, 0.5),
+                (true, false, true, 0.5),
+                (true, true, false, 0.25),
+                (true, true, true, 0.5),
+            ] {
+                let (core, id) = combobox_as(
+                    true,
+                    ComboboxAppearance {
+                        nova,
+                        multiple,
+                        popup,
+                        ..Default::default()
+                    },
+                );
+                let (_, paints) = walk(core.tree(), 840.0, backdrop);
+                let paint = &paints[&id];
+                let at = format!("nova {nova}, multiple {multiple}, popup {popup}");
+                let text = value.multiply_alpha(alpha);
+                assert_eq!(paint.text.color, text, "{at}");
+                // Among chips the placeholder is half of the text's colour.
+                let wanted = if multiple {
+                    text.multiply_alpha(0.5)
+                } else {
+                    muted.multiply_alpha(alpha)
+                };
+                assert_eq!(paint.placeholder.unwrap().color, wanted, "{at}");
+            }
         }
     }
 }

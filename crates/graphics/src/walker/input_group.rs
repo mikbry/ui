@@ -59,9 +59,13 @@ pub(crate) fn placeholder_color(tree: &AppTree, node: &Node, value: Color, muted
     }
 }
 
-/// A disabled Combobox fades its group, and its input again inside it.
+/// A disabled Nova Combobox fades its field, and the input again inside it. A
+/// popup's input is outside the field.
 fn group_fade(tree: &AppTree, node: &Node) -> f32 {
-    if combobox_props(tree, node).is_some_and(|props| props["disabled"] == true) {
+    let faded = |props: &serde_json::Value| {
+        props["disabled"] == true && props["nova"] == true && props["popup"] != true
+    };
+    if combobox_props(tree, node).is_some_and(faded) {
         DISABLED_CSS_ALPHA_FACTOR
     } else {
         1.0
