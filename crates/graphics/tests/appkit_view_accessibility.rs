@@ -41,7 +41,7 @@ mod cases {
     use mikui_runtime::{NodeId, NodeKind};
 
     use super::ax::{self, Element, Id, Range};
-    use super::visible::report_visible;
+    use super::visible::{placed, report_visible};
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_APPKIT_AX_CASE";
@@ -324,27 +324,36 @@ mod cases {
 
     /// Run `application`. `on` sees every event once the window shows, with the
     /// number of the step when its timer fired; it schedules nothing itself.
-    /// A step comes each `SETTLE` until `on` closes the window.
+    /// The first step waits until the window has its place and one `SETTLE` has
+    /// passed without a frame; then a step comes each `SETTLE` until `on` closes
+    /// the window.
     fn run(
         application: Application,
         mut on: impl FnMut(&mut Seen<'_, '_, '_>, Option<u32>) + 'static,
     ) {
         let mut started = false;
         let mut step = 0;
+        let mut settling = (0, false);
         __debug_run_application_on_appkit(application, None, move |context, app, window| {
             if !std::mem::replace(&mut started, true) {
                 window.__debug_assume_shown();
                 report_visible(window);
                 context.platform.set_timer(SETTLE, STEP);
             }
-            let now = (*context.event == PlatformEvent::Timer(STEP)).then(|| {
+            let mut now = None;
+            if *context.event == PlatformEvent::Timer(STEP) {
                 if app.frames() == 0 {
                     std::process::exit(SKIPPED);
                 }
                 context.platform.set_timer(SETTLE, STEP);
-                step += 1;
-                step - 1
-            });
+                let before = std::mem::replace(&mut settling, (app.frames(), placed()));
+                // The first frame of a cold machine is slow, and AppKit can ask
+                // for another one after it.
+                if step > 0 || (placed() && before == settling) {
+                    now = Some(step);
+                    step += 1;
+                }
+            }
             on(
                 &mut Seen {
                     context,
