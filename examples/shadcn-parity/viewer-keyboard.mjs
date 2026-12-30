@@ -59,6 +59,10 @@ function stopOf(target, pane) {
       return c && (found ? sameBox(c, found) : acts === 'radio' && c.kind.startsWith(acts) && contains(c, at));
     });
     if (step) return { step };
+    // In the viewer: the control that was found can be a part, as the text of a link or the thumb of a
+    // slider, while the element over the canvas that has the focus belongs to the box around it.
+    const around = pane.entered && pane.steps.find(s => s.holder && pane.controls[s.control] && contains(pane.controls[s.control], at));
+    if (around) return { step: around };
     if (pane.steps.some(s => s.control < 0 && s.at && contains(paneRow, s.at))) return { reason: 'the pane focuses something in the example that it does not state as a control' };
   }
   return found ? {} : { reason: 'control not found in the pane' };
@@ -99,15 +103,18 @@ export function compareWalks(reference, pane) {
       continue;
     }
     const out = outOfView(own, pane.window);
-    if (out) example.out.push({ name, ...out });
+    if (!out) continue;
+    // Of a walk that came from the pane before, the first control leads and is named as that.
+    if (pane.entered && own === pane.steps[0]) example.out.unshift({ name, ...out, entry: ', the first after the pane before it,' });
+    else example.out.push({ name, ...out });
   }
-  const finding = (names, actual, expected) => {
+  const finding = (names, actual, expected, entry) => {
     const members = names.map(name => `focused control "${name}"`);
-    return { part: members[0], property: 'keyboard', expected, actual, count: members.length, level: 'wrong', ...(members.length > 1 && { members }) };
+    return { part: members[0], property: 'keyboard', expected, actual, count: members.length, level: 'wrong', ...(entry && { entry }), ...(members.length > 1 && { members }) };
   };
   return new Map([...examples].map(([id, { out, unreached, skipped }]) => [id, {
     findings: [
-      ...(out.length ? [finding(out.map(o => o.name), out[0].words, 'scrolls it into view')] : []),
+      ...(out.length ? [finding(out.map(o => o.name), out[0].words, 'scrolls it into view', out[0].entry)] : []),
       ...(unreached.length ? [finding(unreached, 'is not reached with the Tab key', 'reaches it')] : []),
     ],
     notCompared: [...skipped].map(([reason, count]) => ({ reason, count })),

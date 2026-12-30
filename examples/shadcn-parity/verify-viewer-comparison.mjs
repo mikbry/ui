@@ -507,6 +507,33 @@ try {
     assert.ok(found.some(line => /^outline focused control "Outline" is \d+ px below the window; the reference scrolls it into view$/.test(line)), found.join('\n') || 'no finding');
   });
 
+  // The reference as the pane, the scroller of the viewer put back to its end after each focus.
+  const viewerKeyboardOf = async script => {
+    const got = await run({ components: ['button'], renderers: ['dom'], dom: script ? { script } : {} });
+    const list = got.structure.filter(r => r.state === 'keyboard-viewer');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    return list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`));
+  };
+
+  check('behaviour', 'a viewer that does not scroll to the focused control of the next pane is named', async () => {
+    assert.deepEqual(await viewerKeyboardOf(), []);
+    const found = await viewerKeyboardOf(`addEventListener('focusin', () => setTimeout(() => {
+      const scroller = parent.document.querySelector('.comparison-scroll');
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }), true);`);
+    assert.ok(found.some(line => /^demo focused control "Button", the first after the pane before it, is \d+ px above the window/.test(line)), found.join('\n') || 'no finding');
+  });
+
+  // No component is without a control, so the panes are made to take no focus.
+  check('behaviour', 'panes with nothing to focus are read in the viewer, with no finding', async () => {
+    const inert = { script: "addEventListener('DOMContentLoaded', () => { document.documentElement.inert = true; });" };
+    const got = await run({ components: ['skeleton'], expected: { url: reference, ...inert }, dom: inert, webgpu: inert });
+    const list = got.structure.filter(r => r.state === 'keyboard-viewer');
+    assert.ok(list.some(r => r.renderer === 'webgpu') && list.some(r => r.renderer === 'dom'), 'no result');
+    assert.deepEqual(list.map(r => `${r.renderer} ${r.example} ${r.reason ?? r.notCompared[0]?.reason} ${r.findings?.length}`)
+      .filter(line => !line.endsWith(' the reference focuses nothing in it 0')), []);
+  });
+
   check('panes', 'a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],

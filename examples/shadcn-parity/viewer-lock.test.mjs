@@ -245,7 +245,7 @@ const read = (state, findings = [], extra = {}) => ({ component: 'alert', exampl
 /** A run in which the picture of `rest` matches, with these structural reads in place of clean ones. */
 const structured = (...reads) => run([item(rest)], {
   registered,
-  structure: [...['rest', 'rest-2x', 'keyboard'].filter(state => !reads.some(r => r.state === state)).map(state => read(state)), ...reads],
+  structure: [...['rest', 'rest-2x', 'keyboard', 'keyboard-viewer'].filter(state => !reads.some(r => r.state === state)).map(state => read(state)), ...reads],
 });
 const listed = (wrong = {}, raised = {}) => ({ raised, wrong });
 const structureOf = (got, known = listed(), keys = [rest]) => judgeStructure(keys, known, got);
@@ -325,6 +325,19 @@ test('parts of one name are counted, and a group that does not name its parts is
     assert.throws(() => structureOf(got), /does not name each part/);
     assert.throws(() => knownWrong([rest], listed(), [got]), /does not name each part/);
   }
+});
+
+test('the walk from pane to pane is judged as a state of its own, and listed', () => {
+  const state = 'dom/alert/demo/light/keyboard-viewer';
+  for (const [reads, property] of [[[read('keyboard-viewer', [keyboard])], 'keyboard'], [[read('keyboard-viewer', [], { findings: undefined, reason: 'pane failed to load' })], 'not read']]) {
+    assert.deepEqual(structureOf(structured(...reads)).failures.map(f => [f.entry, f.property]), [[state, property]]);
+    const list = knownWrong([rest], listed(), [structured(...reads)]);
+    assert.deepEqual(parseWrong(formatWrong(list)), list);
+    assert.equal(structureOf(structured(...reads), list).ok, true);
+  }
+  const without = structured();
+  without.structure = without.structure.filter(r => r.state !== 'keyboard-viewer');
+  assert.deepEqual(structureOf(without).failures.map(f => [f.entry, f.property]), [[state, 'not read']]);
 });
 
 test('a structure that was not read is no pass', () => {

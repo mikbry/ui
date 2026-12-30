@@ -60,7 +60,7 @@ export function shareJoiner() {
 
 // How much of its component's time a job of each kind takes, for one theme and all
 // examples. `motion` on the canvas was most of the longest components in CI.
-const KIND_SHARES = { rest: 0.2, open: 0.15, ink: 0.05, motion: 0.5, keyboard: 0.05, bars: 0.05 };
+const KIND_SHARES = { rest: 0.1926, open: 0.1444, ink: 0.0481, motion: 0.4815, keyboard: 0.0481, viewerKeyboard: 0.0372, bars: 0.0481 };
 
 /** About how long a job takes: only the order of the jobs comes from it. `part` is its share of the examples. */
 export const jobSeconds = (component, kind, part) => (WEIGHTS[component] ?? DEFAULT_WEIGHT) * KIND_SHARES[kind] * part;

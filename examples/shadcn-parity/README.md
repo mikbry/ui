@@ -553,6 +553,27 @@ canvas states no ancestors of its controls, so a scroll area cuts only a control
 whose middle is inside it. The rules are in
 [viewer-keyboard.mjs](viewer-keyboard.mjs).
 
+#### The Tab key from pane to pane
+
+A person sees the three panes in [index.html](index.html), side by side in one
+scroller, so the focus leaves a pane at its bottom and enters the next at its
+top, where the page around the frames has to follow. For each component the
+viewer is loaded once in a window of 1440 by 900, in the light theme. For each
+pane the focus is put on the last thing before it that takes the Tab key, the
+comparison is scrolled to its end, and Tab is pressed until the focus is in the
+pane (12 presses at most). The walk goes on until a control lies more than one
+visible height below the first, the focus leaves the pane or comes round, or 40
+steps. Each box is moved by the place of its frame and judged against the part
+of the scroller that the window shows, by the same rules as above, with the
+reference pane as the reference. The finding says where the control is the first
+after the pane before it. A walk that its own limit ended calls nothing
+unreached. Where the rules above find only a part of a control of the canvas,
+such as the thumb of a slider, the focused element over the canvas is taken
+whose box is around it. A reference that focuses nothing leaves nothing to
+compare, and that is listed, not a failed read. The results are in the state
+`keyboard-viewer`; `--reads` writes each walk. Most examples of a long page are
+further than the walk goes, and are listed as not compared.
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for

@@ -252,6 +252,8 @@ export async function openBrowser({ withPage, evaluate }, deadline, { scrollbars
       if (expired()) throw new PaneError(BUDGET);
       return evaluate(page, expression, { awaitPromise: true });
     },
+    on: (method, callback) => cdp.on(method, callback),
+    expired,
     scripts: [],
     product: null,
   };
@@ -1194,31 +1196,36 @@ function canvasStep({ controls, focus, scroll }, rest) {
   return { control, other: `${focus.name}@${focus.canvas?.x},${focus.canvas?.y}`, name: found?.label || focus.name, box, shown, scroll, ...(holder && { holder: holder.tag }) };
 }
 
+async function pressTab(page) {
+  for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+}
+
+// Scrolling to the focus may be smooth, or late: two reads apart must agree.
+async function still(settle, read) {
+  let step, before;
+  for (let i = 0; i < 20; i++) {
+    await settle();
+    step = await read();
+    const now = JSON.stringify(step);
+    if (now === before) break;
+    before = now;
+    await sleep(60);
+  }
+  return step;
+}
+
 /** Tab with real keys from the start of the page, until it leaves, comes round or finds nothing new. */
 async function walkOf(context, loaded) {
   const { page, canvas } = loaded;
   const controls = canvas ? (await page.evaluate(CANVAS_WALK)).controls : await loaded.controls();
   await page.evaluate("document.body.tabIndex = -1; document.body.focus({ preventScroll: true }); document.body.removeAttribute('tabindex'); scrollTo(0, 0)");
   const read = async () => (canvas ? canvasStep(await page.evaluate(CANVAS_WALK), controls) : page.evaluate(DOM_FOCUS));
-  // Scrolling to the focus may be smooth, or late: two reads apart must agree.
-  const still = async () => {
-    let step, before;
-    for (let i = 0; i < 20; i++) {
-      await loaded.settle();
-      step = await read();
-      const now = JSON.stringify(step);
-      if (now === before) break;
-      before = now;
-      await sleep(60);
-    }
-    return step;
-  };
   const steps = [], seen = new Set();
   let ended = 'cap', last = null;
   for (let idle = 0; idle < TAB_CAP && steps.length < KEYBOARD_STEPS; idle++) {
     if (context.expired()) throw new PaneError(BUDGET);
-    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-    const step = await still();
+    await pressTab(page);
+    const step = await still(loaded.settle, read);
     if (!step) { ended = 'left'; break; }
     const key = focusedIn(step);
     steps.push(step);
@@ -1255,6 +1262,217 @@ async function keyboardJob(context, worker, job, out) {
   }
   if (expected.walk === null) {
     for (const renderer of renderers) for (const { id } of rows) if (wanted(renderer, id)) out.structure.push({ component, example: id, theme, renderer, state: KEYBOARD, ...nothing('the page is not higher than the window') });
+  }
+}
+
+// ---- the walk with the Tab key from pane to pane, in the viewer ----
+
+// A screen on which the three panes are side by side in one scroller.
+const VIEWER_WINDOW = { width: 1440, height: 900 };
+// The panes as the viewer has them from the left, with their frames.
+const VIEWER_FRAMES = [['dom', 'mikui-frame'], ['reference', 'shadcn-frame'], ['webgpu', 'webgpu-frame']];
+// Presses of Tab to get into a pane, and stops read in it at most.
+const ENTER_PRESSES = 12;
+const PANE_STEPS = 40;
+
+// Puts the focus on the last thing before a pane that takes the Tab key, in the frames `before`, the
+// nearest first, or else on the scroller, and scrolls the comparison to its end, where a person leaves a pane.
+const LEAVE_BEFORE = before => `(() => {
+  const scroller = document.querySelector('.comparison-scroll');
+  const found = ${JSON.stringify(before)}.some(id => {
+    const frame = document.getElementById(id), page = frame.contentDocument;
+    return [...page?.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]') ?? []].reverse()
+      .some(el => {
+        if (el.tabIndex < 0 || el.matches(':disabled') || el.closest('[inert]') || !el.checkVisibility({ visibilityProperty: true })) return false;
+        frame.contentWindow.focus();
+        el.focus({ preventScroll: true });
+        return page.activeElement === el;
+      });
+  });
+  if (!found) scroller.focus({ preventScroll: true });
+  scroller.scrollTop = scroller.scrollHeight;
+})()`;
+
+// Where the focus is in the viewer, and what of its window shows the panes.
+const VIEWER_AT = `(() => {
+  const scroller = document.querySelector('.comparison-scroll');
+  const box = scroller.getBoundingClientRect();
+  const x = Math.max(0, box.x + scroller.clientLeft), y = Math.max(0, box.y + scroller.clientTop);
+  const frames = {}, active = document.activeElement, passed = [];
+  for (const frame of scroller.querySelectorAll('iframe')) {
+    const r = frame.getBoundingClientRect();
+    frames[frame.id] = { x: r.x - x, y: r.y - y, width: r.width, height: r.height };
+    // The focus is on something after the frame: a later pane, or a button beside the rows.
+    if (active && frame.compareDocumentPosition(active) === Node.DOCUMENT_POSITION_FOLLOWING) passed.push(frame.id);
+  }
+  return { focus: active?.id ?? '', passed, frames, scrolls: scroller.scrollHeight > scroller.clientHeight,
+    window: { width: Math.min(innerWidth, box.x + scroller.clientLeft + scroller.clientWidth) - x,
+      height: Math.min(innerHeight, box.y + scroller.clientTop + scroller.clientHeight) - y } };
+})()`;
+
+/** A step of a pane in the window of the viewer: its boxes moved by the place of the frame, which cuts them too. */
+function inViewer(step, frame) {
+  const move = box => ({ ...box, x: box.x + frame.x, y: box.y + frame.y });
+  const box = move(step.box), shown = move(step.shown);
+  const x = Math.max(shown.x, frame.x), y = Math.max(shown.y, frame.y);
+  return { ...step, box, shown: { x, y, width: Math.max(0, Math.min(shown.x + shown.width, frame.x + frame.width) - x),
+    height: Math.max(0, Math.min(shown.y + shown.height, frame.y + frame.height) - y) } };
+}
+
+/** For each frame of the page, what evaluates in the document that is in it now. */
+async function frameContexts(page) {
+  if (!page.frames) {
+    const contexts = page.frames = new Map();
+    page.on('Runtime.executionContextCreated', ({ context }) => { if (context.auxData?.isDefault) contexts.set(context.auxData.frameId, context.id); });
+    await page.send('Runtime.enable');
+  }
+  return async id => {
+    const { result } = await page.send('Runtime.evaluate', { expression: `document.getElementById('${id}')` });
+    const { node } = await page.send('DOM.describeNode', { objectId: result.objectId });
+    return async expression => {
+      if (page.expired()) throw new PaneError(BUDGET);
+      const { result, exceptionDetails } = await page.send('Runtime.evaluate',
+        { expression, contextId: page.frames.get(node.frameId), returnByValue: true, awaitPromise: true });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+  };
+}
+
+/** One load of the viewer, with `replaced` panes of a run in their frames. */
+async function loadViewer(context, page, component, theme) {
+  const { options, port, loadTimeout } = context;
+  if (context.expired()) throw new PaneError(BUDGET);
+  for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  const only = (id, source) => `if (window.frameElement?.id === '${id}') {\n${source}\n}`;
+  const sources = [TRACK_TIMERS];
+  for (const [pane, id] of VIEWER_FRAMES) {
+    for (const source of pane === 'webgpu' ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`] : [NO_CARET]) sources.push(only(id, source));
+    if (options.panes?.[pane]?.script) sources.push(only(id, options.panes[pane].script));
+  }
+  for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
+  await page.send('Emulation.setDeviceMetricsOverride', { ...VIEWER_WINDOW, deviceScaleFactor: 1, mobile: false });
+  await park(page);
+  const frameOf = await frameContexts(page);
+  const before = await page.evaluate('performance.timeOrigin');
+  const url = new URL('index.html', `http://127.0.0.1:${port}/`);
+  url.search = new URLSearchParams({ component, theme });
+  const { errorText } = await page.send('Page.navigate', { url: url.href });
+  if (errorText) throw new PaneError('the viewer failed to load');
+  const deadline = Date.now() + loadTimeout;
+  const wait = async (expression, late) => {
+    for (;;) {
+      let got;
+      try { got = await page.evaluate(expression); }
+      catch (error) { if (page.dead || error instanceof PaneError) throw error; }
+      if (got) return got;
+      if (Date.now() > deadline) throw new PaneError(late);
+      await sleep(40);
+    }
+  };
+  await wait(`performance.timeOrigin !== ${before} && !!document.documentElement?.dataset.smoke`, 'the viewer did not load in time');
+  const paths = VIEWER_FRAMES.flatMap(([pane, id]) => (options.panes?.[pane]?.url ? [[id, options.panes[pane].url(component, theme)]] : []));
+  // A replaced pane is beside the viewer's own, as its DOM pane is.
+  const base = await page.evaluate("document.getElementById('mikui-frame').src");
+  for (const [id, path] of paths) {
+    await page.evaluate(`new Promise(done => { const frame = document.getElementById('${id}'); frame.addEventListener('load', done, { once: true });
+      frame.src = ${JSON.stringify(new URL(path, base).href)}; })`);
+  }
+  const panes = {};
+  for (const [pane, id] of VIEWER_FRAMES) {
+    try {
+      const smoke = await wait(`(frame => !frame.dataset.loading && frame.contentDocument?.documentElement.dataset.component === '${component}'
+        && frame.contentDocument.documentElement.dataset.smoke)(document.getElementById('${id}'))`, 'pane did not load in time');
+      if (smoke !== 'pass') throw new PaneError({ unsupported: 'WebGPU unavailable', gap: 'pane reports a gap' }[smoke] ?? 'pane failed to load');
+      panes[pane] = { evaluate: await frameOf(id) };
+    } catch (error) { panes[pane] = { reason: reasonOf(error, `${component} ${PANE_NAMES[pane]} in the viewer:`) }; }
+  }
+  return panes;
+}
+
+/** Tab from the end of what is before a pane into it, and on until more than a screen below where it came in. */
+async function paneWalk(context, page, pane, { evaluate }, ids) {
+  const at = VIEWER_FRAMES.findIndex(([name]) => name === pane);
+  const [, frame] = VIEWER_FRAMES[at];
+  const canvas = pane === 'webgpu';
+  const settle = async () => {
+    await evaluate(SETTLE(!canvas));
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  };
+  await evaluate(LOADED);
+  await settle();
+  const rows = await evaluate(canvas ? CANVAS_ROWS : `(${domRows})(${JSON.stringify(ids)})`);
+  const controls = canvas ? (await evaluate(CANVAS_WALK)).controls : await evaluate(`(${domControls})(${JSON.stringify(ids)})`);
+  await evaluate('window.__seen = []');
+  await page.evaluate(LEAVE_BEFORE(VIEWER_FRAMES.slice(0, at).map(([, id]) => id).reverse()));
+  const read = async () => {
+    const viewer = await page.evaluate(VIEWER_AT);
+    if (viewer.focus !== frame) return { viewer };
+    const step = canvas ? canvasStep(await evaluate(CANVAS_WALK), controls) : await evaluate(DOM_FOCUS);
+    return { viewer, step };
+  };
+  const steps = [], seen = new Set();
+  let ended = 'cap', last = null, window, top, scrolls;
+  for (let presses = 0; steps.length < PANE_STEPS; presses++) {
+    if (context.expired()) throw new PaneError(BUDGET);
+    if (!steps.length && presses === ENTER_PRESSES) return { reason: `${ENTER_PRESSES} presses of Tab do not get into the pane`, stuck: true };
+    await pressTab(page);
+    const { viewer, step } = await still(settle, read);
+    ({ window, scrolls } = viewer);
+    if (!step) {
+      // Out of the pane again, or past it with nothing in it that takes the focus.
+      if (steps.length || viewer.passed.includes(frame)) { ended = 'left'; break; }
+      continue;
+    }
+    const key = focusedIn(step);
+    steps.push(step.box ? inViewer(step, viewer.frames[frame]) : step);
+    if (key !== last && seen.has(key)) { ended = 'round'; break; }
+    seen.add(key);
+    last = key;
+    // In the pane's own document, which does not move with the scroller.
+    if (step.box) {
+      top ??= step.box.y;
+      if (step.box.y - top > window.height) break;
+    }
+  }
+  return { canvas, entered: true, window, scrolls, rows, controls, steps, ended };
+}
+
+/** The walk of each pane in the viewer, against that of the reference's: one load for a component. */
+async function viewerKeyboardJob(context, worker, job, out) {
+  const { component, theme, renderers, rows } = job;
+  const wanted = (renderer, id) => context.wants(renderer, component, id, theme, 'rest');
+  const page = await worker.page();
+  const panes = await loadViewer(context, page, component, theme);
+  const walks = {}, stuck = new Set();
+  for (const [pane] of VIEWER_FRAMES) {
+    if (pane !== 'reference' && !renderers.includes(pane)) continue;
+    let { reason } = panes[pane];
+    if (!reason) {
+      try {
+        const walk = await paneWalk(context, page, pane, panes[pane], rows.map(row => row.id));
+        if (walk.reason) {
+          reason = walk.reason;
+          if (walk.stuck) stuck.add(pane);
+        } else {
+          walks[pane] = walk;
+          if (context.options.reads) out.reads.set(`${component}/${theme}-${VIEWER_KEYBOARD}-${pane}`, { component, theme, state: VIEWER_KEYBOARD, pane, ...walk });
+        }
+      } catch (error) { reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${VIEWER_KEYBOARD}:`); }
+    }
+    panes[pane] = { reason };
+  }
+  const empty = walks.reference?.steps.length === 0;
+  for (const renderer of renderers) {
+    // Where the reference focuses nothing, there is nothing that a pane has to be entered for.
+    const own = (empty && stuck.has(renderer) ? undefined : panes[renderer].reason) ?? (panes.reference.reason && `reference: ${panes.reference.reason}`);
+    const results = own || empty ? null : compareWalks(walks.reference, walks[renderer]);
+    for (const { id } of rows) {
+      if (!wanted(renderer, id)) continue;
+      out.structure.push({ component, example: id, theme, renderer, state: VIEWER_KEYBOARD,
+        ...(own ? { reason: own } : results?.get(id) ?? nothing(empty ? 'the reference focuses nothing in it'
+          : walks.reference.scrolls ? 'the short walk in the viewer does not reach it' : 'the comparison has nothing to scroll')) });
+    }
   }
 }
 
@@ -1523,6 +1741,7 @@ const INK_STATE = `rest-${INK_SCALE}x`;
 const MOTION = 'motion';
 /** The state of the walk with the Tab key: at rest, in the light theme, without pictures. */
 const KEYBOARD = 'keyboard';
+const VIEWER_KEYBOARD = 'keyboard-viewer';
 
 /** Rows at rest at two device pixels per CSS pixel: one more load of each pane, and no pictures. */
 async function inkJob(context, worker, job, out) {
@@ -1753,7 +1972,11 @@ export async function runComparison(input = {}) {
         const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
         if (wanted.length) jobs.push({ run: inkJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
       }
-      for (const batch of batchRows(rows.filter(r => r.component === component))) {
+      // The viewer has all examples of a component in one page: one job, also where the panes alone have several.
+      const all = rows.filter(r => r.component === component);
+      const inViewerOf = renderers.filter(renderer => all.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
+      if (inViewerOf.length) jobs.push({ run: viewerKeyboardJob, component, theme: 'light', rows: all, split: false, renderers: inViewerOf, states: [] });
+      for (const batch of batchRows(all)) {
         for (const run of [motionJob, keyboardJob]) {
           for (const examples of run === motionJob ? sharesOf(batch) : [null]) {
             const wanted = renderers.filter(renderer => (examples ?? batch.map(row => row.id)).some(id => context.wants(renderer, component, id, 'light', 'rest')));
@@ -1786,6 +2009,7 @@ export async function runComparison(input = {}) {
   const joined = shareJoiner();
   // Of those, the walks with the Tab key.
   const walked = {};
+  const walkedViewer = {};
   // The examples that scroll, to be read once all panes at rest have said which.
   const scrolling = [];
   const worker = async (queue, browser) => {
@@ -1816,12 +2040,12 @@ export async function runComparison(input = {}) {
             // The job itself failed: whatever it did not fill stays "not measured".
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
-            const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : job.run === keyboardJob ? KEYBOARD : null;
+            const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : job.run === keyboardJob ? KEYBOARD : job.run === viewerKeyboardJob ? VIEWER_KEYBOARD : null;
             if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
             if (own) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: own, reason: result.reason });
           }
           // Once more in a new browser when this one stopped.
-          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE, MOTION, KEYBOARD].includes(r.state) && r.reason?.endsWith(STOPPED));
+          const stopped = [...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED)) || out.structure.some(r => ['scrollbars', INK_STATE, MOTION, KEYBOARD, VIEWER_KEYBOARD].includes(r.state) && r.reason?.endsWith(STOPPED));
           if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
@@ -1841,6 +2065,7 @@ export async function runComparison(input = {}) {
         times.push({ name: `${job.component} ${job.theme} ${kindOf(job)}${job.examples && job.run !== barsJob ? ` from ${job.examples[0]}` : ''}`, seconds });
         spent[job.component] = (spent[job.component] ?? 0) + seconds;
         if (job.run === keyboardJob) walked[job.component] = (walked[job.component] ?? 0) + seconds;
+        if (job.run === viewerKeyboardJob) walkedViewer[job.component] = seconds;
         if (job.run !== barsJob) report(job.component);
       }
     } finally { await session?.close(); }
@@ -1871,6 +2096,7 @@ export async function runComparison(input = {}) {
   options.log(`longest jobs, seconds: ${times.sort((a, b) => b.seconds - a.seconds).slice(0, 5).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
   if (context.reads.length) options.log(`longest reads over time, seconds: ${context.reads.sort((a, b) => b.seconds - a.seconds).slice(0, 8).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
   if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
+  if (Object.keys(walkedViewer).length) options.log(`seconds of those in the walks from pane to pane: ${Object.entries(walkedViewer).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
   return {

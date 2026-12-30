@@ -104,3 +104,61 @@ test('a control is not called unreached where the canvas focuses something that 
   assert.deepEqual([got.findings, got.notCompared.length], [[], 1]);
   assert.match(describeFinding(pair({ acts: 'textbox', label: 'Code', ...box }, controls, []).findings[0]), /is not reached with the Tab key/);
 });
+
+// ---- the walk from pane to pane, in the viewer ----
+
+const viewer = () => JSON.parse(readFileSync(new URL('./structure-fixtures/button-demo-light-keyboard-viewer.json', import.meta.url), 'utf8'));
+
+test('the saved walk of the viewer is named where a pane is wrong, with control, side and distance', () => {
+  const { reference, dom, webgpu } = viewer();
+  assert.deepEqual(words(compareWalks(reference, dom)), []);
+  const found = words(compareWalks(reference, webgpu));
+  assert.equal(found[0], 'demo: focused control "Button", the first after the pane before it, is 1038 px above the window, the first of 2 such controls; the reference scrolls them into view');
+  assert.ok(found.includes('outline: focused control "Outline" is 558 px above the window; the reference scrolls it into view'), found.join('\n'));
+  assert.deepEqual(found.map(line => line.split(':')[0]), ['demo', 'size', 'default', 'outline', 'secondary', 'ghost']);
+});
+
+test('the reference cut out of the viewer against itself has no finding', () => {
+  const results = compareWalks(viewer().reference, viewer().reference);
+  assert.deepEqual(words(results), []);
+  assert.deepEqual([...results.values()].flatMap(r => r.notCompared), []);
+});
+
+test('the first control after the pane before it is named as that, under the same name', () => {
+  const { reference, webgpu } = viewer();
+  const first = compareWalks(reference, webgpu).get('demo').findings[0];
+  const later = compareWalks(reference, { ...webgpu, entered: false }).get('demo').findings[0];
+  assert.deepEqual([first.part, first.members], [later.part, later.members]);
+  assert.match(describeFinding(first), /^focused control "Button", the first after the pane before it, is 1038 px above the window/);
+  assert.match(describeFinding(later), /^focused control "Button" is 1038 px above the window/);
+});
+
+test('1 px past the edge of the scroller passes, 3 px does not', () => {
+  const { reference, dom } = viewer();
+  const step = dom.steps.find(s => s.name === 'Outline');
+  const cut = by => {
+    step.box = { ...step.box, y: dom.window.height - step.box.height + by };
+    step.shown = { ...step.box, height: step.box.height - by };
+    return words(compareWalks(reference, dom));
+  };
+  assert.deepEqual(cut(1), []);
+  assert.deepEqual(cut(3), ['outline: focused control "Outline" is 3 px below the window; the reference scrolls it into view']);
+});
+
+test('in the viewer, a link that has the focus is not unreached for its text being found first', () => {
+  const window = { width: 640, height: 500 }, rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 900 }];
+  const box = { x: 8, y: 100, width: 310, height: 20 };
+  const reference = { window, rows, ended: 'left', controls: [{ row: 'one', acts: 'link', label: 'View', ...box }], steps: [{ control: 0, row: 'one', name: 'View', box, shown: box }] };
+  const pane = { canvas: true, window, rows, ended: 'left', controls: [{ kind: 'marker-content', label: 'View', ...box, width: 130 }, { kind: 'marker', label: 'View', ...box }],
+    steps: [{ control: 1, holder: 'a', box, shown: box }] };
+  assert.deepEqual(compareWalks(reference, { ...pane, entered: true }).get('one').findings, []);
+  assert.match(describeFinding(compareWalks(reference, pane).get('one').findings[0]), /is not reached/);
+});
+
+test('a walk of the viewer that ended by its limit calls nothing unreached', () => {
+  const { reference, dom } = viewer();
+  assert.equal(dom.ended, 'cap');
+  const got = compareWalks(reference, { ...dom, steps: dom.steps.slice(0, 2) });
+  assert.deepEqual(words(got), []);
+  assert.deepEqual(got.get('outline').notCompared, [{ reason: 'the walk of the pane did not end by itself', count: 1 }]);
+});
