@@ -70,6 +70,10 @@ mod cases {
             "a_press_on_a_button_that_the_run_removes_does_nothing",
             gone,
         ),
+        (
+            "a_press_never_reaches_the_row_that_took_the_place_of_its_own",
+            another,
+        ),
         ("a_written_field_keeps_its_value_and_selection", field),
         ("a_composition_goes_on_over_a_run", composition),
         ("a_run_without_a_visible_change_posts_nothing", quiet),
@@ -166,7 +170,7 @@ mod cases {
     const START: &[(u32, &str)] = &[(1, "alpha"), (2, "beta"), (3, "gamma"), (4, "delta")];
 
     /// What a run of the task changes.
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, PartialEq)]
     enum Change {
         /// Row 2 goes, row 3 is renamed and row 5 comes.
         Rows,
@@ -174,6 +178,9 @@ mod cases {
         Rename,
         /// Row 2 goes.
         Remove,
+        /// Row 2 goes from a list without keys, where each button reads
+        /// "Delete".
+        RemoveUnkeyed,
         /// State the view reads and does not show.
         Unseen,
         /// The title above the table.
@@ -207,7 +214,7 @@ mod cases {
                     rows.push((5, "epsilon"));
                 }),
                 Change::Rename => rows.update(|rows| rows[0].1 = "ALPHA"),
-                Change::Remove => rows.update(|rows| {
+                Change::Remove | Change::RemoveUnkeyed => rows.update(|rows| {
                     rows.remove(1);
                 }),
                 Change::Unseen => unseen.set(1),
@@ -229,6 +236,11 @@ mod cases {
                 .into_iter()
                 .fold(View::new(), |list, (id, name)| {
                     let pressed = Rc::clone(&pressed);
+                    if change == Change::RemoveUnkeyed {
+                        let delete = Button::new("Delete");
+                        let delete = delete.on_press(move || pressed.borrow_mut().push(id));
+                        return list.child(View::new().child(Text::new(name)).child(delete));
+                    }
                     list.child(cx.component(u64::from(id), move |_| {
                         let pressed = Rc::clone(&pressed);
                         View::new().child(Text::new(name)).child(
@@ -506,9 +518,9 @@ mod cases {
         });
     }
 
-    /// Press "press 2" at the wake that ran the view, before its frame, and
-    /// give back what the handlers heard. With `write`, a client also writes
-    /// the text field, which is applied before that frame.
+    /// Press the button of row 2 at the wake that ran the view, before its
+    /// frame, and give back what the handlers heard. With `write`, a client
+    /// also writes the text field, which is applied before that frame.
     fn press_between(change: Change, write: Option<&'static str>) -> Vec<u32> {
         let Fixture {
             application,
@@ -525,7 +537,18 @@ mod cases {
         let mut pressed = false;
         run(application, move |seen, step| match step {
             Some(0) => {
-                waiting = Some((seen.element("press 2"), runs.get(), seen.app.frames()));
+                let button = if change == Change::RemoveUnkeyed {
+                    let mut all = ax::all(seen.root()).into_iter();
+                    let mut next = |name: &str| {
+                        all.find(|element| element.name().as_deref() == Some(name))
+                            .expect("an element of row 2")
+                    };
+                    next("beta");
+                    next("Delete")
+                } else {
+                    seen.element("press 2")
+                };
+                waiting = Some((button, runs.get(), seen.app.frames()));
                 ax::watch(seen.root());
                 go.set();
             }
@@ -568,6 +591,10 @@ mod cases {
 
     fn gone() {
         assert_eq!(press_between(Change::Remove, None), [0_u32; 0]);
+    }
+
+    fn another() {
+        assert_eq!(press_between(Change::RemoveUnkeyed, None), [0_u32; 0]);
     }
 
     fn field() {

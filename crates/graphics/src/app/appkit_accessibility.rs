@@ -22,11 +22,13 @@ use mikui_native::appkit::{
     AccessibilityValue, AppKitCommand, AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
+    reconcile::path_below,
     view_geometry::{ElementAttributes, ScrollAreaLabel},
     AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::mem::Discriminant;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Weak;
@@ -76,6 +78,8 @@ struct Published {
     controls: HashSet<u64>,
     /// The node of each published text editor, for a client's writes.
     editor_nodes: HashMap<u64, NodeId>,
+    /// What each element of the window reads as, parents first.
+    readings: Vec<Reading>,
     #[cfg(test)]
     menus: menus::Projection,
 }
@@ -404,30 +408,45 @@ impl<'window> AppKitAccessibility<'window> {
 
     pub(crate) fn resolve_action(&self) -> Option<ResolvedAction> {
         let held = self.take_action()?;
-        self.resolve_held(held)
+        self.resolve_held(&held)
     }
 
     /// The queued action, still unresolved: it names an element of a
     /// publication. The next frame would discard it.
     pub(crate) fn take_action(&self) -> Option<HeldAction> {
         let (id, action) = self.attachment.as_ref()?.take_action()?;
-        Some(HeldAction(id, action))
+        self.published.as_ref()?.hold(id, action)
     }
 
     /// Resolve `held` against the current publication. An element that is no
-    /// longer in it has no action.
-    pub(crate) fn resolve_held(&self, held: HeldAction) -> Option<ResolvedAction> {
-        let HeldAction(id, action) = held;
+    /// longer in it, or that may stand for something else now, has no action.
+    pub(crate) fn resolve_held(&self, held: &HeldAction) -> Option<ResolvedAction> {
         self.published
             .as_ref()?
-            .resolve_action(&self.app.borrow(), id, action)
+            .resolve_held(&self.app.borrow(), held)
             .map(ResolvedAction)
     }
 }
 
 /// An action of the platform that waits to be resolved.
-#[derive(Clone, Copy)]
-pub(crate) struct HeldAction(u64, AccessibilityAction);
+pub(crate) struct HeldAction {
+    id: u64,
+    action: AccessibilityAction,
+    /// What told its element from others when the action was asked of it.
+    context: Vec<Reading>,
+}
+
+/// What a client reads of one element, without its state.
+#[derive(Clone, PartialEq)]
+struct Reading {
+    id: NativeNodeId,
+    parent: Option<NativeNodeId>,
+    /// A run matches its node by a key, not by its position.
+    keyed: bool,
+    role: Discriminant<AccessRole>,
+    name: Option<String>,
+    description: Option<String>,
+}
 
 /// What the platform queued for one turn besides its input.
 #[derive(Default)]
@@ -570,6 +589,52 @@ fn frame_of_app<L: Lease>(
 }
 
 impl Published {
+    /// Keep `action` for a later publication.
+    fn hold(&self, id: u64, action: AccessibilityAction) -> Option<HeldAction> {
+        Some(HeldAction {
+            id,
+            action,
+            context: self.context(id)?,
+        })
+    }
+
+    fn resolve_held(&self, app: &WgpuApp, held: &HeldAction) -> Option<Dispatch> {
+        if self.context(held.id)? != held.context {
+            return None;
+        }
+        self.resolve_action(app, held.id, held.action)
+    }
+
+    /// What tells the element `id` from another one that a run could put in
+    /// its place. A node without a key is matched by its position: when a row
+    /// goes, the next one takes over its nodes and IDs, and the "Delete" in it
+    /// reads the same. So this is all that the window reads as, except below
+    /// keyed nodes that do not hold the element. Those are matched for
+    /// themselves and say nothing about it.
+    fn context(&self, id: u64) -> Option<Vec<Reading>> {
+        let id = NativeNodeId::from_raw(id);
+        self.readings.iter().find(|reading| reading.id == id)?;
+        // Parents come first, so from the back each is found after its child.
+        let mut above = HashSet::from([id]);
+        for reading in self.readings.iter().rev() {
+            if above.contains(&reading.id) {
+                above.extend(reading.parent);
+            }
+        }
+        let mut apart = HashSet::new();
+        let mut context = Vec::new();
+        for reading in &self.readings {
+            if reading.keyed && !above.contains(&reading.id)
+                || reading.parent.is_some_and(|parent| apart.contains(&parent))
+            {
+                apart.insert(reading.id);
+            } else {
+                context.push(reading.clone());
+            }
+        }
+        Some(context)
+    }
+
     fn resolve_action(
         &self,
         app: &WgpuApp,
@@ -684,6 +749,20 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .filter_map(|node| Some((node.id.value(), node.source?)))
         .collect();
     let (editors, editor_nodes) = editors(tree, snapshot, &values);
+    let keyed = keyed_nodes(tree);
+    let readings = snapshot
+        .iter()
+        .map(|node| Reading {
+            id: node.id,
+            parent: node.parent,
+            // A part has the source of its owner, and no key of its own.
+            keyed: snapshot.part(node.id).is_none()
+                && node.source.is_some_and(|source| keyed.contains(&source)),
+            role: std::mem::discriminant(&node.role),
+            name: node.name.clone(),
+            description: node.description.clone(),
+        })
+        .collect();
     let order = overlay_accessibility::paint_order(app, &walk, &access);
     let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
     let paint = snapshot
@@ -719,6 +798,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
                 .map(|n| n.id)
                 .collect(),
             editor_nodes,
+            readings,
             #[cfg(test)]
             menus: menus::Projection { popup },
         },
@@ -729,6 +809,27 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         selection,
         editors,
     })
+}
+
+/// The nodes with a key. Counted from itself on, a node without one is number
+/// 0 among its siblings. The key 0 looks the same and is left out, which can
+/// only refuse an action.
+fn keyed_nodes(tree: &AppTree) -> HashSet<NodeId> {
+    let mut keyed = HashSet::new();
+    let mut parents = vec![tree.root()];
+    while let Some(parent) = parents.pop() {
+        let Some(node) = tree.get(parent) else {
+            continue;
+        };
+        for (at, &child) in node.children.iter().enumerate() {
+            let path = path_below(tree, child, parent, at);
+            if path.last().is_some_and(|step| step.to_string() != "0") {
+                keyed.insert(child);
+            }
+            parents.push(child);
+        }
+    }
+    keyed
 }
 
 /// What a client may write into each published editor, and its node.
@@ -1533,6 +1634,51 @@ mod tests {
         rename(&mut app.borrow_mut(), second, "Other");
         assert!(!press(&published));
         assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn a_held_press_is_refused_when_its_row_may_be_another_one() {
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|_| {});
+        let list = tree.push_view(tree.root(), "flex flex-col").unwrap();
+        let rows = ["alpha", "beta"].map(|name| {
+            let row = tree.push_view(list, "flex flex-col").unwrap();
+            let text = tree.push_text(row, name, TextVariant::Body, "h-8").unwrap();
+            // The buttons are in a box of their own and read the same.
+            let tools = tree.push_view(row, "flex flex-col").unwrap();
+            for label in ["Edit", "Delete"] {
+                let class = "w-40 h-8";
+                tree.push_button(tools, label, ButtonVariant::Primary, class, Some(action))
+                    .unwrap();
+            }
+            (row, text)
+        });
+        let core = Mikui::with_tree(tree);
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(400, 480, 1.0);
+        let app = Rc::new(RefCell::new(app));
+        let core = app.borrow().core().unwrap().clone();
+        let lease = FakeLease::default();
+        let mut published = None;
+        // Whether a press on the last "Delete" outlives `text` in a row.
+        let mut survives = |row: usize, text: &str| {
+            assert!(frame_with(&app, &lease, &mut published, true).published);
+            let before = published.as_ref().unwrap();
+            let id = *before.controls.iter().max().unwrap();
+            let held = before.hold(id, AccessibilityAction::Press).unwrap();
+            assert!(before.resolve_held(&app.borrow(), &held).is_some());
+            assert!(core.borrow_mut().tree_mut().set_text(rows[row].1, text));
+            assert!(frame_with(&app, &lease, &mut published, true).published);
+            let after = published.as_ref().unwrap();
+            assert!(after.controls.contains(&id));
+            after.resolve_held(&app.borrow(), &held).is_some()
+        };
+        assert!(!survives(1, "gamma"), "its own row");
+        assert!(!survives(0, "beta"), "a row that is matched by position");
+        for (at, (row, _)) in rows.iter().enumerate() {
+            core.borrow_mut().tree_mut().set_key(*row, (at + 1).into());
+        }
+        assert!(survives(0, "renamed"), "another row with a key");
     }
 
     #[test]
