@@ -171,6 +171,10 @@ mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
 mod text_selection;
+#[cfg(native_shell)]
+// The winit platform is its only caller so far.
+#[cfg_attr(not(winit_shell), allow(dead_code))]
+mod turns;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]

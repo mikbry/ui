@@ -17,6 +17,7 @@ use mikui_runtime::{NodeId, NodeKind};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 
+use super::WinitShell as Shell;
 use super::*;
 use crate::app::Clock;
 use crate::platform::{Key, KeyCode, PhysicalKey};
@@ -66,7 +67,7 @@ fn play(window: Window, ticks: &Rc<Cell<u32>>, mut steps: Vec<Step>) {
             let next = ran.get();
             match *context.event {
                 PlatformEvent::Started => {
-                    shell.app.clock = clock.clone();
+                    shell.host.app.clock = clock.clone();
                     let window = context.windows.get_mut(id).expect("open");
                     shell.act(window, context.platform, |app| {
                         app.set_surface_size(600, 600, 1.0);
