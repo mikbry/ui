@@ -4,7 +4,8 @@
 <title>Mik/ui — a focused canvas control comes into view</title>
 <link rel="stylesheet" href="./tokens.css">
 <style>
-  /* The page of `verify-canvas-focus.mjs`, shaped by `?shape=page|scroller|frame`. */
+  /* The page of `verify-canvas-focus.mjs`, shaped by `?shape=page|scroller|frame`
+     with the canvas's `?content=` of `viewer_canvas_focus.rs`. */
   body { margin: 0; background: var(--background); color: var(--foreground); }
   #mikui-canvas { display: block; width: 100%; height: 100vh; outline: none; }
   .space { height: 1000px; }
@@ -26,7 +27,7 @@
   };
   const space = (name = 'space') => element('div', { class: name });
   if (shape === 'frame') {
-    const frame = element('iframe', { id: 'frame', src: '?shape=framed' });
+    const frame = element('iframe', { id: 'frame', src: location.search.replace('shape=frame', 'shape=framed') });
     document.body.append(space('lead'), frame, space());
     frame.addEventListener('load', () => {
       const inner = frame.contentDocument.documentElement;
@@ -39,6 +40,8 @@
     // its own elements beside it.
     const canvas = element('canvas', { id: 'mikui-canvas' });
     if (params.has('margin')) canvas.style.scrollMargin = '40px';
+    // Its textarea is taller than the window.
+    if (params.get('content') === 'editor') canvas.style.height = '1900px';
     const content = [element('button', { id: 'before' }, 'before'), canvas, element('button', { id: 'after' }, 'after')];
     if (shape === 'scroller') document.body.append(space('lead'), element('div', { id: 'scroller' }, ...content), space());
     else if (shape === 'framed') document.body.append(...content);

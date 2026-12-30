@@ -84,7 +84,9 @@ export const CHECKS = [
   check('bubble', 9),
   check('button-canvas', 16),
   // Measured on a developer machine: real keys and clicks, the canvas started for each case.
-  check('canvas-focus', 80),
+  check('canvas-focus', 75),
+  check('canvas-focus-areas', 40, 'webgpu', 'verify-canvas-focus.mjs', ['areas']),
+  check('canvas-focus-caret', 80, 'webgpu', 'verify-canvas-focus.mjs', ['caret']),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.

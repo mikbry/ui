@@ -861,6 +861,8 @@ struct CanvasApp {
     composing: Option<mikui_graphics::Composing>,
     /// The focused editor's painted caret, where a candidate window opens.
     caret_rect: Option<Rect>,
+    /// The focused editor's caret, also where a scroll area hides it.
+    caret_line: Option<Rect>,
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
     input_views: Vec<NodeId>,
@@ -937,6 +939,7 @@ impl CanvasApp {
             let focused = app.interaction.focused_node;
             let result = operation(app);
             app.reveal.moved(focused, app.interaction.focused_node);
+            app.reveal_caret();
             *retired = std::mem::take(&mut app.retired);
             let mut notifications = std::mem::take(&mut app.view_notifications);
             notifications.extend(app.live_views.iter().filter_map(|&root| {
@@ -1753,6 +1756,7 @@ impl CanvasApp {
             Some(caret) => caret.rect,
             None => output.caret_rect,
         };
+        self.caret_line = output.caret_line.filter(|_| !self.confirm_dialog.is_open());
         if self.confirm_dialog.is_open()
             || legacy_modal.is_some()
             || self.overlay_modal_open()
@@ -3313,16 +3317,18 @@ impl CanvasApp {
     /// border width — the same #513 review round 8 bug the native walker
     /// fixed, never ported to this consumer.
     fn scroll_into_view(&mut self, target: NodeId) -> bool {
+        let ring = self.reveal.ring();
+        self.scroll_control_into_view(target, ring)
+    }
+
+    /// [`CanvasApp::scroll_into_view`] with `ring` around the control.
+    fn scroll_control_into_view(&mut self, target: NodeId, ring: f32) -> bool {
         // A list scrolls itself, and only for keys.
         if self.in_list(target) {
             return false;
         }
         let attachment_moved = self.reveal_attachment_child(target);
         let horizontally_revealed = attachment_moved.is_some();
-        let areas = self.ancestor_scroll_areas(target);
-        if areas.is_empty() {
-            return horizontally_revealed;
-        }
         let Some(target_rect) = self
             .layouts
             .iter()
@@ -3332,9 +3338,18 @@ impl CanvasApp {
             return horizontally_revealed;
         };
         // The layouts are from before an attachment row moved.
-        let mut moved_rect = target_rect;
+        let mut moved_rect = target_rect.expand(ring);
         moved_rect.origin.x += attachment_moved.unwrap_or(0.0);
-        let revealed_x = self.reveal_x(target, moved_rect);
+        self.scroll_rect_into_view(target, moved_rect) || horizontally_revealed
+    }
+
+    /// Scrolls the scroll areas around `target` until they show `rect`.
+    fn scroll_rect_into_view(&mut self, target: NodeId, rect: Rect) -> bool {
+        let areas = self.ancestor_scroll_areas(target);
+        if areas.is_empty() {
+            return false;
+        }
+        let revealed_x = self.reveal_x(target, rect);
         let viewports: Vec<(NodeId, Rect)> = areas
             .into_iter()
             .map(|(scroll_id, outer_rect)| {
@@ -3354,11 +3369,10 @@ impl CanvasApp {
             .collect();
         scroll_areas_into_view(
             &viewports,
-            target_rect,
+            rect,
             &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
         ) || revealed_x
-            || horizontally_revealed
     }
 
     /// Scroll every ancestor `ScrollArea` of `select_id` just far enough
@@ -4408,6 +4422,9 @@ impl CanvasApp {
             // its sole caller.
             self.restart_caret_blink();
             self.rebuild_and_render();
+            if let Some(id) = self.core.tree().focused_text_field() {
+                self.caret_moved(id);
+            }
             return None;
         }
 
@@ -4598,7 +4615,9 @@ impl CanvasApp {
             // limits before bringing the effective enabled row into view.
             self.rebuild_and_render();
             self.reveal.request(focused);
-            self.scroll_into_view(focused);
+            if self.scroll_into_view(focused) {
+                self.rebuild_and_render();
+            }
         }
         consumed
     }
@@ -5283,7 +5302,7 @@ impl CanvasApp {
             ) {
                 self.scroll_select_highlight_into_view(click.node);
             } else {
-                self.scroll_into_view(click.node);
+                self.scroll_control_into_view(click.node, 0.);
             }
         }
         let action_id = match dispatch_result {
@@ -5954,12 +5973,17 @@ fn scroll_areas_into_view(
         let target_top = target_rect.origin.y;
         let target_bottom = target_top + target_rect.size.height;
         let current = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let desired = if target_top < viewport_top {
-            current - (viewport_top - target_top)
-        } else if target_bottom > viewport_bottom {
-            current + (target_bottom - viewport_bottom)
-        } else {
+        // As CSS `nearest`: a target that covers the view stays, or it would go
+        // from one edge to the other.
+        let above = target_top < viewport_top;
+        let under = target_bottom > viewport_bottom;
+        if above == under {
             continue;
+        }
+        let desired = if above != (target_rect.size.height > viewport.size.height) {
+            current + (target_top - viewport_top)
+        } else {
+            current + (target_bottom - viewport_bottom)
         };
         let content_len = scroll_content_lens
             .get(&scroll_id)
@@ -7630,6 +7654,9 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
                 // `Promise` resolves, which is exactly when this runs.
                 app.restart_caret_blink();
                 app.rebuild_and_render();
+                if let Some(id) = app.core.tree().focused_text_field() {
+                    app.caret_moved(id);
+                }
             }
         }),
         Err(err) => {
@@ -7683,6 +7710,9 @@ fn spawn_clipboard_cut(
                     // which is exactly when this runs.
                     app.restart_caret_blink();
                     app.rebuild_and_render();
+                    if let Some(id) = app.core.tree().focused_text_field() {
+                        app.caret_moved(id);
+                    }
                 }
             });
         }),
@@ -9003,6 +9033,7 @@ pub async fn mount_with_render_mode(
         comboboxes: combobox::Comboboxes::default(),
         composing: None,
         caret_rect: None,
+        caret_line: None,
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
         input_views: Vec::new(),
@@ -13643,6 +13674,23 @@ mod tests {
              content y 1..37, same inset the fixture's own closed_select_rect already \
              carries"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_areas_into_view_keeps_a_target_that_covers_the_view() {
+        let area = mikui_runtime::AppTree::new().root();
+        let view = Rect::new(Point::new(0., 100.), Size::new(100., 50.));
+        let lens = HashMap::from([(area, 1000.)]);
+        let mut offsets = HashMap::from([(area, 200.)]);
+        let mut show = |y: f32| {
+            let target = Rect::new(Point::new(0., y), Size::new(100., 80.));
+            scroll_areas_into_view(&[(area, view)], target, &mut offsets, &lens)
+                .then(|| offsets[&area])
+        };
+        assert_eq!(show(90.), None, "covers the view");
+        // Taller than the view and past one edge: the other edges meet.
+        assert_eq!(show(40.), Some(170.), "bottoms");
+        assert_eq!(show(130.), Some(200.), "tops");
     }
 
     /// #416: once a target is already fully visible, scrolling toward it

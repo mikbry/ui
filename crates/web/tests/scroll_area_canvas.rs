@@ -784,13 +784,13 @@ fn wide_area() -> ScrollArea {
 
 #[wasm_bindgen_test]
 async fn tab_brings_a_target_into_view_sideways() {
-    // The far side of the target, seen from the inline start, or its near
-    // side when it is wider than the viewport.
+    // The far side of the target's ring, seen from the inline start, or its
+    // near side when it is wider than the viewport.
     for (direction, class, expected) in [
-        (Direction::Ltr, "w-12", 258.0),
-        (Direction::Rtl, "w-12", 258.0),
-        (Direction::Ltr, "w-64", 400.0),
-        (Direction::Rtl, "w-64", 400.0),
+        (Direction::Ltr, "w-12", 261.0),
+        (Direction::Rtl, "w-12", 261.0),
+        (Direction::Ltr, "w-64", 397.0),
+        (Direction::Rtl, "w-64", 397.0),
     ] {
         let area = wide_area().child(between(class));
         let page = mounted(Mikui::new().child(View::new().direction(direction).child(area))).await;
@@ -820,8 +820,9 @@ async fn tab_moves_every_area_around_the_target() {
     for _ in 0..3 {
         press("Tab", "");
     }
-    assert_eq!(page.offsets(inner).0, 258.0);
-    // The button now ends where the inner area does, 592 along the outer one.
+    assert_eq!(page.offsets(inner).0, 261.0);
+    // The button's ring now ends where the inner area does, 592 along the outer
+    // one.
     let outer_x = page.offsets(outer).0;
     assert!(outer_x > 400.0, "{outer_x}");
 }
@@ -848,8 +849,9 @@ async fn a_row_that_scrolls_itself_is_not_counted_twice() {
     for _ in 0..5 {
         press("Tab", "");
     }
-    // The last button ends at the row's end, 256 along the content.
-    assert_eq!(page.offsets(id).0, 66.0);
+    // The last button ends at the row's end, 256 along the content, and its
+    // ring 3 further.
+    assert_eq!(page.offsets(id).0, 69.0);
 }
 
 #[wasm_bindgen_test]
@@ -876,7 +878,7 @@ async fn a_dialog_panel_still_moves_down_to_an_area_that_moves_sideways() {
         }
         press("Tab", "");
     }
-    assert_eq!(page.offsets(inner).0, 258.0);
+    assert_eq!(page.offsets(inner).0, 261.0);
     assert!(page.offsets(panel).1 > 0.0, "the panel did not move");
 }
 

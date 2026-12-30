@@ -1,5 +1,5 @@
-//! Brings what gets the keyboard focus into view through the page. The browser
-//! scrolls: the page's own scrolling elements, a frame and `scroll-padding`
+//! Brings what gets the keyboard focus into view through the page, and the
+//! line of the caret while typing. The browser scrolls: the page's own scrolling elements, a frame and `scroll-padding`
 //! come with it.
 //!
 //! What scrolls is a probe over the control and its ring, there for the one
@@ -10,7 +10,7 @@
 
 use super::{keyboard_focus_rect, CanvasApp, CanvasHandle};
 use mikui_graphics::{Point, Rect, Size};
-use mikui_runtime::NodeId;
+use mikui_runtime::{NodeId, NodeKind};
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{HtmlCanvasElement, HtmlElement, ScrollIntoViewOptions, ScrollLogicalPosition};
@@ -24,7 +24,15 @@ pub(super) struct PageReveal {
     by_pointer: bool,
     /// The native element of a control that was pressed, whose focus follows.
     pressed: Option<NodeId>,
-    pending: Option<NodeId>,
+    pending: Option<Target>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// The control that has the focus.
+    Focus(NodeId),
+    /// The caret of an editor.
+    Caret(NodeId),
 }
 
 impl PageReveal {
@@ -56,8 +64,29 @@ impl PageReveal {
 
     /// `node` has the focus, or is the row that the keys are on.
     pub(super) fn request(&mut self, node: NodeId) {
-        if !self.by_pointer {
-            self.pending = Some(node);
+        if !self.by_pointer && self.pending != Some(Target::Caret(node)) {
+            self.pending = Some(Target::Focus(node));
+        }
+    }
+
+    /// The text or the caret of the editor `node` changed. An edit counts,
+    /// whatever the pointer did last: not every input sends a key.
+    fn caret(&mut self, node: NodeId) {
+        self.pending = Some(Target::Caret(node));
+    }
+
+    /// Whether the last input was not the pointer's.
+    pub(super) fn by_keys(&self) -> bool {
+        !self.by_pointer
+    }
+
+    /// The room a control takes around itself in a scroll area. The pointer
+    /// shows no ring, and its click on a control in view scrolls nothing.
+    pub(super) fn ring(&self) -> f32 {
+        if self.by_pointer {
+            0.
+        } else {
+            RING
         }
     }
 
@@ -68,6 +97,8 @@ impl PageReveal {
         }
     }
 }
+
+const RING: f32 = mikui_style::button::FOCUS_WIDTH as f32;
 
 /// `rect` with its ring, less what the canvas's own scroll areas cut off.
 fn shown(rect: Rect, ring: f32, clips: impl IntoIterator<Item = Rect>) -> Rect {
@@ -131,8 +162,43 @@ fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect) -> Result<(), JsValue> {
 }
 
 impl CanvasApp {
-    /// Where `node` is in the frame that was drawn last.
-    fn reveal_rect(&self, node: NodeId) -> Option<Rect> {
+    /// The editor `node` was typed in, or its caret was moved by keys. A
+    /// write into an editor without the focus reveals nothing.
+    pub(super) fn caret_moved(&mut self, node: NodeId) {
+        if self.core.tree().focused_text_field() == Some(node) {
+            self.reveal.caret(node);
+        }
+    }
+
+    /// The caret's line in a textarea, which no scroll area of the canvas cuts.
+    /// A one-line field is its line.
+    fn caret_line_of(&self, node: NodeId) -> Option<Rect> {
+        matches!(
+            self.core.tree().get(node).map(|node| &node.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "textarea"
+        )
+        .then_some(self.caret_line)
+        .flatten()
+        .filter(|_| self.core.tree().focused_text_field() == Some(node))
+    }
+
+    /// Scrolls the canvas's own areas to a requested caret, and draws the frame
+    /// that the page's reveal then reads.
+    pub(super) fn reveal_caret(&mut self) {
+        let Some(Target::Caret(node)) = self.reveal.pending else {
+            return;
+        };
+        let moved = match self.caret_line_of(node) {
+            Some(line) => self.scroll_rect_into_view(node, line),
+            None => self.scroll_control_into_view(node, RING),
+        };
+        if moved {
+            self.rebuild_and_render();
+        }
+    }
+
+    /// What the page is to show of `target`, in the frame that was drawn last.
+    fn reveal_rect(&self, target: Target) -> Option<Rect> {
         // A modal panel follows the window: scrolling the page under it brings
         // nothing closer.
         let tree = self.core.tree();
@@ -141,11 +207,23 @@ impl CanvasApp {
         {
             return None;
         }
-        let layout = self.layouts.iter().find(|layout| layout.node == node)?;
-        let rect = keyboard_focus_rect(self.core.tree(), node, layout.rect, &self.theme)?;
+        let (node, line) = match target {
+            Target::Focus(node) => (node, None),
+            Target::Caret(node) => (node, self.caret_line_of(node)),
+        };
+        let (rect, ring) = match line {
+            Some(line) => (line, 0.),
+            None => {
+                let layout = self.layouts.iter().find(|layout| layout.node == node)?;
+                let rect = keyboard_focus_rect(tree, node, layout.rect, &self.theme)?;
+                (rect, RING)
+            }
+        };
         let clips = self
             .ancestor_scroll_areas(node)
             .into_iter()
+            // An area that has the focus does not cut off its own ring.
+            .filter(|&(area, _)| area != node)
             .map(|(area, outer)| {
                 self.scroll_viewports
                     .get(&area)
@@ -153,7 +231,6 @@ impl CanvasApp {
             });
         let (width, height) = self.logical_size;
         let canvas = Rect::new(Point::new(0., 0.), Size::new(width, height));
-        let ring = mikui_style::button::FOCUS_WIDTH as f32;
         // A probe past the canvas would make the page scroll further.
         Some(shown(rect, ring, clips.chain([canvas])))
     }
@@ -161,8 +238,8 @@ impl CanvasApp {
     /// Carries out the request, once the frame that holds its node is drawn.
     pub(super) fn reveal_in_page(owner: &RefCell<Self>) {
         let Some((canvas, rect)) = owner.try_borrow_mut().ok().and_then(|mut app| {
-            let node = app.reveal.pending.take()?;
-            Some((app.canvas.clone(), app.reveal_rect(node)?))
+            let target = app.reveal.pending.take()?;
+            Some((app.canvas.clone(), app.reveal_rect(target)?))
         }) else {
             return;
         };
@@ -189,6 +266,75 @@ impl CanvasHandle {
     }
 }
 
+/// Test/debug reads for the canvas focus check.
+impl CanvasHandle {
+    /// The viewports of the scroll areas around the focused control,
+    /// innermost first, as x, y, width and height.
+    #[doc(hidden)]
+    pub fn debug_focused_clips(&self) -> Vec<f32> {
+        let app = self.inner.borrow();
+        app.interaction
+            .focused_node
+            .into_iter()
+            .flat_map(|id| {
+                let mut areas = app.ancestor_scroll_areas(id);
+                areas.retain(|&(area, _)| area != id);
+                areas
+            })
+            .flat_map(|(area, outer)| {
+                let rect = app
+                    .scroll_viewports
+                    .get(&area)
+                    .map_or(outer, |viewport| viewport.rect);
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            })
+            .collect()
+    }
+
+    /// The offsets of every scroll area, down and across, in frame order.
+    #[doc(hidden)]
+    pub fn debug_scroll_offsets(&self) -> Vec<f32> {
+        let app = self.inner.borrow();
+        app.scroll_areas
+            .iter()
+            .flat_map(|(id, _)| {
+                [
+                    &app.interaction.scroll_offsets,
+                    &app.interaction.scroll_offsets_x,
+                ]
+                .map(|offsets| offsets.get(id).copied().unwrap_or(0.))
+            })
+            .collect()
+    }
+
+    /// Whether the caret's blink shows it now.
+    #[doc(hidden)]
+    pub fn debug_caret_visible(&self) -> bool {
+        self.inner.borrow().caret_blink_phase()
+    }
+
+    /// The focused editor's text box, painted or not, and its line height:
+    /// x, y, width, height, line.
+    #[doc(hidden)]
+    pub fn debug_focused_text(&self) -> Vec<f32> {
+        let focused = self.inner.borrow().interaction.focused_node;
+        self.debug_field_paint()
+            .into_iter()
+            .find(|(node, _)| Some(*node) == focused)
+            .and_then(|(_, paint)| {
+                let mut found: Vec<f32> = serde_json::from_value(paint["textRect"].clone()).ok()?;
+                found.push(serde_json::from_value(paint["line"].clone()).ok()?);
+                Some(found)
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,7 +349,7 @@ mod tests {
         let node = mikui_runtime::AppTree::new().root();
         let mut reveal = PageReveal::default();
         reveal.moved(None, Some(node));
-        assert_eq!(reveal.pending.take(), Some(node));
+        assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
         reveal.moved(Some(node), Some(node));
         reveal.moved(Some(node), None);
         assert_eq!(reveal.pending, None, "no new focus");
@@ -213,7 +359,7 @@ mod tests {
         assert_eq!(reveal.pending, None, "the pointer's focus");
         reveal.keyboard();
         reveal.request(node);
-        assert_eq!(reveal.pending.take(), Some(node));
+        assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
     }
 
     #[wasm_bindgen_test]
@@ -227,12 +373,26 @@ mod tests {
         // Only the focus that the press gave.
         reveal.native_focus(node);
         reveal.request(node);
-        assert_eq!(reveal.pending.take(), Some(node));
+        assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
         reveal.press(node);
         reveal.release(node);
         reveal.native_focus(node);
         reveal.request(node);
-        assert_eq!(reveal.pending, Some(node));
+        assert_eq!(reveal.pending, Some(Target::Focus(node)));
+    }
+
+    #[wasm_bindgen_test]
+    fn typing_reveals_the_caret_whatever_the_pointer_did() {
+        let node = mikui_runtime::AppTree::new().root();
+        let mut reveal = PageReveal::default();
+        reveal.pointer();
+        assert_eq!(reveal.ring(), 0.);
+        reveal.caret(node);
+        // The focus that the same input moves there does not replace it.
+        reveal.keyboard();
+        reveal.request(node);
+        assert_eq!(reveal.pending, Some(Target::Caret(node)));
+        assert_eq!(reveal.ring(), RING);
     }
 
     #[wasm_bindgen_test]

@@ -1,6 +1,7 @@
 // A control that gets the focus in the browser canvas is brought into view,
-// with its ring, through the page's own scrollers (#1430). Every key and click
-// is the browser's own (DevTools `Input`).
+// with its ring, through the canvas's scroll areas and the page's own scrollers,
+// and so is the line of the caret while typing (#1430). Every key and click is
+// the browser's own (DevTools `Input`).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,8 +16,12 @@ const STARTUP = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 const CONTROLS = ['Button: first', 'TextField: name', 'Button: link', 'slider', 'Select', 'ToggleButton: bold', 'TextField: picture', 'Button: last'];
 const FIRST = CONTROLS[0];
 const LAST = CONTROLS.at(-1);
-const CODES = { Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40 };
+/** The Tab order of `content=areas`. */
+const AREAS = ['ScrollArea', 'Select', 'Button: one', 'Button: two', 'TextField: three', 'Button: four', 'ScrollArea', 'Button: west', 'Button: middle', 'Button: east'];
+const CODES = { Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40, Backspace: 8, Home: 36, End: 35 };
 
+/** `areas`: the canvas's scroll areas and a dialog. `caret`: typing. Else: the focus. */
+const part = process.argv[2];
 const failures = [];
 let passed = 0;
 
@@ -46,8 +51,9 @@ function driver(cdp) {
     }
     assert.deepEqual(found, expected, message);
   };
-  /** What has the focus is out of view in `scroller` or behind the header: how far. */
-  const hidden = (margin = 0) => inner(`(win, doc) => {
+  /** What has the focus, or the line of its caret, is out of view in a scroll
+   * area, in `scroller` or behind the header: how far. */
+  const hidden = (margin = 0, caret = false) => inner(`(win, doc) => {
     const active = doc.activeElement;
     const canvas = doc.getElementById('mikui-canvas');
     let box;
@@ -55,11 +61,18 @@ function driver(cdp) {
       const r = active.getBoundingClientRect();
       box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     } else {
-      const found = win.mikui.debug_focused_rect();
+      let found = win.mikui.debug_focused_rect(), ring = ${RING};
       if (!found.length) return 'no focused control';
+      if (${caret} && active.tagName === 'TEXTAREA') {
+        // No line wraps here, and the field shows all of its rows.
+        const [x, y, , , line] = win.mikui.debug_focused_text();
+        const row = active.value.slice(0, active.selectionStart).split('\\n').length - 1;
+        found = [x, y + row * line, 2, line];
+        ring = 0;
+      }
       const [x, y, width, height] = found;
       const c = canvas.getBoundingClientRect();
-      box = { left: c.left + x - ${RING}, top: c.top + y - ${RING}, right: c.left + x + width + ${RING}, bottom: c.top + y + height + ${RING} };
+      box = { left: c.left + x - ring, top: c.top + y - ring, right: c.left + x + width + ring, bottom: c.top + y + height + ring };
     }
     const out = [];
     const inside = (name, clip) => {
@@ -67,6 +80,14 @@ function driver(cdp) {
         if (by > 0.5) out.push(name + ' ' + side + ' by ' + Math.round(by));
       }
     };
+    if (active.id !== 'before' && active.id !== 'after') {
+      const c = canvas.getBoundingClientRect();
+      const areas = [...win.mikui.debug_focused_clips()];
+      for (let i = 0; i < areas.length; i += 4) {
+        const [x, y, width, height] = areas.slice(i, i + 4);
+        inside('area ' + i / 4, { left: c.left + x, top: c.top + y, right: c.left + x + width, bottom: c.top + y + height });
+      }
+    }
     for (let node = canvas, view = win; view; ) {
       for (let at = node.parentElement; at && at !== view.document.body && at !== view.document.documentElement; at = at.parentElement) {
         if (!/auto|scroll/.test(view.getComputedStyle(at).overflowY)) continue;
@@ -89,12 +110,14 @@ function driver(cdp) {
     return out.join(', ');
   }`);
   /** Every scroll position there is. */
-  const scrolls = () => inner(`(win, doc) => [scrollX, scrollY, win.scrollX, win.scrollY, doc.getElementById('scroller')?.scrollTop ?? 0].map(Math.round)`);
-  const press = async (key, shift = false) => {
+  const scrolls = () => inner(`(win, doc) => [scrollX, scrollY, win.scrollX, win.scrollY, doc.getElementById('scroller')?.scrollTop ?? 0, ...[...(win.mikui?.debug_scroll_offsets() ?? [])].filter(Boolean)].map(Math.round)`);
+  const press = async (key, shift = false, control = false) => {
+    const letter = key.length === 1 && !control ? key : undefined;
     for (const type of [key === 'Tab' ? 'rawKeyDown' : 'keyDown', 'keyUp']) {
       await cdp.send('Input.dispatchKeyEvent', {
-        type, key, code: key, windowsVirtualKeyCode: CODES[key], modifiers: shift ? 8 : 0,
-        text: type === 'keyDown' && key === 'Enter' ? '\r' : undefined,
+        type, key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+        windowsVirtualKeyCode: CODES[key] ?? key.toUpperCase().charCodeAt(0), modifiers: (shift ? 8 : 0) | (control ? 2 : 0),
+        text: type === 'keyDown' ? (key === 'Enter' ? '\r' : letter) : undefined,
       });
     }
   };
@@ -105,6 +128,32 @@ function driver(cdp) {
     await frames();
   };
   const inView = async (margin) => assert.equal(await hidden(margin), '', `${await focused()} is in view`);
+  const caretInView = async (after) => assert.equal(await hidden(0, true), '', `the caret is in view after ${after}`);
+  /** A key that edits or moves the caret, after which its line shows. */
+  const type = async (key, control = false) => {
+    await press(key, false, control);
+    await frames();
+    await caretInView(key);
+  };
+  /** Focus on `name`, by Tab from `id`. */
+  const reach = async (names, id = 'before') => {
+    await start(id);
+    for (const name of names) await to(name, 'Tab', id === 'after');
+  };
+  /** A real turn of the wheel over a point of the canvas. */
+  const wheel = async (x, y, deltaY) => {
+    const before = await scrolls();
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await at(x, y), deltaX: 0, deltaY });
+    await settles(async () => isDeepStrictEqual(before, await scrolls()), false, `the wheel turns ${deltaY}`);
+    // The browser scrolls over several frames.
+    let last = await scrolls();
+    for (let same = 0; same < 3; ) {
+      await frames();
+      const next = await scrolls();
+      same = isDeepStrictEqual(last, next) ? same + 1 : 0;
+      last = next;
+    }
+  };
   /** The box of a control from the canvas's top, read while it has the focus. */
   const boxes = new Map();
   /** Puts the canvas's `y` at `at` under the top of its nearest scroller, by scrolling that. */
@@ -125,13 +174,15 @@ function driver(cdp) {
   };
   /** The window that shows the canvas, as the canvas's own `y` positions. */
   const height = () => inner(`(win, doc) => doc.getElementById('scroller')?.clientHeight ?? win.innerHeight`);
+  /** A point of the canvas, in the window. */
+  const at = (x, y) => inner(`(win, doc) => {
+    const c = doc.getElementById('mikui-canvas').getBoundingClientRect();
+    const f = win.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    return { x: f.left + c.left + ${x}, y: f.top + c.top + ${y} };
+  }`);
   /** A real click at a point of the canvas. */
   const click = async (x, y) => {
-    const point = await inner(`(win, doc) => {
-      const c = doc.getElementById('mikui-canvas').getBoundingClientRect();
-      const f = win.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-      return { x: f.left + c.left + ${x}, y: f.top + c.top + ${y} };
-    }`);
+    const point = await at(x, y);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
       await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
     }
@@ -164,7 +215,8 @@ function driver(cdp) {
       boxes.set(name, { x, y, width, height: height_ });
     }
   };
-  return { run, inner, frames, focused, settles, hidden, scrolls, press, to, inView, boxes, place, height, click, load, start, measure };
+  const rect = () => inner(`win => [...win.mikui.debug_focused_rect()]`);
+  return { cdp, run, inner, frames, focused, settles, hidden, scrolls, press, to, inView, caretInView, type, reach, wheel, at, rect, boxes, place, height, click, load, start, measure };
 }
 
 async function check(label, run) {
@@ -179,8 +231,8 @@ async function check(label, run) {
 }
 
 /** Tab from before the canvas through it and out, and back. */
-async function traversal(page, label, query) {
-  for (const [way, ends, names] of [['forwards', ['before', 'after'], CONTROLS], ['backwards', ['after', 'before'], [...CONTROLS].reverse()]]) {
+async function traversal(page, label, query, controls = CONTROLS) {
+  for (const [way, ends, names] of [['forwards', ['before', 'after'], controls], ['backwards', ['after', 'before'], [...controls].reverse()]]) {
     await check(`${label} Tab ${way}`, async () => {
       await page.load(query);
       await page.start(ends[0]);
@@ -349,13 +401,231 @@ async function margins(page) {
   });
 }
 
+/** Controls in canvas scroll areas. */
+async function areas(page, label, shape) {
+  const query = `${shape}&content=areas`;
+  await traversal(page, `${label} scroll areas`, query, AREAS);
+  // The first area is half under the window, then half over it.
+  for (const [way, id, first, names] of [
+    ['under', 'before', [], AREAS.slice(0, 6)],
+    ['over', 'after', AREAS.slice(6).reverse(), AREAS.slice(0, 6).reverse()],
+  ]) {
+    await check(`${label} a scroll area half ${way} the window`, async () => {
+      await page.load(query);
+      await page.reach(first, id);
+      const hidden = [];
+      for (const [index, name] of names.entries()) {
+        await page.to(name, 'Tab', id === 'after');
+        // Before each control of the area, the page is back where it cuts it.
+        const found = await page.hidden();
+        if (found) hidden.push(`${name}: ${found}`);
+        if (index < names.length - 1) await page.place(70, id === 'before' ? await page.height() : 0);
+      }
+      assert.deepEqual(hidden, [], 'out of view');
+    });
+  }
+  await check(`${label} presses that open and close a Select whose ring is cut off move nothing`, async () => {
+    await page.load(query);
+    await page.reach(AREAS.slice(0, 2));
+    const [x, y, width, height] = await page.rect();
+    await page.wheel(x + width / 2, y + height / 2, 6);
+    const [, top] = await page.rect();
+    const [, clip] = await page.inner(`win => [...win.mikui.debug_focused_clips()]`);
+    assert.ok(top >= clip && top - clip < RING, `the box is in view, its ring is not: ${top} ${clip}`);
+    const before = await page.scrolls();
+    // The open list is a scroll area of its own, after the page's.
+    const unmoved = async message => assert.deepEqual((await page.scrolls()).slice(0, before.length), before, message);
+    const click = () => page.click(x + width / 2, top + height / 4);
+    for (let time = 0; time < 2; time += 1) {
+      await click();
+      await page.settles(async () => (await page.focused()).startsWith('option: '), true, 'the press opens the list');
+      await unmoved('after the press that opens');
+      await (time ? page.click(x + width + 200, y) : click());
+      await page.settles(() => page.focused(), 'Select', 'the press closes the list');
+      await unmoved('after the press that closes');
+    }
+  });
+}
+
+/** Tab in a modal dialog, which follows the window. */
+async function dialog(page, label, shape) {
+  await check(`${label} Tab in a modal dialog moves nothing`, async () => {
+    await page.load(`${shape}&content=dialog`);
+    await page.reach(['Alert Dialog: ask']);
+    await page.to('Button: Cancel', 'Enter');
+    await page.place(200, 0);
+    const before = await page.scrolls();
+    for (const [name, shift] of [['Button: Continue', false], ['Button: Cancel', false], ['Button: Continue', true], ['Button: Cancel', true]]) {
+      await page.to(name, 'Tab', shift);
+      assert.deepEqual(await page.scrolls(), before, `at ${name}`);
+    }
+  });
+}
+
+/** Where every scroller was, one entry for each time one of them moved. */
+async function watched(page, act) {
+  await page.inner(`(win, doc) => {
+    const read = () => window.moves.push([scrollY, win.scrollY, doc.getElementById('scroller')?.scrollTop ?? 0]);
+    // Where they start, too: one move too far and back counts.
+    window.moves = [];
+    read();
+    for (const target of new Set([window, win, doc.getElementById('scroller') ?? win])) target.addEventListener('scroll', read);
+    window.unwatch = () => { for (const target of new Set([window, win, doc.getElementById('scroller') ?? win])) target.removeEventListener('scroll', read); };
+  }`);
+  await act();
+  await page.frames();
+  await page.frames();
+  const moves = await page.run('window.moves');
+  await page.inner(`() => window.unwatch()`);
+  // No position goes there and back.
+  for (let axis = 0; axis < 3; axis += 1) {
+    const steps = moves.slice(1).map((move, index) => Math.sign(move[axis] - moves[index][axis])).filter(Boolean);
+    assert.ok(new Set(steps).size <= 1, `goes there and back: ${JSON.stringify(moves)}`);
+  }
+}
+
+/** The caret's line while typing. */
+async function typing(page, label, shape) {
+  const query = `${shape}&content=editor`;
+  /** Focus on the tall textarea, its top `under` pixels over the window's end. */
+  const notes = async (under = 100) => {
+    await page.load(query);
+    await page.reach(['Button: end', 'Textarea: empty'], 'after');
+    const [x, y, width, height] = await page.rect();
+    assert.ok(height > await page.height(), `taller than the window: ${height}`);
+    await page.place(y + under, await page.height());
+    return [x, y, width];
+  };
+  /** The wheel turned over the canvas beside the fields, until the caret is out of view. */
+  const away = async (deltaY = -500) => {
+    const height = await page.height();
+    const top = await page.inner(`(win, doc) => doc.getElementById('mikui-canvas').getBoundingClientRect().top - (doc.getElementById('scroller')?.getBoundingClientRect().top ?? 0)`);
+    await page.wheel(700, height / 2 - top, deltaY);
+    assert.notEqual(await page.hidden(0, true), '', 'the caret is out of view');
+  };
+  await check(`${label} Enter and letters down a tall textarea, and ArrowUp back`, async () => {
+    await notes();
+    for (let line = 0; line < 30; line += 1) {
+      await page.type('Enter');
+      if (line % 6 === 0) await page.type('a');
+    }
+    await page.type('Home');
+    await page.type('End');
+    for (let line = 0; line < 30; line += 1) await page.type('ArrowUp');
+  });
+  await check(`${label} typing after the mouse moved, and text without a key`, async () => {
+    const [x, y] = await notes();
+    await page.type('a');
+    await away();
+    await page.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await page.at(x + 600, y) });
+    await page.type('b');
+    for (const [what, text] of [['text', 'word'], ['lines of text', '\n'.repeat(25) + 'end']]) {
+      await away();
+      await watched(page, () => page.cdp.send('Input.insertText', { text }));
+      await page.caretInView(what);
+    }
+  });
+  await check(`${label} a composition brings the caret into view`, async () => {
+    await notes();
+    await page.type('Enter');
+    await away();
+    await watched(page, () => page.cdp.send('Input.imeSetComposition', { text: 'kan', selectionStart: 3, selectionEnd: 3 }));
+    await page.caretInView('a composing update');
+    await away();
+    await watched(page, () => page.cdp.send('Input.insertText', { text: 'kanji' }));
+    await page.caretInView('the commit');
+  });
+  await check(`${label} Backspace and paste bring the caret back`, async () => {
+    await notes();
+    for (const key of ['a', 'Enter', 'b']) await page.type(key);
+    await away();
+    await page.type('Backspace');
+    await away();
+    await page.run(`navigator.clipboard.writeText('pasted')`);
+    await page.press('v', false, true);
+    await page.settles(() => page.inner(`(win, doc) => doc.activeElement.value.endsWith('pasted')`), true, 'pasted');
+    await page.frames();
+    await page.caretInView('paste');
+  });
+  await check(`${label} a write into a field without the focus moves nothing`, async () => {
+    await notes();
+    await page.type('a');
+    await away();
+    const before = await page.scrolls();
+    await page.inner(`(win, doc) => {
+      const other = doc.querySelector('[data-mikui-canvas-text-input][aria-label="single"]');
+      other.value = 'filled';
+      other.dispatchEvent(new win.InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    }`);
+    await page.frames();
+    assert.deepEqual(await page.scrolls(), before, 'no scroll position changes');
+  });
+  await check(`${label} the end of a composition that sends no input brings the caret back`, async () => {
+    await notes();
+    await page.type('Enter');
+    await page.cdp.send('Input.imeSetComposition', { text: 'kan', selectionStart: 3, selectionEnd: 3 });
+    await page.frames();
+    await away();
+    await page.inner(`(win, doc) => doc.activeElement.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true, data: 'kan' }))`);
+    await page.frames();
+    await page.caretInView('the end of the composition');
+  });
+  await check(`${label} a page scrolled away stays until the next key`, async () => {
+    await notes();
+    await page.type('a');
+    await away();
+    const before = await page.scrolls();
+    const visible = () => page.inner(`win => win.mikui.debug_caret_visible()`);
+    for (const shows of [false, true, false, true]) await page.settles(visible, shows, 'the caret blinks');
+    await page.frames();
+    assert.deepEqual(await page.scrolls(), before, 'the page has not moved');
+    await page.type('b');
+  });
+  await check(`${label} letters in a field in view move nothing`, async () => {
+    await page.load(query);
+    await page.reach(['TextField: single']);
+    const before = await page.scrolls();
+    for (const key of ['a', 'b', 'c', 'Backspace']) await page.type(key);
+    assert.deepEqual(await page.scrolls(), before, 'no scroll position changes');
+  });
+  await check(`${label} a field wholly clipped by its scroll area comes back when typed in`, async () => {
+    await page.load(query);
+    await page.reach(['TextField: single', 'ScrollArea', 'Button: in', 'TextField: deep']);
+    const [x, y] = await page.rect();
+    await page.type('a');
+    await page.wheel(x + 10, y + 10, -500);
+    assert.notEqual(await page.hidden(0, true), '', 'the field is out of view');
+    await page.type('b');
+  });
+  await check(`${label} Enter in a textarea that its scroll area cuts`, async () => {
+    await page.load(query);
+    await page.reach(['TextField: single', 'ScrollArea', 'Button: in', 'TextField: deep', 'ScrollArea', 'Textarea: empty']);
+    // The area starts half under the window.
+    const [, y] = await page.rect();
+    await page.place(y + 60, await page.height());
+    for (let line = 0; line < 12; line += 1) await page.type('Enter');
+    for (let line = 0; line < 12; line += 1) await page.type('ArrowUp');
+  });
+}
+
 try {
   await withPage(`http://127.0.0.1:${port}/canvas-focus.html?shape=page`, async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     // A press on the file field asks for a file: nothing opens.
     await cdp.send('Page.enable');
     await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    await cdp.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
     const page = driver(cdp);
+    if (part) {
+      for (const [label, shape] of [['page', 'shape=page'], ['scrolling div', 'shape=scroller']]) {
+        if (part === 'caret') await typing(page, label, shape);
+        else {
+          await areas(page, label, shape);
+          await dialog(page, label, shape);
+        }
+      }
+      return;
+    }
     for (const [label, query] of [['page', 'shape=page'], ['scrolling div', 'shape=scroller'], ['frame', 'shape=frame']]) {
       await traversal(page, label, query);
       await still(page, label, query);
@@ -369,4 +639,4 @@ try {
   closeServer();
 }
 assert.equal(failures.length, 0, `${failures.length} failed, ${passed} passed\n${failures.join('\n')}`);
-console.log(`Verified ${passed} cases of focus coming into view in the canvas`);
+console.log(`Verified ${passed} cases of ${part ?? 'focus'} coming into view in the canvas`);
