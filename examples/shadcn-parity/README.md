@@ -203,11 +203,13 @@ viewer's own reference, on the DOM and WebGPU panes, at 640 px and scale 1:
 node examples/shadcn-parity/compare-viewer.mjs
 ```
 
-It reports and never gates: it exits 0 with differences and with examples it
-could not measure, and fails only when it cannot run. The rows are `documented`
+It reports: it exits 0 with differences and with examples it
+could not measure, and fails only when it cannot run. What gates is
+[the lock](#lock-the-matching-examples-1320). The rows are `documented`
 in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
 included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
-(one row per component), `result.json`, `index.json` (what the viewer reads),
+(one row per component, then one per example with its verdict and the first
+reason), `result.json`, `index.json` (what the viewer reads),
 and `images/<run>/<component>/`: `<name>.png` with reference, DOM and WebGPU side
 by side, and beside it `<name>-dom-diff.png` and `<name>-webgpu-diff.png`, the
 pixels that the number counts in magenta over a faded reference. Options:
@@ -268,8 +270,9 @@ node examples/shadcn-parity/compare-viewer.mjs --join <folder>... --out <folder>
 
 The join refuses a missing part, a component in two parts, and parts of another
 revision, width or thresholds. Parts of two browser versions or graphics
-adapters join with a warning. Differences never gate; a part
-without a result fails. The tests of the tool (`viewer-diff.test.mjs`,
+adapters join with a warning. A part without a result fails, and so does a new
+wrong finding in the structure of a protected example (see the lock below); no
+other difference does. The tests of the tool (`viewer-diff.test.mjs`,
 `verify-viewer-comparison.mjs`, `verify-viewer-example.mjs`) are among the
 checks above; `verify-viewer-comparison.mjs` is one entry per group (`panes`,
 `findings`, `behaviour`), and without a group runs them all.
@@ -545,9 +548,17 @@ whose middle is inside it. The rules are in
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for
-the WebGPU pane: a check (matches), a not-equal sign (differs), two arrows
+the WebGPU pane: a check (matches), two waves (small difference), a not-equal sign
+(differs), a cross (wrong), two arrows
 (stand-in) or a dash (not measured). A small triangle marks a protected example. The component's title
 counts the examples that match on each renderer.
+
+**Wrong** and **small difference** come from the structure, the worst finding in
+both themes and all states; **differs** from the pictures. Wrong comes before
+differs, and that before small difference. The panel and `table.md` give the first
+reason. An example whose structure could not be read is not fully measured. A run
+that compared pictures only, such as one recorded before #1426, has the verdict of
+its pictures.
 
 The button opens a panel with the revision, date, browser and graphics adapter of
 the result, then the numbers of every theme and state, and the reference, the
@@ -635,6 +646,31 @@ It never takes an entry off.
 for example `"removed": { "dom/alert/demo/light/rest": "why" }`.
 `viewer-lock.mjs growth --base <ref>` fails in CI if an entry disappears without
 one, and every report shows the removals.
+
+**Structure (#1426).** `check` compares pictures only. The structure of the
+protected examples is judged in the full comparison, which has read it already, by
+`shadcn-parity-compare-table`:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs structure --from result.json
+```
+
+A new `wrong` finding fails, although the picture matches, and so does a read that
+is missing. The states `open` and `chosen` belong to the entry `open-0`, a hovered
+or focused control to its own, and all others to `rest`. Many protected examples had
+wrong findings when this began. [viewer-lock-wrong.json](viewer-lock-wrong.json)
+has how many parts each is about, per state and property, and more than that fails.
+So one part that is repaired while another breaks in the same property and state is
+not seen, nor is a known difference that gets larger. `structure.md` lists the counts
+that can be lowered after a fix; write the list anew from one or more full runs in CI:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs known --from result.json
+```
+
+`growth` fails when a count rose, unless `raised` in that file has a new reason for
+the entry or the property, for example `"raised": { "ink": "why" }` when the
+comparison starts to measure more.
 
 ## Measured components (#1367)
 

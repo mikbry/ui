@@ -2,11 +2,12 @@
 // (viewer-lock.json), and one of them differing fails. What "differs" means is
 // viewer-diff.mjs's, unchanged. Usage: README.md "Lock the matching examples".
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadRows, PANE_NAMES, RENDERERS, runKey, THRESHOLDS, UNREAD, WIDTH } from './viewer-diff.mjs';
+import { formatWrong, judgeStructure, knownWrong, parseWrong, structureReport, WRONG_FILE, wrongGrowth } from './viewer-lock-structure.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 export const LOCK_FILE = 'viewer-lock.json';
@@ -66,6 +67,7 @@ export function parseLock(text) {
 }
 
 const readLock = (dir = here) => parseLock(readFileSync(join(dir, LOCK_FILE), 'utf8'));
+const readWrong = (dir = here) => parseWrong(readFileSync(join(dir, WRONG_FILE), 'utf8'));
 
 // ---- judging a run ----
 
@@ -252,8 +254,12 @@ export function growthSince(ref, dir = here) {
   try { commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`).trim(); }
   catch { throw new Error(`cannot resolve ${ref || '(empty)'} to a commit`); }
   const current = readLock(dir);
-  const base = git('ls-tree', commit, '--', LOCK_FILE).trim() ? parseLock(git('show', `${commit}:./${LOCK_FILE}`)) : null;
-  return growth(base, current);
+  const at = (file, parse) => (git('ls-tree', commit, '--', file).trim() ? parse(git('show', `${commit}:./${file}`)) : null);
+  const result = growth(at(LOCK_FILE, parseLock), current);
+  // The known wrong findings only shrink; the first list of them has nothing to compare with.
+  const known = at(WRONG_FILE, parseWrong);
+  if (known) result.problems.push(...(existsSync(join(dir, WRONG_FILE)) ? wrongGrowth(known, readWrong(dir)) : [`${WRONG_FILE} is gone`]));
+  return result;
 }
 
 // ---- the report ----
@@ -323,7 +329,7 @@ async function check(values) {
         if (jobs !== undefined && !(Number.isInteger(jobs) && jobs > 0)) throw new Error('--jobs needs a positive number');
         const { runComparison } = await import('./compare-viewer.mjs');
         try {
-          // The list protects pictures: `judge` asks nothing of what a pane says of itself.
+          // Pictures only: `structure` judges the reads of the full comparison, which has them already.
           run = await runComparison({ components, renderers, only, outDir, structure: false, ...(jobs && { jobs }) });
         } finally { (await import('./measure-input-text.mjs')).closeServer(); }
         writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(run)}\n`);
@@ -352,6 +358,34 @@ function add(values) {
   return true;
 }
 
+/** Judges the structure of the protected examples in a finished full run. */
+function structure(values) {
+  if (values.from?.length !== 1) throw new Error('structure takes one --from');
+  const lock = readLock();
+  const run = JSON.parse(readFileSync(values.from[0], 'utf8'));
+  const verdict = judgeStructure(lock.protected, readWrong(), run, runProblems(lock, run));
+  const report = structureReport(verdict);
+  const outDir = resolve(values.out ?? join(here, 'dist/viewer-lock'));
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'structure.md'), report);
+  console.log(report);
+  return verdict.ok;
+}
+
+/** Writes the list of known wrong findings anew; `growth` refuses one that rose without a reason. */
+function known(values) {
+  if (!values.from?.length) throw new Error('known needs --from');
+  const lock = readLock();
+  const runs = values.from.map(file => JSON.parse(readFileSync(file, 'utf8')));
+  for (const run of runs) {
+    const problems = runProblems(lock, run);
+    if (problems.length) throw new Error(problems.join('; '));
+  }
+  writeFileSync(join(here, WRONG_FILE), formatWrong(knownWrong(lock.protected, readWrong(), runs)));
+  console.log(`written to ${relative(process.cwd(), join(here, WRONG_FILE))}`);
+  return true;
+}
+
 function grown(values) {
   if (values.base === undefined) throw new Error('growth needs --base <git ref>');
   const { first, problems, removals } = growthSince(values.base);
@@ -370,8 +404,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       check: [check, { renderer: many, out: one, jobs: one, from: many }],
       add: [add, { from: many, only: many }],
       growth: [grown, { base: one }],
+      structure: [structure, { from: many, out: one }],
+      known: [known, { from: many }],
     };
-    if (!Object.hasOwn(commands, command ?? '')) throw new Error('usage: viewer-lock.mjs check|add|growth');
+    if (!Object.hasOwn(commands, command ?? '')) throw new Error('usage: viewer-lock.mjs check|add|growth|structure|known');
     const [body, options] = commands[command];
     if (!await body(parseArgs({ args: argv, options }).values)) process.exit(1);
   } catch (error) {

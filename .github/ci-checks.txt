@@ -285,6 +285,7 @@ run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-comparison/table.md
 run shadcn-parity-compare-table: if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+run shadcn-parity-compare-table: node examples/shadcn-parity/viewer-lock.mjs structure --from examples/shadcn-parity/dist/viewer-comparison/result.json --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
 run shadcn-parity-lock: report=examples/shadcn-parity/dist/viewer-lock/lock.md

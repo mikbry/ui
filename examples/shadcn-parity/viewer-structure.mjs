@@ -6,6 +6,9 @@ import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
 import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
 import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
+import { describeFinding } from './viewer-verdicts.mjs';
+
+export { describeFinding };
 
 // Places and sizes, in CSS pixels.
 export const PLACE_SAME = 1;
@@ -1233,27 +1236,6 @@ export function compareHeld(reference, pane, shown) {
   const state = compareStructure(reference, pane, null, { ...shown, held: { at, rest, around } });
   const before = compareStructure(...rest.reads, null, { scale, images: rest.images, held: { at, around } });
   return { findings: beyond(state, before).findings, notCompared: state.notCompared };
-}
-
-// The findings of viewer-motion.mjs, stated as what each side does.
-const IN_TIME = ['moves', 'duration', 'curve'];
-// What a side does, as of those: with `reaction`, when a control is hovered or focused.
-const DOES = [...IN_TIME, 'reaction'];
-
-/** A finding in plain words. */
-export function describeFinding({ part, property, expected, actual, count }) {
-  const is = /^\d/.test(part) ? 'are' : 'is';
-  // The walk with the Tab key: the first control by name, and how many there are like it.
-  if (property === 'keyboard') {
-    const more = count > 1 ? `, the first of ${count} such controls` : '';
-    return `${part} ${actual}${more}; the reference ${count > 1 ? expected.replace(/\bit\b/, 'them') : expected}`;
-  }
-  if (property === 'presence') return `${part} ${is} ${actual === MISSING ? 'missing' : 'there, and not in the reference'}`;
-  if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
-  if (property === 'place') return `${part} ${actual}`;
-  if (property === INK) return `${part} ${is} ${actual}`;
-  if (DOES.includes(property)) return `${part} ${actual}; the reference ${expected}`;
-  return `${part}: ${property} is ${actual}, in the reference ${expected}`;
 }
 
 /** The section of `table.md`: counts per component and the worst findings in words. */

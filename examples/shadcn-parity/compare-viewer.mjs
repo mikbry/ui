@@ -1,5 +1,5 @@
 // #1303: compares every registered viewer example with the reference, on the DOM
-// and WebGPU panes. It reports; it never gates. Rules: viewer-diff.mjs.
+// and WebGPU panes. It reports; viewer-lock.mjs gates. Rules: viewer-diff.mjs.
 // Run ./build.sh first. Usage: README.md "Compare every viewer example".
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -37,7 +37,7 @@ const STATES = ['hover', 'focus', 'open'];
 const THEMES = ['light', 'dark'];
 const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
 // Committing these does not change what is built.
-const NOT_BUILT = [...RECORDS, 'viewer-lock.json', 'viewer-stand-ins.json'];
+const NOT_BUILT = [...RECORDS, 'viewer-lock.json', 'viewer-lock-wrong.json', 'viewer-stand-ins.json'];
 const PANES = ['reference', ...RENDERERS];
 const BUDGET = 'time budget used up';
 const DEFAULT_OUT = join(here, 'dist/viewer-comparison');
@@ -1917,7 +1917,8 @@ export function exampleOptions(example, options) {
 const verdict = (run, example) => {
   const [component, id] = example.split('/');
   const entry = record(narrowRun(run, example));
-  return RENDERERS.map(renderer => `${PANE_NAMES[renderer]}: ${statusWords(statusOf(entry, renderer, component, id))}`).join('; ');
+  const sides = RENDERERS.map(renderer => ({ name: PANE_NAMES[renderer], ...statusOf(entry, renderer, component, id) }));
+  return [sides.map(side => `${side.name}: ${statusWords(side)}`).join('; '), ...sides.filter(side => side.reason).map(side => `  ${side.name}: ${side.reason}`)].join('\n');
 };
 
 // ---- parts ----

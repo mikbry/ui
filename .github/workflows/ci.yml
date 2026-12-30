@@ -1248,9 +1248,9 @@ jobs:
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
     # panes, a tenth of the work per job (`compare-parts.mjs`). It
-    # reports and never gates: a difference does not fail a part, but a part
-    # that produces no result does. The tests of the tool are among the checks
-    # of `shadcn-parity-browser`.
+    # reports: a difference does not fail a part, but a part that produces no
+    # result does. `shadcn-parity-compare-table` judges the protected examples.
+    # The tests of the tool are among the checks of `shadcn-parity-browser`.
     name: shadcn-parity-compare (${{ matrix.part }})
     needs: [changes, shadcn-parity-build]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
@@ -1285,7 +1285,8 @@ jobs:
 
   shadcn-parity-compare-table:
     # The parts of the comparison as one table and one artifact. It runs when a
-    # part failed, to say which one is missing; it needs no browser.
+    # part failed, to say which one is missing; it needs no browser. #1426: a new
+    # wrong finding in the structure of a protected example fails it.
     name: shadcn-parity-compare-table
     needs: [changes, shadcn-parity-build, shadcn-parity-compare]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
@@ -1310,6 +1311,8 @@ jobs:
         run: |
           table=examples/shadcn-parity/dist/viewer-comparison/table.md
           if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Check the structure of the protected examples
+        run: node examples/shadcn-parity/viewer-lock.mjs structure --from examples/shadcn-parity/dist/viewer-comparison/result.json --out examples/shadcn-parity/dist/viewer-comparison
       - name: Upload the table and the images of the differing rows
         if: always()
         uses: actions/upload-artifact@v4
