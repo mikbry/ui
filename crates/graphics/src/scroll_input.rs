@@ -1,5 +1,5 @@
 //! Where a wheel, a press, a drag, a finger and a key go among scroll areas, and how
-//! focus moves them sideways. Both canvas hosts ask here; bar geometry comes from [`AreaBar`].
+//! focus moves them sideways. Both canvas hosts ask here; bar geometry comes from `AreaBar`.
 //!
 //! "Frameless" is a built-in panel's area: it keeps its vertical wheel and
 //! its own thumb drag, which stay in the host.

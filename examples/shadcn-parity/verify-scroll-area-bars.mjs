@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { CANVAS_PAINT } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -151,6 +152,17 @@ async function readCanvas(example) {
   };
 }
 
+// Runs in the canvas page: the colour drawn at each point. A screenshot of the
+// canvas is blank with a software adapter, as CI has.
+async function paintedAt(points) {
+  const found = [];
+  for (const [x, y] of points) {
+    const { data } = await window.readMessagePaint(Math.floor(x), Math.floor(y), 1, 1);
+    found.push([...data.slice(0, 3)]);
+  }
+  return found;
+}
+
 // Runs in the page: the screen's colour at each point of a screenshot of it.
 async function pixelsOf(png, points) {
   const image = new Image();
@@ -164,16 +176,17 @@ async function pixelsOf(png, points) {
 
 // The colours as they are on the screen, of the middle of each thumb and of the
 // area's left border. What a pane states of a colour depends on how it blends.
-async function addPixels(cdp, state) {
+async function addPixels(cdp, pane, state) {
   if (state.error) return state;
   const { at, area, bars } = state;
   const points = { border: [at.x, at.y + area.height / 2] };
   for (const [axis, { thumb }] of Object.entries(bars)) {
     if (thumb) points[axis] = [at.x + thumb.x + thumb.width / 2, at.y + thumb.y + thumb.height / 2];
   }
-  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
-  const found = await evaluate(cdp, `(${pixelsOf})('${data}', ${JSON.stringify(Object.values(points))})`,
-    { awaitPromise: true });
+  const places = JSON.stringify(Object.values(points));
+  const expression = pane === 'canvas' ? `(${paintedAt})(${places})`
+    : `(${pixelsOf})('${(await cdp.send('Page.captureScreenshot', { format: 'png' })).data}', ${places})`;
+  const found = await evaluate(cdp, expression, { awaitPromise: true });
   state.pixels = Object.fromEntries(Object.keys(points).map((key, i) => [key, found[i]]));
   return state;
 }
@@ -191,19 +204,19 @@ async function measure(pane, theme) {
       if (pane !== 'canvas') await evaluate(cdp, `document.querySelector(${selector})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
       await mouse('mouseMoved', { x: 1, y: 1 });
       const readings = (found[example] = {});
-      readings.rest = await rested(cdp, read);
+      readings.rest = await rested(cdp, pane, read);
       if (readings.rest.error) continue;
       assert.ok(pane === 'canvas' || readings.rest.classic, `${pane} ${theme}: this browser draws its bars over the content`);
       const { at, area } = readings.rest;
       const centre = { x: at.x + area.width / 2, y: at.y + area.height / 2 };
       await mouse('mouseMoved', centre);
-      readings['over the area'] = await rested(cdp, read);
+      readings['over the area'] = await rested(cdp, pane, read);
       // A pane without a bar gets the pointer where such a bar is.
       const thumb = readings.rest.bars[axis]?.thumb;
       await mouse('mouseMoved', thumb
         ? { x: at.x + thumb.x + thumb.width / 2, y: at.y + thumb.y + thumb.height / 2 }
         : axis === 'y' ? { x: at.x + area.width - 6, y: at.y + 20 } : { x: at.x + 20, y: at.y + area.height - 6 });
-      readings['over the thumb'] = await rested(cdp, read);
+      readings['over the thumb'] = await rested(cdp, pane, read);
       await mouse('mouseMoved', centre);
       const wheel = delta => mouse('mouseWheel', centre,
         { deltaX: axis === 'x' ? delta : 0, deltaY: axis === 'y' ? delta : 0 });
@@ -214,8 +227,8 @@ async function measure(pane, theme) {
         if (moving.offset?.[axis] > 0) break;
         await delay(10);
       }
-      readings['while scrolling'] = await addPixels(cdp, moving);
-      await rested(cdp, read);
+      readings['while scrolling'] = await addPixels(cdp, pane, moving);
+      await rested(cdp, pane, read);
       // The canvas is moved by its wheel: it states no offset to set.
       for (const [state, part] of [['in the middle', 0.5], ['at the end', 1]]) {
         if (pane === 'canvas') {
@@ -226,7 +239,7 @@ async function measure(pane, theme) {
           const { max } = await read();
           await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.round(max[axis] * part)})`);
         }
-        readings[state] = await rested(cdp, read);
+        readings[state] = await rested(cdp, pane, read);
       }
     }
   });
@@ -240,11 +253,11 @@ const reader = (cdp, expression) => () => evaluate(cdp,
   { awaitPromise: true });
 
 // Until two readings of the places and the pixels agree.
-async function rested(cdp, read) {
+async function rested(cdp, pane, read) {
   let before, now;
   for (let i = 0; i < 40; i++) {
     await delay(100);
-    now = await addPixels(cdp, await read());
+    now = await addPixels(cdp, pane, await read());
     if (before && JSON.stringify(now) === JSON.stringify(before)) return now;
     before = now;
   }
@@ -254,10 +267,30 @@ async function rested(cdp, read) {
 // Every pane's window: what is read on the screen must be in it.
 const sized = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 840, height: 1200, deviceScaleFactor: 1, mobile: false });
 
+// Opens the canvas page with the reader of what it draws, which must be there
+// before the page loads.
+async function openCanvas(cdp, url) {
+  await cdp.send('Page.enable');
+  for (const source of CANVAS_PAINT) await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  await cdp.send('Page.navigate', { url });
+  const loaded = `location.href === ${JSON.stringify(url)} && document.documentElement?.dataset.smoke`;
+  const deadline = Date.now() + Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
+  let smoke;
+  // The page's old context can go away under a question.
+  while (!(smoke = await evaluate(cdp, loaded).catch(() => null))) {
+    assert.ok(Date.now() < deadline, `${url} did not load`);
+    await delay(100);
+  }
+  assert.equal(smoke, 'pass', url);
+}
+
 // Opens a viewer pane, ready to be read.
 async function withPane(pane, query, run) {
-  await withPage(`http://127.0.0.1:${port}/${paths[pane]}?${query}`, async cdp => {
+  const url = `http://127.0.0.1:${port}/${paths[pane]}?${query}`;
+  const canvas = pane === 'canvas';
+  await withPage(canvas ? 'data:text/html,<html data-smoke="pass"></html>' : url, async cdp => {
     await sized(cdp);
+    if (canvas) await openCanvas(cdp, `${url}&canvasRenderMode=readable`);
     await evaluate(cdp, `document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => null))))`,
       { awaitPromise: true });
     // A wheel that nothing takes would move the page's picture for a moment.
@@ -278,7 +311,7 @@ async function measureSpecimens(pane, direction, reference) {
       if (pane !== 'canvas') await evaluate(cdp, `document.querySelector(${selector})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
       const readings = (found[example] = {});
-      readings.rest = await rested(cdp, read);
+      readings.rest = await rested(cdp, pane, read);
       for (const state of specimenStates.slice(1)) {
         const now = await read();
         if (now.error) break;
@@ -298,7 +331,7 @@ async function measureSpecimens(pane, direction, reference) {
             await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.max(0, to(axis))})`);
           }
         }
-        readings[state] = await rested(cdp, read);
+        readings[state] = await rested(cdp, pane, read);
       }
     }
   });
@@ -393,13 +426,13 @@ async function measureBoth(direction) {
         });
         return state;
       })()`);
-      const readings = (found[name] = { rest: await rested(cdp, read) });
+      const readings = (found[name] = { rest: await rested(cdp, 'reference', read) });
       const { max } = readings.rest;
       for (const [state, part] of [['in the middle', 0.5], ['at the end', 1], ['back at the start', 0]]) {
         for (const axis of axes) {
           await evaluate(cdp, `(${scrollDom})(${selector}, '${axis}', ${Math.round(max[axis] * part)})`);
         }
-        readings[state] = await rested(cdp, read);
+        readings[state] = await rested(cdp, 'reference', read);
       }
       // Without these the comparison would say nothing.
       for (const [state, reading] of Object.entries(readings)) {

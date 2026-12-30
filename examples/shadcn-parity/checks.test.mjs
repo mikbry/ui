@@ -130,6 +130,14 @@ test('the Calendar and Date Picker checks read the canvas, not a screenshot of i
   }
 });
 
+test('the Scroll Area check reads the colours of the canvas, not a screenshot of it', () => {
+  const text = readFileSync(join(here, 'verify-scroll-area-bars.mjs'), 'utf8');
+  assert.match(text, /of CANVAS_PAINT\) await cdp\.send\('Page\.addScriptToEvaluateOnNewDocument'/, 'the reader is not installed');
+  assert.match(text, /&canvasRenderMode=readable/, 'the canvas is not readable');
+  assert.match(text, /pane === 'canvas' \? `\(\$\{paintedAt\}\)/, 'the canvas is not read');
+  assert.match(text, /window\.readMessagePaint\(/, 'the canvas is not read');
+});
+
 test('painted lines agree when each edge is within a pixel', () => {
   const same = (expected, actual) => sameLines({ lines: expected }, { lines: actual });
   // As CI painted them: a row more above and below.
