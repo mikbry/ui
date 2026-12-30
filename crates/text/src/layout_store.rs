@@ -10,6 +10,7 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
+use crate::bidi::BaseDirection;
 use crate::canonical::VariationSettings;
 use crate::font_id::{allocate_serial, FontId};
 use crate::system::{
@@ -39,6 +40,7 @@ struct SpecKey {
     hinting: HintingMode,
     variations: VariationSettings,
     synthesis_flags: u32,
+    base_direction: BaseDirection,
     width: Option<u32>,
 }
 
@@ -55,6 +57,7 @@ impl SpecKey {
             hinting,
             variations,
             synthesis_flags,
+            base_direction,
         } = spec;
         Self {
             font_id: *font_id,
@@ -66,6 +69,7 @@ impl SpecKey {
             hinting: *hinting,
             variations: variations.clone(),
             synthesis_flags: *synthesis_flags,
+            base_direction: *base_direction,
             width: width.map(f32::to_bits),
         }
     }

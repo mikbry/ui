@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- `mikui_text::LayoutSpec` and `mikui_graphics::TextStyle` gain the field `base_direction`, the side a paragraph starts from (automatic by default); a literal that names every field must set it (#1427).
 - **Canvas and native text fields have the reference's text (#1427).** The caret has the colour of the value and no longer `primary_ring`, a class's text colour reaches the value and caret, a `text-*` size class of the caller sets size and line, a `Textarea` is 16/24 below 768 px, the input among a Combobox's chips is 14/20 with a half-strength placeholder, and a disabled field or `Textarea` shows at 0.5 (a disabled Combobox's text at 0.25). `mikui_layout::LeafMeasure` has a new defaulted method, `measure_text_field_leaf`, so that a content-sized field is measured with its own text.
 - **In the DOM a `ScrollArea` is three parts (#1428):** `div.scroll-area` (the root) holds `div.scroll-area-viewport`, which scrolls and holds the children, and the bars. CSS or a script that expected `.scroll-area` to be the scrolling element finds the root; use the viewport. Classes that lay out children (`flex-row`, `gap-*`, `p-*`, ...) go to the viewport, the others stay on the root, and the role, name and Tab stop of the area are the viewport's. The areas inside built-in panels (`Frameless`) stay one element.
 - `mikui_graphics::walker::WalkOutput` has two new fields, `scroll_offsets_x` and `scroll_content_widths`. Code that builds or destructures the struct must name them. (#1428)

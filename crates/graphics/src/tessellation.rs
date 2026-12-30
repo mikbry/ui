@@ -1004,6 +1004,7 @@ fn tessellate_text(
     // (no public raw constructor); callers re-resolve through the text system
     // rather than forging an id from `text.style.font`.
     let spec = LayoutSpec {
+        base_direction: text.style.base_direction,
         font_id: FontId::BITMAP,
         font_generation: 0,
         font_size_px: text.style.font_size_px,
@@ -1152,6 +1153,7 @@ fn tessellate_icon(
         rect: icon.rect,
         content: glyph.to_string(),
         style: TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(0),
             font_size_px,
             line_height_px: icon.rect.size.height,

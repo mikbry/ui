@@ -55,6 +55,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: Co
 /// The layout of one unwrapped line of an editor.
 pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
     LayoutSpec {
+        base_direction: text_style.base_direction,
         font_id,
         font_generation: 0,
         font_size_px: text_style.font_size_px,

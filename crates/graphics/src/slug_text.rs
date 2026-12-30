@@ -827,6 +827,7 @@ pub(crate) fn layout_text(
     let max_lines = crate::tessellation::line_budget(text.rect.size.height, line_height);
 
     let spec = LayoutSpec {
+        base_direction: text.style.base_direction,
         font_id,
         font_generation: 0,
         font_size_px: text.style.font_size_px,
@@ -1664,6 +1665,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: content.to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,
@@ -2199,6 +2201,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: content.to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,
@@ -2868,6 +2871,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: "M中".to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,

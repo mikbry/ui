@@ -1833,6 +1833,7 @@ impl WgpuTheme {
     /// from `self.tokens` — see the [`WgpuTheme`] doc comment.
     pub fn title_style(&self) -> TextStyle {
         TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(0),
             font_size_px: 15.0,
             line_height_px: 20.0,
@@ -1846,6 +1847,7 @@ impl WgpuTheme {
     /// — see the [`WgpuTheme`] doc comment.
     pub fn body_style(&self) -> TextStyle {
         TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(0),
             font_size_px: BODY_TEXT.font_size_px,
             line_height_px: BODY_TEXT.line_height_px,

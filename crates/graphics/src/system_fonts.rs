@@ -244,6 +244,7 @@ mod tests {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(600.0, 48.0)),
             content: content.to_owned(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: FontFaceId(0),
                 font_size_px: 24.0,
                 line_height_px: 36.0,

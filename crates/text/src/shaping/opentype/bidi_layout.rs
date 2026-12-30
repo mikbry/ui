@@ -70,6 +70,10 @@ pub fn layout_bidi_line(
     direction: ParagraphDirection,
 ) -> Result<BidiLayout, BidiLayoutError> {
     validate_spec(spec, max_width_px)?;
+    let direction = match direction {
+        ParagraphDirection::Auto => spec.base_direction.into(),
+        given => given,
+    };
     let plan = plan_bidi_text(system, source, spec.font_size_px, candidates, direction)?;
     // The selected face, not `spec.font_id`, sets the metrics.
     let selected = plan.clusters().first().map_or(spec.font_id, |c| c.font_id);
@@ -88,6 +92,7 @@ pub(crate) struct ShapedLabel {
 
 struct CachedLabel {
     source: Box<str>,
+    base: BaseDirection,
     font: FontId,
     size: u32,
     line_height: u32,
@@ -106,6 +111,7 @@ impl CachedLabel {
         levels: Option<&[u8]>,
     ) -> bool {
         self.source.as_ref() == source
+            && self.base == spec.base_direction
             && self.levels.as_deref() == levels
             && self.font == spec.font_id
             && self.size == spec.font_size_px.to_bits()
@@ -193,9 +199,10 @@ impl BidiLabelCache {
         &self,
         system: &CompositeTextSystem,
         source: &str,
+        base: BaseDirection,
         parts: &[(Range<usize>, LayoutSpec)],
     ) -> Option<Vec<PartLayout>> {
-        let bidi = BidiInfo::new(source, BaseDirection::Auto);
+        let bidi = BidiInfo::new(source, base);
         parts
             .iter()
             .map(|(range, spec)| {
@@ -218,7 +225,15 @@ impl BidiLabelCache {
         self.cached(source, spec, None, levels, || {
             let candidates = candidates(system, spec.font_id);
             let size = spec.font_size_px;
-            let plan = plan_bidi_label(system, source, size, &candidates, levels).ok()?;
+            let plan = plan_bidi_label(
+                system,
+                source,
+                size,
+                &candidates,
+                spec.base_direction.into(),
+                levels,
+            )
+            .ok()?;
             let layout = layout_plan(system, source, spec, spec.font_id, plan).ok()?;
             let clusters = line_clusters(&layout);
             Some(ShapedLabel {
@@ -254,6 +269,7 @@ impl BidiLabelCache {
         }
         entries.push_back(CachedLabel {
             source: source.into(),
+            base: spec.base_direction,
             font: spec.font_id,
             size: spec.font_size_px.to_bits(),
             line_height: spec.line_height_px.to_bits(),
@@ -272,7 +288,15 @@ fn layout_wrapped(
     width: f32,
 ) -> Option<ShapedLabel> {
     let candidates = candidates(system, spec.font_id);
-    let plan = wrap_bidi_label(system, source, spec.font_size_px, &candidates, width).ok()?;
+    let plan = wrap_bidi_label(
+        system,
+        source,
+        spec.font_size_px,
+        &candidates,
+        spec.base_direction.into(),
+        width,
+    )
+    .ok()?;
     let template = metrics_template(system, spec).ok()?;
     let mut runs = Vec::new();
     let mut clusters = Vec::new();
@@ -415,6 +439,8 @@ fn layout_plan(
     }
     let metrics_spec = LayoutSpec {
         font_id: metrics_face,
+        // Its probe is one space, which no direction moves.
+        base_direction: BaseDirection::Auto,
         ..spec.clone()
     };
     let template = metrics_template(system, &metrics_spec)?;
@@ -492,7 +518,9 @@ mod tests {
         let cache = BidiLabelCache::default();
         let glyph = |source: &str| {
             let parts = [(0..1, spec.clone())];
-            let shaped = cache.layout_parts(&system, source, &parts).unwrap();
+            let shaped = cache
+                .layout_parts(&system, source, BaseDirection::Auto, &parts)
+                .unwrap();
             shaped[0].0[0].glyphs[0].glyph_id
         };
         let (left, right) = (glyph("(a"), glyph("(\u{5d0}"));

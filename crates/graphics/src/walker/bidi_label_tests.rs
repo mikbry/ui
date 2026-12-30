@@ -162,6 +162,7 @@ fn end_aligned_mixed_labels_stay_outlines_at_fractional_widths() {
     for step in 0..2000 {
         let width = intrinsic + step as f32 * 0.137;
         let style = TextStyle {
+            base_direction: Default::default(),
             font: crate::types::FontFaceId(0),
             font_size_px: 14.0,
             line_height_px: 20.0,

@@ -319,6 +319,7 @@ pub(crate) mod editor_line_tests;
 mod system_text_tests;
 
 // Low-level types
+pub use types::BaseDirection;
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
     Constraints, CornerRadii, Element, FontFaceId, FontWeight, GlyphKey, GlyphPlacement,

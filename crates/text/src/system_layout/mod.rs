@@ -20,7 +20,7 @@ pub(crate) use chars::{is_ignorable, language_of};
 pub use lines::{may_break_before, wrap_clusters};
 pub(crate) use state::SystemState;
 
-use crate::bidi::{reorder_visual, BaseDirection, BidiInfo};
+use crate::bidi::{reorder_visual, BidiInfo};
 use crate::{
     CompositeTextSystem, HintingMode, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign, TextCluster,
     TextRenderClass, VariationSettings,
@@ -59,7 +59,7 @@ pub(crate) fn layout(
     }
     let language = language_for(system, text);
     let language = language.as_deref();
-    let bidi = BidiInfo::new(text, BaseDirection::Auto);
+    let bidi = BidiInfo::new(text, spec.base_direction);
     let units = units::units(&fonts, attached, text, bidi.levels(), language);
 
     let max_lines = spec.max_lines.unwrap_or(usize::MAX);
@@ -123,7 +123,7 @@ pub(crate) fn layout_parts(
         return None;
     }
     let language = language_for(system, source);
-    let bidi = BidiInfo::new(source, BaseDirection::Auto);
+    let bidi = BidiInfo::new(source, base.base_direction);
     let shaped = parts.iter().map(|(range, spec)| {
         let fonts = Fonts { system, spec };
         let text = &source[range.clone()];

@@ -3397,6 +3397,7 @@ mod tests {
                     rect: crate::Rect::new(Point::new(4.0, 32.0), crate::Size::new(88.0, 32.0)),
                     content: "Mag".to_string(),
                     style: TextStyle {
+                        base_direction: Default::default(),
                         font: FontFaceId(mikui_text::FontId::BITMAP.raw()),
                         font_size_px: 24.0,
                         line_height_px: 28.0,

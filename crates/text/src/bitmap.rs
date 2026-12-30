@@ -22,9 +22,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, VariationSettings};
+use crate::directed::Directed;
 use crate::system::{
     FontId, FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
-    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError,
+    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextCluster, TextError,
     TextRenderClass, TextSystem,
 };
 
@@ -54,6 +55,119 @@ pub struct BitmapTextSystem;
 impl BitmapTextSystem {
     pub const fn new() -> Self {
         Self
+    }
+}
+
+impl BitmapTextSystem {
+    /// [`TextSystem::wrap`], with the glyphs of each line in `directed` order.
+    pub(crate) fn wrap_directed(
+        &self,
+        shaped: &ShapedText,
+        max_width_px: Option<f32>,
+        directed: Option<&Directed>,
+    ) -> Vec<LayoutRun> {
+        // Width-dependent work only: line breaking + positioning. The shaped
+        // glyphs (and their normalized chars/advances) are reused as-is — no
+        // re-shaping happens here.
+        let spec = &shaped.spec;
+        let scale = bitmap_scale(spec.font_size_px);
+        let advance = GLYPH_ADVANCE_PX * scale;
+        let glyph_width = GLYPH_CELL_WIDTH_PX * scale;
+        let glyph_height = shaped.glyph_height_px;
+        let line_height = spec.line_height_px.max(1.0);
+
+        let max_glyphs = match max_width_px {
+            Some(width) if width.is_finite() && width > 0.0 => {
+                max_glyphs_for_width(width, advance, glyph_width)
+            }
+            _ => usize::MAX,
+        };
+        // The (already-normalized) character stream of the prepared glyphs,
+        // one per source character, so an index into it is an index into the
+        // source. Normalization and glyph mapping are not repeated.
+        let normalized: Vec<char> = shaped.glyphs.iter().map(|g| g.ch).collect();
+        let wrapped_lines = wrap_source_lines(
+            &normalized,
+            max_glyphs,
+            spec.max_lines.unwrap_or(usize::MAX),
+        );
+        // Ellipsis dots stand for no source character.
+        let dot_cluster = normalized.len() as u32;
+
+        let mut runs = Vec::with_capacity(wrapped_lines.len());
+        for (line_index, line) in wrapped_lines.into_iter().enumerate() {
+            let kept = line
+                .kept
+                .map(|index| (index as u32, normalized[index], None));
+            let dots = std::iter::repeat_n((dot_cluster, '.', Some('.')), line.dots);
+            let mut line_glyphs: Vec<(u32, char, Option<char>)> = kept.chain(dots).collect();
+            if let Some(directed) = directed.filter(|_| !line_glyphs.is_empty()) {
+                for (cluster, ch, fallback_char) in &mut line_glyphs {
+                    let at = *cluster as usize;
+                    if at >= normalized.len() {
+                        continue;
+                    }
+                    if let Some(mirrored) = crate::bidi::l4_mirror(*ch, directed.level(at)) {
+                        *ch = mirrored;
+                        *fallback_char = Some(mirrored);
+                    }
+                }
+                let kept = line_glyphs.len() - line.dots;
+                line_glyphs = directed.reorder(line_glyphs[0].0 as usize, kept, &line_glyphs);
+            }
+            let glyph_chars: Vec<char> = line_glyphs.iter().map(|(_, ch, _)| *ch).collect();
+            let line_width = measure_line_width(&glyph_chars, advance, glyph_width);
+            let origin_x_px = match spec.align {
+                TextAlign::Start => 0.0,
+                TextAlign::Center => {
+                    max_width_px.map_or(0.0, |w| ((w - line_width) * 0.5).max(0.0))
+                }
+                TextAlign::End => max_width_px.map_or(0.0, |w| (w - line_width).max(0.0)),
+            };
+            // Centre the 7-row bitmap inside the line box, matching the
+            // prototype's vertical positioning.
+            let glyph_top_offset = ((line_height - glyph_height).max(0.0) * 0.5).max(0.0);
+            let origin_y_px = line_index as f32 * line_height + glyph_top_offset;
+
+            let mut glyphs = Vec::with_capacity(glyph_chars.len());
+            let mut pen_x: f32 = 0.0;
+            for (cluster, ch, fallback_char) in line_glyphs {
+                let (glyph_id, x_advance_px) = bitmap_cell(ch, advance);
+                glyphs.push(LayoutGlyph {
+                    glyph_id,
+                    x_px: pen_x,
+                    y_px: 0.0,
+                    x_advance_px,
+                    x_offset_px: 0.0,
+                    y_offset_px: 0.0,
+                    cluster,
+                    subpixel_variant: 0,
+                    format: GlyphFormat::Alpha,
+                    // Set only on ellipsis dots, whose cluster names no
+                    // source character.
+                    fallback_char,
+                });
+                pen_x += x_advance_px;
+            }
+
+            runs.push(LayoutRun {
+                font_id: spec.font_id,
+                render_class: TextRenderClass::Bitmap,
+                font_generation: spec.font_generation,
+                font_size_px: spec.font_size_px,
+                variations: spec.variations.clone(),
+                synthesis_flags: spec.synthesis_flags,
+                hinting: spec.hinting,
+                origin_x_px,
+                origin_y_px,
+                line_y_baseline_px: origin_y_px + glyph_height,
+                line_ascent_px: glyph_height,
+                line_descent_px: 0.0,
+                glyphs,
+            });
+        }
+
+        runs
     }
 }
 
@@ -115,95 +229,22 @@ impl TextSystem for BitmapTextSystem {
         }
     }
 
+    fn layout_with_clusters(
+        &self,
+        text: &str,
+        spec: &LayoutSpec,
+        max_width_px: Option<f32>,
+    ) -> (Vec<LayoutRun>, Option<std::sync::Arc<[TextCluster]>>) {
+        let directed = Directed::of(text, spec.base_direction);
+        let shaped = self.prepare(text, spec);
+        let runs = self.wrap_directed(&shaped, max_width_px, directed.as_ref());
+        let clusters = directed.map(|directed| directed.clusters(&runs, None));
+        (runs, clusters)
+    }
+
     fn wrap(&self, shaped: &ShapedText, max_width_px: Option<f32>) -> Vec<LayoutRun> {
-        // Width-dependent work only: line breaking + positioning. The shaped
-        // glyphs (and their normalized chars/advances) are reused as-is — no
-        // re-shaping happens here.
-        let spec = &shaped.spec;
-        let scale = bitmap_scale(spec.font_size_px);
-        let advance = GLYPH_ADVANCE_PX * scale;
-        let glyph_width = GLYPH_CELL_WIDTH_PX * scale;
-        let glyph_height = shaped.glyph_height_px;
-        let line_height = spec.line_height_px.max(1.0);
-
-        let max_glyphs = match max_width_px {
-            Some(width) if width.is_finite() && width > 0.0 => {
-                max_glyphs_for_width(width, advance, glyph_width)
-            }
-            _ => usize::MAX,
-        };
-        // The (already-normalized) character stream of the prepared glyphs,
-        // one per source character, so an index into it is an index into the
-        // source. Normalization and glyph mapping are not repeated.
-        let normalized: Vec<char> = shaped.glyphs.iter().map(|g| g.ch).collect();
-        let wrapped_lines = wrap_source_lines(
-            &normalized,
-            max_glyphs,
-            spec.max_lines.unwrap_or(usize::MAX),
-        );
-        // Ellipsis dots stand for no source character.
-        let dot_cluster = normalized.len() as u32;
-
-        let mut runs = Vec::with_capacity(wrapped_lines.len());
-        for (line_index, line) in wrapped_lines.into_iter().enumerate() {
-            let kept = line
-                .kept
-                .map(|index| (index as u32, normalized[index], None));
-            let dots = std::iter::repeat_n((dot_cluster, '.', Some('.')), line.dots);
-            let line_glyphs: Vec<(u32, char, Option<char>)> = kept.chain(dots).collect();
-            let glyph_chars: Vec<char> = line_glyphs.iter().map(|(_, ch, _)| *ch).collect();
-            let line_width = measure_line_width(&glyph_chars, advance, glyph_width);
-            let origin_x_px = match spec.align {
-                TextAlign::Start => 0.0,
-                TextAlign::Center => {
-                    max_width_px.map_or(0.0, |w| ((w - line_width) * 0.5).max(0.0))
-                }
-                TextAlign::End => max_width_px.map_or(0.0, |w| (w - line_width).max(0.0)),
-            };
-            // Centre the 7-row bitmap inside the line box, matching the
-            // prototype's vertical positioning.
-            let glyph_top_offset = ((line_height - glyph_height).max(0.0) * 0.5).max(0.0);
-            let origin_y_px = line_index as f32 * line_height + glyph_top_offset;
-
-            let mut glyphs = Vec::with_capacity(glyph_chars.len());
-            let mut pen_x: f32 = 0.0;
-            for (cluster, ch, fallback_char) in line_glyphs {
-                let (glyph_id, x_advance_px) = bitmap_cell(ch, advance);
-                glyphs.push(LayoutGlyph {
-                    glyph_id,
-                    x_px: pen_x,
-                    y_px: 0.0,
-                    x_advance_px,
-                    x_offset_px: 0.0,
-                    y_offset_px: 0.0,
-                    cluster,
-                    subpixel_variant: 0,
-                    format: GlyphFormat::Alpha,
-                    // Set only on ellipsis dots, whose cluster names no
-                    // source character.
-                    fallback_char,
-                });
-                pen_x += x_advance_px;
-            }
-
-            runs.push(LayoutRun {
-                font_id: spec.font_id,
-                render_class: TextRenderClass::Bitmap,
-                font_generation: spec.font_generation,
-                font_size_px: spec.font_size_px,
-                variations: spec.variations.clone(),
-                synthesis_flags: spec.synthesis_flags,
-                hinting: spec.hinting,
-                origin_x_px,
-                origin_y_px,
-                line_y_baseline_px: origin_y_px + glyph_height,
-                line_ascent_px: glyph_height,
-                line_descent_px: 0.0,
-                glyphs,
-            });
-        }
-
-        runs
+        let directed = Directed::of(&shaped.text, shaped.spec.base_direction);
+        self.wrap_directed(shaped, max_width_px, directed.as_ref())
     }
 
     fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {

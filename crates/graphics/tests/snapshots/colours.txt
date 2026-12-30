@@ -582,6 +582,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light body_style
 TextStyle {
@@ -598,6 +599,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light panel_style
 PanelStyle {
@@ -833,6 +835,7 @@ SliderStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
     value_label_gap: 4.0,
 }
@@ -918,6 +921,7 @@ ToggleStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     label_gap: 6.0,
 }
@@ -989,6 +993,7 @@ RadioGroupStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light segmented_select
@@ -1041,6 +1046,7 @@ SegmentedStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light tabs_list
@@ -1093,6 +1099,7 @@ SegmentedStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light select_list
@@ -1143,6 +1150,7 @@ SelectListStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light progress_bar
@@ -1210,6 +1218,7 @@ CounterChipStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     tooltip_fill: Color {
         r: 0.99999994,
@@ -1245,6 +1254,7 @@ CounterChipStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
     tooltip_gap: 6.0,
 }
@@ -1368,6 +1378,7 @@ TooltipStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light input(true)
@@ -1404,6 +1415,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -1466,6 +1478,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -1528,6 +1541,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -1590,6 +1604,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -1652,6 +1667,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -1714,6 +1730,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -1776,6 +1793,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -1838,6 +1856,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -1900,6 +1919,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -1962,6 +1982,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2024,6 +2045,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2086,6 +2108,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2148,6 +2171,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2210,6 +2234,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2272,6 +2297,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2334,6 +2360,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2396,6 +2423,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2458,6 +2486,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2520,6 +2549,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2582,6 +2612,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2644,6 +2675,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2706,6 +2738,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2768,6 +2801,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2830,6 +2864,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -2892,6 +2927,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -2954,6 +2990,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3016,6 +3053,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3078,6 +3116,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3140,6 +3179,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3202,6 +3242,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3264,6 +3305,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3326,6 +3368,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3388,6 +3431,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3450,6 +3494,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3512,6 +3557,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3574,6 +3620,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3636,6 +3683,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3698,6 +3746,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3760,6 +3809,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3822,6 +3872,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -3884,6 +3935,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -3946,6 +3998,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4008,6 +4061,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4070,6 +4124,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4132,6 +4187,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4194,6 +4250,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4256,6 +4313,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4318,6 +4376,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4380,6 +4439,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4442,6 +4502,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4504,6 +4565,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4566,6 +4628,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4628,6 +4691,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4690,6 +4754,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4752,6 +4817,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4814,6 +4880,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -4876,6 +4943,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -4938,6 +5006,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5000,6 +5069,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5062,6 +5132,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5124,6 +5195,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5186,6 +5258,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5248,6 +5321,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5310,6 +5384,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5372,6 +5447,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5434,6 +5510,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5496,6 +5573,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5558,6 +5636,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5620,6 +5699,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5682,6 +5762,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5744,6 +5825,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5806,6 +5888,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -5868,6 +5951,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5930,6 +6014,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -5992,6 +6077,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6054,6 +6140,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6116,6 +6203,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6178,6 +6266,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6240,6 +6329,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6302,6 +6392,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6364,6 +6455,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6426,6 +6518,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6488,6 +6581,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6550,6 +6644,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6612,6 +6707,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6674,6 +6770,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6736,6 +6833,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6798,6 +6896,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6860,6 +6959,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -6922,6 +7022,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -6984,6 +7085,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -7046,6 +7148,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -7128,6 +7231,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7197,6 +7301,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7266,6 +7371,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7335,6 +7441,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7404,6 +7511,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7473,6 +7581,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7542,6 +7651,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7611,6 +7721,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7680,6 +7791,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7749,6 +7861,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7818,6 +7931,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7887,6 +8001,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -7956,6 +8071,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8025,6 +8141,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8094,6 +8211,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8163,6 +8281,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8232,6 +8351,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8301,6 +8421,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8370,6 +8491,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8439,6 +8561,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8508,6 +8631,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8577,6 +8701,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8646,6 +8771,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8715,6 +8841,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8784,6 +8911,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8853,6 +8981,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8922,6 +9051,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -8991,6 +9121,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9060,6 +9191,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9129,6 +9261,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9198,6 +9331,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9267,6 +9401,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9336,6 +9471,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9405,6 +9541,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9474,6 +9611,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9543,6 +9681,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9612,6 +9751,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9681,6 +9821,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9750,6 +9891,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9819,6 +9961,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9888,6 +10031,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -9957,6 +10101,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10026,6 +10171,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10095,6 +10241,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10164,6 +10311,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10233,6 +10381,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10302,6 +10451,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10371,6 +10521,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10440,6 +10591,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10509,6 +10661,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10578,6 +10731,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10647,6 +10801,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10716,6 +10871,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10785,6 +10941,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10854,6 +11011,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10923,6 +11081,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -10992,6 +11151,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11061,6 +11221,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11130,6 +11291,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11199,6 +11361,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11268,6 +11431,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11337,6 +11501,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11406,6 +11571,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11475,6 +11641,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11544,6 +11711,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11613,6 +11781,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11682,6 +11851,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11751,6 +11921,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11820,6 +11991,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11889,6 +12061,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -11958,6 +12131,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12027,6 +12201,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12096,6 +12271,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12165,6 +12341,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12234,6 +12411,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12303,6 +12481,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12372,6 +12551,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12441,6 +12621,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12510,6 +12691,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12579,6 +12761,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12648,6 +12831,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12717,6 +12901,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12786,6 +12971,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12855,6 +13041,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12924,6 +13111,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -12993,6 +13181,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13062,6 +13251,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13131,6 +13321,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13200,6 +13391,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13269,6 +13461,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13338,6 +13531,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13407,6 +13601,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13476,6 +13671,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13545,6 +13741,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13614,6 +13811,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13683,6 +13881,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13752,6 +13951,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13821,6 +14021,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13890,6 +14091,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -13959,6 +14161,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14028,6 +14231,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14097,6 +14301,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14166,6 +14371,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14235,6 +14441,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14304,6 +14511,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14373,6 +14581,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14442,6 +14651,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14511,6 +14721,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14580,6 +14791,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14649,6 +14861,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14718,6 +14931,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14787,6 +15001,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14856,6 +15071,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14925,6 +15141,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -14994,6 +15211,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15063,6 +15281,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15132,6 +15351,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15201,6 +15421,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15270,6 +15491,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15339,6 +15561,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15408,6 +15631,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15477,6 +15701,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15546,6 +15771,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15615,6 +15841,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15684,6 +15911,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15753,6 +15981,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15822,6 +16051,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15891,6 +16121,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -15960,6 +16191,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16029,6 +16261,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16098,6 +16331,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16167,6 +16401,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16236,6 +16471,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16305,6 +16541,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16374,6 +16611,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16443,6 +16681,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16512,6 +16751,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16581,6 +16821,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16650,6 +16891,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16719,6 +16961,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16788,6 +17031,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16857,6 +17101,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16926,6 +17171,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -16995,6 +17241,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17064,6 +17311,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17133,6 +17381,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17202,6 +17451,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17271,6 +17521,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17340,6 +17591,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17409,6 +17661,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17478,6 +17731,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17547,6 +17801,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17616,6 +17871,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17685,6 +17941,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17754,6 +18011,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17823,6 +18081,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17892,6 +18151,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -17961,6 +18221,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18030,6 +18291,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18099,6 +18361,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18168,6 +18431,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18237,6 +18501,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18306,6 +18571,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18375,6 +18641,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18444,6 +18711,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18513,6 +18781,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18582,6 +18851,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18651,6 +18921,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18720,6 +18991,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18789,6 +19061,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18858,6 +19131,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18927,6 +19201,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -18996,6 +19271,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19065,6 +19341,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19134,6 +19411,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19203,6 +19481,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19272,6 +19551,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19341,6 +19621,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19410,6 +19691,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19479,6 +19761,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19548,6 +19831,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19617,6 +19901,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19686,6 +19971,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19755,6 +20041,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19824,6 +20111,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19893,6 +20181,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -19962,6 +20251,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20031,6 +20321,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20100,6 +20391,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20169,6 +20461,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20238,6 +20531,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20307,6 +20601,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20376,6 +20671,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20445,6 +20741,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20514,6 +20811,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20583,6 +20881,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20652,6 +20951,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20721,6 +21021,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20790,6 +21091,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20859,6 +21161,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20928,6 +21231,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -20997,6 +21301,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21066,6 +21371,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21135,6 +21441,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21204,6 +21511,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21273,6 +21581,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21342,6 +21651,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21411,6 +21721,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21480,6 +21791,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21549,6 +21861,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21618,6 +21931,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21687,6 +22001,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21756,6 +22071,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21825,6 +22141,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21894,6 +22211,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -21963,6 +22281,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -22020,6 +22339,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Default, Sm)
@@ -22064,6 +22384,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Destructive, Default)
@@ -22108,6 +22429,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Destructive, Sm)
@@ -22152,6 +22474,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Outline, Default)
@@ -22196,6 +22519,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Outline, Sm)
@@ -22240,6 +22564,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Secondary, Default)
@@ -22284,6 +22609,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Secondary, Sm)
@@ -22328,6 +22654,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Ghost, Default)
@@ -22372,6 +22699,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Ghost, Sm)
@@ -22416,6 +22744,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Link, Default)
@@ -22460,6 +22789,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light badge_style(Link, Sm)
@@ -22504,6 +22834,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light toast_style(Info)
@@ -22560,6 +22891,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light toast_style(Success)
@@ -22616,6 +22948,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light toast_style(Warning)
@@ -22672,6 +23005,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light toast_style(Destructive)
@@ -22728,6 +23062,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == light text_style(Heading)
@@ -22745,6 +23080,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style_active(Heading)
 TextStyle {
@@ -22761,6 +23097,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style(Subheading)
 TextStyle {
@@ -22777,6 +23114,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style_active(Subheading)
 TextStyle {
@@ -22793,6 +23131,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style(Body)
 TextStyle {
@@ -22809,6 +23148,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style_active(Body)
 TextStyle {
@@ -22825,6 +23165,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style(Muted)
 TextStyle {
@@ -22841,6 +23182,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style_active(Muted)
 TextStyle {
@@ -22857,6 +23199,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style(Caption)
 TextStyle {
@@ -22873,6 +23216,7 @@ TextStyle {
     },
     align: End,
     weight: Regular,
+    base_direction: Auto,
 }
 == light text_style_active(Caption)
 TextStyle {
@@ -22889,6 +23233,7 @@ TextStyle {
     },
     align: End,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark WgpuTheme
 WgpuTheme {
@@ -23276,6 +23621,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark body_style
 TextStyle {
@@ -23292,6 +23638,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark panel_style
 PanelStyle {
@@ -23527,6 +23874,7 @@ SliderStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
     value_label_gap: 4.0,
 }
@@ -23612,6 +23960,7 @@ ToggleStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     label_gap: 6.0,
 }
@@ -23683,6 +24032,7 @@ RadioGroupStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark segmented_select
@@ -23735,6 +24085,7 @@ SegmentedStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark tabs_list
@@ -23787,6 +24138,7 @@ SegmentedStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark select_list
@@ -23837,6 +24189,7 @@ SelectListStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark progress_bar
@@ -23904,6 +24257,7 @@ CounterChipStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     tooltip_fill: Color {
         r: 0.039388236,
@@ -23939,6 +24293,7 @@ CounterChipStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
     tooltip_gap: 6.0,
 }
@@ -24062,6 +24417,7 @@ TooltipStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark input(true)
@@ -24098,6 +24454,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24160,6 +24517,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24222,6 +24580,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24284,6 +24643,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24346,6 +24706,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24408,6 +24769,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24470,6 +24832,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24532,6 +24895,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24594,6 +24958,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24656,6 +25021,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24718,6 +25084,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24780,6 +25147,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24842,6 +25210,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -24904,6 +25273,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -24966,6 +25336,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25028,6 +25399,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25090,6 +25462,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25152,6 +25525,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25214,6 +25588,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25276,6 +25651,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25338,6 +25714,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25400,6 +25777,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25462,6 +25840,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25524,6 +25903,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25586,6 +25966,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25648,6 +26029,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25710,6 +26092,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25772,6 +26155,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25834,6 +26218,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -25896,6 +26281,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -25958,6 +26344,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26020,6 +26407,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26082,6 +26470,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26144,6 +26533,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26206,6 +26596,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26268,6 +26659,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26330,6 +26722,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26392,6 +26785,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26454,6 +26848,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26516,6 +26911,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26578,6 +26974,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26640,6 +27037,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26702,6 +27100,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26764,6 +27163,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26826,6 +27226,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -26888,6 +27289,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -26950,6 +27352,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27012,6 +27415,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27074,6 +27478,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27136,6 +27541,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27198,6 +27604,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27260,6 +27667,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27322,6 +27730,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27384,6 +27793,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27446,6 +27856,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27508,6 +27919,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27570,6 +27982,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27632,6 +28045,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27694,6 +28108,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27756,6 +28171,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27818,6 +28234,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -27880,6 +28297,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -27942,6 +28360,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28004,6 +28423,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28066,6 +28486,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28128,6 +28549,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28190,6 +28612,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28252,6 +28675,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28314,6 +28738,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28376,6 +28801,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28438,6 +28864,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28500,6 +28927,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28562,6 +28990,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28624,6 +29053,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28686,6 +29116,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28748,6 +29179,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28810,6 +29242,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -28872,6 +29305,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28934,6 +29368,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -28996,6 +29431,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29058,6 +29494,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29120,6 +29557,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29182,6 +29620,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29244,6 +29683,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29306,6 +29746,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29368,6 +29809,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29430,6 +29872,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29492,6 +29935,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29554,6 +29998,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29616,6 +30061,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29678,6 +30124,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.0,
@@ -29740,6 +30187,7 @@ InputStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
     corner_radius: 6.0,
     stroke_width: 1.5,
@@ -29822,6 +30270,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -29891,6 +30340,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -29960,6 +30410,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30029,6 +30480,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30098,6 +30550,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30167,6 +30620,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30236,6 +30690,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30305,6 +30760,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30374,6 +30830,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30443,6 +30900,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30512,6 +30970,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30581,6 +31040,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30650,6 +31110,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30719,6 +31180,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30788,6 +31250,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30857,6 +31320,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30926,6 +31390,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -30995,6 +31460,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31064,6 +31530,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31133,6 +31600,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31202,6 +31670,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31271,6 +31740,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31340,6 +31810,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31409,6 +31880,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31478,6 +31950,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31547,6 +32020,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31616,6 +32090,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31685,6 +32160,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31754,6 +32230,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31823,6 +32300,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31892,6 +32370,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -31961,6 +32440,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32030,6 +32510,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32099,6 +32580,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32168,6 +32650,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32237,6 +32720,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32306,6 +32790,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32375,6 +32860,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32444,6 +32930,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32513,6 +33000,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32582,6 +33070,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32651,6 +33140,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32720,6 +33210,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32789,6 +33280,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32858,6 +33350,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32927,6 +33420,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -32996,6 +33490,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33065,6 +33560,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33134,6 +33630,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33203,6 +33700,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33272,6 +33770,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33341,6 +33840,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33410,6 +33910,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33479,6 +33980,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33548,6 +34050,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33617,6 +34120,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33686,6 +34190,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33755,6 +34260,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33824,6 +34330,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33893,6 +34400,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -33962,6 +34470,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34031,6 +34540,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34100,6 +34610,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34169,6 +34680,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34238,6 +34750,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34307,6 +34820,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34376,6 +34890,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34445,6 +34960,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34514,6 +35030,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34583,6 +35100,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34652,6 +35170,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34721,6 +35240,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34790,6 +35310,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34859,6 +35380,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34928,6 +35450,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -34997,6 +35520,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35066,6 +35590,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35135,6 +35660,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35204,6 +35730,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35273,6 +35800,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35342,6 +35870,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35411,6 +35940,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35480,6 +36010,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35549,6 +36080,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35618,6 +36150,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35687,6 +36220,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35756,6 +36290,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35825,6 +36360,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35894,6 +36430,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -35963,6 +36500,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36032,6 +36570,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36101,6 +36640,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36170,6 +36710,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36239,6 +36780,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36308,6 +36850,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36377,6 +36920,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36446,6 +36990,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36515,6 +37060,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36584,6 +37130,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36653,6 +37200,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36722,6 +37270,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36791,6 +37340,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36860,6 +37410,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36929,6 +37480,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -36998,6 +37550,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37067,6 +37620,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37136,6 +37690,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37205,6 +37760,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37274,6 +37830,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37343,6 +37900,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37412,6 +37970,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37481,6 +38040,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37550,6 +38110,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37619,6 +38180,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37688,6 +38250,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37757,6 +38320,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37826,6 +38390,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37895,6 +38460,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -37964,6 +38530,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38033,6 +38600,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38102,6 +38670,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38171,6 +38740,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38240,6 +38810,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38309,6 +38880,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38378,6 +38950,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38447,6 +39020,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38516,6 +39090,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38585,6 +39160,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38654,6 +39230,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38723,6 +39300,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38792,6 +39370,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38861,6 +39440,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38930,6 +39510,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -38999,6 +39580,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39068,6 +39650,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39137,6 +39720,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39206,6 +39790,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39275,6 +39860,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39344,6 +39930,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39413,6 +40000,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39482,6 +40070,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39551,6 +40140,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39620,6 +40210,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39689,6 +40280,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39758,6 +40350,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39827,6 +40420,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39896,6 +40490,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -39965,6 +40560,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40034,6 +40630,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40103,6 +40700,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40172,6 +40770,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40241,6 +40840,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40310,6 +40910,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40379,6 +40980,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40448,6 +41050,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40517,6 +41120,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40586,6 +41190,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40655,6 +41260,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40724,6 +41330,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40793,6 +41400,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40862,6 +41470,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -40931,6 +41540,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41000,6 +41610,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41069,6 +41680,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41138,6 +41750,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41207,6 +41820,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41276,6 +41890,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41345,6 +41960,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41414,6 +42030,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41483,6 +42100,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41552,6 +42170,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41621,6 +42240,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41690,6 +42310,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41759,6 +42380,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41828,6 +42450,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41897,6 +42520,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -41966,6 +42590,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42035,6 +42660,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42104,6 +42730,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42173,6 +42800,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42242,6 +42870,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42311,6 +42940,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42380,6 +43010,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42449,6 +43080,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42518,6 +43150,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42587,6 +43220,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42656,6 +43290,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42725,6 +43360,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42794,6 +43430,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42863,6 +43500,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -42932,6 +43570,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43001,6 +43640,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43070,6 +43710,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43139,6 +43780,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43208,6 +43850,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43277,6 +43920,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43346,6 +43990,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43415,6 +44060,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43484,6 +44130,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43553,6 +44200,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43622,6 +44270,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43691,6 +44340,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43760,6 +44410,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43829,6 +44480,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43898,6 +44550,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -43967,6 +44620,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44036,6 +44690,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44105,6 +44760,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44174,6 +44830,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44243,6 +44900,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44312,6 +44970,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44381,6 +45040,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44450,6 +45110,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44519,6 +45180,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44588,6 +45250,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44657,6 +45320,7 @@ ButtonStyle {
         },
         align: Center,
         weight: Medium,
+        base_direction: Auto,
     },
     padding_x: 16.0,
     focus_ring_color: Color {
@@ -44714,6 +45378,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Default, Sm)
@@ -44758,6 +45423,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Destructive, Default)
@@ -44802,6 +45468,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Destructive, Sm)
@@ -44846,6 +45513,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Outline, Default)
@@ -44890,6 +45558,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Outline, Sm)
@@ -44934,6 +45603,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Secondary, Default)
@@ -44978,6 +45648,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Secondary, Sm)
@@ -45022,6 +45693,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Ghost, Default)
@@ -45066,6 +45738,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Ghost, Sm)
@@ -45110,6 +45783,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Link, Default)
@@ -45154,6 +45828,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark badge_style(Link, Sm)
@@ -45198,6 +45873,7 @@ BadgeStyle {
         },
         align: Center,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark toast_style(Info)
@@ -45254,6 +45930,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark toast_style(Success)
@@ -45310,6 +45987,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark toast_style(Warning)
@@ -45366,6 +46044,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark toast_style(Destructive)
@@ -45422,6 +46101,7 @@ ToastStyle {
         },
         align: Start,
         weight: Regular,
+        base_direction: Auto,
     },
 }
 == dark text_style(Heading)
@@ -45439,6 +46119,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style_active(Heading)
 TextStyle {
@@ -45455,6 +46136,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style(Subheading)
 TextStyle {
@@ -45471,6 +46153,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style_active(Subheading)
 TextStyle {
@@ -45487,6 +46170,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style(Body)
 TextStyle {
@@ -45503,6 +46187,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style_active(Body)
 TextStyle {
@@ -45519,6 +46204,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style(Muted)
 TextStyle {
@@ -45535,6 +46221,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style_active(Muted)
 TextStyle {
@@ -45551,6 +46238,7 @@ TextStyle {
     },
     align: Start,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style(Caption)
 TextStyle {
@@ -45567,6 +46255,7 @@ TextStyle {
     },
     align: End,
     weight: Regular,
+    base_direction: Auto,
 }
 == dark text_style_active(Caption)
 TextStyle {
@@ -45583,6 +46272,7 @@ TextStyle {
     },
     align: End,
     weight: Regular,
+    base_direction: Auto,
 }
 == light WgpuTheme with_high_contrast
 WgpuTheme {

@@ -689,7 +689,7 @@ fn the_offsets_of_a_line_are_those_found_one_by_one() {
                 source,
             );
             check(
-                TextLines::for_editing(source, &runs, LINE, &clusters),
+                TextLines::for_editing(source, &runs, LINE, &clusters, None),
                 source,
             );
         }

@@ -1144,6 +1144,7 @@ impl WgpuLeafMeasure<'_> {
             .for_weight(weight)
             .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
+            base_direction: Default::default(),
             font_id,
             font_generation: 0,
             font_size_px,
@@ -7950,6 +7951,7 @@ pub fn debug_text_lines(
         line_height_px: line_height,
         align: map_align(text.style.align),
         max_lines: Some(line_budget(text.rect.size.height, line_height)),
+        base_direction: text.style.base_direction,
         ..LayoutSpec::default()
     };
     let chars: Vec<char> = text.content.chars().collect();
@@ -8237,6 +8239,7 @@ fn render_text(
             line_height,
             align,
             weight: text_style.weight,
+            base_direction: text_style.base_direction,
             faces: layout.text_measure.text_faces(),
             plain: !(decorated || shimmer),
             prepared,
@@ -8295,6 +8298,7 @@ fn render_text(
             line_height_px: line_height,
             align: map_align(align),
             max_lines: Some(line_budget(content_rect.size.height, line_height)),
+            base_direction: text_style.base_direction,
             ..LayoutSpec::default()
         };
         let mut runs = ctx
@@ -11905,6 +11909,7 @@ mod tests {
         let reserved_lines = ((text.rect.size.height / line_height).round() as usize).max(1);
 
         let spec = LayoutSpec {
+            base_direction: text.style.base_direction,
             font_id: FontId::BITMAP,
             font_generation: 0,
             font_size_px: text.style.font_size_px,
@@ -12263,6 +12268,7 @@ mod tests {
             // Mirrors `tessellate_text`'s own re-layout call exactly: same
             // spec, same content, same primitive width it was actually given.
             let spec = LayoutSpec {
+                base_direction: t.style.base_direction,
                 font_id,
                 font_generation: 0,
                 font_size_px: t.style.font_size_px,
@@ -12418,6 +12424,7 @@ mod tests {
         // Mirrors `tessellate_text`'s own re-layout call exactly: same
         // spec, same content, same primitive width it was actually given.
         let spec = LayoutSpec {
+            base_direction: t.style.base_direction,
             font_id,
             font_generation: 0,
             font_size_px: t.style.font_size_px,
@@ -12513,6 +12520,7 @@ mod tests {
             // Mirrors `tessellate_text`'s own re-layout call exactly: same
             // spec, same content, same primitive width it was actually given.
             let spec = LayoutSpec {
+                base_direction: t.style.base_direction,
                 font_id,
                 font_generation: 0,
                 font_size_px: t.style.font_size_px,
@@ -12893,6 +12901,7 @@ mod tests {
             ),
             content: title.to_string(),
             style: crate::types::TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px: 18.0,
                 line_height_px: 22.5,
@@ -22370,6 +22379,7 @@ mod tests {
 
                 for text in text_primitives(&out.scene) {
                     let spec = LayoutSpec {
+                        base_direction: text.style.base_direction,
                         font_id: FontId::BITMAP,
                         font_generation: 0,
                         font_size_px: text.style.font_size_px,

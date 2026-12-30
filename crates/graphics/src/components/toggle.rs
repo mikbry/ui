@@ -63,6 +63,7 @@ pub(crate) fn measure_label_width(
     text: &str,
 ) -> f32 {
     let spec = LayoutSpec {
+        base_direction: Default::default(),
         font_id,
         font_generation: 0,
         font_size_px,

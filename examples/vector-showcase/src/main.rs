@@ -114,6 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn heading_style() -> TextStyle {
     TextStyle {
+        base_direction: Default::default(),
         font: FontFaceId(0),
         font_size_px: 20.0,
         line_height_px: 26.0,
@@ -125,6 +126,7 @@ fn heading_style() -> TextStyle {
 
 fn caption_style() -> TextStyle {
     TextStyle {
+        base_direction: Default::default(),
         font: FontFaceId(0),
         font_size_px: 13.0,
         line_height_px: 18.0,
@@ -136,6 +138,7 @@ fn caption_style() -> TextStyle {
 
 fn column_header_style() -> TextStyle {
     TextStyle {
+        base_direction: Default::default(),
         font: FontFaceId(0),
         font_size_px: 14.0,
         line_height_px: 18.0,
@@ -147,6 +150,7 @@ fn column_header_style() -> TextStyle {
 
 fn row_label_style() -> TextStyle {
     TextStyle {
+        base_direction: Default::default(),
         font: FontFaceId(0),
         font_size_px: 12.0,
         line_height_px: 16.0,

@@ -108,6 +108,16 @@ impl TextLines {
         line_height: f32,
         clusters: &[SourceCluster],
     ) -> Self {
+        Self::build(source, runs, line_height, clusters, None)
+    }
+
+    fn build(
+        source: &str,
+        runs: &[LayoutRun],
+        line_height: f32,
+        clusters: &[SourceCluster],
+        given: Option<u8>,
+    ) -> Self {
         let clusters = whole_graphemes(source, clusters);
         let mut next = 0;
         let cluster_of_char: Vec<Option<usize>> = source
@@ -175,7 +185,7 @@ impl TextLines {
                 same
             });
             pieces.retain(|piece| piece.right > piece.left);
-            let slots = slot_offsets(&clusters, &pieces);
+            let slots = slot_offsets(&clusters, &pieces, given);
             pieces.sort_by(|a, b| a.left.total_cmp(&b.left));
 
             let start = pieces.iter().map(|p| clusters[p.cluster].bytes.start).min();
@@ -242,15 +252,17 @@ impl TextLines {
 
     /// As [`Self::with_clusters`], for one unwrapped line of an editor. A
     /// cluster of several graphemes, as a ligature is, is divided evenly
-    /// among them, so that the caret reaches each.
+    /// among them, so that the caret reaches each. `given`: the level of a
+    /// paragraph whose direction did not come from its text.
     pub(crate) fn for_editing(
         source: &str,
         runs: &[LayoutRun],
         line_height: f32,
         clusters: &[SourceCluster],
+        given: Option<u8>,
     ) -> Self {
         let (runs, clusters) = divided(source, runs, clusters);
-        Self::with_clusters(source, &runs, line_height, &clusters)
+        Self::build(source, &runs, line_height, &clusters, given)
     }
 
     /// Where the caret is before each character of `source`, and after the
@@ -542,13 +554,27 @@ fn divided(
 /// without width takes no room, but its edges still count. Where edges with
 /// different offsets meet, the higher level wins, so the caret stays with the
 /// embedded text, and a tie goes to the left. `pieces` are in cluster order.
-fn slot_offsets(clusters: &[SourceCluster], pieces: &[Piece]) -> Vec<usize> {
+///
+/// With a `given` paragraph level, as Chrome places the caret of a field: the
+/// lower level wins, and the two ends of the line are the paragraph's.
+fn slot_offsets(clusters: &[SourceCluster], pieces: &[Piece], given: Option<u8>) -> Vec<usize> {
     let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
         return Vec::new();
     };
     let line = &clusters[first.cluster..=last.cluster];
     let levels: Vec<u8> = line.iter().map(|cluster| cluster.level).collect();
     let mut best: Vec<Option<(u8, usize)>> = vec![None; pieces.len() + 1];
+    if let Some(level) = given {
+        let start = clusters[0].bytes.start;
+        let end = clusters[clusters.len() - 1].bytes.end;
+        let (left, right) = if level.is_multiple_of(2) {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        best[0] = Some((level, left));
+        best[pieces.len()] = Some((level, right));
+    }
     let mut slot = 0;
     for index in reorder_visual(&levels) {
         let SourceCluster { bytes, level } = &line[index];
@@ -558,7 +584,11 @@ fn slot_offsets(clusters: &[SourceCluster], pieces: &[Piece]) -> Vec<usize> {
             (bytes.end, bytes.start)
         };
         let mut offer = |slot: usize, offset: usize| {
-            if best[slot].is_none_or(|(other, _)| *level > other) {
+            let wins = |other: u8| match given {
+                Some(_) => *level < other,
+                None => *level > other,
+            };
+            if best[slot].is_none_or(|(other, _)| wins(other)) {
                 best[slot] = Some((*level, offset));
             }
         };

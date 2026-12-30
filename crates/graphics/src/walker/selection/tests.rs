@@ -274,6 +274,7 @@ fn a_selectable_box_is_drawn_as_its_plain_primitive_is() {
                     for align in [TextAlign::Start, TextAlign::Center, TextAlign::End] {
                         let rect = Rect::new(Point::new(7.3, 11.6), Size::new(width, height));
                         let shape = TextBox {
+                            base_direction: Default::default(),
                             rect,
                             font_size: 14.0,
                             line_height: 20.0,
@@ -1013,6 +1014,7 @@ fn an_ellipsis_is_selected_with_the_text_it_hides() {
             .push_text(root, content, mikui_runtime::TextVariant::Body, "")
             .unwrap();
         let shape = TextBox {
+            base_direction: Default::default(),
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(90.0, 20.0)),
             font_size: 14.0,
             line_height: 20.0,
