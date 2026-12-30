@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } from './measure.mjs';
+import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pages, round } from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -143,7 +143,7 @@ function readStyles(selector) {
 }
 
 const inPage = (fn, ...args) =>
-  `(() => { ${rgba}; const instances = ${instances}; const exampleOf = ${exampleOf}; return (${fn})(...${JSON.stringify(args)}); })()`;
+  `(() => { ${rgba}; const instances = ${instances}; const exampleOf = ${exampleOf}; ${lost}; return (${fn})(...${JSON.stringify(args)}); })()`;
 
 // Waits for a page expression to hold.
 async function until(cdp, expression, what) {
@@ -582,10 +582,9 @@ async function verifyPart(system, data, id, spec, theme, dir) {
 // Each part of an instance: its style and its animations, with what the
 // state it is driven into must match.
 function readParts(parts, holds) {
-  for (const [selector, state, expected] of holds) {
-    if (document.querySelector(selector).matches(state) !== expected) {
-      throw new Error(`${selector} is${expected ? ' not' : ''} ${state}`);
-    }
+  for (const [selector, state, expected, point] of holds) {
+    const element = document.querySelector(selector);
+    if (element.matches(state) !== expected) throw lost(element, selector, state, expected, point);
   }
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   return parts.map(({ selector, pseudo }) => {

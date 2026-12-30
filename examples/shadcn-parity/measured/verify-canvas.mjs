@@ -21,7 +21,7 @@ import { CANVAS_API, CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint } from '..
 import { evaluate, withPage } from '../measure-input-text.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
-import { cellValues, drive, expand, fill, layers } from './measure.mjs';
+import { blockDrag, cellValues, drive, expand, fill, layers, lost } from './measure.mjs';
 import { parse } from './style.mjs';
 
 export { parse };
@@ -143,10 +143,9 @@ async function readReference(url, spec, instances, page, pointers, passes, state
         const measured = spec.verify.surface ? fill(root.selector, { specimen: instance.specimen }) : instance.focus;
         // A busy browser may not have drawn the state yet, or have lost it.
         await evaluate(cdp, settle, { awaitPromise: true });
-        const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected]) => {
-          if (document.querySelector(selector).matches(state) !== expected) {
-            throw new Error('the reference: ' + selector + ' is' + (expected ? ' not ' : ' ') + state);
-          }
+        const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected, point]) => {
+          const element = document.querySelector(selector);
+          if (element.matches(state) !== expected) throw (${lost})(element, 'the reference: ' + selector, state, expected, point);
         })`);
         // Read again if a transition started meanwhile, however short.
         for (const end = Date.now() + STILL_MS; ;) {
@@ -211,6 +210,8 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
     await mouse(cdp, 'mousePressed', corner, { button: 'left', buttons: 1, clickCount: 1 });
     await mouse(cdp, 'mouseReleased', corner, { button: 'left', clickCount: 1 });
   };
+  // The canvas page lays links over the canvas.
+  await blockDrag(cdp, evaluate);
   return async read => {
     for (const { state, hover, focus, pressed, pass } of states) {
       const reachable = found.filter(instance => !instance.unreachable(state));

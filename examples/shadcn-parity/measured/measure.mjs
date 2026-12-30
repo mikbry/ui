@@ -153,6 +153,14 @@ function finish() {
   });
 }
 
+// Why a driven state is not held: what the page shows where the pointer was sent.
+export function lost(element, selector, state, expected, point) {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  const under = point && document.elementFromPoint(point.x, point.y);
+  const seen = { scrollX, scrollY, box: { x, y, width, height }, point, under: under?.outerHTML.slice(0, 200) };
+  return new Error(`${selector} is${expected ? ' not' : ''} ${state} ${JSON.stringify(seen)}`);
+}
+
 // Every longhand, with `overrides` set on the element and all its ancestors.
 // `bare` reads an element of the same tag and type in its place. `declare`
 // reads what is declared instead, before layout resolves it: a pseudo element
@@ -161,8 +169,8 @@ function finish() {
 // match, before the reads and after them.
 function readStyles(targets, overrides, bare, holds, declare) {
   const assert = () => {
-    for (const [selector, state, expected] of holds) {
-      if (find(selector).matches(state) !== expected) throw new Error(`${selector} is${expected ? ' not' : ''} ${state}`);
+    for (const [selector, state, expected, point] of holds) {
+      if (find(selector).matches(state) !== expected) throw lost(find(selector), selector, state, expected, point);
     }
   };
   assert();
@@ -301,7 +309,7 @@ function readVariables(colors, radius) {
 }
 
 const inPage = (fn, ...args) =>
-  `(() => { ${find}; ${finish}; return (${fn})(...${JSON.stringify(args)}); })()`;
+  `(() => { ${find}; ${finish}; ${lost}; return (${fn})(...${JSON.stringify(args)}); })()`;
 
 function colorFrom(value, colors) {
   const match = /^oklab\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)$/.exec(value);
@@ -518,13 +526,18 @@ const settings = selector => inPage(s => {
   return JSON.stringify([element.checked ?? null, element.outerHTML]);
 }, selector);
 
+// A held pointer that moves off a link starts a native drag. A release sent
+// before the browser has begun it leaves a drag that takes all later input.
+export const blockDrag = (cdp, evaluate) => evaluate(cdp,
+  `window.dragBlocked ??= addEventListener('dragstart', event => event.preventDefault(), true) ?? true`);
+
 // Puts each instance into `state` with the pointer or the keyboard and calls
 // `read` with what it must match. `instances` have a `pointer` and a `focus`
 // selector. Returns the instances the state could not be reached on.
 export async function drive(cdp, evaluate, state, instances, read) {
   const { focus, hover, pressed } = STATES[state];
-  const holds = ({ pointer, focus: focused }) => [
-    [pointer, ':hover', hover], [focused, ':focus-visible', focus], [pointer, ':active', pressed],
+  const holds = ({ pointer, focus: focused }, point) => [
+    [pointer, ':hover', hover, point], [focused, ':focus-visible', focus, point], [pointer, ':active', pressed, point],
   ];
   await park(cdp);
   await evaluate(cdp, 'document.activeElement?.blur(); window.scrollTo(0, 0)');
@@ -544,14 +557,15 @@ export async function drive(cdp, evaluate, state, instances, read) {
       if (i < 0) continue;
       if (i === first) break;
       first ??= i;
-      if (hover) await pointAt(cdp, evaluate, instances[i].pointer);
-      await read(instances[i], holds(instances[i]));
+      const point = hover ? await pointAt(cdp, evaluate, instances[i].pointer) : undefined;
+      await read(instances[i], holds(instances[i], point));
       left.delete(i);
       await park(cdp);
     }
     await evaluate(cdp, 'document.activeElement?.blur()');
     return [...left].map(i => instances[i]);
   }
+  if (pressed) await blockDrag(cdp, evaluate);
   for (const instance of instances) {
     let point = await pointAt(cdp, evaluate, instance.pointer);
     const before = pressed && await evaluate(cdp, settings(instance.focus));
@@ -561,7 +575,7 @@ export async function drive(cdp, evaluate, state, instances, read) {
       point = { x: point.x + instance.away[0], y: point.y + instance.away[1] };
       await mouse(cdp, 'mouseMoved', point, { button: 'left', buttons: 1 });
     }
-    await read(instance, holds(instance));
+    await read(instance, holds(instance, point));
     if (pressed) {
       // Released elsewhere, so that nothing is clicked; in place for a part
       // that a held pointer drags.
