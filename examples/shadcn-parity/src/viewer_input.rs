@@ -250,7 +250,9 @@ fn rtl() -> View {
             "he" => ("מפתח API", "מפתח ה-API שלך מוצפן ונשמר בצורה מאובטחת."),
             _ => ("مفتاح API", "مفتاح API الخاص بك مشفر ومخزن بأمان."),
         };
-        View::new().child(api_key("input-rtl-api-key", label, description))
+        View::new()
+            .class("w-full flex flex-col items-center")
+            .child(api_key("input-rtl-api-key", label, description))
     })
 }
 

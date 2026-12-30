@@ -81,27 +81,30 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
     assert_typed(root, "p.text-xl", "20px", "28px");
     // Its size stays; its line is the container's ratio, as before.
     assert_typed(root, "div.text-sm > h1", "32px", "45.7143px");
-    // A field keeps the size around the container.
-    assert_typed(root, "div.text-sm > input", "16px", "normal");
-    assert_typed(root, "div.text-lg > input", "16px", "normal");
+    // A field has a size of its own: 16/24 in the test's narrow window.
+    assert_typed(root, "div.text-sm > input", "16px", "24px");
+    assert_typed(root, "div.text-lg > input", "16px", "24px");
     assert_typed(root, "td p.e", "18px", "28px");
     assert_typed(root, "td h1", "28px", "43.5556px");
-    assert_typed(root, "td input", "14px", "normal");
+    assert_typed(root, "td input", "16px", "24px");
     assert_typed(root, "table.text-xs h1", "24px", "37.3333px");
 
     // A list is a container too.
     let list = document.create_element("ol").unwrap();
     list.set_class_name("text-lg");
-    list.set_inner_html("<li><h1></h1><input class=\"text-field\"></li>");
+    list.set_inner_html(
+        "<li><h1></h1><input class=\"text-field\"><select class=\"select\"></select></li>",
+    );
     root.append_child(&list).unwrap();
     assert_typed(root, "ol h1", "32px", "49.7778px");
-    assert_typed(root, "ol input", "16px", "normal");
+    assert_typed(root, "ol input", "16px", "24px");
+    assert_typed(root, "ol select", "16px", "normal");
     list.remove();
 
     // Also on a page with another size.
     body.set_attribute("style", "font-size: 14px").unwrap();
     assert_typed(root, "div.text-sm > h1", "28px", "40px");
-    assert_typed(root, "div.text-sm > input", "14px", "normal");
+    assert_typed(root, "div.text-sm > input", "16px", "24px");
     body.set_attribute("style", "font-size: 16px").unwrap();
 
     // Inside a component with a text size of its own, that one counts.
@@ -112,12 +115,12 @@ fn plain_text_takes_the_size_of_the_containers_around_it() {
         r#"data-slot="accordion-content" style="--accordion-font: 14px""#,
     ] {
         item.set_inner_html(&format!(
-            r#"<div {inner}><h4>a</h4><input class="text-field"></div>"#
+            r#"<div {inner}><h4>a</h4><input class="text-field"><select class="select"></select></div>"#
         ));
         root.append_child(&item).unwrap();
-        for part in ["h4", "input"] {
+        for (part, size) in [("h4", "14px"), ("input", "16px"), ("select", "14px")] {
             let found = item.query_selector(part).unwrap().unwrap();
-            assert_eq!(typed(&found)[0], "14px", "{part} in {inner}");
+            assert_eq!(typed(&found)[0], size, "{part} in {inner}");
         }
     }
     item.remove();

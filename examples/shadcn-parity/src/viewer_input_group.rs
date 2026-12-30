@@ -92,6 +92,7 @@ fn block_start() -> FieldGroup {
                 "Textarea",
                 InputGroup::textarea(
                     Textarea::new("")
+                        .class("font-mono text-sm")
                         .id("block-start-textarea")
                         .placeholder("console.log('Hello, world!');"),
                 )
@@ -280,6 +281,7 @@ fn custom() -> FieldGroup {
     column().content(
         InputGroup::textarea(
             Textarea::new("")
+                .class("parity-plain-placeholder")
                 .autosize(true)
                 .accessible_name("Autoresize textarea")
                 .placeholder("Autoresize textarea..."),
