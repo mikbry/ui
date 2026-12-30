@@ -11,6 +11,16 @@ use super::*;
 /// A host that shares its app, as one driven by system callbacks does.
 struct SharedHost(Rc<RefCell<WgpuApp>>);
 
+impl SharedHost {
+    fn new() -> Self {
+        let core = mikui_core::components::Mikui::new();
+        let app = crate::high_level::Mikui::from_core(core)
+            .expect("a host")
+            .into_app();
+        Self(Rc::new(RefCell::new(app)))
+    }
+}
+
 impl ShellHost for SharedHost {
     fn with_app<R>(&mut self, run: impl FnOnce(&mut WgpuApp) -> R) -> R {
         run(&mut self.0.borrow_mut())
@@ -21,7 +31,7 @@ impl ShellHost for SharedHost {
     fn event(&mut self, _: WindowId, _: &PlatformEvent, _: &mut bool) -> Result<(), MikuiError> {
         Ok(())
     }
-    fn waiting(&mut self) -> Option<Duration> {
+    fn waiting(&mut self) -> Option<Instant> {
         None
     }
     fn close(&mut self) {}
@@ -30,11 +40,7 @@ impl ShellHost for SharedHost {
 
 #[test]
 fn a_shared_app_is_free_on_loan_and_a_panic_there_gives_the_tree_back() {
-    let core = mikui_core::components::Mikui::new();
-    let app = crate::high_level::Mikui::from_core(core)
-        .expect("a host")
-        .into_app();
-    let mut shell = Shell::with_host(SharedHost(Rc::new(RefCell::new(app))));
+    let mut shell = Shell::with_host(SharedHost::new());
     let checked = Rc::new(Cell::new(false));
     let done = Rc::clone(&checked);
     Application::new()
@@ -69,4 +75,88 @@ fn a_shared_app_is_free_on_loan_and_a_panic_there_gives_the_tree_back() {
         })
         .expect("run");
     assert!(checked.get());
+}
+
+/// With the guard armed too early, the second panic ends the whole process.
+#[test]
+fn a_loan_of_a_borrowed_app_panics_once_and_changes_nothing() {
+    let host = SharedHost::new();
+    let app = Rc::clone(&host.0);
+    let mut shell = Shell::with_host(host);
+    let checked = Rc::new(Cell::new(false));
+    let done = Rc::clone(&checked);
+    Application::new()
+        .window(Window::new().child(Text::new("hello")))
+        .run_on(&mut TestPlatform::new(), move |mut context| {
+            if *context.event != PlatformEvent::Started {
+                return;
+            }
+            let id = context.shared.window_ids()[0];
+            let window = context.windows.get_mut(id).expect("open");
+            let tree = window.tree.identity();
+            let held = app.borrow_mut();
+            let result = catch_unwind(AssertUnwindSafe(|| shell.lend(window, |_| ())));
+            assert!(result.is_err(), "the app was borrowed");
+            drop(held);
+            assert!(window.tree.identity().ptr_eq(&tree));
+            shell.lend(window, |host| {
+                let app = host.0.borrow();
+                let lent = app.core.as_ref().expect("core").borrow();
+                assert!(lent.tree().identity().ptr_eq(&tree), "the next loan works");
+            });
+            assert!(window.tree.identity().ptr_eq(&tree));
+            done.set(true);
+        })
+        .expect("run");
+    assert!(checked.get());
+}
+
+/// A host whose hand-over takes 30 ms, and that wants a turn in 100 ms.
+struct SlowHost {
+    shared: SharedHost,
+    passed: Rc<Cell<Duration>>,
+}
+
+impl ShellHost for SlowHost {
+    fn with_app<R>(&mut self, run: impl FnOnce(&mut WgpuApp) -> R) -> R {
+        self.shared.with_app(run)
+    }
+    fn settle(&mut self, _: WindowId, _: &mut dyn Platform) {
+        self.passed
+            .set(self.passed.get() + Duration::from_millis(30));
+    }
+    fn start(&mut self, _: WindowId) -> Result<(), MikuiError> {
+        Ok(())
+    }
+    fn event(&mut self, _: WindowId, _: &PlatformEvent, _: &mut bool) -> Result<(), MikuiError> {
+        Ok(())
+    }
+    fn waiting(&mut self) -> Option<Instant> {
+        self.with_app(|app| Some(app.clock.now() + Duration::from_millis(100)))
+    }
+    fn close(&mut self) {}
+    fn fail(&mut self, _: MikuiError) {}
+}
+
+#[test]
+fn a_slow_hand_over_does_not_put_off_the_next_turn() {
+    let passed = Rc::new(Cell::new(Duration::ZERO));
+    let shared = SharedHost::new();
+    let (start, time) = (Instant::now(), Rc::clone(&passed));
+    shared.0.borrow_mut().clock = Clock(Some(Rc::new(move || start + time.get())));
+    let mut shell = Shell::with_host(SlowHost { shared, passed });
+    let mut platform = TestPlatform::new();
+    platform.push_event(PlatformEvent::Waiting);
+    let fired = Rc::new(Cell::new(0));
+    let count = Rc::clone(&fired);
+    Application::new()
+        .window(Window::new().child(Text::new("hello")))
+        .run_on(&mut platform, move |mut context| match *context.event {
+            PlatformEvent::Waiting => shell.deliver(&mut context),
+            PlatformEvent::Timer(TICK) => count.set(count.get() + 1),
+            _ => {}
+        })
+        .expect("run");
+    assert_eq!(fired.get(), 1);
+    assert_eq!(platform.now(), Duration::from_millis(70));
 }
