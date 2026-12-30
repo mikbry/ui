@@ -767,6 +767,8 @@ fn in_reach<T>(
 /// subsumes position *and* the width the node was laid out against.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CacheKey {
+    // A button's popup opens without revising the button.
+    open: bool,
     // A direction change can leave both the descendant revision and
     // border box unchanged while moving its glyphs or children.
     rtl: bool,
@@ -854,6 +856,8 @@ pub struct WalkCache {
     last_device_pixel_ratio: f32,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
+    /// The triggers of the popovers that were open.
+    last_popovers: Vec<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
     /// from then on keeps the paint marks the next one needs.
     publishes: bool,
@@ -921,13 +925,41 @@ impl WalkCache {
             return;
         }
         for start in [self.last_hovered_node, hovered].into_iter().flatten() {
-            let mut next = Some(start);
-            while let Some(id) = next {
-                self.entries.remove(&id);
-                next = tree.get(id).and_then(|node| node.parent);
-            }
+            self.evict_path(tree, start);
         }
         self.last_hovered_node = hovered;
+    }
+
+    /// A popover's state is outside the tree: evict what holds a trigger
+    /// that opened or closed.
+    fn evict_popovers(
+        &mut self,
+        tree: &AppTree,
+        popovers: Option<&mikui_core::components::popover::Popovers>,
+    ) {
+        let open: Vec<_> = popovers
+            .into_iter()
+            .flat_map(|owner| owner.panels())
+            .map(|parts| parts.trigger)
+            .collect();
+        if self.last_popovers == open {
+            return;
+        }
+        for start in std::mem::replace(&mut self.last_popovers, open.clone())
+            .into_iter()
+            .chain(open)
+        {
+            self.evict_path(tree, start);
+        }
+    }
+
+    /// Drop the entries of a node and of its ancestors.
+    fn evict_path(&mut self, tree: &AppTree, start: NodeId) {
+        let mut next = Some(start);
+        while let Some(id) = next {
+            self.entries.remove(&id);
+            next = tree.get(id).and_then(|node| node.parent);
+        }
     }
 
     /// Evict every entry whose `NodeId` no longer resolves against `tree`
@@ -3828,6 +3860,7 @@ struct WalkLayout<'a> {
     text_measure: &'a WgpuLeafMeasure<'a>,
     labels: Option<&'a PreparedLabels<'a>>,
     selection: Option<&'a selection::TextSelectionFrame>,
+    popovers: Option<&'a mikui_core::components::popover::Popovers>,
 }
 
 impl<'a> WgpuLeafMeasure<'a> {
@@ -4220,6 +4253,7 @@ fn walk_app_tree_inner_with_snapshot(
         );
         cache.prune_removed(tree);
         cache.evict_hovered(tree, options.hovered_node);
+        cache.evict_popovers(tree, popovers);
         #[cfg(test)]
         if let Some(tape) = &mut cache.copy_probe {
             tape.retain(cache.entries.keys().copied().collect());
@@ -4306,6 +4340,7 @@ fn walk_app_tree_inner_with_snapshot(
                     text_measure: &measure,
                     labels,
                     selection: selected,
+                    popovers,
                 },
                 0.0,
                 &mut layouts,
@@ -4343,6 +4378,7 @@ fn walk_app_tree_inner_with_snapshot(
                         text_measure: &measure,
                         labels,
                         selection: selected,
+                        popovers,
                     },
                     rect,
                     &mut layouts,
@@ -4374,6 +4410,7 @@ fn walk_app_tree_inner_with_snapshot(
                 text_measure: &measure,
                 labels,
                 selection: selected,
+                popovers,
             },
             &mut layouts,
             &mut stats,
@@ -4472,6 +4509,7 @@ fn walk_app_tree_inner_with_snapshot(
                             text_measure: &measure,
                             labels,
                             selection: selected,
+                            popovers,
                         },
                         &mut layouts,
                         &mut stats,
@@ -4529,6 +4567,7 @@ fn walk_app_tree_inner_with_snapshot(
                         text_measure: &measure,
                         labels,
                         selection: selected,
+                        popovers,
                     },
                     rect,
                     &mut layouts,
@@ -4640,6 +4679,7 @@ fn walk_app_tree_inner_with_snapshot(
                     text_measure: &measure,
                     labels,
                     selection: selected,
+                    popovers,
                 },
                 rect,
                 &mut layouts,
@@ -4713,6 +4753,7 @@ fn walk_app_tree_inner_with_snapshot(
                     text_measure: &measure,
                     labels,
                     selection: selected,
+                    popovers,
                 },
                 &mut Vec::new(),
                 &mut stats,
@@ -4954,6 +4995,7 @@ fn walk_node_or_cached(
     };
 
     let key = CacheKey {
+        open: button_open(tree, layout.popovers, node.id),
         rtl: layout.geometry.is_rtl(node.id),
         subtree_revision,
         rect,
@@ -5364,6 +5406,7 @@ fn walk_node_dispatch(
                 b,
                 ctx,
                 layout.text_measure,
+                button_open(tree, layout.popovers, node.id),
                 rect,
                 layouts,
                 button_group::Edges::for_control(tree, node, layout.geometry),
@@ -5476,6 +5519,7 @@ fn walk_node_dispatch(
                     &button,
                     ctx,
                     layout.text_measure,
+                    button_open(tree, layout.popovers, node.id),
                     rect.unwrap_or_else(fallback_rect),
                     layouts,
                     button_group::Edges::default(),
@@ -8212,7 +8256,20 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
-    button_colors(theme, variant, size, input, false, false)
+    button_colors(theme, variant, size, input, false, false, false)
+}
+
+/// Whether the DOM would say `aria-expanded="true"` on this button.
+pub(crate) fn button_open(
+    tree: &AppTree,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    id: NodeId,
+) -> bool {
+    mikui_core::components::overlay::expanded(tree, id)
+        || popovers.is_some_and(|owner| owner.panels().any(|parts| parts.trigger == id))
+        || tree
+            .presentation::<mikui_core::components::element_command::ButtonState>(id)
+            .is_some_and(|state| state.expanded == Some(true))
 }
 
 pub(crate) fn button_colors(
@@ -8222,6 +8279,7 @@ pub(crate) fn button_colors(
     input: ButtonColorInput<'_>,
     grouped: bool,
     sized: bool,
+    expanded: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
@@ -8244,8 +8302,13 @@ pub(crate) fn button_colors(
         };
         let tokens = &theme.tokens;
         let mix = tokens.input_idle_fill_opacity;
-        let light = mikui_style::button::colors(variant, false, false);
-        let dark = mikui_style::button::colors(variant, true, false);
+        let mut light = mikui_style::button::colors(variant, false, false);
+        let mut dark = mikui_style::button::colors(variant, true, false);
+        if expanded {
+            for colors in [&mut light, &mut dark] {
+                (colors.idle, colors.hover) = (colors.expanded, colors.expanded_hover);
+            }
+        }
         let resolve = |light, dark| {
             crate::theme::recipe_color(light, tokens)
                 .lerp(crate::theme::recipe_color(dark, tokens), mix)
@@ -8450,7 +8513,7 @@ impl SizedButton {
                 .measure_sized_text(
                     label,
                     metrics.font_size,
-                    metrics.line_height,
+                    metrics.line_height_px(),
                     TextAlign::Start,
                     None,
                     if metrics.font_weight == 400 || style.font_normal {
@@ -8584,6 +8647,7 @@ fn render_button(
     button: &mikui_runtime::ButtonProps,
     ctx: &mut WgpuRenderCtx<'_>,
     measure: &WgpuLeafMeasure<'_>,
+    open: bool,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
@@ -8638,16 +8702,12 @@ fn render_button(
         },
         grouped,
         sized.is_some(),
+        open,
     );
     if let Some(parts) = &sized {
-        style.corner_radius = parts
-            .metrics
-            .radius_cap
-            .map_or(theme.tokens.spacing.radius_relaxed, |cap| {
-                theme.tokens.spacing.radius_card.min(cap as f32)
-            });
+        style.corner_radius = parts.metrics.radius_px(theme.tokens.spacing.radius_relaxed);
         style.label_style.font_size_px = parts.metrics.font_size;
-        style.label_style.line_height_px = parts.metrics.line_height;
+        style.label_style.line_height_px = parts.metrics.line_height_px();
     }
     if node.resolved.font_normal {
         style.label_style.weight = FontWeight::Regular;

@@ -1026,6 +1026,7 @@ fn resting_colours(
         input,
         false,
         true,
+        false,
     );
     (colours.1, colours.2)
 }

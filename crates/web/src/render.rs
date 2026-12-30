@@ -7276,7 +7276,6 @@ fn apply_sized_button_style(
     for (name, value) in [
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
-        ("line-height", metrics.line_height),
         ("gap", metrics.gap as f32),
         ("pad-start", metrics.padding_for(details.has_start()) as f32),
         ("pad-end", metrics.padding_for(details.has_end()) as f32),
@@ -7286,6 +7285,12 @@ fn apply_sized_button_style(
         ("underline-offset", button::UNDERLINE_OFFSET as f32),
     ] {
         style.set_property(&format!("--button-{name}"), &format!("{value}px"))?;
+    }
+    // Without the property the rule's `line-height` is the surrounding one.
+    if let mikui_style::element::Inheritable::Own(height) = metrics.line_height {
+        style.set_property("--button-line-height", &format!("{height}px"))?;
+    } else {
+        style.remove_property("--button-line-height")?;
     }
     style.set_property("--button-font-weight", &metrics.font_weight.to_string())?;
     style.set_property(
@@ -7297,13 +7302,15 @@ fn apply_sized_button_style(
     } else {
         style.remove_property("--button-width")?;
     }
-    if let Some(cap) = metrics.radius_cap {
-        style.set_property(
-            "--button-radius",
-            &format!("min(var(--radius-md, 6px), {cap}px)"),
-        )?;
-    } else {
+    let radius = metrics.radius;
+    if radius.factor == 1.0 && radius.max.is_none() {
         style.remove_property("--button-radius")?;
+    } else {
+        let scaled = format!("calc(var(--radius, 8px) * {})", radius.factor);
+        let value = radius
+            .max
+            .map_or(scaled.clone(), |max| format!("min({scaled}, {max}px)"));
+        style.set_property("--button-radius", &value)?;
     }
 
     let inline = size == "inline";
@@ -7326,12 +7333,16 @@ fn apply_sized_button_style(
         ] {
             recipe::set_color(&style, &format!("--button-{scheme}-{name}"), color, dark)?;
         }
+        // The stylesheet falls back to the idle and hover paint, so an open
+        // button says its own only where one of the two differs. It has one
+        // paint for both: the one at rest.
+        let differs = colors.expanded != colors.idle || colors.expanded_hover != colors.hover;
         for (name, color) in [
-            ("expanded-fill", colors.expanded.map(|paint| paint.fill)),
-            ("expanded-text", colors.expanded.map(|paint| paint.text)),
+            ("expanded-fill", colors.expanded.fill),
+            ("expanded-text", colors.expanded.text),
         ] {
             let property = format!("--button-{scheme}-{name}");
-            if let Some(color) = color {
+            if differs {
                 recipe::set_color(&style, &property, color, dark)?;
             } else {
                 style.remove_property(&property)?;

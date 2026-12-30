@@ -81,7 +81,7 @@ pub fn link(size: &str, active: bool, adjacent: bool) -> LinkRecipe {
         icon: metrics.icon,
         surface: Surface {
             fill: themed(light.idle.fill, dark.idle.fill),
-            radius: metrics.radius_cap.unwrap_or(10).min(10) as f32,
+            radius: metrics.radius_px(button::MEASURED_RADIUS),
             stroke: (active && metrics.border > 0).then_some((
                 themed(light.idle.border, dark.idle.border),
                 metrics.border as f32,

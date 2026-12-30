@@ -1410,6 +1410,7 @@ pub mod builtins {
                 },
                 false,
                 props["panel_size"].is_string(),
+                crate::walker::button_open(ctx.tree, None, node.id),
             );
             // With no idle border, or with the focus one, the fill stops
             // inside it.

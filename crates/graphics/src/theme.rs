@@ -189,6 +189,10 @@ fn oklch_to_color(oklch: Oklch) -> Color {
 }
 
 #[cfg(test)]
+#[path = "button_paint_tests.rs"]
+mod button_paint_tests;
+
+#[cfg(test)]
 mod oklch_to_color_tests {
     //! Anchors `oklch_to_color` against the exact hand-converted literals
     //! this module's pre-#549 `WgpuTheme::default()`/`examples/shadcn-parity`
