@@ -298,13 +298,15 @@ function differences(component, pane, theirs, ours) {
     else if (sameColor(want, got)) out.push(['placeholder color', 'the admitted difference', 'none: remove the exception']);
   };
   if (pane === 'dom') {
-    for (const name of ['size', 'weight', 'line', 'color']) check(name, theirs[name], ours[name]);
+    for (const name of ['size', 'weight', 'line', 'disabled', 'invalid']) check(name, theirs[name], ours[name]);
+    check('color', faded(theirs.color, theirs.fade), faded(ours.color, ours.fade));
     if (!OWN_RTL(component, theirs)) check('direction', theirs.direction, ours.direction);
-    if (theirs.caret && ours.caret && !file) check('caret', theirs.caret, ours.caret);
+    if (theirs.caret && ours.caret && !file) check('caret', faded(theirs.caret, theirs.fade), faded(ours.caret, ours.fade));
     if (theirs.placeholder && ours.placeholder && !file) {
       for (const name of ['size', 'weight', 'opacity'])
         check('placeholder ' + name, theirs.placeholder[name], ours.placeholder[name]);
-      placeholderColor(theirs.placeholder.color, ours.placeholder.color);
+      const seen = ({ placeholder, fade }) => faded(placeholder.color, placeholder.opacity * fade);
+      placeholderColor(seen(theirs), seen(ours));
     } else if (!file) check('placeholder', !!theirs.placeholder, !!ours.placeholder);
     return out;
   }
