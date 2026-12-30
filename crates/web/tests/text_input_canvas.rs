@@ -294,6 +294,70 @@ async fn a_field_in_a_right_to_left_page_is_typed_in_and_clicked_from_the_right(
 }
 
 #[wasm_bindgen_test]
+async fn a_number_field_refuses_what_a_number_input_refuses() {
+    let page = mount(
+        Mikui::new().child(
+            TextField::new("")
+                .kind(TextFieldKind::Number)
+                .accessible_name("Amount"),
+        ),
+    )
+    .await;
+    page.canvas.focus().unwrap();
+    let id = page.editors()[0];
+    page.press(id);
+    for (typed, code) in [("1", 49), ("a", 65), ("2", 50), (" ", 32)] {
+        key(&proxy(), typed, code, false);
+    }
+    assert_eq!(page.text(id), "12");
+    assert_eq!(value(&proxy()), "12");
+
+    // A paste or a tool writes the element.
+    set(&proxy(), "a3b12", 3);
+    input(&proxy(), false);
+    assert_eq!(page.text(id), "312");
+    assert_eq!(value(&proxy()), "312");
+    assert_eq!(caret(&proxy()), 1);
+    set(&proxy(), "312x", 4);
+    input(&proxy(), false);
+    assert_eq!(value(&proxy()), "312");
+}
+
+#[wasm_bindgen_test]
+async fn a_form_takes_only_a_number_from_a_number_field() {
+    // Optional, so only the text can stop the form.
+    for (text, sent) in [
+        ("", true),
+        ("12", true),
+        ("1,0", true),
+        ("-", false),
+        ("1-", false),
+        ("1.5", false),
+    ] {
+        let submits = Reports::default();
+        let count = submits.clone();
+        let form = Form::new(
+            View::new()
+                .child(TextField::new(text).kind(TextFieldKind::Number))
+                .child(Button::new("Send").submit()),
+        )
+        .on_submit(move || count.borrow_mut().push(String::new()));
+        let page = mount(Mikui::new().child(form)).await;
+        let button = page.handle.inspect(|tree, _| {
+            tree.nodes()
+                .find(|node| {
+                    mikui_core::headless::form::role(tree, node.id)
+                        == Some(mikui_core::headless::form::Role::Submit)
+                })
+                .unwrap()
+                .id
+        });
+        page.press(button);
+        assert_eq!(submits.borrow().len(), usize::from(sent), "{text:?}");
+    }
+}
+
+#[wasm_bindgen_test]
 async fn left_moves_forward_through_right_to_left_editors() {
     let page = mount(
         Mikui::new().child(

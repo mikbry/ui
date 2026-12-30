@@ -22,7 +22,16 @@ impl CanvasApp {
             };
             let input: web_sys::HtmlInputElement = el.unchecked_into();
             crate::render::configure_text_input(&input, field);
-            input.set_value(&field.value);
+            if field.kind == mikui_runtime::TextFieldKind::Number {
+                // Chrome takes a comma the user types for the point. Set from
+                // here, a text that is no number leaves the input empty.
+                input.set_value(&field.value.replace(',', "."));
+                if !field.value.is_empty() && input.value().is_empty() {
+                    return false;
+                }
+            } else {
+                input.set_value(&field.value);
+            }
             input.check_validity()
         }) {
             match result {

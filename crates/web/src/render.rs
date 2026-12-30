@@ -7582,7 +7582,9 @@ impl NativeEditor {
         };
         match (self, &node.kind) {
             (Self::Input(input, native), NodeKind::TextField(field)) => {
-                if native.read_value(input)? != field.value {
+                // Keep a text that is no number yet: a write would erase it.
+                let unfinished = native.is_number(input)? && input.validity().bad_input();
+                if !unfinished && native.read_value(input)? != field.value {
                     native.write_value(input, &field.value)?;
                 }
                 let selection =
@@ -7940,8 +7942,12 @@ impl NativeTextField {
     fn lacks_selection_api(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
         Ok(matches!(
             self.input_type.call0(input)?.as_string().as_deref(),
-            Some("email" | "time")
+            Some("email" | "number" | "time")
         ))
+    }
+
+    fn is_number(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
+        Ok(self.input_type.call0(input)?.as_string().as_deref() == Some("number"))
     }
 
     pub(crate) fn is_text(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
@@ -8214,6 +8220,14 @@ fn read_text_field(
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
     let input: &HtmlInputElement = target.unchecked_ref();
+    // A number input gives "" for a text that is no number, and for a value of
+    // the application that is none. Only the user's edit to a number, or to an
+    // empty input, is a change.
+    if native.is_number(input).unwrap_or(false)
+        && (event.type_() != "input" || input.validity().bad_input())
+    {
+        return None;
+    }
     let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
     else {
         return None;
@@ -8257,6 +8271,7 @@ pub(crate) fn configure_text_input(
         TextFieldKind::Search => "search",
         TextFieldKind::Url => "url",
         TextFieldKind::Tel => "tel",
+        TextFieldKind::Number => "number",
         TextFieldKind::File => "file",
     });
     if field.kind == TextFieldKind::Time {

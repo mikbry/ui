@@ -350,6 +350,14 @@ fn a_telephone_number_and_a_left_to_right_page_stay_at_the_left() {
 }
 
 #[test]
+fn a_number_follows_the_page() {
+    let field = TextField::new("-12").kind(TextFieldKind::Number);
+    let mut field = Field::of(Direction::Rtl, field);
+    let painted = field.at(3, None);
+    assert_eq!(painted.paint.text.base_direction, BaseDirection::Rtl);
+}
+
+#[test]
 fn a_field_in_a_group_is_right_to_left_and_a_file_field_is_left_alone() {
     let group =
         InputGroup::new(TextField::new("sk-...")).addon(InputGroupAlign::InlineStart, "https://");
