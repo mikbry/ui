@@ -192,12 +192,7 @@ impl<'a> AppKitHost<'a> {
     }
 
     fn draw(&mut self, hooks: &mut impl AppKitHooks) -> Result<(), MikuiError> {
-        let [w, h] = self
-            .window
-            .content_view()
-            .metrics()
-            .backing_size
-            .map(|size| size.round() as u32);
+        let [w, h] = self.backing_size();
         if self.window.is_occluded() || w == 0 || h == 0 {
             // Nothing can be shown, and the redraw stays requested. A command
             // still runs now, so that later input does not get ahead of it.
@@ -213,6 +208,56 @@ impl<'a> AppKitHost<'a> {
         if !fresh && !self.retry {
             return Ok(());
         }
+        self.render_frame(fresh, hooks, |host, hooks, present| {
+            host.turn(hooks, present)
+        })?;
+        Ok(())
+    }
+
+    /// The queued input, without a frame; [`Self::draw_frame`] must follow.
+    #[allow(dead_code)] // Only the next host of this window calls it.
+    pub(crate) fn apply_input(&mut self) -> Result<(), MikuiError> {
+        let dark = self.window.prefers_dark();
+        self.dark = Some(dark);
+        let dispatch = self.owner.resolve_action();
+        let mut changed = Ok(());
+        self.owner.apply(dispatch, |app| {
+            changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
+        });
+        changed
+    }
+
+    /// Draw and publish what the app holds. The caller has taken the redraw
+    /// request (`fresh`) and checked that the window can be seen and has a size.
+    #[allow(dead_code)] // Only the next host of this window calls it.
+    pub(crate) fn draw_frame(&mut self, fresh: bool) -> Result<AppKitFrame, MikuiError> {
+        self.render_frame(fresh, &mut NoHooks, |host, _, present| {
+            let frame = host.owner.frame(present);
+            host.owner.offer_commands();
+            (frame, Ok(()))
+        })
+    }
+
+    fn backing_size(&self) -> [u32; 2] {
+        self.window
+            .content_view()
+            .metrics()
+            .backing_size
+            .map(|size| size.round() as u32)
+    }
+
+    /// Render the frame that `build` makes, then settle its outcome.
+    fn render_frame<H: AppKitHooks>(
+        &mut self,
+        fresh: bool,
+        hooks: &mut H,
+        build: impl FnOnce(
+            &mut Self,
+            &mut H,
+            &mut dyn FnMut(&WgpuApp) -> bool,
+        ) -> (AppKitFrame, Result<(), MikuiError>),
+    ) -> Result<AppKitFrame, MikuiError> {
+        let [w, h] = self.backing_size();
         self.retry = false;
         if self.renderer.is_none() {
             self.renderer = Some(AppKitRenderer::for_appkit_in(
@@ -225,7 +270,7 @@ impl<'a> AppKitHost<'a> {
             renderer.resize(w, h);
         }
         let mut outcome = Ok(RenderOutcome::Skipped);
-        let (frame, changed) = self.turn(hooks, |app| {
+        let (frame, changed) = build(self, hooks, &mut |app| {
             #[cfg(feature = "slug")]
             {
                 renderer.set_slug_font(app.slug_font_id());
@@ -258,7 +303,7 @@ impl<'a> AppKitHost<'a> {
         }
         hooks.after_frame(self.window, frame.published);
         self.tell_graphics_lost();
-        Ok(())
+        Ok(frame)
     }
 
     /// A turn for a lost device, whatever the window's visibility: an old
@@ -311,13 +356,7 @@ impl<'a> AppKitHost<'a> {
         let frame = if !hooks.has_pending() {
             self.owner.redraw_with_input(
                 |app| {
-                    app.set_host_system_dark(dark);
-                    for snapshot in self.input.drain(..) {
-                        self.keyboard.apply(app, snapshot.as_ref());
-                    }
-                    changed = self
-                        .keyboard
-                        .drain_edits(app)
+                    changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard)
                         .and_then(|()| hooks.sync(app));
                 },
                 present,
@@ -340,6 +379,20 @@ impl<'a> AppKitHost<'a> {
         };
         (frame, changed)
     }
+}
+
+/// The input that no host change replaces: dark, the queued events, the edits.
+fn apply_queued(
+    app: &mut WgpuApp,
+    dark: bool,
+    input: &mut Vec<Option<AppKitInputSnapshot>>,
+    keyboard: &mut AppKitRetainedInput<'_>,
+) -> Result<(), MikuiError> {
+    app.set_host_system_dark(dark);
+    for snapshot in input.drain(..) {
+        keyboard.apply(app, snapshot.as_ref());
+    }
+    keyboard.drain_edits(app)
 }
 
 /// Launch the owned AppKit application for `app` and run until its window

@@ -398,13 +398,11 @@ mod cases {
             seen.borrow_mut().push(event.clone());
             match event {
                 PlatformEvent::Started => {
-                    platform.set_timer(Duration::from_millis(200), CLOSE);
-                    platform.set_timer(Duration::from_millis(210), DUE);
+                    // Both are due in the turn that closes the window.
+                    platform.set_timer(Duration::ZERO, CLOSE);
+                    platform.set_timer(Duration::ZERO, DUE);
                 }
-                PlatformEvent::Timer(CLOSE) => {
-                    thread::sleep(Duration::from_millis(50));
-                    platform.close_window(window);
-                }
+                PlatformEvent::Timer(CLOSE) => platform.close_window(window),
                 _ => {}
             }
             ControlFlow::Continue(())
