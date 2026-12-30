@@ -28,6 +28,24 @@ pub fn input_otp(
     focused: bool,
     theme: &WgpuTheme,
 ) -> f32 {
+    input_otp_in(
+        scene, origin, slot_size, value, length, focused, theme, false,
+    )
+}
+
+/// [`input_otp`], with the first slot at the right of a right-to-left code, as
+/// the page's flex row puts it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn input_otp_in(
+    scene: &mut Scene,
+    origin: Point,
+    slot_size: f32,
+    value: &str,
+    length: usize,
+    focused: bool,
+    theme: &WgpuTheme,
+    rtl: bool,
+) -> f32 {
     let filled: Vec<char> = value.chars().collect();
     let active_index = filled.len().min(length.saturating_sub(1));
     let label_style = TextStyle {
@@ -36,7 +54,8 @@ pub fn input_otp(
     };
 
     for slot in 0..length {
-        let x = origin.x + slot as f32 * (slot_size + SLOT_GAP_PX);
+        let place = if rtl { length - 1 - slot } else { slot };
+        let x = origin.x + place as f32 * (slot_size + SLOT_GAP_PX);
         let rect = Rect::new(Point::new(x, origin.y), Size::new(slot_size, slot_size));
         let is_active = focused && slot == active_index;
         scene.quad(Quad {

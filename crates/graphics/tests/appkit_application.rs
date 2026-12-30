@@ -39,10 +39,11 @@ mod cases {
     use mikui_core::error::MikuiError;
     use mikui_core::geometry::Size;
     use mikui_core::platform::{PlatformEvent, PlatformHost, ShareRequest, TimerToken};
+    use mikui_graphics::appkit::AppKitTextWindow;
     use mikui_graphics::{__debug_run_application_on_appkit, DebugApp};
-    use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitWindow};
+    use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitEvent, AppKitWindow};
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
-    use mikui_runtime::{NodeId, NodeKind};
+    use mikui_runtime::{NodeId, NodeKind, TextFieldKind};
 
     use super::visible::{placed, report_visible, Bool, COVERED, UNPLACED};
 
@@ -77,6 +78,14 @@ mod cases {
         ("a_task_woken_by_a_thread_draws_without_input", task),
         ("an_idle_window_runs_no_view_and_draws_no_frame", idle),
         ("two_quick_keys_both_reach_a_field_bound_to_a_state", typing),
+        (
+            "a_number_field_deletes_and_composes_after_a_refused_letter",
+            number,
+        ),
+        (
+            "a_number_field_in_a_text_window_keeps_what_the_tree_shows",
+            number_in_text_window,
+        ),
         (
             "keys_typed_into_a_covered_window_arrive_when_it_shows",
             covered,
@@ -465,6 +474,203 @@ mod cases {
             }
         });
         assert_eq!(*changes.borrow(), ["ab"]);
+    }
+
+    fn post(window: &AppKitWindow, keys: &[(u16, &str)]) {
+        for &(code, text) in keys {
+            window.__debug_post_key(code, text);
+        }
+    }
+
+    fn number_value(nodes: &mikui_runtime::AppTree) -> String {
+        nodes
+            .nodes()
+            .find_map(|node| match &node.kind {
+                NodeKind::TextField(field) => Some(field.value.clone()),
+                _ => None,
+            })
+            .expect("a field")
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Range(usize, usize);
+
+    /// The first responder of `window`: the text input view of the field.
+    unsafe fn input_view(window: &AppKitWindow) -> Id {
+        let get: unsafe extern "C" fn(Id, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        get(window.as_raw().as_ptr(), selector(c"firstResponder"))
+    }
+
+    /// The text that input methods read from the view.
+    fn native_document(window: &AppKitWindow) -> String {
+        // SAFETY: an open window with a focused field, and each message has the
+        // signature it is sent with.
+        unsafe {
+            let send = objc_msgSend as *const ();
+            let part: unsafe extern "C" fn(Id, Id, Range, *mut Range) -> Id =
+                std::mem::transmute(send);
+            let mut actual = Range(0, 0);
+            let name = selector(c"attributedSubstringForProposedRange:actualRange:");
+            let attributed = part(input_view(window), name, Range(0, 100), &mut actual);
+            if attributed.is_null() {
+                return String::new();
+            }
+            let get: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(send);
+            let text = get(attributed, selector(c"string"));
+            let utf8 = get(text, selector(c"UTF8String"));
+            CStr::from_ptr(utf8.cast()).to_string_lossy().into_owned()
+        }
+    }
+
+    /// What an input method does to the view: mark `text`, or commit it.
+    fn compose(window: &AppKitWindow, text: &str, commit: bool) {
+        let text = std::ffi::CString::new(text).unwrap();
+        // SAFETY: as in `native_document`.
+        unsafe {
+            let send = objc_msgSend as *const ();
+            let string: unsafe extern "C" fn(Id, Id, *const c_char) -> Id =
+                std::mem::transmute(send);
+            let text = string(
+                objc_getClass(c"NSString".as_ptr()),
+                selector(c"stringWithUTF8String:"),
+                text.as_ptr(),
+            );
+            let view = input_view(window);
+            let none = Range(isize::MAX as usize, 0);
+            if commit {
+                let insert: unsafe extern "C" fn(Id, Id, Id, Range) = std::mem::transmute(send);
+                insert(view, selector(c"insertText:replacementRange:"), text, none);
+            } else {
+                let mark: unsafe extern "C" fn(Id, Id, Id, Range, Range) =
+                    std::mem::transmute(send);
+                let name = selector(c"setMarkedText:selectedRange:replacementRange:");
+                mark(view, name, text, Range(1, 0), none);
+            }
+        }
+    }
+
+    /// The steps after the field has the focus. Each checks the texts of the
+    /// tree and of the native document, then acts.
+    fn number_step(window: &AppKitWindow, step: usize, value: &str) -> bool {
+        let check = |tree: &str, native: &str, what: &str| {
+            let found = (value.to_owned(), native_document(window));
+            assert_eq!(found, (tree.to_owned(), native.to_owned()), "{what}");
+        };
+        match step {
+            // The letter is refused.
+            0 => post(window, &[(18, "1"), (19, "2"), (0, "a")]),
+            1 => {
+                check("12", "12", "12a");
+                post(window, &[(51, "\u{7f}")]);
+            }
+            2 => {
+                check("1", "1", "Backspace");
+                // A full-width digit is taken as its ASCII form.
+                post(window, &[(18, "１")]);
+            }
+            3 => {
+                check("11", "11", "a full-width digit");
+                compose(window, "に", false);
+            }
+            4 => {
+                check("11", "11に", "composing after it");
+                compose(window, "2", true);
+            }
+            5 => {
+                check("112", "112", "the commit");
+                // The last key is typed before the letter's refusal is seen.
+                post(window, &[(18, "1"), (0, "a"), (19, "2")]);
+            }
+            6 => {
+                check("11212", "11212", "keys behind a refused letter");
+                // Two edits before the app takes either. The second was made
+                // on the text with the letter, and is dropped.
+                compose(window, "a", true);
+                compose(window, "2", true);
+            }
+            7 => {
+                check("11212", "11212", "an edit behind a refused one");
+                post(window, &[(20, "3")]);
+            }
+            _ => {
+                check("112123", "112123", "the next key");
+                return true;
+            }
+        }
+        false
+    }
+
+    fn number() {
+        const STEP: TimerToken = TimerToken::new(103);
+        let application = Application::new();
+        let text = application.state(String::new());
+        let application = application.window(Window::new().view(move |_| {
+            TextField::new("")
+                .kind(TextFieldKind::Number)
+                .value(text.get())
+                .on_change(move |new| text.set(new))
+        }));
+        let mut step = 0;
+        let done = Rc::new(Cell::new(false));
+        let finished = Rc::clone(&done);
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                seen.click("TextField");
+                seen.after(SETTLE, STEP);
+            } else if seen.timer(STEP) {
+                let id = seen.context.shared.window_ids()[0];
+                let value = number_value(&seen.context.windows.get_mut(id).expect("open").tree);
+                if number_step(seen.window, step, &value) {
+                    finished.set(true);
+                    seen.window.close();
+                } else {
+                    step += 1;
+                    seen.after(SETTLE, STEP);
+                }
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn number_in_text_window() {
+        let loop_ = AppKitApplication::launch().expect("an application");
+        let window = AppKitWindow::new("Number", [100.0, 100.0], [320.0, 200.0]);
+        window.__debug_assume_shown();
+        report_visible(&window);
+        let field = TextField::new("").kind(TextFieldKind::Number);
+        let tree = Mikui::new().child(field).into_parts().0;
+        let mut host = AppKitTextWindow::new(&window, tree, 1.0);
+        let (mut drawn, mut step, mut done) = (false, 0, false);
+        let mut due = Instant::now() + SETTLE;
+        window.request_redraw();
+        window.wake_after(SETTLE);
+        loop_.run(&window, |event| {
+            let idle = matches!(event, AppKitEvent::BeforeWaiting);
+            drawn |= host.handle(event).expect("handled");
+            if !idle || Instant::now() < due {
+                return;
+            }
+            if !drawn {
+                std::process::exit(SKIPPED);
+            }
+            if step == 0 {
+                // Tab gives the field the focus.
+                post(&window, &[(48, "\t")]);
+            } else if number_step(&window, step - 1, &number_value(host.tree())) {
+                done = true;
+                window.close();
+                return;
+            }
+            step += 1;
+            due = Instant::now() + SETTLE;
+            window.wake_after(SETTLE);
+        });
+        assert!(done, "closed at step {step}");
+        // AppKit's observers of a window that was reported visible do not
+        // survive its release: the process ends first.
+        std::process::exit(0);
     }
 
     fn covered() {

@@ -26,6 +26,7 @@ web-sys = { workspace = true, features = [
     # `Element::children()` for Table column planning and Tabs panel traversal.
     "HtmlCollection",
     "HtmlInputElement",
+    "ValidityState",
     "HtmlTextAreaElement",
     "HtmlButtonElement",
     # `Element::query_selector_all` for Tabs focusability and Disclosure tests.

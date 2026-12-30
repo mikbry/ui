@@ -41,6 +41,7 @@ pub(crate) struct TextBox {
     pub line_height: f32,
     pub align: TextAlign,
     pub weight: FontWeight,
+    pub base_direction: crate::types::BaseDirection,
     pub faces: TextFaces,
     /// A text with no underline or shimmer: it is laid out as its plain
     /// primitive would be drawn.
@@ -101,6 +102,7 @@ impl TextBox {
             line_height_px: line_height,
             align: map_align(self.align),
             max_lines: Some(line_budget(self.rect.size.height, line_height)),
+            base_direction: self.base_direction,
             ..LayoutSpec::default()
         }
     }

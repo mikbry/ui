@@ -452,6 +452,14 @@ pub enum TextFieldKind {
     Search,
     Url,
     Tel,
+    /// A number. Typed and pasted text loses what a browser's number input
+    /// refuses (see [`AppTree::number_edit`]).
+    ///
+    /// In the DOM the browser does the work: while the text is not a number,
+    /// no change is reported and the application keeps its last value. The
+    /// canvas and native windows hold and report the text as typed, such as
+    /// `1-` or `1,5`, and have no step arrows or keys.
+    Number,
     /// Selection is owned by a platform picker. Hosts must never assign a file path.
     File,
 }
@@ -2692,6 +2700,15 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
+        // A composing text is filtered when it ends.
+        let number = (!self.is_composing(id))
+            .then(|| self.number_edit(id, value, caret, anchor))
+            .flatten();
+        let (value, caret, anchor) = number
+            .as_ref()
+            .map_or((value, caret, anchor), |(value, caret, anchor)| {
+                (value.as_str(), *caret, *anchor)
+            });
         // Made read-only meanwhile: refusing would lose the composed text.
         if !self.is_composing(id) && self.refuses_text(id, value) {
             return false;
@@ -3557,6 +3574,8 @@ impl std::fmt::Debug for AppTree {
 
 #[path = "tree_composition.rs"]
 mod composition;
+#[path = "tree_number.rs"]
+mod tree_number;
 use composition::Composition;
 pub use composition::HeldText;
 

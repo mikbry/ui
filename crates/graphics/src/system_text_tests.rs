@@ -149,6 +149,7 @@ impl Painter {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(width, size * 2.0)),
             content: content.to_owned(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: FontFaceId(0),
                 font_size_px: size,
                 line_height_px: size * 1.5,

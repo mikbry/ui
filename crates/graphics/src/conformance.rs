@@ -468,7 +468,7 @@ fn to_rgba(color: Color) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::DISABLED_ALPHA_FACTOR;
+    use crate::components::DISABLED_CSS_ALPHA_FACTOR;
     use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, View};
     use mikui_core::headless::{ButtonVariant, TextVariant};
     use mikui_text::BitmapTextSystem;
@@ -984,7 +984,7 @@ mod tests {
                 theme
                     .tokens
                     .muted_foreground
-                    .multiply_alpha(DISABLED_ALPHA_FACTOR)
+                    .multiply_alpha(DISABLED_CSS_ALPHA_FACTOR)
             )),
             "a disabled TextField's placeholder is alpha-dimmed, not backdrop-composited"
         );

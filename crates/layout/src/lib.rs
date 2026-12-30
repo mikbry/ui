@@ -2172,6 +2172,7 @@ mod tests {
         ) -> Measured {
             let font_size_px = 16.0;
             let spec = LayoutSpec {
+                base_direction: Default::default(),
                 font_id: FontId::BITMAP,
                 font_generation: 0,
                 font_size_px,

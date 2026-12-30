@@ -214,6 +214,7 @@ pub(super) fn wrap_bidi_label(
     source: &str,
     size_px: f32,
     candidates: &[FontId],
+    direction: ParagraphDirection,
     max_width_px: f32,
 ) -> Result<WrappedBidiPlan, ShapeError> {
     wrap_bidi_text(
@@ -221,7 +222,7 @@ pub(super) fn wrap_bidi_label(
         source,
         size_px,
         candidates,
-        ParagraphDirection::Auto,
+        direction,
         max_width_px,
         true,
     )

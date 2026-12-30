@@ -92,6 +92,7 @@ fn block_start() -> FieldGroup {
                 "Textarea",
                 InputGroup::textarea(
                     Textarea::new("")
+                        .class("font-mono text-sm")
                         .id("block-start-textarea")
                         .placeholder("console.log('Hello, world!');"),
                 )

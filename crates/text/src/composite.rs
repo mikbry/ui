@@ -44,6 +44,7 @@ use std::sync::Arc;
 use crate::bitmap::{
     bitmap_scale, BitmapTextSystem, BITMAP_FAMILY, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX,
 };
+use crate::directed::Directed;
 use crate::font_id::{FontId, FontIdAllocator};
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::{apply_transform, SfntError, SfntFace};
@@ -230,6 +231,7 @@ pub(crate) trait FontProvider: Send + Sync + 'static {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        directed: Option<&Directed>,
         resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun>;
 
@@ -351,6 +353,13 @@ fn drawn(shaped: &[Shaped], plain: &[Shaped], at: usize, kept: &Range<usize>) ->
     }
 }
 
+/// The level of the character `at`, if it reads left to right. A ligature or a
+/// kerned pair stands only in one such level.
+fn even_level(directed: Option<&Directed>, at: usize) -> Option<u8> {
+    let level = directed.map_or(0, |directed| directed.level(at));
+    level.is_multiple_of(2).then_some(level)
+}
+
 /// Replace each run of one face's Latin glyphs by its ligatures. The other
 /// characters of a ligature keep an empty glyph, so every character still has
 /// its own advance, as a browser's caret does.
@@ -359,10 +368,11 @@ fn ligate(
     shaped: &mut [Shaped],
     spec: &LayoutSpec,
     resolver: &crate::fallback::Resolver<'_>,
+    directed: Option<&Directed>,
 ) {
     let joins = |shaped: &[Shaped], i: usize| {
         let latin = matches!(chars[i], ' '..='\u{36f}' | '\u{1e00}'..='\u{206f}');
-        latin && shaped[i].is_slug
+        latin && shaped[i].is_slug && even_level(directed, i).is_some()
     };
     let mut start = 0;
     while start < chars.len() {
@@ -372,7 +382,11 @@ fn ligate(
         }
         let target = shaped[start].target;
         let mut end = start + 1;
-        while end < chars.len() && joins(shaped, end) && shaped[end].target == target {
+        while end < chars.len()
+            && joins(shaped, end)
+            && shaped[end].target == target
+            && even_level(directed, end) == even_level(directed, start)
+        {
             end += 1;
         }
         let face = resolver
@@ -442,9 +456,14 @@ impl SfntProvider {
         seconds: impl Iterator<Item = usize>,
         spec: &LayoutSpec,
         resolver: &crate::fallback::Resolver<'_>,
+        directed: Option<&Directed>,
     ) {
         for i in seconds {
             if chars[i - 1] == '\n' || chars[i] == '\n' {
+                continue;
+            }
+            let level = even_level(directed, i);
+            if level.is_none() || level != even_level(directed, i - 1) {
                 continue;
             }
             // No pair lies inside a ligature.
@@ -698,6 +717,7 @@ impl FontProvider for SfntProvider {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        directed: Option<&Directed>,
         resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun> {
         let upem = self.face.units_per_em() as f32;
@@ -749,6 +769,17 @@ impl FontProvider for SfntProvider {
             .map(|&ch| self.classify(ch, spec, resolver, bmp_advance))
             .collect();
 
+        // L4: a right to left character can have a mirrored form.
+        if let Some(directed) = directed {
+            for (at, (&ch, glyph)) in chars.iter().zip(&mut shaped).enumerate() {
+                if let Some(mirrored) = crate::bidi::l4_mirror(ch, directed.level(at)) {
+                    *glyph = Shaped {
+                        fallback_char: Some(mirrored),
+                        ..self.classify(mirrored, spec, resolver, bmp_advance)
+                    };
+                }
+            }
+        }
         // Ligatures first, then kerning on the glyphs that result; `plain`
         // keeps the letters for a ligature that a break cuts. Skipped across
         // a `'\n'`: a hard line break never leaves two glyphs adjacent.
@@ -760,12 +791,19 @@ impl FontProvider for SfntProvider {
         // wrapping and kerning mutually dependent, and the visual effect of
         // one extra/missing kern pixel at a line break is negligible.
         let mut plain = shaped.clone();
-        ligate(&chars, &mut shaped, spec, resolver);
+        ligate(&chars, &mut shaped, spec, resolver, directed);
         // The search for a pair is most of the work on a long text, so `plain`
         // gets it only where it is read: at the letters of a ligature.
         let letters = (1..chars.len()).filter(|&i| shaped[i - 1].ligature.is_some());
-        self.kern(&chars, &mut plain, letters, spec, resolver);
-        self.kern(&chars, &mut shaped, 1..chars.len(), spec, resolver);
+        self.kern(&chars, &mut plain, letters, spec, resolver, directed);
+        self.kern(
+            &chars,
+            &mut shaped,
+            1..chars.len(),
+            spec,
+            resolver,
+            directed,
+        );
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
         let (line_ranges, truncated) = crate::wrap::wrap_line_dependent(
@@ -778,7 +816,9 @@ impl FontProvider for SfntProvider {
 
         let mut runs: Vec<PendingRun> = Vec::new();
         for (line_index, range) in line_ranges.into_iter().enumerate() {
-            let line_glyphs: Vec<(u32, Shaped)> = if truncated && line_index == last_line_index {
+            let first = range.start;
+            let mut line_glyphs: Vec<(u32, Shaped)> = if truncated && line_index == last_line_index
+            {
                 self.ellipsize_range(
                     &chars,
                     &shaped,
@@ -795,6 +835,14 @@ impl FontProvider for SfntProvider {
                     .map(|i| (i as u32, drawn(&shaped, &plain, i, &range)))
                     .collect()
             };
+
+            if let Some(directed) = directed.filter(|_| !line_glyphs.is_empty()) {
+                let kept = line_glyphs
+                    .iter()
+                    .filter(|(cluster, _)| (*cluster as usize) < chars.len())
+                    .count();
+                line_glyphs = directed.reorder(first, kept, &line_glyphs);
+            }
 
             let line_width: f32 = line_glyphs.iter().map(|(_, s)| s.advance_px).sum();
             // Alignment only applies against a bounded width — unbounded text
@@ -1089,10 +1137,19 @@ impl CompositeTextSystem {
         }
         // The regular path first: it has asked for every character already,
         // so covered text costs nothing more.
-        let (runs, lacking) = self.routed_layout(text, spec, max_width_px);
-        match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
-            Some((runs, clusters)) => (runs, Some(clusters)),
-            None => (runs, None),
+        let directed = Directed::of(text, spec.base_direction);
+        let (runs, lacking) = self.routed_layout(text, spec, max_width_px, directed.as_ref());
+        let (runs, clusters) =
+            match crate::system_layout::layout(self, text, spec, max_width_px, lacking) {
+                Some((runs, clusters)) => (runs, Some(clusters)),
+                None => (runs, None),
+            };
+        match directed {
+            Some(directed) => {
+                let clusters = directed.clusters(&runs, clusters);
+                (runs, Some(clusters))
+            }
+            None => (runs, clusters),
         }
     }
 
@@ -1356,6 +1413,7 @@ impl CompositeTextSystem {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        directed: Option<&Directed>,
     ) -> (Vec<LayoutRun>, bool) {
         // Reverse-map the public FontId to its owning provider + local face.
         // layout is infallible: an unknown id — which the FontId opacity (#61)
@@ -1382,8 +1440,8 @@ impl CompositeTextSystem {
         // Hand the provider its private local id; the spec still carries the
         // public id, which the provider ignores for identity.
         let resolver = crate::fallback::Resolver::new(self);
-        let routed =
-            self.providers[provider_id.0].layout_local(local, text, spec, max_width_px, &resolver);
+        let provider = &self.providers[provider_id.0];
+        let routed = provider.layout_local(local, text, spec, max_width_px, directed, &resolver);
 
         // Apply each run's routing discriminator. `Primary` runs adopt the
         // selected face; `Fallback` runs KEEP their target so a mixed
@@ -1499,12 +1557,28 @@ impl TextSystem for CompositeTextSystem {
         #[cfg(feature = "opentype-shaping")]
         if let Some(cache) = &self.bidi_labels {
             if cache.layout(self, source, base, None).is_some() {
-                if let Some(shaped) = cache.layout_parts(self, source, parts) {
+                if let Some(shaped) = cache.layout_parts(self, source, base.base_direction, parts) {
                     return Some(shaped);
                 }
             }
         }
-        crate::system_layout::layout_parts(self, source, base, parts)
+        if let Some(shaped) = crate::system_layout::layout_parts(self, source, base, parts) {
+            return Some(shaped);
+        }
+        // With a given direction a part has the levels of its source.
+        let whole = Directed::of(source, base.base_direction)?;
+        Some(
+            parts
+                .iter()
+                .map(|(range, spec)| {
+                    let text = &source[range.clone()];
+                    let directed = whole.part(range.clone());
+                    let (runs, _) = self.routed_layout(text, spec, None, Some(&directed));
+                    let clusters = directed.clusters(&runs, None);
+                    (runs, clusters)
+                })
+                .collect(),
+        )
     }
 
     fn attach_system_fonts(&self, provider: Arc<dyn SystemFonts>) {
@@ -1633,11 +1707,13 @@ impl FontProvider for BitmapProvider {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        directed: Option<&Directed>,
         _resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun> {
         // The bitmap face has exactly one lane, so every run is Primary.
+        let shaped = self.inner.prepare(text, spec);
         self.inner
-            .layout(text, spec, max_width_px)
+            .wrap_directed(&shaped, max_width_px, directed)
             .into_iter()
             .map(|run| RoutedLayoutRun {
                 routing: RoutedRun::Primary,
@@ -1729,6 +1805,7 @@ mod tests {
             text: &str,
             spec: &LayoutSpec,
             _max_width_px: Option<f32>,
+            _directed: Option<&Directed>,
             _resolver: &crate::fallback::Resolver<'_>,
         ) -> Vec<RoutedLayoutRun> {
             // Emit one Primary run with a deliberately wrong render class; the
@@ -1812,6 +1889,7 @@ mod tests {
             text: &str,
             spec: &LayoutSpec,
             _max_width_px: Option<f32>,
+            _directed: Option<&Directed>,
             _resolver: &crate::fallback::Resolver<'_>,
         ) -> Vec<RoutedLayoutRun> {
             // One run per char: the unsupported `fallback_char` routes to the

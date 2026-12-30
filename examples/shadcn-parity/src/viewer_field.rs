@@ -9,7 +9,11 @@ use mikui_core::components::{
 };
 use mikui_core::headless::ButtonVariant;
 
-use super::{viewer_button::button, viewer_rows::Rows, viewer_rtl::localized};
+use super::{
+    viewer_button::button,
+    viewer_rows::Rows,
+    viewer_rtl::{centered, localized},
+};
 
 struct CheckoutCopy {
     payment: &'static str,
@@ -381,9 +385,7 @@ fn rtl() -> View {
             "en" => &ENGLISH,
             _ => &ARABIC,
         };
-        View::new()
-            .class("w-full flex flex-col items-center")
-            .child(checkout(copy, "-rtl"))
+        centered(checkout(copy, "-rtl"))
     })
 }
 

@@ -188,6 +188,9 @@ pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererR
 #[doc(hidden)]
 pub use components::accordion::paint_chevron as paint_disclosure_chevron;
 pub use components::chart::point_at as chart_point_at;
+/// Where a field's line starts, for a host that paints a field's text itself.
+#[doc(hidden)]
+pub use components::line_left;
 
 /// The colour a shared [`mikui_style::element::Paint`] has in `theme`, for a
 /// host that paints a part of a control itself.
@@ -201,6 +204,12 @@ pub fn paint_color(paint: mikui_style::element::Paint, theme: &WgpuTheme) -> Col
 #[doc(hidden)]
 pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
     theme::css_neutral_fill(fill, backdrop, space)
+}
+
+/// [`css_fill`] for text, whose shader blends as CSS does itself.
+#[doc(hidden)]
+pub fn css_text(text: Color, backdrop: Color, space: BlendSpace) -> Color {
+    theme::text_for_backdrop(text, backdrop, space)
 }
 #[cfg(winit_shell)]
 #[doc(hidden)]
@@ -253,10 +262,16 @@ pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
 #[doc(hidden)]
+pub use walker::arrow_moves_back;
+#[doc(hidden)]
+pub use walker::covered_field_style;
+#[doc(hidden)]
 pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 #[doc(hidden)]
 pub use walker::view_rounded_clip;
+#[doc(hidden)]
+pub use walker::FieldPaint;
 pub use walker::{
     painted_rect, preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
     walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,
@@ -317,6 +332,7 @@ pub(crate) mod editor_line_tests;
 mod system_text_tests;
 
 // Low-level types
+pub use types::BaseDirection;
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
     Constraints, CornerRadii, Element, FontFaceId, FontWeight, GlyphKey, GlyphPlacement,

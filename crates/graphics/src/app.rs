@@ -91,6 +91,8 @@ mod renderer_added_tests;
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
 mod retirement;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rtl_arrow_tests;
 #[cfg(native_shell)]
 pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -7949,6 +7951,8 @@ impl WgpuApp {
         logical_key: Option<&Key>,
         text: Option<&str>,
     ) -> bool {
+        use mikui_core::components::view_input::{EditorInput, EditorProjection};
+
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -7965,11 +7969,34 @@ impl WgpuApp {
             return false;
         };
 
+        // A one-time code moves by slot, with its own rule for the direction.
+        if let PhysicalKey::Code(arrow @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) = physical_key
+        {
+            let input = EditorInput::Arrow {
+                left: arrow == KeyCode::ArrowLeft,
+                extend: self.shift_held,
+            };
+            let moved = !self.ctrl_held
+                && !self.cmd_held
+                && EditorProjection::edit(core.borrow_mut().tree_mut(), id, input);
+            if moved {
+                self.fire_action_reports();
+                self.restart_caret_blink();
+                return true;
+            }
+        }
+
         let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
         let extend = self.shift_held;
         match physical_key {
-            PhysicalKey::Code(KeyCode::ArrowLeft) => state.move_left(extend),
-            PhysicalKey::Code(KeyCode::ArrowRight) => state.move_right(extend),
+            PhysicalKey::Code(arrow @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) => {
+                let left = arrow == KeyCode::ArrowLeft;
+                if crate::walker::arrow_moves_back(core.borrow().tree(), id, left, extend) {
+                    state.move_left(extend)
+                } else {
+                    state.move_right(extend)
+                }
+            }
             PhysicalKey::Code(KeyCode::Home) => state.move_home(extend),
             PhysicalKey::Code(KeyCode::End) => state.move_end(extend),
             PhysicalKey::Code(KeyCode::Backspace) => state.backspace(),
@@ -8687,8 +8714,14 @@ impl WgpuApp {
             .with_preferred_column(preferred_column);
         let extend = self.shift_held;
         match physical_key {
-            PhysicalKey::Code(KeyCode::ArrowLeft) => state.move_left(extend),
-            PhysicalKey::Code(KeyCode::ArrowRight) => state.move_right(extend),
+            PhysicalKey::Code(arrow @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) => {
+                let left = arrow == KeyCode::ArrowLeft;
+                if crate::walker::arrow_moves_back(core.borrow().tree(), id, left, extend) {
+                    state.move_left(extend)
+                } else {
+                    state.move_right(extend)
+                }
+            }
             PhysicalKey::Code(KeyCode::ArrowUp) => state.move_up(extend),
             PhysicalKey::Code(KeyCode::ArrowDown) => state.move_down(extend),
             PhysicalKey::Code(KeyCode::Home) => state.move_home(extend),

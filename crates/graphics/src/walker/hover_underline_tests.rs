@@ -71,6 +71,7 @@ fn visual_lines(content: &str, text: &Text) -> Vec<(f32, f32, f32)> {
         line_height_px: text.style.line_height_px,
         align: crate::tessellation::map_align(text.style.align),
         max_lines: Some((text.rect.size.height / text.style.line_height_px).floor() as usize),
+        base_direction: text.style.base_direction,
         ..LayoutSpec::default()
     };
     let chars: Vec<char> = content.chars().collect();
@@ -365,6 +366,7 @@ fn a_trigger_line_follows_the_registered_medium_face() {
         font_id: face,
         font_size_px: text.style.font_size_px,
         line_height_px: text.style.line_height_px,
+        base_direction: text.style.base_direction,
         ..LayoutSpec::default()
     };
     let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));

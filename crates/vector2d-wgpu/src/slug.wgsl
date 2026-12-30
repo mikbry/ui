@@ -449,11 +449,13 @@ fn slug_paint(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
 // into a target that blends in linear light. A glyph marked
 // `TEXT_COVERAGE_FLAG` then has its coverage reshaped by
 // `text_coverage_curve`; vector paths, icons and shapes never carry the flag.
+// The curve takes coverage and the colour's alpha as one: a browser blends their
+// product, so translucent text is right where a glyph covers a pixel whole too.
 fn slug_color(g: Glyph, sample: vec2<f32>, text_curve: bool) -> vec4<f32> {
     let pixels_per_em = vec2<f32>(1.0) / max(fwidth(sample), vec2<f32>(1e-6));
     var outer = slug_coverage(g, sample, pixels_per_em).value;
     if (text_curve && (g.fill_rule & TEXT_COVERAGE_FLAG) != 0u) {
-        outer = text_coverage_curve(outer, g.color.rgb);
+        return vec4<f32>(g.color.rgb, text_coverage_curve(outer * g.color.a, g.color.rgb));
     }
     if (outer <= 0.0) {
         return vec4<f32>(0.0);

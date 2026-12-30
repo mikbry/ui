@@ -666,6 +666,7 @@ fn cached_triangle_runs_are_not_shared_between_the_two_paths() {
         rect: Rect::new(Point::new(8.0, 8.0), Size::new(100.0, 20.0)),
         content: "under".into(),
         style: TextStyle {
+            base_direction: Default::default(),
             font: crate::types::FontFaceId(0),
             font_size_px: 14.0,
             line_height_px: 18.0,

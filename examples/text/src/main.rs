@@ -103,6 +103,7 @@ fn build_scene() -> mikui_graphics::Scene {
             color: Color::rgb(0.85, 0.85, 0.85),
             align: TextAlign::Start,
             weight: FontWeight::Regular,
+            base_direction: Default::default(),
         },
     });
     scene

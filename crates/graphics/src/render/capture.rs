@@ -1090,6 +1090,7 @@ mod tests {
                 stroke: Color::rgba(0.0, 0.0, 0.0, 0.0),
                 text_color,
                 text_style: TextStyle {
+                    base_direction: Default::default(),
                     font: FontFaceId(font_id.raw()),
                     font_size_px: 32.0,
                     line_height_px: 36.0,

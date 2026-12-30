@@ -4,7 +4,7 @@
 
 use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui, Text, View};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
-use mikui_runtime::NodeId;
+use mikui_runtime::{Direction, NodeId};
 use mikui_web::canvas::{mount, CanvasHandle};
 use serde_json::{json, Value};
 use std::{cell::RefCell, rc::Rc};
@@ -531,4 +531,75 @@ async fn a_short_list_scrolls_to_every_row_below_a_group_heading() {
         combo.grouped_item(format!("Group {at}"), format!("Item {at}"))
     });
     every_row_comes_into_view(combo, 65).await;
+}
+
+/// Where `text` is painted in one piece.
+fn painted(screen: &Screen, text: &str) -> (f64, f64, f64) {
+    let texts: Value = serde_json::from_str(&screen.handle.debug_texts()).unwrap();
+    let found = texts.as_array().unwrap().iter();
+    let found = found
+        .rev()
+        .find(|t| t["text"] == text)
+        .unwrap_or_else(|| panic!("{text} not in {texts}"));
+    let line = &found["lines"][0];
+    let at = |i: usize| line[i].as_f64().unwrap();
+    (at(1), at(2), found["y"].as_f64().unwrap())
+}
+
+/// The text beside the chips or the icon does not start at the box's edge.
+#[wasm_bindgen_test]
+async fn a_click_beside_chips_or_an_icon_finds_the_character_right_to_left_too() {
+    for (direction, multiple) in [
+        (Direction::Ltr, true),
+        (Direction::Rtl, true),
+        (Direction::Ltr, false),
+        (Direction::Rtl, false),
+    ] {
+        let case = format!("{direction:?}, chips: {multiple}");
+        let icon = mikui_svg::parse_svg(r#"<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#)
+            .unwrap()
+            .into();
+        let combo = Combobox::new("Framework")
+            .item("Angular")
+            .item("Astro")
+            .appearance(ComboboxAppearance {
+                nova: true,
+                multiple,
+                leading_icon: (!multiple).then_some(icon),
+                ..Default::default()
+            });
+        let combo = if multiple { combo.values([0]) } else { combo };
+        let column = View::new().direction(direction).child(combo);
+        let core = Mikui::new().child(column);
+        let id = core.tree().root();
+        let screen = Screen::mount_app(core, id, id, Hits::default()).await;
+        screen.canvas.focus().unwrap();
+        for letter in ["s", "k", "-", "."] {
+            screen.key(letter);
+        }
+        next_frame().await;
+        assert_eq!(screen.state()["input"], "sk-.", "{case}");
+        let (left, right, top) = painted(&screen, "sk-.");
+        // Right to left the line shows as ".-sk". Between "s" and "k".
+        let quarter = (right - left) / 4.0;
+        let x = if direction == Direction::Rtl {
+            right - quarter
+        } else {
+            left + quarter
+        };
+        screen.pointer("pointerdown", (x, top + 8.));
+        screen.pointer("pointerup", (x, top + 8.));
+        screen.key("A");
+        next_frame().await;
+        assert_eq!(screen.state()["input"], "sAk-.", "{case}");
+        // Right to left, Left moves forward.
+        screen.key("ArrowLeft");
+        screen.key("B");
+        let typed = if direction == Direction::Rtl {
+            "sAkB-."
+        } else {
+            "sBAk-."
+        };
+        assert_eq!(screen.state()["input"], typed, "{case}");
+    }
 }

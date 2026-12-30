@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use mikui_core::headless::word_range;
+use mikui_text::bidi::BaseDirection;
 use mikui_text::system_fonts::{
     SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture, SystemRequest, SystemRun, SystemShaped,
 };
@@ -1323,4 +1324,122 @@ fn a_part_is_asked_for_in_the_language_of_the_whole_text() {
         (elsewhere, missing.lock().unwrap().clone()),
         (Vec::new(), Vec::new())
     );
+}
+
+/// The application's fonts with and without fonts of the system, and the
+/// bitmap face.
+fn directed_fields() -> [(&'static str, Field); 3] {
+    let plain = crate::default_fonts();
+    [
+        ("face", Field::new((plain.text_system, plain.regular))),
+        ("face with system fonts", Field::new(scripted())),
+        (
+            "bitmap",
+            Field::new((CompositeTextSystem::new(), FontId::BITMAP)),
+        ),
+    ]
+}
+
+fn directed_line<'a>(field: &Field, text: &'a str, base: BaseDirection) -> EditorLine<'a> {
+    let mut style = field.theme.input(true).text_style;
+    style.base_direction = base;
+    EditorLine::measure(&field.system, text, field.font, &style)
+}
+
+/// The byte offsets of the carets from left to right.
+fn caret_order(line: &EditorLine<'_>, text: &str) -> Vec<usize> {
+    let mut stops = boundaries(text);
+    stops.sort_by(|&a, &b| line.x(a).total_cmp(&line.x(b)));
+    stops
+}
+
+/// Every caret is found again where it stands, and every character under its
+/// highlight.
+fn check_round_trip(line: &EditorLine<'_>, text: &str, context: &str) {
+    let stops = boundaries(text);
+    for &at in &stops {
+        assert_eq!(line.caret_at(line.x(at)), at, "{context} {text:?}");
+    }
+    for pair in stops.windows(2) {
+        let spans = line.spans(pair[0], pair[1]);
+        let [(left, right)] = spans[..] else {
+            panic!("{context} {text:?}: {spans:?}");
+        };
+        assert!(left < right, "{context} {text:?}: {spans:?}");
+        let found = line.character_at((left + right) / 2.0);
+        assert_eq!(found, pair[0], "{context} {text:?}");
+    }
+}
+
+/// The offsets are those of a Chrome `input` with `dir="rtl"`.
+#[test]
+fn the_caret_of_a_right_to_left_line_is_where_a_browser_has_it() {
+    // Each text, and its characters in the order of their carets.
+    let cases: [(&str, &[usize]); 7] = [
+        ("sk-...", &[6, 5, 4, 3, 2, 1, 0]),
+        ("+33 12", &[6, 5, 4, 3, 2, 1, 0]),
+        ("a.b@c.fr", &[8, 1, 2, 3, 4, 5, 6, 7, 0]),
+        ("abc", &[3, 1, 2, 0]),
+        ("abc ", &[4, 3, 1, 2, 0]),
+        ("•••", &[3, 2, 1, 0]),
+        ("אבג abc", &[7, 5, 6, 4, 3, 2, 1, 0]),
+    ];
+    for (name, field) in &directed_fields() {
+        for (text, chars) in cases {
+            let line = directed_line(field, text, BaseDirection::Rtl);
+            let starts = boundaries(text);
+            let expected: Vec<usize> = chars.iter().map(|&at| starts[at]).collect();
+            assert_eq!(caret_order(&line, text), expected, "{name} {text:?}");
+            assert_eq!(line.x(0), line.width(), "{name} {text:?}");
+            assert_eq!(line.x(text.len()), 0.0, "{name} {text:?}");
+            check_round_trip(&line, text, name);
+        }
+        let empty = directed_line(field, "", BaseDirection::Rtl);
+        assert_eq!(
+            (empty.width(), empty.x(0), empty.caret_at(4.0)),
+            (0.0, 0.0, 0)
+        );
+    }
+}
+
+#[test]
+fn a_hebrew_line_with_a_number_edits_in_either_direction() {
+    let text = "אבג 12";
+    let starts = boundaries(text);
+    for (name, field) in &directed_fields() {
+        // Both show the number left of the word.
+        for (base, start, end) in [
+            (BaseDirection::Rtl, true, false),
+            (BaseDirection::Ltr, false, true),
+        ] {
+            let line = directed_line(field, text, base);
+            let width = line.width();
+            let at_right = |at: bool| if at { width } else { 0.0 };
+            assert_eq!(line.x(0), at_right(start), "{name} {base:?}");
+            assert_eq!(line.x(text.len()), at_right(end), "{name} {base:?}");
+            let caret = |at: usize| line.x(starts[at]);
+            assert!(
+                caret(1) > caret(2) && caret(2) > caret(3),
+                "{name} {base:?}"
+            );
+            assert!(caret(5) < caret(3), "{name} {base:?}");
+        }
+    }
+}
+
+/// Paint leaves leading whitespace out, at the start of the line.
+#[test]
+fn spaces_at_the_start_of_a_right_to_left_line_take_no_room() {
+    for (name, field) in &directed_fields() {
+        let line = directed_line(field, "  ab", BaseDirection::Rtl);
+        let width = directed_line(field, "ab", BaseDirection::Rtl).width();
+        assert_eq!(line.width(), width, "{name}");
+        assert_eq!([line.x(0), line.x(1), line.x(2)], [width; 3], "{name}");
+        assert_eq!((line.x(4), line.caret_at(width + 9.0)), (0.0, 0), "{name}");
+
+        let blank = directed_line(field, "  ", BaseDirection::Rtl);
+        assert!(blank.width() > 0.0, "{name}");
+        assert_eq!((blank.x(0), blank.x(2)), (blank.width(), 0.0), "{name}");
+        check_round_trip(&blank, "  ", name);
+    }
 }

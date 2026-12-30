@@ -79,7 +79,7 @@ pub const MIN_TOUCH_TARGET_PX: f32 = 44.0;
 /// straight into this renderer's linear-light blend (ADR 0006) read far
 /// more washed-out than shadcn's `disabled:opacity-50`, the same
 /// linear-vs-sRGB divergence ADR 0006/#433 already fixed for `Input`'s
-/// idle fill. Still `render_text_field`'s own disabled dimming (#312) —
+/// idle fill. Still the dim of a disabled Input Group's add-on text —
 /// unaffected by #506, a separate widget outside this issue's scope.
 pub(crate) const DISABLED_ALPHA_FACTOR: f32 = 0.45;
 

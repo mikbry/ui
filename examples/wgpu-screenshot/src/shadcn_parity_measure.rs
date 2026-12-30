@@ -137,6 +137,7 @@ pub fn measure(
         _ => fonts[0],
     };
     let spec = LayoutSpec {
+        base_direction: text.style.base_direction,
         font_id: face.unwrap_or(FontId::BITMAP),
         font_generation: 0,
         font_size_px: text.style.font_size_px,
