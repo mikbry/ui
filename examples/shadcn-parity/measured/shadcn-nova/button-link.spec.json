@@ -1,6 +1,7 @@
 {
   "page": "button-specimens",
   "panels": true,
+  "inert": "[aria-disabled=true]",
   "specimen": "[data-link-variant={variant}][data-link-invalid={invalid}][data-link-popup={popup}][data-link-expanded={expanded}]",
   "axes": {
     "variant": [

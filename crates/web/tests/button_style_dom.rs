@@ -8,7 +8,7 @@ use mikui_web::utils::document;
 use mikui_web::DEFAULT_COMPONENT_CSS;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen_test::*;
-use web_sys::{wasm_bindgen::JsCast, Element, HtmlElement};
+use web_sys::{wasm_bindgen, wasm_bindgen::JsCast, Element, HtmlElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -112,7 +112,8 @@ fn hand_rules_and_application_classes_win_over_the_measured_ones() {
     assert_eq!(page.css("#dis", "pointer-events"), "auto");
     assert_eq!(page.css("#dis", "opacity"), "0.5");
     assert_eq!(page.css("#off", "opacity"), "0.5");
-    assert_eq!(page.css("#off", "pointer-events"), "none");
+    assert_eq!(page.css("#off", "pointer-events"), "auto");
+    assert_eq!(page.css("#off", "cursor"), "default");
     assert_eq!(page.css("#avatar", "min-width"), "40px");
     assert_eq!(page.css("#avatar", "min-height"), "40px");
     assert_eq!(page.css("#app", "width"), "160px");
@@ -307,4 +308,76 @@ fn a_hovered_link_is_underlined_over_its_size() {
     assert_eq!(css(&link, "text-decoration-line"), "underline");
     style.remove();
     root.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_link_blocks_what_is_under_it() {
+    const BOX: &str = "style='position:absolute;left:0;top:0;width:100px;height:40px'";
+    let page = Page::new(
+        &format!(
+            "<div style='position:fixed;left:0;top:0;z-index:2147483647'>\
+             <button {BOX}>Under</button>\
+             <a id=off class='btn btn-outline' data-size=default aria-disabled=true {BOX}>Go</a></div>"
+        ),
+        STILL,
+    );
+    let hit = document().element_from_point(10.0, 10.0).unwrap();
+    assert_eq!(hit.id(), "off");
+    drop(page);
+}
+
+#[wasm_bindgen_test]
+fn no_rule_for_hover_or_press_applies_to_a_disabled_link() {
+    // A test cannot hover or press: each selector is tried with the state on and
+    // off, and applies through it when only the first matches.
+    let through_state = js_sys::Function::new_with_args(
+        "sheet, link",
+        "const walk = (rules, parent) => [...rules].flatMap(rule => {
+             // A nested rule says its parent with `&`, or means a descendant of it.
+             const own = rule.selectorText;
+             const full = !own || !parent ? own : own.includes('&')
+                 ? own.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${own}`;
+             return [...(full && !full.includes('::') ? [full] : []),
+                 ...walk(rule.cssRules ?? [], full ?? parent)];
+         });
+         const set = (selector, state) => selector.replace(/:(hover|active)(?![\\w-])/g, state);
+         return walk(sheet.sheet.cssRules, null).filter(selector =>
+             link.matches(set(selector, ':defined')) && !link.matches(set(selector, ':not(:defined)'))).length;",
+    );
+    let page = Page::new("<a class=btn data-size=default href='#x'>Go</a>", "");
+    let link = page.get("a");
+    let count = || {
+        through_state
+            .call2(&wasm_bindgen::JsValue::NULL, &page.1, &link)
+            .unwrap()
+            .as_f64()
+            .unwrap()
+    };
+    for theme in ["", "dark"] {
+        page.0.set_class_name(theme);
+        for variant in [
+            "primary",
+            "outline",
+            "secondary",
+            "ghost",
+            "destructive",
+            "link",
+        ] {
+            link.set_class_name(&format!("btn btn-{variant}"));
+            for (popup, expanded) in [(false, false), (false, true), (true, false), (true, true)] {
+                for (name, on) in [("aria-haspopup", popup), ("aria-expanded", expanded)] {
+                    if on {
+                        link.set_attribute(name, "true").unwrap();
+                    } else {
+                        link.remove_attribute(name).unwrap();
+                    }
+                }
+                let at = format!("{theme} {variant} popup={popup} expanded={expanded}");
+                link.remove_attribute("aria-disabled").unwrap();
+                assert!(count() > 0.0, "no rule for an enabled link: {at}");
+                link.set_attribute("aria-disabled", "true").unwrap();
+                assert_eq!(count(), 0.0, "{at}");
+            }
+        }
+    }
 }

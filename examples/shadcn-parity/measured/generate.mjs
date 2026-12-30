@@ -253,6 +253,11 @@ function declarations(where, data, part, cells, axes) {
   }
   // A part inside another is marked through it.
   const on = { ...data.on, ...part.on };
+  // Named in the positive selector, so that the one for "not pressed" still
+  // matches an inert element and gives it the look at rest.
+  for (const state of part.inert ? ['hover', 'pressed'] : []) {
+    if (on[state]) on[state] = { ...on[state], true: `${on[state].true}:not(${part.inert})` };
+  }
   const found = new Map(said.map(property =>
     [property, decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property])]));
   for (const [shorthand, longhands] of Object.entries(shorthands)) {
@@ -790,7 +795,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
-      const { ring, rendered, combines, panels: inPanels, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
+      const { ring, rendered, combines, inert, panels: inPanels, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       const parts = Object.entries(data.parts).map(([id, part]) => {
@@ -812,6 +817,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           motion: part.motion,
           ring: ring?.part === id ? ring : undefined,
           combines,
+          inert,
           panels: inPanels,
           constant: short.toUpperCase().replaceAll('-', '_'),
           suffix: short === 'root' ? '' : `-${short}`,

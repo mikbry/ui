@@ -610,6 +610,8 @@ the canvas page cannot disable one. A change of theme is painted at once.
   root: a dialog, a drawer, a sheet, a toast viewport or a hover card.
 - `"combines"` lists the axes whose values one element can carry together, as an
   icon at each end. A property then follows the presence of one value at most.
+- `"inert"` is a selector for elements that hover and press do not apply to, as
+  a disabled link: the reference has no such state. They look as at rest.
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
   pointer away). Each instance and state is opened afresh with the pointer and
