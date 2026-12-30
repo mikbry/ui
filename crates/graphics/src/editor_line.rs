@@ -130,7 +130,7 @@ impl<'a> EditorLine<'a> {
 
     /// The start of the character under `x`, the first or the last one beside
     /// the line: what a double click picks.
-    pub(crate) fn character_at(&self, x: f32) -> usize {
+    pub fn character_at(&self, x: f32) -> usize {
         let at = match &self.clusters {
             Some(lines) => self.lead + lines.offset_under(Point::new(x, 0.0)),
             None => {

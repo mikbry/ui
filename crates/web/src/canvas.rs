@@ -1730,6 +1730,7 @@ impl CanvasApp {
             system: self.text_system.as_ref(),
             font: self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             caret: combo_caret,
+            queries: Vec::new(),
         };
         self.comboboxes.paint(
             self.core.tree(),
@@ -3475,6 +3476,7 @@ impl CanvasApp {
             armed,
             x,
         )?;
+        let caret = self.combobox_caret_at(node_id, x, false).unwrap_or(caret);
         let changed = self
             .core
             .tree_mut()
@@ -3483,6 +3485,19 @@ impl CanvasApp {
             self.restart_caret_blink();
         }
         Some((node_id, caret))
+    }
+
+    /// [`combobox::Comboboxes::caret_at`] for this canvas.
+    fn combobox_caret_at(&self, editor: NodeId, x: f32, word: bool) -> Option<usize> {
+        self.comboboxes.caret_at(
+            self.core.tree(),
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            editor,
+            x,
+            word,
+        )
     }
 
     /// Place a `"textarea"` node's caret at `cursor`'s resolved
@@ -3549,6 +3564,7 @@ impl CanvasApp {
         ) else {
             return;
         };
+        let caret = self.combobox_caret_at(node_id, x, false).unwrap_or(caret);
         let changed = self
             .core
             .tree_mut()
@@ -3640,6 +3656,7 @@ impl CanvasApp {
             armed,
             x,
         )?;
+        let at = self.combobox_caret_at(node_id, x, true).unwrap_or(at);
         let (start, end) = word_range_at(&value, at);
         let anchor = (start != end).then_some(start);
         let changed = self

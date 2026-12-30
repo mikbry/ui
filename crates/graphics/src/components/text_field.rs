@@ -72,7 +72,7 @@ pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
 
 /// The x where a field's line starts. A right to left line ends at the right of
 /// the box; a longer one than the box runs out of its left.
-pub(crate) fn line_left(text_rect: Rect, width: f32, base: BaseDirection) -> f32 {
+pub fn line_left(text_rect: Rect, width: f32, base: BaseDirection) -> f32 {
     if base == BaseDirection::Rtl {
         text_rect.width_end() - width
     } else {

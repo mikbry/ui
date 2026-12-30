@@ -3,6 +3,7 @@ use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
 use mikui_core::components::{Combobox, Mikui};
 use mikui_core::geometry as geo;
 use mikui_graphics::editor_line::EditorLine;
+use mikui_graphics::line_left;
 use mikui_graphics::types::{
     rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
 };
@@ -12,6 +13,7 @@ use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuThe
 use mikui_runtime::reconcile::reconcile_node;
 use mikui_runtime::tree::Retired;
 use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
+use mikui_text::bidi::BaseDirection;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -54,6 +56,7 @@ pub(super) struct Comboboxes {
     press: Option<(i32, NodeId, Target, Option<u64>)>,
     scroll_index: usize,
     reveal: bool,
+    queries: Vec<(NodeId, Rect)>,
     // The place of the highlight among the rows, as last painted.
     highlight: Option<usize>,
 }
@@ -80,6 +83,8 @@ pub(super) struct Paint<'a> {
     pub system: &'a dyn mikui_text::TextSystem,
     pub font: mikui_text::FontId,
     pub caret: Option<EditorCaret>,
+    /// Where the text of each editor that stands in for its own was painted.
+    pub queries: Vec<(NodeId, Rect)>,
 }
 
 impl Paint<'_> {
@@ -147,6 +152,7 @@ impl Paint<'_> {
             theme.tokens.body_foreground
         };
         let text = if value.is_empty() { placeholder } else { value };
+        self.queries.push((editor, bounds));
         self.scene.push_clip(bounds);
         label(self.scene, theme, bounds, text, color, 14.0, rtl);
         if let Some(caret) = self.caret.as_ref().filter(|caret| caret.node == editor) {
@@ -157,24 +163,21 @@ impl Paint<'_> {
                 let prefix = value.get(..byte.min(value.len()))?;
                 Some(self.text_width(prefix, 14.0).min(limit))
             };
-            // Text laid out in clusters shows in another order than it is
-            // typed in, so a prefix of it does not say where anything is.
-            let line = EditorLine::measure(
-                self.system,
-                value,
-                self.font,
-                &mikui_graphics::types::TextStyle {
-                    font_size_px: 14.0,
-                    ..theme.body_style()
-                },
-            );
-            let line = Some(&line).filter(|line| line.in_clusters());
-            // Where the line starts, as `label` aligns it.
-            let from = |line: &EditorLine<'_>| {
+            // Text laid out in clusters or right to left shows in another
+            // order than it is typed in, so a prefix of it does not say where
+            // anything is.
+            let line = query_line(self.system, self.font, theme, value, rtl);
+            let line = Some(&line).filter(|line| rtl || line.in_clusters());
+            // `x` of a mark `width` wide, inside the box. `x` is from the
+            // line's start, where `label` aligns it.
+            let at = |line: &EditorLine<'_>, x: f32, width: f32| {
+                let left = line_left(bounds, line.width(), base_direction(rtl));
                 if rtl {
-                    bounds.width_end() - line.width().min(limit)
+                    (left + x)
+                        .min(bounds.width_end() - width)
+                        .max(bounds.origin.x)
                 } else {
-                    bounds.origin.x
+                    left + x.min(limit)
                 }
             };
             let underlines: Vec<Rect> = composing
@@ -186,7 +189,7 @@ impl Paint<'_> {
                                 .into_iter()
                                 .map(|(left, right)| {
                                     let width = (right - left).max(14.0 * 0.125);
-                                    let x = from(line) + left.min(limit);
+                                    let x = at(line, left, width);
                                     rect(x, bounds.height_end() - 4.0, width, 1.0)
                                 })
                                 .collect(),
@@ -194,20 +197,15 @@ impl Paint<'_> {
                     }
                     let (start, end) = (offset(start)?, offset(end)?);
                     let width = (end - start).max(14.0 * 0.125);
-                    let x = if rtl {
-                        bounds.width_end() - start - width
-                    } else {
-                        bounds.origin.x + start
-                    };
+                    let x = bounds.origin.x + start;
                     Some(vec![rect(x, bounds.height_end() - 4.0, width, 1.0)])
                 })
                 .unwrap_or_default();
             let bar = offset(position).map(|offset| {
                 let x = match line {
-                    Some(line) => value.get(..position).map_or(bounds.origin.x, |_| {
-                        from(line) + line.x(position).min(limit)
-                    }),
-                    None if rtl => bounds.width_end() - 1.0 - offset,
+                    Some(line) => value
+                        .get(..position)
+                        .map_or(bounds.origin.x, |_| at(line, line.x(position), 1.0)),
                     None => bounds.origin.x + offset,
                 };
                 rect(
@@ -231,6 +229,34 @@ impl Paint<'_> {
         }
         self.scene.pop_clip();
     }
+}
+
+fn base_direction(rtl: bool) -> BaseDirection {
+    if rtl {
+        BaseDirection::Rtl
+    } else {
+        BaseDirection::Ltr
+    }
+}
+
+/// The line of text that stands in for an editor's own.
+fn query_line<'a>(
+    system: &dyn mikui_text::TextSystem,
+    font: mikui_text::FontId,
+    theme: &WgpuTheme,
+    value: &'a str,
+    rtl: bool,
+) -> EditorLine<'a> {
+    EditorLine::measure(
+        system,
+        value,
+        font,
+        &mikui_graphics::types::TextStyle {
+            font_size_px: 14.0,
+            base_direction: base_direction(rtl),
+            ..theme.body_style()
+        },
+    )
 }
 
 fn editor_parent(tree: &AppTree, editor: NodeId) -> Option<(NodeId, &serde_json::Value)> {
@@ -561,6 +587,7 @@ impl Comboboxes {
     ) {
         self.controls.clear();
         self.popup = None;
+        paint.queries.clear();
         let mut popup = None;
         for &hit in hits {
             let Some((combobox, state)) = owner(tree, hit.node) else {
@@ -601,9 +628,38 @@ impl Comboboxes {
         if let Some((anchor, state, rtl)) = popup {
             self.paint_popup(paint, anchor, &state, rtl, viewport, unobscured);
         }
+        self.queries = std::mem::take(&mut paint.queries);
         for control in &mut self.controls {
             control.revision = revision(tree, control.editor);
         }
+    }
+
+    /// The caret offset at `x` in the text that stands in for `editor`'s own,
+    /// as next to chips; `None` where the editor paints its own.
+    #[allow(clippy::too_many_arguments)] // a hit test's geometry, as `text_field_caret_hit`
+    pub(super) fn caret_at(
+        &self,
+        tree: &AppTree,
+        system: &dyn mikui_text::TextSystem,
+        font: mikui_text::FontId,
+        theme: &WgpuTheme,
+        editor: NodeId,
+        x: f32,
+        // The character under `x`, for a double click, not the nearest caret.
+        word: bool,
+    ) -> Option<usize> {
+        let &(_, bounds) = self.queries.iter().rfind(|(node, _)| *node == editor)?;
+        let NodeKind::TextField(field) = &tree.get(editor)?.kind else {
+            return None;
+        };
+        let rtl = tree.direction(editor) == Direction::Rtl;
+        let line = query_line(system, font, theme, &field.value, rtl);
+        let left = line_left(bounds, line.width(), base_direction(rtl));
+        Some(if word {
+            line.character_at(x - left)
+        } else {
+            line.caret_at(x - left)
+        })
     }
 
     pub(super) fn debug(&self, tree: &AppTree, layouts: &[NodeLayout]) -> String {
@@ -678,6 +734,7 @@ fn label(
             },
             weight: FontWeight::Regular,
             color,
+            base_direction: base_direction(rtl),
             ..theme.body_style()
         },
     });
@@ -1217,6 +1274,7 @@ mod tests {
         let viewport = rect(0., 0., 240., 180.);
         let mut scene = Scene::new(viewport.size);
         let mut paint = Paint {
+            queries: Vec::new(),
             scene: &mut scene,
             theme: &WgpuTheme::default(),
             system: &mikui_text::BitmapTextSystem::new(),
@@ -1277,6 +1335,7 @@ mod tests {
         let viewport = rect(0., 0., 240., 180.);
         let mut scene = Scene::new(viewport.size);
         let mut paint = Paint {
+            queries: Vec::new(),
             scene: &mut scene,
             theme: &WgpuTheme::default(),
             system: &mikui_text::BitmapTextSystem::new(),
@@ -1462,6 +1521,7 @@ mod tests {
             let hits: &[&HitTestEntry] = if shown { &[&hit] } else { &[] };
             let mut scene = Scene::new(viewport.size);
             let mut paint = Paint {
+                queries: Vec::new(),
                 scene: &mut scene,
                 theme: &WgpuTheme::default(),
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -1965,6 +2025,7 @@ mod tests {
             let theme = WgpuTheme::default();
             let mut scene = Scene::new(viewport.size);
             let mut paint = Paint {
+                queries: Vec::new(),
                 scene: &mut scene,
                 theme: &theme,
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -1999,6 +2060,7 @@ mod tests {
             // known while the blink hides it.
             scene.primitives.clear();
             let mut paint = Paint {
+                queries: Vec::new(),
                 scene: &mut scene,
                 theme: &theme,
                 system: &mikui_text::BitmapTextSystem::new(),

@@ -188,6 +188,9 @@ pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererR
 #[doc(hidden)]
 pub use components::accordion::paint_chevron as paint_disclosure_chevron;
 pub use components::chart::point_at as chart_point_at;
+/// Where a field's line starts, for a host that paints a field's text itself.
+#[doc(hidden)]
+pub use components::line_left;
 
 /// The colour a shared [`mikui_style::element::Paint`] has in `theme`, for a
 /// host that paints a part of a control itself.

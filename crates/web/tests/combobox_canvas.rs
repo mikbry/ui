@@ -4,7 +4,7 @@
 
 use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui, Text, View};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
-use mikui_runtime::NodeId;
+use mikui_runtime::{Direction, NodeId};
 use mikui_web::canvas::{mount, CanvasHandle};
 use serde_json::{json, Value};
 use std::{cell::RefCell, rc::Rc};
@@ -531,4 +531,64 @@ async fn a_short_list_scrolls_to_every_row_below_a_group_heading() {
         combo.grouped_item(format!("Group {at}"), format!("Item {at}"))
     });
     every_row_comes_into_view(combo, 65).await;
+}
+
+/// Where `text` is painted in one piece.
+fn painted(screen: &Screen, text: &str) -> (f64, f64, f64) {
+    let texts: Value = serde_json::from_str(&screen.handle.debug_texts()).unwrap();
+    let found = texts.as_array().unwrap().iter();
+    let found = found
+        .rev()
+        .find(|t| t["text"] == text)
+        .unwrap_or_else(|| panic!("{text} not in {texts}"));
+    let line = &found["lines"][0];
+    let at = |i: usize| line[i].as_f64().unwrap();
+    (at(1), at(2), found["y"].as_f64().unwrap())
+}
+
+/// The text next to the chips starts at them, not at the box's edge.
+#[wasm_bindgen_test]
+async fn a_click_next_to_chips_finds_the_character_right_to_left_too() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let combo = Combobox::new("Framework")
+            .item("Angular")
+            .item("Astro")
+            .appearance(ComboboxAppearance {
+                nova: true,
+                multiple: true,
+                ..Default::default()
+            })
+            .values([0]);
+        let column = View::new().direction(direction).child(combo);
+        let core = Mikui::new().child(column);
+        let id = core.tree().root();
+        let screen = Screen::mount_app(core, id, id, Hits::default()).await;
+        screen.canvas.focus().unwrap();
+        for letter in ["s", "k", "-", "."] {
+            screen.key(letter);
+        }
+        screen.key("Escape");
+        for letter in ["s", "k", "-", "."] {
+            screen.key(letter);
+        }
+        next_frame().await;
+        let shown = screen.state()["input"].as_str().unwrap().to_owned();
+        let chip = painted(&screen, "Angular");
+        let (left, right, top) = painted(&screen, &shown);
+        // Right to left, the line shows as ".-ks" mirrored: it starts at the
+        // right with "s", beside the chip.
+        let rtl = direction == Direction::Rtl;
+        assert_eq!(right < chip.0, rtl, "{shown}: {right} {}", chip.0);
+        // Just inside the start of the line: before the first character.
+        let x = if rtl { right - 1. } else { left + 1. };
+        screen.pointer("pointerdown", (x, top + 8.));
+        screen.pointer("pointerup", (x, top + 8.));
+        screen.key("A");
+        next_frame().await;
+        assert_eq!(
+            screen.state()["input"],
+            format!("A{shown}"),
+            "{direction:?}"
+        );
+    }
 }
