@@ -22,7 +22,7 @@ fn the_secondary_hover_is_the_reference_s_mix() {
         assert_eq!((from.c, to.c), (0.0, 0.0), "dark={dark}");
         let want = Oklch::new(from.l + (to.l - from.l) * 0.05, 0.0, 0.0).to_srgb();
         let got = recipe_color(
-            button::colors("secondary", dark, false).hover.fill,
+            button::colors("secondary", dark, false, false).hover.fill,
             &theme.tokens,
         );
         for (got, want) in [(got.r, want.r), (got.g, want.g), (got.b, want.b)] {
@@ -99,7 +99,7 @@ fn the_trigger_of_an_open_popover_takes_the_expanded_fill() {
             .expect("the trigger's fill")
     };
     let mut popovers = Popovers::default();
-    let colors = button::colors("outline", false, false);
+    let colors = button::colors("outline", false, false, false);
     let color = |paint| recipe_color(paint, &theme.tokens);
     assert_eq!(fill(&mut core, &popovers), color(colors.idle.fill));
     let parts = Parts::for_trigger(core.tree(), trigger).unwrap();

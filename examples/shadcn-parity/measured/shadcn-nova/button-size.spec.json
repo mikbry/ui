@@ -32,7 +32,7 @@
   "parts": {
     "button-size/root": {
       "selector": "{specimen} [data-slot=button]",
-      "web": ".btn[data-size]:not([data-size=inline])",
+      "web": ".btn[data-size]:not([data-size=inline], a)",
       "target": {
         "tag": "button",
         "type": "button"
@@ -43,7 +43,7 @@
     },
     "button-size/icon": {
       "selector": "{specimen} [data-slot=button] > svg",
-      "web": ".btn[data-size]:not([data-size=inline]) > [data-icon]",
+      "web": ".btn[data-size]:not([data-size=inline], a) > [data-icon]",
       "target": {
         "tag": "svg"
       },

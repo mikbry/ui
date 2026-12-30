@@ -70,6 +70,8 @@ pub mod measured {
     pub mod shadcn_nova {
         pub mod button;
         pub mod button_group;
+        pub mod button_link;
+        pub mod button_link_size;
         pub mod button_size;
         pub mod choice_card;
         pub mod select_list;

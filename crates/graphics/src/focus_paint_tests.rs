@@ -1025,7 +1025,7 @@ fn resting_colours(
         crate::theme::ButtonSize::Default,
         input,
         false,
-        true,
+        Some(false),
         false,
     );
     (colours.1, colours.2)

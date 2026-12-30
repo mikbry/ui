@@ -592,7 +592,7 @@ pub fn cursor_for_hit(
     };
     let node_kind = tree.get(hit.node).map(|node| &node.kind);
     if matches!(node_kind, Some(NodeKind::Button(button)) if button.details.as_ref().is_some_and(|d| d.href.is_none()
-        && mikui_style::button::sized(d.size.map(mikui_runtime::ButtonSize::as_str), d.has_adornments()).is_some()))
+        && mikui_style::button::sized(d.size.map(mikui_runtime::ButtonSize::as_str), d.has_adornments(), false).is_some()))
     {
         return PointerCursor::Default;
     }

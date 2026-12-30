@@ -47,10 +47,11 @@ pub struct LinkRecipe {
 }
 
 pub fn link(size: &str, active: bool, adjacent: bool) -> LinkRecipe {
-    let metrics = button::button(size);
+    // A pagination link is a merged Button: it keeps the button's values.
+    let metrics = button::button(size, false);
     let variant = if active { "outline" } else { "ghost" };
-    let light = button::colors(variant, false, size == "inline");
-    let dark = button::colors(variant, true, size == "inline");
+    let light = button::colors(variant, false, size == "inline", false);
+    let dark = button::colors(variant, true, size == "inline", false);
     let themed = |light, dark| Paint::Themed { light, dark };
     let width = metrics.square.then_some(metrics.height);
     let inner = "flex items-center justify-center shrink-0";

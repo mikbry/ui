@@ -79,7 +79,9 @@ fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
             // A day that changes its variant changes its colours too.
             if let Some(details) = &props.details {
                 let size = details.size.map(mikui_runtime::ButtonSize::as_str);
-                if let Some(metrics) = mikui_style::button::sized(size, details.has_adornments()) {
+                if let Some(metrics) =
+                    mikui_style::button::sized(size, details.has_adornments(), false)
+                {
                     super::apply_sized_button_style(
                         element,
                         props.variant,

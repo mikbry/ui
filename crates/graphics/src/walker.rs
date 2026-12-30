@@ -8205,9 +8205,14 @@ fn emit_link_outline(scene: &mut Scene, rect: Rect, color: Color) {
 /// The halo of a sized button, at its CSS alpha. `focus_ring_color` of the
 /// resolved style is its focus border, which is not the ring colour for every
 /// variant.
-pub(crate) fn sized_focus_ring(theme: &WgpuTheme, variant: &str, inline: bool) -> Color {
+pub(crate) fn sized_focus_ring(
+    theme: &WgpuTheme,
+    variant: &str,
+    inline: bool,
+    link: bool,
+) -> Color {
     let ring = |dark| {
-        let paint = mikui_style::button::colors(variant, dark, inline);
+        let paint = mikui_style::button::colors(variant, dark, inline, link);
         crate::theme::recipe_color(paint.focus_ring, &theme.tokens)
     };
     ring(false).lerp(ring(true), theme.tokens.input_idle_fill_opacity)
@@ -8256,7 +8261,7 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
-    button_colors(theme, variant, size, input, false, false, false)
+    button_colors(theme, variant, size, input, false, None, false)
 }
 
 /// Whether the DOM would say `aria-expanded="true"` on this button.
@@ -8278,7 +8283,8 @@ pub(crate) fn button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
     grouped: bool,
-    sized: bool,
+    // `Some` for a sized button, saying whether it is a link.
+    sized: Option<bool>,
     expanded: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
@@ -8291,7 +8297,7 @@ pub(crate) fn button_colors(
     // `composite_over` below rather than assuming one.
     let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
-    if sized {
+    if let Some(link) = sized {
         let variant = match variant {
             ThemeButtonVariant::Default => "primary",
             ThemeButtonVariant::Secondary => "secondary",
@@ -8302,8 +8308,8 @@ pub(crate) fn button_colors(
         };
         let tokens = &theme.tokens;
         let mix = tokens.input_idle_fill_opacity;
-        let mut light = mikui_style::button::colors(variant, false, false);
-        let mut dark = mikui_style::button::colors(variant, true, false);
+        let mut light = mikui_style::button::colors(variant, false, false, link);
+        let mut dark = mikui_style::button::colors(variant, true, false, link);
         if expanded {
             for colors in [&mut light, &mut dark] {
                 (colors.idle, colors.hover) = (colors.expanded, colors.expanded_hover);
@@ -8434,7 +8440,7 @@ pub(crate) fn button_colors(
     let highlighted = input.highlighted && active_pair.is_none() && hover_pair.is_none();
     let (fallback_fill, stroke_color, fallback_label) = match (hovered_here || highlighted, variant)
     {
-        (true, ThemeButtonVariant::Destructive) if !sized => (
+        (true, ThemeButtonVariant::Destructive) if sized.is_none() => (
             // The dark:bg-destructive/60 utility follows the equally
             // specific hover utility in the compiled CSS.
             theme
@@ -8445,7 +8451,7 @@ pub(crate) fn button_colors(
             style.idle_stroke,
             style.idle_label,
         ),
-        (true, ThemeButtonVariant::Ghost) if !sized || grouped => (
+        (true, ThemeButtonVariant::Ghost) if sized.is_none() || grouped => (
             crate::theme::css_neutral_fill(
                 theme
                     .tokens
@@ -8505,7 +8511,8 @@ impl SizedButton {
         measure: &WgpuLeafMeasure<'_>,
     ) -> Option<Self> {
         let size = details.size.map(mikui_runtime::ButtonSize::as_str);
-        let metrics = mikui_style::button::sized(size, details.has_adornments())?;
+        let metrics =
+            mikui_style::button::sized(size, details.has_adornments(), details.href.is_some())?;
         let label_width = if label.is_empty() {
             0.0
         } else {
@@ -8671,6 +8678,7 @@ fn render_button(
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
+    let link = details.is_some_and(|details| details.href.is_some());
     let mut sized = details
         .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure));
     if let Some((parts, icon)) = sized.as_mut().zip(
@@ -8701,7 +8709,7 @@ fn render_button(
             blend_space: ctx.blend_space,
         },
         grouped,
-        sized.is_some(),
+        sized.is_some().then_some(link),
         open,
     );
     if let Some(parts) = &sized {
@@ -8834,7 +8842,7 @@ fn render_button(
     // A Breadcrumb link is a plain link: it takes the browser's own outline.
     // Another button in a Breadcrumb keeps the Button's ring.
     let plain_link = variant == ThemeButtonVariant::Link
-        && details.is_some_and(|details| details.href.is_some())
+        && link
         && node
             .parent
             .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
@@ -8976,7 +8984,7 @@ fn render_button(
         .is_some();
     let text_color =
         if inline && !toned && !button.disabled && button.variant == ButtonVariant::Link {
-            let colors = mikui_style::button::colors("link", false, true);
+            let colors = mikui_style::button::colors("link", false, true, link);
             let paint = if ctx.hovered_node == Some(node.id) {
                 colors.hover
             } else {
@@ -9087,7 +9095,7 @@ fn render_button(
     // disabled button structurally cannot have focused in the first place.
     if focused {
         let ring = if sized.is_some() {
-            sized_focus_ring(theme, button.variant.as_str(), inline)
+            sized_focus_ring(theme, button.variant.as_str(), inline, link)
         } else {
             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
         };

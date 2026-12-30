@@ -2,8 +2,8 @@
 // viewer list names it.
 import { DirectionProvider } from "@base-ui/react/direction-provider"
 
-import { Button } from "./ui/button"
-import { Button as ButtonRtl } from "./ui/button-rtl"
+import { Button, buttonVariants } from "./ui/button"
+import { Button as ButtonRtl, buttonVariants as buttonVariantsRtl } from "./ui/button-rtl"
 import { ButtonGroup } from "./ui/button-group"
 
 const flags = [false, true]
@@ -20,6 +20,11 @@ const places = (["first", "middle", "last", "only"] as const).flatMap(position =
 const pairs = (["outline", "destructive", "link"] as const).flatMap(variant =>
   (["xs", "lg", "icon-sm"] as const).map(size => ({ variant, size })))
 
+// Links drawn as buttons, with the classes unmerged, as button-render has them.
+const linkLooks = variants.flatMap(variant => flags.flatMap(invalid =>
+  flags.flatMap(popup => flags.map(expanded => ({ variant, invalid, popup, expanded })))))
+const linkMeasures = sizes.flatMap(size => (["none", "start", "end"] as const).map(icon => ({ size, icon })))
+
 function Mark({ at }: { at?: "start" | "end" }) {
   return (
     <svg data-icon={at && `inline-${at}`} viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -32,6 +37,7 @@ export function ButtonSpecimens() {
   const rtl = (new URLSearchParams(location.search).get("lang") ?? "en") !== "en"
   const Control = rtl ? ButtonRtl : Button
   const dir = rtl ? "rtl" : "ltr"
+  const classes = rtl ? buttonVariantsRtl : buttonVariants
   const content = (size: string, icon: string) => (
     <>
       {icon === "start" && <Mark at="start" />}
@@ -79,6 +85,20 @@ export function ButtonSpecimens() {
         {pairs.map(({ variant, size }) => (
           <div key={`${variant}-${size}`} data-pair-variant={variant} data-pair-size={size}>
             <Control variant={variant} size={size}>{content(size, "none")}</Control>
+          </div>
+        ))}
+        {linkLooks.map(({ variant, invalid, popup, expanded }) => (
+          <div key={`link-${variant}-${invalid}-${popup}-${expanded}`} data-link-variant={variant}
+            data-link-invalid={invalid} data-link-popup={popup} data-link-expanded={expanded}>
+            <a href="#" className={classes({ variant })} aria-invalid={invalid || undefined}
+              aria-haspopup={popup ? "menu" : undefined} aria-expanded={expanded}>
+              Button
+            </a>
+          </div>
+        ))}
+        {linkMeasures.map(({ size, icon }) => (
+          <div key={`link-${size}-${icon}`} data-link-size={size} data-link-icon={icon}>
+            <a href="#" className={classes({ size })} data-size={size}>{content(size, icon)}</a>
           </div>
         ))}
       </div>

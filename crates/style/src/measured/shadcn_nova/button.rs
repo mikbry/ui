@@ -1,5 +1,5 @@
 //! Generated from the measured button of shadcn-nova; do not edit.
-//! Source: shadcn-nova/button.json, sha256 5b9a5b43a081db91048056a43764e4e92d8baa724375ff67fd00187624012f92
+//! Source: shadcn-nova/button.json, sha256 7ab9a48726f7709f6c4e0f3d5ecda9d717d888c0a231bfa5a3f6324cb8c323c0
 
 use crate::element::{Inheritable, Offset, Paint, Shadow, Translation};
 use crate::motion::Transition;

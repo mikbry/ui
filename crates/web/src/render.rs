@@ -7224,7 +7224,8 @@ fn paint_button_content(
         element.set_attribute("aria-busy", "true")?;
     }
     let explicit_size = details.size.map(mikui_runtime::ButtonSize::as_str);
-    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments());
+    let link = details.href.is_some();
+    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments(), link);
     if let Some(metrics) = metrics {
         let size = explicit_size.unwrap_or("default");
         element.set_attribute("data-size", size)?;
@@ -7314,14 +7315,15 @@ fn apply_sized_button_style(
     }
 
     let inline = size == "inline";
-    let decoration = if button::colors(variant.as_str(), false, inline).underline_on_hover {
+    let link = details.href.is_some();
+    let decoration = if button::colors(variant.as_str(), false, inline, link).underline_on_hover {
         "underline"
     } else {
         "none"
     };
     style.set_property("--button-hover-decoration", decoration)?;
     for (scheme, dark) in [("light", false), ("dark", true)] {
-        let colors = button::colors(variant.as_str(), dark, inline);
+        let colors = button::colors(variant.as_str(), dark, inline, link);
         for (name, color) in [
             ("fill", colors.idle.fill),
             ("text", colors.idle.text),

@@ -1,0 +1,122 @@
+{
+  "page": "button-specimens",
+  "rendered": false,
+  "specimen": "[data-link-size={size}][data-link-icon={icon}]",
+  "axes": {
+    "size": [
+      "default",
+      "xs",
+      "sm",
+      "lg",
+      "icon",
+      "icon-xs",
+      "icon-sm",
+      "icon-lg"
+    ],
+    "icon": [
+      "none",
+      "start",
+      "end"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "inheritable": {
+    "line-height": "123px"
+  },
+  "parts": {
+    "button-link-size/root": {
+      "selector": "{specimen} a",
+      "web": "a.btn[data-size]:not([data-size=inline])",
+      "target": {
+        "tag": "a",
+        "href": "#"
+      },
+      "sources": [
+        "radius"
+      ]
+    },
+    "button-link-size/icon": {
+      "selector": "{specimen} a > svg",
+      "web": "a.btn[data-size]:not([data-size=inline]) > [data-icon]",
+      "target": {
+        "tag": "svg"
+      },
+      "keep": {
+        "width": "the button sizes every svg inside it, the bare one too",
+        "height": "the button sizes every svg inside it, the bare one too",
+        "inline-size": "the button sizes every svg inside it, the bare one too",
+        "block-size": "the button sizes every svg inside it, the bare one too"
+      },
+      "on": {
+        "size": {
+          "default": ":is([data-size=default] > *)",
+          "xs": ":is([data-size=xs] > *)",
+          "sm": ":is([data-size=sm] > *)",
+          "lg": ":is([data-size=lg] > *)",
+          "icon": ":is([data-size=icon] > *)",
+          "icon-xs": ":is([data-size=icon-xs] > *)",
+          "icon-sm": ":is([data-size=icon-sm] > *)",
+          "icon-lg": ":is([data-size=icon-lg] > *)"
+        }
+      }
+    }
+  },
+  "on": {
+    "size": {
+      "default": "[data-size=default]",
+      "xs": "[data-size=xs]",
+      "sm": "[data-size=sm]",
+      "lg": "[data-size=lg]",
+      "icon": "[data-size=icon]",
+      "icon-xs": "[data-size=icon-xs]",
+      "icon-sm": "[data-size=icon-sm]",
+      "icon-lg": "[data-size=icon-lg]"
+    },
+    "icon": {
+      "start": ":has([data-icon=inline-start])",
+      "end": ":has([data-icon=inline-end])"
+    }
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "background-color": "the colour or look of the variant and state: button-link holds it",
+    "box-shadow": "the colour or look of the variant and state: button-link holds it",
+    "color": "the colour or look of the variant and state: button-link holds it",
+    "border-top-color": "the colour or look of the variant and state: button-link holds it",
+    "border-right-color": "the colour or look of the variant and state: button-link holds it",
+    "border-bottom-color": "the colour or look of the variant and state: button-link holds it",
+    "border-left-color": "the colour or look of the variant and state: button-link holds it",
+    "border-block-start-color": "the colour or look of the variant and state: button-link holds it",
+    "border-block-end-color": "the colour or look of the variant and state: button-link holds it",
+    "border-inline-start-color": "the colour or look of the variant and state: button-link holds it",
+    "border-inline-end-color": "the colour or look of the variant and state: button-link holds it",
+    "outline-color": "the colour or look of the variant and state: button-link holds it",
+    "outline-style": "the colour or look of the variant and state: button-link holds it",
+    "outline-width": "the colour or look of the variant and state: button-link holds it",
+    "background-clip": "the same at every size: button-link holds it",
+    "transition-duration": "the same at every size: button-link holds it",
+    "transition-timing-function": "the same at every size: button-link holds it",
+    "font-family": "the page's font, which the theme chooses",
+    "stroke": "the icon's artwork, drawn by each renderer in the text colour",
+    "fill": "the icon's artwork, drawn by each renderer in the text colour"
+  },
+  "webOnly": {
+    "cursor": "a browser shows its pointer over a link; the other renderers choose their own",
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "user-select": "text selection in the document; the other renderers select no text here"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}

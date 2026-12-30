@@ -62,7 +62,7 @@
   "parts": {
     "button/root": {
       "selector": "{specimen} [data-slot=button]",
-      "web": ".btn[data-size]:not([data-size=inline])",
+      "web": ".btn[data-size]:not([data-size=inline], a)",
       "target": {
         "tag": "button",
         "type": "button"

@@ -352,7 +352,7 @@ impl LowerToTree for Button {
             };
             let details = props.details.as_ref().expect("shortcut uses sized button");
             let size = details.size.unwrap_or_default().as_str();
-            let metrics = mikui_style::button::button(size);
+            let metrics = mikui_style::button::button(size, details.href.is_some());
             let gap = if props.label.is_empty() && !details.has_adornments() {
                 0
             } else {

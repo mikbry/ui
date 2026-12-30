@@ -20,8 +20,8 @@ fn icon(node: &Node) -> bool {
 
 /// The side of a button sized as a square, such as an icon button.
 fn icon_side(button: &mikui_runtime::ButtonProps) -> Option<f32> {
-    let size = button.details.as_ref()?.size?;
-    let metrics = mikui_style::button::button(size.as_str());
+    let details = button.details.as_ref()?;
+    let metrics = mikui_style::button::button(details.size?.as_str(), details.href.is_some());
     metrics.square.then_some(metrics.height as f32)
 }
 

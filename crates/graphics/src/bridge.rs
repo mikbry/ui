@@ -1409,7 +1409,7 @@ pub mod builtins {
                     blend_space: ctx.blend_space,
                 },
                 false,
-                props["panel_size"].is_string(),
+                props["panel_size"].is_string().then_some(false),
                 crate::walker::button_open(ctx.tree, None, node.id),
             );
             // With no idle border, or with the focus one, the fill stops
@@ -1450,7 +1450,12 @@ pub mod builtins {
                     style.corner_radius,
                     crate::components::halo_color(
                         if props["panel_size"].is_string() {
-                            crate::walker::sized_focus_ring(ctx.theme, variant.as_str(), false)
+                            crate::walker::sized_focus_ring(
+                                ctx.theme,
+                                variant.as_str(),
+                                false,
+                                false,
+                            )
                         } else {
                             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
                         },

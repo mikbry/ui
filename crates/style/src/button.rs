@@ -2,7 +2,10 @@
 //! the dimensions and state colors are the measured reference's.
 
 use crate::element::{Inheritable, Paint, Radius, ScaledRadius};
-use crate::measured::shadcn_nova::{button as measured, button_size as measured_size};
+use crate::measured::shadcn_nova::{
+    button as measured, button_link as measured_link, button_link_size as measured_link_size,
+    button_size as measured_size,
+};
 use crate::recipe::{Color, Token::*};
 use measured::Variant;
 use measured_size::{Icon, Size};
@@ -78,9 +81,18 @@ const INLINE: ButtonMetrics = ButtonMetrics {
     font_weight: 400,
 };
 
-pub fn button(size: &str) -> ButtonMetrics {
+/// The measures of a sized button. `link` says it has a link target: the
+/// reference draws that as an `<a>` whose classes are not merged.
+pub fn button(size: &str, link: bool) -> ButtonMetrics {
+    match size {
+        "inline" => INLINE,
+        _ if link => link_metrics(size),
+        _ => button_metrics(size),
+    }
+}
+
+fn button_metrics(size: &str) -> ButtonMetrics {
     let size = match size {
-        "inline" => return INLINE,
         "xs" => Size::Xs,
         "sm" => Size::Sm,
         "lg" => Size::Lg,
@@ -108,9 +120,39 @@ pub fn button(size: &str) -> ButtonMetrics {
     }
 }
 
+fn link_metrics(size: &str) -> ButtonMetrics {
+    use measured_link_size::{Icon, Size};
+    let size = match size {
+        "xs" => Size::Xs,
+        "sm" => Size::Sm,
+        "lg" => Size::Lg,
+        "icon-xs" => Size::IconXs,
+        "icon-sm" => Size::IconSm,
+        "icon" => Size::Icon,
+        "icon-lg" => Size::IconLg,
+        _ => Size::Default,
+    };
+    ButtonMetrics {
+        height: measured_link_size::root_height(size) as u32,
+        font_size: measured_link_size::root_font_size(size),
+        line_height: Inheritable::Own(measured_link_size::root_line_height(size)),
+        icon: measured_link_size::ICON_WIDTH as u32,
+        gap: measured_link_size::root_gap(size) as u32,
+        padding: measured_link_size::root_padding(false, size, Icon::None).left as u32,
+        icon_padding: measured_link_size::root_padding(false, size, Icon::Start).left as u32,
+        square: measured_link_size::root_width(size).is_some(),
+        border: measured_link_size::ROOT_BORDER_WIDTH as u32,
+        radius: match measured_link_size::ROOT_RADIUS_SOURCE {
+            Some(radius) => radius,
+            None => unreachable!("every measured radius follows the theme's"),
+        },
+        font_weight: measured_link_size::ROOT_FONT_WEIGHT as u32,
+    }
+}
+
 /// A plain button still uses the application's legacy theme metrics.
-pub fn sized(size: Option<&str>, adorned: bool) -> Option<ButtonMetrics> {
-    (size.is_some() || adorned).then(|| button(size.unwrap_or("default")))
+pub fn sized(size: Option<&str>, adorned: bool, link: bool) -> Option<ButtonMetrics> {
+    (size.is_some() || adorned).then(|| button(size.unwrap_or("default"), link))
 }
 
 /// The line a link button shows where [`ButtonColors::underline_on_hover`]
@@ -183,33 +225,49 @@ fn text(paint: Inheritable<Paint>, dark: bool) -> Color {
     }
 }
 
-pub fn colors(variant: &str, dark: bool, inline: bool) -> ButtonColors {
-    let variant = match variant {
-        "outline" => Variant::Outline,
-        "ghost" => Variant::Ghost,
-        "destructive" => Variant::Destructive,
-        "secondary" => Variant::Secondary,
-        "link" => Variant::Link,
-        _ => Variant::Default,
-    };
-    let border = themed(measured::root_border_color(variant, false, false), dark);
-    let paint = |expanded, hover| ButtonPaint {
-        fill: themed(measured::root_fill(variant, expanded, hover), dark),
-        text: text(measured::root_text_color(variant, expanded, hover), dark),
-        border,
-    };
-    let mut colors = ButtonColors {
-        idle: paint(false, false),
-        hover: paint(false, true),
-        focus_border: themed(measured::root_border_color(variant, false, true), dark),
-        focus_ring: themed(measured::root_shadows(variant, false, true)[0].color, dark),
-        expanded: paint(true, false),
-        expanded_hover: paint(true, true),
-        underline_on_hover: measured::root_underline(variant, true),
+/// The measured colours of one of the two elements a button can be.
+macro_rules! measured_colors {
+    ($measured:ident, $name:expr, $dark:expr) => {{
+        use $measured::Variant;
+        let (dark, variant) = (
+            $dark,
+            match $name {
+                "outline" => Variant::Outline,
+                "ghost" => Variant::Ghost,
+                "destructive" => Variant::Destructive,
+                "secondary" => Variant::Secondary,
+                "link" => Variant::Link,
+                _ => Variant::Default,
+            },
+        );
+        let border = themed($measured::root_border_color(variant, false, false), dark);
+        let paint = |expanded, hover| ButtonPaint {
+            fill: themed($measured::root_fill(variant, expanded, hover), dark),
+            text: text($measured::root_text_color(variant, expanded, hover), dark),
+            border,
+        };
+        ButtonColors {
+            idle: paint(false, false),
+            hover: paint(false, true),
+            focus_border: themed($measured::root_border_color(variant, false, true), dark),
+            focus_ring: themed($measured::root_shadows(variant, false, true)[0].color, dark),
+            expanded: paint(true, false),
+            expanded_hover: paint(true, true),
+            underline_on_hover: $measured::root_underline(variant, true),
+        }
+    }};
+}
+
+/// The colours of a button, or with `link` of a link drawn as one.
+pub fn colors(variant: &str, dark: bool, inline: bool, link: bool) -> ButtonColors {
+    let mut colors = if link {
+        measured_colors!(measured_link, variant, dark)
+    } else {
+        measured_colors!(measured, variant, dark)
     };
     // A link in a line of text is no measured thing: its text colours are
     // kept here by hand.
-    if inline && variant == Variant::Link {
+    if inline && variant == "link" {
         colors.idle.text = MutedForeground.into();
         colors.hover.text = Foreground.into();
         colors.expanded.text = MutedForeground.into();

@@ -1112,7 +1112,7 @@
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "bf4dd5897771f4d0954a2ee2409017c4877c4ddfafeadd2db470aff3c343ebfb",
+  "served": "d930f89402836da3c8acc2a8f8b2c82c28a57261199a147cd802ae240788b4f8",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

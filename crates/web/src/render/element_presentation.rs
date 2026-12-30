@@ -408,6 +408,7 @@ fn refresh_button_feedback(
     let size = mikui_style::button::sized(
         details.size.map(mikui_runtime::ButtonSize::as_str),
         details.has_adornments(),
+        details.href.is_some(),
     )
     .map_or(0, |metrics| metrics.icon);
     let staged = document.create_element("span")?;

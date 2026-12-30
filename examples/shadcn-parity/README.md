@@ -635,15 +635,26 @@ itself scrolls.
 
 ### Button
 
-Three specs on one specimens page, so that no property is a full cross product.
+Five specs on one specimens page, so that no property is a full cross product.
 `button` holds the look of each variant and state, `button-size` the measures of
 each size, and `button-group` the corners, border widths and drawing order
 inside a Button Group. A few sizes measured under other variants agreed with the
-first two combined. Nothing draws from them yet.
+first two combined.
 
-The DOM rules will select `.btn[data-size]:not([data-size=inline])`, a link
-drawn as a button too: a button without a size keeps the theme's own metrics,
-and `inline` has no counterpart in the reference.
+`button-link` and `button-link-size` hold the same for a link drawn as a button:
+`<a className={buttonVariants(...)}>`, whose classes are not merged, so the
+stylesheet's order decides between two that conflict. Such a link has a 16 px
+icon at every size, the theme's full radius and a line height of 18.29 px at
+`sm`; in light an `outline` link has no border colour, and a focused
+`destructive` one takes the ordinary ring. A link has no disabled state. They
+are specs of their own because a part has one DOM target element, and a link has
+no disabled and no group axis. A button with a link target takes these values; a
+pagination link is a merged Button and keeps the button's.
+
+The renderers take these values through `mikui_style::button`. The DOM rules,
+which are not written yet, select `.btn[data-size]:not([data-size=inline])`,
+with `a` for the two link specs: a button without a size keeps the theme's own
+metrics, and `inline` has no counterpart in the reference.
 
 In a Button Group, `button-size` and `button-group` both give a radius and
 border widths, at equal specificity: `button-group` wins, so its rules come
