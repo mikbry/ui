@@ -65,6 +65,7 @@ mod cases {
             loses,
         ),
         ("a_press_between_a_wake_and_its_frame_arrives_once", press),
+        ("a_press_with_a_write_waiting_arrives_too", press_and_write),
         (
             "a_press_on_a_button_that_the_run_removes_does_nothing",
             gone,
@@ -497,14 +498,15 @@ mod cases {
     }
 
     /// Press "press 2" at the wake that ran the view, before its frame, and
-    /// give back what the handlers heard.
-    fn press_between(change: Change) -> Vec<u32> {
+    /// give back what the handlers heard. With `write`, a client also writes
+    /// the text field, which is applied before that frame.
+    fn press_between(change: Change, write: Option<&'static str>) -> Vec<u32> {
         let Fixture {
             application,
             go,
             runs,
             presses,
-            ..
+            writes,
         } = fixture(change);
         let heard = Rc::clone(&presses);
         let done = Rc::new(Cell::new(false));
@@ -524,6 +526,7 @@ mod cases {
                 let (samples, least) = ax::watched();
                 assert!(samples > 0, "the run loop had no turn");
                 assert!(least > 0, "the native tree was empty");
+                assert_eq!(*writes.borrow(), Vec::from_iter(write), "the write");
                 checked.set(true);
                 seen.window.close();
             }
@@ -533,6 +536,9 @@ mod cases {
                     if wake && !pressed && runs.get() > *ran {
                         assert_eq!(seen.app.frames(), *frames, "a frame came first");
                         assert!(button.press(), "the element took the press");
+                        if let Some(text) = write {
+                            seen.element("Field").set_value(text);
+                        }
                         pressed = true;
                     }
                 }
@@ -544,11 +550,15 @@ mod cases {
     }
 
     fn press() {
-        assert_eq!(press_between(Change::Rename), [2]);
+        assert_eq!(press_between(Change::Rename, None), [2]);
+    }
+
+    fn press_and_write() {
+        assert_eq!(press_between(Change::Rename, Some("hello")), [2]);
     }
 
     fn gone() {
-        assert_eq!(press_between(Change::Remove), [0_u32; 0]);
+        assert_eq!(press_between(Change::Remove, None), [0_u32; 0]);
     }
 
     fn field() {

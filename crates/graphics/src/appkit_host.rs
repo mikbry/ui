@@ -324,7 +324,12 @@ impl<'a> AppKitHost<'a> {
         let dark = self.window.prefers_dark();
         self.dark = Some(dark);
         let queued = self.has_queued();
-        let dispatch = self.owner.resolve_action();
+        let action = self.owner.take_action();
+        let dispatch = action.and_then(|action| self.owner.resolve_held(action));
+        if dispatch.is_none() {
+            // A view may have run since the publication: ask the next one.
+            self.held = action.or(self.held);
+        }
         let mut changed = Ok(());
         let acted = self.owner.apply(dispatch, |app| {
             changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
