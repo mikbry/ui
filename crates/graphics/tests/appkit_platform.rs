@@ -52,6 +52,7 @@ mod cases {
         ("a_timer_fires_once", timer),
         ("a_timer_set_again_is_replaced", replaced),
         ("a_close_by_the_user_is_asked_for_once", user_close),
+        ("nothing_follows_a_close_by_the_handler", handler_close),
         ("a_late_wake_is_refused", late_wake),
         ("an_idle_loop_takes_no_turn", idle),
         ("a_redraw_asked_for_in_waiting_is_delivered", redraw),
@@ -380,6 +381,31 @@ mod cases {
         let asked = |event: &&PlatformEvent| matches!(event, PlatformEvent::CloseRequested(_));
         assert_eq!(events.iter().filter(asked).count(), 1);
         assert!(asked(&events.last().expect("events")), "and it is the last");
+    }
+
+    /// The handler closes the window and goes on, with a second timer due.
+    fn handler_close() {
+        const CLOSE: TimerToken = TimerToken::new(1);
+        const DUE: TimerToken = TimerToken::new(2);
+        let mut platform = AppKitPlatform::new();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&events);
+        run(&mut platform, move |platform, window, event| {
+            seen.borrow_mut().push(event.clone());
+            match event {
+                PlatformEvent::Started => {
+                    platform.set_timer(Duration::from_millis(200), CLOSE);
+                    platform.set_timer(Duration::from_millis(210), DUE);
+                }
+                PlatformEvent::Timer(CLOSE) => {
+                    thread::sleep(Duration::from_millis(50));
+                    platform.close_window(window);
+                }
+                _ => {}
+            }
+            ControlFlow::Continue(())
+        });
+        assert_eq!(events.borrow().last(), Some(&PlatformEvent::Timer(CLOSE)));
     }
 
     fn late_wake() {

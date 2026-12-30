@@ -97,6 +97,7 @@ fn a_loan_of_a_borrowed_app_panics_once_and_changes_nothing() {
             let held = app.borrow_mut();
             let result = catch_unwind(AssertUnwindSafe(|| shell.lend(window, |_| ())));
             assert!(result.is_err(), "the app was borrowed");
+            assert!(shell.lent.is_none(), "a failed loan is not remembered");
             drop(held);
             assert!(window.tree.identity().ptr_eq(&tree));
             shell.lend(window, |host| {

@@ -112,7 +112,6 @@ impl<H: ShellHost> Shell<H> {
         // The application may have replaced the tree and bound the state to
         // it, which the host's own check of the state cannot see.
         let replaced = self.lent.as_ref().is_some_and(|lent| !lent.ptr_eq(&tree));
-        self.lent = Some(tree);
         // The guard comes after the first swap. That one fails when the app is
         // already borrowed, and the guard would then fail too, while unwinding.
         swap(&mut self.host, window);
@@ -123,6 +122,9 @@ impl<H: ShellHost> Shell<H> {
         if replaced {
             lent.host.with_app(WgpuApp::tree_replaced);
         }
+        // Only now: after a loan that failed, the next one still has to tell
+        // the app of a new tree.
+        self.lent = Some(tree);
         run(&mut *lent.host)
     }
 
