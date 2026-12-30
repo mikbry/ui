@@ -315,6 +315,21 @@ clipped in part, the words whose middle is visible are compared. Where both side
 are paired among themselves first. A colour with alpha is laid on the
 surface behind its item before it is compared with a solid one.
 
+A part without partner on each side is one control with another role where the
+two are at the same place (centres within 3 px, or one box holds the other's
+centre), have the same name or the same words in sight, and no other part fits.
+Both act, or the reference names a part that does not and is at least as large as
+the pane's control, as a row; never the other way round, where the control is
+missing. Its place, size, border and surface are compared, and the role is listed
+as a difference that nobody sees: a reason that begins `nobody sees it: `, under
+a heading of its own in `table.md` and `structure.md`. Where the reference's row
+is larger than the control, these are not compared.
+
+What CSS `content` writes is read as text where its words and box are known: a
+string or a `counter()`, placed by `left` and `top` in its element, or as the
+first item of a grid from left to right. Elsewhere it is not read, nor is a
+string of symbols alone, such as `✓`: that is a picture, as an icon is.
+
 A value one side cannot state is listed as not compared: the border of a control
 on the canvas, the parts that the canvas has no name for, an edge drawn as a
 shadow, a line that the reference clips and the canvas states whole (or in
@@ -526,7 +541,7 @@ picture over and over, and the adapter would fall behind. A run prints the longe
 of these reads.
 
 Listed as not compared: closing, a panel that does not open with the clock held,
-one that a script timer of the page still changes, a native select, and a panel
+also not in a second load, one that a script timer of the page still changes, a native select, and a panel
 that the canvas paints otherwise on the way than it states.
 
 #### The Tab key in a low window
@@ -552,6 +567,28 @@ that a canvas states only as its group), and a page that the window holds. A
 canvas states no ancestors of its controls, so a scroll area cuts only a control
 whose middle is inside it. The rules are in
 [viewer-keyboard.mjs](viewer-keyboard.mjs).
+
+#### The Tab key from pane to pane
+
+A person sees the three panes in [index.html](index.html), side by side in one
+scroller, so the focus leaves a pane at its bottom and enters the next at its
+top, where the page around the frames has to follow. For each component the
+viewer is loaded once in a window of 1440 by 900, in the light theme. For each
+pane the focus is put on the last thing before it that takes the Tab key, the
+comparison is scrolled to its end, and Tab is pressed until the focus is in the
+pane (12 presses at most). The walk goes on until a control lies more than one
+visible height below the first, the focus leaves the pane or comes round, or 40
+steps. Each box is moved by the place of its frame and judged against the part
+of the scroller that the window shows, by the same rules as above, with the
+reference pane as the reference. The finding says where the control is the first
+after the pane before it. That first one has to be in view also where the
+reference does not focus it, or focuses nothing. A walk that its own limit ended calls nothing
+unreached. Where the rules above find only a part of a control of the canvas,
+such as the thumb of a slider, the focused element over the canvas is taken
+whose box is around it. A reference that focuses nothing leaves nothing to
+compare, and that is listed, not a failed read. The results are in the state
+`keyboard-viewer`; `--reads` writes each walk. Most examples of a long page are
+further than the walk goes, and are listed as not compared.
 
 ### See the results in the viewer (#1334)
 
@@ -671,7 +708,9 @@ names the parts of each, per state and property, and a part that it does not nam
 fails, also when another one was repaired. The number beside a part is how many of
 that name are wrong: parts of one name in an example are not told apart. A known
 difference that gets larger is not seen. A finding about several parts has all their
-names in `members` of `result.json`; a run without them is refused. `structure.md`
+names in `members` of `result.json`; a run without them is refused. Where parts that
+moved together are not all wrong by themselves, `wrong` names those that are, and only they
+get into the list. `structure.md`
 lists the parts that can go after a fix; write the list anew from one or more full
 runs in CI:
 

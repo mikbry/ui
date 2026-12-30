@@ -6,13 +6,16 @@ import { PANE_NAMES, RENDERERS, statusOf, statusWords } from './viewer-results.m
 // focused: they are stated as what each side does.
 const DOES = ['moves', 'duration', 'curve', 'reaction'];
 
+/** How a reason begins that states a difference between the panes which cannot be seen. */
+export const NOBODY = 'nobody sees it: ';
+
 /** A finding in plain words. */
-export function describeFinding({ part, property, expected, actual, count }) {
+export function describeFinding({ part, property, expected, actual, count, entry = '' }) {
   const is = /^\d/.test(part) ? 'are' : 'is';
   // The walk with the Tab key: the first control by name, and how many there are like it.
   if (property === 'keyboard') {
     const more = count > 1 ? `, the first of ${count} such controls` : '';
-    return `${part} ${actual}${more}; the reference ${count > 1 ? expected.replace(/\bit\b/, 'them') : expected}`;
+    return `${part}${entry} ${actual}${more}; the reference ${count > 1 ? expected.replace(/\bit\b/, 'them') : expected}`;
   }
   if (property === 'presence') return `${part} ${is} ${actual === 'missing' ? 'missing' : 'there, and not in the reference'}`;
   if (property === 'arrangement') return `${part} are ${actual}, in the reference ${expected}`;
@@ -29,7 +32,9 @@ export const examplesOf = ({ component, example, examples }, registered) => (exa
 export const hasStructure = run => Boolean(run.structure?.length) && !run.partial?.includes('structure');
 
 // The state whose reason is given first.
-const STATES = ['rest', 'rest-2x', 'scrollbars', 'open', 'open-own', 'chosen', 'hover-0', 'hover-1', 'focus-0', 'motion', 'keyboard'];
+const STATES = ['rest', 'rest-2x', 'scrollbars', 'open', 'open-own', 'chosen', 'hover-0', 'hover-1', 'focus-0', 'motion', 'keyboard', 'keyboard-viewer'];
+// What a line of the table calls a state whose name says too little.
+const SAID = { 'keyboard-viewer': 'keyboard from pane to pane' };
 const rank = ({ state }) => (STATES.includes(state) ? STATES.indexOf(state) : STATES.length);
 
 /** The worst level of an example's reads and the first reason for it, as one line. */
@@ -38,11 +43,11 @@ function lineOf(reads) {
   for (const level of ['wrong', 'small']) {
     for (const { state, findings } of sorted) {
       const found = findings?.find(f => f.level === level);
-      if (found) return `${level}: ${state}: ${describeFinding(found)}`;
+      if (found) return `${level}: ${SAID[state] ?? state}: ${describeFinding(found)}`;
     }
   }
   const unread = sorted.find(read => !read.findings);
-  return unread ? `unread: ${unread.state}: ${unread.reason}` : 'same';
+  return unread ? `unread: ${SAID[unread.state] ?? unread.state}: ${unread.reason}` : 'same';
 }
 
 /**

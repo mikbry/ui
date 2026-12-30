@@ -6,7 +6,8 @@ import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
 import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
 import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
-import { describeFinding } from './viewer-verdicts.mjs';
+import { centre, contains } from './viewer-pairing.mjs';
+import { describeFinding, NOBODY } from './viewer-verdicts.mjs';
 
 export { describeFinding };
 
@@ -669,13 +670,45 @@ function pairOtherKinds(a, b) {
   return found;
 }
 
+/** The words that are seen in the box of a control, of the texts of its side. */
+const wordsIn = (c, texts) => squash(texts.filter(t => contains(c, centre(t))).sort(reading).map(t => t.text).join(''));
+const equalWords = (x, y) => Boolean(x) && x === y;
+
+// A part of the reference that does not act, as a row, and holds the control that the pane names.
+const holds = (part, control) => !INTERACTIVE.has(part.kind) && INTERACTIVE.has(control.kind)
+  && ['width', 'height'].every(size => part[size] >= control[size] - PLACE_SMALL);
+const larger = (part, control) => ['width', 'height'].some(size => part[size] - control[size] > PLACE_SMALL);
+
+/**
+ * The pairs of `a`, of the reference, and `b` that are one control with another role: at the same
+ * place, with the same name or the same words in sight, and where neither has another that fits.
+ * Two that act are asked first: a part within one of them, as the label of a link, is not another
+ * candidate. A part of the pane that does not act is never taken for a control of the reference:
+ * the control is missing then. `shown` holds the texts of the two sides.
+ */
+function pairRoles(a, b, shown) {
+  const one = fits => (x, y) => x.kind !== y.kind && fits(x, y)
+    && (distance(x, y) <= PLACE_SMALL || contains(x, centre(y)) || contains(y, centre(x)))
+    && (equalWords(squash(x.label), squash(y.label)) || equalWords(wordsIn(x, shown[0]), wordsIn(y, shown[1])));
+  const found = [];
+  const free = list => list.filter(c => !found.flat().includes(c));
+  for (const same of [one((x, y) => INTERACTIVE.has(x.kind) && INTERACTIVE.has(y.kind)), one(holds)]) {
+    const [own, others] = [free(a), free(b)];
+    for (const x of own) {
+      const [y, ...more] = others.filter(other => same(x, other));
+      if (y && !more.length && own.filter(other => same(other, y)).length === 1) found.push([x, y]);
+    }
+  }
+  return found;
+}
+
 const sameSize = (a, b) => ['width', 'height'].every(side => Math.abs(a[side] - b[side]) <= Math.max(DRAWN_SIZE, a[side] / 5, b[side] / 5));
 
 /**
  * Controls of each kind, then what is left over across kinds, and then with what
  * the other side draws without a name: `unnamed` holds that of the pane and of the reference.
  */
-function pairControls(reference, pane, texts, canvas, notCompared, unnamed, known) {
+function pairControls(reference, pane, texts, canvas, notCompared, unnamed, known, shown) {
   const pairs = [...known], missing = [], extra = [];
   const free = list => list.filter(c => !known.flat().includes(c));
   const slotted = canvas ? [] : pairSlots(free(reference), free(pane));
@@ -684,10 +717,12 @@ function pairControls(reference, pane, texts, canvas, notCompared, unnamed, know
   const others = grouped(pane.filter(c => !taken.has(c)), c => c.kind);
   const own = grouped(reference.filter(c => !taken.has(c)), c => c.kind);
   const alone = [[], []];
+  // Of the kinds that the canvas does not name, on either side.
+  const nameless = [[], []];
   for (const kind of new Set([...own.keys(), ...others.keys()])) {
     const a = own.get(kind) ?? [], b = others.get(kind) ?? [];
     if (canvas && !CANVAS_NAMED.has(kind) && (!a.length || !b.length)) {
-      notCompared(a.length ? `the pane names no "${kind}" part` : `the reference names no "${kind}" part`);
+      [a, b].forEach((list, i) => nameless[i].push(...list));
       continue;
     }
     // What paints nothing has a box and no more to go by: a label of one holds those of the ones inside it.
@@ -699,8 +734,25 @@ function pairControls(reference, pane, texts, canvas, notCompared, unnamed, know
   }
   const across = canvas ? [] : pairOtherKinds(...alone);
   pairs.push(...across);
-  const paired = new Set(across.flat());
+  const acrossed = new Set(across.flat());
+  const roles = pairRoles(...[0, 1].map(i => [...alone[i].filter(c => !acrossed.has(c)), ...nameless[i]]), shown);
+  for (const [a, b] of roles) {
+    notCompared(`${NOBODY}the role is ${b.kind}, in the reference ${a.kind}`);
+    if (holds(a, b) && larger(a, b)) notCompared('the reference names a row and the pane the control inside it: place, size, border and surface are not compared');
+    else pairs.push([a, b]);
+  }
+  const paired = new Set([...acrossed, ...roles.flat()]);
   for (const [i, list] of [missing, extra].entries()) {
+    const left = nameless[i].filter(c => !paired.has(c));
+    // Where one part of a kind was found under another role, the canvas names them: another one is missing.
+    const found = new Set(roles.map(pair => pair[i].kind));
+    for (const kind of new Set(left.map(c => c.kind))) {
+      if (!found.has(kind)) notCompared(`the ${i ? 'reference' : 'pane'} names no "${kind}" part`);
+    }
+    for (const c of left.filter(c => found.has(c.kind))) {
+      if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
+      else list.push(c);
+    }
     for (const c of alone[i].filter(c => !paired.has(c))) {
       if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
       else if (INTERACTIVE.has(c.kind)) list.push(c);
@@ -731,7 +783,7 @@ function pairControls(reference, pane, texts, canvas, notCompared, unnamed, know
 export function partPairs(reference, pane, known = []) {
   const silent = () => {};
   const texts = pairTexts(reference.texts, pane.texts, pane.canvas, silent).pairs;
-  const { pairs } = pairControls(reference.controls, pane.controls, texts, pane.canvas, silent, [pane.unnamed, reference.unnamed], known);
+  const { pairs } = pairControls(reference.controls, pane.controls, texts, pane.canvas, silent, [pane.unnamed, reference.unnamed], known, [reference.texts, pane.texts]);
   if (pane.canvas) {
     const taken = new Set(pairs.flat());
     nearest(reference.controls.filter(c => !taken.has(c) && !INTERACTIVE.has(c.kind) && !c.bare), pane.unnamed ?? [], pairs, DRAWN_NEAR, sameSize);
@@ -909,7 +961,8 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
  * The findings `{ part, property, expected, actual, level }` of one example in
  * one state, `level` being `small` or `wrong`, and what was not compared, as
  * `{ reason, count }`. A finding about several parts has in `members` the name of
- * each, as a finding about it alone has it in `part`.
+ * each, as a finding about it alone has it in `part`; where only some of them are
+ * wrong by themselves, `wrong` has the names of those.
  * With `ink`, `{ scale, images, only }`, the ink of the
  * texts and the edges of the parts too: `images` are `{ image, origin }` of the
  * reference and the pane, with `scale` pixels per CSS pixel and `origin` where the
@@ -923,8 +976,10 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
 export function compareStructure(reference, read, ink = null, shown = null) {
   const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
-  const add = (part, property, expected, actual, how, members = [part]) => how
-    && findings.push({ part, property, expected, actual, level: how, ...(members.length > 1 && { members }) });
+  const add = (part, property, expected, actual, how, members = [part], levels = []) => {
+    const wrong = members.filter((_, i) => levels[i] === 'wrong');
+    if (how) findings.push({ part, property, expected, actual, level: how, ...(members.length > 1 && { members }), ...(wrong.length && wrong.length < members.length && { wrong }) });
+  };
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
   const held = shown?.held;
@@ -943,7 +998,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
   // Without the browser's own bars, the reference's elements have nothing to stand beside.
   if (!held && !reference.barKind && had.length + has.length < reference.controls.length + pane.controls.length) notCompared('scrollbars are compared only in the read with scrollbars, of examples at rest');
   const scrolled = pane.canvas ? [] : scrollParts(reference, pane);
-  const controls = pairControls(had, has, found.pairs, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled);
+  const controls = pairControls(had, has, found.pairs, pane.canvas, notCompared, [pane.unnamed, reference.unnamed], scrolled, [reference.texts, pane.texts]);
   // With `held`, the parts in the control, those around it that change with the
   // state, and of these, which side alone changes.
   const reacted = new Map();
@@ -1069,8 +1124,9 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     if (together.length >= SHIFTED) {
       for (const p of together) moved.splice(moved.indexOf(p), 1);
       const far = together.reduce((a, b) => (Math.hypot(b.dx, b.dy) > Math.hypot(a.dx, a.dy) ? b : a));
+      const levels = together.map(p => worse(placeLevel(p.dx), placeLevel(p.dy)));
       add(`${together.length} texts and controls (${listed([...new Set(together.map(p => p.label))])})`, 'place',
-        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])), together.map(p => p.name));
+        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...levels), together.map(p => p.name), levels);
       continue;
     }
     moved.shift();
@@ -1085,7 +1141,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
       if (group.length < from) findings.push(...group.map(({ name, label, ...s }) => ({ part: name, ...s })));
       else {
         const { property, expected, actual } = group[0];
-        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)), group.map(s => s.name));
+        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)), group.map(s => s.name), group.map(s => s.level));
       }
     }
   }
@@ -1152,7 +1208,7 @@ function compareSurfaces(pairs, reference, pane, { scale, images, open, held }, 
     if (group.length < ALIKE) for (const f of group) add(f.name, f.property, f.expected, f.actual, f.level);
     else {
       const [{ property, expected, actual }] = group;
-      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)), group.map(f => f.name));
+      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)), group.map(f => f.name), group.map(f => f.level));
     }
   }
 }
@@ -1260,6 +1316,8 @@ export function structureSection(list) {
   }
   const kinds = [...new Set(list.flatMap(r => r.barKind ?? []))].sort();
   const bars = { classic: 'beside the content, taking room from it', overlay: 'over the content, taking no room' };
+  const stated = [...skipped].sort();
+  const counts = entries => (entries.length ? entries.map(([reason, n]) => `- ${reason}: ${n}`) : ['- nothing']);
   return [
     '## Structure and text',
     '',
@@ -1268,9 +1326,13 @@ export function structureSection(list) {
     '|---|---|---|---|---|',
     ...rows,
     '',
+    'Differences that nobody sees:',
+    '',
+    ...counts(stated.filter(([reason]) => reason.startsWith(NOBODY))),
+    '',
     'Not compared:',
     '',
-    ...(skipped.size ? [...skipped].sort().map(([reason, n]) => `- ${reason}: ${n}`) : ['- nothing']),
+    ...counts(stated.filter(([reason]) => !reason.startsWith(NOBODY))),
     '',
   ].join('\n');
 }

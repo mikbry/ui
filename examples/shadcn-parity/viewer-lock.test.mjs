@@ -245,7 +245,7 @@ const read = (state, findings = [], extra = {}) => ({ component: 'alert', exampl
 /** A run in which the picture of `rest` matches, with these structural reads in place of clean ones. */
 const structured = (...reads) => run([item(rest)], {
   registered,
-  structure: [...['rest', 'rest-2x', 'keyboard'].filter(state => !reads.some(r => r.state === state)).map(state => read(state)), ...reads],
+  structure: [...['rest', 'rest-2x', 'keyboard', 'keyboard-viewer'].filter(state => !reads.some(r => r.state === state)).map(state => read(state)), ...reads],
 });
 const listed = (wrong = {}, raised = {}) => ({ raised, wrong });
 const structureOf = (got, known = listed(), keys = [rest]) => judgeStructure(keys, known, got);
@@ -302,6 +302,12 @@ test('a part that was repaired makes no room for another that broke', () => {
   const controls = (...names) => ({ ...keyboard, part: names[0], count: names.length, members: names });
   const walk = structureOf(structured(read('keyboard', [controls('one', 'three')])), listed({ [entry]: { keyboard: { one: 1, two: 1 } } }));
   assert.deepEqual([walk.ok, walk.failures.map(f => f.part)], [false, ['three']]);
+  // Of parts that moved together only those that are wrong by themselves are known: the first can still become wrong.
+  const moved = wrong => ({ part: '3 texts and controls ("a", "b", "c")', property: 'place', expected: '', actual: 'moved 0 right, 4 down', level: 'wrong', members: ['a', 'b', 'c'], ...(wrong && { wrong }) });
+  const some = knownWrong([rest], listed(), [structured(read('rest', [moved(['b', 'c'])]))]);
+  assert.deepEqual(some.wrong, { [rest]: { place: { b: 1, c: 1 } } });
+  assert.equal(structureOf(structured(read('rest', [moved(['b', 'c'])])), some).ok, true);
+  assert.deepEqual(structureOf(structured(read('rest', [moved()])), some).failures.map(f => f.part), ['a']);
   // A part that is missing is not the one that is there too much.
   const presence = actual => read('rest', [{ part: 'separator 2', property: 'presence', expected: '', actual, level: 'wrong' }]);
   const missing = knownWrong([rest], listed(), [structured(presence('missing'))]);
@@ -321,6 +327,19 @@ test('parts of one name are counted, and a group that does not name its parts is
   }
 });
 
+test('the walk from pane to pane is judged as a state of its own, and listed', () => {
+  const state = 'dom/alert/demo/light/keyboard-viewer';
+  for (const [reads, property] of [[[read('keyboard-viewer', [keyboard])], 'keyboard'], [[read('keyboard-viewer', [], { findings: undefined, reason: 'pane failed to load' })], 'not read']]) {
+    assert.deepEqual(structureOf(structured(...reads)).failures.map(f => [f.entry, f.property]), [[state, property]]);
+    const list = knownWrong([rest], listed(), [structured(...reads)]);
+    assert.deepEqual(parseWrong(formatWrong(list)), list);
+    assert.equal(structureOf(structured(...reads), list).ok, true);
+  }
+  const without = structured();
+  without.structure = without.structure.filter(r => r.state !== 'keyboard-viewer');
+  assert.deepEqual(structureOf(without).failures.map(f => [f.entry, f.property]), [[state, 'not read']]);
+});
+
 test('a structure that was not read is no pass', () => {
   const failed = got => structureOf(got).failures.map(f => [f.entry, f.property]);
   const unread = { findings: undefined, reason: 'browser stopped responding' };
@@ -330,7 +349,7 @@ test('a structure that was not read is no pass', () => {
   assert.deepEqual(failed(structured(read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), [[entry, 'not read']]);
   assert.deepEqual(failed(structured(read('keyboard'), read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), []);
   const known = listed({ [entry]: { 'not read': { 'the state': 1 } } });
-  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry] });
+  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry], unseen: [] });
   // Once it is read, it is judged as any other.
   assert.deepEqual(structureOf(structured(read('keyboard', [keyboard])), known).failures.map(f => [f.entry, f.property]), [[entry, keyboard.property]]);
   const now = structureOf(structured(read('keyboard')), known);
@@ -388,6 +407,11 @@ test('growth compares the known wrong findings with those of the base', () => {
     assert.match(growthSince(base, root).problems[0], /rose to 3/);
     write(1);
     assert.deepEqual(growthSince(base, root).problems, []);
+    // A base whose list has no parts, only counts: said of the base, not of the list here.
+    writeFileSync(join(root, WRONG_FILE), JSON.stringify({ raised: {}, wrong: { [entry]: { keyboard: 1 } } }));
+    const older = commit();
+    write(1);
+    assert.throws(() => growthSince(older, root), new RegExp(`the list of ${older} cannot be compared with.*needs a count for each part`));
     unlinkSync(join(root, WRONG_FILE));
     assert.match(growthSince(base, root).problems[0], /is gone/);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -402,4 +426,11 @@ test('the report counts what is protected and shows failures and removals', () =
   assert.match(text, /rtl\/light\/rest`: gone for now/);
   assert.match(text, /- why: 1/);
   assert.match(text, /<details>/);
+});
+
+test('the report lists the differences that nobody sees under a heading, and they fail nothing', () => {
+  const reason = 'nobody sees it: the role is link, in the reference button';
+  const got = structureOf(structured(read('keyboard', [], { notCompared: [{ reason, count: 2 }, { reason: 'the pane states no panel', count: 1 }] })));
+  assert.equal(got.ok, true);
+  assert.ok(structureReport(got).endsWith(`## Differences that nobody sees\n\n- ${reason}: 2\n`));
 });
