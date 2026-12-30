@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::Instant;
 
 use mikui_core::application::{Application, EventContext};
 use mikui_core::error::MikuiError;
@@ -104,9 +104,8 @@ impl ShellHost for WinitHost {
         }
     }
 
-    fn waiting(&mut self) -> Option<Duration> {
-        let next = self.app.on_about_to_wait_tick()?;
-        Some(next.saturating_duration_since(self.app.clock.now()))
+    fn waiting(&mut self) -> Option<Instant> {
+        self.app.on_about_to_wait_tick()
     }
 
     fn close(&mut self) {

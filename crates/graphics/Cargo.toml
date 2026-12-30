@@ -255,6 +255,14 @@ required-features = ["winit"]
 harness = false
 path = "tests/winit_platform.rs"
 
+# A core application on the AppKit platform: a real window, one process for
+# each case. It needs no GPU.
+[[test]]
+name = "appkit_platform"
+required-features = ["appkit-host"]
+harness = false
+path = "tests/appkit_platform.rs"
+
 # These examples drive the winit shell or compare against winit events.
 [[example]]
 name = "appkit_input_probe"

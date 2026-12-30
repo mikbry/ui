@@ -80,6 +80,8 @@ pub mod app;
 pub mod appkit;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub mod appkit_host;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub mod appkit_platform;
 pub mod bridge;
 pub mod components;
 // A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
@@ -170,8 +172,6 @@ mod tessellation;
 mod text_line_height_tests;
 mod text_selection;
 #[cfg(native_shell)]
-// The winit platform is its only caller so far.
-#[cfg_attr(not(winit_shell), allow(dead_code))]
 mod turns;
 
 #[cfg(all(winit_shell, target_os = "macos"))]

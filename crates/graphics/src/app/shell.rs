@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Weak;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mikui_core::application::{Application, EventContext, RunningWindow};
 use mikui_core::error::MikuiError;
@@ -55,8 +55,8 @@ pub(super) trait ShellHost {
         event: &PlatformEvent,
         outdated: &mut bool,
     ) -> Result<(), MikuiError>;
-    /// The turn is over: how long until the app wants another.
-    fn waiting(&mut self) -> Option<Duration>;
+    /// The turn is over: when the app wants another, on its own clock.
+    fn waiting(&mut self) -> Option<Instant>;
     fn close(&mut self);
     /// Leave an error for whoever ran the application.
     fn fail(&mut self, error: MikuiError);
@@ -80,21 +80,18 @@ struct Lent<'a, H: ShellHost> {
     window: &'a mut RunningWindow,
 }
 
-impl<H: ShellHost> Lent<'_, H> {
-    fn swap(&mut self) {
-        let Self { host, window } = self;
-        host.with_app(|app| {
-            if let Some(core) = &app.core {
-                std::mem::swap(&mut window.tree, core.borrow_mut().tree_mut());
-            }
-            std::mem::swap(&mut window.interaction, &mut app.interaction);
-        });
-    }
+fn swap(host: &mut impl ShellHost, window: &mut RunningWindow) {
+    host.with_app(|app| {
+        if let Some(core) = &app.core {
+            std::mem::swap(&mut window.tree, core.borrow_mut().tree_mut());
+        }
+        std::mem::swap(&mut window.interaction, &mut app.interaction);
+    });
 }
 
 impl<H: ShellHost> Drop for Lent<'_, H> {
     fn drop(&mut self) {
-        self.swap();
+        swap(self.host, self.window);
     }
 }
 
@@ -115,15 +112,19 @@ impl<H: ShellHost> Shell<H> {
         // The application may have replaced the tree and bound the state to
         // it, which the host's own check of the state cannot see.
         let replaced = self.lent.as_ref().is_some_and(|lent| !lent.ptr_eq(&tree));
-        self.lent = Some(tree);
-        let mut lent = Lent {
+        // The guard comes after the first swap. That one fails when the app is
+        // already borrowed, and the guard would then fail too, while unwinding.
+        swap(&mut self.host, window);
+        let lent = Lent {
             host: &mut self.host,
             window,
         };
-        lent.swap();
         if replaced {
             lent.host.with_app(WgpuApp::tree_replaced);
         }
+        // Only now: after a loan that failed, the next one still has to tell
+        // the app of a new tree.
+        self.lent = Some(tree);
         run(&mut *lent.host)
     }
 
@@ -219,8 +220,12 @@ impl<H: ShellHost> Shell<H> {
             }
             PlatformEvent::Waiting => {
                 let next = self.settled(window, context.platform, H::waiting);
-                if let Some(delay) = next {
-                    context.platform.set_timer(delay, TICK);
+                if let Some(next) = next {
+                    // Only now: handing over may have taken a while.
+                    let now = self.host.with_app(|app| app.clock.now());
+                    context
+                        .platform
+                        .set_timer(next.saturating_duration_since(now), TICK);
                 }
             }
             _ => {}

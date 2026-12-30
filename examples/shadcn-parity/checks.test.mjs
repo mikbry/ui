@@ -1,7 +1,8 @@
 // The list of checks against the scripts on disk and `ci.yml`, and the runner
 // with small fake scripts. No browser and no build.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -204,6 +205,18 @@ const folder = mkdtempSync(join(tmpdir(), 'run-checks-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const script = (name, text) => writeFileSync(join(folder, name), text);
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * Whether the process ends within 10 s. A killed process still answers a signal
+ * until its parent has collected it, which can be after the runner's own exit.
+ */
+async function ends(pid) {
+  assert.ok(Number.isInteger(pid) && pid > 0, `no process ${pid}`);
+  for (const end = Date.now() + 10000; alive(pid);) {
+    if (Date.now() >= end) return false;
+    await new Promise(done => setTimeout(done, 20));
+  }
+  return true;
+}
 const fake = (name, extra) => ({ name, script: `${name}.mjs`, args: [], env: 'none', seconds: 1, ...extra });
 
 function run(checks, args = [], env = {}) {
@@ -214,7 +227,19 @@ function run(checks, args = [], env = {}) {
   return spawnSync(process.execPath, [join(folder, 'driver.mjs')], { env: base, encoding: 'utf8', timeout: 60000 });
 }
 
-test('every failure is reported with its output, a hanging check included', () => {
+test('a process that ended and is not collected yet counts as ended', async () => {
+  // The shell becomes a `sleep`, which does not collect the child of the shell.
+  const parent = spawn('/bin/sh', ['-c', 'sleep 0 & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const [line] = await once(parent.stdout, 'data');
+  const pid = Number(line);
+  await new Promise(done => setTimeout(done, 200));
+  assert.ok(alive(pid), 'the ended child still answers a signal');
+  // Without this parent the system collects the child.
+  setTimeout(() => parent.kill('SIGKILL'), 100);
+  assert.ok(await ends(pid));
+});
+
+test('every failure is reported with its output, a hanging check included', async () => {
   script('bad.mjs', "console.log('output of bad'); process.exit(3);");
   script('throws.mjs', "throw new Error('output of throws');");
   // Ignores the first signal and has a child that does too.
@@ -235,11 +260,11 @@ test('every failure is reported with its output, a hanging check included', () =
   assert.match(out, /::group::good\noutput of good\n::endgroup::\nPASS good/);
   assert.match(out, /1 of 4 checks passed\./);
   for (const name of ['bad', 'hangs', 'throws']) assert.match(out, new RegExp(`::error::FAILED ${name} after \\d+ s`));
-  assert.equal(alive(Number(/child (\d+)/.exec(out)[1])), false, 'the child of the hanging check still runs');
+  assert.ok(await ends(Number(/child (\d+)/.exec(out)[1])), 'the child of the hanging check still runs');
   assert.match(readFileSync(summary, 'utf8'), /3 of 4 failed[\s\S]*\| bad \| \*\*exit 3\*\* \|[\s\S]*\| good \| passed \|/);
 });
 
-test('a run that passes exits 0, leaves nothing running, and takes names', () => {
+test('a run that passes exits 0, leaves nothing running, and takes names', async () => {
   script('leaves.mjs', `import { spawn } from 'node:child_process';
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
     console.log('left ' + child.pid);
@@ -248,7 +273,7 @@ test('a run that passes exits 0, leaves nothing running, and takes names', () =>
   const done = run([fake('leaves'), fake('other')], ['leaves']);
   assert.equal(done.status, 0, done.stdout + done.stderr);
   assert.doesNotMatch(done.stdout, /other ran/);
-  assert.equal(alive(Number(/left (\d+)/.exec(done.stdout)[1])), false);
+  assert.ok(await ends(Number(/left (\d+)/.exec(done.stdout)[1])), 'the process left behind still runs');
   assert.equal(run([fake('other')], ['nothing']).status, 2);
 });
 
