@@ -171,8 +171,8 @@ mod appkit {
             woke: Cell::new(None),
         };
         let mut tracking_turns = Vec::new();
-        // The date of the timer that is left armed when the run ends.
-        let armed = Rc::new(Cell::new(0.0));
+        // The earliest and latest date of the timer left armed when the run ends.
+        let armed = Rc::new(Cell::new((0.0, 0.0)));
         let left = Rc::clone(&armed);
         let mut info = context(ptr::from_ref(&tracking).cast_mut().cast());
         // Due at once, but added only when its stage comes.
@@ -268,8 +268,10 @@ mod appkit {
                         assert!(waited < Duration::from_secs(2), "no turn: {waited:?}");
                         assert!(!window.take_redraw_request(), "a wake asks no redraw");
                         // Left armed: the end of the run has to drop it.
+                        let before = unsafe { CFAbsoluteTimeGetCurrent() };
                         window.wake_at(Some(Instant::now() + Duration::from_secs(1)));
-                        left.set(unsafe { CFAbsoluteTimeGetCurrent() } + 1.0);
+                        let after = unsafe { CFAbsoluteTimeGetCurrent() };
+                        left.set((before + 1.0, after + 1.0));
                         stage = Stage::Done;
                         done.set(true);
                         window.close();
@@ -284,7 +286,13 @@ mod appkit {
         let next = unsafe {
             CFRunLoopGetNextTimerFireDate(CFRunLoopGetMain(), NSEventTrackingRunLoopMode)
         };
-        assert!((next - armed.get()).abs() > 0.5, "a timer outlived the run");
+        // AppKit has timers of its own, so only the date tells whose it is. A
+        // millisecond covers the rounding of the dates.
+        let (earliest, latest) = armed.get();
+        assert!(
+            !(earliest - 0.001..=latest + 0.001).contains(&next),
+            "the run's timer outlived it"
+        );
         assert!(!wake.wake(), "a wake after the run");
         window.wake_at(Some(Instant::now()));
         unsafe {
