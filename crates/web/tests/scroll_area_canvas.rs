@@ -3,8 +3,8 @@
 //! events.
 use mikui_core::components::context_menu::ContextEntry;
 use mikui_core::components::{
-    AlertDialog, Button, Combobox, ContextMenu, Dialog, Mikui, ScrollArea, Select, Tabs, TextField,
-    View,
+    slider, AlertDialog, Button, Combobox, ContextMenu, Dialog, Mikui, ScrollArea, Select, Slider,
+    Tabs, TextField, View,
 };
 use mikui_graphics::{Point, WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::view_geometry::Frameless;
@@ -730,6 +730,39 @@ async fn a_text_field_and_tabs_keep_left_and_right() {
         assert!(press(key, ""), "the tabs take {key}");
     }
     assert_eq!(page.offsets(id).0, 0.0, "the tabs");
+}
+
+#[wasm_bindgen_test]
+async fn a_slider_keeps_left_and_right_also_at_its_end() {
+    let content = View::new()
+        .child(Slider::new().max(3.0).step(1.0).value(1.0).class("w-24"))
+        .child(View::new().class("w-125 h-12 shrink-0"));
+    let area = ScrollArea::new().class("w-48 h-72").child(content);
+    let page = mounted(Mikui::new().child(area)).await;
+    let id = page.areas()[0];
+    let value = || {
+        page.handle.inspect(|tree, _| {
+            let slider = tree
+                .nodes()
+                .find_map(|node| slider::read(tree, node.id))
+                .unwrap();
+            slider.values[0]
+        })
+    };
+    page.canvas.focus().unwrap();
+    // The area, then the thumb.
+    press("Tab", "");
+    press("Tab", "");
+    for (key, expected) in [
+        ("ArrowRight", 2.0),
+        ("ArrowRight", 3.0),
+        ("ArrowRight", 3.0),
+        ("ArrowLeft", 2.0),
+    ] {
+        assert!(press(key, ""), "the slider takes {key}");
+        assert_eq!(value(), expected, "{key}");
+        assert_eq!(page.offsets(id), (0.0, 0.0), "{key}");
+    }
 }
 
 /// A button `class` wide, 400 px of content on each side of it.
