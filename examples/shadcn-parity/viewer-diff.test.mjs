@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openControl } from './compare-viewer.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, loadRows, MAX_PANE_HEIGHT, openedOutside, record, recordRefusal,
+  adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, layOver, loadRows, MAX_PANE_HEIGHT, openedOutside, record, recordRefusal,
   renderRecords, renderTable, runKey, sideBySide, summarise, THRESHOLDS,
 } from './viewer-diff.mjs';
 
@@ -207,7 +207,7 @@ test('a control is released without waiting for the answer to its press', async 
         log.push(`${type} answered`);
       },
     };
-    await openControl(page, component, { x: 20, y: 20, width: 60, height: 30, slot: 'select-trigger' });
+    await openControl({ page }, component, { x: 20, y: 20, width: 60, height: 30, slot: 'select-trigger' });
     assert.deepEqual(log.slice(0, 4), ['mouseMoved', 'mouseMoved answered', `mousePressed ${button}`, `mouseReleased ${button}`]);
   }
 });
@@ -275,4 +275,15 @@ test('report images are real PNGs, and a missing pane is grey', () => {
   assert.deepEqual([decoded.width, decoded.height], [24, 3]);
   assert.deepEqual(decoded.at(10, 0), [128, 128, 128]);
   assert.deepEqual(decoded.at(20, 0), [0, 0, 0]);
+});
+
+test('what is over a canvas is laid on it by its alpha', () => {
+  const under = { width: 3, height: 1, channels: 4, data: Buffer.from([10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255]) };
+  const over = { width: 3, height: 1, channels: 4, data: Buffer.from([200, 100, 0, 0, 200, 100, 0, 128, 200, 100, 0, 255]) };
+  assert.deepEqual([...layOver(under, over).data], [10, 20, 30, 255, 105, 60, 15, 255, 200, 100, 0, 255]);
+  // Nothing there: the canvas as it was read.
+  assert.ok(layOver(under, { ...over, data: Buffer.alloc(12) }).data.equals(under.data));
+  // A screenshot without alpha is opaque.
+  assert.deepEqual([...layOver(under, { width: 3, height: 1, channels: 3, data: Buffer.alloc(9, 7) }).data.subarray(0, 4)], [7, 7, 7, 255]);
+  assert.throws(() => layOver(under, { ...over, width: 2 }), /differ in size/);
 });

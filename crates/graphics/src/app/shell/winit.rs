@@ -10,7 +10,7 @@ use mikui_core::error::MikuiError;
 use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
 
 use super::super::*;
-use super::{run_headless, Shell, ShellHost};
+use super::{debug, rect_of, run_headless, Shell, ShellHost};
 use crate::winit_platform::{DebugInput, Delivered, Measure, Native, Shared, WinitPlatform};
 
 /// The app, and what it shares with the platform.
@@ -174,6 +174,10 @@ impl Shell<WinitHost> {
 /// renderer fails, or a component type is not registered. Several windows are
 /// created before they are refused.
 pub fn run_application(application: Application) -> Result<(), MikuiError> {
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    if super::appkit_run_observed() {
+        return super::run_observed(application);
+    }
     run_on_winit(application, None)
 }
 
@@ -245,29 +249,22 @@ pub struct DebugWindow<'a> {
 impl DebugWindow<'_> {
     /// Where `node` was last laid out: left, top, width and height.
     pub fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
-        let layout = self.app.layouts.iter().find(|layout| layout.node == node)?;
-        let rect = layout.rect;
-        Some([
-            rect.origin.x,
-            rect.origin.y,
-            rect.size.width,
-            rect.size.height,
-        ])
+        rect_of(self.app, node)
     }
 
     /// Lose the graphics device as a driver loss does.
     pub fn lose_device(&self) {
-        self.app.application_renderer.__debug_lose_device();
+        debug::lose_device(self.app);
     }
 
     /// Give no new graphics device until called with `false`.
     pub fn refuse_devices(&self, refuse: bool) {
-        self.app.application_renderer.__debug_refuse_devices(refuse);
+        debug::refuse_devices(self.app, refuse);
     }
 
     /// Whether the window has no graphics device.
     pub fn device_lost(&self) -> bool {
-        self.app.device_loss.lost()
+        debug::device_lost(self.app)
     }
 
     /// The frames presented so far.

@@ -1,7 +1,8 @@
 //! Standalone, single-window AppKit loop. Host-owned windows never install it.
 use super::{
-    assert_main_thread, class, from_objc_bool, objc_msgSend, sel, send0, send1, shared_application,
-    to_objc_bool, window_events, AppKitWindow, AutoreleasePool, Id, ObjcBool, Sel,
+    assert_main_thread, class, from_objc_bool, objc_msgSend, sel, send0, send0_rect, send1,
+    shared_application, to_objc_bool, window_events, AppKitWindow, AutoreleasePool, Id, ObjcBool,
+    Sel,
 };
 use crate::appkit::{AppKitInputSession, AppKitInputSnapshot};
 use std::cell::{Cell, RefCell};
@@ -364,7 +365,8 @@ impl AppKitWindow {
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()
-            && unsafe { from_objc_bool(send0(self.as_raw().as_ptr(), sel("isKeyWindow"))) }
+            && (self.events.assume_shown.get()
+                || unsafe { from_objc_bool(send0(self.as_raw().as_ptr(), sel("isKeyWindow"))) })
     }
 }
 
@@ -536,7 +538,7 @@ impl AppKitWindow {
 
     #[doc(hidden)]
     pub fn __debug_post_mouse(&self, kind: usize, x: f64, y: f64) {
-        assert!(matches!(kind, 1..=4 | 6));
+        assert!(matches!(kind, 1..=6));
         let _pool = AutoreleasePool::new();
         let bottom = self.content_view().metrics().logical_size[1] - y;
         unsafe {
@@ -558,6 +560,58 @@ impl AppKitWindow {
             let event = mouse(class("NSEvent"),
                 sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
                 kind, Point(x, bottom), 0, 0.0, number, ptr::null_mut(), 1, 1, 0.5);
+            assert!(!event.is_null());
+            post_event(shared_application(), event);
+        }
+    }
+
+    /// Turn the wheel by `lines` over the content point `x`, `y`, towards the
+    /// end of the content when positive.
+    #[doc(hidden)]
+    pub fn __debug_post_wheel(&self, x: f64, y: f64, lines: i32) {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventCreateScrollWheelEvent2(
+                source: Id,
+                units: u32,
+                count: u32,
+                wheel1: i32,
+                wheel2: i32,
+                wheel3: i32,
+            ) -> Id;
+            fn CGEventSetIntegerValueField(event: Id, field: u32, value: i64);
+        }
+        extern "C" {
+            fn dlsym(handle: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
+        }
+        /// kCGScrollEventUnitLine.
+        const LINES: u32 = 1;
+        /// The window number an NSEvent takes from a CGEvent.
+        const WINDOW: u32 = 51;
+
+        let _pool = AutoreleasePool::new();
+        let content = self.content_view().metrics().logical_size[1];
+        unsafe {
+            let window = self.as_raw().as_ptr();
+            let number: isize = send0(window, sel("windowNumber"));
+            assert!(number > 0);
+            // AppKit has no constructor for a scroll event, and a CGEvent gets
+            // no place inside a window from public calls. Looked up by name, so
+            // that nothing but a test depends on it.
+            let found = dlsym(
+                -2_isize as *mut c_void,
+                c"CGEventSetWindowLocation".as_ptr(),
+            );
+            assert!(!found.is_null(), "no CGEventSetWindowLocation");
+            let locate: unsafe extern "C" fn(Id, Point) = std::mem::transmute(found);
+            let wheel = CGEventCreateScrollWheelEvent2(ptr::null_mut(), LINES, 1, -lines, 0, 0);
+            assert!(!wheel.is_null());
+            CGEventSetIntegerValueField(wheel, WINDOW, number as i64);
+            // From the top left corner of the window's frame.
+            let above = send0_rect(window, sel("frame")).height - content;
+            locate(wheel, Point(x, above + y));
+            let event: Id = send1(class("NSEvent"), sel("eventWithCGEvent:"), wheel);
+            CFRelease(wheel.cast());
             assert!(!event.is_null());
             post_event(shared_application(), event);
         }

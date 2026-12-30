@@ -296,6 +296,16 @@ impl<'window> AppKitAccessibility<'window> {
         result
     }
 
+    /// For a shell that lent the app a tree that replaced the last one: drop
+    /// the commands sent for the old tree and take the new one as seen, so
+    /// that a command for it is not dropped after its first frame.
+    pub(crate) fn tree_replaced(&mut self) {
+        if let Some(commands) = &self.commands {
+            commands.take();
+        }
+        see_tree(&self.app.borrow(), &mut self.tree_identity);
+    }
+
     /// The input half of a turn: the action, `change`, then the queued commands
     /// and writes. Nothing is walked or drawn; [Self::frame] must follow. Returns
     /// whether an action was applied.
@@ -410,6 +420,14 @@ struct Queued {
     writes: Vec<(NodeId, AccessibilityTextRequest)>,
 }
 
+/// Note the tree `app` holds. True if it is another than the one last seen.
+fn see_tree(app: &WgpuApp, seen: &mut Option<Weak<()>>) -> bool {
+    let identity = app.core().map(|core| core.borrow().tree().identity());
+    let replaced = !same_tree(seen.as_ref(), identity.as_ref());
+    *seen = identity;
+    replaced
+}
+
 /// [AppKitAccessibility::apply] without its window.
 fn apply_to_app(
     app: &Rc<RefCell<WgpuApp>>,
@@ -422,10 +440,8 @@ fn apply_to_app(
     let applied = dispatch_action(app, dispatch);
     let mut app = app.borrow_mut();
     change(&mut app);
-    let identity = app.core().map(|core| core.borrow().tree().identity());
-    if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
+    if see_tree(&app, tree_identity) {
         app.bind_interaction();
-        *tree_identity = identity;
     } else if !closed() {
         // A command for a tree that was replaced is dropped.
         for command in queued.commands {
@@ -1421,6 +1437,45 @@ mod tests {
             .unwrap()
             .version
             .is_current(app.borrow().core().unwrap().borrow().tree()));
+    }
+
+    #[test]
+    fn a_tree_seen_when_lent_keeps_its_focus_and_takes_commands() {
+        let field = || {
+            let core = Mikui::new().child(mikui_core::components::TextField::new("abc"));
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            app.update_frame();
+            let node = app.focus_order()[0];
+            (Rc::new(RefCell::new(app)), node)
+        };
+        let (app, _) = field();
+        let mut identity = identity_of(&app);
+        let (other, node) = field();
+        // As a window shell that lends a tree the application replaced.
+        {
+            let mut app = app.borrow_mut();
+            let core = Rc::clone(app.core().unwrap());
+            std::mem::swap(
+                core.borrow_mut().tree_mut(),
+                other.borrow().core().unwrap().borrow_mut().tree_mut(),
+            );
+            app.tree_replaced();
+            app.interaction.bind(core.borrow().tree());
+            assert!(see_tree(&app, &mut identity));
+            app.update_frame();
+            app.appkit_key(crate::platform::KeyCode::Tab.into(), true, false, false);
+            assert_eq!(app.interaction.focused_node, Some(node));
+        }
+        let queued = Queued {
+            commands: vec![AppKitCommand::SelectAll],
+            ..Queued::default()
+        };
+        apply_to_app(&app, &mut identity, || false, None, |_| {}, queued);
+        let app = app.borrow();
+        assert_eq!(app.interaction.focused_node, Some(node));
+        let core = app.core().unwrap().borrow();
+        let selected = mikui_core::text_access::editor_state(core.tree(), node).unwrap();
+        assert_eq!(selected.selection, 0..3);
     }
 
     #[test]

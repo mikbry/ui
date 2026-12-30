@@ -82,8 +82,8 @@ export const LEGS = [
   // The explicit `slug` forward (#311, `slug = ["mikui-graphics?/slug"]`, a
   // *weak* dependency feature) — what `native-showcase`'s own default now
   // exercises through the declarative bridge. `macos-winit` builds the winit
-  // window on macOS, so `winit_state` runs there; it changes nothing on other
-  // systems. The leg above keeps the AppKit-only build.
+  // window on macOS, so `winit_state` runs its winit cases there; it changes
+  // nothing on other systems. The leg above keeps the AppKit-only build.
   leg('graphics', 'mikui-bridge-wgpu-slug', '-p mikui --no-default-features --features wgpu,slug,macos-winit'),
   leg('crates', 'mikui-bridge-no-default', '-p mikui --no-default-features'),
 ];

@@ -6,7 +6,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { joinRuns } from './compare-parts.mjs';
+import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
+import { panelOf } from './panel-read.mjs';
+import { inkOf } from './viewer-ink.mjs';
+import { compareMotion, comparePanels, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
@@ -116,12 +120,258 @@ test('a scrollbar on the right where the reference has it on the left', () => {
 });
 
 test('a read against itself has no finding', () => {
-  const names = readdirSync(folder);
+  // Those over time and the walks with the Tab key are read by their own rules.
+  const names = readdirSync(folder).filter(name => name.endsWith('.json') && !/-(motion|keyboard)-/.test(name));
   assert.ok(names.length >= 8);
   for (const name of names) {
     const read = fixture(name.replace(/\.json$/, ''));
     assert.deepEqual(compareStructure(read, read).findings, [], name);
   }
+});
+
+// ---- the ink of texts ----
+
+/** A read of an ink fixture and its picture, the crop of the row that the read states. */
+function inked(example, pane, scale) {
+  const name = `${example.replace('/', '-')}-light-ink-${pane}`;
+  const read = fixture(name);
+  const image = decodePixels(readFileSync(new URL(`${name}-${scale}x.png`, folder)));
+  return { read, picture: { image, origin: { x: -read.crop.x, y: -read.crop.y } } };
+}
+/** The ink of two such, as `compare-viewer.mjs` asks for it. */
+function inkOfPair(a, b, scale) {
+  const found = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  // The edges are compared beside it, in their own tests.
+  const findings = found.findings.filter(f => !f.property.startsWith('edge '));
+  const notCompared = found.notCompared.filter(({ reason }) => !reason.startsWith('edge: '));
+  return { findings, words: findings.map(describeFinding), notCompared };
+}
+
+test('texts that are stated as the reference has them and drawn lighter are named, once for each scale', () => {
+  for (const [example, scale, words] of [
+    ['select/invalid', 1, ['2 texts ("Fruit", "Please select a fruit.") at 1x are lighter: 80 % of the reference\'s ink']],
+    ['select/invalid', 2, ['2 texts ("Fruit", "Please select a fruit.") at 2x are lighter: 91 % of the reference\'s ink']],
+    ['switch/invalid', 1, ['text "Accept terms and conditions" at 1x is lighter: 83 % of the reference\'s ink']],
+    ['switch/invalid', 2, ['text "Accept terms and conditions" at 2x is lighter: 92 % of the reference\'s ink']],
+  ]) {
+    const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked(example, pane, scale));
+    const found = inkOfPair(reference, webgpu, scale);
+    assert.deepEqual(found.words, words);
+    assert.deepEqual(found.findings.map(f => [f.property, f.level]), [['ink', 'wrong']]);
+    if (example === 'select/invalid') assert.deepEqual(found.findings[0].members, ['Fruit', 'Please select a fruit.'].map(name => `text "${name}" at ${scale}x`));
+    assert.deepEqual(found.notCompared, []);
+    for (const own of [reference, webgpu]) assert.deepEqual(inkOfPair(own, own, scale).findings, []);
+  }
+});
+
+test('without pictures nothing is said of ink', () => {
+  const [a, b] = ['reference', 'webgpu'].map(pane => inked('select/invalid', pane, 1).read);
+  assert.ok(!compareStructure(a, b).findings.some(f => f.property === 'ink'));
+});
+
+test('a text of another weight is named for that and not for its ink too', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const texts = webgpu.read.texts.map(t => ({ ...t, weight: 400 }));
+  const bold = { ...webgpu, read: { ...webgpu.read, texts } };
+  assert.ok(compareStructure(reference.read, bold.read).findings.some(f => f.property === 'font weight'));
+  assert.deepEqual(inkOfPair(reference, bold, 1).findings, []);
+});
+
+test('ink is not compared over an unknown surface, under something else or of a clipped text', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const changed = (side, more) => ({ ...side, read: { ...side.read, texts: side.read.texts.map(t => ({ ...t, ...more })) } });
+  const reasons = (a, b) => {
+    const found = inkOfPair(a, b, 1);
+    assert.deepEqual(found.findings, []);
+    return found.notCompared;
+  };
+  assert.deepEqual(reasons(changed(reference, { ground: null }), webgpu), [{ reason: 'ink: the surface behind the text is not known', count: 2 }]);
+  assert.deepEqual(reasons(changed(reference, { ground: [0, 0, 0] }), webgpu), [{ reason: 'ink: another colour is behind the text than the page states', count: 2 }]);
+  assert.deepEqual(reasons(reference, changed(webgpu, { capped: true })), [{ reason: 'ink: the text is clipped', count: 2 }]);
+  // A line through every text, as of something that lies over it.
+  const { image } = webgpu.picture;
+  const data = Buffer.from(image.data);
+  for (const t of webgpu.read.texts) {
+    const y = Math.round(t.y + t.height / 2) - webgpu.read.crop.y;
+    for (let x = 0; x < image.width; x++) data.set([0, 0, 255], (y * image.width + x) * image.channels);
+  }
+  const covered = { ...webgpu, picture: { ...webgpu.picture, image: { ...image, data } } };
+  assert.deepEqual(reasons(reference, covered), [{ reason: 'ink: something else is drawn in the box of the text', count: 2 }]);
+});
+
+test('letters that Linux smooths by colour are measured, and something else over them is still told', () => {
+  // Crops of captures of the CI machine, and its two texts.
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => decodePixels(readFileSync(new URL(`alert-action-linux-ink-${pane}-1x.png`, folder))));
+  const texts = [
+    { x: 7, y: 6, width: 168, height: 17, color: [10, 10, 10, 1] },
+    { x: 7, y: 28, width: 307, height: 17, color: [115, 115, 115, 1] },
+  ];
+  const painted = pixelAt => ({ ...reference, data: Buffer.from(reference.data.map((v, i) => pixelAt(v, Math.floor(i / reference.channels) % reference.width, Math.floor(i / reference.channels / reference.width), i % reference.channels))) });
+  const lighter = painted(v => 255 - (255 - v) * 0.6);
+  const crossed = painted((v, x, y, channel) => ([14, 36].includes(y) ? [0, 0, 255][channel] : v));
+  const coloured = { ...reference, data: reference.data.filter((_, i) => i % reference.channels < 3) };
+  assert.ok(Array.from({ length: coloured.data.length / 3 }, (_, i) => coloured.data.subarray(i * 3, i * 3 + 3))
+    .filter(pixel => Math.max(...pixel) - Math.min(...pixel) > 60).length > 100, 'the fixture has no coloured edges');
+  for (const text of texts) {
+    const ink = image => inkOf(image, 1, { x: 0, y: 0 }, text, [255, 255, 255]);
+    const own = ink(reference).ink;
+    assert.ok(own > 100, ink(reference).reason);
+    assert.ok(Math.abs(ink(webgpu).ink / own - 1) < 0.2, `${ink(webgpu).reason ?? ink(webgpu).ink} of ${own}`);
+    assert.ok(Math.abs(ink(lighter).ink / own - 0.6) < 0.02, `${ink(lighter).ink} of ${own}`);
+    assert.deepEqual(ink(crossed), { reason: 'something else is drawn in the box of the text' });
+  }
+});
+
+test('what is not paired for its ink at all is listed too', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked('switch/invalid', pane, 1));
+  const [first, second] = reference.read.texts;
+  const [own, other] = webgpu.read.texts;
+  const read = (side, texts) => ({ ...side, read: { ...side.read, texts } });
+  // A line that the reference clips and the canvas states whole, and a colour with alpha on the canvas.
+  const found = inkOfPair(read(reference, [{ ...first, text: 'Accept terms', clipped: first.text }, second]), read(webgpu, [own, { ...other, color: [...other.color.slice(0, 3), 0.5] }]), 1);
+  assert.deepEqual(found.findings, []);
+  assert.deepEqual(found.notCompared.map(n => n.reason).sort(), ['ink: the canvas states a line whole that is clipped in part', 'ink: the surface behind a translucent colour is not known']);
+});
+
+// The two controls that the limit stands between: one text in the reference's font at
+// weight 400, the same moved by half a pixel, and at weight 500, as a browser drew them.
+test('a text moved by half a pixel has the same ink, and weight 500 has more than 400', () => {
+  const { rows, controls, texts } = fixture('ink-control');
+  const side = (name, scale) => ({
+    read: { rows, controls, texts: texts.filter(t => t.name === name) },
+    picture: { image: decodePixels(readFileSync(new URL(`ink-control-${name}-${scale}x.png`, folder))), origin: { x: 0, y: 0 } },
+  });
+  for (const scale of [1, 2]) {
+    const [plain, moved, medium] = ['400', '400-moved', '500'].map(name => side(name, scale));
+    assert.ok(!plain.picture.image.data.equals(moved.picture.image.data), 'the move changed no pixel');
+    assert.deepEqual(inkOfPair(plain, moved, scale), { findings: [], words: [], notCompared: [] });
+    assert.match(inkOfPair(plain, medium, scale).words.join(), /is heavier: 1(09|10) %/);
+    assert.match(inkOfPair(medium, plain, scale).words.join(), /is lighter: 9[12] %/);
+  }
+});
+
+// ---- the edges of parts ----
+
+const edgesOfPair = (a, b, scale) => {
+  const found = compareStructure(a.read, b.read, { scale, images: [a.picture, b.picture], only: true });
+  return {
+    words: found.findings.filter(f => f.property.startsWith('edge ')).map(describeFinding),
+    notCompared: found.notCompared.filter(({ reason }) => reason.startsWith('edge: ')),
+  };
+};
+
+test('a red border that is drawn thinner and uneven is named, at both scales', () => {
+  for (const [example, part, scale, thickness, roughness] of [
+    ['select/invalid', 'select "Select a fruit▼"', 1, [0.98, 0.35], [0.03, 0.18]],
+    ['select/invalid', 'select "Select a fruit▼"', 2, [1.98, 1.43], [0.02, 0.15]],
+    ['switch/invalid', 'switch 1', 1, [0.98, 0.5], [0.09, 0.15]],
+    ['switch/invalid', 'switch 1', 2, [1.95, 1.42], [0.09, 0.14]],
+  ]) {
+    const [reference, webgpu] = ['reference', 'webgpu'].map(pane => inked(example, pane, scale));
+    const said = (property, [had, has]) => `${part} at ${scale}x: edge ${property} is ${has} device px, in the reference ${had} device px`;
+    assert.deepEqual(edgesOfPair(reference, webgpu, scale), { words: [said('thickness', thickness), said('roughness', roughness)], notCompared: [] });
+    assert.deepEqual(edgesOfPair(reference, reference, scale), { words: [], notCompared: [] });
+  }
+});
+
+// A control of 64 x 32 with a radius of 8, a red border of 1, a ring of 3 outside it and another
+// surface inside, drawn here: `move` and `width` in CSS pixels, `steps` for corners of whole ones.
+const RED = [231, 0, 11], RING = [250, 204, 206], INSIDE = [229, 229, 229], PAGE = [255, 255, 255];
+const rounded = (x, y, left, top, width, height, radius) => x >= left && y >= top && x <= left + width && y <= top + height
+  && Math.hypot(Math.max(left + radius - x, 0, x - left - width + radius), Math.max(top + radius - y, 0, y - top - height + radius)) <= radius;
+function drawnControl(scale, { move = 0, width = 1, radius = 8, steps = false, pill = false } = {}) {
+  const stated = pill ? 16 : 8;
+  if (pill) radius = 16;
+  const [wide, high] = [80 * scale, 48 * scale];
+  const at = (px, py) => {
+    const [x, y] = [px / scale - move, py / scale - move];
+    if (!rounded(x, y, 8, 8, 64, 32, radius)) return rounded(x, y, 5, 5, 70, 38, radius + 3) ? RING : PAGE;
+    return rounded(x, y, 8 + width, 8 + width, 64 - 2 * width, 32 - 2 * width, radius - width) ? INSIDE : RED;
+  };
+  const inCorner = (x, y) => (x < 8 + stated || x > 72 - stated) && (y < 8 + stated || y > 40 - stated);
+  const data = Buffer.alloc(wide * high * 3);
+  for (let j = 0; j < high; j++) {
+    for (let i = 0; i < wide; i++) {
+      const stepped = steps && inCorner((i + 0.5) / scale, (j + 0.5) / scale);
+      const colour = [0, 0, 0];
+      for (let n = 0; n < 64; n++) {
+        const pixel = stepped ? at((Math.floor(i / scale) + 0.5) * scale, (Math.floor(j / scale) + 0.5) * scale)
+          : at(i + ((n % 8) + 0.5) / 8, j + (Math.floor(n / 8) + 0.5) / 8);
+        for (let c = 0; c < 3; c++) colour[c] += pixel[c] / 64;
+      }
+      data.set(colour.map(Math.round), (j * wide + i) * 3);
+    }
+  }
+  const part = { kind: 'select', slot: '', label: 'a', x: 8, y: 8, width: 64, height: 32, border: { width: 1, color: [...RED, 1] }, radius: [stated, stated, stated, stated], ground: PAGE };
+  return {
+    read: { rows: [{ id: 'control', x: 0, y: 0, width: 80, height: 48 }], texts: [], controls: [part] },
+    picture: { image: { width: wide, height: high, channels: 3, data }, origin: { x: 0, y: 0 } },
+  };
+}
+// The same, as the canvas states it: without a border.
+const stated = side => ({ ...side, read: { ...side.read, canvas: true, controls: side.read.controls.map(({ radius, ...c }) => ({ ...c, border: null })) } });
+
+test('a border moved by half a pixel passes; half as wide, gone or with corners of steps it does not', () => {
+  for (const scale of [1, 2]) {
+    const plain = drawnControl(scale);
+    const words = how => edgesOfPair(plain, stated(drawnControl(scale, how)), scale).words.join('\n');
+    for (const move of [0, 0.25, 0.5, 0.75]) assert.equal(words({ move }), '', `moved ${move} at ${scale}x`);
+    assert.match(words({ width: 0.5 }), /edge thickness is 0\.[45]\d? device px|edge thickness is (1|0\.99) device px/);
+    // The ring is left: it is no border.
+    assert.match(words({ width: 0 }), /edge thickness is 0 device px/);
+    const steps = words({ steps: true });
+    assert.match(steps, /edge roughness is 0\.[1-9]\d* device px/);
+    assert.doesNotMatch(steps, /edge thickness/);
+    for (const radius of [9, 10]) assert.equal(words({ radius }), '', `radius ${radius} at ${scale}x`);
+  }
+});
+
+test('a pill is measured around its ends, where it has no straight side', () => {
+  for (const scale of [1, 2]) {
+    const plain = drawnControl(scale, { pill: true });
+    const words = how => edgesOfPair(plain, stated(drawnControl(scale, { pill: true, ...how })), scale).words.join('\n');
+    for (const move of [0, 0.25, 0.5, 0.75]) assert.equal(words({ move }), '', `moved ${move} at ${scale}x`);
+    assert.match(words({ width: 0.5 }), /edge thickness is 0\.[45]\d? device px|edge thickness is (1|0\.99) device px/);
+    const steps = words({ steps: true });
+    assert.match(steps, /edge roughness is 0\.[1-9]\d* device px/);
+    assert.doesNotMatch(steps, /edge thickness/);
+  }
+});
+
+test('a translucent border is compared where it lies on the surface beside it, and not where that is another', () => {
+  // A line of 0.15 white, one pixel wide, with 21 on both sides of it.
+  const drawn = line => {
+    const data = Buffer.alloc(64 * 64 * 3, 21);
+    for (let i = 8; i < 56; i++) for (const [x, y] of [[i, 8], [i, 55], [8, i], [55, i]]) data.fill(line, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
+    const part = { kind: 'button', slot: '', label: 'a', x: 8, y: 8, width: 48, height: 48, border: { width: 1, color: [255, 255, 255, 0.15] }, radius: [0, 0, 0, 0], ground: [21, 21, 21] };
+    return {
+      read: { rows: [{ id: 'control', x: 0, y: 0, width: 64, height: 64 }], texts: [], controls: [part] },
+      picture: { image: { width: 64, height: 64, channels: 3, data }, origin: { x: 0, y: 0 } },
+    };
+  };
+  const [own, page, twice] = [56, 47, 80].map(drawn);
+  assert.deepEqual(edgesOfPair(own, stated(own), 1), { words: [], notCompared: [] });
+  assert.match(edgesOfPair(own, stated(twice), 1).words.join(), /edge thickness is 1\.\d+ device px/);
+  // Drawn over the page's 10 instead: what is seen is no share of a line on 21.
+  assert.deepEqual(edgesOfPair(page, stated(twice), 1), { words: [], notCompared: [{ reason: 'edge: no side of the reference shows its line whole', count: 1 }] });
+});
+
+test('beside a soft shadow an edge is not compared', () => {
+  const [plain, thin] = [drawnControl(2), drawnControl(2, { width: 0.5 })];
+  const shadowed = { ...thin, read: { ...thin.read, controls: thin.read.controls.map(c => ({ ...c, shadow: true })) } };
+  assert.deepEqual(edgesOfPair(plain, shadowed, 2), { words: [], notCompared: [{ reason: 'edge: a soft shadow lies beside the line', count: 1 }] });
+});
+
+test('on a DOM pane an edge is compared only with an equal stated width, and a dashed line or a shadow not at all', () => {
+  const [plain, thin] = [drawnControl(2), drawnControl(2, { width: 0.5 })];
+  const changed = border => ({ ...thin, read: { ...thin.read, controls: thin.read.controls.map(c => ({ ...c, border })) } });
+  const { border } = thin.read.controls[0];
+  assert.ok(edgesOfPair(plain, thin, 2).words.length);
+  assert.deepEqual(edgesOfPair(plain, changed({ ...border, width: 2 }), 2), { words: [], notCompared: [] });
+  assert.deepEqual(edgesOfPair(plain, changed('ring'), 2).notCompared, [{ reason: 'edge: the edge is a shadow, not a border', count: 1 }]);
+  assert.deepEqual(edgesOfPair(plain, changed({ ...border, style: 'dashed' }), 2).notCompared, [{ reason: 'edge: the line is dashed or dotted', count: 1 }]);
+  // A part of the page over the canvas is not in its capture.
+  assert.deepEqual(edgesOfPair(plain, { ...thin, read: { ...thin.read, canvas: true } }, 2).notCompared, [{ reason: 'edge: the part is drawn by the page over the canvas', count: 1 }]);
 });
 
 // ---- the rules on small reads ----
@@ -263,7 +513,7 @@ test('a named part that the DOM pane lacks is missing, and a wrapper is not', ()
 test('a part that the two DOM panes name differently is one part', () => {
   const named = (kind, slot, more) => control(kind, 10, { slot, ...more });
   assert.deepEqual(words([[], [named('group', 'calendar')]], [[], [named('calendar', 'calendar')]]), []);
-  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption')]]), []);
+  assert.deepEqual(words([[], [named('status', '', { bare: true })]], [[], [named('caption', 'caption', { bare: true })]]), []);
 });
 
 test('a slot names a part before a role does', () => {
@@ -359,6 +609,26 @@ test('parts that moved together have the worst severity and the largest move', (
   const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
   const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
   assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+});
+
+test('a finding about several parts names each of them, as one about it alone does', () => {
+  const column = (names, more) => names.map((name, i) => text(name, 10, 40 + i * 30, more));
+  const of = (property, a, b) => compare(a, b).findings.filter(f => f.property === property);
+  const named = [...'abcde'].map(name => `text "${name}"`);
+  const sized = (n, more) => of('font size', [column([...'abcde'].slice(0, n))], [column([...'abcde'].slice(0, n), more)]);
+  const [size] = sized(5, { size: 99 });
+  assert.match(size.part, /^5 texts \("a", "b", "c", …\)$/);
+  assert.deepEqual(size.members, named);
+  // Below the number from which they are one finding, the same names.
+  assert.deepEqual(sized(3, { size: 99 }).map(f => [f.part, f.members]), named.slice(0, 3).map(name => [name, undefined]));
+  const at = dy => ['a', 'b', 'c', 'd'].map((name, i) => text(name, 10 + i * 40, 40 + dy));
+  assert.deepEqual(of('place', [at(0)], [at(12)])[0].members, named.slice(0, 4));
+  const boxes = more => [0, 1, 2, 3].map(i => control('separator', 10, { y: 10 + i * 40, height: 4, ...more }));
+  assert.deepEqual(of('width', [[], boxes()], [[], boxes({ width: 110 })])[0].members, [1, 2, 3, 4].map(n => `separator ${n}`));
+  const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+  assert.deepEqual(of('presence', [column(six)], [[]])[0].members, six.map(name => `text "${name}"`));
+  const row = [text('a', 10, 40), text('b', 110, 40)];
+  assert.deepEqual(of('arrangement', [row], [[row[0], text('b', 10, 80)]])[0].members, named.slice(0, 2));
 });
 
 test('the DOM reader states the rows that it finds with the texts', async () => {
@@ -558,4 +828,192 @@ test('with scrollbars, only what the read at rest did not state is listed', () =
   assert.deepEqual(beyond({ findings: [finding, other], notCompared: [{ reason: 'r', count: 3 }, { reason: 's', count: 1 }] }, rest),
     { findings: [other], notCompared: [{ reason: 'r', count: 1 }, { reason: 's', count: 1 }] });
   assert.deepEqual(beyond({ reason: 'not loaded' }, rest), { reason: 'not loaded' });
+});
+
+test('a bar is paired only with one of a box that overlaps its own', () => {
+  const at = (x, y, height = 200) => scrolling({ box: { x, y, width: 100, height }, track: { x: x + 90, y, width: 10, height } });
+  assert.deepEqual(compareStructure(at(0, 40), at(400, 40)).findings.map(describeFinding),
+    ['vertical scrollbar 1 is missing', 'vertical scrollbar 2 is there, and not in the reference']);
+  // Higher and taller, as beside a bar that takes room, it is the same box.
+  assert.deepEqual(compareStructure(at(0, 40), at(0, 34.5, 209)).findings.filter(f => f.property === 'presence'), []);
+});
+
+test('a clipped line is left out only for a text that has all of its visible words', () => {
+  const clipped = text('one two', 10, 40, { width: 56, clipped: 'one two three' });
+  assert.deepEqual(words([[clipped]], [[text('one', 10)], [], { canvas: true }]),
+    ['text "one two" is missing', 'text "one" is there, and not in the reference']);
+  // Also where the canvas draws the line in pieces, down to single letters: together they have them.
+  const line = { ...clipped, full: [0, 104] };
+  const pieces = (...list) => [list.map(([word, x]) => text(word, x)), [], { canvas: true }];
+  assert.deepEqual(words([[line]], pieces(['o', 10], ['ne', 18], ['two', 42], ['three', 74])), []);
+  assert.ok(words([[line]], pieces(['one', 10], ['three', 74])).includes('text "one two" is missing'));
+  // Letters of the word before it that reach into the line are not of it.
+  assert.deepEqual(words([[line]], pieces(['e', 6], ['one', 14], ['two', 46])), ['text "e" is there, and not in the reference']);
+  // Where the clip cuts a word, its letter at the edge may be seen on one side only.
+  const cut = (shown, x, clipped) => compare([[text(shown, x, 40, { clipped, full: [10 - x, 144] })]],
+    [[text(shown.slice(x > 10 ? 1 : 0, x > 10 ? undefined : -1), x)], [], { canvas: true }]).findings;
+  assert.deepEqual(cut('desk-reference.', 10, 'desk-reference.jpg'), []);
+  assert.deepEqual(cut('reference.jpg', 50, 'desk-reference.jpg'), []);
+  assert.equal(cut('desk reference', 10, 'desk reference jpg').length, 2);
+});
+
+test('letters at even distances take the room of their step, whatever width each states', () => {
+  const letters = (x, step) => [...'ab:'].map((letter, i) => text(letter, x + i * step, 40, { width: [7, 11, 3][i] }));
+  const width = step => compare([[text('ab:', 10, 40, { width: 24 })]], [letters(10, step), [], { canvas: true }]).findings.filter(f => f.property === 'width').map(f => f.actual);
+  assert.deepEqual(width(8), []);
+  assert.deepEqual(width(12), [36]);
+});
+
+test('a line painted letter by letter is one text, however long, with spaces of whole steps', () => {
+  const line = 'Compiled successfully in 4.2s';
+  const painted = (shown, step = 8) => [[...shown].flatMap((letter, i) => (letter === ' ' ? [] : [text(letter, 10 + i * step, 40, { width: 'il'.includes(letter) ? 3 : 7 })])), [], { canvas: true }];
+  const whole = shown => [[text(shown, 10, 40, { width: 8 * shown.length })]];
+  assert.deepEqual(words(whole(line), painted(line)), []);
+  // The room of the last letter is a step, not the 3 px it states.
+  assert.deepEqual(words(whole('pnpm install'), painted('pnpm install')), []);
+  assert.deepEqual(compare(whole('pnpm install'), painted('pnpm install', 9)).findings.filter(f => f.property === 'width').map(f => f.actual), [108]);
+  // One letter that is not there is still named.
+  assert.ok(words(whole(line), painted(line.replace('4', ' '))).some(finding => finding.includes('missing')));
+});
+
+test('a painted part and a bare one of the same box are not one part', () => {
+  const painted = control('separator', 10), bare = control('box', 10, { bare: true });
+  assert.deepEqual(words([[], [painted]], [[], [bare]]), ['separator 1 is missing']);
+  assert.deepEqual(words([[], [bare]], [[], [painted]]), ['separator 1 is there, and not in the reference']);
+  // One that holds what is drawn, as a handle around its bar, is not empty.
+  assert.deepEqual(words([[], [painted]], [[], [{ ...bare, holds: true }]]), []);
+});
+
+test('a text of a panel and the same text of the page behind it are not paired crosswise', () => {
+  const [behind, within] = [text('Word', 110, 40), text('Word', 110, 250, { inPanel: true })];
+  const of = texts => ({ ...opened(below), texts });
+  assert.deepEqual(ofPanels(of([behind, within]), of([{ ...behind, y: 400 }, within])), [['text "Word"', 'y', 50, 410, 'wrong']]);
+  // One side that takes it for the page's costs no missing and no extra text.
+  assert.deepEqual(ofPanels(of([within]), of([{ ...within, inPanel: undefined }])), []);
+});
+
+test('a panel that opened at the pointer in the middle of the window is compared with the pointer', () => {
+  const at = (panel, control) => ({ ...opened(panel, { control }), atPointer: true });
+  const centred = box(170, 250, 300, 100);
+  assert.deepEqual(ofPanels(at(centred, box(100, 200, 80, 32)), at(centred, box(112, 200, 80, 32))), [['panel', 'x from the pointer', 30, 18, 'wrong']]);
+  // That it leaves the window is stated too.
+  assert.deepEqual(ofPanels(at(centred, box(100, 200, 80, 32)), at(box(-20, 250, 300, 100), box(100, 200, 80, 32))).map(f => f.slice(0, 2)),
+    [['panel', 'window'], ['panel', 'x side of the pointer']]);
+});
+
+// ---- a change in time ----
+
+const overTime = pane => fixture(`switch-demo-light-motion-${pane}`);
+const inTime = (reference, pane) => compareMotion(reference, pane).findings.map(describeFinding);
+
+test('a switch that jumps where the reference takes 150 ms is named', () => {
+  assert.deepEqual(inTime(overTime('reference'), overTime('webgpu')), [
+    'switch 1, colour jumps to the end at once; the reference takes 150 ms',
+    'switch-thumb 1, place jumps to the end at once; the reference takes 150 ms',
+  ]);
+  assert.deepEqual(compareMotion(overTime('reference'), overTime('reference')), { findings: [], notCompared: [] });
+});
+
+test('what moves without a partner is listed as not compared', () => {
+  const pane = overTime('webgpu');
+  const without = read => ({ ...read, unnamed: [] });
+  const got = compareMotion(overTime('reference'), { before: without(pane.before), frames: pane.frames.map(without), end: without(pane.end) });
+  assert.deepEqual(got.findings.map(f => f.part), ['switch 1, colour']);
+  assert.deepEqual(got.notCompared, [{ reason: 'a part that changes over time has no partner', count: 1 }]);
+});
+
+test('the control that was clicked is compared with the one clicked in the pane, also where its neighbour is nearer', () => {
+  const box = (y, checked) => ({ kind: 'checkbox', label: '', x: 0, y, width: 16, height: 16, border: null, ground: checked ? [0, 0, 0, 1] : [0, 0, 0, 0] });
+  // Three boxes, the second checked from the start; the click checks the first.
+  const side = (ys, clicked) => {
+    const read = first => ({ rows: [], texts: [], unnamed: [], background: [255, 255, 255], controls: ys.map((y, i) => box(y, i === 1 || (i === 0 && first))) });
+    return { before: read(false), frames: TIMES.map(() => read(true)), end: read(true), clicked };
+  };
+  const slow = side([40, 80, 120], { x: 8, y: 48 });
+  slow.frames = TIMES.map(time => {
+    const read = structuredClone(slow.end);
+    read.controls[0].ground[3] = EASE(Math.min(1, time / 150));
+    return read;
+  });
+  const higher = [0, 40, 80];
+  assert.deepEqual(inTime(slow, side(higher, { x: 8, y: 8 })), ['checkbox 1, colour jumps to the end at once; the reference takes 150 ms']);
+  // Without the clicked ones, the nearest would be taken: the box that was checked before.
+  assert.deepEqual(inTime(slow, side(higher)), ['checkbox 1, colour does not change; the reference takes 150 ms']);
+});
+
+/** The share of the way at `x`, from 0 to 1, of `cubic-bezier(x1, y1, x2, y2)`. */
+const bezier = (x1, y1, x2, y2) => x => {
+  const point = (t, a, b) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+  let low = 0, high = 1;
+  for (let i = 0; i < 40; i++) {
+    const t = (low + high) / 2;
+    if (point(t, x1, x2) < x) low = t; else high = t;
+  }
+  return point(low, y1, y2);
+};
+const EASE = bezier(0.4, 0, 0.2, 1);
+
+/** The reads of the reference's switch with only its thumb on the way, `share` of 14 px at each time. */
+function thumbOnly(share) {
+  const { end } = overTime('reference');
+  const at = part => ({ ...end, controls: end.controls.map(c => (c.slot === 'switch-thumb' ? { ...c, x: c.x - 14 * (1 - part) } : c)) });
+  return { before: at(0), frames: TIMES.map(time => at(share(time))), end: at(1) };
+}
+const transition = (curve, ms, late = 0) => thumbOnly(time => curve(Math.min(1, Math.max(0, (time - late) / ms))));
+const jumps = thumbOnly(() => 1);
+const WHOLE = transition(EASE, 150);
+const thumb = words => [`switch-thumb 1, place ${words}`];
+
+test('the same transition passes, also read one frame late', () => {
+  for (const late of [0, 16]) assert.deepEqual(inTime(WHOLE, transition(EASE, 150, late)), [], `${late} ms late`);
+});
+
+test('no movement, 100 ms, 200 ms and another curve against 150 ms each fail', () => {
+  assert.deepEqual(inTime(WHOLE, jumps), thumb('jumps to the end at once; the reference takes 150 ms'));
+  const never = thumbOnly(() => 0);
+  assert.deepEqual(inTime(WHOLE, { ...never, end: never.before }), thumb('does not change; the reference takes 150 ms'));
+  for (const ms of [100, 200]) assert.deepEqual(inTime(WHOLE, transition(EASE, ms)), thumb(`takes ${ms} ms; the reference takes 150 ms`));
+  assert.match(inTime(WHOLE, transition(x => x, 150)).join(), /^switch-thumb 1, place is \d+ % of the way after \d+ ms; the reference is \d+ %/);
+});
+
+test('a part that moves only in the pane is named, and one that moves in neither is not', () => {
+  assert.deepEqual(inTime(jumps, WHOLE), thumb('takes 150 ms; the reference jumps to the end at once'));
+  assert.deepEqual(inTime(jumps, jumps), []);
+});
+
+// ---- a panel over time ----
+
+const panelRead = (component, pane) => fixture(`${component}-demo-light-motion-panel-${pane}`);
+const ofPanel = (reference, pane) => comparePanels(reference, pane).findings.map(describeFinding);
+
+test('a dialog and its backdrop that are there at once are named', () => {
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => panelRead('dialog', pane));
+  assert.deepEqual(ofPanel(reference, webgpu), [
+    'panel, opacity jumps to the end at once; the reference takes 100 ms',
+    'backdrop, opacity jumps to the end at once; the reference takes 100 ms',
+  ]);
+  assert.deepEqual(comparePanels(reference, reference), { findings: [], notCompared: [] });
+  // The select of the demo opens over its trigger, where the reference has no motion either.
+  assert.deepEqual(comparePanels(panelRead('select', 'reference'), panelRead('select', 'webgpu')), { findings: [], notCompared: [] });
+});
+
+// `ease`, the curve of the reference's panels.
+const PANEL_EASE = bezier(0.25, 0.1, 0.25, 1);
+/** A panel that fades in over `ms`, seen `late`, with nothing else on the way. */
+function fading(ms, late = 0, curve = PANEL_EASE) {
+  const at = opacity => ({ panel: { x: 100, y: 100, width: 200, height: 80, opacity } });
+  return { before: {}, frames: TIMES.map(time => at(curve(Math.min(1, Math.max(0, (time - late) / ms))))), end: at(1) };
+}
+const fade = words => [`panel, opacity ${words}; the reference takes 100 ms`];
+
+test('the same fade passes, also one frame late; no fade, half and twice the time fail', () => {
+  for (const late of [0, 16]) assert.deepEqual(ofPanel(fading(100), fading(100, late)), [], `${late} ms late`);
+  assert.deepEqual(ofPanel(fading(100), fading(100, 0, () => 1)), fade('jumps to the end at once'));
+  for (const ms of [50, 200]) assert.deepEqual(ofPanel(fading(100), fading(ms)), fade(`takes ${ms} ms`));
+});
+
+test('the panel is the largest of what appeared outside the control, and the backdrop what covers the window', () => {
+  const part = (x, y, width, height, around = -1) => ({ x, y, width, height, around, opacity: 1, alpha: 1 });
+  const parts = [part(0, 0, 640, 400), part(100, 100, 200, 100), part(110, 110, 180, 40, 1), part(10, 10, 20, 20), null];
+  assert.deepEqual(panelOf(parts, { x: 8, y: 8, width: 40, height: 32 }, { width: 640, height: 400 }), { panel: 1, backdrop: 0 });
 });

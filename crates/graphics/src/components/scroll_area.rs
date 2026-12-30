@@ -63,8 +63,9 @@ std::thread_local! {
 }
 const PAINTED_KEPT: usize = 256;
 
-/// Test/debug: runs `paint` and returns the scroll area bars it drew,
-/// in the coordinates it was given, before any transform around them.
+/// Test/debug: runs `paint` and returns the scroll area bars it drew during it,
+/// or since the last [`forget_painted_scroll_areas`] in it, in the coordinates
+/// it was given, before any transform around them.
 #[doc(hidden)]
 pub fn painted_scroll_areas(paint: impl FnOnce()) -> Vec<ScrollAreaRegions> {
     painted_scroll_bars(paint)
@@ -79,6 +80,12 @@ pub fn painted_scroll_bars(paint: impl FnOnce()) -> Vec<(bool, ScrollAreaRegions
     PAINTED.with_borrow_mut(Vec::clear);
     paint();
     PAINTED.with_borrow_mut(std::mem::take)
+}
+
+/// Test/debug: a new walk starts, and what an earlier one drew is discarded.
+#[doc(hidden)]
+pub fn forget_painted_scroll_areas() {
+    PAINTED.with_borrow_mut(Vec::clear);
 }
 
 /// Hit-testable regions returned by [`scroll_area`], modeled on

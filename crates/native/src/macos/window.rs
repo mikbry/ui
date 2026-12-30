@@ -63,6 +63,8 @@ struct Events {
     resigned: Cell<bool>,
     driver: Cell<Option<application::DriverRef>>,
     closed: Cell<bool>,
+    /// A test without a screen has the window count as visible and key.
+    assume_shown: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
     key_session: Cell<Option<AppKitInputSessionId>>,
     key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
@@ -124,6 +126,11 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
 
 extern "C" fn resigned_key(_observer: Id, _selector: Sel, notification: Id) {
     with_window_events(notification, |events| {
+        // It counts as key for the whole test: another application that takes
+        // the keyboard must not end a press or an edit.
+        if events.assume_shown.get() {
+            return;
+        }
         events.resigned.set(true);
         events.deactivate_input();
     });
@@ -480,7 +487,35 @@ impl AppKitWindow {
     pub fn is_occluded(&self) -> bool {
         const VISIBLE: usize = 1 << 1; // NSWindowOcclusionStateVisible
         self.is_closed()
-            || unsafe { send0::<usize>(self.window.as_ptr(), sel("occlusionState")) & VISIBLE == 0 }
+            || !self.events.assume_shown.get()
+                && unsafe {
+                    send0::<usize>(self.window.as_ptr(), sel("occlusionState")) & VISIBLE == 0
+                }
+    }
+
+    /// Have [`Self::is_occluded`] answer false and [`Self::is_key`] true until
+    /// the window closes, whatever resigns it, for tests that run where no
+    /// window can be seen.
+    #[doc(hidden)]
+    pub fn __debug_assume_shown(&self) {
+        self.events.assume_shown.set(true);
+    }
+
+    /// Report that the window resigned key, as AppKit does when another window
+    /// or application takes it, for tests.
+    #[doc(hidden)]
+    pub fn __debug_post_resigned_key(&self) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let post: unsafe extern "C" fn(Id, Sel, Id, Id) =
+                std::mem::transmute(objc_msgSend as *const ());
+            post(
+                self.center,
+                sel("postNotificationName:object:"),
+                NSWindowDidResignKeyNotification,
+                self.window.as_ptr(),
+            );
+        }
     }
 
     /// Request a content size in AppKit points. Read actual geometry from

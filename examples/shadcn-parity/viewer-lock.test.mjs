@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compareRest, THRESHOLDS, UNREAD, WIDTH } from './viewer-diff.mjs';
+import { formatWrong, judgeStructure, knownWrong, parseWrong, structureReport, WRONG_FILE, wrongGrowth } from './viewer-lock-structure.mjs';
 import { addEntries, formatLock, growth, growthSince, judge, LOCK_FILE, lockReport, MIN_RUNS, parseLock } from './viewer-lock.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
@@ -234,6 +235,161 @@ test('growth reads the base from git, and never passes without it', () => {
     assert.match(growthSince(removed, root).problems[0], /record is gone/);
     unlinkSync(join(root, LOCK_FILE));
     assert.throws(() => growthSince(listed, root), /ENOENT/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---- the structure of the protected examples (#1426) ----
+
+const keyboard = { part: 'focused control "Save"', property: 'keyboard', expected: 'reaches it', actual: 'is not reached with the Tab key', count: 1, level: 'wrong' };
+const read = (state, findings = [], extra = {}) => ({ component: 'alert', example: 'demo', theme: 'light', renderer: 'dom', state, findings, notCompared: [], ...extra });
+/** A run in which the picture of `rest` matches, with these structural reads in place of clean ones. */
+const structured = (...reads) => run([item(rest)], {
+  registered,
+  structure: [...['rest', 'rest-2x', 'keyboard'].filter(state => !reads.some(r => r.state === state)).map(state => read(state)), ...reads],
+});
+const listed = (wrong = {}, raised = {}) => ({ raised, wrong });
+const structureOf = (got, known = listed(), keys = [rest]) => judgeStructure(keys, known, got);
+const entry = 'dom/alert/demo/light/keyboard';
+
+test('a new wrong finding fails a protected example whose picture matches', () => {
+  assert.equal(structureOf(structured()).ok, true);
+  const unreachable = structured(read('keyboard', [keyboard]));
+  assert.equal(verdict([rest], unreachable).ok, true);
+  const got = structureOf(unreachable);
+  assert.equal(got.ok, false);
+  assert.deepEqual(got.failures.map(f => [f.entry, f.property, f.known, f.count]), [[entry, 'keyboard', 0, 1]]);
+  assert.match(structureReport(got), /FAIL[^]*light\/keyboard` keyboard of focused control "Save", 1 instead of 0: focused control "Save" is not reached with the Tab key/);
+  const jumps = { part: 'thumb', property: 'moves', expected: 'takes 150 ms', actual: 'jumps', level: 'wrong' };
+  assert.equal(structureOf(structured(read('motion', [jumps]))).ok, false);
+  // Only a wrong finding counts, and only in an entry that is protected.
+  assert.equal(structureOf(structured(read('keyboard', [{ ...keyboard, level: 'small' }]))).ok, true);
+  assert.equal(structureOf(structured(read('open', [keyboard]), read('hover-0', [keyboard]), read('motion', [keyboard], { example: 'rtl' }))).ok, true);
+  assert.equal(structureOf(structured(read('hover-0', [keyboard])), listed(), [rest, hover]).ok, false);
+  const open = 'dom/alert/demo/light/open-0';
+  for (const state of ['open', 'chosen']) assert.equal(structureOf(structured(read('open'), read(state, [keyboard])), listed(), [open]).ok, false);
+});
+
+/** The finding about the ink of these texts, as `compareStructure` states it, and what the list has of them. */
+const texts = (...names) => {
+  const members = names.map(name => `text "${name}" at 1x`);
+  const listedNames = `${names.slice(0, 3).map(name => `"${name}"`).join(', ')}${names.length > 3 ? ', …' : ''}`;
+  return read('rest', [{ part: names.length > 1 ? `${names.length} texts (${listedNames}) at 1x` : members[0], property: 'ink', expected: '', actual: 'lighter', level: 'wrong', ...(names.length > 1 && { members }) }]);
+};
+const inks = (...names) => Object.fromEntries(names.map(name => [`text "${name}" at 1x`, 1]));
+
+test('what was wrong already passes, and one more of it does not', () => {
+  const known = listed({ [rest]: { ink: inks('a', 'b', 'c', 'd') } });
+  assert.equal(structureOf(structured(texts('a', 'b', 'c', 'd')), known).ok, true);
+  assert.deepEqual(structureOf(structured(texts('a', 'b', 'c', 'd', 'e')), known).failures.map(f => [f.part, f.known, f.count]), [['text "e" at 1x', 0, 1]]);
+  // One less is no new finding, although the words of the group are others, and those of the last text alone too.
+  for (const left of [['a', 'b', 'c'], ['d']]) {
+    const less = structureOf(structured(texts(...left)), known);
+    assert.deepEqual([less.ok, less.better], [true, ['a', 'b', 'c', 'd'].filter(name => !left.includes(name)).map(name => `${rest} ink: text "${name}" at 1x`)]);
+  }
+  // Another property of the same entry is new.
+  assert.equal(structureOf(structured(read('rest', [keyboard])), known).ok, false);
+});
+
+test('a part that was repaired makes no room for another that broke', () => {
+  const width = part => ({ part, property: 'width', expected: 100, actual: 120, level: 'wrong' });
+  const known = listed({ [rest]: { width: { 'button "Save"': 1 } } });
+  assert.equal(structureOf(structured(read('rest', [width('button "Save"')])), known).ok, true);
+  const swapped = structureOf(structured(read('rest', [width('button "Cancel"')])), known);
+  assert.deepEqual([swapped.ok, swapped.failures.map(f => f.part), swapped.better], [false, ['button "Cancel"'], [`${rest} width: button "Save"`]]);
+  // Also where the words of the group do not name it: both runs say 4 texts ("a", "b", "c", …).
+  const cut = structureOf(structured(texts('a', 'b', 'c', 'e')), listed({ [rest]: { ink: inks('a', 'b', 'c', 'd') } }));
+  assert.deepEqual([cut.ok, cut.failures.map(f => f.part)], [false, ['text "e" at 1x']]);
+  const controls = (...names) => ({ ...keyboard, part: names[0], count: names.length, members: names });
+  const walk = structureOf(structured(read('keyboard', [controls('one', 'three')])), listed({ [entry]: { keyboard: { one: 1, two: 1 } } }));
+  assert.deepEqual([walk.ok, walk.failures.map(f => f.part)], [false, ['three']]);
+  // A part that is missing is not the one that is there too much.
+  const presence = actual => read('rest', [{ part: 'separator 2', property: 'presence', expected: '', actual, level: 'wrong' }]);
+  const missing = knownWrong([rest], listed(), [structured(presence('missing'))]);
+  assert.deepEqual([presence('missing'), presence('present')].map(got => structureOf(structured(got), missing).ok), [true, false]);
+});
+
+test('parts of one name are counted, and a group that does not name its parts is refused', () => {
+  const zero = { part: 'input "0"', property: 'height', expected: 32, actual: 20, level: 'wrong' };
+  const known = listed({ [rest]: { height: { 'input "0"': 2 } } });
+  assert.equal(structureOf(structured(read('rest', [zero, zero])), known).ok, true);
+  assert.deepEqual(structureOf(structured(read('rest', [zero, zero, zero])), known).failures.map(f => [f.known, f.count]), [[2, 3]]);
+  const [group] = texts('a', 'b').findings;
+  for (const unnamed of [{ ...group, members: undefined }, { ...group, members: undefined, part: 'texts "a", "b"' }, { ...keyboard, count: 2 }]) {
+    const got = structured(read('rest', [unnamed]));
+    assert.throws(() => structureOf(got), /does not name each part/);
+    assert.throws(() => knownWrong([rest], listed(), [got]), /does not name each part/);
+  }
+});
+
+test('a structure that was not read is no pass', () => {
+  const failed = got => structureOf(got).failures.map(f => [f.entry, f.property]);
+  const unread = { findings: undefined, reason: 'browser stopped responding' };
+  assert.deepEqual(failed(structured(read('keyboard', [], unread))), [[entry, 'not read']]);
+  // One about a whole pane reaches the examples it covers; without any, there is no result.
+  assert.deepEqual(failed(structured(read('keyboard', [], { ...unread, example: '*' }))), [[entry, 'not read']]);
+  assert.deepEqual(failed(structured(read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), [[entry, 'not read']]);
+  assert.deepEqual(failed(structured(read('keyboard'), read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), []);
+  const known = listed({ [entry]: { 'not read': { 'the state': 1 } } });
+  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry] });
+  // Once it is read, it is judged as any other.
+  assert.deepEqual(structureOf(structured(read('keyboard', [keyboard])), known).failures.map(f => [f.entry, f.property]), [[entry, keyboard.property]]);
+  const now = structureOf(structured(read('keyboard')), known);
+  assert.deepEqual([now.ok, now.better, now.unread], [true, [`${entry} not read: the state`], []]);
+  assert.equal(structureOf(run([item(rest)], { registered, structure: [] })).ok, false);
+  assert.equal(structureOf({ ...structured(), partial: ['structure'] }).ok, false);
+  assert.equal(judgeStructure([rest], listed(), structured(), ['another adapter']).ok, false);
+});
+
+test('the known wrong findings are the most of any run, and rise only with a new reason', () => {
+  const list = knownWrong([rest], listed({}, { ink: 'why' }), [structured(), structured(read('keyboard', [keyboard, keyboard])), structured(read('keyboard', [keyboard, { ...keyboard, part: 'other' }]))]);
+  assert.deepEqual(list, listed({ [entry]: { keyboard: { [keyboard.part]: 2, other: 1 } } }, { ink: 'why' }));
+  const of = (count, raised) => listed({ [entry]: { keyboard: { one: count } } }, raised);
+  assert.deepEqual(wrongGrowth(of(3), of(2)), []);
+  assert.deepEqual(wrongGrowth(of(3), listed()), []);
+  assert.match(wrongGrowth(of(3), of(4))[0], /light\/keyboard keyboard: one rose to 4/);
+  // Another part in place of a known one is a new one.
+  assert.match(wrongGrowth(of(1), listed({ [entry]: { keyboard: { two: 1 } } }))[0], /keyboard: two rose to 1/);
+  assert.equal(wrongGrowth(listed(), of(1)).length, 1);
+  for (const name of [entry, 'keyboard']) {
+    assert.deepEqual(wrongGrowth(of(3), of(4, { [name]: 'a new measure' })), []);
+    // The reason of an earlier rise is none for this one.
+    assert.equal(wrongGrowth(of(3, { [name]: 'a new measure' }), of(4, { [name]: 'a new measure' })).length, 1);
+  }
+});
+
+test('the known wrong findings are read strictly, and the stored ones are of protected examples', () => {
+  const text = formatWrong(listed({ [entry]: { moves: { b: 1, a: 1 }, keyboard: { a: 2 } } }));
+  assert.deepEqual(parseWrong(text).wrong, { [entry]: { keyboard: { a: 2 }, moves: { a: 1, b: 1 } } });
+  assert.throws(() => parseWrong(formatWrong(listed({ 'dom/alert/demo/light/none': { ink: { a: 1 } } }))), /malformed entry/);
+  for (const counts of [{}, { ink: {} }, { ink: 1 }, { ink: { a: 0 } }, { ink: { a: 1.5 } }]) assert.throws(() => parseWrong(formatWrong(listed({ [entry]: counts }))), /needs a count/);
+  assert.throws(() => parseWrong(formatWrong(listed({}, { ink: ' ' }))), /no reason/);
+  assert.throws(() => parseWrong('{}'), /raised and wrong/);
+  assert.throws(() => parseWrong(text.replace(' "wrong": {\n', ` "wrong": {\n  "${entry}": {"ink":{"a":1}},\n`)), /not as/);
+  const { wrong } = parseWrong(readFileSync(join(here, WRONG_FILE), 'utf8'));
+  const pane = key => key.slice(0, key.lastIndexOf('/'));
+  const panes = new Set(parseLock(readFileSync(join(here, LOCK_FILE), 'utf8')).protected.map(pane));
+  assert.deepEqual(Object.keys(wrong).filter(name => !panes.has(pane(name))), []);
+});
+
+test('growth compares the known wrong findings with those of the base', () => {
+  const root = mkdtempSync(join(tmpdir(), 'viewer-lock-'));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  const write = count => writeFileSync(join(root, WRONG_FILE), formatWrong(listed({ [entry]: { keyboard: { one: count } } })));
+  const commit = () => { git('add', '-A'); git('commit', '-q', '-m', 'x'); return git('rev-parse', 'HEAD'); };
+  try {
+    git('init', '-q');
+    writeFileSync(join(root, LOCK_FILE), formatLock(lock([rest])));
+    const before = commit();
+    // The first list has nothing to compare with.
+    write(2);
+    assert.deepEqual(growthSince(before, root).problems, []);
+    const base = commit();
+    write(3);
+    assert.match(growthSince(base, root).problems[0], /rose to 3/);
+    write(1);
+    assert.deepEqual(growthSince(base, root).problems, []);
+    unlinkSync(join(root, WRONG_FILE));
+    assert.match(growthSince(base, root).problems[0], /is gone/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

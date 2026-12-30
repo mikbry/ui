@@ -18,6 +18,15 @@ use super::*;
 #[path = "shell/winit.rs"]
 mod on_winit;
 
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[path = "shell/appkit.rs"]
+mod on_appkit;
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp};
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub(crate) use on_appkit::{appkit_run_observed, run_observed};
+
 #[cfg(winit_shell)]
 pub use on_winit::{
     __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
@@ -39,12 +48,34 @@ const TICK: TimerToken = TimerToken::new(0);
 const VIEWS: TimerToken = TimerToken::new(1);
 const VIEWS_PATIENCE: Duration = Duration::from_millis(250);
 
+/// What the debug windows of both hosts do to their app, for tests.
+#[cfg(any(winit_shell, all(target_os = "macos", feature = "appkit-host")))]
+mod debug {
+    use super::WgpuApp;
+
+    pub(super) fn lose_device(app: &WgpuApp) {
+        app.application_renderer.__debug_lose_device();
+    }
+
+    pub(super) fn refuse_devices(app: &WgpuApp, refuse: bool) {
+        app.application_renderer.__debug_refuse_devices(refuse);
+    }
+
+    pub(super) fn device_lost(app: &WgpuApp) -> bool {
+        app.device_loss.lost()
+    }
+}
+
 /// What differs between the window systems that run the shell.
 pub(super) trait ShellHost {
     /// The app, for a moment: the shell swaps the tree through it. The shell
     /// holds no borrow of the app while the host runs, and the host must have
     /// let go of its own when it returns.
     fn with_app<R>(&mut self, run: impl FnOnce(&mut WgpuApp) -> R) -> R;
+    /// The tree the app holds now replaced the one of the last loan.
+    fn tree_replaced(&mut self) {
+        self.with_app(WgpuApp::tree_replaced);
+    }
     /// Hand over what the window code asked for, with the tree in place.
     fn settle(&mut self, _: WindowId, _: &mut dyn Platform) {}
     fn start(&mut self, window: WindowId) -> Result<(), MikuiError>;
@@ -120,7 +151,7 @@ impl<H: ShellHost> Shell<H> {
             window,
         };
         if replaced {
-            lent.host.with_app(WgpuApp::tree_replaced);
+            lent.host.tree_replaced();
         }
         // Only now: after a loan that failed, the next one still has to tell
         // the app of a new tree.
@@ -241,6 +272,18 @@ fn wait_for_redraw(window: &mut RunningWindow, platform: &mut dyn Platform) {
     if window.wait_for_redraw() {
         platform.set_timer(VIEWS_PATIENCE, VIEWS);
     }
+}
+
+/// Where `node` was last laid out: left, top, width and height.
+fn rect_of(app: &WgpuApp, node: NodeId) -> Option<[f32; 4]> {
+    let layout = app.layouts.iter().find(|layout| layout.node == node)?;
+    let rect = layout.rect;
+    Some([
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+    ])
 }
 
 /// The host shows one window. The core does not tell how many an application
