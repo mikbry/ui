@@ -349,7 +349,7 @@ test('a structure that was not read is no pass', () => {
   assert.deepEqual(failed(structured(read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), [[entry, 'not read']]);
   assert.deepEqual(failed(structured(read('keyboard'), read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), []);
   const known = listed({ [entry]: { 'not read': { 'the state': 1 } } });
-  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry] });
+  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry], unseen: [] });
   // Once it is read, it is judged as any other.
   assert.deepEqual(structureOf(structured(read('keyboard', [keyboard])), known).failures.map(f => [f.entry, f.property]), [[entry, keyboard.property]]);
   const now = structureOf(structured(read('keyboard')), known);
@@ -426,4 +426,11 @@ test('the report counts what is protected and shows failures and removals', () =
   assert.match(text, /rtl\/light\/rest`: gone for now/);
   assert.match(text, /- why: 1/);
   assert.match(text, /<details>/);
+});
+
+test('the report lists the differences that nobody sees under a heading, and they fail nothing', () => {
+  const reason = 'nobody sees it: the role is link, in the reference button';
+  const got = structureOf(structured(read('keyboard', [], { notCompared: [{ reason, count: 2 }, { reason: 'the pane states no panel', count: 1 }] })));
+  assert.equal(got.ok, true);
+  assert.ok(structureReport(got).endsWith(`## Differences that nobody sees\n\n- ${reason}: 2\n`));
 });

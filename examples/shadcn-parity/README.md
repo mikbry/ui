@@ -315,6 +315,21 @@ clipped in part, the words whose middle is visible are compared. Where both side
 are paired among themselves first. A colour with alpha is laid on the
 surface behind its item before it is compared with a solid one.
 
+A part without partner on each side is one control with another role where the
+two are at the same place (centres within 3 px, or one box holds the other's
+centre), have the same name or the same words in sight, and no other part fits.
+Both act, or the reference names a part that does not and is at least as large as
+the pane's control, as a row; never the other way round, where the control is
+missing. Its place, size, border and surface are compared, and the role is listed
+as a difference that nobody sees: a reason that begins `nobody sees it: `, under
+a heading of its own in `table.md` and `structure.md`. Where the reference's row
+is larger than the control, these are not compared.
+
+What CSS `content` writes is read as text where its words and box are known: a
+string or a `counter()`, placed by `left` and `top` in its element, or as the
+first item of a grid from left to right. Elsewhere it is not read, nor is a
+string of symbols alone, such as `✓`: that is a picture, as an icon is.
+
 A value one side cannot state is listed as not compared: the border of a control
 on the canvas, the parts that the canvas has no name for, an edge drawn as a
 shadow, a line that the reference clips and the canvas states whole (or in

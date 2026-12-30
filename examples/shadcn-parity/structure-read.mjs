@@ -159,8 +159,51 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
     }
   }
 
-  // The value or the placeholder of a field, placed as the field lays it out.
   const measure = new OffscreenCanvas(1, 1).getContext('2d');
+  // What CSS `content` writes: a string, or a counter. Its alternative text is for screen readers.
+  const CONTENT = /^(?:"((?:[^"\\]|\\.)*)"|counter\(([\w-]+)\))(?:\s*\/\s*"[^"]*")?$/;
+  // The value of the counter `name` at `el`: its nearest reset, and what is added from there on.
+  const counted = (el, name) => {
+    const of = (node, property) => {
+      const words = (getComputedStyle(node)[property] ?? '').split(' ');
+      return words.includes(name) ? Number(words[words.indexOf(name) + 1]) : null;
+    };
+    let from = el;
+    while (from && of(from, 'counterReset') === null) from = from.parentElement;
+    if (!from) return null;
+    let value = of(from, 'counterReset');
+    for (const node of [from, ...from.querySelectorAll('*')]) {
+      if (getComputedStyle(node).display !== 'none') value += of(node, 'counterIncrement') ?? 0;
+      if (node === el) return value;
+    }
+    return null;
+  };
+  // The words of a pseudo-element, where its box is known: placed by `left` and `top` in its element,
+  // or the first item of a grid. Elsewhere no place of it can be read, and nothing is said.
+  let generated = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    for (const pseudo of ['::before', '::after']) {
+      const s = getComputedStyle(el, pseudo);
+      const found = CONTENT.exec(s.content);
+      if (!found || s.display === 'none' || s.visibility !== 'visible' || !shown(el)) continue;
+      const words = found[2] ? counted(el, found[2]) : found[1];
+      const own = getComputedStyle(el), r = el.getBoundingClientRect();
+      const absolute = s.position === 'absolute' && own.position !== 'static';
+      const first = pseudo === '::before' && s.position === 'static' && own.display.endsWith('grid') && own.direction === 'ltr';
+      // Symbols alone, as a tick, are a picture, as an icon is.
+      if (!String(words ?? '').trim() || /^\p{So}+$/u.test(words) || !(absolute || first)) continue;
+      const text = transformed(String(words), s.textTransform), style = styleOf(el, pseudo);
+      const px = (of, name) => parseFloat(of[name]) || 0;
+      const width = px(s, 'width'), height = px(s, 'lineHeight') || style.size * 1.2;
+      measure.font = `${s.fontStyle} ${style.weight} ${style.size}px ${s.fontFamily}`;
+      const wide = absolute ? width : measure.measureText(text).width;
+      const x = r.x + px(own, 'borderLeftWidth') + (absolute ? px(s, 'left') : px(own, 'paddingLeft') + (['end', 'right'].includes(s.textAlign) ? width - wide : 0));
+      const place = { x, y: r.y + px(own, 'borderTopWidth') + px(absolute ? s : own, absolute ? 'top' : 'paddingTop'), width: wide, height };
+      if (meets(place, clipsOf(el))) texts.push({ text, ...place, ...style, ground: surfaceOf(el), block: `generated ${generated++}` });
+    }
+  }
+
+  // The value or the placeholder of a field, placed as the field lays it out.
   for (const [n, el] of [...document.querySelectorAll('input,textarea,select')].entries()) {
     if (!shown(el) || ['hidden', 'checkbox', 'radio', 'range', 'file', 'color'].includes(el.type)) continue;
     const select = el.localName === 'select';

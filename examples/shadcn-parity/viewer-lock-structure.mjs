@@ -2,7 +2,7 @@
 // wrong when this began is in viewer-lock-wrong.json, a list that only shrinks.
 // No browser: it judges a finished run. Usage: README.md "Lock the matching examples".
 import { RENDERERS } from './viewer-results.mjs';
-import { describeFinding, examplesOf, hasStructure } from './viewer-verdicts.mjs';
+import { describeFinding, examplesOf, hasStructure, NOBODY } from './viewer-verdicts.mjs';
 
 export const WRONG_FILE = 'viewer-lock-wrong.json';
 /** Stands for a property where a read is missing: that is no pass either. */
@@ -101,6 +101,16 @@ const each = wrong => Object.entries(wrong).flatMap(([entry, properties]) => Obj
 /** What `wrong` has of one part, or undefined. */
 const at = (wrong, entry, property, part) => own(own(own(wrong, entry) ?? {}, property) ?? {}, part);
 
+/** The reasons of the protected entries that state a difference which cannot be seen, with their counts. */
+function unseenIn(run, protectedKeys) {
+  const keys = new Set(protectedKeys), counts = new Map();
+  for (const result of run.structure) {
+    if (!examplesOf(result, run.registered).some(example => keys.has(`${result.renderer}/${result.component}/${example}/${result.theme}/${slotOf(result.state)}`))) continue;
+    for (const { reason, count } of result.notCompared ?? []) if (reason.startsWith(NOBODY)) counts.set(reason, (counts.get(reason) ?? 0) + count);
+  }
+  return [...counts].sort().map(([reason, count]) => `${reason}: ${count}`);
+}
+
 /**
  * Judges the protected entries of a full run against the list, part by part: a part
  * that was repaired makes no room for another. `problems` are
@@ -111,7 +121,7 @@ export function judgeStructure(protectedKeys, { wrong }, run, problems = []) {
   const all = [...problems];
   if (!hasStructure(run)) all.push('the run did not read the structure');
   if (!protectedKeys.length) all.push('the list protects nothing');
-  if (all.length) return { ok: false, problems: all, failures: [], better: [], unread: [] };
+  if (all.length) return { ok: false, problems: all, failures: [], better: [], unread: [], unseen: [] };
   const found = wrongIn(run, protectedKeys);
   const isUnread = entry => Boolean(own(wrong, entry)?.[NOT_READ] && own(found, entry)?.[NOT_READ]);
   const unread = Object.keys(wrong).filter(isUnread).sort();
@@ -122,7 +132,7 @@ export function judgeStructure(protectedKeys, { wrong }, run, problems = []) {
   const better = each(sorted(wrong)).filter(([entry]) => !isUnread(entry) && !own(found, entry)?.[NOT_READ])
     .filter(([entry, property, part, was]) => (at(found, entry, property, part)?.count ?? 0) < was)
     .map(([entry, property, part]) => `${entry} ${property}: ${part}`);
-  return { ok: !failures.length, problems: [], failures, better, unread };
+  return { ok: !failures.length, problems: [], failures, better, unread, unseen: unseenIn(run, protectedKeys) };
 }
 
 /** The list of what is wrong in `runs`, the most of any of them; `raised` is kept. */
@@ -149,7 +159,7 @@ export function wrongGrowth(base, current) {
     .map(([entry, property, part, count]) => `${entry} ${property}: ${part} rose to ${count} in ${WRONG_FILE}, with no new reason in "raised"`);
 }
 
-export function structureReport({ ok, problems, failures, better, unread }) {
+export function structureReport({ ok, problems, failures, better, unread, unseen }) {
   const list = items => (items.length ? items.map(item => `- ${item}`) : ['- none']);
   return `${[
     `# Structure of the protected examples: ${ok ? 'pass' : 'FAIL'}`, '',
@@ -157,6 +167,7 @@ export function structureReport({ ok, problems, failures, better, unread }) {
     `## New wrong findings: ${failures.length}`, '',
     ...list(failures.map(({ entry, property, part, known, count, words }) => `\`${entry}\` ${property} of ${part}, ${count} instead of ${known}: ${words}`)), '',
     `## Better than ${WRONG_FILE}, which can lose them: ${better.length}`, '', ...list(better), '',
-    `## Not judged, because the list has them as not read: ${unread.length}`, '', ...list(unread),
+    `## Not judged, because the list has them as not read: ${unread.length}`, '', ...list(unread), '',
+    '## Differences that nobody sees', '', ...list(unseen),
   ].join('\n')}\n`;
 }

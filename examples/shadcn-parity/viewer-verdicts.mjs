@@ -6,6 +6,9 @@ import { PANE_NAMES, RENDERERS, statusOf, statusWords } from './viewer-results.m
 // focused: they are stated as what each side does.
 const DOES = ['moves', 'duration', 'curve', 'reaction'];
 
+/** How a reason begins that states a difference between the panes which cannot be seen. */
+export const NOBODY = 'nobody sees it: ';
+
 /** A finding in plain words. */
 export function describeFinding({ part, property, expected, actual, count, entry = '' }) {
   const is = /^\d/.test(part) ? 'are' : 'is';

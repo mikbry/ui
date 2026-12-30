@@ -225,6 +225,19 @@ try {
     assert.ok(texts.length && texts.every(t => t.ground), 'a reference text has no surface');
   });
 
+  check('findings', 'what CSS content writes is read as text, and the reference against itself has no finding in it', async () => {
+    // The DOM pane draws a tick with CSS besides, as an icon: that is no text.
+    const tick = style('[data-slot="code-block"]::after { content: "✓"; position: absolute; top: 4px; right: 4px }');
+    const got = await run({ components: ['code-block'], reads: true, dom: { script: tick } });
+    const words = example => JSON.parse(readFileSync(join(got.outDir, 'reads', 'code-block', `${example}-light-rest-reference.json`), 'utf8'))
+      .texts.filter(t => t.block.startsWith('generated ')).map(t => t.text);
+    // A counter from its reset on, and the signs of added and removed lines.
+    assert.deepEqual(words('demo'), Array.from({ length: 13 }, (_, i) => String(i + 1)));
+    assert.deepEqual(words('start-line'), Array.from({ length: 11 }, (_, i) => String(i + 995)));
+    assert.deepEqual([...new Set(words('diff'))].sort(), ['+', '−']);
+    assert.deepEqual(of(got.structure, 'dom').flatMap(r => (r.findings ?? []).map(f => `${r.example} ${r.state} ${describeFinding(f)}`)), []);
+  });
+
   check('panes', 'a component taller than the largest texture is measured in batches', async () => {
     // Every adapter gets the limit of the software one.
     const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";
