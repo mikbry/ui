@@ -4,7 +4,8 @@
 //! graphics backend asks the window itself whether it is occluded, and gives
 //! no drawable if so: the test answers that too. Where nothing is drawn all
 //! the same, the case is skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
-//! failure.
+//! failure. No case writes to the user's pasteboard: those that copy bring a
+//! clipboard of their own.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -23,8 +24,10 @@ mod visible;
 #[cfg(target_os = "macos")]
 mod cases {
     use std::cell::{Cell, RefCell};
+    use std::ffi::{c_char, c_void, CStr};
     use std::future::poll_fn;
     use std::process::Command;
+    use std::ptr;
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
     use std::task::{Poll, Waker};
@@ -32,13 +35,16 @@ mod cases {
     use std::time::{Duration, Instant};
 
     use mikui_core::application::{Application, EventContext, Window};
-    use mikui_core::components::{Button, Text, TextField};
-    use mikui_core::platform::{PlatformEvent, TimerToken};
+    use mikui_core::components::{Button, Mikui, Text, TextField, View};
+    use mikui_core::error::MikuiError;
+    use mikui_core::geometry::Size;
+    use mikui_core::platform::{PlatformEvent, PlatformHost, ShareRequest, TimerToken};
     use mikui_graphics::{__debug_run_application_on_appkit, DebugApp};
-    use mikui_native::appkit::AppKitWindow;
+    use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitWindow};
+    use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
     use mikui_runtime::{NodeId, NodeKind};
 
-    use super::visible::{placed, report_visible, COVERED};
+    use super::visible::{placed, report_visible, Bool, COVERED, UNPLACED};
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_APPKIT_CASE";
@@ -49,16 +55,24 @@ mod cases {
     /// How long no frame is drawn before a case acts, and the time for what an
     /// input brings.
     const SETTLE: Duration = Duration::from_secs(1);
-    /// The window has settled: [`SETTLE`] has passed since its last frame. The
-    /// host's own timer tokens are 0 and 1.
+    /// The window has settled: it has its place, and [`SETTLE`] has passed since
+    /// then and since its last frame. The host's own timer tokens are 0 and 1.
     const ACT: TimerToken = TimerToken::new(100);
     const CHECK: TimerToken = TimerToken::new(101);
+    /// The shell's timer for the next turn that the app asked for.
+    const TICK: TimerToken = TimerToken::new(0);
+    /// The shell's timer for views that wait for a redraw that does not come.
+    const PATIENCE: TimerToken = TimerToken::new(1);
 
     const CASES: &[(&str, fn())] = &[
         ("a_click_runs_the_view_once_and_draws_the_new_value", click),
         (
             "a_click_after_a_slow_start_draws_as_often",
             click_after_slow_start,
+        ),
+        (
+            "a_click_waits_for_a_window_placed_late",
+            click_after_late_place,
         ),
         ("a_task_woken_by_a_thread_draws_without_input", task),
         ("an_idle_window_runs_no_view_and_draws_no_frame", idle),
@@ -74,6 +88,33 @@ mod cases {
         (
             "closing_the_window_ends_the_run_and_drops_a_waiting_task",
             close,
+        ),
+        (
+            "a_wake_in_the_tracking_mode_of_a_menu_draws_before_it_ends",
+            tracking,
+        ),
+        (
+            "a_wake_in_the_tracking_mode_draws_at_a_changed_size",
+            resizing,
+        ),
+        (
+            "a_covered_window_runs_its_view_and_commands_and_draws_nothing",
+            hidden,
+        ),
+        ("no_timer_fires_after_the_close", timers),
+        (
+            "a_replaced_tree_keeps_a_focus_set_since_the_last_frame",
+            replaced,
+        ),
+        ("a_frame_that_does_not_settle_is_retried_once", retry),
+        (
+            "a_headless_run_runs_the_view_once_and_opens_no_window",
+            headless,
+        ),
+        ("copy_goes_to_the_callers_clipboard", own_clipboard),
+        (
+            "the_applications_handler_hears_of_a_lost_graphics_device",
+            graphics_lost,
         ),
     ];
 
@@ -183,10 +224,20 @@ mod cases {
     fn run_window(
         application: Application,
         assume_shown: bool,
+        on: impl FnMut(&mut Seen<'_, '_, '_>) + 'static,
+    ) {
+        run_hosted(application, None, assume_shown, on);
+    }
+
+    /// [`run_window`] with `host`'s clipboard in place of the pasteboard.
+    fn run_hosted(
+        application: Application,
+        host: Option<Rc<dyn PlatformHost>>,
+        assume_shown: bool,
         mut on: impl FnMut(&mut Seen<'_, '_, '_>) + 'static,
     ) {
-        let (mut started, mut acted, mut drawn) = (false, false, 0);
-        __debug_run_application_on_appkit(application, move |context, app, window| {
+        let (mut started, mut acted, mut settling) = (false, false, (0, false));
+        __debug_run_application_on_appkit(application, host, move |context, app, window| {
             let mut seen = Seen {
                 context,
                 app,
@@ -202,30 +253,51 @@ mod cases {
             if seen.timer(ACT) && app.frames() == 0 {
                 std::process::exit(SKIPPED);
             }
+            if seen.timer(ACT) && !placed() {
+                // Not yet for the case: a click could miss its target.
+                seen.after(SETTLE, ACT);
+                return;
+            }
             acted |= seen.timer(ACT);
             on(&mut seen);
             // Not from the start: the first frame of a cold machine is slow,
             // and AppKit can ask for another one after it. A redraw that draws
             // nothing does not count, or a case that must be skipped never is.
-            if !acted && app.frames() > drawn {
-                drawn = app.frames();
+            let now = (app.frames(), placed());
+            if !acted && now != settling {
+                settling = now;
                 seen.after(SETTLE, ACT);
             }
         })
         .expect("run");
     }
 
+    /// How the window of a click starts.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Start {
+        Usual,
+        SlowFrame,
+        LatePlace,
+    }
+
     fn click() {
-        click_after_start(false);
+        click_after_start(Start::Usual);
     }
 
     /// On a cold machine the first frame can take longer than [`SETTLE`], and
     /// AppKit can ask for another one, for a window that shows, after it.
     fn click_after_slow_start() {
-        click_after_start(true);
+        click_after_start(Start::SlowFrame);
     }
 
-    fn click_after_start(slow: bool) {
+    /// The system can say where the window is long after its first frame.
+    fn click_after_late_place() {
+        UNPLACED.set(true);
+        click_after_start(Start::LatePlace);
+    }
+
+    fn click_after_start(start: Start) {
+        const PLACE: TimerToken = TimerToken::new(102);
         let application = Application::new();
         let count = application.state(0_u32);
         let runs = Rc::new(Cell::new(0_u32));
@@ -239,8 +311,14 @@ mod cases {
         let checked = Rc::clone(&done);
         // The view runs and the frames at the click, then at its view run.
         let (mut before, mut at_run) = ((0, 0), None);
-        let (mut slow_frame, mut late_frame) = (slow, false);
+        let (mut slow_frame, mut late_frame) = (start == Start::SlowFrame, false);
+        let mut late_place = start == Start::LatePlace;
         run(application, move |seen| {
+            if std::mem::take(&mut late_place) {
+                seen.after(SETTLE * 5 / 2, PLACE);
+            } else if seen.timer(PLACE) {
+                UNPLACED.set(false);
+            }
             if slow_frame && matches!(seen.context.event, PlatformEvent::Redraw(_)) {
                 slow_frame = false;
                 late_frame = true;
@@ -489,5 +567,549 @@ mod cases {
         });
         assert!(asked.get());
         assert!(dropped.get(), "the task went with the run");
+    }
+
+    type Id = *mut c_void;
+
+    #[repr(C)]
+    struct TimerContext {
+        version: isize,
+        info: *mut c_void,
+        retain: *const c_void,
+        release: *const c_void,
+        description: *const c_void,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFRunLoopDefaultMode: Id;
+        fn CFRunLoopGetMain() -> Id;
+        fn CFRunLoopRunInMode(mode: Id, seconds: f64, return_after_source: u8) -> i32;
+        fn CFAbsoluteTimeGetCurrent() -> f64;
+        fn CFRunLoopTimerCreate(
+            allocator: Id,
+            fire_date: f64,
+            interval: f64,
+            flags: usize,
+            order: isize,
+            callback: unsafe extern "C" fn(Id, *mut c_void),
+            context: *mut TimerContext,
+        ) -> Id;
+        fn CFRunLoopAddTimer(run_loop: Id, timer: Id, mode: Id);
+        fn CFRelease(object: Id);
+    }
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        static NSEventTrackingRunLoopMode: Id;
+    }
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Id;
+        fn objc_msgSend();
+        fn object_getClass(object: Id) -> Id;
+        fn object_setClass(object: Id, class: Id) -> Id;
+        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+        fn objc_registerClassPair(class: Id);
+        fn class_addMethod(class: Id, name: Id, imp: *const c_void, types: *const c_char) -> Bool;
+    }
+
+    fn selector(name: &CStr) -> Id {
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    unsafe fn query<R>(object: Id, name: &CStr) -> R {
+        let send: unsafe extern "C" fn(Id, Id) -> R =
+            std::mem::transmute(objc_msgSend as *const ());
+        send(object, selector(name))
+    }
+
+    unsafe fn pass<A, R>(object: Id, name: &CStr, argument: A) -> R {
+        let send: unsafe extern "C" fn(Id, Id, A) -> R =
+            std::mem::transmute(objc_msgSend as *const ());
+        send(object, selector(name), argument)
+    }
+
+    type Work = Option<Box<dyn FnOnce()>>;
+
+    unsafe extern "C" fn work(_: Id, info: *mut c_void) {
+        if let Some(work) = (*info.cast::<Work>()).take() {
+            work();
+        }
+    }
+
+    /// Run `then` from a timer of the run loop, outside the host's own
+    /// callback: a loop nested in that callback gets no turn.
+    fn outside_the_turn(then: impl FnOnce() + 'static) {
+        // Left in place: the process ends with its case.
+        let info: &mut Work = Box::leak(Box::new(Some(Box::new(then))));
+        let mut context = TimerContext {
+            version: 0,
+            info: ptr::from_mut(info).cast(),
+            retain: ptr::null(),
+            release: ptr::null(),
+            description: ptr::null(),
+        };
+        // SAFETY: on the main thread; the info outlives the timer.
+        unsafe {
+            let now = CFAbsoluteTimeGetCurrent();
+            let timer = CFRunLoopTimerCreate(ptr::null_mut(), now, 0.0, 0, 0, work, &mut context);
+            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
+            CFRelease(timer);
+        }
+    }
+
+    /// What the last event left behind.
+    #[derive(Clone, Copy, Default)]
+    struct Last {
+        runs: u32,
+        frames: u64,
+        /// The width of the tree's root.
+        width: f32,
+    }
+
+    /// A task's change arrives while the loop runs in the tracking mode, as
+    /// under an open menu; with `resize`, after the window changed its size.
+    fn wake_while_tracking(resize: Option<[f64; 2]>) {
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let signal = Signal::default();
+        let (waited, value) = (signal.clone(), count);
+        let _task = application.spawn(async move {
+            waited.wait().await;
+            value.set(1);
+        });
+        let runs = Rc::new(Cell::new(0_u32));
+        let ran = Rc::clone(&runs);
+        let application =
+            application.window(Window::new().size(Size::new(600.0, 400.0)).view(move |_| {
+                ran.set(ran.get() + 1);
+                View::new()
+                    .class("w-full")
+                    .child(Text::new(format!("count {}", count.get())))
+            }));
+        let last = Rc::new(Cell::new(Last::default()));
+        // What the last event before the mode ended had left.
+        let during = Rc::new(Cell::new(None::<Last>));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut before = Last::default();
+        // The frames when the woken view ran, before its own frame.
+        let mut at_run = None;
+        run(application, move |seen| {
+            let id = seen.context.shared.window_ids()[0];
+            let tree = &seen.context.windows.get_mut(id).expect("open").tree;
+            // The view's own node, as wide as the window.
+            let view = tree.get(tree.root()).expect("root").children[0];
+            last.set(Last {
+                runs: runs.get(),
+                frames: seen.app.frames(),
+                width: seen.app.rect(view).map_or(0.0, |rect| rect[2]),
+            });
+            if before.runs > 0 && runs.get() > before.runs && at_run.is_none() {
+                at_run = Some(seen.app.frames());
+            }
+            if seen.timer(ACT) {
+                before = last.get();
+                let (signal, last, during) = (signal.clone(), Rc::clone(&last), Rc::clone(&during));
+                // The window is never freed once made.
+                let window = ptr::from_ref(seen.window);
+                outside_the_turn(move || {
+                    if let Some(size) = resize {
+                        // SAFETY: the platform keeps its window for good.
+                        unsafe { &*window }.set_content_size(size);
+                    }
+                    // Late enough that entering the mode does not serve it.
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(300));
+                        signal.set();
+                    });
+                    // SAFETY: a mode of AppKit, run on the main thread.
+                    unsafe { CFRunLoopRunInMode(NSEventTrackingRunLoopMode, 1.0, 0) };
+                    during.set(Some(last.get()));
+                });
+                seen.after(Duration::from_secs(2), CHECK);
+            } else if seen.timer(CHECK) {
+                let during = during.get().expect("the mode ran");
+                assert_eq!(during.runs - before.runs, 1, "view runs in the mode");
+                assert!(seen.shows("count 1"));
+                match resize {
+                    None => assert_eq!(during.frames - before.frames, 1, "frames in the mode"),
+                    Some([width, _]) => {
+                        // The resize draws a frame of its own, before the wake.
+                        let at_run = at_run.expect("the view ran");
+                        assert!(during.frames > at_run, "no frame of the new value");
+                        assert_eq!(before.width, 600.0);
+                        assert_eq!(f64::from(during.width), width, "the frame's width");
+                    }
+                }
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn tracking() {
+        wake_while_tracking(None);
+    }
+
+    /// A live resize needs a hand on the mouse. This has its run loop mode and
+    /// a changed content size, not AppKit's own drag loop, its `inLiveResize`
+    /// state, or the notifications that begin and end it.
+    fn resizing() {
+        wake_while_tracking(Some([500.0, 300.0]));
+    }
+
+    /// A clipboard that only records, so the computer's is left alone.
+    #[derive(Default)]
+    struct Clipboard(RefCell<Vec<String>>);
+
+    impl PlatformHost for Clipboard {
+        fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
+            self.0.borrow_mut().push(text.to_owned());
+            Ok(())
+        }
+
+        fn share(&self, _: ShareRequest) -> Result<(), MikuiError> {
+            Ok(())
+        }
+    }
+
+    thread_local! {
+        static KEY_WINDOW: Cell<Id> = const { Cell::new(ptr::null_mut()) };
+    }
+
+    unsafe extern "C" fn key_window(_: Id, _: Id) -> Id {
+        KEY_WINDOW.get()
+    }
+
+    /// An Edit menu whose items have nil targets, and `window` as the one
+    /// their actions go to, which a window that was never key is not.
+    struct EditMenu(Id);
+
+    impl EditMenu {
+        fn install(window: &AppKitWindow) -> Self {
+            KEY_WINDOW.set(window.as_raw().as_ptr());
+            // SAFETY: a subclass of the application's class that adds no
+            // state, made once in this process, on the main thread.
+            unsafe {
+                let class = objc_getClass(c"NSApplication".as_ptr());
+                let app: Id = query(class, c"sharedApplication");
+                let name = c"MikuiKeyedTestApplication".as_ptr();
+                let keyed = objc_allocateClassPair(object_getClass(app), name, 0);
+                assert!(!keyed.is_null());
+                let get = key_window as *const c_void;
+                for method in [c"keyWindow", c"_keyWindow"] {
+                    class_addMethod(keyed, selector(method), get, c"@@:".as_ptr());
+                }
+                objc_registerClassPair(keyed);
+                object_setClass(app, keyed);
+                install_menu_bar(
+                    &MenuBar::new().menu(
+                        Menu::new("Edit")
+                            .item(MenuItem::copy("Copy"))
+                            .item(MenuItem::select_all("Select All")),
+                    ),
+                );
+                let bar: Id = query(app, c"mainMenu");
+                let item: Id = pass(bar, c"itemAtIndex:", 0_isize);
+                Self(query(item, c"submenu"))
+            }
+        }
+
+        /// Choose an item as the user does; it must be enabled.
+        fn choose(&self, index: isize) {
+            // SAFETY: a live menu, on the main thread.
+            unsafe {
+                query::<()>(self.0, c"update");
+                let item: Id = pass(self.0, c"itemAtIndex:", index);
+                let enabled: Bool = query(item, c"isEnabled");
+                assert!(enabled != Bool::from(false), "item {index}");
+                pass::<_, ()>(self.0, c"performActionForItemAtIndex:", index);
+            }
+        }
+    }
+
+    const COPY: isize = 0;
+    const SELECT_ALL: isize = 1;
+
+    fn hidden() {
+        const FOCUSED: TimerToken = TimerToken::new(102);
+        const EDIT: TimerToken = TimerToken::new(103);
+        const TYPE: TimerToken = TimerToken::new(104);
+        const SELECT: TimerToken = TimerToken::new(105);
+        const COPIED: TimerToken = TimerToken::new(106);
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let text = application.state(String::from("ab"));
+        let runs = Rc::new(Cell::new(0_u32));
+        let ran = Rc::clone(&runs);
+        let application = application.window(Window::new().view(move |_| {
+            ran.set(ran.get() + 1);
+            View::new()
+                .child(Text::new(format!("count {}", count.get())))
+                .child(
+                    TextField::new("")
+                        .value(text.get())
+                        .on_change(move |new| text.set(new)),
+                )
+        }));
+        let clipboard = Rc::new(Clipboard::default());
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let written = Rc::clone(&clipboard);
+        // The view runs and the frames when the window was covered.
+        let mut covered = None::<(u32, u64)>;
+        let (mut again, mut waited) = (false, false);
+        // Counted apart from the frames, which only a drawable adds to.
+        let mut redraws = 0;
+        let mut menu = None;
+        run_hosted(application, Some(clipboard), false, move |seen| {
+            if let Some((before, _)) = covered {
+                redraws += u32::from(matches!(seen.context.event, PlatformEvent::Redraw(_)));
+                if !again && runs.get() > before {
+                    // The first change ran the view at once. This one waits
+                    // for a redraw, which a covered window does not get.
+                    again = true;
+                    count.set(2);
+                } else if seen.timer(PATIENCE) && !waited {
+                    waited = true;
+                    assert_eq!(runs.get() - before, 1, "the second run waits");
+                }
+            }
+            if seen.timer(ACT) {
+                menu = Some(EditMenu::install(seen.window));
+                seen.click("TextField");
+                seen.after(SETTLE, FOCUSED);
+            } else if seen.timer(FOCUSED) {
+                COVERED.set(true);
+                covered = Some((runs.get(), seen.app.frames()));
+                count.set(1);
+                seen.after(SETTLE, EDIT);
+            } else if seen.timer(EDIT) {
+                let (before, _) = covered.expect("covered");
+                assert!(waited, "no patience ran out");
+                assert_eq!(runs.get() - before, 2, "view runs");
+                assert!(seen.shows("count 2"));
+                text.set("xy".into());
+                seen.after(SETTLE, TYPE);
+            } else if seen.timer(TYPE) {
+                // The key code of C.
+                seen.window.__debug_post_key(8, "c");
+                seen.after(SETTLE, SELECT);
+            } else if seen.timer(SELECT) {
+                menu.as_ref().expect("installed").choose(SELECT_ALL);
+                seen.after(SETTLE, COPIED);
+            } else if seen.timer(COPIED) {
+                menu.as_ref().expect("installed").choose(COPY);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                // The field's text with what was typed into it.
+                assert_eq!(*written.0.borrow(), ["xyc"]);
+                assert_eq!(redraws, 0, "redraws");
+                assert_eq!(seen.app.frames(), covered.expect("covered").1, "frames");
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn timers() {
+        const SECOND: TimerToken = TimerToken::new(102);
+        let application = Application::new().window(Window::new().child(Text::new("open")));
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let asked = Rc::new(Cell::new(false));
+        let (log, closed) = (Rc::clone(&fired), Rc::clone(&asked));
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                seen.after(Duration::from_millis(20), CHECK);
+                seen.after(Duration::from_millis(20), SECOND);
+                // Both are due when the next turn begins.
+                thread::sleep(Duration::from_millis(100));
+            } else if seen.timer(CHECK) {
+                log.borrow_mut().push("first");
+                seen.window.close();
+            } else if seen.timer(SECOND) {
+                log.borrow_mut().push("second");
+            } else if matches!(seen.context.event, PlatformEvent::CloseRequested(_)) {
+                closed.set(true);
+            }
+        });
+        // Past anything the run could have left in the loop.
+        // SAFETY: a mode of the run loop, on the main thread.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, 0) };
+        assert_eq!(*fired.borrow(), ["first"]);
+        assert!(asked.get(), "the application heard of the close");
+    }
+
+    /// A button's focus is in the interaction state alone; a field's is also
+    /// in its tree, which would hide a lost one.
+    fn replaced() {
+        const PRESS: TimerToken = TimerToken::new(102);
+        let application = Application::new().window(Window::new().child(Button::new("old")));
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut button = None;
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                let press = |name: u8| {
+                    let pressed = Rc::clone(&pressed);
+                    move || pressed.borrow_mut().push(name)
+                };
+                let mut other = Mikui::new()
+                    .child(Button::new("first").on_press(press(1)))
+                    .child(Button::new("second").on_press(press(2)));
+                let id = seen.context.shared.window_ids()[0];
+                let window = seen.context.windows.get_mut(id).expect("open");
+                std::mem::swap(&mut window.tree, other.tree_mut());
+                window.interaction.bind(&window.tree);
+                let second = window.tree.get(window.tree.root()).expect("root").children[1];
+                window.interaction.focused_node = Some(second);
+                button = Some(second);
+                seen.context.platform.request_redraw(id);
+                seen.after(SETTLE, PRESS);
+            } else if seen.timer(PRESS) {
+                let id = seen.context.shared.window_ids()[0];
+                let window = seen.context.windows.get_mut(id).expect("open");
+                assert_eq!(window.interaction.focused_node, button, "the focus");
+                // The key code of Return.
+                seen.window.__debug_post_key(36, "\r");
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                assert_eq!(*pressed.borrow(), [2]);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn retry() {
+        const UNCOVER: TimerToken = TimerToken::new(102);
+        let application = Application::new().window(Window::new().child(Text::new("still")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        // Once the window gives no drawable: R for a redraw, T for the tick
+        // at which the app's own slowing retries of an unseen frame are due.
+        let mut log = None::<String>;
+        let mut before = 0;
+        run(application, move |seen| {
+            if let Some(log) = &mut log {
+                if matches!(seen.context.event, PlatformEvent::Redraw(_)) {
+                    log.push('R');
+                } else if seen.timer(TICK) {
+                    log.push('T');
+                }
+            }
+            let id = seen.context.shared.window_ids()[0];
+            if seen.timer(ACT) {
+                // The window still counts as shown, but gives no drawable.
+                COVERED.set(true);
+                (log, before) = (Some(String::new()), seen.app.frames());
+                seen.context.platform.request_redraw(id);
+                seen.after(SETTLE, UNCOVER);
+            } else if seen.timer(UNCOVER) {
+                let log = log.take().expect("covered");
+                // One retry at once, and the next frame only at a tick. On a
+                // slow machine a first, short tick can be due before the
+                // retry; the later ones are longer.
+                assert!(log.split('T').any(|frames| frames == "RR"), "{log:.40}");
+                assert!(log.matches('R').count() < 30, "{log:.40}");
+                assert_eq!(seen.app.frames(), before);
+                COVERED.set(false);
+                seen.context.platform.request_redraw(id);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                assert_eq!(seen.app.frames(), before + 1);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn headless() {
+        // This process runs this case only, on one thread so far.
+        std::env::set_var("HEADLESS", "1");
+        let runs = Rc::new(Cell::new(0_u32));
+        let ran = Rc::clone(&runs);
+        let application = Application::new().window(Window::new().view(move |_| {
+            ran.set(ran.get() + 1);
+            Text::new("unseen")
+        }));
+        __debug_run_application_on_appkit(application, None, |_, _, _| panic!("a window"))
+            .expect("run");
+        assert_eq!(runs.get(), 1, "view runs");
+        // A process launches once, so the run has not launched.
+        assert!(AppKitApplication::launch().is_ok());
+    }
+
+    fn own_clipboard() {
+        const FOCUSED: TimerToken = TimerToken::new(102);
+        const COPIED: TimerToken = TimerToken::new(103);
+        // Nothing else has this, so the pasteboard cannot hold it by chance.
+        let text = format!("mikui-own-clipboard-{}", std::process::id());
+        let field = TextField::new(text.clone());
+        let application = Application::new().window(Window::new().child(field));
+        let clipboard = Rc::new(Clipboard::default());
+        let written = Rc::clone(&clipboard);
+        let mut menu = None;
+        run_hosted(application, Some(clipboard), true, move |seen| {
+            if seen.timer(ACT) {
+                menu = Some(EditMenu::install(seen.window));
+                seen.click("TextField");
+                seen.after(SETTLE, FOCUSED);
+            } else if seen.timer(FOCUSED) {
+                menu.as_ref().expect("installed").choose(SELECT_ALL);
+                seen.after(SETTLE, COPIED);
+            } else if seen.timer(COPIED) {
+                menu.as_ref().expect("installed").choose(COPY);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                seen.window.close();
+            }
+        });
+        assert_ne!(pasteboard_text().as_ref(), Some(&text), "the pasteboard");
+        assert_eq!(*written.0.borrow(), [text]);
+    }
+
+    fn graphics_lost() {
+        let reasons = Rc::new(RefCell::new(Vec::<String>::new()));
+        let heard = Rc::clone(&reasons);
+        let application = Application::new()
+            .on_graphics_lost(move |reason| heard.borrow_mut().push(reason.to_owned()))
+            .window(Window::new().child(Text::new("shown")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let told = Rc::clone(&reasons);
+        // The attempts for a new device take some seconds.
+        let (mut checks, mut after) = (0, false);
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                seen.app.refuse_devices(true);
+                seen.app.lose_device();
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                checks += 1;
+                if after {
+                    assert_eq!(told.borrow().len(), 1, "told once");
+                    assert!(!told.borrow()[0].is_empty());
+                    assert!(seen.app.device_lost());
+                    assert!(!seen.window.is_closed());
+                    checked.set(true);
+                    seen.window.close();
+                    return;
+                }
+                after = !told.borrow().is_empty();
+                assert!(checks < 30, "the handler was not told");
+                seen.after(SETTLE, CHECK);
+            }
+        });
+        assert!(done.get());
     }
 }
