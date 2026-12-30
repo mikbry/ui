@@ -449,7 +449,8 @@ impl<'window> AppKitTextWindow<'window> {
                 break;
             }
             let edit = visible_edit(&routed.edit.state);
-            if edit.is_composing() {
+            let composing = edit.is_composing();
+            if composing {
                 show_preview(&mut self.tree, &mut self.preview, routed.node, edit);
                 self.window.request_redraw();
             } else {
@@ -460,8 +461,49 @@ impl<'window> AppKitTextWindow<'window> {
                 return Err(MikuiError::generic("AppKit edit lost its focus generation"));
             }
             self.fire_action_reports();
+            if !composing {
+                self.follow_tree(routed.node, &routed.edit.state)?;
+            }
         }
         Ok(())
+    }
+
+    /// The tree can keep other than what was typed, as a number field and a
+    /// change handler do. The session is then written from the tree. A queued
+    /// edit was made on the old text: it is dropped, as the application does.
+    fn follow_tree(&mut self, node: NodeId, native: &AppKitTextState) -> Result<(), MikuiError> {
+        if self.tree.focused_text_field() != Some(node) {
+            return Ok(());
+        }
+        let Some(edit) = field(&self.tree, node) else {
+            return Ok(());
+        };
+        let selected = selection(&edit);
+        if edit.text() == native.text && selected == native.selection {
+            return Ok(());
+        }
+        let Some(session) = self.input.text_input() else {
+            return Ok(());
+        };
+        match session.update(session.version(), edit.text(), selected.clone()) {
+            Ok(_) => Ok(()),
+            Err(AppKitTextInputError::PendingEdits | AppKitTextInputError::Composing) => {
+                let width = self
+                    .presentation
+                    .geometry
+                    .map(|geometry| geometry.viewport(self.zoom).width);
+                let caret =
+                    width.and_then(|width| self.caret(&self.presentation.hits, node, &edit, width));
+                self.input.blur_text_input();
+                if let Some(caret) = caret {
+                    self.input
+                        .focus_text_input(node, edit.text(), selected, caret)
+                        .map_err(input_error)?;
+                }
+                Ok(())
+            }
+            Err(error) => Err(input_error(error)),
+        }
     }
 
     fn caret(
