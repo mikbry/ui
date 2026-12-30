@@ -276,11 +276,15 @@ mod cases {
             match event {
                 PlatformEvent::Started => {
                     platform.wake_handle().wake().expect("the loop is open");
-                    platform.set_timer(Duration::from_millis(100), END);
                 }
                 PlatformEvent::Wake => {
                     counted.set(counted.get() + 1);
                     assert!(counted.get() < 1_000_000, "the timer is starved");
+                    // Not in `Started`: a slow start would make the timer due
+                    // in the turn of the first wake, before the second.
+                    if counted.get() == 2 {
+                        platform.set_timer(Duration::from_millis(100), END);
+                    }
                     platform.wake_handle().wake().expect("the loop is open");
                 }
                 PlatformEvent::Timer(END) => {
