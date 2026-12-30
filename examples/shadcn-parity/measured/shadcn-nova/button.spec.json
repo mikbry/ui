@@ -5,11 +5,21 @@
     "renderers": ["dom", "webgpu"],
     "control": "{specimen} button",
     "canvasCheck": "button-cells.mjs",
+    "border": { "component": "button-size", "part": "button-size/root" },
     "family": "data-specimen-variant",
     "node": "{variant} {disabled} {invalid} {popup} {expanded}",
     "shapes": {
       "button/root": 0
     },
+    "ours": [
+      {
+        "part": "button/root",
+        "when": { "disabled": "true" },
+        "property": "pointer-events",
+        "value": "auto",
+        "reason": "a disabled Button keeps covering the control under it"
+      }
+    ],
     "unhovered": {
       "disabled": "true"
     },

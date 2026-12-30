@@ -35,6 +35,8 @@ const PAINTED_OPACITY = 0.005;
 // How far, in 8 bits, a colour may be from what CSS shows.
 const PAINTED = 1;
 const PIXEL = 1;
+// How long the reference's page may take to stop changing.
+const STILL_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 export const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
 
 // The canvas is either blended in linear light or drawn directly. Only the
@@ -108,6 +110,18 @@ async function size(cdp, height = 2000) {
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 }
 
+// Runs in the page: finishes the CSS transitions until it has none, and says how
+// many have run. A hover that arrives late starts one after the others.
+async function still(ms) {
+  for (const end = Date.now() + ms; ;) {
+    const running = document.getAnimations().filter(a => a instanceof CSSTransition);
+    if (!running.length) return window.transitionsRun;
+    if (Date.now() > end) throw new Error('the reference: its transitions never stopped');
+    for (const a of running) a.finish();
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }
+}
+
 // Adds the reference's pixels and content of one state, by pointer and specimen.
 async function readReference(url, spec, instances, page, pointers, passes, state, read) {
   const root = Object.values(spec.parts)[0];
@@ -116,6 +130,8 @@ async function readReference(url, spec, instances, page, pointers, passes, state
     await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
     [read.backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
     read.height = await evaluate(cdp, 'document.documentElement.scrollHeight');
+    await evaluate(cdp, `window.transitionsRun = 0;
+      document.addEventListener('transitionrun', () => window.transitionsRun++, true)`);
     for (let pass = 0; pass < passes(state); pass++) {
       const list = instances.filter(i => !i.unreachable(state) && !i.opens).map(instance => ({
         ...instance,
@@ -125,11 +141,6 @@ async function readReference(url, spec, instances, page, pointers, passes, state
       const missed = await drive(cdp, evaluate, state, list, async (instance, holds) => {
         const key = `${state} ${pass} ${instance.id}`;
         const measured = spec.verify.surface ? fill(root.selector, { specimen: instance.specimen }) : instance.focus;
-        const box = await evaluate(cdp, `(() => {
-          for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
-          const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
-          return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
-        })()`);
         // A busy browser may not have drawn the state yet, or have lost it.
         await evaluate(cdp, settle, { awaitPromise: true });
         const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected]) => {
@@ -137,13 +148,25 @@ async function readReference(url, spec, instances, page, pointers, passes, state
             throw new Error('the reference: ' + selector + ' is' + (expected ? ' not ' : ' ') + state);
           }
         })`);
-        await held();
-        const pixels = await screenshot(cdp, box, instance.spots);
-        await held();
-        read.pixels.set(key, pixels);
-        if (spec.verify.content) {
-          read.content.set(key, await contentOf(cdp, evaluate, fill(root.selector, { specimen: instance.specimen }),
-            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));
+        // Read again if a transition started meanwhile, however short.
+        for (const end = Date.now() + STILL_MS; ;) {
+          await held();
+          const run = await evaluate(cdp, `(${still})(${end - Date.now()})`, { awaitPromise: true });
+          const box = await evaluate(cdp, `(() => {
+            const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
+            return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
+          })()`);
+          const pixels = await screenshot(cdp, box, instance.spots);
+          const content = spec.verify.content && await contentOf(cdp, evaluate,
+            fill(root.selector, { specimen: instance.specimen }),
+            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr');
+          await held();
+          if (await evaluate(cdp, `${settle}.then(() => window.transitionsRun === ${run})`, { awaitPromise: true })) {
+            read.pixels.set(key, pixels);
+            if (content) read.content.set(key, content);
+            break;
+          }
+          if (Date.now() > end) throw new Error(`${url}: ${key}: the reference's transitions never stopped`);
         }
       });
       if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].id}`);
@@ -502,7 +525,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (found !== 1) at(root, 'hit rects of all the view', 1, found);
         if (!spec.verify.surface) painted = { ...node, hits: node.hits.filter(hit => !whole(hit)) };
       }
-      (hooks.compare ?? compareReport)(at, spec, cells, painted, { backdrop, mode, colors });
+      (hooks.compare ?? compareReport)(at, spec, cells, painted, { backdrop, mode, colors, axis: instance.axis });
       tally.cells[mode.name].add(`${key} ${pass}`);
       if (instance.opens) return;
       if (spec.verify.content) {

@@ -6,6 +6,9 @@ import { apart, bytes, canvasPage, over, shadows, wanted } from './measured/veri
 
 const BOX = 0.05;
 const PAINTED = 1;
+// The library gives an enabled Button a touch target of at least this on each
+// axis, centred on it.
+const TOUCH = 44;
 const SIDES = ['x', 'y', 'width', 'height'];
 
 // "outer" is the quad the size of the box, "inner" the fill inset in it: a
@@ -23,7 +26,7 @@ function roles({ box: [, , width], shapes }) {
 const moved = style => style.translate === undefined || style.translate === 'none'
   ? 0 : parseFloat(wanted(style.translate).split(' ')[1] ?? 0);
 
-function compare(differ, spec, cells, node, { backdrop, mode, colors }) {
+function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, familyBorder) {
   const root = Object.keys(spec.parts)[0];
   const { style, box: measured } = cells[root];
   const length = value => parseFloat(wanted(value));
@@ -41,7 +44,10 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors }) {
   // All that takes the pointer, which may be several rects.
   const low = i => Math.min(...node.hits.map(hit => hit[i]));
   const high = i => Math.max(...node.hits.map(hit => hit[i] + hit[i + 2]));
-  near('hit', [low(0), low(1), high(0) - low(0), high(1) - low(1)], [nx, ny, measured.width, measured.height]);
+  const least = axis.disabled === 'true' ? 0 : TOUCH;
+  const [width, height] = [measured.width, measured.height].map(side => Math.max(side, least));
+  near('hit', [low(0), low(1), high(0) - low(0), high(1) - low(1)],
+    [nx - (width - measured.width) / 2, ny - (height - measured.height) / 2, width, height]);
 
   const { outer, inner, surfaces, rings } = roles(node);
   if (surfaces.length < 1 || surfaces.length > 2) return differ(root, 'surfaces', '1 or 2', surfaces.length);
@@ -59,16 +65,14 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors }) {
     if (!found?.every(value => Math.abs(value - Math.min(expected, half)) <= 0.01)) differ(root, what, expected, found);
   };
   if (outer) radii('radius', outer, radius);
-  const borderWidth = length(style['border-top-width']);
+  const borderWidth = length(style['border-top-width'] ?? familyBorder);
   if (inner) {
     // The fill stops inside the border, or a little under it between pixels.
-    // Without a border width in the cell, the left inset stands for it.
     const [x, y, w, h] = inner.rect;
     const insets = [x - rect[0], y - rect[1], rect[0] + rect[2] - x - w, rect[1] + rect[3] - y - h];
-    const stated = Number.isNaN(borderWidth) ? insets[0] : borderWidth;
     insets.forEach((inset, i) => {
-      if (!(inset >= 0.8 * stated - BOX && inset <= stated + BOX)) {
-        differ(root, `fill inset ${['left', 'top', 'right', 'bottom'][i]}`, Number(stated.toFixed(2)), Number(inset.toFixed(2)));
+      if (!(inset >= 0.8 * borderWidth - BOX && inset <= borderWidth + BOX)) {
+        differ(root, `fill inset ${['left', 'top', 'right', 'bottom'][i]}`, Number(borderWidth.toFixed(2)), Number(inset.toFixed(2)));
       }
     });
     radii('inner radius', inner, Math.max(radius - borderWidth, 0));
@@ -117,11 +121,19 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors }) {
     group(over(color(ring.color), backdrop)), said(shape.border?.color));
 }
 
-const hooks = family => ({
+// The one border width of the sizes' cells, which a family's cells do not hold.
+function oneWidth(cells) {
+  const widths = new Set([...cells.values()].flatMap(({ style }) => ['top', 'right', 'bottom', 'left']
+    .map(side => parseFloat(wanted(style[`border-${side}-width`])))));
+  if (widths.size !== 1) throw new Error(`the sizes hold these border widths, not one: ${[...widths]}`);
+  return [...widths][0];
+}
+
+const hooks = (family, border) => ({
   query: `&specimens=${family}`,
   // Ninety-six specimens, the most a family has, at 64 px each.
   height: 6400,
-  compare,
+  compare: (...args) => compare(...args, border),
   report: async run => {
     const found = await run('return JSON.parse(api.debug_painted_buttons());');
     if (!found) throw new Error('the Buttons on the canvas are not the specimens shown');
@@ -157,8 +169,8 @@ const hooks = family => ({
 });
 
 // "canvasContent" is this check's own: "content" would ask the DOM check too.
-export const canvasCheck = ({ spec, ...options }) => canvasPage({
+export const canvasCheck = ({ spec, sizes, ...options }) => canvasPage({
   ...options,
   spec: { ...spec, verify: { ...spec.verify, content: spec.verify.canvasContent } },
-  hooks: hooks(spec.verify.family),
+  hooks: hooks(spec.verify.family, sizes && oneWidth(sizes)),
 });
