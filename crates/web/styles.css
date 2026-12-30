@@ -1347,6 +1347,10 @@
   @media (min-width: 48rem) {
     :where(.text-field, .textarea, .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }
   }
+  /* The taller line leaves the Input as high as the button beside it, 32px. */
+  @media (width < 48rem) {
+    :where(.text-field) { padding-block: 0.1875rem; }
+  }
   /* The input among the chips is small at every width. */
   :where(.combobox[data-combobox-multiple] .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }
   :where(.combobox[data-combobox-multiple] .combobox-input)::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); }
