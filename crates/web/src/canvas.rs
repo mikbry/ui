@@ -1431,6 +1431,8 @@ impl CanvasApp {
             }
         });
         let output = loop {
+            // Only the last walk of a frame is drawn.
+            mikui_graphics::components::forget_painted_scroll_areas();
             self.registry.begin_frame(self.frame_time);
             match walk_app_tree_windowed_with_scroll_x(
                 &mut self.retired.scope(self.core.tree_mut()),
@@ -8360,16 +8362,9 @@ impl CanvasHandle {
                     "width": rect.size.width, "height": rect.size.height,
                 })
             };
-            // A frame that is laid out twice draws each one twice: the last counts.
             let bars: Vec<_> = painted
                 .iter()
-                .enumerate()
-                .filter(|(i, (across, bar))| {
-                    !painted[i + 1..].iter().any(|(other, later)| {
-                        other == across && later.viewport_rect == bar.viewport_rect
-                    })
-                })
-                .map(|(_, (_, bar))| {
+                .map(|(_, bar)| {
                     serde_json::json!({
                         "box": json(bar.viewport_rect),
                         "track": json(bar.track_rect),

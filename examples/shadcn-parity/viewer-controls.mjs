@@ -3,10 +3,12 @@
 
 // Lucide paths (viewer-reference/LICENSE-lucide.txt).
 const icons = {
+  approximately: ['M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0', 'M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0'],
   check: ['M20 6 9 17l-5-5'],
   code: ['m16 18 6-6-6-6', 'm8 6-6 6 6 6'],
   dash: ['M5 12h14'],
   'external-link': ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+  cross: ['M18 6 6 18', 'm6 6 12 12'],
   'not-equal': ['M5 9h14', 'M5 15h14', 'M19 5 5 19'],
   swap: ['m16 3 4 4-4 4', 'M20 7H4', 'm8 21-4-4 4-4', 'M4 17h16'],
 };

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { exampleOptions, narrowRun, readIndex, writeLocal } from './compare-viewer.mjs';
-import { compareRest, compareState, differenceImage, record, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
+import { compareRest, compareState, differenceImage, record, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { countsOf, entriesOf, isOlder, pickRun, protectedOf, readEntry, resultsData, shownStatus, slotsOf, standInsData, standInsOf, statusOf, statusWords, writeEntry } from './viewer-results.mjs';
 
 const measured = (differs, extra) => ({ status: 'measured', differs, share: differs ? 0.05 : 0, ...extra });
@@ -131,7 +131,54 @@ test('a record without entries says what differs and what is missing', () => {
   }
 });
 
-const stamp = (digest, head = 'aaaaaaaaaaaa', dirty = false) => ({ source: { digest, head, production: { dirty }, fixture: { dirty }, workspace: { dirty } } });
+/** A structural read of `a/x` and `a/y` in both themes and panes, with what `change(read)` returns laid on it. */
+const structure = change => RENDERERS.flatMap(renderer => THEMES.flatMap(theme => ['x', 'y'].map(example => {
+  const read = { component: 'a', example, theme, renderer, state: 'keyboard' };
+  return { ...read, findings: [], notCompared: [], ...change(read) };
+})));
+const skipped = { part: 'focused control "Save"', property: 'keyboard', expected: 'reaches it', actual: 'is not reached with the Tab key', count: 1, level: 'wrong' };
+const onDom = r => r.renderer === 'dom' && r.example === 'x' && r.theme === 'dark';
+
+test('a wrong structure is the verdict of an example whose pictures match', () => {
+  const words = 'keyboard: focused control "Save" is not reached with the Tab key; the reference reaches it';
+  const got = run({ structure: structure(r => onDom(r) && { findings: [{ ...skipped, level: 'small' }, skipped] }) });
+  const kept = JSON.parse(JSON.stringify(record(got)));
+  assert.equal(kept.structure.dom['a/x/dark'], `wrong: ${words}`);
+  assert.deepEqual(statusOf(kept, 'dom', 'a', 'x'), { status: 'wrong', measured: true, reason: `dark, ${words}` });
+  assert.equal(status(kept, 'webgpu'), 'matches');
+  assert.equal(status(kept, 'dom', 'y'), 'matches');
+  const lines = renderTable(got).split('\n');
+  assert.ok(lines.includes(`| a/x | wrong: dark, ${words} | matches |`), lines.filter(line => line.startsWith('| a/')).join('\n'));
+  assert.ok(lines.includes('| a/y | matches | matches |'));
+  // The viewer reads the same record, and counts no match.
+  const data = resultsData({ summary: { runs: { one: kept } } });
+  assert.equal(countsOf(data, { examples: {} }, 'a', ['x', 'y']).dom.matches, 1);
+});
+
+test('the worst level gives the verdict, and a structure that was not read is no match', () => {
+  const of = (change, over) => statusOf(record(run({ structure: structure(r => (onDom(r) ? change : null)), ...over })), 'dom', 'a', 'x');
+  const small = { findings: [{ ...skipped, level: 'small' }] };
+  assert.equal(statusWords(of(small)), 'small difference');
+  assert.match(of(small).reason, /^dark, keyboard: focused control/);
+  const wrongPicture = changed(r => r.renderer === 'dom' && !r.state && measured(true));
+  assert.deepEqual(of(small, { rows: wrongPicture.rows }), { status: 'differs', measured: true, reason: 'light, rest: 5.000 % wrong pixels' });
+  assert.equal(of({ findings: [skipped] }, { rows: wrongPicture.rows }).status, 'wrong');
+  const unread = of({ findings: undefined, reason: 'browser stopped responding' });
+  assert.deepEqual([statusWords(unread), unread.reason], ['not fully measured', 'dark, keyboard: browser stopped responding']);
+  // A read of a whole pane reaches its rows; an example with no read at all is a gap.
+  const whole = record(run({ structure: [...structure(() => null), { component: 'a', example: '*', theme: 'dark', renderer: 'dom', state: 'motion', reason: 'x' }] }));
+  assert.deepEqual([status(whole), status(whole, 'dom', 'y'), status(whole, 'webgpu')], ['unmeasured', 'unmeasured', 'matches']);
+  assert.equal(status(record(run({ structure: structure(() => null).filter(r => !onDom(r)) }))), 'unmeasured');
+  // A run that compared pictures only says nothing of it, as before.
+  for (const over of [{}, { structure: [] }, { structure: structure(() => null), partial: ['structure'] }]) {
+    const kept = record(run(over));
+    assert.equal('structure' in kept, false);
+    assert.equal(status(kept), 'matches');
+  }
+  assert.doesNotMatch(renderTable(run()), /Each example/);
+});
+
+const stamp = (digest, head ='aaaaaaaaaaaa', dirty = false) => ({ source: { digest, head, production: { dirty }, fixture: { dirty }, workspace: { dirty } } });
 
 test('a result is older unless it is known to be from the running build', () => {
   const at = (source, revision) => ({ source, revision });

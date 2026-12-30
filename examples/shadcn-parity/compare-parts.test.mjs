@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { COMPARE_PARTS, joinRuns, order, partComponents, WEIGHTS } from './compare-parts.mjs';
-import { joinFolders, readIndex } from './compare-viewer.mjs';
+import { COMPARE_PARTS, joinRuns, order, partComponents, shareJoiner, sharesOf, WEIGHTS } from './compare-parts.mjs';
+import { joinFolders, openBrowser, outOfTime, readIndex } from './compare-viewer.mjs';
 import { record, recordRefusal, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { slotsOf } from './viewer-results.mjs';
 import { documented } from './viewer.mjs';
@@ -73,11 +73,33 @@ function assertSame(joined, whole) {
 }
 
 test('the parts take every component once', () => {
-  for (let count = 1; count <= 8; count++) {
+  for (let count = 1; count <= 12; count++) {
     const parts = Array.from({ length: count }, (_, i) => partComponents(documented, i + 1, count));
     assert.deepEqual(parts.flat().sort(), [...documented].sort());
   }
   assert.deepEqual(Object.keys(WEIGHTS).filter(name => !documented.includes(name)), []);
+});
+
+test('the shares of a component take every example once, in order', () => {
+  for (let count = 1; count <= 30; count++) {
+    const rows = Array.from({ length: count }, (_, i) => ({ id: `row-${i}` }));
+    const shares = sharesOf(rows);
+    assert.deepEqual(shares.flat(), rows.map(row => row.id));
+    assert.ok(shares.every(share => share.length && share.length <= 6), `${count} rows: ${shares.map(share => share.length)}`);
+  }
+});
+
+test('a whole pane that fails in several shares is said once', () => {
+  const rows = ['a', 'b', 'c'].map(id => ({ id }));
+  const failed = examples => ({ component: 'x', example: '*', theme: 'light', examples, renderer: 'dom', state: 'open' });
+  for (const split of [false, true]) {
+    const joined = shareJoiner();
+    const share = examples => joined([failed(examples)], { rows, split, examples });
+    const [first] = share(['c']);
+    assert.deepEqual(share(['a', 'b']), []);
+    assert.deepEqual(first.examples, split ? ['a', 'b', 'c'] : undefined);
+    assert.equal('examples' in first, split);
+  }
 });
 
 test('the workflow has as many parts', () => {
@@ -217,4 +239,36 @@ test('joined parts of one renderer show no change against the record', () => {
   const [one, onePlain] = tables('one', parts.map(part => (
     { ...part, partial: [...part.partial, 'selection'], rows: dom(part.rows), states: dom(part.states) })));
   assert.equal(one, onePlain);
+});
+
+test('a time budget that ended in any of the reads makes the run partial', () => {
+  const none = { rows: [], states: [], structure: [] };
+  const spent = { result: { status: 'not-measured', reason: 'DOM: time budget used up' } };
+  assert.equal(outOfTime({ ...none, rows: [spent] }), true);
+  // Also where only the reading with scrollbars was cut short.
+  assert.equal(outOfTime({ ...none, structure: [{ state: 'scrollbars', reason: 'reference: time budget used up' }] }), true);
+  assert.equal(outOfTime({ ...none, structure: [{ state: 'rest', findings: [] }] }), false);
+});
+
+test('a page is not read any more once the time budget ended, in the middle of a control too', async () => {
+  let spent = false;
+  const sent = [];
+  const cdp = { on() {}, send: async method => { sent.push(method); return { product: 'Chrome/1' }; } };
+  const withPage = (_url, body) => body(cdp);
+  const evaluate = async (page, expression) => { await page.send('Runtime.evaluate', { expression }); return expression; };
+  const { page, close } = await openBrowser({ withPage, evaluate }, 1000, { expired: () => spent });
+  assert.equal(await page.evaluate('before'), 'before');
+  spent = true;
+  sent.length = 0;
+  // The reason by which `outOfTime` knows it.
+  await assert.rejects(page.evaluate('after'), { message: 'time budget used up' });
+  assert.deepEqual(sent, []);
+  await page.send('Emulation.setEmulatedMedia');
+  assert.deepEqual(sent, ['Emulation.setEmulatedMedia']);
+  await close();
+});
+
+test('every browser of a run is told when its time budget ended', () => {
+  const source = readFileSync(join(here, 'compare-viewer.mjs'), 'utf8');
+  assert.match(source, /session = await openBrowser\(.*expired: context\.expired/);
 });

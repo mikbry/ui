@@ -53,7 +53,7 @@ try {
 
   const printed = await command();
   console.log(printed.trim());
-  assert.match(printed, new RegExp(`^${EXAMPLE}: DOM: (matches|differs); WebGPU: (matches|differs)$`, 'm'));
+  assert.match(printed, new RegExp(`^${EXAMPLE}: DOM: (matches|small difference|differs|wrong); WebGPU: (matches|small difference|differs|wrong)$`, 'm'));
   // Another directory than the one the viewer reads.
   assert.match(printed, /reads only dist\/viewer-comparison/);
   const result = JSON.parse(readFileSync(join(folder, 'result.json'), 'utf8'));

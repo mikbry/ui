@@ -100,12 +100,40 @@ export function slotsOf(run, renderer, component, example, theme) {
   return slots;
 }
 
-/** Over both themes. `measured` tells "not fully measured" from "not measured". */
+/**
+ * `{ level, reason }` of the structural reads of an example in one theme, as
+ * `structureEntries` of viewer-verdicts.mjs wrote it: `wrong`, `small`, `same` or
+ * `unread`. Null for a record that compared pictures only.
+ */
+export function structureOf(run, renderer, component, example, theme) {
+  if (!run?.structure) return null;
+  const [, level = 'unread', reason] = /^(wrong|small|same|unread)(?:: (.*))?$/s.exec(run.structure[renderer]?.[`${component}/${example}/${theme}`] ?? '') ?? [];
+  return { level, reason: reason ?? (level === 'unread' ? 'the structure was not read' : undefined) };
+}
+
+/** Why the picture of a slot differs. */
+const pictureReason = ({ findings, height, share }) => (findings?.length ? findings.join(', ')
+  : height ? `height ${height.actual} instead of ${height.expected}`
+    : share === undefined ? 'the picture' : `${(share * 100).toFixed(3)} % wrong pixels`);
+
+/**
+ * Over both themes: `wrong` or `small` by the structure, `differs` by the picture,
+ * with the first `reason`. What was found outranks what is missing. `measured`
+ * tells "not fully measured" from "not measured".
+ */
 export function statusOf(run, renderer, component, example) {
   let differs = false, measured = false;
+  const reasons = {};
   let gap = !run || !KINDS.every(kind => run.stateKinds?.includes(kind));
   for (const theme of run ? THEMES : []) {
+    const structure = structureOf(run, renderer, component, example, theme);
+    if (structure) {
+      gap ||= structure.level === 'unread';
+      reasons[structure.level] ??= `${theme}, ${structure.reason}`;
+    }
     const slots = slotsOf(run, renderer, component, example, theme);
+    const off = Object.keys(slots).sort(bySlot).find(slot => slots[slot].differs);
+    if (off) reasons.differs ??= `${theme}, ${off}: ${pictureReason(slots[off])}`;
     // An entry that only the other renderer has is missing here.
     const others = RENDERERS.flatMap(other => Object.keys(slotsOf(run, other, component, example, theme)));
     gap ||= !slots.rest || others.some(slot => (slot === 'rest' || slot.includes('-')) && !slots[slot]);
@@ -114,10 +142,13 @@ export function statusOf(run, renderer, component, example) {
       else if (result.status !== 'not-applicable') gap = true;
     }
   }
-  return { status: differs ? 'differs' : gap ? 'unmeasured' : 'matches', measured };
+  const status = reasons.wrong ? 'wrong' : differs ? 'differs' : reasons.small ? 'small' : gap ? 'unmeasured' : 'matches';
+  const reason = reasons[status === 'unmeasured' ? 'unread' : status];
+  return { status, measured, ...(reason && { reason }) };
 }
 
-export const statusWords = ({ status, measured }) => (status === 'unmeasured' ? (measured ? 'not fully measured' : 'not measured') : status);
+export const statusWords = ({ status, measured }) => (status === 'unmeasured' ? (measured ? 'not fully measured' : 'not measured')
+  : status === 'small' ? 'small difference' : status);
 
 // ---- stand-ins (#1367) ----
 
@@ -144,7 +175,7 @@ export function standInsData(file) {
 export function shownStatus(run, standIns, renderer, component, example) {
   const picture = statusOf(run, renderer, component, example);
   const entries = standInsOf(standIns, renderer, component, example);
-  return entries.length ? { status: 'stand-in', measured: picture.measured, entries } : { ...picture, entries };
+  return { ...picture, ...(entries.length && { status: 'stand-in' }), entries };
 }
 
 /** The revision of the build that a run measured, or of the checkout when that is not known. */
@@ -165,7 +196,7 @@ const isRun = run => isObject(run) && isObject(run.registered) && isObject(run.s
   && isObject(run.summary.components) && isObject(run.summary.sampled) && Object.values(run.summary.sampled).every(states => typeof states === 'string')
   && Array.isArray(run.stateKinds)
   && RENDERERS.every(r => Array.isArray(run.summary.differing?.[r]) && Array.isArray(run.summary.missing?.[r]))
-  && (run.entries === undefined || isObject(run.entries));
+  && [run.entries, run.structure].every(lines => lines === undefined || isObject(lines));
 const runsOf = file => Object.entries(isObject(file?.runs) ? file.runs : {}).filter(([, run]) => isRun(run));
 
 /** The loaded files, with whatever has the wrong shape left out. */
@@ -243,7 +274,7 @@ export async function loadResults() {
   return resultsData({ summary, lock, stamp, index }, platform);
 }
 
-const ICONS = { matches: 'check', differs: 'not-equal', unmeasured: 'dash', 'stand-in': 'swap' };
+const ICONS = { matches: 'check', small: 'approximately', differs: 'not-equal', wrong: 'cross', unmeasured: 'dash', 'stand-in': 'swap' };
 const THEME_NAMES = { light: 'Light', dark: 'Dark' };
 
 function element(tag, className, ...children) {
@@ -433,6 +464,10 @@ function standInNotes(sides) {
     element('p', '', 'The numbers below compare pictures only. They never make a stand-in a match.'))];
 }
 
+/** The first reason of each renderer that has one, for a run that read the structure. */
+const reasonNotes = ({ picked, sides }) => (picked?.run.structure ? sides.filter(side => side.reason)
+  .map(side => element('p', 'result-reason', `${PANE_NAMES[side.renderer]}, ${statusWords(side)}: ${side.reason}`)) : []);
+
 /** The row buttons, the component's counts and the panel they open. */
 export function resultsView(data, standIns) {
   const dialog = document.querySelector('#result-dialog');
@@ -450,7 +485,7 @@ export function resultsView(data, standIns) {
     opener = button;
     title.textContent = name;
     verdict.textContent = summary.sides.map(side => `${PANE_NAMES[side.renderer]}: ${statusWords(side)}`).join(' · ');
-    body.replaceChildren(...standInNotes(summary.sides), ...provenance(data, summary, component), ...sections(data, summary, component, example, name));
+    body.replaceChildren(...reasonNotes(summary), ...standInNotes(summary.sides), ...provenance(data, summary, component), ...sections(data, summary, component, example, name));
     dialog.showModal();
     body.scrollTop = 0;
   }

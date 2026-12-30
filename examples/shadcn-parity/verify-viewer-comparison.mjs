@@ -1,11 +1,14 @@
 // #1303: tests the comparison command in a real browser. The reference stands in
 // as the DOM pane, then one fault at a time is injected into it, and each must
-// be reported. Run ./build.sh first: node verify-viewer-comparison.mjs
+// be reported. Run ./build.sh first: node verify-viewer-comparison.mjs [group]
+// Without a group, one of `COMPARISON_GROUPS`, every check runs.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { comparisonGroup } from './checks.mjs';
 import { runComparison } from './compare-viewer.mjs';
+import { decodePixels } from './matrix-metrics.mjs';
 import { closeServer } from './measure-input-text.mjs';
 import { paneUrls } from './viewer.mjs';
 import { describeFinding } from './viewer-structure.mjs';
@@ -41,9 +44,11 @@ const unmeasured = list => list.filter(r => r.result.status === 'not-measured')
   .map(r => `${r.component}/${r.example}/${r.theme} ${r.state ?? 'rest'} ${r.result.reason}`);
 const findings = list => new Set(list.flatMap(r => r.result.findings ?? []));
 
+const only = comparisonGroup(process.argv.slice(2));
 let failed = 0;
 const checks = [];
-function check(name, body) {
+function check(group, name, body) {
+  if (only && group !== only) return;
   checks.push(async () => {
     try {
       await body();
@@ -56,7 +61,7 @@ function check(name, body) {
 }
 
 try {
-  check('the reference against itself has no difference, and the canvas pane is measured', async () => {
+  check('panes', 'the reference against itself has no difference, and the canvas pane is measured', async () => {
     const got = await run({ components: ['accordion', 'alert', 'alert-dialog'], themes: ['light', 'dark'], states: ['hover', 'focus', 'open'], jobs: 2 });
     for (const list of [of(got.rows, 'dom'), of(got.states, 'dom')]) {
       assert.deepEqual(differing(list), []);
@@ -67,19 +72,24 @@ try {
     }
     const canvas = of(got.rows, 'webgpu', 'alert');
     assert.ok(canvas.length && canvas.every(r => r.result.status === 'measured'), unmeasured(canvas).join('\n'));
+    // The canvas names a button that opens something by what it opens; it is a button all the same.
+    const named = of(got.structure, 'webgpu').filter(r => r.component !== 'alert' && r.findings);
+    assert.ok(named.length, 'no canvas structure read');
+    assert.deepEqual(named.flatMap(r => r.findings.filter(f => f.property === 'presence' && f.part.startsWith('button '))
+      .map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
   });
 
-  check('the reference against itself has no finding in structure or text, after choosing too', async () => {
+  check('findings', 'the reference against itself has no finding in structure or text, after choosing too', async () => {
     const got = await run({ components: ['alert', 'select'], states: ['open'] });
     const list = of(got.structure, 'dom');
     assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
     assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
-    for (const state of ['rest', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    for (const state of ['rest', 'rest-2x', 'open', 'chosen']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
     // Nothing scrolls at rest there, so nothing is read again.
     assert.ok(!list.some(r => r.state === 'scrollbars'), 'read again with scrollbars');
   });
 
-  check('a wrong font size and text colour, a moved control and a removed text are reported', async () => {
+  check('findings', 'a wrong font size and text colour, a moved control and a removed text are reported', async () => {
     const got = await run({
       components: ['alert'],
       dom: {
@@ -90,7 +100,7 @@ try {
     });
     const list = of(got.structure, 'dom');
     const found = (example, test) => {
-      const findings = list.find(r => r.example === example)?.findings ?? [];
+      const findings = list.find(r => r.example === example && r.state === 'rest')?.findings ?? [];
       assert.ok(findings.some(test), `${example}:\n${findings.map(describeFinding).join('\n') || 'no finding'}`);
     };
     found('demo', f => f.property === 'font size' && f.expected !== 15 && f.actual === 15);
@@ -99,7 +109,86 @@ try {
     found('basic', f => f.property === 'presence' && f.actual === 'missing' && f.part.startsWith('text '));
   });
 
-  check('the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
+  // Stated as the reference's, and drawn lighter only where a CSS pixel is two of the device.
+  check('findings', 'a text drawn lighter with the same stated style is named at 2x', async () => {
+    const got = await run({
+      components: ['alert'],
+      dom: { script: style('@media (min-resolution: 2dppx) { [data-slot="alert-title"] { filter: opacity(0.6) } }') },
+    });
+    const demo = state => of(got.structure, 'dom').find(r => r.example === 'demo' && r.state === state);
+    assert.deepEqual(demo('rest').findings.map(describeFinding), []);
+    const [found, ...others] = demo('rest-2x').findings;
+    assert.ok(found && !others.length, demo('rest-2x').findings.map(describeFinding).join('\n') || 'no finding');
+    assert.match(describeFinding(found), /^2 texts \(.+\) at 2x are lighter: [56]\d % of the reference's ink$/);
+  });
+
+  // The box and the stated border stay: only half of the line is left in the pixels.
+  check('findings', 'a border drawn half as wide as stated is named', async () => {
+    const got = await run({
+      components: ['select'],
+      dom: { script: style('[data-slot="select-trigger"][aria-invalid="true"] { clip-path: inset(0.5px round 9.5px) }') },
+    });
+    for (const [state, scale] of [['rest', 1], ['rest-2x', 2]]) {
+      const { findings } = of(got.structure, 'dom').find(r => r.example === 'invalid' && r.state === state);
+      const thickness = findings.find(f => f.property === 'edge thickness');
+      assert.ok(thickness && thickness.part.endsWith(` at ${scale}x`) && parseFloat(thickness.actual) < 0.75 * parseFloat(thickness.expected),
+        findings.map(describeFinding).join('\n') || 'no finding');
+      assert.ok(!findings.some(f => f.property.startsWith('border ')), findings.map(describeFinding).join('\n'));
+    }
+  });
+
+  check('findings', 'a disabled control with another surface, and an invalid one without its ring, are named', async () => {
+    const got = await run({
+      components: ['input'],
+      dom: { script: style('input:disabled { background: rgb(255, 0, 0) !important } input[aria-invalid="true"] { box-shadow: none !important }') },
+    });
+    const all = of(got.structure, 'dom').filter(r => r.state === 'rest').flatMap(r => r.findings);
+    const words = all.map(describeFinding).join('\n') || 'no finding';
+    assert.ok(all.some(f => f.property === 'surface' && f.part.endsWith(', disabled') && f.level === 'wrong'), words);
+    assert.ok(all.some(f => f.property === 'ring' && f.part.endsWith(', invalid') && f.actual === 'missing'), words);
+  });
+
+  // What the structure says of a control while it is hovered or focused, in the DOM pane.
+  const held = async (component, css, state) => {
+    const got = await run({ components: [component], renderers: ['dom'], states: [state], dom: css ? { script: style(css) } : {} });
+    const list = of(got.structure, 'dom').filter(r => r.state.startsWith(`${state}-`));
+    assert.ok(list.length, `nothing read with ${state}`);
+    return { got, list, words: id => list.filter(r => r.example === id).flatMap(r => r.findings?.map(describeFinding) ?? r.reason) };
+  };
+
+  check('findings', 'the reference against itself has no finding under the pointer or with the focus, also in a field and with a tooltip', async () => {
+    const got = await run({ components: ['input-group', 'kbd'], renderers: ['dom'], states: ['hover', 'focus'], jobs: 2 });
+    const list = got.structure.filter(r => /^(hover|focus)-/.test(r.state));
+    for (const state of ['hover-0', 'hover-1', 'focus-0']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.component}/${r.example} ${r.state} ${r.reason}`), []);
+    assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.component}/${r.example} ${r.state} ${describeFinding(f)}`)), []);
+  });
+
+  // Less than the pixels see.
+  check('findings', 'another hover surface is named where no pixel result differs', async () => {
+    const { got, words } = await held('button', '[data-example="ghost"] button:hover { background: rgb(228, 228, 228) !important }', 'hover');
+    assert.deepEqual(differing(of(got.states, 'dom').filter(r => r.example === 'ghost')), []);
+    assert.ok(words('ghost').some(line => /surface is rgb\(228 228 228\)/.test(line)), words('ghost').join('\n') || 'no finding');
+  });
+
+  check('findings', 'another focus ring colour is named', async () => {
+    const { words } = await held('button', '[data-example="outline"] button:focus-visible { box-shadow: 0 0 0 3px rgb(231, 0, 11) !important }', 'focus');
+    assert.ok(words('outline').some(line => /ring colour is rgb\(2\d\d \d+ \d+\)/.test(line)), words('outline').join('\n') || 'no finding');
+  });
+
+  // The group draws the ring of the input in it, and reaches past the capture of that input.
+  check('findings', 'a focus ring that the group around a control lacks is named', async () => {
+    const { words } = await held('input-group', '[data-example="block-start"] [data-slot="input-group"] { box-shadow: none !important }', 'focus');
+    assert.ok(words('block-start').some(line => /does not react; the reference changes its .*ring|ring is missing/.test(line)), words('block-start').join('\n') || 'no finding');
+  });
+
+  check('findings', 'a control with no hover at all is named once', async () => {
+    const { words } = await held('button', '[data-example="ghost"] button { pointer-events: none !important }', 'hover');
+    assert.equal(words('ghost').length, 1, words('ghost').join('\n') || 'no finding');
+    assert.match(words('ghost')[0], /does not react; the reference changes its surface/);
+  });
+
+  check('findings', 'the DOM reader states every edge, only what is not clipped, the surface behind, and the rows after opening', async () => {
     // A box of its own in the DOM pane, added to the first row.
     const box = `<div data-slot="probe" style="width:200px;height:40px;background:rgb(0,0,100);border-bottom:3px solid rgb(255,0,0)">
       <div style="width:100px;overflow:hidden;white-space:nowrap;font:14px monospace;color:rgba(255,255,255,0.5)">shown words and hidden ones</div>
@@ -136,7 +225,7 @@ try {
     assert.ok(texts.length && texts.every(t => t.ground), 'a reference text has no surface');
   });
 
-  check('a component taller than the largest texture is measured in batches', async () => {
+  check('panes', 'a component taller than the largest texture is measured in batches', async () => {
     // Every adapter gets the limit of the software one.
     const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";
     const got = await run({ components: ['code-block'], states: ['hover'], webgpu: { script: limit } });
@@ -144,6 +233,10 @@ try {
     const canvas = of(got.rows, 'webgpu');
     assert.deepEqual(canvas.map(r => r.example).sort(), [...ids].sort());
     assert.deepEqual(unmeasured(canvas), []);
+    // The 2x panes are half as high, and every example is read there or says why not.
+    const twice = of(got.structure, 'webgpu').filter(r => r.state === 'rest-2x');
+    assert.deepEqual(twice.map(r => r.example).sort(), [...ids].sort());
+    assert.deepEqual(twice.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
     assert.ok(of(got.states, 'webgpu').some(r => r.example === ids.at(-1) && r.result.status === 'measured'), 'no hover measured in the last row');
     for (const list of [of(got.rows, 'dom'), of(got.states, 'dom')]) {
       assert.deepEqual(differing(list), []);
@@ -151,7 +244,7 @@ try {
     }
   });
 
-  check('a popup that opens late is not a difference', async () => {
+  check('behaviour', 'a popup that opens late is not a difference', async () => {
     const late = `addEventListener('click', event => {
       if (!event.isTrusted) return;
       event.stopImmediatePropagation();
@@ -164,12 +257,52 @@ try {
     assert.deepEqual(unmeasured(list), []);
   });
 
-  check('a 21px line height on the 14px/20px text is reported', async () => {
+  // Kbd's tooltips open late in the reference too: the pane waits for what the reference shows.
+  const tooltipOf = async script => {
+    const got = await run({ components: ['kbd'], renderers: ['dom'], states: ['hover'], dom: script ? { script } : {} });
+    const list = of(got.states, 'dom');
+    assert.ok(list.some(r => r.example === 'tooltip' && r.result.status === 'measured'), unmeasured(list).join('\n') || 'no tooltip hover measured');
+    return differing(list);
+  };
+
+  check('behaviour', 'a tooltip that opens 400 ms late is not a difference', async () => {
+    const late = `new MutationObserver(records => {
+      for (const node of records.flatMap(record => [...record.addedNodes])) {
+        for (const tip of node.querySelectorAll?.('[data-slot="tooltip-content"]') ?? []) {
+          tip.style.visibility = 'hidden';
+          setTimeout(() => { tip.style.visibility = ''; }, 400);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });`;
+    assert.deepEqual(await tooltipOf(late), []);
+  });
+
+  check('behaviour', 'a tooltip that never opens is reported', async () => {
+    const found = await tooltipOf(style('[data-slot="tooltip-content"] { display: none !important }'));
+    assert.ok(found.some(line => line.startsWith('kbd/tooltip/light hover')), found.join('\n') || 'no state differs');
+  });
+
+  check('panes', 'a DOM panel laid over a canvas pane is in its picture', async () => {
+    const panel = `addEventListener('DOMContentLoaded', () => document.body.append(Object.assign(document.createElement('div'),
+      { style: 'position:absolute;left:8px;top:8px;width:60px;height:30px;border-radius:8px;background:rgb(255,0,255)' })));`;
+    const got = await run({ components: ['alert'], renderers: ['webgpu'], webgpu: { script: panel } });
+    const folder = join(got.outDir, 'images', got.id, 'alert');
+    const painted = readdirSync(folder).filter(name => !name.endsWith('-diff.png')).map(name => {
+      const { data, channels } = decodePixels(readFileSync(join(folder, name)));
+      let count = 0;
+      for (let i = 0; i < data.length; i += channels) if (data[i] === 255 && !data[i + 1] && data[i + 2] === 255) count++;
+      return count;
+    });
+    // All but its rounded corners.
+    assert.ok(painted.length && Math.max(...painted) > 1600 && Math.max(...painted) < 1800, `painted ${painted}`);
+  });
+
+  check('panes', 'a 21px line height on the 14px/20px text is reported', async () => {
     const got = await run({ components: ['alert'], dom: { script: style('.text-sm, .text-sm * { line-height: 21px !important }') } });
     assert.ok(differing(of(got.rows, 'dom', 'alert')).length, 'no alert row differs');
   });
 
-  check('a missing hover underline is reported', async () => {
+  check('findings', 'a missing hover underline is reported', async () => {
     const got = await run({
       components: ['accordion'], states: ['hover'],
       dom: { script: style('[data-slot="accordion-trigger"], [data-slot="accordion-trigger"] * { text-decoration: none !important }') },
@@ -177,7 +310,7 @@ try {
     assert.ok(findings(of(got.states, 'dom', 'accordion')).has('hover underline missing'), differing(of(got.states, 'dom')).join('\n') || 'no state differs');
   });
 
-  check('a missing backdrop blur is reported', async () => {
+  check('behaviour', 'a missing backdrop blur is reported', async () => {
     const got = await run({
       components: ['alert-dialog'], states: ['open'],
       dom: { script: style('* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }') },
@@ -195,15 +328,17 @@ try {
     assert.ok(of(got.states, renderer).every(r => r.result.status === 'not-measured'));
   };
 
-  check('an unavailable WebGPU adapter is not measured', async () => {
+  check('panes', 'an unavailable WebGPU adapter is not measured', async () => {
     const got = await run({
       components: ['alert'], states: ['hover'],
       webgpu: { url: (component, theme) => `${paneUrls({ component, theme })[2]}&simulateUnsupportedWebgpu=1` },
     });
     allUnmeasured(got, 'webgpu', 'WebGPU unavailable');
+    const twice = of(got.structure, 'webgpu').filter(r => r.state === 'rest-2x');
+    assert.ok(twice.length && twice.every(r => r.reason === 'WebGPU unavailable' && !r.findings), JSON.stringify(twice));
   });
 
-  check('a pane that does not load is not measured', async () => {
+  check('panes', 'a pane that does not load is not measured', async () => {
     const got = await run({ components: ['alert'], states: ['hover'], loadTimeout: 8000, dom: { url: () => './no-such-pane.html' } });
     allUnmeasured(got, 'dom', 'pane did not load in time');
   });
@@ -217,20 +352,20 @@ try {
     return open.findings.filter(f => f.part === 'panel');
   };
 
-  check('a panel moved to the other side of its control is named', async () => {
+  check('behaviour', 'a panel moved to the other side of its control is named', async () => {
     assert.deepEqual(await panelOf(''), []);
     // Above the first row it leaves the window too.
     const side = (await panelOf('translate: 0 calc(-100% - 44px)')).find(f => f.property === 'side');
     assert.deepEqual([side?.property, side?.expected, side?.actual, side?.level], ['side', 'below', 'above', 'wrong']);
   });
 
-  check('a panel moved 12 px along its control is named, and its parts are compared within it', async () => {
+  check('behaviour', 'a panel moved 12 px along its control is named, and its parts are compared within it', async () => {
     const found = await panelOf('translate: 12px 0');
     assert.ok(found.length === 1 && found[0].property === 'offset' && Math.round(found[0].actual - found[0].expected) === 12 && found[0].level === 'wrong',
       found.map(describeFinding).join('\n') || 'no finding');
   });
 
-  check('a reference that cannot be opened is listed with its reason in structure and text', async () => {
+  check('behaviour', 'a reference that cannot be opened is listed with its reason in structure and text', async () => {
     const openOf = (got, list, renderer) => of(list, renderer).filter(r => r.state === 'open');
     const listed = async (expected, reason) => {
       const got = await run({ components: ['alert-dialog'], states: ['open'], loadTimeout: 8000, expected });
@@ -266,7 +401,7 @@ try {
     assert.ok(found && found.level === 'wrong' && test(found), findings.map(describeFinding).join('\n') || 'no finding');
   };
 
-  check('the reference against itself has no finding with scrollbars', async () => {
+  check('behaviour', 'the reference against itself has no finding with scrollbars', async () => {
     const list = await barsOf();
     assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)), []);
     // The canvas states the bar that it paints, or every one of them would be missing.
@@ -277,7 +412,7 @@ try {
   });
 
   // Base UI measures its bars again when the viewport is resized, not when an image widens what it holds.
-  check('an image that loads last changes no scrollbar of the reference', async () => {
+  check('behaviour', 'an image that loads last changes no scrollbar of the reference', async () => {
     const late = `new MutationObserver((_, seen) => {
       const image = [...document.querySelectorAll('[data-example="horizontal-demo"] img')].at(-1);
       if (!image) return;
@@ -290,20 +425,89 @@ try {
     assert.deepEqual(list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)), []);
   });
 
-  check('a removed scrollbar is named', async () => {
+  check('behaviour', 'a removed scrollbar is named', async () => {
     named(await barsOf(`${vertical} { display: none !important }`), 'presence', f => f.actual === 'missing');
   });
 
-  check('a scrollbar on the other side is named', async () => {
+  check('behaviour', 'a scrollbar on the other side is named', async () => {
     named(await barsOf(`${vertical} { left: 0 !important; right: auto !important; inset-inline-start: 0 !important; inset-inline-end: auto !important }`),
       'side', f => f.expected !== f.actual);
   });
 
-  check('a scrollbar twice as thick is named', async () => {
+  check('behaviour', 'a scrollbar twice as thick is named', async () => {
     named(await barsOf(`${vertical} { width: 20px !important }`), 'thickness', f => f.actual === 2 * f.expected);
   });
 
-  check('a row removed from the DOM is not measured', async () => {
+  // The reference as the pane, its switches changed: what is read after a click, on a clock that stands still.
+  const motionOf = async css => {
+    const got = await run({ components: ['switch'], renderers: ['dom'], reads: true, dom: css ? { script: style(css) } : {} });
+    const list = got.structure.filter(r => r.state === 'motion');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    const folder = join(got.outDir, 'reads', 'switch');
+    return {
+      findings: list.find(r => r.example === 'demo').findings.map(describeFinding),
+      all: list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`)),
+      reads: readdirSync(folder).filter(name => name.includes('-motion-')).sort().map(name => [name, readFileSync(join(folder, name), 'utf8')]),
+    };
+  };
+  const PARTS = '[data-slot="switch"], [data-slot="switch-thumb"]';
+
+  check('behaviour', 'a switch without its transition is named', async () => {
+    assert.deepEqual((await motionOf(`${PARTS} { transition: none !important }`)).findings, [
+      'switch 1, colour jumps to the end at once; the reference takes 150 ms',
+      'switch-thumb 1, place jumps to the end at once; the reference takes 150 ms',
+    ]);
+  });
+
+  check('behaviour', 'a change that a script timer makes is not compared', async () => {
+    const late = `addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      // Later than the first read after the click, also on a slow machine.
+      setTimeout(() => event.target.click(), 800);
+    }, true);`;
+    const got = await run({ components: ['switch'], renderers: ['dom'], dom: { script: late } });
+    const demo = got.structure.find(r => r.state === 'motion' && r.example === 'demo');
+    assert.deepEqual([demo?.findings, demo?.reason], [undefined, 'the change is driven by script timers that the test clock does not reach']);
+  });
+
+  check('behaviour', 'a switch that takes twice as long is named, and two runs give the same numbers', async () => {
+    const slow = () => motionOf(`${PARTS} { transition-duration: 300ms !important }`);
+    const [first, second] = [await slow(), await slow()];
+    assert.deepEqual(first.findings, [
+      'switch 1, colour takes 300 ms; the reference takes 150 ms',
+      'switch-thumb 1, place takes 300 ms; the reference takes 150 ms',
+    ]);
+    assert.ok(first.reads.length > 2);
+    assert.deepEqual(second.reads, first.reads);
+    assert.deepEqual(second.all, first.all);
+  });
+
+  // The reference as the pane, its dialog and backdrop changed.
+  check('behaviour', 'a dialog without its animation, and one that takes twice as long, are named', async () => {
+    const parts = '[data-slot="dialog-content"], [data-slot="dialog-overlay"]';
+    for (const [css, words] of [['animation: none !important; transition: none !important', 'jumps to the end at once'], ['animation-duration: 200ms !important', 'takes 200 ms']]) {
+      const got = await run({ components: ['dialog'], renderers: ['dom'], dom: { script: style(`${parts} { ${css} }`) } });
+      const demo = got.structure.find(r => r.state === 'motion' && r.example === 'demo');
+      assert.deepEqual(demo?.findings?.map(describeFinding), ['panel', 'backdrop'].map(part => `${part}, opacity ${words}; the reference takes 100 ms`), demo?.reason);
+    }
+  });
+
+  // The reference as the pane, the page put back after each scroll to the focus.
+  const keyboardOf = async script => {
+    const got = await run({ components: ['button'], renderers: ['dom'], dom: script ? { script } : {} });
+    const list = got.structure.filter(r => r.state === 'keyboard');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    return list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`));
+  };
+
+  check('behaviour', 'a page that does not scroll to the focused control is named', async () => {
+    assert.deepEqual(await keyboardOf(), []);
+    const found = await keyboardOf("addEventListener('focusin', () => setTimeout(() => scrollTo(0, 0)), true);");
+    assert.ok(found.some(line => /^outline focused control "Outline" is \d+ px below the window; the reference scrolls it into view$/.test(line)), found.join('\n') || 'no finding');
+  });
+
+  check('panes', 'a row removed from the DOM is not measured', async () => {
     const got = await run({
       components: ['alert'],
       dom: { script: `new MutationObserver(() => document.querySelector('[data-example="demo"]')?.remove()).observe(document, { childList: true, subtree: true });` },

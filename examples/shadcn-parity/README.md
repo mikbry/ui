@@ -203,11 +203,13 @@ viewer's own reference, on the DOM and WebGPU panes, at 640 px and scale 1:
 node examples/shadcn-parity/compare-viewer.mjs
 ```
 
-It reports and never gates: it exits 0 with differences and with examples it
-could not measure, and fails only when it cannot run. The rows are `documented`
+It reports: it exits 0 with differences and with examples it
+could not measure, and fails only when it cannot run. What gates is
+[the lock](#lock-the-matching-examples-1320). The rows are `documented`
 in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
 included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
-(one row per component), `result.json`, `index.json` (what the viewer reads),
+(one row per component, then one per example with its verdict and the first
+reason), `result.json`, `index.json` (what the viewer reads),
 and `images/<run>/<component>/`: `<name>.png` with reference, DOM and WebGPU side
 by side, and beside it `<name>-dom-diff.png` and `<name>-webgpu-diff.png`, the
 pixels that the number counts in magenta over a faded reference. Options:
@@ -238,9 +240,16 @@ row or control, no WebGPU adapter, a blank canvas, an example taller than the
 adapter's largest texture, a native select (the browser draws its popup outside
 the page), a browser that stops twice, or the time budget running out. The table lists each reason with its count, and what
 the check never measures: motion, the pressed state, unsampled controls, other
-widths, right-to-left beyond the RTL examples, differences under the threshold
-and anything the page draws over the canvas. "Does not differ" is not
-"identical". The canvas is read from its render attachment.
+widths, right-to-left beyond the RTL examples and differences under the
+threshold. "Does not differ" is not "identical". The canvas is read from its
+render attachment. Where elements of the page stand over it, such as the
+calendar of a Date Picker, a screenshot of them without the canvas is laid on it;
+a backdrop filter of theirs then has no canvas to blur. Changes over time are
+read from the canvas alone.
+
+Where the reference opens a panel for the pointer or the focus, such as a
+tooltip, each pane is captured once its panel is there and stands still, or
+after 3 s without one.
 
 **Recording.** `--record` stores the summary in `viewer-comparison.json` under
 `<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later
@@ -250,8 +259,8 @@ partial run, another width than 640 px, an unknown adapter, uncommitted changes
 under `crates/` or this example, and a viewer built from another revision. To record a finished run, for example from a CI artifact:
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
 
-**CI.** The comparison runs in 4 jobs, `shadcn-parity-compare`, each with a
-quarter of the work (`--part i/N`, [compare-parts.mjs](compare-parts.mjs)).
+**CI.** The comparison runs in 10 jobs, `shadcn-parity-compare`, each with a
+tenth of the work (`--part i/N`, [compare-parts.mjs](compare-parts.mjs)).
 `shadcn-parity-compare-table` joins them, adds the table to the job summary and
 keeps the output for 14 days as the `viewer-comparison` artifact:
 
@@ -261,10 +270,12 @@ node examples/shadcn-parity/compare-viewer.mjs --join <folder>... --out <folder>
 
 The join refuses a missing part, a component in two parts, and parts of another
 revision, width or thresholds. Parts of two browser versions or graphics
-adapters join with a warning. Differences never gate; a part
-without a result fails. The tests of the tool (`viewer-diff.test.mjs`,
+adapters join with a warning. A part without a result fails, and so does a new
+wrong finding in the structure of a protected example (see the lock below); no
+other difference does. The tests of the tool (`viewer-diff.test.mjs`,
 `verify-viewer-comparison.mjs`, `verify-viewer-example.mjs`) are among the
-checks above.
+checks above; `verify-viewer-comparison.mjs` is one entry per group (`panes`,
+`findings`, `behaviour`), and without a group runs them all.
 
 ### Structure and text (#1426)
 
@@ -298,13 +309,17 @@ names, such as a table cell. Between the two DOM panes, a part that does not act
 and has no partner is paired with an element of about its size, close by, that is
 drawn without a name, such as a line or an icon: it is compared like any other
 and counts as missing or extra only without one. What the two panes name
-differently is paired by slot or by box. Of a line that is clipped in part, the
-words whose middle is visible are compared. A colour with alpha is laid on the
+differently is paired by slot or by box, but by box not a part
+that paints and one in which nothing is drawn. Of a line that is
+clipped in part, the words whose middle is visible are compared. Where both sides state a panel, the texts in it and those behind it
+are paired among themselves first. A colour with alpha is laid on the
 surface behind its item before it is compared with a solid one.
 
 A value one side cannot state is listed as not compared: the border of a control
 on the canvas, the parts that the canvas has no name for, an edge drawn as a
-shadow, a line that the canvas states whole and the reference clips, and a
+shadow, a line that the reference clips and the canvas states whole (or in
+pieces that together have all of its visible words, but for a letter at an
+edge that cuts a word), and a
 translucent colour over an unknown surface (the canvas, a picture or a
 gradient). The surface is that of the element and its ancestors: what another
 element paints behind it is not seen. A field's value that the field itself cuts
@@ -333,8 +348,8 @@ an edge, as a sheet or a drawer, or one in the middle of the window that is not
 just beside its control, as a dialog. Compared are its size, its parts and the
 distance to its edge. Where only one pane has such a panel, or the two stand at
 other edges, the place of each against the window is named. A panel opened with
-the right button is compared with the pointer, which is in the middle of the
-control: on which side of it the panel is, across and down, and how far. The
+the right button is compared with the pointer, also in the middle of the
+window; the pointer is in the middle of the control: on which side of it the panel is, across and down, and how far. The
 pane gets the window of the reference, stated as `window` in the result, because
 the room decides the side a panel takes. Where the control lies below that
 window the pane has its own, stated as `paneWindow`, and the panels are not
@@ -344,6 +359,70 @@ The first popup of a right-to-left example picks the language. The example's own
 popup is also opened, as the state `open-own`, for structure and text only: it has
 no pixel result and no key in the lock. That is one more page load of the
 reference and of each renderer, per such example and theme.
+
+Two texts can be stated with the same size, weight and colour and one still be
+drawn lighter. At rest, the **ink** of each pair of texts that is equal in words
+and style is compared: for each pixel of its box, how far it lies on the line
+from the ground's colour to the text's, summed, in CSS px². More than 5 %
+apart is `wrong`, stated once for each example and scale as lighter or heavier.
+It is read at 1x from the captures of the run and, in the light theme, at 2x
+(state `rest-2x`, one more load of each pane, no pictures and nothing compared
+but ink and edges). The limit stands between two controls in the reference's font: a text
+moved by up to half a pixel changes its ink by 1.2 % at most, and weight 400
+against 500 by 8 % at least. Listed as not compared: a text that is clipped, one
+with a picture or an unknown surface behind it, too little contrast, too little
+ink, or something else in its box, and a text that the page draws over the
+canvas. A pane that cannot be read at 2x is listed with its reason. The
+measure is [viewer-ink.mjs](viewer-ink.mjs).
+
+The canvas states no border, so a line drawn too thin shows only in pixels. From
+the same captures, the **edge** of each pair of controls of which the reference
+states a border is measured, each side in its own box: along the normal of the
+outline, at steps along the straight sides and around the corners, the coverage
+of the border's colour is summed, in device px. The surface is read on both sides
+of the line, so a translucent ring outside it does not count. The mean is the
+thickness, the standard deviation along the way the roughness; more than 15 %
+thinner or thicker is `wrong` (`edge thickness`), and so is more than 0.04 device
+px rougher (`edge roughness`). On the canvas the reference's width, colour and
+radius say what to look for, up to 2 px in or out of the box; a line that is
+nowhere is 0 thick, and each step around a corner finds its own line, so another
+radius is not roughness. On a DOM pane only an equal stated width is compared. Of
+controls drawn by the tests, one moved by half a pixel kept its thickness within
+2 % and its roughness within 0.01 px, half the width lost half the thickness, and
+corners of steps were rougher by 0.11 px at least; a radius 1 px larger added no
+roughness. Not compared, with the reason: a soft shadow beside the line, which
+pixels do not tell from it, too little contrast, a side that is too short or that
+the reference does not show whole, an edge that is a shadow, a dashed line, and a
+translucent border between two surfaces or on another surface than is beside it. The measure is [viewer-edge.mjs](viewer-edge.mjs).
+
+The **colours of each pair of controls** are read in the same captures, at rest in
+both themes and, after opening, in the panel and at the control that opened it.
+The `surface` is the colour that most of the inside has, without the border, the
+corners, the texts and the controls inside; there is none where no colour has
+half of it, as with a picture or a gradient, or where hardly anything is left.
+The `ring` is read outside the box where the reference states a shadow that only
+spreads, or an outline: missing (or there only in the pane) is `wrong`, and so is
+one 0.6 px wider or narrower; `ring colour` is that of its middle. One only in the pane
+is named at a control that acts, where it starts at the box. Controls that stand at
+another turn among those of their kind are not compared: one may be taken for another. Where the
+canvas states no border, `border colour` is that of the pixels that the line
+covers whole: a 1 px line on half a pixel has none and is not compared. Colours
+have the limits of texts. A finding names the state that the reference states
+(disabled, invalid, checked, pressed), and four or more parts with the same
+difference are one. Of controls drawn by the tests, one moved by half a pixel
+differs in nothing, a ring 1 px narrower and one of half the alpha are named, and
+`muted` against white is `small`. The measure is
+[viewer-surface.mjs](viewer-surface.mjs).
+
+**Hovered and focused** (the states `hover-0`, `hover-1` and `focus-0` of the
+pixel results), each pane is read once more while the state holds. Compared, as
+above, are the control or its field, the texts and parts in it, what stands
+around it and changes with the state, and a panel that opens, as a tooltip. What
+the same comparison finds at rest is not named again. Where only one side changes
+a surface, border, ring or text colour of a control and the two then differ in it,
+that is one finding, `reaction`. Where the pixel result has no control, the reason
+is the same here; where it takes a control of another kind elsewhere for the
+reference's, the reason says so.
 
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
@@ -355,7 +434,8 @@ The comparison's browser hides its scrollbars, which the pixel results depend
 on. Once all panes at rest are read, the examples in which the reference or a
 pane has something to scroll are read again in a browser that shows them, as
 the state `scrollbars`, without pictures: one more page load of each pane, for
-each batch of rows and theme. For each box that scrolls, and each axis, it
+each batch of rows and theme. The boxes of the two sides are paired only where
+they overlap. For each box that scrolls, and each axis, it
 states whether there is a bar, its side, its distance from that side and from
 the start of the box, the thickness and length of its track and thumb, and the
 room it takes from the content. The reference's bars are elements, which are
@@ -377,12 +457,116 @@ part, property and difference) is listed. The
 reference's bar and thumb elements are compared as bars only, not as parts, so
 the bars inside an opened panel are not compared.
 
+#### Changes over time
+
+At rest in the light theme, the first control of each example that changes where
+it stands is clicked: a switch, checkbox, radio, toggle, tab, or accordion or
+collapsible trigger. It adds one load of each pane, no pictures, and results in
+the state `motion`. The first control that opens a panel is opened too, in a
+load of its own; see [Panels over time](#panels-over-time).
+
+Motion is not reduced for this read, and time only moves when told: the
+reference's and DOM's animations are held and set to each time, one that repeats
+for ever left out, and the canvas page's `performance.now` and frame times are
+replaced. Read are places, sizes and colours before the click, at 0, 25, 50, 75,
+100, 150, 200, 300 and 500 ms after it and at the end. The thumb of a switch,
+which the DOM pane draws with a pseudo-element and the canvas as a shape, is
+read for this state only. Border colours are not compared over time. A control
+that the two sides size too unlike to pair, as a radio that is a row with its
+label, is the same one in order among those that act alike in the example.
+The two that were clicked are always compared with each other, and where one side
+has no labels and both have as many, all of their kind in reading order.
+
+Listed as not compared: a change that a timer of the page's scripts makes, what
+moves and has no partner, and what is gone at the end, as what closes.
+
+A part moves when its place, size or colour at 0 ms differs from the end by more
+than the limits above. Where it moves in the reference or in the pane, each
+side's way is a share of its own, from 0 to 1: another start or end is for the
+other states. A part has at most one finding, the first of:
+
+- `moves`: only one side moves it.
+- `duration`: the first time from which it stays within 0.02 of the end differs.
+- `curve`: before the reference is at its end, the share is more than 0.1 outside
+  all that the reference had in the 16 ms before.
+
+The same transition read one frame late is 0.04 off, at its end in the same
+time. A linear one is 0.16 off, and 100 or 200 ms against 150 changes the
+duration. Both limits are widened by what a read rounds off. The rules are in
+[viewer-motion.mjs](viewer-motion.mjs).
+
+##### Panels over time
+
+A select, popover, dropdown, dialog, combobox or context menu is pressed, and a
+tooltip or hover card is pointed at, a navigation menu too. The language picker of
+a right-to-left example is left for the example's own panel where it has one. The
+clocks stand before the pointer moves, and the times are counted from when the
+panel is there. Read are the panel's box as painted and its opacity with that of
+its ancestors, and the opacity of the backdrop, also a `::backdrop`
+([panel-read.mjs](panel-read.mjs)). Each is one pair, with one finding by the
+rules above; `opacity` is one more property, with a limit of 0.02. A panel that
+is not there before the click and does not move has jumped there. A fade of
+100 ms passes read one frame late (0.015 short of the end); no fade, 50 ms and
+200 ms fail.
+
+The canvas states the box of some panels and no opacity. It is compared as there
+at once where what it paints does not change over the times: at the panel's edge
+and, on a backdrop, around it, or for a panel that states no box, within 400 px
+above and below its control, as other examples move on their own. The
+control and its focus ring are left out, as they change on their own. A menu at
+the pointer is inside its control, which is then not left out. A panel that the
+canvas page has as elements is read from them.
+
+A canvas paints all of itself at each step of its clock, which takes seconds on a
+software adapter. A panel that opens after a delay is therefore looked for in steps
+of six frames, and then once more in a new load, from the last step without it, one
+frame at a time. While the clock stands, frames of the page run only while the tool
+waits for them: a canvas that waits for a delay would otherwise paint the same
+picture over and over, and the adapter would fall behind. A run prints the longest
+of these reads.
+
+Listed as not compared: closing, a panel that does not open with the clock held,
+one that a script timer of the page still changes, a native select, and a panel
+that the canvas paints otherwise on the way than it states.
+
+#### The Tab key in a low window
+
+At rest, in the light theme, each pane is loaded once more in a window 500 px
+high, lower than most pages of examples and higher than any one control, and
+Tab is pressed with real key events until the focus leaves the page, comes
+round, or 90 presses reach nothing new (600 at most). After each press, once
+the page is still, the focused control and its box in the window are read, cut
+by what scrolls around it. A canvas says which of its controls has the focus;
+where a DOM element over it holds the focus and can be seen, its box is taken.
+The results are in the state `keyboard`, without pictures, and `--reads` writes
+each walk.
+
+Each control that the reference focuses and shows must show in a pane too: all
+of it, or as much as the window holds when it is higher, within 1 px. An example
+has at most one finding of each sort, with the first control by name and the
+number of controls: how far the far edge of the first is out of the window and
+on which side (of the window, or of a scroll area that cuts it), and, where the walk of the pane ended by itself, that a control
+is not reached with the Tab key. Not compared, and listed: a control that the
+reference itself does not show, one that is not found in the pane (as a radio
+that a canvas states only as its group), and a page that the window holds. A
+canvas states no ancestors of its controls, so a scroll area cuts only a control
+whose middle is inside it. The rules are in
+[viewer-keyboard.mjs](viewer-keyboard.mjs).
+
 ### See the results in the viewer (#1334)
 
 Each example row has a result button with one icon for the DOM pane and one for
-the WebGPU pane: a check (matches), a not-equal sign (differs), two arrows
+the WebGPU pane: a check (matches), two waves (small difference), a not-equal sign
+(differs), a cross (wrong), two arrows
 (stand-in) or a dash (not measured). A small triangle marks a protected example. The component's title
 counts the examples that match on each renderer.
+
+**Wrong** and **small difference** come from the structure, the worst finding in
+both themes and all states; **differs** from the pictures. Wrong comes before
+differs, and that before small difference. The panel and `table.md` give the first
+reason. An example whose structure could not be read is not fully measured. A run
+that compared pictures only, such as one recorded before #1426, has the verdict of
+its pictures.
 
 The button opens a panel with the revision, date, browser and graphics adapter of
 the result, then the numbers of every theme and state, and the reference, the
@@ -470,6 +654,34 @@ It never takes an entry off.
 for example `"removed": { "dom/alert/demo/light/rest": "why" }`.
 `viewer-lock.mjs growth --base <ref>` fails in CI if an entry disappears without
 one, and every report shows the removals.
+
+**Structure (#1426).** `check` compares pictures only. The structure of the
+protected examples is judged in the full comparison, which has read it already, by
+`shadcn-parity-compare-table`:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs structure --from result.json
+```
+
+A new `wrong` finding fails, although the picture matches, and so does a read that
+is missing. The states `open` and `chosen` belong to the entry `open-0`, a hovered
+or focused control to its own, and all others to `rest`. Many protected examples had
+wrong findings when this began. [viewer-lock-wrong.json](viewer-lock-wrong.json)
+names the parts of each, per state and property, and a part that it does not name
+fails, also when another one was repaired. The number beside a part is how many of
+that name are wrong: parts of one name in an example are not told apart. A known
+difference that gets larger is not seen. A finding about several parts has all their
+names in `members` of `result.json`; a run without them is refused. `structure.md`
+lists the parts that can go after a fix; write the list anew from one or more full
+runs in CI:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs known --from result.json
+```
+
+`growth` fails when a part is new in the list, unless `raised` in that file has a new reason for
+the entry or the property, for example `"raised": { "ink": "why" }` when the
+comparison starts to measure more.
 
 ## Measured components (#1367)
 

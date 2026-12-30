@@ -18,7 +18,7 @@ export function domRows(ids) {
 }
 
 // Runs in the page, on its elements.
-function readDom(parse, paintedStyle, skip, opened, overlay) {
+function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
   const colour = (value, opacity) => {
     const [r, g, b, a] = parse([value])[0];
     return [...[r, g, b].map(v => Math.round(v * 255)), Math.round(a * opacity * 1000) / 1000];
@@ -72,7 +72,7 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     });
   };
   const shadows = s => (s.boxShadow === 'none' ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(shadow => ({
-    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(),
+    lengths: shadow.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [], color: shadow.replace(/(\s-?[\d.]+px)+|\sinset/g, '').trim(), inset: /\sinset/.test(shadow),
   })));
   // The boxes that clip `el`, its own only with `own`, along its containing blocks.
   const clipsOf = (el, own = true) => {
@@ -232,13 +232,39 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     const edges = ['Top', 'Right', 'Bottom', 'Left'].map(side => {
       const width = s[`border${side}Style`] === 'none' ? 0 : parseFloat(s[`border${side}Width`]) || 0;
       const color = width ? colour(s[`border${side}Color`], paintedStyle(el).opacity) : null;
-      return color?.[3] ? { width, color } : { width: 0, color: null };
+      // A dashed or dotted line says so.
+      const style = s[`border${side}Style`];
+      return color?.[3] ? { width, color, ...(style !== 'solid' && { style }) } : { width: 0, color: null };
     });
     // An edge that is a shadow is not a border, and not the lack of one.
     const ring = !edges.some(edge => edge.width) && shadows(s).some(({ lengths: [x, y, blur, spread], color }) => x === 0 && y === 0 && blur === 0 && spread > 0 && painted(color));
     const alike = edges.every(edge => JSON.stringify(edge) === JSON.stringify(edges[0]));
-    return { ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ground: surfaceOf(el) };
+    const radius = edges.some(edge => edge.width) && radiusOf(s, r);
+    // A blurred shadow outside lies beside the line, and is not told from it in the pixels.
+    const soft = radius && shadows(s).some(({ lengths: [, , blur], color, inset }) => !inset && blur > 0 && painted(color));
+    // Where a ring lies outside the box, in CSS pixels: a shadow that only spreads, or an outline.
+    const spread = Math.max(0, ...shadows(s).filter(({ lengths: [x, y, blur, by], color, inset }) => !inset && x === 0 && y === 0 && blur === 0 && by > 0 && painted(color)).map(shadow => shadow.lengths[3]));
+    const offset = Math.max(0, parseFloat(s.outlineOffset) || 0), line = s.outlineStyle !== 'none' && painted(s.outlineColor) ? parseFloat(s.outlineWidth) || 0 : 0;
+    const band = spread ? { from: 0, to: spread } : line && { from: offset, to: offset + line };
+    // The corners of a part without a border, for what is inside them.
+    const corners = !radius && radiusOf(s, r);
+    return {
+      ...box(r), border: ring ? 'ring' : alike ? edges[0] : { edges }, ...(radius && { radius }), ...(corners && corners.some(Boolean) && { corners }),
+      ...(soft && { shadow: true }), ...(band && { ring: band }), ground: surfaceOf(el),
+    };
   };
+  // The radii of the outer corners as painted, from the top left on: those that do not fit the box are scaled down.
+  const radiusOf = (s, r) => {
+    const px = (value, of) => (value.endsWith('%') ? (parseFloat(value) / 100) * of : parseFloat(value));
+    const [across, down] = [0, 1].map(axis => ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => {
+      const [h, v = h] = (s[`border${corner}Radius`] || '0px').split(' ');
+      return px(axis ? v : h, axis ? r.height : r.width);
+    }));
+    const fit = Math.min(1, r.width / (across[0] + across[1]), r.width / (across[3] + across[2]), r.height / (down[0] + down[3]), r.height / (down[1] + down[2]));
+    return across.map((h, i) => Math.round(Math.min(h, down[i]) * fit * 100) / 100);
+  };
+  // Whether something is drawn within a part that paints nothing itself.
+  const holds = el => [...el.querySelectorAll('*')].some(child => placed(child) && shown(child) && paints(child));
   const controls = [];
   for (const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary,[role],[data-slot]')) {
     const tag = el.localName, slot = el.dataset.slot ?? '';
@@ -249,9 +275,12 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     if (!kind || !(unseenSelect || shown(el))) continue;
     const r = placed(el);
     if (!r) continue;
+    const is = [['disabled', el.matches(':disabled,[aria-disabled="true"],[data-disabled]:not([data-disabled="false"])')],
+      ['invalid', el.getAttribute('aria-invalid') === 'true'], ['checked', el.checked === true || el.getAttribute('aria-checked') === 'true'],
+      ['pressed', el.getAttribute('aria-pressed') === 'true']].filter(([, so]) => so).map(([word]) => word).join(', ');
     controls.push({
-      kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
-      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true }),
+      ...(is && { is }), kind, slot, label: el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.placeholder || '',
+      ...drawn(el, r), ...(unseenSelect && { border: 'unseen' }), ...(!paints(el) && { bare: true, ...(holds(el) && { holds: true }) }),
     });
   }
   // What is drawn without a name: of an svg the outer element, which only a slot names.
@@ -260,6 +289,24 @@ function readDom(parse, paintedStyle, skip, opened, overlay) {
     if (el.ownerSVGElement || (el instanceof SVGElement ? el.dataset.slot : kindOf(el))) continue;
     const r = placed(el);
     if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
+  }
+  // For a change in time: what a pseudo-element draws, as the thumb of a switch on the DOM pane. Its place
+  // is that of its own `left` and `top`, else at the start and in the middle, moved by its translation.
+  for (const el of motion ? document.querySelectorAll('body *') : []) {
+    if (el instanceof SVGElement || !placed(el) || !shown(el)) continue;
+    for (const pseudo of ['::before', '::after']) {
+      const s = getComputedStyle(el, pseudo), own = getComputedStyle(el);
+      if (['none', 'normal'].includes(s.content) || !painted(s.backgroundColor)) continue;
+      const r = el.getBoundingClientRect(), width = parseFloat(s.width), height = parseFloat(s.height);
+      const px = (value, of) => (value.match(/-?[\d.]+(px|%)/g) ?? []).reduce((sum, term, i, all) => sum + (term.endsWith('%') ? (parseFloat(term) / 100) * of : parseFloat(term))
+        * (i && value.includes(` - ${term.replace('-', '')}`) ? -1 : 1), 0);
+      const [across = '', down = ''] = s.translate === 'none' ? [] : s.translate.split(/\s+(?![^(]*\))/);
+      const shift = new DOMMatrix(s.transform === 'none' ? undefined : s.transform);
+      const at = (side, fallback) => (s[side].endsWith('px') ? parseFloat(s[side]) : fallback);
+      const x = r.x + at('left', parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft)) + px(across, width) + shift.e;
+      const y = r.y + at('top', (r.height - height) / 2) + px(down, height) + shift.f;
+      if (width > 0 && height > 0) unnamed.push({ x, y, width, height, border: null, ground: colour(s.backgroundColor, paintedStyle(el).opacity) });
+    }
   }
   // The panel of the control `opened`: of what paints and was not visible before (`__before`), the
   // largest of the outermost, without what covers the window and what is within the control.
@@ -348,8 +395,23 @@ function barKind() {
   return kind;
 }
 
+// The panel of what is open, in the canvas: the front overlay, the open list of a Select, or the
+// open dialog. No export states that of a Context Menu or a Combobox.
+function canvasPanel(api) {
+  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
+  return JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
+    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
+    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
+}
+
+/** The box of the panel that the canvas states, in page coordinates, or null. */
+export const CANVAS_PANEL = `import('./pkg-canvas/shadcn_parity.js').then(api => {
+  const panel = (${canvasPanel})(api), at = document.querySelector('canvas').getBoundingClientRect();
+  return panel ? { x: panel.x + at.x, y: panel.y + at.y, width: panel.width, height: panel.height } : null;
+})`;
+
 // Runs in the canvas page: what the canvas paints.
-function readCanvas(api) {
+function readCanvas(api, motion) {
   const at = document.querySelector('canvas').getBoundingClientRect();
   const place = item => ({ ...item, x: item.x + at.x, y: item.y + at.y });
   const channel = v => Math.round(v * 255);
@@ -375,8 +437,8 @@ function readCanvas(api) {
   for (const c of items) {
     if (['icon', 'image', 'scroll-area'].includes(c.kind) || c.hidden || !(c.width > 0 && c.height > 0) || !inList(c)) continue;
     let kind = c.kind === 'textarea' ? 'input' : c.kind === 'combobox' ? (c.slot?.includes('input') ? 'input' : 'select') : c.kind;
-    // The Switch is painted as a `toggle`.
-    if (kind === 'toggle') kind = 'switch';
+    // The canvas has its own name for some roles: the Switch is a `toggle`, and a button that opens something says what.
+    kind = { toggle: 'switch', toggle_button: 'button', disclosure_trigger: 'button', alert_dialog_trigger: 'button', spinner: 'status' }[kind] ?? kind;
     if (c.href !== undefined || (['button', 'badge'].includes(kind) && linked(c))) kind = 'link';
     const common = { x: c.x, y: c.y, width: c.width, height: c.height, border: null };
     controls.push(place({ ...common, kind, slot: c.slot ?? '', label: c.label || c.text || c.placeholder || '', placeholder: c.placeholder ?? undefined }));
@@ -385,22 +447,30 @@ function readCanvas(api) {
     }
   }
   const rows = JSON.parse(api.debug_example_rows()).map(place);
-  // The panel of what is open: the front overlay, the open list of a Select, or the open dialog.
-  // No export states that of a Context Menu or a Combobox.
-  const boxed = ([x, y, width, height]) => ({ x, y, width, height });
-  const overlay = JSON.parse(api.debug_anchored_overlays()).layers?.at(-1)
-    ?? (JSON.parse(api.debug_select_lists()) ?? []).filter(list => list.open).map(list => boxed(list.panel))[0]
-    ?? [...JSON.parse(api.debug_dialogs()), ...JSON.parse(api.debug_alert_dialogs())].findLast(dialog => dialog.open && dialog.panel)?.panel;
+  // For a change in time: the shapes of the recipes. The one with the box of a control is its
+  // background; any other, as the thumb of a switch, is drawn without a name.
+  const unnamed = [];
+  (motion ? JSON.parse(api.debug_painted_shapes()) ?? [] : []).forEach((node, n) => node.shapes.forEach((shape, i) => {
+    const [x, y, width, height] = shape.rect;
+    const alpha = (shape.fill?.[3] ?? 0) * shape.opacity * shape.layers.reduce((all, layer) => all * layer.opacity, 1);
+    if (!(width > 0 && height > 0)) return;
+    const part = place({ x, y, width, height, border: null, label: `shape ${n + 1}.${i + 1}`, ground: alpha < 0.01 ? [0, 0, 0, 0] : [...shape.fill.slice(0, 3).map(channel), Math.round(alpha * 1000) / 1000] });
+    const control = controls.find(c => ['x', 'y', 'width', 'height'].every(side => Math.abs(c[side] - part[side]) <= 1));
+    // An empty fill is a colour too, as that of a box before it is checked.
+    if (control) control.ground = alpha < 0.01 ? control.ground ?? part.ground : part.ground;
+    else if (alpha >= 0.01) unnamed.push(part);
+  }));
+  const panel = canvasPanel(api);
   // The bars as the painter drew them. Null on a build that does not state them.
   const scrolls = api.debug_scrollbars && JSON.parse(api.debug_scrollbars()).map(({ box, track, thumb }) => ({
     box: place(box), axis: track.height >= track.width ? 'y' : 'x', bar: true, track: place(track), thumb: place(thumb),
   }));
-  return { rows, texts, controls, scrolls: scrolls ?? null, panel: overlay ? place(overlay) : null };
+  return { rows, texts, controls, ...(motion && { unnamed }), scrolls: scrolls ?? null, panel: panel ? place(panel) : null };
 }
 
-const DOM = (skip, opened, overlay) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay})`;
+const DOM = (skip, opened, overlay, motion = false) => `(${readDom})(${parse}, ${paintedStyle}, ${JSON.stringify(skip)}, ${JSON.stringify(opened)}, ${overlay}, ${motion})`;
 // The rows with the texts and controls: opening or choosing can move and grow a row.
-const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay)} })`;
+const DOM_PAGE = (ids, opened, overlay, motion) => `({ rows: (${domRows})(${JSON.stringify(ids)}), ...${DOM('', opened, overlay, motion)} })`;
 
 /**
  * `{ rows, texts, controls }` of a loaded pane, as it is now. `rows` are those of
@@ -409,25 +479,26 @@ const DOM_PAGE = (ids, opened, overlay) => `({ rows: (${domRows})(${JSON.stringi
  * `panel` and the `window`, and `atPointer` of a control that opens at the pointer.
  * On the DOM the box is that of the control's field, as the canvas states it.
  * `scrolls` are the boxes that scroll and their bars. With `bars`, which needs a
- * browser that shows its own, it also states their `barKind`.
+ * browser that shows its own, it also states their `barKind`. With `motion`, it also states what
+ * pseudo-elements draw and the shapes that the canvas paints, for a change in time.
  */
-export async function readPage(pane, rows, control = null, { bars = false } = {}) {
+export async function readPage(pane, rows, control = null, { bars = false, motion = false } = {}) {
   const opened = control && { x: control.x, y: control.y, width: control.width, height: control.height };
   const open = opened && { opened, ...(control.atPointer && { atPointer: true }), window: { width: pane.width, height: pane.height } };
   const kind = bars && await pane.page.evaluate(`(${barKind})()`);
   const overlay = kind === 'overlay';
   if (!pane.canvas) {
-    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay));
+    const { field, ...page } = await pane.page.evaluate(DOM_PAGE(rows.map(row => row.id), opened, overlay, motion));
     // A control that opens at the pointer was pressed in its own middle.
     return { ...page, ...open, ...(kind && { barKind: kind }), ...(field && !control.atPointer && { opened: field }) };
   }
-  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(${readCanvas})`);
+  const canvas = await pane.page.evaluate(`import('./pkg-canvas/shadcn_parity.js').then(api => { const canvasPanel = ${canvasPanel}; return (${readCanvas})(api, ${motion}); })`);
   // Reading the painted texts draws the frame again.
   await pane.settle();
   const over = await pane.page.evaluate(DOM(CANVAS_HIDDEN, opened, overlay));
   return {
     canvas: true, rows: canvas.rows, background: over.background, texts: [...canvas.texts, ...over.texts], controls: [...canvas.controls, ...over.controls],
-    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(kind && { barKind: kind }),
+    scrolls: canvas.scrolls && [...canvas.scrolls, ...over.scrolls], ...(motion && { unnamed: canvas.unnamed }), ...(kind && { barKind: kind }),
     // What the canvas has no overlay for is the page's own, as the calendar of a Date Picker.
     ...(open && { ...open, panel: canvas.panel ?? over.panel }),
   };
