@@ -290,11 +290,12 @@ impl Bar {
     }
 
     fn along(&self, event: &PointerEvent) -> f64 {
-        f64::from(if self.across {
-            event.client_x()
+        let (x, y) = crate::utils::client_position(event);
+        if self.across {
+            x
         } else {
-            event.client_y()
-        })
+            y
+        }
     }
 
     fn press(&self, viewport: &Element, event: &PointerEvent) {

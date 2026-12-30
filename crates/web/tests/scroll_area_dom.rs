@@ -546,6 +546,27 @@ async fn a_press_on_the_track_centres_the_thumb_and_goes_on_as_a_drag() {
 }
 
 #[wasm_bindgen_test]
+async fn a_press_between_two_pixels_counts_its_fraction() {
+    let (host, _mount, _root, viewport, track) = tall().await;
+    let top = track.get_bounding_client_rect().top().round();
+    let press = |y: f64| {
+        let init = PointerEventInit::new();
+        init.set_bubbles(true);
+        init.set_pointer_id(1);
+        init.set_buttons(1);
+        js_sys::Reflect::set(&init, &"clientY".into(), &(top + y).into()).unwrap();
+        let down = PointerEvent::new_with_event_init_dict("pointerdown", &init).unwrap();
+        track.dispatch_event(&down).unwrap();
+        pointer(&track, &track, "pointerup", [5., y], 1, 0);
+        viewport.scroll_top()
+    };
+    let whole = press(200.);
+    let moved = f64::from(press(200.75) - whole);
+    assert!((moved - 0.75 / 241.5 * 1626.).abs() <= 1., "{moved}");
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 async fn a_thumb_drag_stays_in_range_and_belongs_to_one_pointer() {
     let (host, _mount, _root, viewport, track) = tall().await;
     let grip = thumb(&track);

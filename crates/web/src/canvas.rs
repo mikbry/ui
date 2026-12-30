@@ -5478,21 +5478,6 @@ fn keyboard_focus_rect(
     Some(rect)
 }
 
-/// `clientX` and `clientY` with their fraction, which the typed getters drop:
-/// a Slider's value follows the pointer by less than a pixel.
-fn client_position(event: &web_sys::MouseEvent) -> (f64, f64) {
-    let read = |name: &str, whole: i32| {
-        js_sys::Reflect::get(event, &JsValue::from_str(name))
-            .ok()
-            .and_then(|value| value.as_f64())
-            .unwrap_or_else(|| f64::from(whole))
-    };
-    (
-        read("clientX", event.client_x()),
-        read("clientY", event.client_y()),
-    )
-}
-
 /// Keyboard Tab order for the canvas's current frame, in document order.
 /// Stops include enabled actionable buttons, enabled text fields, nonempty
 /// scroll areas, the controls handled by [`is_keyboard_focusable_custom`],
@@ -9155,7 +9140,7 @@ fn wire_listeners(
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
             let (left, top, dpr) = canvas_origin(&app);
-            let (client_x, client_y) = client_position(&event);
+            let (client_x, client_y) = crate::utils::client_position(&event);
             let x = (client_x - left) * dpr;
             let y = (client_y - top) * dpr;
             CanvasApp::update(&app, |app| {
@@ -9178,7 +9163,7 @@ fn wire_listeners(
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
-            let (client_x, client_y) = client_position(&event);
+            let (client_x, client_y) = crate::utils::client_position(&event);
             let x = (client_x - left) * dpr;
             let y = (client_y - top) * dpr;
             let at = Point::new((x / dpr) as f32, (y / dpr) as f32);
@@ -9229,7 +9214,7 @@ fn wire_listeners(
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
-            let (client_x, client_y) = client_position(&event);
+            let (client_x, client_y) = crate::utils::client_position(&event);
             let x = (client_x - left) * dpr;
             let y = (client_y - top) * dpr;
             let file = CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
