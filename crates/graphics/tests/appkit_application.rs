@@ -41,14 +41,20 @@ mod cases {
     const DEADLINE: Duration = Duration::from_secs(90);
     /// The exit code of a case that could not run.
     const SKIPPED: i32 = 3;
-    /// Time for the first frames of a window, and for what an input brings.
+    /// How long no frame is drawn before a case acts, and the time for what an
+    /// input brings.
     const SETTLE: Duration = Duration::from_secs(1);
-    /// The host's own timer tokens are 0 and 1.
+    /// The window has settled: [`SETTLE`] has passed since its last frame. The
+    /// host's own timer tokens are 0 and 1.
     const ACT: TimerToken = TimerToken::new(100);
     const CHECK: TimerToken = TimerToken::new(101);
 
     const CASES: &[(&str, fn())] = &[
         ("a_click_runs_the_view_once_and_draws_the_new_value", click),
+        (
+            "a_click_after_a_slow_start_draws_as_often",
+            click_after_slow_start,
+        ),
         ("a_task_woken_by_a_thread_draws_without_input", task),
         ("an_idle_window_runs_no_view_and_draws_no_frame", idle),
         ("two_quick_keys_both_reach_a_field_bound_to_a_state", typing),
@@ -217,7 +223,7 @@ mod cases {
         assume_shown: bool,
         mut on: impl FnMut(&mut Seen<'_, '_, '_>) + 'static,
     ) {
-        let mut started = false;
+        let (mut started, mut acted, mut drawn) = (false, false, 0);
         __debug_run_application_on_appkit(application, move |context, app, window| {
             let mut seen = Seen {
                 context,
@@ -234,12 +240,30 @@ mod cases {
             if seen.timer(ACT) && app.frames() == 0 {
                 std::process::exit(SKIPPED);
             }
+            acted |= seen.timer(ACT);
             on(&mut seen);
+            // Not from the start: the first frame of a cold machine is slow,
+            // and AppKit can ask for another one after it. A redraw that draws
+            // nothing does not count, or a case that must be skipped never is.
+            if !acted && app.frames() > drawn {
+                drawn = app.frames();
+                seen.after(SETTLE, ACT);
+            }
         })
         .expect("run");
     }
 
     fn click() {
+        click_after_start(false);
+    }
+
+    /// On a cold machine the first frame can take longer than [`SETTLE`], and
+    /// AppKit can ask for another one, for a window that shows, after it.
+    fn click_after_slow_start() {
+        click_after_start(true);
+    }
+
+    fn click_after_start(slow: bool) {
         let application = Application::new();
         let count = application.state(0_u32);
         let runs = Rc::new(Cell::new(0_u32));
@@ -253,7 +277,17 @@ mod cases {
         let checked = Rc::clone(&done);
         // The view runs and the frames at the click, then at its view run.
         let (mut before, mut at_run) = ((0, 0), None);
+        let (mut slow_frame, mut late_frame) = (slow, false);
         run(application, move |seen| {
+            if slow_frame && matches!(seen.context.event, PlatformEvent::Redraw(_)) {
+                slow_frame = false;
+                late_frame = true;
+                thread::sleep(SETTLE * 2);
+            } else if late_frame && *seen.context.event == PlatformEvent::Waiting {
+                late_frame = false;
+                let id = seen.context.shared.window_ids()[0];
+                seen.context.platform.request_redraw(id);
+            }
             if seen.timer(ACT) {
                 assert!(seen.shows("count 0"));
                 before = (runs.get(), seen.app.frames());
