@@ -15,18 +15,17 @@ export const COMPARE_PARTS = 10;
  * The seconds of each component in CI, summed over the workers of a part (four
  * at a time), as one run had them; runners differ up to three times. A run
  * prints its own. Carousel's includes a browser that stops on the software
- * adapter and costs that time; combobox's was cut off by the time budget, so it
- * takes longer. A new component gets `DEFAULT_WEIGHT`.
+ * adapter and costs that time. A new component gets `DEFAULT_WEIGHT`.
  */
 export const WEIGHTS = {
-  accordion: 995, alert: 171, 'alert-dialog': 471, 'aspect-ratio': 80, attachment: 272, avatar: 121, badge: 107,
-  breadcrumb: 197, bubble: 321, button: 246, calendar: 892, card: 813, carousel: 4502, chart: 80, checkbox: 176,
-  'code-block': 1720, collapsible: 338, combobox: 2279, command: 170, 'context-menu': 3751, 'data-table': 423,
-  'date-picker': 443, dialog: 280, direction: 120, drawer: 511, 'dropdown-menu': 359, empty: 524, field: 965,
-  'hover-card': 602, input: 408, 'input-group': 789, 'input-otp': 451, item: 398, kbd: 293, label: 141, marker: 151,
-  menubar: 290, message: 110, 'message-scroller': 3149, 'native-select': 162, 'navigation-menu': 133, pagination: 105,
-  popover: 998, progress: 47, questionnaire: 1042, 'radio-group': 176, resizable: 44, 'scroll-area': 199, select: 606,
-  separator: 69, sheet: 72, sidebar: 26, skeleton: 374, slider: 95, spinner: 348, switch: 1245,
+  accordion: 870, alert: 88, 'alert-dialog': 416, 'aspect-ratio': 106, attachment: 305, avatar: 156, badge: 92,
+  breadcrumb: 273, bubble: 318, button: 226, calendar: 1128, card: 1179, carousel: 3148, chart: 174, checkbox: 489,
+  'code-block': 4275, collapsible: 484, combobox: 392, command: 123, 'context-menu': 2480, 'data-table': 278,
+  'date-picker': 418, dialog: 350, direction: 135, drawer: 437, 'dropdown-menu': 602, empty: 267, field: 1125,
+  'hover-card': 407, input: 303, 'input-group': 1575, 'input-otp': 726, item: 900, kbd: 111, label: 214, marker: 237,
+  menubar: 285, message: 80, 'message-scroller': 3336, 'native-select': 89, 'navigation-menu': 238, pagination: 151,
+  popover: 184, progress: 64, questionnaire: 524, 'radio-group': 399, resizable: 45, 'scroll-area': 320, select: 214,
+  separator: 110, sheet: 111, sidebar: 37, skeleton: 446, slider: 91, spinner: 143, switch: 341,
 };
 export const DEFAULT_WEIGHT = 400;
 
