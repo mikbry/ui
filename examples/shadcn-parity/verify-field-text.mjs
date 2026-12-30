@@ -234,7 +234,8 @@ async function readGpu(cdp, job, reference) {
         const texts = await evaluate(cdp,
           "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_texts()))", { awaitPromise: true });
         const [left, top, across, tall] = typed.textRect;
-        const drawn = texts.find(t => (t.text === 'ab' || t.text === '••') && t.y >= top - 2 && t.y <= top + tall && t.x >= left - across && t.x <= left + across);
+        // The last painted is what shows: a covered field paints the same text under it.
+        const drawn = texts.findLast(t => (t.text === 'ab' || t.text === '••') && t.y >= top - 2 && t.y <= top + tall && t.x >= left - across && t.x <= left + across);
         rtl.push({ index, empty: now, typed, line: drawn?.lines[0] });
         await key('Backspace', 8);
         await key('Backspace', 8);

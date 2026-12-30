@@ -264,6 +264,8 @@ pub use tooltip::TooltipState;
 #[doc(hidden)]
 pub use walker::arrow_moves_back;
 #[doc(hidden)]
+pub use walker::covered_field_style;
+#[doc(hidden)]
 pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 #[doc(hidden)]

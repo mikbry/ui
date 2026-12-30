@@ -4,12 +4,13 @@ use mikui_core::components::{Combobox, Mikui};
 use mikui_core::geometry as geo;
 use mikui_graphics::editor_line::EditorLine;
 use mikui_graphics::line_left;
+use mikui_graphics::theme::InputStyle;
 use mikui_graphics::types::{
     rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
 };
 use mikui_graphics::walker::RoundedClipChain;
 use mikui_graphics::BlendSpace;
-use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
+use mikui_graphics::{FieldPaint, HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
 use mikui_runtime::reconcile::reconcile_node;
 use mikui_runtime::tree::Retired;
 use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
@@ -56,7 +57,7 @@ pub(super) struct Comboboxes {
     press: Option<(i32, NodeId, Target, Option<u64>)>,
     scroll_index: usize,
     reveal: bool,
-    queries: Vec<(NodeId, Rect)>,
+    queries: Vec<(NodeId, FieldPaint)>,
     // The place of the highlight among the rows, as last painted.
     highlight: Option<usize>,
 }
@@ -82,9 +83,14 @@ pub(super) struct Paint<'a> {
     pub theme: &'a WgpuTheme,
     pub system: &'a dyn mikui_text::TextSystem,
     pub font: mikui_text::FontId,
+    /// The width the walk resolved the fields' styles for.
+    pub width: f32,
+    /// The text of the editor being painted over, as its own field has it, and
+    /// its placeholder's colour.
+    pub own: Option<(InputStyle, Color)>,
     pub caret: Option<EditorCaret>,
-    /// Where the text of each editor that stands in for its own was painted.
-    pub queries: Vec<(NodeId, Rect)>,
+    /// What was painted for each editor that stands in for its own.
+    pub queries: Vec<(NodeId, FieldPaint)>,
 }
 
 impl Paint<'_> {
@@ -124,12 +130,6 @@ impl Paint<'_> {
             .fold(0.0, f32::max)
     }
 
-    fn composes(&self, editor: NodeId) -> bool {
-        self.caret
-            .as_ref()
-            .is_some_and(|caret| caret.node == editor && caret.composing.is_some())
-    }
-
     /// The editor's caret is under what is painted next.
     fn cover(&mut self, editor: NodeId) {
         if let Some(caret) = self.caret.as_mut().filter(|caret| caret.node == editor) {
@@ -137,8 +137,19 @@ impl Paint<'_> {
         }
     }
 
-    fn query(&mut self, editor: NodeId, bounds: Rect, value: &str, placeholder: &str, rtl: bool) {
-        let theme = self.theme;
+    /// Resolve [`Paint::own`] for `editor`.
+    fn resolve(&mut self, tree: &AppTree, editor: NodeId) {
+        self.own =
+            mikui_graphics::covered_field_style(self.theme, tree, editor, self.width, self.blend);
+    }
+
+    /// Paint the text that stands in for `editor`'s own, on one line centred
+    /// on `slot`, whose height is not used.
+    fn query(&mut self, editor: NodeId, slot: Rect, value: &str, placeholder: &str, rtl: bool) {
+        let Some((input, muted)) = &self.own else {
+            return;
+        };
+        let muted = *muted;
         // While it composes, the editor's own text is the one to show.
         let own = self
             .caret
@@ -146,27 +157,38 @@ impl Paint<'_> {
             .filter(|caret| caret.node == editor && caret.composing.is_some())
             .map(|caret| caret.text.clone());
         let value = own.as_deref().unwrap_or(value);
-        let color = if value.is_empty() {
-            theme.tokens.muted_foreground
+        let text = stand_in(input, slot, rtl);
+        let bounds = text.text_rect;
+        let mut painted = text;
+        let shown = if value.is_empty() {
+            let style = mikui_graphics::types::TextStyle {
+                color: muted,
+                ..painted.text
+            };
+            painted.placeholder = Some(style);
+            (placeholder, style)
         } else {
-            theme.tokens.body_foreground
+            (value, painted.text)
         };
-        let text = if value.is_empty() { placeholder } else { value };
-        self.queries.push((editor, bounds));
+        let size = painted.text.font_size_px;
         self.scene.push_clip(bounds);
-        label(self.scene, theme, bounds, text, color, 14.0, rtl);
+        self.scene.text(Text {
+            rect: bounds,
+            content: shown.0.to_owned(),
+            style: shown.1,
+        });
         if let Some(caret) = self.caret.as_ref().filter(|caret| caret.node == editor) {
             let (position, visible, composing) = (caret.position, caret.visible, caret.composing);
             let limit = (bounds.size.width - 1.0).max(0.0);
             // How far a byte of the text is from the edge the text starts at.
             let offset = |byte: usize| {
                 let prefix = value.get(..byte.min(value.len()))?;
-                Some(self.text_width(prefix, 14.0).min(limit))
+                Some(self.text_width(prefix, size).min(limit))
             };
             // Text laid out in clusters or right to left shows in another
             // order than it is typed in, so a prefix of it does not say where
             // anything is.
-            let line = query_line(self.system, self.font, theme, value, rtl);
+            let line = query_line(self.system, self.font, &painted.text, value);
             let line = Some(&line).filter(|line| rtl || line.in_clusters());
             // `x` of a mark `width` wide, inside the box. `x` is from the
             // line's start, where `label` aligns it.
@@ -188,17 +210,17 @@ impl Paint<'_> {
                             line.spans(start, end)
                                 .into_iter()
                                 .map(|(left, right)| {
-                                    let width = (right - left).max(14.0 * 0.125);
+                                    let width = (right - left).max(size * 0.125);
                                     let x = at(line, left, width);
-                                    rect(x, bounds.height_end() - 4.0, width, 1.0)
+                                    rect(x, bounds.height_end() - 1.0, width, 1.0)
                                 })
                                 .collect(),
                         );
                     }
                     let (start, end) = (offset(start)?, offset(end)?);
-                    let width = (end - start).max(14.0 * 0.125);
+                    let width = (end - start).max(size * 0.125);
                     let x = bounds.origin.x + start;
-                    Some(vec![rect(x, bounds.height_end() - 4.0, width, 1.0)])
+                    Some(vec![rect(x, bounds.height_end() - 1.0, width, 1.0)])
                 })
                 .unwrap_or_default();
             let bar = offset(position).map(|offset| {
@@ -208,26 +230,23 @@ impl Paint<'_> {
                         .map_or(bounds.origin.x, |_| at(line, line.x(position), 1.0)),
                     None => bounds.origin.x + offset,
                 };
-                rect(
-                    x,
-                    bounds.origin.y + 3.0,
-                    1.0,
-                    (bounds.size.height - 6.0).max(0.0),
-                )
+                rect(x, bounds.origin.y, 1.0, bounds.size.height)
             });
-            let ink = theme.tokens.body_foreground;
+            let ink = painted.caret;
             for underline in underlines {
                 box_fill(self.scene, underline, ink, 0.0, None);
             }
             if let Some(bar) = bar.filter(|_| visible) {
                 box_fill(self.scene, bar, ink, 0.0, None);
             }
+            painted.caret_rect = bar;
             let shown = bar.and_then(|bar| mikui_graphics::painted_rect(self.scene, bar));
             if let Some(caret) = self.caret.as_mut() {
                 caret.rect = shown;
             }
         }
         self.scene.pop_clip();
+        self.queries.push((editor, painted));
     }
 }
 
@@ -239,24 +258,44 @@ fn base_direction(rtl: bool) -> BaseDirection {
     }
 }
 
+/// What the field's `input` style paints in one line centred on `slot`.
+fn stand_in(input: &InputStyle, slot: Rect, rtl: bool) -> FieldPaint {
+    let line = input.text_style.line_height_px;
+    let top = slot.origin.y + (slot.size.height - line) / 2.0;
+    FieldPaint {
+        text: mikui_graphics::types::TextStyle {
+            color: input.text_color,
+            align: align(rtl),
+            base_direction: base_direction(rtl),
+            ..input.text_style
+        },
+        caret: input.caret_color,
+        placeholder: None,
+        text_rect: rect(slot.origin.x, top, slot.size.width, line),
+        caret_rect: None,
+    }
+}
+
+fn align(rtl: bool) -> TextAlign {
+    if rtl {
+        TextAlign::End
+    } else {
+        TextAlign::Start
+    }
+}
+
 /// The line of text that stands in for an editor's own.
 fn query_line<'a>(
     system: &dyn mikui_text::TextSystem,
     font: mikui_text::FontId,
-    theme: &WgpuTheme,
+    style: &mikui_graphics::types::TextStyle,
     value: &'a str,
-    rtl: bool,
 ) -> EditorLine<'a> {
-    EditorLine::measure(
-        system,
-        value,
-        font,
-        &mikui_graphics::types::TextStyle {
-            font_size_px: 14.0,
-            base_direction: base_direction(rtl),
-            ..theme.body_style()
-        },
-    )
+    let style = mikui_graphics::types::TextStyle {
+        align: TextAlign::Start,
+        ..*style
+    };
+    EditorLine::measure(system, value, font, &style)
 }
 
 fn editor_parent(tree: &AppTree, editor: NodeId) -> Option<(NodeId, &serde_json::Value)> {
@@ -608,6 +647,7 @@ impl Comboboxes {
                     .presentation::<mikui_style::element::ActionHover>(combobox)
                     .filter(|_| !state.disabled)
                     .copied();
+                paint.resolve(tree, hit.node);
                 self.paint_controls(paint, hit, &state, tone, rtl, focus == Some(hit.node));
                 for _ in 0..=rounded.len() {
                     paint.scene.pop_clip();
@@ -626,6 +666,7 @@ impl Comboboxes {
             }
         }
         if let Some((anchor, state, rtl)) = popup {
+            paint.resolve(tree, anchor.node);
             self.paint_popup(paint, anchor, &state, rtl, viewport, unobscured);
         }
         self.queries = std::mem::take(&mut paint.queries);
@@ -642,24 +683,28 @@ impl Comboboxes {
         tree: &AppTree,
         system: &dyn mikui_text::TextSystem,
         font: mikui_text::FontId,
-        theme: &WgpuTheme,
         editor: NodeId,
         x: f32,
         // The character under `x`, for a double click, not the nearest caret.
         word: bool,
     ) -> Option<usize> {
-        let &(_, bounds) = self.queries.iter().rfind(|(node, _)| *node == editor)?;
+        let painted = &self.queries.iter().rfind(|(node, _)| *node == editor)?.1;
+        let bounds = painted.text_rect;
         let NodeKind::TextField(field) = &tree.get(editor)?.kind else {
             return None;
         };
-        let rtl = tree.direction(editor) == Direction::Rtl;
-        let line = query_line(system, font, theme, &field.value, rtl);
-        let left = line_left(bounds, line.width(), base_direction(rtl));
+        let line = query_line(system, font, &painted.text, &field.value);
+        let left = line_left(bounds, line.width(), painted.text.base_direction);
         Some(if word {
             line.character_at(x - left)
         } else {
             line.caret_at(x - left)
         })
+    }
+
+    /// The text painted over covered editors in the last frame.
+    pub(super) fn painted(&self) -> &[(NodeId, FieldPaint)] {
+        &self.queries
     }
 
     pub(super) fn debug(&self, tree: &AppTree, layouts: &[NodeLayout]) -> String {
@@ -727,11 +772,7 @@ fn label(
         style: mikui_graphics::types::TextStyle {
             font_size_px,
             line_height_px: bounds.size.height,
-            align: if rtl {
-                TextAlign::End
-            } else {
-                TextAlign::Start
-            },
+            align: align(rtl),
             weight: FontWeight::Regular,
             color,
             base_direction: base_direction(rtl),
@@ -877,15 +918,6 @@ impl Comboboxes {
             box_fill(paint.scene, inner, fill, 5.0, None);
         }
         if state.appearance.popup || state.appearance.leading_icon.is_some() {
-            let value = if state.appearance.popup {
-                state.model.value().map_or(state.label.as_str(), |index| {
-                    state.model.items()[index].label()
-                })
-            } else if state.display().is_empty() {
-                state.placeholder.as_str()
-            } else {
-                state.display()
-            };
             let start = if state.appearance.leading_icon.is_some() {
                 27.0
             } else {
@@ -902,18 +934,14 @@ impl Comboboxes {
                 (bounds.size.width - start - 28.0).max(0.0),
                 22.0,
             );
-            if !state.appearance.popup && paint.composes(editor) {
-                paint.query(editor, slot, state.display(), &state.placeholder, rtl);
+            if state.appearance.popup {
+                // A button, not a field.
+                let value = state.model.value().map_or(state.label.as_str(), |index| {
+                    state.model.items()[index].label()
+                });
+                label(paint.scene, theme, slot, value, ink, 14.0, rtl);
             } else {
-                let color = if state.display().is_empty() && !state.appearance.popup {
-                    muted
-                } else {
-                    ink
-                };
-                if !state.appearance.popup {
-                    paint.queries.push((editor, slot));
-                }
-                label(paint.scene, theme, slot, value, color, 14.0, rtl);
+                paint.query(editor, slot, state.display(), &state.placeholder, rtl);
             }
         }
         if let Some(icon) = &state.appearance.leading_icon {
@@ -1278,6 +1306,8 @@ mod tests {
         let mut scene = Scene::new(viewport.size);
         let mut paint = Paint {
             queries: Vec::new(),
+            width: 1024.0,
+            own: None,
             scene: &mut scene,
             theme: &WgpuTheme::default(),
             system: &mikui_text::BitmapTextSystem::new(),
@@ -1345,6 +1375,8 @@ mod tests {
             let mut scene = Scene::new(viewport.size);
             let mut paint = Paint {
                 queries: Vec::new(),
+                width: 1024.0,
+                own: None,
                 scene: &mut scene,
                 theme: &theme,
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -1401,6 +1433,8 @@ mod tests {
         let mut scene = Scene::new(viewport.size);
         let mut paint = Paint {
             queries: Vec::new(),
+            width: 1024.0,
+            own: None,
             scene: &mut scene,
             theme: &WgpuTheme::default(),
             system: &mikui_text::BitmapTextSystem::new(),
@@ -1587,6 +1621,8 @@ mod tests {
             let mut scene = Scene::new(viewport.size);
             let mut paint = Paint {
                 queries: Vec::new(),
+                width: 1024.0,
+                own: None,
                 scene: &mut scene,
                 theme: &WgpuTheme::default(),
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -1985,6 +2021,92 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_covered_editor_has_the_size_and_line_of_its_field() {
+        let viewport = rect(0., 0., 1024., 240.);
+        let icon =
+            mikui_runtime::IconDocument::new(mikui_core::components::icon::glyph::check_document());
+        // Beside chips the text is small at every width.
+        for (multiple, width, size, line) in [
+            (false, 767., 16., 24.),
+            (false, 768., 14., 20.),
+            (true, 767., 14., 20.),
+            (true, 768., 14., 20.),
+        ] {
+            let mut core = Mikui::new().child(
+                Combobox::new("Language")
+                    .item("Rust")
+                    .placeholder("Choose")
+                    .appearance(ComboboxAppearance {
+                        nova: true,
+                        multiple,
+                        leading_icon: (!multiple).then(|| icon.clone()),
+                        ..Default::default()
+                    }),
+            );
+            let tree = core.tree_mut();
+            let mut boxes = Comboboxes::default();
+            boxes.prepare(tree, None);
+            let parent = tree.get(tree.root()).unwrap().children[0];
+            let editor = tree.get(parent).unwrap().children[0];
+            tree.focus_text_field(editor);
+            boxes.prepare(tree, Some(editor));
+            let hit = HitTestEntry {
+                node: editor,
+                rect: rect(0., 10., 200., 32.),
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(4.),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+                transform: None,
+            };
+            let theme = WgpuTheme::default();
+            let mut scene = Scene::new(viewport.size);
+            let mut paint = Paint {
+                queries: Vec::new(),
+                width,
+                own: None,
+                scene: &mut scene,
+                theme: &theme,
+                system: &mikui_text::BitmapTextSystem::new(),
+                font: mikui_text::FontId::BITMAP,
+                caret: Some(EditorCaret {
+                    node: editor,
+                    text: String::new(),
+                    position: 0,
+                    visible: true,
+                    composing: None,
+                    rect: None,
+                }),
+                cursor: None,
+                blend: mikui_graphics::BlendSpace::Linear,
+            };
+            boxes.paint(tree, &[&hit], Some(editor), &mut paint, viewport, |_, _| {
+                true
+            });
+            let caret = paint.caret.and_then(|caret| caret.rect).expect("a caret");
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|primitive| match primitive {
+                    Primitive::Text(text) if text.content == "Choose" => Some(text),
+                    _ => None,
+                })
+                .expect("the placeholder");
+            let found = (text.style.font_size_px, text.style.line_height_px);
+            assert_eq!(found, (size, line), "chips {multiple} at {width}");
+            assert_eq!(
+                text.style.color.a,
+                theme.tokens.muted_foreground.a * if multiple { 0.5 } else { 1.0 }
+            );
+            assert_eq!((text.rect.size.height, caret.size.height), (line, line));
+            // Centred in the row of the chips and the icon.
+            assert_eq!(text.rect.origin.y + line / 2.0, 26.0);
+        }
+    }
+
+    #[wasm_bindgen_test]
     fn a_composing_editor_holds_no_projected_query() {
         for confirmed in [false, true] {
             let mut core = Mikui::new()
@@ -2091,6 +2213,8 @@ mod tests {
             let mut scene = Scene::new(viewport.size);
             let mut paint = Paint {
                 queries: Vec::new(),
+                width: 1024.0,
+                own: None,
                 scene: &mut scene,
                 theme: &theme,
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -2121,11 +2245,13 @@ mod tests {
                     && (quad.rect.width_end() - caret.origin.x).abs() < 0.01
             )));
 
-            // At rest the editor is still covered: only the chips have a caret,
-            // known while the blink hides it.
+            // At rest the editor is still covered, and has a caret, known while
+            // the blink hides it.
             scene.primitives.clear();
             let mut paint = Paint {
                 queries: Vec::new(),
+                width: 1024.0,
+                own: None,
                 scene: &mut scene,
                 theme: &theme,
                 system: &mikui_text::BitmapTextSystem::new(),
@@ -2145,7 +2271,7 @@ mod tests {
                 true
             });
             let rect = paint.caret.and_then(|caret| caret.rect);
-            assert_eq!(rect.is_some(), multiple || popup);
+            assert!(rect.is_some());
             assert_ne!(rect, Some(viewport));
             assert!(!scene.primitives.iter().any(|primitive| matches!(
                 primitive,

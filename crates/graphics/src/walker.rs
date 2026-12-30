@@ -9852,6 +9852,68 @@ pub(crate) fn record_caret(ctx: &WgpuRenderCtx<'_>, editor: NodeId, caret: Rect)
     ctx.registry.editor.borrow_mut().caret = shown.map(|rect| (editor, rect));
 }
 
+/// [`resolve_text_field_style`] for the field `node`: dimmed while disabled,
+/// then undimmed.
+#[allow(clippy::too_many_arguments)]
+fn field_style(
+    theme: &WgpuTheme,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
+    focused: bool,
+    viewport_width: f32,
+    blend_space: BlendSpace,
+    backdrop: Color,
+) -> (InputStyle, InputStyle) {
+    resolve_text_field_style(
+        theme,
+        TextFieldStyleInput {
+            resolved: &node.resolved,
+            invalid: field.invalid,
+            disabled: field.disabled,
+            focused,
+            viewport_width,
+            blend_space,
+            backdrop,
+            // A grouped editor has the group's colours.
+            inherited: (in_invalid_field(tree, node.id)
+                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
+            .then_some(theme.tokens.destructive),
+        },
+    )
+}
+
+/// The style a field's text is painted with, and its placeholder's colour: for
+/// a painter that covers the field and paints the text itself.
+#[doc(hidden)]
+pub fn covered_field_style(
+    theme: &WgpuTheme,
+    tree: &AppTree,
+    editor: NodeId,
+    viewport_width: f32,
+    blend_space: BlendSpace,
+) -> Option<(InputStyle, Color)> {
+    let node = tree.get(editor)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
+    };
+    let focused = !field.disabled && tree.focused_text_field() == Some(editor);
+    let (style, _) = field_style(
+        theme,
+        tree,
+        node,
+        field,
+        focused,
+        viewport_width,
+        blend_space,
+        theme.tokens.surface,
+    );
+    let style = input_group::editor_style(tree, node, viewport_width, style);
+    let (muted, _) = resolve_text_field_placeholder_color(theme, field.disabled);
+    let placeholder = input_group::placeholder_color(tree, node, style.text_color, muted);
+    Some((style, placeholder))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_text_field(
     tree: &AppTree,
@@ -9871,21 +9933,15 @@ fn render_text_field(
     } else {
         ctx.focus_ring_fade_delta
     };
-    let (style, base_style) = resolve_text_field_style(
+    let (style, base_style) = field_style(
         theme,
-        TextFieldStyleInput {
-            resolved: &node.resolved,
-            invalid: field.invalid,
-            disabled: field.disabled,
-            focused,
-            viewport_width: ctx.viewport_width,
-            blend_space: ctx.blend_space,
-            backdrop: ctx.current_background,
-            // A grouped editor has the group's colours.
-            inherited: (in_invalid_field(tree, node.id)
-                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
-            .then_some(theme.tokens.destructive),
-        },
+        tree,
+        node,
+        field,
+        focused,
+        ctx.viewport_width,
+        ctx.blend_space,
+        ctx.current_background,
     );
 
     // #558 vibrancy review round 8: same overlap-compounding/backdrop-

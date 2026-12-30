@@ -1729,6 +1729,8 @@ impl CanvasApp {
             blend: blend_space,
             system: self.text_system.as_ref(),
             font: self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+            width: self.logical_size.0,
+            own: None,
             caret: combo_caret,
             queries: Vec::new(),
         };
@@ -3493,7 +3495,6 @@ impl CanvasApp {
             self.core.tree(),
             self.text_system.as_ref(),
             self.slug_font_id.unwrap_or(FontId::BITMAP),
-            &self.theme,
             editor,
             x,
             word,
@@ -8031,8 +8032,13 @@ impl CanvasHandle {
                     "color": [s.color.r, s.color.g, s.color.b, s.color.a],
                 })
             };
-            app.registry
-                .debug_take_field_paint()
+            let mut painted = app.registry.debug_take_field_paint();
+            // Text painted over a covered field is what shows.
+            for &(node, stand_in) in app.comboboxes.painted() {
+                painted.retain(|&(covered, _)| covered != node);
+                painted.push((node, stand_in));
+            }
+            painted
                 .into_iter()
                 .map(|(node, paint)| {
                     let caret = paint.caret;
