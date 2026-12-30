@@ -8457,6 +8457,62 @@ pub(crate) fn sized_invalid_ring(theme: &WgpuTheme, variant: &str, link: bool) -
     ring(false).lerp(ring(true), theme.tokens.input_idle_fill_opacity)
 }
 
+/// The border of an invalid button.
+pub(crate) fn sized_invalid_border(theme: &WgpuTheme, variant: &str, link: bool) -> Color {
+    let border = |dark| {
+        let paint = mikui_style::button::colors(variant, dark, false, link);
+        crate::theme::recipe_color(paint.invalid_border, &theme.tokens)
+    };
+    border(false).lerp(border(true), theme.tokens.input_idle_fill_opacity)
+}
+
+/// From this alpha on CSS has the fill opaque: this backend keeps its dark
+/// secondary and accent tokens at 0.96.
+const OPAQUE: f32 = 0.959;
+
+/// Whether CSS has an opaque fill in this state. The painted `fill` may be a
+/// translucent paint that [`button_colors`] composited or corrected.
+pub(crate) fn solid_fill(
+    theme: &WgpuTheme,
+    variant: &str,
+    link: bool,
+    expanded: bool,
+    fill: Color,
+    backdrop: Color,
+    space: BlendSpace,
+) -> bool {
+    let mut light = mikui_style::button::colors(variant, false, false, link);
+    let mut dark = mikui_style::button::colors(variant, true, false, link);
+    if expanded {
+        for colors in [&mut light, &mut dark] {
+            (colors.idle, colors.hover) = (colors.expanded, colors.expanded_hover);
+        }
+    }
+    let alpha = |light, dark| {
+        let paint = crate::theme::recipe_color(light, &theme.tokens).lerp(
+            crate::theme::recipe_color(dark, &theme.tokens),
+            theme.tokens.input_idle_fill_opacity,
+        );
+        let painted = fill == crate::theme::css_neutral_fill(paint, backdrop, space)
+            || (paint.a > 0.0 && fill == composite_over(paint, backdrop, BlendSpace::SrgbDirect));
+        painted.then_some(paint.a)
+    };
+    // A theme's or a class's own fill is painted as it is.
+    alpha(light.idle.fill, dark.idle.fill)
+        .or_else(|| alpha(light.hover.fill, dark.hover.fill))
+        .unwrap_or(fill.a)
+        >= OPAQUE
+}
+
+/// The colour a border shows over the ring that lies under it, as CSS blends
+/// them. Under a translucent `backdrop` the border stays as it is.
+pub(crate) fn border_over_ring(border: Color, ring: Color, backdrop: Color) -> Color {
+    if backdrop.a < 1.0 {
+        return border;
+    }
+    crate::theme::srgb_over(border, crate::theme::srgb_over(ring, backdrop))
+}
+
 /// Whether a button is drawn as invalid: it says so and has a measured look.
 pub(crate) fn button_invalid(
     tree: &AppTree,
@@ -9106,6 +9162,16 @@ fn render_button(
         style.label_style.font_size_px = 14.0;
         style.label_style.line_height_px = 18.0;
     }
+    let mut solid = sized.is_some()
+        && solid_fill(
+            theme,
+            button.variant.as_str(),
+            link,
+            open,
+            base_fill,
+            ctx.current_background,
+            ctx.blend_space,
+        );
     // Shared colour presentations replace the variant's own.
     if !button.disabled {
         let [filled, stroked, labelled] = shared_colors(
@@ -9115,6 +9181,10 @@ fn render_button(
         );
         if filled {
             base_fill = fill;
+            solid = ctx
+                .tree
+                .presentation::<mikui_style::element::HoverFill>(node.id)
+                .is_some_and(|paint| preformatted::color(paint.0, theme).a >= OPAQUE);
         }
         if stroked {
             base_stroke = stroke_color;
@@ -9145,6 +9215,33 @@ fn render_button(
             style.focus_ring_color
         };
     }
+    let ring = if invalid {
+        Some(sized_invalid_ring(theme, button.variant.as_str(), link))
+    } else if focused && sized.is_some() {
+        Some(sized_focus_ring(
+            theme,
+            button.variant.as_str(),
+            inline,
+            link,
+        ))
+    } else if focused {
+        Some(style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA))
+    } else {
+        None
+    };
+    // A segment of a Button Group shares its edges with the next one.
+    let alone = sized.is_some() && !grouped && !calendar_day && bubble.is_none() && !edges.joined();
+    // A browser paints the ring under the border too where the fill is opaque.
+    let under_ring = ring.filter(|_| alone && solid && (invalid || !plain_link));
+    if let Some(ring) = under_ring {
+        let border = if invalid {
+            sized_invalid_border(theme, button.variant.as_str(), link)
+        } else {
+            stroke_color
+        };
+        let border = border_over_ring(border, ring, ctx.current_background);
+        (stroke_color, base_stroke) = (border, border);
+    }
     let hit_rect = rect;
     let mut rect = rect;
     if !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id) {
@@ -9156,14 +9253,15 @@ fn render_button(
     // directly into the Quad/Text below — the structural fix issue #533's
     // own "Corrected model" section proposes, over continuing to patch
     // `disabled_dim`/`disabled_stroke_color`'s per-primitive formulas.
-    // Encoded targets support an Outline layer as well. Keep the label and
-    // its bitmap halo together with the fill and stroke so a single opacity
-    // blend sees the live backdrop behind all of them.
+    // Encoded targets support an Outline layer as well, and one with a ring
+    // under its border, which per-shape opacity would show through. Keep the
+    // label and its bitmap halo together with the fill and stroke so a single
+    // opacity blend sees the live backdrop behind all of them.
     let use_layer = button.disabled
         && !calendar_day
         && (ctx.supports_disabled_layers
             || (ctx.blend_space == BlendSpace::SrgbDirect
-                && variant == ThemeButtonVariant::Outline));
+                && (variant == ThemeButtonVariant::Outline || under_ring.is_some())));
     // #533 review round 2 (Finding 1): a disabled button with no layer
     // capability still needs a *correct* group opacity — including at the
     // fill/stroke AA inner transition, where `quad_color` (`ui_triangles.wgsl`)
@@ -9333,6 +9431,52 @@ fn render_button(
             stroke: None,
         });
     }
+    // With no opaque idle border, or with the focus one, the fill stops inside
+    // it, so the border lies over the page. A bubble has its fill up to its
+    // edge.
+    let clipped = sized.is_some()
+        && !grouped
+        && !calendar_day
+        && bubble.is_none()
+        && (base_stroke.a <= 0.0 || focused || invalid || (alone && base_stroke.a < 1.0));
+    // Without a layer or group opacity, what is disabled is faded here.
+    let faded = button.disabled && !use_layer && !use_shader_group_opacity;
+    let under = ctx.current_background;
+    // The disabled stroke is composited over the fill, which this one is not on.
+    let quad_stroke = if faded && clipped && alone {
+        disabled_dim(base_stroke, under, under, ctx.blend_space)
+    } else {
+        quad_stroke
+    };
+    let ring = ring.map(|ring| {
+        // A segment or a grouped action fades the ring as it stands.
+        let ring = if faded && !alone {
+            ring
+        } else {
+            crate::components::halo_color(ring, under, ctx.blend_space)
+        };
+        if faded {
+            disabled_dim(ring, under, under, ctx.blend_space)
+        } else {
+            ring
+        }
+    });
+    let under_width = if under_ring.is_some() {
+        effective_stroke_width
+    } else {
+        0.0
+    };
+    // #388: the ring of the real keyboard focus, or of an invalid button.
+    let paint_ring = |scene: &mut Scene| match ring {
+        Some(ring) if plain_link && !invalid => emit_link_outline(scene, rect, ring),
+        Some(ring) => {
+            crate::components::emit_halo(scene, rect, corner_radii, under_width, ring);
+        }
+        None => {}
+    };
+    if under_ring.is_some() {
+        paint_ring(ctx.scene);
+    }
     let chrome = edges.chrome(
         rect,
         if quad_stroke.a > 0.0 {
@@ -9344,14 +9488,7 @@ fn render_button(
     if chrome != rect {
         ctx.scene.push_clip(rect);
     }
-    // With no idle border, or with the focus one, the fill stops inside it. A
-    // bubble has its fill up to its edge.
-    if sized.is_some()
-        && !grouped
-        && !calendar_day
-        && bubble.is_none()
-        && (base_stroke.a <= 0.0 || focused || invalid)
-    {
+    if clipped {
         crate::components::clipped_button_box(
             ctx.scene,
             chrome,
@@ -9378,42 +9515,8 @@ fn render_button(
         ctx.scene.pop_clip();
     }
 
-    // #388: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
-    // threads its current node through `ctx.focused_node`, same pattern as
-    // `hovered_node`/`armed_node` above — paint the variant's own
-    // `focus_ring_color`, at the shadcn `ring/50` halo alpha
-    // (`FOCUS_RING_HALO_ALPHA`, #480), flush outside the button exactly
-    // the way `components::button::button_with`'s caller-supplied
-    // `focused` flag already does (`emit_focus_ring`), just driven by
-    // this real signal instead. A disabled button is never in the Tab order
-    // (`WgpuApp::focus_order` checks `ButtonProps::disabled` directly), but
-    // the check is kept here too so this paint path can never show a ring a
-    // disabled button structurally cannot have focused in the first place.
-    if invalid {
-        let ring = sized_invalid_ring(theme, button.variant.as_str(), link);
-        let under = ctx.current_background;
-        // Without a layer or group opacity, a disabled halo is faded here.
-        let ring = if button.disabled && !use_layer && !use_shader_group_opacity {
-            disabled_dim(ring, under, under, ctx.blend_space)
-        } else {
-            crate::components::halo_color(ring, under, ctx.blend_space)
-        };
-        crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
-    }
-    if focused {
-        let ring = if sized.is_some() {
-            sized_focus_ring(theme, button.variant.as_str(), inline, link)
-        } else {
-            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
-        };
-        let ring = crate::components::halo_color(ring, ctx.current_background, ctx.blend_space);
-        if invalid {
-            // Its own ring is drawn above.
-        } else if plain_link {
-            emit_link_outline(ctx.scene, rect, ring);
-        } else {
-            crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
-        }
+    if under_ring.is_none() {
+        paint_ring(ctx.scene);
     }
     if use_shader_group_opacity {
         ctx.scene.pop_transform();

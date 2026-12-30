@@ -98,8 +98,12 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
   const filled = inner ?? outer;
   const inside = over(ink(filled.fill, filled), backdrop, mode.linear);
   show('fill', inside, group(over(background, backdrop)), said(filled.fill));
+  const wantedRings = shadows(style['box-shadow'] ?? 'none');
+  // Where the fill is opaque, the ring lies under the border too.
+  const under = wantedRings.length && background[3] === 1 ? borderWidth : 0;
   // With "padding-box" no background lies under the border.
-  const below = style['background-clip'] === 'padding-box' ? backdrop : over(background, backdrop);
+  const clipped = style['background-clip'] === 'padding-box' ? backdrop : over(background, backdrop);
+  const below = under ? over(color(wantedRings[0].color), backdrop) : clipped;
   const stroke = outer?.border?.color;
   show('border', over(outer ? ink(stroke, outer) : [0, 0, 0, 0], inner ? backdrop : inside, mode.linear),
     group(over(border, below)), `${said(stroke)}${inner ? '' : ' over the fill'}`);
@@ -107,7 +111,6 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
     differ(root, 'border width', borderWidth, outer.border.width);
   }
 
-  const wantedRings = shadows(style['box-shadow'] ?? 'none');
   if (rings.length !== wantedRings.length) return differ(root, 'rings', wantedRings.length, rings.length);
   const [ring] = wantedRings;
   if (!ring) return;
@@ -116,7 +119,7 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
   near('ring', shape.rect, [rect[0] - spread, rect[1] - spread, rect[2] + 2 * spread, rect[3] + 2 * spread]);
   radii('ring radius', shape, radius + spread);
   if (shape.fill && shape.fill[3] !== 0) differ(root, 'ring fill', 'none', shape.fill);
-  if (Math.abs((shape.border?.width ?? 0) - spread) > 1e-3) differ(root, 'ring width', spread, shape.border?.width);
+  if (Math.abs((shape.border?.width ?? 0) - spread - under) > 1e-3) differ(root, 'ring width', spread + under, shape.border?.width);
   show('ring colour', over(ink(shape.border?.color, shape), backdrop, mode.linear),
     group(over(color(ring.color), backdrop)), said(shape.border?.color));
 }

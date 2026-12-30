@@ -72,10 +72,11 @@ fn strokes(scene: &Scene, width: f32) -> Vec<Quad> {
         .collect()
 }
 
-/// The halo: the 3 px stroke outside `rect`.
+/// The halo: the 3 px outside `rect`, 1 px more where it lies under the border.
 fn halo(scene: &Scene, rect: Rect) -> Color {
     strokes(scene, 3.0)
         .into_iter()
+        .chain(strokes(scene, 4.0))
         .find(|quad| quad.rect == rect.expand(3.0))
         .and_then(|quad| quad.stroke)
         .expect("a halo")
@@ -1032,9 +1033,9 @@ fn resting_colours(
     (colours.1, colours.2)
 }
 
-/// Only focus moves the fill inside the border.
+/// Without focus, only a translucent border moves the fill inside it.
 #[test]
-fn an_outline_button_without_focus_keeps_its_one_quad() {
+fn an_outline_button_without_focus_keeps_one_quad_under_an_opaque_border() {
     let disabled = Mikui::new().child(
         Button::new("Save")
             .variant(ButtonVariant::Outline)
@@ -1069,9 +1070,22 @@ fn an_outline_button_without_focus_keeps_its_one_quad() {
                     };
                     assert_eq!(quad.stroke.unwrap().width, 1.0);
                     assert!(box_quads(&scene, quad.rect).len() == 1);
+                    let border = quad.stroke.unwrap().color;
+                    // The trigger has no size and keeps its one quad.
+                    let sized = std::ptr::eq(core, &button) || std::ptr::eq(core, &disabled);
+                    let fill = if sized && border.a < 1.0 {
+                        assert_eq!(quad.fill.a, 0.0);
+                        let inside = scene.primitives.iter().find_map(|p| match p {
+                            Primitive::Quad(q) if q.stroke.is_none() => Some(q.fill),
+                            _ => None,
+                        });
+                        inside.expect("the fill inside")
+                    } else {
+                        quad.fill
+                    };
                     if state == [None; 3] && !hit.disabled {
-                        let (fill, stroke) = resting_colours(core, hit.node, theme, space);
-                        assert_eq!((quad.fill, quad.stroke.unwrap().color), (fill, stroke));
+                        let resting = resting_colours(core, hit.node, theme, space);
+                        assert_eq!((fill, border), resting);
                     }
                 }
             }

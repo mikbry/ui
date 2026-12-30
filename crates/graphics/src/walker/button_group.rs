@@ -49,6 +49,11 @@ impl Edges {
         }
     }
 
+    /// Whether the control has a neighbour in its group.
+    pub(super) fn joined(&self) -> bool {
+        self.before || self.after
+    }
+
     pub(super) fn radii(&self, radius: f32) -> CornerRadii {
         let start = if self.before { 0.0 } else { radius };
         let end = if self.after { 0.0 } else { radius };

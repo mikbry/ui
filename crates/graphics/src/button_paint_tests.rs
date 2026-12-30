@@ -906,8 +906,21 @@ const EVERY_VARIANT: [(ButtonVariant, &str); 6] = [
     (ButtonVariant::Link, "link"),
 ];
 
+/// Whether CSS has an opaque fill for a button in this state.
+fn opaque(dark: bool, name: &str, state: &str) -> bool {
+    let hovered = state == "hover" || state == "press";
+    match name {
+        "primary" => !hovered,
+        "secondary" => true,
+        "outline" => !dark,
+        "ghost" => state == "open" || (!dark && hovered),
+        _ => false,
+    }
+}
+
 /// The border and halo of an invalid button over `page`, from the measured
-/// values of this theme.
+/// values of this theme. With an `opaque` fill the border lies over the halo.
+#[allow(clippy::too_many_arguments)]
 fn invalid_paint(
     theme: &WgpuTheme,
     dark: bool,
@@ -915,12 +928,18 @@ fn invalid_paint(
     link: bool,
     page: Color,
     space: BlendSpace,
+    opaque: bool,
 ) -> (Color, Color) {
     let colors = button::colors(name, dark, false, link);
     let border = recipe_color(colors.invalid_border, &theme.tokens);
     let ring = recipe_color(colors.invalid_ring, &theme.tokens);
+    let below = if opaque {
+        crate::theme::srgb_over(ring, page)
+    } else {
+        page
+    };
     (
-        crate::theme::srgb_over(border, page),
+        crate::theme::srgb_over(border, below),
         crate::components::halo_color(ring, page, space),
     )
 }
@@ -931,8 +950,9 @@ struct Edge {
     rect: Rect,
     /// The colour of the border, and the fill of the quad that carries it.
     border: Option<(Color, Color)>,
-    /// The halo: its colour, its corner and its place among the primitives.
-    ring: Option<(Color, f32, usize)>,
+    /// The halo: its colour, its corner, its place among the primitives and
+    /// its width.
+    ring: Option<(Color, f32, usize, f32)>,
 }
 
 fn edge(output: &WalkOutput, id: NodeId) -> Edge {
@@ -957,8 +977,9 @@ fn edge_below(output: &WalkOutput, id: NodeId, down: f32) -> Edge {
         let Some(stroke) = quad.stroke else { continue };
         if quad.rect == rect {
             found.border = Some((stroke.color, quad.fill));
-        } else if quad.rect == rect.expand(width) && stroke.width == width {
-            found.ring = Some((stroke.color, quad.corner_radii.top_left, at));
+        } else if quad.rect == rect.expand(width) && stroke.width >= width {
+            let radius = quad.corner_radii.top_left;
+            found.ring = Some((stroke.color, radius, at, stroke.width));
         }
     }
     found
@@ -991,14 +1012,11 @@ fn an_invalid_button_has_the_measured_border_and_halo_in_every_state() {
                 let mut app = on_muted(sized("Go", variant, link).invalid(true));
                 app.theme = theme;
                 let id = app.button("Go");
-                let (border, ring) = invalid_paint(
-                    &theme,
-                    dark,
-                    name,
-                    link,
-                    theme.tokens.muted,
-                    BlendSpace::SrgbDirect,
-                );
+                let paint = |opaque| {
+                    let page = theme.tokens.muted;
+                    let space = BlendSpace::SrgbDirect;
+                    invalid_paint(&theme, dark, name, link, page, space, opaque)
+                };
                 for state in ["idle", "hover", "press", "open", "focus", "focus ring"] {
                     app.hovered = (state == "hover" || state == "press").then_some(id);
                     app.armed = (state == "press").then_some(id);
@@ -1032,7 +1050,12 @@ fn an_invalid_button_has_the_measured_border_and_halo_in_every_state() {
                         0.0
                     };
                     let edge = edge_below(&output, id, down);
-                    assert_invalid(&edge, border, ring, &format!("{at} {state}"));
+                    let opaque = opaque(dark, name, state);
+                    let (border, ring) = paint(opaque);
+                    let at = format!("{at} {state}");
+                    assert_invalid(&edge, border, ring, &at);
+                    let width = button::FOCUS_WIDTH as f32 + f32::from(u8::from(opaque));
+                    assert_eq!(edge.ring.unwrap().3, width, "{at}");
                 }
             }
         }
@@ -1076,12 +1099,15 @@ fn a_disabled_invalid_button_fades_its_border_and_halo_with_it() {
                 let output = app.walk(false).0;
                 let edge = edge(&output, id);
                 let page = theme.tokens.muted;
-                let (border, ring) = invalid_paint(&theme, dark, name, false, page, space);
+                let under = opaque(dark, name, "idle");
+                let (border, ring) = invalid_paint(&theme, dark, name, false, page, space, under);
                 let halo = edge.ring.expect("a halo").2;
                 let before = &output.scene.primitives[..halo];
-                // An outline one gets a layer on an encoded target anyway.
+                // On an encoded target an outline one gets a layer anyway, as
+                // does one with the halo under its border.
                 let layered = layers
-                    || (space == BlendSpace::SrgbDirect && variant == ButtonVariant::Outline);
+                    || (space == BlendSpace::SrgbDirect
+                        && (variant == ButtonVariant::Outline || under));
                 if layered {
                     assert_invalid(&edge, border, ring, &at);
                     let layer = before.iter().rev().find_map(|p| match p {
@@ -1101,11 +1127,7 @@ fn a_disabled_invalid_button_fades_its_border_and_halo_with_it() {
                     assert_eq!(open, Some(button::DISABLED_OPACITY), "{at}");
                 } else {
                     let fade = |color| disabled_dim(color, page, page, space);
-                    let raw = recipe_color(
-                        button::colors(name, dark, false, false).invalid_ring,
-                        &theme.tokens,
-                    );
-                    assert_invalid(&edge, fade(border), fade(raw), &at);
+                    assert_invalid(&edge, fade(border), fade(ring), &at);
                 }
             }
         }
@@ -1296,4 +1318,213 @@ fn the_snapshot_has_the_invalid_border_that_is_painted() {
         [border.r, border.g, border.b],
         [byte(painted.r), byte(painted.g), byte(painted.b)]
     );
+}
+
+/// The fill quad without a stroke and the border quad of a button's box.
+fn box_of(output: &WalkOutput, id: NodeId) -> (Option<Color>, Color, Color) {
+    let rect = edge(output, id).rect;
+    let mut quads = output.scene.primitives.iter().filter_map(|p| match p {
+        Primitive::Quad(quad) => Some(quad),
+        _ => None,
+    });
+    let inside = quads
+        .clone()
+        // A fifth of the line reaches under it between two pixels.
+        .find(|q| {
+            let less = rect.size.width - q.rect.size.width;
+            q.stroke.is_none() && less > 1.0 && less <= 2.0
+        })
+        .map(|q| q.fill);
+    let quad = quads.find(|q| q.stroke.is_some() && q.rect == rect);
+    let quad = quad.expect("a border");
+    (inside, quad.fill, quad.stroke.unwrap().color)
+}
+
+/// What a browser shows of `top` over `bottom`.
+fn css_over(top: Color, bottom: Color) -> [f32; 3] {
+    let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+    [
+        mix(top.r, bottom.r),
+        mix(top.g, bottom.g),
+        mix(top.b, bottom.b),
+    ]
+}
+
+#[track_caller]
+fn assert_bytes(got: [f32; 3], want: [f32; 3], at: &str) {
+    for (got, want) in got.into_iter().zip(want) {
+        assert!((got - want).abs() * 255.0 <= 1.0, "{at}: {got} != {want}");
+    }
+}
+
+#[test]
+fn a_translucent_idle_border_of_an_outline_button_lies_over_the_page() {
+    for disabled in [false, true] {
+        for space in [BlendSpace::SrgbDirect, BlendSpace::Linear] {
+            let button = sized("Go", ButtonVariant::Outline, false).disabled(disabled);
+            let mut app = on_muted(button);
+            (app.theme, app.space) = (WgpuTheme::dark(), space);
+            let id = app.button("Go");
+            let (inside, fill, border) = box_of(&app.walk(false).0, id);
+            let at = format!("disabled={disabled} {space:?}");
+            assert!(inside.is_some() && fill.a == 0.0, "{at}");
+            // Without a layer in linear light the colour is faded already.
+            if disabled && space == BlendSpace::Linear {
+                let page = app.theme.tokens.muted;
+                let paint = button::colors("outline", true, false, false).idle.border;
+                let mut css = recipe_color(paint, &app.theme.tokens);
+                css.a *= button::DISABLED_OPACITY;
+                assert_bytes([border.r, border.g, border.b], css_over(css, page), &at);
+            }
+
+            // An opaque border stays on one quad with its fill.
+            app.theme = WgpuTheme::light();
+            let (inside, _, border) = box_of(&app.walk(false).0, id);
+            assert!(inside.is_none() && border.a == 1.0, "{at}");
+        }
+    }
+}
+
+#[test]
+fn the_ring_lies_under_the_border_only_where_the_fill_is_opaque() {
+    let spread = button::FOCUS_WIDTH as f32;
+    for (variant, opaque) in [
+        (ButtonVariant::Secondary, true),
+        (ButtonVariant::Destructive, false),
+        (ButtonVariant::Ghost, false),
+    ] {
+        for invalid in [false, true] {
+            let mut app = on_muted(sized("Go", variant, false).invalid(invalid));
+            app.theme = WgpuTheme::dark();
+            let id = app.button("Go");
+            app.focused = (!invalid).then_some(id);
+            let output = app.walk(false).0;
+            let edge = edge(&output, id);
+            let (_, radius, ring, width) = edge.ring.expect("a ring");
+            let at = format!("{variant:?} invalid={invalid}");
+            assert_eq!(width, spread + f32::from(u8::from(opaque)), "{at}");
+            let border = output.scene.primitives.iter().position(
+                |p| matches!(p, Primitive::Quad(q) if q.rect == edge.rect && q.stroke.is_some()),
+            );
+            let border = border.expect("a border");
+            assert_eq!(ring < border, opaque, "{at}");
+            let corner = match &output.scene.primitives[border] {
+                Primitive::Quad(quad) => quad.corner_radii.top_left,
+                _ => unreachable!(),
+            };
+            assert_eq!(radius, corner + spread, "{at}");
+            // The focus border is opaque and hides the ring under it.
+            if opaque && !invalid {
+                let Primitive::Quad(quad) = &output.scene.primitives[border] else {
+                    unreachable!()
+                };
+                let got = quad.stroke.unwrap().color;
+                let paint = button::colors("secondary", true, false, false).focus_border;
+                let want = recipe_color(paint, &app.theme.tokens);
+                assert_bytes([got.r, got.g, got.b], [want.r, want.g, want.b], &at);
+            }
+        }
+    }
+    // A segment of a Button Group keeps its ring outside.
+    let segment = |label| sized(label, ButtonVariant::Secondary, false);
+    let group = ButtonGroup::new()
+        .child(segment("Bad").invalid(true))
+        .child(segment("Next"));
+    let mut app = Warm::new(Mikui::new().child(group));
+    let id = app.button("Bad");
+    let output = app.walk(false).0;
+    assert_eq!(edge(&output, id).ring.expect("a ring").3, spread);
+}
+
+#[test]
+fn a_disabled_invalid_ring_is_faded_once_in_each_way_of_drawing() {
+    for variant in [ButtonVariant::Secondary, ButtonVariant::Destructive] {
+        for (layers, space) in [
+            (true, BlendSpace::SrgbDirect),
+            (true, BlendSpace::Linear),
+            (false, BlendSpace::SrgbDirect),
+            (false, BlendSpace::Linear),
+        ] {
+            let mut app = on_muted(sized("Go", variant, false).invalid(true).disabled(true));
+            (app.layers, app.space) = (layers, space);
+            let id = app.button("Go");
+            let output = app.walk(false).0;
+            let (color, _, at, _) = edge(&output, id).ring.expect("a ring");
+            // The opacity the scene still applies to the ring.
+            let mut open = Vec::new();
+            for primitive in &output.scene.primitives[..at] {
+                match primitive {
+                    Primitive::PushTransform(t) => open.push(t.opacity),
+                    Primitive::PushLayer(_) => open.push(button::DISABLED_OPACITY),
+                    Primitive::PopTransform | Primitive::PopLayer => {
+                        open.pop();
+                    }
+                    _ => {}
+                }
+            }
+            let page = app.theme.tokens.muted;
+            let name = if variant == ButtonVariant::Secondary {
+                "secondary"
+            } else {
+                "destructive"
+            };
+            let paint = button::colors(name, false, false, false).invalid_ring;
+            let mut css = recipe_color(paint, &app.theme.tokens);
+            css.a *= button::DISABLED_OPACITY;
+            // A linear target blends the colour painted in linear light, and
+            // the opacity in encoded sRGB.
+            let ring = if space == BlendSpace::SrgbDirect {
+                css_over(color, page)
+            } else {
+                linear_over(color, page)
+            };
+            let faded: f32 = open.iter().product();
+            let seen = css_over(
+                Color::from_srgb(ring[0], ring[1], ring[2]).with_alpha(faded),
+                page,
+            );
+            let at = format!("{variant:?} layers={layers} {space:?}");
+            assert_bytes(seen, css_over(css, page), &at);
+        }
+    }
+}
+
+/// What a linear target shows of `top` over `bottom`.
+fn linear_over(top: Color, bottom: Color) -> [f32; 3] {
+    let decode = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let encode = |c: f32| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let mix = |t: f32, b: f32| encode(decode(t) * top.a + decode(b) * (1.0 - top.a));
+    [
+        mix(top.r, bottom.r),
+        mix(top.g, bottom.g),
+        mix(top.b, bottom.b),
+    ]
+}
+
+#[test]
+fn a_disabled_invalid_segment_keeps_the_ring_it_had() {
+    let segment = |label| sized(label, ButtonVariant::Secondary, false);
+    let group = ButtonGroup::new()
+        .child(segment("Bad").invalid(true).disabled(true))
+        .child(segment("Next"));
+    let mut app = Warm::new(Mikui::new().child(group));
+    app.space = BlendSpace::Linear;
+    let id = app.button("Bad");
+    let got = edge(&app.walk(false).0, id).ring.expect("a ring").0;
+    let paint = button::colors("secondary", false, false, false).invalid_ring;
+    let raw = recipe_color(paint, &app.theme.tokens);
+    let page = app.theme.tokens.surface.with_alpha(1.0);
+    assert_ink(got, disabled_dim(raw, page, page, app.space), "segment");
 }

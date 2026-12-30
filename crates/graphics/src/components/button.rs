@@ -697,7 +697,20 @@ pub(crate) fn emit_focus_ring_with_radii(
     radii: CornerRadii,
     color: Color,
 ) {
-    emit_ring(scene, rect, radii, FOCUS_RING_HALO_WIDTH_PX, color);
+    emit_halo(scene, rect, radii, 0.0, color);
+}
+
+/// The focus or invalid halo, which also reaches `under` px inward, below a
+/// border that is painted after it.
+pub(crate) fn emit_halo(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    under: f32,
+    color: Color,
+) {
+    let outset = FOCUS_RING_HALO_WIDTH_PX;
+    emit_outset(scene, rect, radii, outset, outset + under, color);
 }
 
 /// A CSS `box-shadow: 0 0 0 width color` around a box with `radii`.
@@ -708,14 +721,26 @@ pub(crate) fn emit_ring(
     width: f32,
     color: Color,
 ) {
+    emit_outset(scene, rect, radii, width, width, color);
+}
+
+/// A stroke of `width` whose outer edge is `outset` outside `rect`.
+fn emit_outset(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    outset: f32,
+    width: f32,
+    color: Color,
+) {
     scene.quad(Quad {
-        rect: rect.expand(width),
+        rect: rect.expand(outset),
         fill: Color::TRANSPARENT,
         corner_radii: CornerRadii {
-            top_left: radii.top_left + width,
-            top_right: radii.top_right + width,
-            bottom_left: radii.bottom_left + width,
-            bottom_right: radii.bottom_right + width,
+            top_left: radii.top_left + outset,
+            top_right: radii.top_right + outset,
+            bottom_left: radii.bottom_left + outset,
+            bottom_right: radii.bottom_right + outset,
         },
         stroke: Some(Stroke { color, width }),
     });

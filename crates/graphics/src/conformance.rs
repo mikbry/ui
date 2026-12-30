@@ -158,15 +158,16 @@ use mikui_runtime::snapshot::{
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
-use crate::components::BlendSpace;
+use crate::components::{disabled_dim, BlendSpace};
 use crate::theme::{ButtonSize, WgpuTheme};
 use crate::types::Color;
 use crate::walker::{
-    button_colors, button_invalid, button_open, card_ambient_background, field_foreground,
-    map_button_variant, resolve_card_colors, resolve_text_color,
+    border_over_ring, button_colors, button_invalid, button_open, card_ambient_background,
+    field_foreground, map_button_variant, resolve_card_colors, resolve_text_color,
     resolve_text_field_placeholder_color, resolve_text_field_style, seed_ambient_background,
-    seed_ambient_foreground, text_font_size_px, view_ambient_background, view_ambient_foreground,
-    ButtonColorInput, TextFieldStyleInput, WgpuLeafMeasure,
+    seed_ambient_foreground, sized_invalid_border, sized_invalid_ring, solid_fill,
+    text_font_size_px, view_ambient_background, view_ambient_foreground, ButtonColorInput,
+    TextFieldStyleInput, WgpuLeafMeasure,
 };
 
 /// Opt-in live interaction state for [`conformance_snapshot`] (#589) — see
@@ -362,7 +363,10 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             let grouped = ctx.tree.get(node.id).is_some_and(|node| {
                 mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some()
             });
-            let (style, fill, border, text, ..) = button_colors(
+            let open = button_open(ctx.tree, None, node.id);
+            let invalid = matches!(ctx.tree.get(node.id).map(|node| &node.kind),
+                Some(NodeKind::Button(button)) if button_invalid(ctx.tree, node.id, button));
+            let (style, fill, mut border, text, base_fill, ..) = button_colors(
                 ctx.theme,
                 theme_variant,
                 ButtonSize::Default,
@@ -377,10 +381,44 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                 },
                 grouped,
                 sized,
-                button_open(ctx.tree, None, node.id),
-                matches!(ctx.tree.get(node.id).map(|node| &node.kind),
-                    Some(NodeKind::Button(button)) if button_invalid(ctx.tree, node.id, button)),
+                open,
+                invalid,
             );
+            // The border of an invalid button lies over its ring where the fill
+            // is opaque. A segment of a Button Group keeps its own.
+            let joined = ctx.tree.get(node.id).is_some_and(|node| {
+                node.parent
+                    .and_then(|id| ctx.tree.get(id))
+                    .is_some_and(|parent| {
+                        matches!(&parent.kind, NodeKind::View(view) if view.button_group.is_some())
+                            && parent.children.len() > 1
+                    })
+            });
+            let name = variant.as_str();
+            let link = sized.is_some_and(|(link, _)| link);
+            if invalid
+                && !grouped
+                && !joined
+                && solid_fill(
+                    ctx.theme,
+                    name,
+                    link,
+                    open,
+                    base_fill,
+                    saved_background,
+                    ctx.interaction.blend_space,
+                )
+            {
+                border = border_over_ring(
+                    sized_invalid_border(ctx.theme, name, link),
+                    sized_invalid_ring(ctx.theme, name, link),
+                    saved_background,
+                );
+                if *disabled {
+                    let space = ctx.interaction.blend_space;
+                    border = disabled_dim(border, saved_background, saved_background, space);
+                }
+            }
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(fill)),
                 border: Some(to_rgba(border)),
