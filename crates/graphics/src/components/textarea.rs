@@ -35,13 +35,11 @@
 //! caller-adjustable state, which this v1 does not model. Known,
 //! documented gap, not a target for this round's fix.
 
-use crate::components::text_field::{composing_spans, glyph_offsets};
+use crate::components::text_field::{composing_spans, field_label, line_left};
 use crate::editor_line::EditorLine;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
-use mikui_text::{FontId, TextSystem};
-
-use super::label;
+use mikui_text::{bidi::BaseDirection, FontId, TextSystem};
 
 /// Default box width — chosen to match `components::text_field`'s own
 /// unstated single-line default sizing order of magnitude, wide enough
@@ -134,6 +132,58 @@ pub fn scroll_offset_x(caret_x: Option<f32>, visible_width_px: f32, caret_width_
             caret_x + caret_width_px - visible_width_px
         }
         _ => 0.0,
+    }
+}
+
+/// The painted caret's width.
+const CARET_WIDTH_PX: f32 = 1.5;
+
+/// How far every line moves to keep the caret in view: left for a
+/// left-to-right box, right for a right-to-left one. `value` is what is
+/// painted; `None` is an unfocused box.
+pub(crate) fn caret_scroll_x(
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    text_style: &TextStyle,
+    value: &str,
+    caret: Option<usize>,
+    text_rect: Rect,
+) -> f32 {
+    let Some(caret) = caret else {
+        return 0.0;
+    };
+    let caret = caret.min(value.len());
+    let start = value[..caret].rfind('\n').map_or(0, |at| at + 1);
+    let line = value[start..].split('\n').next().unwrap_or("");
+    let line = EditorLine::measure(text_system, line, font_id, text_style);
+    let x = line.x(caret - start);
+    let width = text_rect.size.width;
+    // How far the caret is from the side the line starts at. At the far left
+    // of a right-to-left line its width is inside the box already.
+    if text_style.base_direction == BaseDirection::Rtl {
+        scroll_offset_x(Some(line.width() - x), width, 0.0)
+    } else {
+        scroll_offset_x(Some(x), width, CARET_WIDTH_PX)
+    }
+}
+
+/// Where a line of `width` starts, scrolled by [`caret_scroll_x`].
+pub(crate) fn line_origin_x(text_rect: Rect, width: f32, base: BaseDirection, scroll: f32) -> f32 {
+    let left = line_left(text_rect, width, base);
+    if base == BaseDirection::Rtl {
+        left + scroll
+    } else {
+        left - scroll
+    }
+}
+
+/// `x` of a mark `width` wide. At the right edge of a right-to-left line the
+/// clip would hide it.
+fn mark_x(text_rect: Rect, x: f32, width: f32, base: BaseDirection) -> f32 {
+    if base == BaseDirection::Rtl {
+        x.min(text_rect.width_end() - width)
+    } else {
+        x
     }
 }
 
@@ -231,25 +281,17 @@ pub(crate) fn textarea_composing(
         color: style.text_color,
         ..style.text_style
     };
-    const CARET_WIDTH_PX: f32 = 1.5;
-
     let lines: Vec<&str> = value.split('\n').collect();
     let caret_line_and_column = caret.map(|caret| line_and_column(value, caret));
     let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
     let scroll_offset_y = scroll_offset_y(value, caret, visible_rows, line_height);
-
-    // The caret's own real pixel x within its own line — `None` only
-    // for an unfocused box (`caret_line_and_column` itself `None`),
-    // same contract `scroll_offset_y` already has; a caret on an empty
-    // line still resolves to `Some(0.0)` via `glyph_offsets`' own
-    // single-entry `vec![0.0]` for empty text.
-    let caret_x = caret_line_and_column.and_then(|(line_index, column)| {
-        let line = lines.get(line_index).copied().unwrap_or("");
-        glyph_offsets(text_system, line, font_id, &text_style)
-            .get(column)
-            .copied()
-    });
-    let scroll_offset_x = scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
+    let scroll_x = caret_scroll_x(text_system, font_id, &text_style, value, caret, text_rect);
+    let base = text_style.base_direction;
+    // The left of a line on screen, and its width.
+    let place = |line: &str| {
+        let width = EditorLine::measure(text_system, line, font_id, &text_style).width();
+        (line_origin_x(text_rect, width, base, scroll_x), width)
+    };
 
     scene.push_clip(text_rect);
 
@@ -268,16 +310,23 @@ pub(crate) fn textarea_composing(
         // it visually. `WIDTH_RECOVERY_EPSILON_PX` guards the exact-fit
         // case from `f32` rounding landing a hair under the real width
         // and triggering ellipsis anyway.
-        let real_line_width = EditorLine::measure(text_system, line, font_id, &text_style).width()
-            + mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
+        let (left, width) = place(line);
+        let rect_width =
+            (width + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(text_rect.size.width);
+        // A right-to-left line is painted from its right end.
+        let x = if base == BaseDirection::Rtl {
+            left + width - rect_width
+        } else {
+            left
+        };
         let line_rect = Rect::new(
             Point::new(
-                text_rect.origin.x - scroll_offset_x,
+                x,
                 text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y,
             ),
-            Size::new(real_line_width.max(text_rect.size.width), line_height),
+            Size::new(rect_width, line_height),
         );
-        label(scene, line_rect, line.to_string(), text_style);
+        field_label(scene, rect, line_rect, line, text_style, width);
     }
 
     if let Some((start, end)) = composing {
@@ -289,17 +338,19 @@ pub(crate) fn textarea_composing(
             // An empty composition still marks its place.
             if from < to || (start == end && from == to) {
                 let range = (from - line_start, to - line_start);
+                let (origin, _) = place(line);
                 for (left, right) in composing_spans(text_system, line, font_id, &text_style, range)
                 {
+                    let width = (right - left).max(text_style.font_size_px * 0.125);
                     scene.quad(Quad {
                         rect: Rect::new(
                             Point::new(
-                                text_rect.origin.x + left - scroll_offset_x,
+                                mark_x(text_rect, origin + left, width, base),
                                 text_rect.origin.y + (line_index + 1) as f32 * line_height
                                     - scroll_offset_y
                                     - 1.0,
                             ),
-                            Size::new((right - left).max(text_style.font_size_px * 0.125), 1.0),
+                            Size::new(width, 1.0),
                         ),
                         fill: style.caret_color,
                         corner_radii: CornerRadii::all(0.0),
@@ -312,8 +363,12 @@ pub(crate) fn textarea_composing(
     }
 
     let mut caret_rect = None;
-    if let Some(((line_index, _), caret_x)) = caret_line_and_column.zip(caret_x) {
-        let caret_screen_x = text_rect.origin.x + caret_x - scroll_offset_x;
+    if let Some((caret, (line_index, _))) = caret.zip(caret_line_and_column) {
+        let line = lines.get(line_index).copied().unwrap_or("");
+        let start = byte_offset_for_line_and_column(value, line_index, 0);
+        let x = EditorLine::measure(text_system, line, font_id, &text_style)
+            .x(caret.min(value.len()) - start);
+        let caret_screen_x = mark_x(text_rect, place(line).0 + x, CARET_WIDTH_PX, base);
         let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
         let painted = Rect::new(
             Point::new(caret_screen_x, caret_y),
@@ -338,6 +393,7 @@ pub(crate) fn textarea_composing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::text_field::glyph_offsets;
     use crate::theme::WgpuTheme;
     use crate::types::{Primitive, Size};
 

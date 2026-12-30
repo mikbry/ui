@@ -1281,22 +1281,23 @@ pub fn textarea_caret_hit_for_viewport(
     };
     let line_index = line_index.min(line_count.saturating_sub(1));
 
-    let caret_line_and_column =
-        focused.then(|| crate::components::textarea_line_and_column(&value, caret));
-    let caret_x = caret_line_and_column.and_then(|(caret_line, caret_column)| {
-        let line = lines.get(caret_line).copied().unwrap_or("");
-        crate::components::glyph_offsets(text_system, line, font_id, &text_style)
-            .get(caret_column)
-            .copied()
-    });
-    const CARET_WIDTH_PX: f32 = 1.5;
-    let scroll_offset_x =
-        crate::components::textarea_scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
-
+    let scroll_x = crate::components::textarea_caret_scroll_x(
+        text_system,
+        font_id,
+        &text_style,
+        &value,
+        focused.then_some(caret),
+        text_rect,
+    );
     let line = lines.get(line_index).copied().unwrap_or("");
-    let target_x = x - text_rect.origin.x + scroll_offset_x;
-    let in_line = crate::editor_line::EditorLine::measure(text_system, line, font_id, &text_style)
-        .caret_at(target_x);
+    let line = crate::editor_line::EditorLine::measure(text_system, line, font_id, &text_style);
+    let left = crate::components::line_origin_x(
+        text_rect,
+        line.width(),
+        text_style.base_direction,
+        scroll_x,
+    );
+    let in_line = line.caret_at(x - left);
     let line_start = crate::components::byte_offset_for_line_and_column(&value, line_index, 0);
     let caret = line_start + in_line;
     Some((node_id, caret))

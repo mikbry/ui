@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mikui_core::components::{InputGroup, InputGroupAlign, Mikui, TextField, View};
+use mikui_core::components::{
+    textarea, InputGroup, InputGroupAlign, Mikui, TextField, Textarea, View,
+};
+use mikui_core::headless::TextareaEditState;
 use mikui_runtime::{Direction, NodeId, NodeKind, TextFieldKind};
 use mikui_text::bidi::BaseDirection;
 use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextSystem};
@@ -16,7 +19,8 @@ use crate::components::word_range_at;
 use crate::theme::WgpuTheme;
 use crate::types::{Primitive, Rect, Size, Text};
 use crate::{
-    text_field_caret_hit, text_field_word_click_hit, BlendSpace, Scene, WgpuRendererRegistry,
+    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport, BlendSpace,
+    Scene, WgpuRendererRegistry,
 };
 
 const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
@@ -448,4 +452,290 @@ fn the_platforms_caret_follows_a_right_to_left_line_in_a_scaled_view() {
         );
         near(platform.position[0] as f32, caret.origin.x * 2.0);
     }
+}
+
+/// A right-to-left Textarea, driven as [`Field`] drives a single line.
+struct Area(Field);
+
+impl Area {
+    fn within(core: Mikui) -> Self {
+        let mut system = CompositeTextSystem::new();
+        let font = system.register_sfnt_face(Arc::from(LATO), 0).unwrap();
+        let id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .unwrap()
+            .id;
+        Self(Field {
+            system,
+            font,
+            core,
+            id,
+        })
+    }
+
+    fn of(direction: Direction, area: Textarea) -> Self {
+        Self::within(Mikui::new().child(View::new().direction(direction).child(area)))
+    }
+
+    fn rtl(value: &str) -> Self {
+        Self::of(Direction::Rtl, Textarea::new(value))
+    }
+
+    fn value(&self) -> String {
+        match &self.0.core.tree().get(self.0.id).unwrap().kind {
+            NodeKind::Custom { props, .. } => props["value"].as_str().unwrap().to_owned(),
+            _ => unreachable!(),
+        }
+    }
+
+    fn at(&mut self, caret: usize) -> Painted {
+        let value = self.value();
+        let id = self.0.id;
+        let tree = self.0.core.tree_mut();
+        tree.focus_text_field(id);
+        textarea::edit(tree, id, |state| {
+            *state = TextareaEditState::from_parts(value, caret, None)
+        });
+        self.0.walk()
+    }
+
+    fn caret(&mut self, at: usize) -> Rect {
+        let caret = self.at(at).paint.caret_rect.unwrap();
+        assert!(
+            caret.size.width > 1.0,
+            "the clip hides the caret: {caret:?}"
+        );
+        caret
+    }
+
+    fn hit(&self, painted: &Painted, x: f32, y: f32) -> usize {
+        textarea_caret_hit_for_viewport(
+            self.0.core.tree(),
+            &painted.out.hit_tests,
+            &self.0.system,
+            self.0.font,
+            &WgpuTheme::default(),
+            Some(self.0.id),
+            x,
+            y,
+            WIDTH,
+        )
+        .unwrap()
+        .1
+    }
+
+    /// Every caret position is found again by a click where it shows.
+    fn round_trip(&mut self) {
+        let value = self.value();
+        for at in boundaries(&value) {
+            let caret = self.caret(at);
+            let painted = self.at(at);
+            // A click on the caret's left edge: a clamped caret stands a
+            // little left of its position.
+            let found = self.hit(&painted, caret.origin.x, caret.origin.y + 2.0);
+            let again = self.caret(found);
+            assert_eq!(again.origin.y, caret.origin.y, "{at} of {value:?}");
+            near(again.origin.x, caret.origin.x);
+        }
+    }
+}
+
+/// The caret is 1.5px wide, and stays inside the box at its right edge.
+const CARET: f32 = 1.5;
+
+/// Each line stands at the right edge in `shown` order, with the caret at its
+/// two ends.
+fn check_area(mut area: Area, shown: &[&str]) {
+    let value = area.value();
+    let painted = area.at(value.len());
+    assert_eq!(painted.paint.text.base_direction, BaseDirection::Rtl);
+    let (_, right) = ends(painted.paint.text_rect);
+    let lines: Vec<&Text> = texts(&painted.scene)
+        .into_iter()
+        .filter(|text| value.split('\n').any(|line| line == text.content))
+        .collect();
+    assert_eq!(lines.len(), shown.len());
+    let mut start = 0;
+    let mut above = None;
+    for ((line, text), shown) in value.split('\n').zip(lines).zip(shown) {
+        let glyphs = area.0.glyphs(text);
+        assert_eq!(order(&glyphs), *shown);
+        near(glyphs.last().unwrap().2, right);
+        let first = area.caret(start);
+        near(first.origin.x, right - CARET);
+        near(area.caret(start + line.len()).origin.x, glyphs[0].1);
+        assert!(above.is_none_or(|above| first.origin.y > above));
+        above = Some(first.origin.y);
+        start += line.len() + 1;
+    }
+    area.round_trip();
+}
+
+const TWO: &str = "sk-...\nשלום";
+
+#[test]
+fn a_right_to_left_textarea_paints_each_line_at_the_right() {
+    check_area(Area::rtl(TWO), &["...-sk", "םולש"]);
+    check_area(Area::rtl("+33 12\nab "), &["12 33+", " ab"]);
+}
+
+#[test]
+fn a_textarea_in_a_group_is_right_to_left() {
+    let group = InputGroup::textarea(Textarea::new(TWO));
+    let core = Mikui::new().child(View::new().direction(Direction::Rtl).child(group));
+    check_area(Area::within(core), &["...-sk", "םולש"]);
+}
+
+#[test]
+fn an_empty_textarea_has_its_caret_and_placeholder_at_the_right() {
+    for placeholder in ["Type here.", HEBREW] {
+        let mut area = Area::of(Direction::Rtl, Textarea::new("").placeholder(placeholder));
+        let painted = area.at(0);
+        let (_, right) = ends(painted.paint.text_rect);
+        near(area.caret(0).origin.x, right - CARET);
+        let glyphs = area.0.glyphs(texts(&painted.scene).last().unwrap());
+        near(glyphs.last().unwrap().2, right);
+        assert_eq!(
+            area.hit(&painted, right - 40.0, painted.paint.text_rect.origin.y),
+            0
+        );
+    }
+}
+
+#[test]
+fn up_and_down_keep_the_column_of_a_right_to_left_textarea() {
+    let value = "שלום עולם\nשלום עולם";
+    let mut area = Area::rtl(value);
+    let second = value.find('\n').unwrap() + 1;
+    let column = "של".len();
+    let from = area.caret(column);
+    let mut state = TextareaEditState::from_parts(value, column, None);
+    state.move_down(false);
+    assert_eq!(state.caret(), second + column);
+    let below = area.caret(state.caret());
+    near(below.origin.x, from.origin.x);
+    assert!(below.origin.y > from.origin.y);
+    state.move_up(false);
+    assert_eq!(state.caret(), column);
+}
+
+#[test]
+fn clicks_on_two_lines_select_across_them() {
+    let mut area = Area::rtl(TWO);
+    let (from, to) = (area.caret(3), area.caret(TWO.len()));
+    let painted = area.at(0);
+    let anchor = area.hit(&painted, from.origin.x, from.origin.y + 2.0);
+    let caret = area.hit(&painted, to.origin.x, to.origin.y + 2.0);
+    assert_eq!((anchor, caret), (3, TWO.len()));
+}
+
+#[test]
+fn a_long_line_of_a_textarea_runs_out_of_the_left_side() {
+    let value = format!("ab\n{LONG}");
+    let mut area = Area::rtl(&value);
+    let painted = area.at(value.len());
+    let (left, right) = ends(painted.paint.text_rect);
+    near(area.caret(value.len()).origin.x, left);
+    // The box scrolled: every line moved right by as much.
+    let painted = area.at(value.len());
+    let lines = texts(&painted.scene);
+    let long = area.0.glyphs(lines.last().unwrap());
+    assert_eq!(order(&long), LONG);
+    near(long[0].1, left);
+    assert!(long.last().unwrap().2 > right);
+    assert!(area.0.glyphs(lines[lines.len() - 2])[0].1 > right - 40.0);
+    // At the start of the long line the box is not scrolled.
+    near(area.caret(3).origin.x, right - CARET);
+    for at in [3, value.len() - 1, value.len()] {
+        let caret = area.caret(at);
+        let painted = area.at(at);
+        assert_eq!(area.hit(&painted, caret.origin.x, caret.origin.y + 2.0), at);
+    }
+}
+
+#[test]
+fn a_textarea_underlines_its_composing_text_from_the_right() {
+    let mut area = Area::rtl(HEBREW);
+    let (end, start) = (area.caret(0), area.caret("שלום".len()));
+    let painted = area.at(0);
+    let mut scene = Scene::new(Size::new(WIDTH, 400.0));
+    let tree = area.0.core.tree();
+    let style = super::input_group::area_style(
+        tree,
+        tree.get(area.0.id).unwrap(),
+        &WgpuTheme::default(),
+        WIDTH,
+        WgpuTheme::default().input(true),
+    );
+    crate::components::textarea_composing(
+        &mut scene,
+        painted.out.hit_tests[0].rect,
+        HEBREW,
+        None,
+        style.text_style.line_height_px,
+        &style,
+        &area.0.system,
+        area.0.font,
+        Some((0, "שלום".len())),
+        true,
+    );
+    let underlines: Vec<Rect> = scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::Quad(quad) if quad.rect.size.height == 1.0 => Some(quad.rect),
+            _ => None,
+        })
+        .collect();
+    let left = underlines
+        .iter()
+        .map(|r| r.origin.x)
+        .fold(f32::MAX, f32::min);
+    let right = underlines
+        .iter()
+        .map(|r| r.width_end())
+        .fold(f32::MIN, f32::max);
+    let text = *texts(&scene).last().unwrap();
+    let glyphs = area.0.glyphs(text);
+    near(right, glyphs.last().unwrap().2);
+    near(left, start.origin.x);
+    near(
+        underlines.iter().map(|r| r.size.width).sum(),
+        end.origin.x + CARET - start.origin.x,
+    );
+}
+
+#[test]
+fn a_left_to_right_page_keeps_a_textarea_left_to_right() {
+    let mut area = Area::of(Direction::Ltr, Textarea::new("שלום 12"));
+    let painted = area.at(0);
+    assert_eq!(painted.paint.text.base_direction, BaseDirection::Ltr);
+    let (left, _) = ends(painted.paint.text_rect);
+    near(
+        area.0.glyphs(texts(&painted.scene).last().unwrap())[0].1,
+        left,
+    );
+}
+
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+#[test]
+fn a_textarea_of_a_font_of_the_system_has_its_caret_where_the_text_is() {
+    let long = "שלום ".repeat(12);
+    let value = format!("ab שלום\n{long}");
+    let mut area = Area::rtl(&value);
+    (area.0.system, area.0.font) = crate::editor_line_tests::scripted();
+    let painted = area.at("ab שלום".len());
+    let (_, right) = ends(painted.paint.text_rect);
+    let first = texts(&painted.scene)
+        .into_iter()
+        .find(|text| text.content == "ab שלום")
+        .unwrap();
+    let glyphs = area.0.glyphs(first);
+    near(glyphs.iter().map(|g| g.2).fold(f32::MIN, f32::max), right);
+    near(area.caret(0).origin.x, right - CARET);
+    let left = painted.paint.text_rect.origin.x;
+    near(area.caret(value.len()).origin.x, left);
+    area.round_trip();
 }

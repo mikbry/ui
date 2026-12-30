@@ -173,6 +173,7 @@ impl<'a> EditorLine<'a> {
 
 /// x before each character of `text`, and after the last. See
 /// [`EditorLine::measure`].
+#[cfg(test)]
 pub(crate) fn glyph_offsets(
     text_system: &dyn TextSystem,
     text: &str,

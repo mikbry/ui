@@ -33,6 +33,7 @@ use mikui_text::bidi::BaseDirection;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
+#[cfg(test)]
 pub(crate) use crate::editor_line::glyph_offsets;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: CornerRadii) {

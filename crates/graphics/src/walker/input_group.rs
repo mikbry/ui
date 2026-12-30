@@ -61,20 +61,18 @@ fn group_fade(tree: &AppTree, node: &Node) -> f32 {
     }
 }
 
-/// The base direction of a single-line field's text: the page's, but a
+/// The base direction of a field's or a Textarea's text: the page's, but a
 /// telephone number reads left to right. `Auto` for what has no text of its own.
 pub(crate) fn text_direction(tree: &AppTree, node: &Node) -> BaseDirection {
-    match &node.kind {
-        NodeKind::TextField(f) if f.kind != TextFieldKind::File => {
-            if f.kind != TextFieldKind::Tel
-                && tree.direction(node.id) == mikui_runtime::Direction::Rtl
-            {
-                BaseDirection::Rtl
-            } else {
-                BaseDirection::Ltr
-            }
-        }
-        _ => BaseDirection::Auto,
+    let telephone = match &node.kind {
+        NodeKind::TextField(f) if f.kind != TextFieldKind::File => f.kind == TextFieldKind::Tel,
+        NodeKind::Custom { type_name, .. } if type_name == "textarea" => false,
+        _ => return BaseDirection::Auto,
+    };
+    if !telephone && tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+        BaseDirection::Rtl
+    } else {
+        BaseDirection::Ltr
     }
 }
 
@@ -151,6 +149,7 @@ pub(crate) fn area_style(
 ) -> InputStyle {
     style.text_style = theme.input_for_viewport(false, viewport).text_style;
     own_text(tree, node, viewport, &mut style.text_style);
+    style.text_style.base_direction = text_direction(tree, node);
     if slot_parent(tree, node).is_some() {
         style = editor_style(tree, node, viewport, style);
         // A short explicit height (`h-8`) cannot spend 12px on each edge and

@@ -229,20 +229,19 @@ pub(crate) use slider::{paint_slider, retained_geometry as slider_geometry};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
 pub(crate) use text_field::{
-    byte_index_for_char, field_label, glyph_offsets, line_spec, nearest_caret_column,
-    text_field_with_edges,
+    byte_index_for_char, field_label, line_spec, nearest_caret_column, text_field_with_edges,
 };
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
 #[cfg(target_os = "macos")]
 pub(crate) use text_field::{line_left, shown_x};
-pub(crate) use textarea::line_and_column as textarea_line_and_column;
 pub(crate) use textarea::textarea_composing;
 pub use textarea::{
     byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
     scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
+pub(crate) use textarea::{caret_scroll_x as textarea_caret_scroll_x, line_origin_x};
 #[cfg(native_shell)]
 pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};
