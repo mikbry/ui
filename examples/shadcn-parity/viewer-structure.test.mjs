@@ -1102,6 +1102,15 @@ test('a radio that the canvas lacks is named, where it names the other ones', ()
   assert.deepEqual(presence(found.findings), ['choice "Choice 100" is missing']);
 });
 
+test('a wrapper is not missing where the canvas names another one under its control', () => {
+  const group = (x, width) => control('group', x, { width, height: 32 });
+  const drawn = [[text('Framework', 20)], [control('select', 0, { label: 'Framework', width: 200, height: 32 })], { canvas: true }];
+  const found = compare([[text('Framework', 20)], [group(0, 200), group(168, 24)]], drawn);
+  assert.ok(found.notCompared.some(({ reason }) => reason === role('select', 'group')));
+  assert.deepEqual(presence(found.findings), []);
+  assert.deepEqual(found.notCompared.filter(({ reason }) => /wrapper/.test(reason)), [{ reason: 'a "group" wrapper has no partner', count: 1 }]);
+});
+
 test('the differences that nobody sees have a heading of their own', () => {
   const table = structureSection([{
     component: 'pagination', example: 'demo', renderer: 'dom', theme: 'light', state: 'rest', findings: [],

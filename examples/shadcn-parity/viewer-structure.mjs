@@ -749,7 +749,10 @@ function pairControls(reference, pane, texts, canvas, notCompared, unnamed, know
     for (const kind of new Set(left.map(c => c.kind))) {
       if (!found.has(kind)) notCompared(`the ${i ? 'reference' : 'pane'} names no "${kind}" part`);
     }
-    list.push(...left.filter(c => found.has(c.kind)));
+    for (const c of left.filter(c => found.has(c.kind))) {
+      if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
+      else list.push(c);
+    }
     for (const c of alone[i].filter(c => !paired.has(c))) {
       if (WRAPPERS.has(c.kind)) notCompared(`a "${c.kind}" wrapper has no partner`);
       else if (INTERACTIVE.has(c.kind)) list.push(c);
