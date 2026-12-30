@@ -7317,12 +7317,30 @@ fn apply_inline_button_style(
     style.set_property("--button-hover-decoration", decoration)?;
     for (scheme, dark) in [("light", false), ("dark", true)] {
         let colors = button::colors(variant.as_str(), dark, true, link);
+        // These variables name the page's foreground where the colour is
+        // inherited.
+        let own = |paint: button::ButtonPaint| {
+            let text = match paint.text {
+                mikui_style::element::Inheritable::Own(color) => color,
+                mikui_style::element::Inheritable::Inherited => {
+                    mikui_style::recipe::Token::Foreground.into()
+                }
+            };
+            (paint.fill, text, paint.border)
+        };
+        let [idle, hover, expanded, expanded_hover] = [
+            colors.idle,
+            colors.hover,
+            colors.expanded,
+            colors.expanded_hover,
+        ]
+        .map(own);
         for (name, color) in [
-            ("fill", colors.idle.fill),
-            ("text", colors.idle.text),
-            ("border", colors.idle.border),
-            ("hover-fill", colors.hover.fill),
-            ("hover-text", colors.hover.text),
+            ("fill", idle.0),
+            ("text", idle.1),
+            ("border", idle.2),
+            ("hover-fill", hover.0),
+            ("hover-text", hover.1),
             ("focus-border", colors.focus_border),
             ("focus-ring", colors.focus_ring),
         ] {
@@ -7331,11 +7349,8 @@ fn apply_inline_button_style(
         // The stylesheet falls back to the idle and hover paint, so an open
         // button says its own only where one of the two differs. It has one
         // paint for both: the one at rest.
-        let differs = colors.expanded != colors.idle || colors.expanded_hover != colors.hover;
-        for (name, color) in [
-            ("expanded-fill", colors.expanded.fill),
-            ("expanded-text", colors.expanded.text),
-        ] {
+        let differs = expanded != idle || expanded_hover != hover;
+        for (name, color) in [("expanded-fill", expanded.0), ("expanded-text", expanded.1)] {
             let property = format!("--button-{scheme}-{name}");
             if differs {
                 recipe::set_color(&style, &property, color, dark)?;

@@ -179,7 +179,8 @@ pub const DESCRIPTION_LINK: (
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonPaint {
     pub fill: Color,
-    pub text: Color,
+    /// `Inherited`: the text colour around the button.
+    pub text: Inheritable<Color>,
     pub border: Color,
 }
 
@@ -196,6 +197,15 @@ pub struct ButtonColors {
 }
 
 pub const ACTIVE_OFFSET: u32 = measured::root_translation(false, true).y.px as u32;
+/// How far a pressed button moves down. One with a popup does not.
+pub const fn press_offset(popup: bool, link: bool) -> f32 {
+    if link {
+        measured_link::root_translation(popup, true).y.px
+    } else {
+        measured::root_translation(popup, true).y.px
+    }
+}
+
 pub const DISABLED_OPACITY: f32 = measured::root_opacity(true);
 pub const FOCUS_WIDTH: u32 = measured::root_shadows(Variant::Default, false, true)[0].spread as u32;
 pub const UNDERLINE_OFFSET: u32 = match measured::root_underline_offset(Variant::Link) {
@@ -216,12 +226,10 @@ fn themed(paint: Paint, dark: bool) -> Color {
     }
 }
 
-fn text(paint: Inheritable<Paint>, dark: bool) -> Color {
+fn text(paint: Inheritable<Paint>, dark: bool) -> Inheritable<Color> {
     match paint {
-        Inheritable::Own(paint) => themed(paint, dark),
-        // Outline and ghost at rest take the text colour around them; the
-        // renderers do not say that yet.
-        Inheritable::Inherited => Foreground.into(),
+        Inheritable::Own(paint) => Inheritable::Own(themed(paint, dark)),
+        Inheritable::Inherited => Inheritable::Inherited,
     }
 }
 
@@ -268,10 +276,10 @@ pub fn colors(variant: &str, dark: bool, inline: bool, link: bool) -> ButtonColo
     // A link in a line of text is no measured thing: its text colours are
     // kept here by hand.
     if inline && variant == "link" {
-        colors.idle.text = MutedForeground.into();
-        colors.hover.text = Foreground.into();
-        colors.expanded.text = MutedForeground.into();
-        colors.expanded_hover.text = Foreground.into();
+        colors.idle.text = Inheritable::Own(MutedForeground.into());
+        colors.hover.text = Inheritable::Own(Foreground.into());
+        colors.expanded.text = Inheritable::Own(MutedForeground.into());
+        colors.expanded_hover.text = Inheritable::Own(Foreground.into());
         colors.underline_on_hover = false;
     }
     colors

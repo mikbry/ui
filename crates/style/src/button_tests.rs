@@ -95,8 +95,8 @@ fn every_state_colour_is_the_measured_one() {
                     "{at}"
                 );
                 let ink = match measured::root_text_color(variant, expanded, hover) {
-                    Inheritable::Own(paint) => themed(paint, dark),
-                    Inheritable::Inherited => Foreground.into(),
+                    Inheritable::Own(paint) => Inheritable::Own(themed(paint, dark)),
+                    Inheritable::Inherited => Inheritable::Inherited,
                 };
                 assert_eq!(paint.text, ink, "{at}");
                 assert_eq!(
@@ -173,8 +173,8 @@ fn the_inline_values_are_kept_by_hand() {
     );
     for dark in [false, true] {
         let inline = colors("link", dark, true, false);
-        assert_eq!(inline.idle.text, MutedForeground.into());
-        assert_eq!(inline.hover.text, Foreground.into());
+        assert_eq!(inline.idle.text, Inheritable::Own(MutedForeground.into()));
+        assert_eq!(inline.hover.text, Inheritable::Own(Foreground.into()));
         assert_eq!(inline.idle.fill, Color::Transparent);
         assert_eq!(inline.hover.fill, Color::Transparent);
         assert!(!inline.underline_on_hover);
@@ -282,8 +282,8 @@ fn every_link_state_colour_is_the_measured_one() {
                     "{at}"
                 );
                 let ink = match measured_link::root_text_color(variant, expanded, hover) {
-                    Inheritable::Own(paint) => themed(paint, dark),
-                    Inheritable::Inherited => Foreground.into(),
+                    Inheritable::Own(paint) => Inheritable::Own(themed(paint, dark)),
+                    Inheritable::Inherited => Inheritable::Inherited,
                 };
                 assert_eq!(paint.text, ink, "{at}");
                 assert_eq!(

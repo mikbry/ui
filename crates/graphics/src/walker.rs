@@ -119,7 +119,7 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
-use mikui_style::element::Paragraph;
+use mikui_style::element::{Inheritable, Paragraph};
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
@@ -4203,15 +4203,16 @@ fn walk_app_tree_inner_with_snapshot(
         &mut scroll_viewports,
         &mut stats.raised,
     );
-    if let Some(end) = options.armed_node.and_then(|id| {
+    if let Some((end, offset)) = options.armed_node.and_then(|id| {
         let NodeKind::Button(button) = &tree.get(id)?.kind else {
             return None;
         };
-        (!button.disabled)
-            .then_some(tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)?)
+        let link = button.details.as_ref().is_some_and(|d| d.href.is_some());
+        let end = tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)?;
+        (!button.disabled).then(|| (end, press_offset(tree, id, link)))
     }) {
         // Move the passive contents by the same visual offset as their button.
-        let shift = mikui_layout::Point::new(0.0, mikui_style::button::ACTIVE_OFFSET as f32);
+        let shift = mikui_layout::Point::new(0.0, offset);
         layout_result.translate(end.child, shift);
         for id in subtree_node_ids(tree, end.child, false) {
             layout_result.translate(id, shift);
@@ -5653,6 +5654,20 @@ fn is_invalid_field(tree: &AppTree, id: NodeId) -> bool {
     )
 }
 
+/// An invalid `Field` colours what has no colour of its own.
+pub(crate) fn field_foreground(
+    tree: &AppTree,
+    id: NodeId,
+    theme: &WgpuTheme,
+    inherited: Color,
+) -> Color {
+    if is_invalid_field(tree, id) {
+        theme.tokens.destructive
+    } else {
+        inherited
+    }
+}
+
 /// Whether `id` is inside an invalid `Field`, whose colour a control's own
 /// text takes, as the reference's inherits `text-destructive`.
 pub(crate) fn in_invalid_field(tree: &AppTree, id: NodeId) -> bool {
@@ -6204,12 +6219,7 @@ fn render_view(
     } else if let Some((_, foreground)) = bubble {
         foreground
     } else {
-        // An invalid `Field` colours what has no colour of its own.
-        let inherited = if is_invalid_field(tree, node.id) {
-            ctx.theme.tokens.destructive
-        } else {
-            ctx.current_foreground
-        };
+        let inherited = field_foreground(tree, node.id, ctx.theme, ctx.current_foreground);
         view_ambient_foreground(style, ctx.theme, inherited)
     };
 
@@ -8277,14 +8287,30 @@ pub(crate) fn button_open(
             .is_some_and(|state| state.expanded == Some(true))
 }
 
+/// Whether the DOM writes `aria-haspopup` on this button, open or not: as a
+/// part says, on the trigger of an overlay that does not open on hover, and on
+/// the trigger of a Popover.
+pub(crate) fn button_popup(tree: &AppTree, id: NodeId) -> bool {
+    use mikui_core::components::{overlay, popover};
+    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(id)
+        .is_some_and(|all| all.0.iter().any(|(name, _)| *name == "aria-haspopup"))
+        || (overlay::is_trigger(tree, id) && !overlay::hover_anchor(tree, id))
+        || popover::Parts::for_trigger(tree, id).is_some()
+}
+
+fn press_offset(tree: &AppTree, id: NodeId, link: bool) -> f32 {
+    mikui_style::button::press_offset(button_popup(tree, id), link)
+}
+
 pub(crate) fn button_colors(
     theme: &WgpuTheme,
     variant: ThemeButtonVariant,
     size: ButtonSize,
     input: ButtonColorInput<'_>,
     grouped: bool,
-    // `Some` for a sized button, saying whether it is a link.
-    sized: Option<bool>,
+    // `Some` for a sized button: whether it is a link, and the text colour
+    // around it.
+    sized: Option<(bool, Color)>,
     expanded: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
@@ -8297,7 +8323,7 @@ pub(crate) fn button_colors(
     // `composite_over` below rather than assuming one.
     let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
-    if let Some(link) = sized {
+    if let Some((link, around)) = sized {
         let variant = match variant {
             ThemeButtonVariant::Default => "primary",
             ThemeButtonVariant::Secondary => "secondary",
@@ -8319,6 +8345,13 @@ pub(crate) fn button_colors(
             crate::theme::recipe_color(light, tokens)
                 .lerp(crate::theme::recipe_color(dark, tokens), mix)
         };
+        let text = |light, dark| {
+            let own = |paint| match paint {
+                Inheritable::Own(paint) => crate::theme::recipe_color(paint, tokens),
+                Inheritable::Inherited => around,
+            };
+            own(light).lerp(own(dark), mix)
+        };
         let fill = |light, dark| {
             let paint = resolve(light, dark);
             if variant == "destructive" {
@@ -8333,11 +8366,11 @@ pub(crate) fn button_colors(
         // Keep application-level overrides for the primary idle appearance.
         if variant != "primary" {
             style.idle_fill = fill(light.idle.fill, dark.idle.fill);
-            style.idle_label = resolve(light.idle.text, dark.idle.text);
+            style.idle_label = text(light.idle.text, dark.idle.text);
         }
         style.active_fill = fill(light.hover.fill, dark.hover.fill);
         if variant != "primary" {
-            style.active_label = resolve(light.hover.text, dark.hover.text);
+            style.active_label = text(light.hover.text, dark.hover.text);
         }
         style.idle_stroke = border(light.idle.border, dark.idle.border);
         style.active_stroke = border(light.hover.border, dark.hover.border);
@@ -8709,7 +8742,7 @@ fn render_button(
             blend_space: ctx.blend_space,
         },
         grouped,
-        sized.is_some().then_some(link),
+        sized.is_some().then_some((link, ctx.current_foreground)),
         open,
     );
     if let Some(parts) = &sized {
@@ -8856,7 +8889,7 @@ fn render_button(
     let hit_rect = rect;
     let mut rect = rect;
     if !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id) {
-        rect.origin.y += mikui_style::button::ACTIVE_OFFSET as f32;
+        rect.origin.y += press_offset(ctx.tree, node.id, link);
     }
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
@@ -8990,7 +9023,10 @@ fn render_button(
             } else {
                 colors.idle
             };
-            crate::theme::recipe_color(paint.text, &theme.tokens)
+            match paint.text {
+                Inheritable::Own(paint) => crate::theme::recipe_color(paint, &theme.tokens),
+                Inheritable::Inherited => text_color,
+            }
         } else {
             text_color
         };

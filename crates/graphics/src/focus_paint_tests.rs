@@ -1025,7 +1025,7 @@ fn resting_colours(
         crate::theme::ButtonSize::Default,
         input,
         false,
-        Some(false),
+        Some((false, theme.tokens.surface_foreground)),
         false,
     );
     (colours.1, colours.2)

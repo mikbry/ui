@@ -1409,7 +1409,9 @@ pub mod builtins {
                     blend_space: ctx.blend_space,
                 },
                 false,
-                props["panel_size"].is_string().then_some(false),
+                props["panel_size"]
+                    .is_string()
+                    .then_some((false, ctx.current_foreground)),
                 crate::walker::button_open(ctx.tree, None, node.id),
             );
             // With no idle border, or with the focus one, the fill stops
