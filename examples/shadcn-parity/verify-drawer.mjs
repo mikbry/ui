@@ -15,7 +15,12 @@ async function verify(cdp, host) {
     { type, x, y, button:'left', buttons, clickCount:1 });
   const settle = () => delay(ref ? 580 : 125);
   async function size(width, height=900) {
+    // The page hears of its new size later than the browser takes it: a click
+    // before that goes to where a control was.
+    await read(`window.sized = innerWidth===${width} && innerHeight===${height} ? null : new Promise(done =>
+      addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(done)), {once:true})); 0`);
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
+    await read('window.sized?.then(() => 0)');
     await settle();
   }
   async function click(target) {
