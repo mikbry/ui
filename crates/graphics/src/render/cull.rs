@@ -117,7 +117,7 @@ pub(super) use text::{InkBoxes, TextCull};
 mod text {
     use std::collections::HashMap;
 
-    use mikui_text::FontRegistryRevision;
+    use mikui_text::{bidi::BaseDirection, FontRegistryRevision};
 
     use super::*;
     use crate::slug_text::{layout_text, HiddenText};
@@ -131,6 +131,7 @@ mod text {
         sizes: [u32; 4],
         align: TextAlign,
         weight: FontWeight,
+        base_direction: BaseDirection,
     }
 
     impl Shape {
@@ -146,6 +147,7 @@ mod text {
                 .map(f32::to_bits),
                 align: text.style.align,
                 weight: text.style.weight,
+                base_direction: text.style.base_direction,
             }
         }
     }
