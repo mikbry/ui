@@ -475,7 +475,7 @@ one, and every report shows the removals.
 
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Switch, Select, the choice card of a Switch or
-Checkbox and Slider are measured. A viewer example that uses one needs no stand-in entry, and
+Checkbox and Slider are measured; Button is measured and not yet drawn from it. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -595,6 +595,16 @@ group does; blended in linear light, the partly covered pixels of its text fade
 more slowly. A disabled Switch changed from code fades but is not compared, as
 the canvas page cannot disable one. A change of theme is painted at once.
 
+- `inheritable` gives each listed property a value to set on the parent alone:
+  where the part follows it, the cell says `inherit`, and Rust says
+  `Inheritable::Inherited`.
+- A colour that is a mix of two variables is stored with both and the share.
+- `on` on a part replaces selectors of the spec's `on`, for a part inside the
+  element that carries them.
+- `sources` on a part, with `radius`, also writes the factor and cap of the
+  theme's radius to Rust.
+- `"rendered": false` also keeps the DOM rules out of the stylesheet: they are
+  built, and not written.
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
   pointer away). Each instance and state is opened afresh with the pointer and
@@ -622,6 +632,34 @@ the canvas page cannot disable one. A change of theme is painted at once.
 
 With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
 itself scrolls.
+
+### Button
+
+Three specs on one specimens page, so that no property is a full cross product.
+`button` holds the look of each variant and state, `button-size` the measures of
+each size, and `button-group` the corners, border widths and drawing order
+inside a Button Group. A few sizes measured under other variants agreed with the
+first two combined. Nothing draws from them yet.
+
+The DOM rules will select `.btn[data-size]:not([data-size=inline])`, a link
+drawn as a button too: a button without a size keeps the theme's own metrics,
+and `inline` has no counterpart in the reference.
+
+In a Button Group, `button-size` and `button-group` both give a radius and
+border widths, at equal specificity: `button-group` wins, so its rules come
+after. An only child has the theme's full radius at every size. The other
+places were measured at the default size; that a smaller size has the full
+radius there too is read from the classes.
+
+What the reference does:
+
+- Outline and ghost set no text colour at rest.
+- A held press moves a button down 1 px, except one with a popup.
+- A disabled button takes no pointer.
+- The fill ends inside the border (`background-clip: padding-box`), so the
+  transparent border of most variants shows the page.
+- Button Group has no right to left variation: its corners are physical, so in
+  a right to left page the first button is rounded on its left, inner side.
 
 ### Slider
 

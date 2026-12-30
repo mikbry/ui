@@ -1231,7 +1231,7 @@ jobs:
             case "$component" in
               select-list) part=1 ;;
               slider | switch) part=2 ;;
-              select-motion) part=3 ;;
+              select-motion | button) part=3 ;;
               select-trigger) part=4 ;;
               *) part=5 ;;
             esac
