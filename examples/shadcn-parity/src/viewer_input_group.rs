@@ -281,7 +281,6 @@ fn custom() -> FieldGroup {
     column().content(
         InputGroup::textarea(
             Textarea::new("")
-                .class("parity-plain-placeholder")
                 .autosize(true)
                 .accessible_name("Autoresize textarea")
                 .placeholder("Autoresize textarea..."),

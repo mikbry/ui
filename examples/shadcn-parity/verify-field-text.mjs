@@ -21,7 +21,7 @@ const RECORD = new URL('./measured/shadcn-nova/input-text.json', import.meta.url
 // ours is right to left on purpose.
 const OWN_RTL = (component, entry) => component === 'combobox' && entry.example === 'rtl' && entry.chips;
 // The reference's textarea there takes half the text colour for its placeholder.
-// No public API sets a placeholder colour on the canvas, so ours stays grey.
+// No public API sets a placeholder colour, so ours stays grey.
 const OWN_PLACEHOLDER = (component, entry) => component === 'input-group' && entry.example === 'custom';
 
 const args = process.argv.slice(2);
@@ -292,13 +292,18 @@ function differences(component, pane, theirs, ours) {
   };
   // A file input shows the browser's own text.
   const file = theirs.type === 'file';
+  const placeholderColor = (want, got) => {
+    if (!OWN_PLACEHOLDER(component, theirs)) check('placeholder color', want, got);
+    else if (sameColor(want, got)) out.push(['placeholder color', 'the admitted difference', 'none: remove the exception']);
+  };
   if (pane === 'dom') {
     for (const name of ['size', 'weight', 'line', 'color']) check(name, theirs[name], ours[name]);
     if (!OWN_RTL(component, theirs)) check('direction', theirs.direction, ours.direction);
     if (theirs.caret && ours.caret && !file) check('caret', theirs.caret, ours.caret);
     if (theirs.placeholder && ours.placeholder && !file) {
-      for (const name of ['size', 'weight', 'color', 'opacity'])
+      for (const name of ['size', 'weight', 'opacity'])
         check('placeholder ' + name, theirs.placeholder[name], ours.placeholder[name]);
+      placeholderColor(theirs.placeholder.color, ours.placeholder.color);
     } else if (!file) check('placeholder', !!theirs.placeholder, !!ours.placeholder);
     return out;
   }
@@ -316,9 +321,7 @@ function differences(component, pane, theirs, ours) {
     else {
       check('placeholder size', want.size, got.size);
       check('placeholder weight', want.weight, got.weight);
-      const colors = [faded(want.color, want.opacity * theirs.fade), faded(bytes(got.color), fade)];
-      if (!OWN_PLACEHOLDER(component, theirs)) check('placeholder color', ...colors);
-      else if (sameColor(...colors)) out.push(['placeholder color', 'the admitted difference', 'none: remove the exception']);
+      placeholderColor(faded(want.color, want.opacity * theirs.fade), faded(bytes(got.color), fade));
     }
   }
   return out;

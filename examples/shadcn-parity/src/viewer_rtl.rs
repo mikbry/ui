@@ -182,6 +182,13 @@ pub(super) fn localized<C: Component + 'static>(render: impl FnOnce(&str) -> C) 
     localized_with_query(render, str::to_owned)
 }
 
+/// `child` at its own width in the middle of the row, as the page centres it.
+pub(super) fn centered(child: impl Component + 'static) -> View {
+    View::new()
+        .class("w-full flex flex-col items-center")
+        .child(child)
+}
+
 pub(super) fn localized_with_query<C: Component + 'static>(
     render: impl FnOnce(&str) -> C,
     update_query: impl Fn(&str) -> String + 'static,

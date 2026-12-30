@@ -11,7 +11,7 @@ use super::{
     viewer_button::button,
     viewer_icons::{document, INFO},
     viewer_rows::Rows,
-    viewer_rtl::localized,
+    viewer_rtl::{centered, localized},
 };
 
 fn input(id: &str, placeholder: &str, kind: TextFieldKind) -> TextField {
@@ -250,9 +250,7 @@ fn rtl() -> View {
             "he" => ("מפתח API", "מפתח ה-API שלך מוצפן ונשמר בצורה מאובטחת."),
             _ => ("مفتاح API", "مفتاح API الخاص بك مشفر ومخزن بأمان."),
         };
-        View::new()
-            .class("w-full flex flex-col items-center")
-            .child(api_key("input-rtl-api-key", label, description))
+        centered(api_key("input-rtl-api-key", label, description))
     })
 }
 

@@ -13,7 +13,5 @@
    (`src/viewer_browser_widths.rs`). */
 .browser-field-width { max-width: var(--browser-field-narrow); }
 @media (width >= 48rem) { .browser-field-width { max-width: var(--browser-field-wide); } }
-/* Input Group examples with a class of their own in the reference: a mono
-   textarea, and a plain one whose placeholder is half the text colour. */
+/* A class of its own in the reference's Input Group example: a mono textarea. */
 .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
-.parity-plain-placeholder::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); }

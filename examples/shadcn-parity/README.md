@@ -700,7 +700,7 @@ node verify-field-text.mjs [component...] [--pane dom|gpu] [--record]
 
 Two differences are accepted, each for one example. The reference's chips input
 of `combobox` `rtl` computes left to right, because that example sets no `dir`
-around it. The canvas placeholder of `input-group` `custom` stays grey where the
+around it. The placeholder of `input-group` `custom` stays grey where the
 reference takes half the text colour: no public API sets it.
 
 ## Measured components (#1367)
