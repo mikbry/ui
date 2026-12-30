@@ -330,7 +330,11 @@ test('a structure that was not read is no pass', () => {
   assert.deepEqual(failed(structured(read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), [[entry, 'not read']]);
   assert.deepEqual(failed(structured(read('keyboard'), read('keyboard', [], { ...unread, example: '*', examples: ['rtl'] }))), []);
   const known = listed({ [entry]: { 'not read': { 'the state': 1 } } });
-  assert.deepEqual(structureOf(structured(read('keyboard', [keyboard])), known), { ok: true, problems: [], failures: [], better: [], unread: [entry] });
+  assert.deepEqual(structureOf(structured(read('keyboard', [], unread)), known), { ok: true, problems: [], failures: [], better: [], unread: [entry] });
+  // Once it is read, it is judged as any other.
+  assert.deepEqual(structureOf(structured(read('keyboard', [keyboard])), known).failures.map(f => [f.entry, f.property]), [[entry, keyboard.property]]);
+  const now = structureOf(structured(read('keyboard')), known);
+  assert.deepEqual([now.ok, now.better, now.unread], [true, [`${entry} not read: the state`], []]);
   assert.equal(structureOf(run([item(rest)], { registered, structure: [] })).ok, false);
   assert.equal(structureOf({ ...structured(), partial: ['structure'] }).ok, false);
   assert.equal(judgeStructure([rest], listed(), structured(), ['another adapter']).ok, false);

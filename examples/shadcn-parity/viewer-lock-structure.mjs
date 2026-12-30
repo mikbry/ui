@@ -103,7 +103,8 @@ const at = (wrong, entry, property, part) => own(own(own(wrong, entry) ?? {}, pr
 /**
  * Judges the protected entries of a full run against the list, part by part: a part
  * that was repaired makes no room for another. `problems` are
- * those of the run as a whole. A read that the list has as not read is not judged.
+ * those of the run as a whole. A read that the list has as not read is not judged while it is
+ * missing in the run too: once it is there, all that is wrong in it is new.
  */
 export function judgeStructure(protectedKeys, { wrong }, run, problems = []) {
   const all = [...problems];
@@ -111,7 +112,7 @@ export function judgeStructure(protectedKeys, { wrong }, run, problems = []) {
   if (!protectedKeys.length) all.push('the list protects nothing');
   if (all.length) return { ok: false, problems: all, failures: [], better: [], unread: [] };
   const found = wrongIn(run, protectedKeys);
-  const isUnread = entry => Boolean(own(wrong, entry)?.[NOT_READ]);
+  const isUnread = entry => Boolean(own(wrong, entry)?.[NOT_READ] && own(found, entry)?.[NOT_READ]);
   const unread = Object.keys(wrong).filter(isUnread).sort();
   const failures = each(sorted(found)).filter(([entry]) => !isUnread(entry))
     .map(([entry, property, part, { count, words }]) => ({ entry, property, part, known: at(wrong, entry, property, part) ?? 0, count, words }))
