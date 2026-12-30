@@ -1,8 +1,12 @@
 //! What the stylesheet's hand rules keep over the measured Button rules.
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{Button, Kbd, Mikui};
-use mikui_runtime::ButtonSize;
+use mikui_core::components::{
+    Breadcrumb, Button, ButtonGroup, DropdownMenu, Kbd, Mikui, TextField,
+};
+use mikui_core::components::{Field, Tooltip};
+use mikui_runtime::{ButtonSize, ButtonVariant, NodeKind};
+use mikui_style::recipe::{Color, Token};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use mikui_web::DEFAULT_COMPONENT_CSS;
@@ -380,4 +384,252 @@ fn no_rule_for_hover_or_press_applies_to_a_disabled_link() {
             }
         }
     }
+}
+
+/// A measured colour as the generated rules write it.
+fn written(color: Color) -> String {
+    match color {
+        Color::Token(Token::Destructive) => "var(--destructive)".into(),
+        Color::Tint(Token::Destructive, share) => format!(
+            "color-mix(in oklab, var(--destructive) {}%, transparent)",
+            share * 100.0
+        ),
+        other => panic!("an invalid Button has no {other:?}"),
+    }
+}
+
+const RED: &str = ":root { --destructive: rgb(200, 10, 20) }";
+const VARIANTS: [(ButtonVariant, &str); 6] = [
+    (ButtonVariant::Primary, "primary"),
+    (ButtonVariant::Secondary, "secondary"),
+    (ButtonVariant::Destructive, "destructive"),
+    (ButtonVariant::Outline, "outline"),
+    (ButtonVariant::Ghost, "ghost"),
+    (ButtonVariant::Link, "link"),
+];
+
+/// The Buttons of `ui`, rendered into `page`.
+fn render(page: &Page, ui: Mikui) -> Element {
+    let (tree, _) = ui.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = render_tree(&owner.borrow(), &document(), &registry, "", &owner).unwrap();
+    page.0.append_child(&wrapper).unwrap();
+    wrapper
+}
+
+/// The border and shadow the measured rules give an invalid Button here.
+fn invalid_look(page: &Page, name: &str, dark: bool, link: bool) -> (String, String) {
+    let colors = mikui_style::button::colors(name, dark, false, link);
+    let probe = document().create_element("div").unwrap();
+    probe
+        .set_attribute(
+            "style",
+            &format!(
+                "border: 1px solid {}; box-shadow: 0px 0px 0px {}px {}",
+                written(colors.invalid_border),
+                mikui_style::button::FOCUS_WIDTH,
+                written(colors.invalid_ring)
+            ),
+        )
+        .unwrap();
+    page.0.append_child(&probe).unwrap();
+    let look = (css(&probe, "border-top-color"), css(&probe, "box-shadow"));
+    probe.remove();
+    look
+}
+
+#[wasm_bindgen_test]
+fn an_invalid_button_has_the_measured_border_and_ring() {
+    for dark in [false, true] {
+        for (variant, name) in VARIANTS {
+            for link in [false, true] {
+                let page = Page::new("", &format!("{RED}{STILL}"));
+                page.0.set_class_name(if dark { "dark" } else { "" });
+                let make = |invalid| {
+                    let button = Button::new("Go")
+                        .variant(variant)
+                        .size(ButtonSize::Default)
+                        .invalid(invalid);
+                    if link {
+                        button.link("#x")
+                    } else {
+                        button
+                    }
+                };
+                let wrapper = render(&page, Mikui::new().child(make(true)).child(make(false)));
+                let both = wrapper.query_selector_all(".btn").unwrap();
+                let item = |at| both.item(at).unwrap().unchecked_into::<HtmlElement>();
+                let (invalid, valid) = (item(0), item(1));
+                let at = format!("dark={dark} {name} link={link}");
+                assert_eq!(
+                    invalid.get_attribute("aria-invalid").as_deref(),
+                    Some("true"),
+                    "{at}"
+                );
+                assert!(!valid.has_attribute("aria-invalid"), "{at}");
+                let (border, ring) = invalid_look(&page, name, dark, link);
+                for focused in [false, true] {
+                    if focused {
+                        invalid.focus().unwrap();
+                        assert!(invalid.matches(":focus-visible").unwrap(), "{at}");
+                    }
+                    assert_eq!(css(&invalid, "border-top-color"), border, "{at} {focused}");
+                    assert_eq!(css(&invalid, "box-shadow"), ring, "{at} {focused}");
+                }
+                assert_ne!(css(&valid, "box-shadow"), ring, "{at}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_owners_attributes_and_its_focus_border_leave_an_invalid_button_invalid() {
+    let page = Page::new("", &format!("{RED}{STILL}"));
+    let trigger = || {
+        Button::new("Go")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Default)
+            .title("Why")
+            .invalid(true)
+    };
+    let wrapper = render(
+        &page,
+        Mikui::new()
+            .child(DropdownMenu::new(trigger()))
+            .child(Tooltip::description(trigger(), "Help")),
+    );
+    let (border, ring) = invalid_look(&page, "outline", false, false);
+    let buttons = wrapper.query_selector_all("button.btn").unwrap();
+    assert_eq!(buttons.length(), 2);
+    for at in 0..2 {
+        let button: HtmlElement = buttons.item(at).unwrap().unchecked_into();
+        assert_eq!(
+            button.get_attribute("title").as_deref(),
+            Some("Why"),
+            "{at}"
+        );
+        assert_eq!(
+            button.get_attribute("aria-invalid").as_deref(),
+            Some("true"),
+            "{at}"
+        );
+        button.focus().unwrap();
+        assert!(button.matches(":focus-visible").unwrap(), "{at}");
+        assert_eq!(css(&button, "border-top-color"), border, "{at}");
+        assert_eq!(css(&button, "box-shadow"), ring, "{at}");
+    }
+    let menu: Element = buttons.item(0).unwrap().unchecked_into();
+    // The hand rule for a trigger whose focus border is the ring colour.
+    menu.set_attribute("data-focus-border", "ring").unwrap();
+    menu.unchecked_ref::<HtmlElement>().focus().unwrap();
+    assert!(menu.matches(":focus-visible").unwrap());
+    assert_eq!(css(&menu, "border-top-color"), border);
+}
+
+#[wasm_bindgen_test]
+fn an_inline_button_and_one_without_a_size_say_invalid_and_keep_their_look() {
+    let page = Page::new("", &format!("{RED}{STILL}"));
+    let make = |invalid| {
+        Mikui::new()
+            .child(Button::new("Go").invalid(invalid))
+            .child(Button::new("Go").size(ButtonSize::Inline).invalid(invalid))
+    };
+    let valid = render(&page, make(false));
+    let invalid = render(&page, make(true));
+    let read = |wrapper: &Element, at| {
+        let button: Element = wrapper
+            .query_selector_all(".btn")
+            .unwrap()
+            .item(at)
+            .unwrap()
+            .unchecked_into();
+        (
+            button.has_attribute("aria-invalid"),
+            css(&button, "border-top-color"),
+            css(&button, "box-shadow"),
+        )
+    };
+    for at in 0..2 {
+        let (says, border, shadow) = read(&invalid, at);
+        assert!(says, "{at}");
+        assert_eq!((false, border, shadow), read(&valid, at), "{at}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_live_update_keeps_what_a_button_says_about_itself() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let group = ButtonGroup::new()
+        .input(TextField::new("Ada"))
+        .child(Button::new("Keep").size(ButtonSize::Sm).invalid(true))
+        .child(Button::new("Plain").size(ButtonSize::Sm));
+    let mount = app.child(Field::new("Name", group)).mount().unwrap();
+    let find = |label: &str| {
+        let all = mount.root().query_selector_all(".btn").unwrap();
+        (0..all.length())
+            .map(|at| all.item(at).unwrap().unchecked_into::<Element>())
+            .find(|button| button.text_content().as_deref() == Some(label))
+            .unwrap()
+    };
+    let says = |label| find(label).get_attribute("aria-invalid");
+    let field = mount
+        .tree()
+        .nodes()
+        .find(|node| {
+            matches!(
+                mount.tree().field_slot(node.id),
+                Some(mikui_runtime::FieldSlot::Field { .. })
+            )
+        })
+        .unwrap()
+        .id;
+    for errors in [vec!["Required"], vec![]] {
+        mount.set_field_errors(field, errors).unwrap();
+        assert_eq!(says("Keep").as_deref(), Some("true"));
+        assert_eq!(says("Plain"), None);
+    }
+
+    let root = mount.tree().root();
+    for (label, invalid) in [("Added", true), ("Fine", false)] {
+        let button = Button::new(label).size(ButtonSize::Sm).invalid(invalid);
+        mount.insert_child(root, None, button).unwrap();
+        assert_eq!(says(label).as_deref(), invalid.then_some("true"), "{label}");
+    }
+    let added = mount
+        .tree()
+        .nodes()
+        .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == "Added"))
+        .unwrap()
+        .id;
+    mount.set_button_state(added, "Added", true).unwrap();
+    assert_eq!(says("Added").as_deref(), Some("true"));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_focused_invalid_breadcrumb_link_with_a_size_keeps_its_border_and_ring() {
+    let page = Page::new("", &format!("{RED}{STILL}"));
+    let link = Button::new("Docs")
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Default)
+        .link("#x")
+        .invalid(true);
+    let crumbs = Breadcrumb::list().control(link).page("Now");
+    let wrapper = render(&page, Mikui::new().child(crumbs));
+    let link: HtmlElement = wrapper
+        .query_selector("a.btn-link")
+        .unwrap()
+        .unwrap()
+        .unchecked_into();
+    let (border, ring) = invalid_look(&page, "link", false, true);
+    link.focus().unwrap();
+    assert!(link.matches(":focus-visible").unwrap());
+    assert_eq!(css(&link, "border-top-color"), border);
+    assert_eq!(css(&link, "box-shadow"), ring);
+    assert_eq!(css(&link, "outline-style"), "auto");
 }

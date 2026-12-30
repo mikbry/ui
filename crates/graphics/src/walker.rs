@@ -6256,22 +6256,21 @@ fn render_view(
         }
     }
 
-    // Paint the focused segment last so adjacent fills cannot cover its
-    // ring. Focus traversal still follows the tree. Cache the whole group,
+    // Paint an invalid segment late and the focused one last, so adjacent
+    // fills cannot cover its ring. Focus traversal still follows the tree. Cache the whole group,
     // since sibling changes affect a child's chrome without revising it.
     let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
     let mut paint_order;
     let mut children = node.children.as_slice();
     if grouped {
-        if let Some(index) = ctx.focused_node.and_then(|id| {
-            children
-                .iter()
-                .position(|&child| mikui_core::components::overlay::contains(tree, child, id))
-        }) {
-            paint_order = children.to_vec();
-            paint_order[index..].rotate_left(1);
-            children = &paint_order;
-        }
+        paint_order = children.to_vec();
+        paint_order.sort_by_cached_key(|&child| {
+            let focused = ctx
+                .focused_node
+                .is_some_and(|id| mikui_core::components::overlay::contains(tree, child, id));
+            (focused, holds_invalid_button(tree, child))
+        });
+        children = &paint_order;
     }
     let attachment_group = conversation::is_attachment_group(node);
     let clip = attachment_group
@@ -8228,6 +8227,38 @@ pub(crate) fn sized_focus_ring(
     ring(false).lerp(ring(true), theme.tokens.input_idle_fill_opacity)
 }
 
+/// The halo of an invalid button.
+pub(crate) fn sized_invalid_ring(theme: &WgpuTheme, variant: &str, link: bool) -> Color {
+    let ring = |dark| {
+        let paint = mikui_style::button::colors(variant, dark, false, link);
+        crate::theme::recipe_color(paint.invalid_ring, &theme.tokens)
+    };
+    ring(false).lerp(ring(true), theme.tokens.input_idle_fill_opacity)
+}
+
+/// Whether a button is drawn as invalid: it says so and has a measured look.
+pub(crate) fn button_invalid(
+    tree: &AppTree,
+    id: NodeId,
+    button: &mikui_runtime::ButtonProps,
+) -> bool {
+    attribute(tree, id, "aria-invalid") == Some("true")
+        && button.details.as_deref().is_some_and(|details| {
+            details.size != Some(mikui_runtime::ButtonSize::Inline)
+                && (details.size.is_some() || details.has_adornments())
+        })
+}
+
+fn holds_invalid_button(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id).is_some_and(|node| {
+        matches!(&node.kind, NodeKind::Button(button) if button_invalid(tree, id, button))
+            || node
+                .children
+                .iter()
+                .any(|&child| holds_invalid_button(tree, child))
+    })
+}
+
 /// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
 /// the current frame (#589, promoted from `render_button`'s own inline
 /// logic so `crate::conformance`'s ancestor-aware snapshot builder can
@@ -8271,7 +8302,7 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
-    button_colors(theme, variant, size, input, false, None, false)
+    button_colors(theme, variant, size, input, false, None, false, false)
 }
 
 /// Whether the DOM would say `aria-expanded="true"` on this button.
@@ -8302,6 +8333,7 @@ fn press_offset(tree: &AppTree, id: NodeId, link: bool) -> f32 {
     mikui_style::button::press_offset(button_popup(tree, id), link)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn button_colors(
     theme: &WgpuTheme,
     variant: ThemeButtonVariant,
@@ -8312,6 +8344,7 @@ pub(crate) fn button_colors(
     // around it.
     sized: Option<(bool, Color)>,
     expanded: bool,
+    invalid: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
@@ -8387,6 +8420,16 @@ pub(crate) fn button_colors(
         } else {
             resolve(light.focus_border, dark.focus_border)
         };
+        if invalid {
+            // Over the page like the one above, whatever the state.
+            let paint = resolve(light.invalid_border, dark.invalid_border);
+            let paint = if input.backdrop.a >= 1.0 {
+                crate::theme::srgb_over(paint, input.backdrop)
+            } else {
+                paint
+            };
+            (style.idle_stroke, style.active_stroke) = (paint, paint);
+        }
     }
     if grouped {
         style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
@@ -8720,6 +8763,7 @@ fn render_button(
     ) {
         parts.set_icon(icon.0);
     }
+    let invalid = button_invalid(ctx.tree, node.id, button);
     let (
         mut style,
         mut fill,
@@ -8744,6 +8788,7 @@ fn render_button(
         grouped,
         sized.is_some().then_some((link, ctx.current_foreground)),
         open,
+        invalid,
     );
     if let Some(parts) = &sized {
         style.corner_radius = parts.metrics.radius_px(theme.tokens.spacing.radius_relaxed);
@@ -8866,6 +8911,9 @@ fn render_button(
         if labelled {
             base_label = label_color;
         }
+        if invalid {
+            (stroke_color, base_stroke) = (style.idle_stroke, style.idle_stroke);
+        }
     }
     let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
     if inline {
@@ -8879,7 +8927,7 @@ fn render_button(
         && node
             .parent
             .is_some_and(|parent| data_slot(ctx.tree, parent) == Some("breadcrumb-item"));
-    if focused && sized.is_some() && !plain_link {
+    if focused && sized.is_some() && !plain_link && !invalid {
         stroke_color = if attribute(ctx.tree, node.id, "data-focus-border") == Some("ring") {
             theme.tokens.primary_ring
         } else {
@@ -9050,7 +9098,11 @@ fn render_button(
         // the compositor allocates, snapshots, and composites back) need
         // to grow; nothing about where the button's own chrome is drawn
         // does.
-        ctx.scene.push_layer(rect.union(label_rect));
+        let mut bounds = rect.union(label_rect);
+        if invalid {
+            bounds = bounds.union(rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX));
+        }
+        ctx.scene.push_layer(bounds);
     }
     if use_shader_group_opacity {
         ctx.scene.push_transform(NodeTransform {
@@ -9087,7 +9139,7 @@ fn render_button(
         && !grouped
         && !calendar_day
         && bubble.is_none()
-        && (base_stroke.a <= 0.0 || focused)
+        && (base_stroke.a <= 0.0 || focused || invalid)
     {
         crate::components::clipped_button_box(
             ctx.scene,
@@ -9114,9 +9166,6 @@ fn render_button(
     if chrome != rect {
         ctx.scene.pop_clip();
     }
-    if use_shader_group_opacity {
-        ctx.scene.pop_transform();
-    }
 
     // #388: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
     // threads its current node through `ctx.focused_node`, same pattern as
@@ -9129,6 +9178,17 @@ fn render_button(
     // (`WgpuApp::focus_order` checks `ButtonProps::disabled` directly), but
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
+    if invalid {
+        let ring = sized_invalid_ring(theme, button.variant.as_str(), link);
+        let under = ctx.current_background;
+        // Without a layer or group opacity, a disabled halo is faded here.
+        let ring = if button.disabled && !use_layer && !use_shader_group_opacity {
+            disabled_dim(ring, under, under, ctx.blend_space)
+        } else {
+            crate::components::halo_color(ring, under, ctx.blend_space)
+        };
+        crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
+    }
     if focused {
         let ring = if sized.is_some() {
             sized_focus_ring(theme, button.variant.as_str(), inline, link)
@@ -9138,9 +9198,12 @@ fn render_button(
         let ring = crate::components::halo_color(ring, ctx.current_background, ctx.blend_space);
         if plain_link {
             emit_link_outline(ctx.scene, rect, ring);
-        } else {
+        } else if !invalid {
             crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
         }
+    }
+    if use_shader_group_opacity {
+        ctx.scene.pop_transform();
     }
 
     if use_label_layer {

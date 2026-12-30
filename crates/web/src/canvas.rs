@@ -8335,7 +8335,13 @@ impl CanvasHandle {
                     .as_ref()
                     .and_then(|d| d.accessible_name.as_deref())
                     .unwrap_or(&button.label);
-                format!("Button: {label}")
+                if view_input::attribute_ref(app.core.tree(), node.id, "aria-invalid")
+                    == Some("true")
+                {
+                    format!("Invalid Button: {label}")
+                } else {
+                    format!("Button: {label}")
+                }
             }
             NodeKind::TextField(field) if field.invalid => {
                 format!("Invalid TextField: {}", field.placeholder)

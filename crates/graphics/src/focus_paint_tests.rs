@@ -1027,6 +1027,7 @@ fn resting_colours(
         false,
         Some((false, theme.tokens.surface_foreground)),
         false,
+        false,
     );
     (colours.1, colours.2)
 }

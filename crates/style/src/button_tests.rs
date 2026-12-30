@@ -339,3 +339,32 @@ fn a_pagination_link_keeps_the_values_of_a_button() {
         );
     }
 }
+
+/// The canvas draws one invalid look, focused or not.
+#[test]
+fn focus_leaves_the_measured_invalid_look_alone() {
+    use crate::measured::shadcn_nova::{button, button_link};
+    macro_rules! same {
+        ($spec:ident) => {
+            for variant in [
+                $spec::Variant::Default,
+                $spec::Variant::Outline,
+                $spec::Variant::Ghost,
+                $spec::Variant::Destructive,
+                $spec::Variant::Secondary,
+                $spec::Variant::Link,
+            ] {
+                assert_eq!(
+                    $spec::root_border_color(variant, true, false),
+                    $spec::root_border_color(variant, true, true)
+                );
+                assert_eq!(
+                    $spec::root_shadows(variant, true, false),
+                    $spec::root_shadows(variant, true, true)
+                );
+            }
+        };
+    }
+    same!(button);
+    same!(button_link);
+}

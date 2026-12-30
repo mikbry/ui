@@ -162,11 +162,11 @@ use crate::components::BlendSpace;
 use crate::theme::{ButtonSize, WgpuTheme};
 use crate::types::Color;
 use crate::walker::{
-    button_colors, button_open, card_ambient_background, field_foreground, map_button_variant,
-    resolve_card_colors, resolve_text_color, resolve_text_field_placeholder_color,
-    resolve_text_field_style, seed_ambient_background, seed_ambient_foreground, text_font_size_px,
-    view_ambient_background, view_ambient_foreground, ButtonColorInput, TextFieldStyleInput,
-    WgpuLeafMeasure,
+    button_colors, button_invalid, button_open, card_ambient_background, field_foreground,
+    map_button_variant, resolve_card_colors, resolve_text_color,
+    resolve_text_field_placeholder_color, resolve_text_field_style, seed_ambient_background,
+    seed_ambient_foreground, text_font_size_px, view_ambient_background, view_ambient_foreground,
+    ButtonColorInput, TextFieldStyleInput, WgpuLeafMeasure,
 };
 
 /// Opt-in live interaction state for [`conformance_snapshot`] (#589) — see
@@ -378,6 +378,8 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                 grouped,
                 sized,
                 button_open(ctx.tree, None, node.id),
+                matches!(ctx.tree.get(node.id).map(|node| &node.kind),
+                    Some(NodeKind::Button(button)) if button_invalid(ctx.tree, node.id, button)),
             );
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(fill)),

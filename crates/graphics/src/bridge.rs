@@ -1413,6 +1413,7 @@ pub mod builtins {
                     .is_string()
                     .then_some((false, ctx.current_foreground)),
                 crate::walker::button_open(ctx.tree, None, node.id),
+                false,
             );
             // With no idle border, or with the focus one, the fill stops
             // inside it.

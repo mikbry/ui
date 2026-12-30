@@ -190,6 +190,9 @@ pub struct ButtonColors {
     pub hover: ButtonPaint,
     pub focus_border: Color,
     pub focus_ring: Color,
+    /// Of a button that is invalid, focused or not.
+    pub invalid_border: Color,
+    pub invalid_ring: Color,
     /// While the button's popup or content is open.
     pub expanded: ButtonPaint,
     pub expanded_hover: ButtonPaint,
@@ -259,6 +262,8 @@ macro_rules! measured_colors {
             hover: paint(false, true),
             focus_border: themed($measured::root_border_color(variant, false, true), dark),
             focus_ring: themed($measured::root_shadows(variant, false, true)[0].color, dark),
+            invalid_border: themed($measured::root_border_color(variant, true, false), dark),
+            invalid_ring: themed($measured::root_shadows(variant, true, false)[0].color, dark),
             expanded: paint(true, false),
             expanded_hover: paint(true, true),
             underline_on_hover: $measured::root_underline(variant, true),

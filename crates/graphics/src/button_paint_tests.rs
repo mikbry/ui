@@ -13,8 +13,9 @@ use mikui_core::components::popover::{Parts, Popover, Popovers};
 use mikui_core::components::Mikui;
 use mikui_core::components::{element_command::ButtonState, overlay};
 use mikui_core::components::{
-    AlertDialog, AlertDialogSize, Button, ButtonIconPosition, Card, Component, Drawer,
-    DropdownMenu, HoverCard, Kbd, MenuEntry, Text, Tooltip, View,
+    AlertDialog, AlertDialogSize, Breadcrumb, Button, ButtonGroup, ButtonIconPosition, Card,
+    Collapsible, CollapsibleTrigger, Component, Drawer, DropdownMenu, HoverCard, Kbd, MenuEntry,
+    Text, Tooltip, View,
 };
 use mikui_runtime::snapshot::NodeSnapshot;
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -177,6 +178,9 @@ struct Warm {
     theme: WgpuTheme,
     hovered: Option<NodeId>,
     armed: Option<NodeId>,
+    focused: Option<NodeId>,
+    space: BlendSpace,
+    layers: bool,
 }
 
 impl Warm {
@@ -191,6 +195,9 @@ impl Warm {
             theme: WgpuTheme::light(),
             hovered: None,
             armed: None,
+            focused: None,
+            space: BlendSpace::SrgbDirect,
+            layers: false,
         }
     }
 
@@ -220,16 +227,16 @@ impl Warm {
             scroll_offsets: &offsets,
             hovered_node: self.hovered,
             armed_node: self.armed,
-            focused_node: None,
+            focused_node: self.focused,
             root_backdrop: None,
-            blend_space: crate::components::BlendSpace::SrgbDirect,
+            blend_space: self.space,
         };
         walk_app_tree_windowed_with_snapshot(
             self.core.tree_mut(),
             &self.registry,
             &options,
             cached.then_some(&mut self.cache),
-            false,
+            self.layers,
             WalkPaint {
                 popovers: Some(&self.popovers),
                 ..WalkPaint::default()
@@ -888,4 +895,400 @@ fn each_popup_trigger_stays_and_a_hover_trigger_moves() {
     assert_eq!(offset(tip, "Tip"), down);
     let card = Mikui::new().child(HoverCard::with_trigger(outline("Card")));
     assert_eq!(offset(card, "Card"), down);
+}
+
+const EVERY_VARIANT: [(ButtonVariant, &str); 6] = [
+    (ButtonVariant::Primary, "primary"),
+    (ButtonVariant::Secondary, "secondary"),
+    (ButtonVariant::Destructive, "destructive"),
+    (ButtonVariant::Outline, "outline"),
+    (ButtonVariant::Ghost, "ghost"),
+    (ButtonVariant::Link, "link"),
+];
+
+/// The border and halo of an invalid button over `page`, from the measured
+/// values of this theme.
+fn invalid_paint(
+    theme: &WgpuTheme,
+    dark: bool,
+    name: &str,
+    link: bool,
+    page: Color,
+    space: BlendSpace,
+) -> (Color, Color) {
+    let colors = button::colors(name, dark, false, link);
+    let border = recipe_color(colors.invalid_border, &theme.tokens);
+    let ring = recipe_color(colors.invalid_ring, &theme.tokens);
+    (
+        crate::theme::srgb_over(border, page),
+        crate::components::halo_color(ring, page, space),
+    )
+}
+
+/// What is painted of a button's border and halo, and where in the scene.
+#[derive(Debug)]
+struct Edge {
+    rect: Rect,
+    /// The colour of the border, and the fill of the quad that carries it.
+    border: Option<(Color, Color)>,
+    /// The halo: its colour, its corner and its place among the primitives.
+    ring: Option<(Color, f32, usize)>,
+}
+
+fn edge(output: &WalkOutput, id: NodeId) -> Edge {
+    edge_below(output, id, 0.0)
+}
+
+/// The same of a button that is drawn `down` below its place.
+fn edge_below(output: &WalkOutput, id: NodeId, down: f32) -> Edge {
+    let hit = output.hit_tests.iter().find(|hit| hit.node == id);
+    let mut rect = hit.expect("the button").rect;
+    rect.origin.y += down;
+    let mut found = Edge {
+        rect,
+        border: None,
+        ring: None,
+    };
+    let width = button::FOCUS_WIDTH as f32;
+    for (at, primitive) in output.scene.primitives.iter().enumerate() {
+        let Primitive::Quad(quad) = primitive else {
+            continue;
+        };
+        let Some(stroke) = quad.stroke else { continue };
+        if quad.rect == rect {
+            found.border = Some((stroke.color, quad.fill));
+        } else if quad.rect == rect.expand(width) && stroke.width == width {
+            found.ring = Some((stroke.color, quad.corner_radii.top_left, at));
+        }
+    }
+    found
+}
+
+/// One button in a muted container, so that the page under it is not the
+/// theme's own.
+fn on_muted(button: Button) -> Warm {
+    let container = View::new().class("bg-muted p-4").child(button);
+    Warm::new(Mikui::new().child(container))
+}
+
+#[track_caller]
+fn assert_invalid(edge: &Edge, border: Color, ring: Color, at: &str) {
+    let Some((stroke, fill)) = edge.border else {
+        panic!("{at}: no border in {edge:?}");
+    };
+    assert_ink(stroke, border, at);
+    // The border lies over the page: the fill stops inside it.
+    assert_eq!(fill.a, 0.0, "{at}");
+    assert_ink(edge.ring.expect("a halo").0, ring, at);
+}
+
+#[test]
+fn an_invalid_button_has_the_measured_border_and_halo_in_every_state() {
+    for (dark, theme) in [(false, WgpuTheme::light()), (true, WgpuTheme::dark())] {
+        for (variant, name) in EVERY_VARIANT {
+            for link in [false, true] {
+                let at = format!("dark={dark} {name} link={link}");
+                let mut app = on_muted(sized("Go", variant, link).invalid(true));
+                app.theme = theme;
+                let id = app.button("Go");
+                let (border, ring) = invalid_paint(
+                    &theme,
+                    dark,
+                    name,
+                    link,
+                    theme.tokens.muted,
+                    BlendSpace::SrgbDirect,
+                );
+                for state in ["idle", "hover", "press", "open", "focus", "focus ring"] {
+                    app.hovered = (state == "hover" || state == "press").then_some(id);
+                    app.armed = (state == "press").then_some(id);
+                    app.focused = state.starts_with("focus").then_some(id);
+                    let tree = app.core.tree_mut();
+                    if state == "open" {
+                        tree.set_presentation(
+                            id,
+                            ButtonState {
+                                controls: id,
+                                expanded: Some(true),
+                                pressed: None,
+                            },
+                        );
+                    } else {
+                        tree.clear_presentation::<ButtonState>(id);
+                    }
+                    if state == "focus ring" {
+                        tree.set_presentation(
+                            id,
+                            ElementAttributes(vec![
+                                ("aria-invalid", "true".into()),
+                                ("data-focus-border", "ring".into()),
+                            ]),
+                        );
+                    }
+                    let output = app.walk(false).0;
+                    let down = if state == "press" {
+                        button::press_offset(false, link)
+                    } else {
+                        0.0
+                    };
+                    let edge = edge_below(&output, id, down);
+                    assert_invalid(&edge, border, ring, &format!("{at} {state}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_measured_button_that_is_invalid_has_the_halo() {
+    for button in [
+        sized("Go", ButtonVariant::Outline, false),
+        sized("Go", ButtonVariant::Outline, false).invalid(false),
+        Button::new("Go").invalid(true),
+        Button::new("Go").size(ButtonSize::Inline).invalid(true),
+    ] {
+        let mut app = on_muted(button);
+        let id = app.button("Go");
+        let output = app.walk(false).0;
+        assert!(edge(&output, id).ring.is_none());
+    }
+    // Inside an invalid Field a Button takes the text colour and nothing else.
+    let mut app = places(|label| sized(label, ButtonVariant::Outline, false));
+    let output = app.walk(false).0;
+    let id = app.button(PLACES[2]);
+    assert!(edge(&output, id).ring.is_none());
+}
+
+#[test]
+fn a_disabled_invalid_button_fades_its_border_and_halo_with_it() {
+    for (dark, theme) in [(false, WgpuTheme::light()), (true, WgpuTheme::dark())] {
+        for (variant, name) in EVERY_VARIANT {
+            for (layers, space) in [
+                (true, BlendSpace::SrgbDirect),
+                (true, BlendSpace::Linear),
+                (false, BlendSpace::SrgbDirect),
+                (false, BlendSpace::Linear),
+            ] {
+                let at = format!("dark={dark} {name} layers={layers} {space:?}");
+                let mut app = on_muted(sized("Go", variant, false).invalid(true).disabled(true));
+                (app.theme, app.layers, app.space) = (theme, layers, space);
+                let id = app.button("Go");
+                let output = app.walk(false).0;
+                let edge = edge(&output, id);
+                let page = theme.tokens.muted;
+                let (border, ring) = invalid_paint(&theme, dark, name, false, page, space);
+                let halo = edge.ring.expect("a halo").2;
+                let before = &output.scene.primitives[..halo];
+                // An outline one gets a layer on an encoded target anyway.
+                let layered = layers
+                    || (space == BlendSpace::SrgbDirect && variant == ButtonVariant::Outline);
+                if layered {
+                    assert_invalid(&edge, border, ring, &at);
+                    let layer = before.iter().rev().find_map(|p| match p {
+                        Primitive::PushLayer(layer) => Some(layer.rect),
+                        _ => None,
+                    });
+                    let outer = edge.rect.expand(button::FOCUS_WIDTH as f32);
+                    assert_eq!(layer.expect("a layer").union(outer), layer.unwrap(), "{at}");
+                    assert!(!before.iter().any(|p| matches!(p, Primitive::PopLayer)));
+                } else if space == BlendSpace::SrgbDirect {
+                    assert_invalid(&edge, border, ring, &at);
+                    let open = before.iter().fold(None, |open, p| match p {
+                        Primitive::PushTransform(t) => Some(t.opacity),
+                        Primitive::PopTransform => None,
+                        _ => open,
+                    });
+                    assert_eq!(open, Some(button::DISABLED_OPACITY), "{at}");
+                } else {
+                    let fade = |color| disabled_dim(color, page, page, space);
+                    let raw = recipe_color(
+                        button::colors(name, dark, false, false).invalid_ring,
+                        &theme.tokens,
+                    );
+                    assert_invalid(&edge, fade(border), fade(raw), &at);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_halo_of_a_rounded_button_is_round() {
+    let mut app = on_muted(
+        sized("Go", ButtonVariant::Outline, false)
+            .rounded(true)
+            .invalid(true),
+    );
+    let id = app.button("Go");
+    let output = app.walk(false).0;
+    let edge = edge(&output, id);
+    let radius = edge.ring.expect("a halo").1;
+    assert_eq!(
+        radius,
+        edge.rect.size.height / 2.0 + button::FOCUS_WIDTH as f32
+    );
+}
+
+/// Where the label of a button is painted.
+fn label_at(output: &WalkOutput, label: &str) -> usize {
+    let is = |p: &Primitive| matches!(p, Primitive::Text(text) if text.content == label);
+    output
+        .scene
+        .primitives
+        .iter()
+        .position(is)
+        .expect("a label")
+}
+
+#[test]
+fn an_invalid_segment_s_halo_lies_over_its_neighbours() {
+    let segment = |label| sized(label, ButtonVariant::Outline, false);
+    let group = ButtonGroup::new()
+        .child(segment("Bad").invalid(true))
+        .child(segment("Next"))
+        .child(segment("Last"));
+    let mut app = Warm::new(Mikui::new().child(group));
+    let ids = ["Bad", "Next", "Last"].map(|label| app.button(label));
+    let output = app.walk(false).0;
+    let halo = edge(&output, ids[0]).ring.expect("a halo").2;
+    for label in ["Next", "Last"] {
+        assert!(halo > label_at(&output, label), "{label}");
+    }
+    // A focused neighbour stays on top.
+    app.focused = Some(ids[1]);
+    let output = app.walk(false).0;
+    let halo = edge(&output, ids[1]).ring.expect("its focus").2;
+    assert!(halo > edge(&output, ids[0]).ring.unwrap().2);
+}
+
+#[test]
+fn a_warm_cache_follows_a_button_turning_invalid_and_back() {
+    let segment = |label| sized(label, ButtonVariant::Outline, false);
+    let group = ButtonGroup::new()
+        .child(segment("Turns"))
+        .child(segment("Next"));
+    let mut app =
+        Warm::new(Mikui::new().child(View::new().child(deep(segment("Alone"))).child(deep(group))));
+    app.walk(true);
+    for label in ["Alone", "Turns"] {
+        let id = app.button(label);
+        for invalid in [true, false, true] {
+            let tree = app.core.tree_mut();
+            if invalid {
+                let says = vec![("aria-invalid", "true".into())];
+                tree.set_presentation(id, ElementAttributes(says));
+            } else {
+                tree.clear_presentation::<ElementAttributes>(id);
+            }
+            for still in [false, true] {
+                let fresh = app.walk(false).0;
+                let (output, stats) = app.walk(true);
+                let at = format!("{label} invalid={invalid} still={still}");
+                assert_eq!(output.scene.primitives, fresh.scene.primitives, "{at}");
+                assert_eq!(output.hit_tests, fresh.hit_tests, "{at}");
+                assert_eq!(edge(&output, id).ring.is_some(), invalid, "{at}");
+                if still {
+                    assert_eq!(stats.walked, 0, "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_breadcrumb_link_keeps_its_look() {
+    let crumbs = Breadcrumb::list().link("Home", "/").page("Now");
+    let mut app = Warm::new(Mikui::new().child(crumbs));
+    let id = app.button("Home");
+    let valid = app.walk(false).0;
+    let tree = app.core.tree_mut();
+    let says = vec![("aria-invalid", "true".into())];
+    tree.set_presentation(id, ElementAttributes(says));
+    assert_eq!(app.walk(false).0.scene.primitives, valid.scene.primitives);
+
+    // A Button with a size keeps its halo there, as a link too.
+    let button = sized("Docs", ButtonVariant::Link, true).invalid(true);
+    let mut app = Warm::new(Mikui::new().child(Breadcrumb::list().control(button).page("Now")));
+    let id = app.button("Docs");
+    for focused in [false, true] {
+        app.focused = focused.then_some(id);
+        let output = app.walk(false).0;
+        assert!(edge(&output, id).ring.is_some(), "{focused}");
+    }
+}
+
+#[test]
+fn owners_of_a_trigger_keep_it_invalid() {
+    let trigger = || {
+        sized("Go", ButtonVariant::Outline, false)
+            .title("Why")
+            .invalid(true)
+    };
+    let owners: [Mikui; 6] = [
+        Mikui::new().child(DropdownMenu::new(trigger())),
+        Mikui::new().child(Tooltip::description(trigger(), "Help")),
+        Mikui::new().child(HoverCard::with_trigger(trigger())),
+        Mikui::new().child(Drawer::new(trigger(), "Title")),
+        Mikui::new().child(Popover::new("Title", "Body").trigger_button(trigger())),
+        Mikui::new().child(Collapsible::composed(CollapsibleTrigger::new(trigger()))),
+    ];
+    for (at, core) in owners.into_iter().enumerate() {
+        let mut app = Warm::new(core);
+        let id = app
+            .core
+            .tree()
+            .nodes()
+            .find(|node| {
+                app.core
+                    .tree()
+                    .presentation::<ElementAttributes>(node.id)
+                    .is_some_and(|all| all.0.iter().any(|(name, _)| *name == "aria-invalid"))
+            })
+            .expect("the trigger says invalid")
+            .id;
+        let attributes = app.core.tree().presentation::<ElementAttributes>(id);
+        let titled = attributes
+            .unwrap()
+            .0
+            .iter()
+            .any(|(name, _)| *name == "title");
+        // A composed trigger has never carried a title.
+        assert_eq!(titled, at != 5, "{at}");
+        let output = app.walk(false).0;
+        assert!(edge(&output, id).ring.is_some(), "{at}");
+    }
+}
+
+#[test]
+fn the_snapshot_has_the_invalid_border_that_is_painted() {
+    let mut app = on_muted(sized("Go", ButtonVariant::Outline, false).invalid(true));
+    let id = app.button("Go");
+    let painted = edge(&app.walk(false).0, id).border.unwrap().0;
+    let measure = WgpuLeafMeasure {
+        theme: &app.theme,
+        text_system: &app.text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        viewport_width: 800.0,
+    };
+    let interaction = ConformanceInteractionState {
+        blend_space: BlendSpace::SrgbDirect,
+        ..ConformanceInteractionState::default()
+    };
+    let snapshot = conformance_snapshot(
+        app.core.tree(),
+        mikui_layout::Size::new(800.0, 600.0),
+        &measure,
+        interaction,
+    );
+    let node = snapshot.nodes.iter().flat_map(flat).find(|n| n.id == id);
+    let border = node
+        .and_then(|n| n.theme.as_ref()?.border)
+        .expect("a border");
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    assert_eq!(
+        [border.r, border.g, border.b],
+        [byte(painted.r), byte(painted.g), byte(painted.b)]
+    );
 }

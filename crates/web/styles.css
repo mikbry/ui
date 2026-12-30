@@ -3841,7 +3841,7 @@
     min-inline-size: var(--mikui-flex-min);
   }
   :where(.input-group > div > button.btn) { justify-content: center; }
-  :where(.btn[data-size][data-focus-border="ring"]:focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
+  :where(.btn[data-size][data-focus-border="ring"]:not([aria-invalid="true"]):focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
   :where(.btn[data-icon-size] > [data-icon]) { width: var(--button-icon-size); height: var(--button-icon-size); }
   :where(.btn[data-size] > [data-button-end]) { flex: none; pointer-events: none; }
   /* End content takes its own width, past the square of an icon size. */
@@ -5018,6 +5018,10 @@
      outline, in the default colour, and no Button ring. */
   :where([data-slot="breadcrumb-item"] > a.btn-link:focus-visible) {
     outline: 1px auto color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  /* An invalid one with a measured look keeps its own border and ring. */
+  :where([data-slot="breadcrumb-item"] >
+      a.btn-link:not([data-size]:not([data-size=inline])[aria-invalid="true"]):focus-visible) {
     border-color: transparent;
     box-shadow: none;
   }

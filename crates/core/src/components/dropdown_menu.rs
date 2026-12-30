@@ -379,7 +379,7 @@ impl LowerToTree for DropdownMenu {
             if self.ring_border {
                 attributes.push(("data-focus-border", "ring".into()));
             }
-            tree.set_presentation(trigger, ElementAttributes(attributes));
+            super::button::set_owner_attributes(tree, trigger, attributes);
             if self.reflect_choice {
                 tree.set_presentation(trigger, ChoiceLabel);
                 if let Some(mikui_runtime::NodeKind::Button(button)) =
