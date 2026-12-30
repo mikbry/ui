@@ -223,6 +223,7 @@ impl CanvasApp {
 
     /// The wheel moved what was under the pointer.
     pub(super) fn list_wheeled(&mut self) {
+        self.reveal.pointer();
         if let Some(panel) = self.lists.host.wheeled(self.core.tree_mut()) {
             self.set_focused_node(Some(panel));
         }

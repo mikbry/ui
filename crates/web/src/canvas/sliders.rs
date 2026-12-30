@@ -191,7 +191,10 @@ impl Proxy {
                 .try_borrow()
                 .is_ok_and(|state| state.interaction.focused_node != Some(node));
             if entering {
-                CanvasApp::update(app, |state| state.on_canvas_focus(node));
+                CanvasApp::update(app, |state| {
+                    state.reveal.native_focus(node);
+                    state.on_canvas_focus(node);
+                });
             }
         })?;
         proxy.listen("blur", node, owner, |app, _, node, event| {
@@ -218,7 +221,7 @@ impl Proxy {
             // Tab goes on from the canvas, which the next control expects.
             if key == "Tab" {
                 let canvas = app.borrow().canvas.clone();
-                let _ = canvas.focus();
+                let _ = canvas.focus_with_options(&crate::render::in_place());
             }
             key_down(app, event);
             // The input's own keys do not know right-to-left or the neighbour.

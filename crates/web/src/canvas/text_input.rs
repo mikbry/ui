@@ -944,7 +944,10 @@ fn on_focus(app: &Rc<RefCell<CanvasApp>>, id: NodeId) {
         && state.overlay_node_allowed(id);
     drop(state);
     if enter {
-        CanvasApp::update(app, |state| state.on_canvas_focus(id));
+        CanvasApp::update(app, |state| {
+            state.reveal.native_focus(id);
+            state.on_canvas_focus(id);
+        });
     }
 }
 

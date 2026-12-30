@@ -94,6 +94,8 @@ pub(super) fn content(id: &str) -> View {
         "slider-placed" => return super::viewer_slider_specimens::placed_example(),
         "switch" => return super::viewer_switch::examples(),
         #[cfg(target_arch = "wasm32")]
+        "canvas-focus" => return super::viewer_canvas_focus::examples(),
+        #[cfg(target_arch = "wasm32")]
         "text-input" => return super::viewer_text_input::examples(),
         "switch-specimens" => return super::viewer_switch_specimens::examples(),
         "spinner" => return super::viewer_spinner::examples(),

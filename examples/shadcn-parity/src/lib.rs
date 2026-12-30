@@ -159,6 +159,9 @@ mod viewer_switch;
 mod viewer_switch_specimens;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
+// The canvas focus check.
+#[cfg(target_arch = "wasm32")]
+mod viewer_canvas_focus;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
@@ -2489,6 +2492,17 @@ mod canvas_demo {
                 || "[]".into(),
                 mikui_web::canvas::CanvasHandle::debug_calendars,
             )
+        })
+    }
+
+    /// The focused control's box in canvas CSS pixels, without its ring, for
+    /// the canvas focus check.
+    #[wasm_bindgen]
+    pub fn debug_focused_rect() -> Vec<f32> {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .and_then(mikui_web::canvas::CanvasHandle::debug_focused_rect)
+                .map_or_else(Vec::new, |rect| rect.to_vec())
         })
     }
 

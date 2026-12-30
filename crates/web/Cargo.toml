@@ -48,6 +48,8 @@ web-sys = { workspace = true, features = [
     "HtmlOptionElement",
     "HtmlCanvasElement",
     "Window",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
     "VisualViewport",
     "Event",
     "CustomEvent",
