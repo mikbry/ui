@@ -10,12 +10,14 @@ use crate::render::{report, AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
-    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitWindow,
-    AppKitWindowChrome,
+    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitRetainedEvent,
+    AppKitWindow, AppKitWindowChrome,
 };
 use mikui_native::{
     install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const QUIT: u64 = 1;
 
@@ -100,29 +102,159 @@ pub struct AppKitHost<'a> {
 impl<'a> AppKitHost<'a> {
     /// Take the app and attach native accessibility.
     pub fn new(window: &'a AppKitWindow, app: WgpuApp) -> Result<Self, MikuiError> {
+        let mut host = Self::detached(window, app);
+        host.attach()?;
+        Ok(host)
+    }
+
+    /// [`Self::new`] before [`Self::attach`], which can fail: the app stays
+    /// with the host either way.
+    pub(crate) fn detached(window: &'a AppKitWindow, app: WgpuApp) -> Self {
         let application_renderer = app.application_renderer().clone();
-        let mut owner = AppKitAccessibility::new(window, app);
-        // A scene-only app has no tree to project; it still runs.
-        if owner.has_tree() && !owner.set_enabled(true) {
-            return Err(MikuiError::initialization(
-                "could not attach AppKit accessibility",
-            ));
-        }
-        Ok(Self {
+        Self {
             window,
-            owner,
+            owner: AppKitAccessibility::new(window, app),
             application_renderer,
             renderer: None,
             keyboard: AppKitRetainedInput::new(window),
             input: Vec::new(),
             retry: false,
             dark: None,
-        })
+        }
+    }
+
+    /// Attach native accessibility.
+    pub(crate) fn attach(&mut self) -> Result<(), MikuiError> {
+        // A scene-only app has no tree to project; it still runs.
+        if self.owner.has_tree() && !self.owner.set_enabled(true) {
+            return Err(MikuiError::initialization(
+                "could not attach AppKit accessibility",
+            ));
+        }
+        Ok(())
     }
 
     /// Detach accessibility before the window drops.
     pub fn finish(&mut self) {
         self.owner.set_enabled(false);
+    }
+
+    /// Drop the renderer, which must go before the window closes.
+    pub(crate) fn drop_renderer(&mut self) {
+        self.renderer = None;
+    }
+
+    pub(crate) fn app(&self) -> &Rc<RefCell<WgpuApp>> {
+        self.owner.app()
+    }
+
+    /// Take up or give up the input session with the key state of the window.
+    /// Returns whether it takes input.
+    pub(crate) fn follow_key(&mut self, resigned: bool) -> bool {
+        if resigned || !self.window.is_key() {
+            if self.keyboard.session().is_active() {
+                self.keyboard.focus_lost();
+                self.input.clear();
+                self.input.push(None);
+                self.window.request_redraw();
+            }
+            false
+        } else {
+            if !self.keyboard.session().is_active() {
+                self.keyboard.focus_gained();
+                self.window.request_redraw();
+            }
+            true
+        }
+    }
+
+    /// Commit callbacks outside keyDown, and commands of the platform: they go
+    /// before the next event is captured.
+    pub(crate) fn has_waiting(&self) -> bool {
+        self.keyboard.has_edits() || self.owner.has_pending_commands()
+    }
+
+    /// Commands and writes of the platform that wait for a turn.
+    pub(crate) fn has_commands(&self) -> bool {
+        self.owner.has_pending_commands()
+    }
+
+    /// Whether anything waits for [`Self::apply_input`].
+    pub(crate) fn has_queued(&self) -> bool {
+        !self.input.is_empty() || self.has_waiting()
+    }
+
+    /// Queue what an event AppKit is about to dispatch says to this window.
+    /// Returns whether it says anything.
+    pub(crate) fn capture(&mut self, native: &AppKitRetainedEvent) -> bool {
+        let snapshot = native.snapshot(self.keyboard.session());
+        self.queue(snapshot)
+    }
+
+    fn queue(&mut self, snapshot: Option<AppKitInputSnapshot>) -> bool {
+        let Some(snapshot) = snapshot else {
+            return false;
+        };
+        if matches!(
+            snapshot.input(),
+            AppKitInput::Key {
+                pressed: true,
+                repeat: false,
+                ..
+            }
+        ) {
+            self.keyboard.session().claim_keyboard();
+        }
+        self.input.push(Some(snapshot));
+        self.window.request_redraw();
+        true
+    }
+
+    /// Whether the last input queued cannot coalesce with what follows.
+    pub(crate) fn has_discrete_input(&self) -> bool {
+        self.input.last().is_some_and(|snapshot| {
+            matches!(
+                snapshot.as_ref().map(AppKitInputSnapshot::input),
+                Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
+            )
+        })
+    }
+
+    /// Whether the system's light or dark setting is not the one applied.
+    pub(crate) fn dark_changed(&self) -> bool {
+        self.dark != Some(self.window.prefers_dark())
+    }
+
+    /// Whether the last frame did not settle and is due once more.
+    pub(crate) fn wants_retry(&self) -> bool {
+        self.retry
+    }
+
+    /// Match the native text session to the app without a frame, for a window
+    /// that gets none: an edit is dropped if the session is behind the tree.
+    /// Edits not yet applied own the document, which is left alone then.
+    pub(crate) fn sync_unshown_text(&mut self) -> Result<(), MikuiError> {
+        if !self.keyboard.session().is_active()
+            || self.keyboard.has_edits()
+            || self.keyboard.is_current(&self.owner.app().borrow())
+        {
+            return Ok(());
+        }
+        self.owner.sync_text_input(&mut self.keyboard)
+    }
+
+    /// The app holds a tree that replaced the one last seen.
+    pub(crate) fn tree_replaced(&mut self) {
+        self.owner.tree_replaced();
+    }
+
+    /// The queued input and commands, then a frame that nothing shows, for a
+    /// window that cannot be seen: later input must not get ahead of a command.
+    pub(crate) fn run_unshown_commands(&mut self) -> Result<(), MikuiError> {
+        self.apply_input()?;
+        self.owner.frame(|_| false);
+        self.owner.offer_commands();
+        self.owner.sync_text_input(&mut self.keyboard)
     }
 
     /// Serve one native loop event.
@@ -132,57 +264,24 @@ impl<'a> AppKitHost<'a> {
         hooks: &mut impl AppKitHooks,
     ) -> Result<(), MikuiError> {
         self.watch_device();
-        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
-            if self.keyboard.session().is_active() {
-                self.keyboard.focus_lost();
-                self.input.clear();
-                self.input.push(None);
-                self.window.request_redraw();
-            }
-        } else {
-            if !self.keyboard.session().is_active() {
-                self.keyboard.focus_gained();
-                self.window.request_redraw();
-            }
+        if self.follow_key(matches!(event, AppKitEvent::ResignedKey)) {
             if let AppKitEvent::BeforeDispatch(native) = &event {
-                // Commit callbacks outside keyDown: against the selection
-                // they were sent to before capturing another event. A command
-                // that waits goes before that event too.
-                if self.keyboard.has_edits() || self.owner.has_pending_commands() {
+                // Edits go against the selection they were sent to.
+                if self.has_waiting() {
                     self.window.request_redraw();
                     self.draw(hooks)?;
                 }
-                if let Some(snapshot) = native.snapshot(self.keyboard.session()) {
-                    if matches!(
-                        snapshot.input(),
-                        AppKitInput::Key {
-                            pressed: true,
-                            repeat: false,
-                            ..
-                        }
-                    ) {
-                        self.keyboard.session().claim_keyboard();
-                    }
-                    self.input.push(Some(snapshot));
-                    self.window.request_redraw();
-                }
+                let snapshot = native.snapshot(self.keyboard.session());
+                self.queue(snapshot);
             }
         }
-        if matches!(event, AppKitEvent::BeforeWaiting)
-            && self.dark != Some(self.window.prefers_dark())
-        {
+        if matches!(event, AppKitEvent::BeforeWaiting) && self.dark_changed() {
             self.window.request_redraw();
         }
         // Finish a focus change or edit before AppKit interprets the next
         // key. Motion and scrolling can still coalesce until BeforeWaiting.
-        let discrete = matches!(event, AppKitEvent::AfterDispatch)
-            && self.input.last().is_some_and(|snapshot| {
-                matches!(
-                    snapshot.as_ref().map(AppKitInputSnapshot::input),
-                    Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
-                )
-            });
-        if self.keyboard.has_edits() || self.owner.has_pending_commands() {
+        let discrete = matches!(event, AppKitEvent::AfterDispatch) && self.has_discrete_input();
+        if self.has_waiting() {
             self.window.request_redraw();
             self.draw(hooks)?;
         } else if discrete || matches!(event, AppKitEvent::BeforeWaiting) {
@@ -215,21 +314,21 @@ impl<'a> AppKitHost<'a> {
     }
 
     /// The queued input, without a frame; [`Self::draw_frame`] must follow.
-    #[allow(dead_code)] // Only the next host of this window calls it.
-    pub(crate) fn apply_input(&mut self) -> Result<(), MikuiError> {
+    /// Returns whether there was any input, command or action.
+    pub(crate) fn apply_input(&mut self) -> Result<bool, MikuiError> {
         let dark = self.window.prefers_dark();
         self.dark = Some(dark);
+        let queued = self.has_queued();
         let dispatch = self.owner.resolve_action();
         let mut changed = Ok(());
-        self.owner.apply(dispatch, |app| {
+        let acted = self.owner.apply(dispatch, |app| {
             changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
         });
-        changed
+        changed.map(|()| queued || acted)
     }
 
     /// Draw and publish what the app holds. The caller has taken the redraw
     /// request (`fresh`) and checked that the window can be seen and has a size.
-    #[allow(dead_code)] // Only the next host of this window calls it.
     pub(crate) fn draw_frame(&mut self, fresh: bool) -> Result<AppKitFrame, MikuiError> {
         self.render_frame(fresh, &mut NoHooks, |host, _, present| {
             let frame = host.owner.frame(present);
@@ -308,7 +407,7 @@ impl<'a> AppKitHost<'a> {
 
     /// A turn for a lost device, whatever the window's visibility: an old
     /// device that stays held stops every new one.
-    fn watch_device(&mut self) {
+    pub(crate) fn watch_device(&mut self) {
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };

@@ -40,6 +40,7 @@ async function verify(cdp, host, language) {
       }));
       return {slots, count:inputs.length, value:field.value, disabled:field.disabled, required:field.required,
         invalid:slots.every(s => s.invalid === 'true'), focused:document.activeElement===field,
+        selection:[field.selectionStart,field.selectionEnd].join(),
         text:root.textContent, autocomplete:field.autocomplete};
     })()`);
   }
@@ -124,8 +125,14 @@ async function verify(cdp, host, language) {
   await key('Backspace',8);
   await value('controlled','12');
   await click('four-digits');
-  await type('12345');
+  await type('1234');
   await value('four-digits','1234');
+  // The reference selects the last digit of a full field, but only once the
+  // browser reports the caret. A digit typed before that is refused, a later
+  // one replaces the last.
+  if (reference) await until('four-digits',s => s.selection === '3,4','last digit selected');
+  await key('5');
+  await value('four-digits',reference ? '1235' : '1234');
   await click('alphanumeric');
   await type('A2!b');
   await value('alphanumeric','A2b');

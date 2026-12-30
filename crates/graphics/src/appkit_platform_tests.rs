@@ -15,6 +15,10 @@ struct Loop {
     /// How often the loop was told to take another turn.
     signals: usize,
     ends_at: Option<Delivery>,
+    /// An event of a dispatch waits in the loop.
+    holds: bool,
+    /// The host takes it at this delivery; without one it never does.
+    takes_at: Option<Delivery>,
 }
 
 impl Loop {
@@ -44,7 +48,18 @@ impl Turning for Loop {
         urgent
     }
 
+    fn holds_event(&mut self) -> bool {
+        self.holds
+    }
+
+    fn release_event(&mut self) {
+        self.holds = false;
+    }
+
     fn deliver(&mut self, delivery: Delivery) -> bool {
+        self.holds &= self.takes_at.as_ref() != Some(&delivery);
+        // A host that leaves the event has something that cannot wait.
+        self.shared.urgent |= delivery == Delivery::Event && self.holds;
         if delivery == Delivery::Waiting && self.draws_when_waiting && self.shared.ask_redraw() {
             self.signals += 1;
         }
@@ -133,6 +148,68 @@ fn an_urgent_input_brings_wake_and_redraw_at_once() {
     typed.shared.urgent = true;
     after_dispatch(&mut typed);
     assert_eq!(typed.delivered, [Delivery::Wake, Delivery::Redraw]);
+}
+
+/// The deliveries of one dispatch.
+fn dispatch(takes_at: Option<Delivery>, visible: bool) -> Loop {
+    let mut dispatched = Loop {
+        visible,
+        holds: true,
+        takes_at,
+        ..Loop::default()
+    };
+    before_dispatch(&mut dispatched);
+    assert!(!dispatched.holds, "the event is let go of");
+    dispatched
+}
+
+#[test]
+fn what_waits_is_drawn_before_the_event_is_delivered_again() {
+    assert_eq!(
+        dispatch(Some(Delivery::Event), true).delivered,
+        [Delivery::Event]
+    );
+    assert_eq!(
+        dispatch(Some(Delivery::Again), true).delivered,
+        [
+            Delivery::Event,
+            Delivery::Wake,
+            Delivery::Redraw,
+            Delivery::Again
+        ]
+    );
+}
+
+#[test]
+fn an_event_is_delivered_no_third_time() {
+    assert_eq!(
+        dispatch(None, true).delivered,
+        [
+            Delivery::Event,
+            Delivery::Wake,
+            Delivery::Redraw,
+            Delivery::Again
+        ]
+    );
+    assert_eq!(
+        dispatch(None, false).delivered,
+        [Delivery::Event, Delivery::Wake, Delivery::Again]
+    );
+}
+
+#[test]
+fn an_event_of_an_ended_application_is_not_delivered_again() {
+    for (last, count) in [(Delivery::Event, 1), (Delivery::Wake, 2)] {
+        let mut ending = Loop {
+            visible: true,
+            holds: true,
+            ends_at: Some(last),
+            ..Loop::default()
+        };
+        before_dispatch(&mut ending);
+        assert_eq!(ending.delivered.len(), count);
+        assert!(!ending.holds);
+    }
 }
 
 #[test]

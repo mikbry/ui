@@ -364,7 +364,8 @@ impl AppKitWindow {
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()
-            && unsafe { from_objc_bool(send0(self.as_raw().as_ptr(), sel("isKeyWindow"))) }
+            && (self.events.assume_shown.get()
+                || unsafe { from_objc_bool(send0(self.as_raw().as_ptr(), sel("isKeyWindow"))) })
     }
 }
 

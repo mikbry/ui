@@ -414,6 +414,13 @@ impl<'window> AppKitRetainedInput<'window> {
         self.router.focus_gained();
     }
 
+    /// Whether there is an editor and the app has not moved on from it.
+    pub(crate) fn is_current(&self, app: &WgpuApp) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.current(app))
+    }
+
     pub fn has_edits(&self) -> bool {
         self.router.pending_text_edit().is_some()
     }
