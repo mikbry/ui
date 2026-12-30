@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { CANVAS_PAINT } from './canvas-paint.mjs';
+import { CANVAS_PAINT, sameColour } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -353,9 +353,8 @@ function compare(differences, pane, theme, example, state, want, got) {
   const size = (what, a, b) => {
     if (!(typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= TOLERANCE)) differ(what, a, b ?? 'not read');
   };
-  // One step of 255 for the rounding of a blend.
   const colour = (what, a, b) => {
-    if (!(Array.isArray(a) && Array.isArray(b) && a.every((v, i) => Math.abs(v - b[i]) <= 1))) differ(what, a, b ?? 'not read');
+    if (!sameColour(a, b, pane)) differ(what, a, b ?? 'not read');
   };
   const box = (what, a, b) => {
     for (const key of ['x', 'y', 'width', 'height']) size(`${what} ${key}`, a[key], b?.[key]);

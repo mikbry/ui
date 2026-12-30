@@ -150,6 +150,16 @@ export function sameLines(expected, actual) {
     && JSON.stringify(expected.size) === JSON.stringify(actual.size);
 }
 
+// Whether two painted colours are the same, up to the rounding of a blend: one
+// step of 255 between two pages, which one rasterizer draws, and two between a
+// page and a canvas. White at 10% over 10,10,10 is 34.5: with software drawing
+// CI's page has 33,34,34 and its canvas 35,35,35.
+export function sameColour(expected, found, pane) {
+  const steps = pane === 'canvas' ? 2 : 1;
+  return Array.isArray(expected) && Array.isArray(found) && expected.length === found.length
+    && expected.every((level, i) => Math.abs(level - found[i]) <= steps);
+}
+
 // What a page needs before it loads, for `canvasPicture`. The page's address
 // needs `canvasRenderMode=readable`.
 export const CANVAS_PAINT = [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})()`];
