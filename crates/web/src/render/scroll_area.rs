@@ -713,8 +713,6 @@ mod browser_tests {
     use super::{build, change_class, children_holder};
     use wasm_bindgen_test::*;
 
-    wasm_bindgen_test_configure!(run_in_browser);
-
     #[wasm_bindgen_test]
     fn a_later_class_splits_again() {
         let document = crate::utils::document();

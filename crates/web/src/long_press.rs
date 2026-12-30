@@ -136,8 +136,6 @@ mod tests {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_test::*;
 
-    wasm_bindgen_test_configure!(run_in_browser);
-
     #[wasm_bindgen_test]
     async fn a_hold_on_a_scroll_bar_opens_nothing() {
         let document = crate::utils::document();
