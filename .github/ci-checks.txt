@@ -253,6 +253,7 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
@@ -273,7 +274,7 @@ run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
 run shadcn-parity-measured: case "$component" in
 run shadcn-parity-measured: select-list) part=1 ;;
 run shadcn-parity-measured: slider | switch) part=2 ;;
-run shadcn-parity-measured: select-motion) part=3 ;;
+run shadcn-parity-measured: select-motion | button) part=3 ;;
 run shadcn-parity-measured: select-trigger) part=4 ;;
 run shadcn-parity-measured: *) part=5 ;;
 run shadcn-parity-measured: esac
@@ -495,7 +496,9 @@ check message-scroller-motion-dom: node verify-message-scroller.mjs dom --motion
 check message-scroller-motion-reference: node verify-message-scroller.mjs reference --motion [webgpu]
 check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion [webgpu]
 check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
-check motion: node verify-motion.mjs [webgpu-pointer]
+check motion: node verify-motion.mjs switch switch-focus switch-rtl switch-dark trigger list-below list-above list-below-direct list-above-direct still slider slider-dark [webgpu-pointer]
+check motion-button: node verify-motion.mjs button button-dark button-link button-still [webgpu-pointer]
+check motion-button-focus: node verify-motion.mjs button-focus button-focus-dark [webgpu-pointer]
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]

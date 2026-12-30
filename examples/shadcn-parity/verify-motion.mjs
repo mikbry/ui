@@ -1,13 +1,15 @@
-// How the Switch, Select and Slider move: our canvas against the reference at
-// the same times of the same motion.
+// How the Switch, Select, Slider and Button move: our canvas against the
+// reference at the same times of the same motion.
 //
-//   node verify-motion.mjs [part]
+//   node verify-motion.mjs [part...]
 //
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
 // (debug_set_motion_time). The Switch and the trigger are compared by what the
-// painter was given, as is the ring of the Slider's thumb, the list by pixels.
+// painter was given, as are the Button and the ring of the Slider's thumb, the
+// list by pixels.
 import { setTimeout as delay } from 'node:timers/promises';
+import { roles } from './button-cells.mjs';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 import { over, parse, settle } from './measured/verify-canvas.mjs';
@@ -47,11 +49,17 @@ async function click(cdp, point) {
     cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })));
   await move(cdp, { x: 1, y: 1 });
 }
-async function press(cdp, key, vk) {
+const SHIFT = 8;
+async function press(cdp, key, vk, modifiers = 0) {
   for (const type of ['keyDown', 'keyUp']) {
-    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: vk });
+    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: vk, modifiers });
   }
 }
+// The primary button of the pointer goes down or up.
+const button = (cdp, type, point) => cdp.send('Input.dispatchMouseEvent',
+  { type, ...point, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+// Where no Button is.
+const corner = { x: 1, y: 1 };
 
 async function page(url, height, run) {
   await withPage(url, async cdp => {
@@ -501,7 +509,173 @@ async function sliderRing(theme, lang) {
   });
 }
 
-const only = process.argv[2];
+// ---- The Button, under the pointer, pressed, and with the keyboard focus.
+
+// Runs in the reference page: what the Button `selector` shows.
+const readButton = `selector => {
+  const style = getComputedStyle(document.querySelector(selector));
+  const ring = [...style.boxShadow.matchAll(/([a-z]+\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px/g)].find(m => Number(m[2]) > 0);
+  const [fill, border, label, ringColor] = (${parse})([style.backgroundColor, style.borderTopColor, style.color,
+    ring?.[1] ?? 'rgba(0, 0, 0, 0)']);
+  return { fill, border, label, ring: ringColor, spread: Number(ring?.[2] ?? 0),
+    borderWidth: parseFloat(style.borderTopWidth), shift: parseFloat(style.translate.split(' ')[1] ?? 0) };
+}`;
+
+const VARIANT = 'data-specimen-variant', LINK = 'data-link-variant';
+const look = (variant, invalid = false) => ({
+  id: `${variant} false ${invalid} false false`,
+  selector: `[data-specimen-variant=${variant}][data-specimen-disabled=false][data-specimen-invalid=${invalid}]`
+    + '[data-specimen-popup=false][data-specimen-expanded=false] [data-slot=button]',
+});
+const link = {
+  id: 'default false false false',
+  selector: '[data-link-variant=default][data-link-invalid=false][data-link-popup=false][data-link-expanded=false] a',
+};
+const VARIANTS = ['default', 'outline', 'destructive'];
+const POINTER = VARIANTS.map(variant => ({ name: variant, ...look(variant), steps: ['in', 'press', 'release', 'out'] }));
+const KEYBOARD = [
+  // With the focus, its opaque fill turns translucent under the ring.
+  { name: 'default', ...look('default'), steps: ['focus', 'in', 'out', 'blur'] },
+  ...VARIANTS.slice(1).map(variant => ({ name: variant, ...look(variant), steps: ['focus', 'blur'] })),
+  ...['default', 'destructive'].map(variant => ({ name: `invalid ${variant}`, ...look(variant, true), still: true, steps: ['focus', 'blur'] })),
+];
+
+// The page is one column; this holds the lowest specimen used.
+const TALL = 4400;
+
+// With reduced motion, the canvas's first frame of each step is held against the
+// end of the reference's motion, which has no rule for it.
+async function buttons(theme, lang, family, cases, reduced = false) {
+  const query = `component=button-specimens&theme=${theme}&lang=${lang}`;
+  const found = [];
+  let backdrop;
+  await page(`${origin}/viewer-reference/index.html?${query}`, 800, async cdp => {
+    [backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
+    await crawl(cdp);
+    for (const c of cases) {
+      const element = `document.querySelector('${c.selector}')`;
+      const point = await evaluate(cdp, `(() => { ${element}.scrollIntoView({ block: 'center' });
+        const b = ${element}.getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+      const act = {
+        in: () => move(cdp, point),
+        out: () => move(cdp, corner),
+        press: () => button(cdp, 'mousePressed', point),
+        release: () => button(cdp, 'mouseReleased', point),
+        focus: () => evaluate(cdp, `${element}.focus({ focusVisible: true, preventScroll: true })`),
+        blur: () => evaluate(cdp, `${element}.blur()`),
+      };
+      const steps = [];
+      for (const step of c.steps) {
+        await act[step]();
+        const read = [];
+        for (const ms of times) {
+          await hold(cdp, ms);
+          read.push(await evaluate(cdp, `(${readButton})('${c.selector}')`));
+        }
+        await finish(cdp);
+        steps.push(read);
+      }
+      found.push(steps);
+    }
+  });
+  await canvasPage(`${query}&specimens=${family}`, TALL, async (cdp, { api, time, running, linear }) => {
+    if (reduced) await media(cdp, true);
+    const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
+    const all = () => api('return JSON.parse(api.debug_painted_buttons());');
+    const focused = async () => (await all()).find(node => node.focused)?.props.id;
+    const read = async id => {
+      const node = (await all()).find(node => node.props.id === id);
+      const [x, y, width, height] = node.box;
+      const label = (await api('return JSON.parse(api.debug_texts());')).find(text => text.text === 'Button'
+        && text.x >= x - 1 && text.x < x + width && text.y >= y - 2 && text.y < y + height);
+      return { node, label };
+    };
+    let base = 1000;
+    await time(base);
+    for (const [index, c] of cases.entries()) {
+      // The keyboard goes to the Button before this one, so that one Tab is the start.
+      if (c.steps[0] === 'focus' && c.id !== (await all())[0].props.id) {
+        // A canvas that had the focus already gives no control it: then a Tab does.
+        for (let tabs = 0, enter = true, now; (now = await focused()) !== c.id; tabs++) {
+          if (tabs > 100) throw new Error(`${c.id}: the keyboard does not reach it`);
+          if (enter && !now) await evaluate(cdp, `document.querySelector('canvas').focus()`);
+          else await press(cdp, 'Tab', 9);
+          enter = !enter;
+        }
+        await press(cdp, 'Tab', 9, SHIFT);
+        await time(base += 1000);
+      }
+      const rest = await read(c.id);
+      const [x, y, width, height] = rest.node.box;
+      const point = { x: ox + x + width / 2, y: oy + y + height / 2 };
+      const act = {
+        in: () => move(cdp, point),
+        out: () => move(cdp, corner),
+        press: () => button(cdp, 'mousePressed', point),
+        release: () => button(cdp, 'mouseReleased', point),
+        focus: async () => {
+          if (await focused()) await press(cdp, 'Tab', 9);
+          else await evaluate(cdp, `document.querySelector('canvas').focus()`);
+          same(`button ${theme} ${lang} ${c.name}: has the focus`, 1, await focused() === c.id ? 1 : 0, 0);
+        },
+        blur: () => press(cdp, 'Tab', 9),
+      };
+      for (const [i, step] of c.steps.entries()) {
+        const want = found[index][i];
+        const at = `button ${theme} ${lang} ${c.name} ${step}${reduced ? ' with reduced motion' : ''}`;
+        // Else nothing would pass for a motion.
+        same(`${at}: the reference changes`, c.still ? 0 : 1, JSON.stringify(want[0]) === JSON.stringify(want.at(-1)) ? 0 : 1, 0);
+        await time(base);
+        await act[step]();
+        if (reduced) {
+          compareButton(at, want.at(-1), await read(c.id), rest, backdrop, linear);
+          same(`${at}: nothing moves`, 0, await running() === false ? 0 : 1, 0);
+        } else {
+          for (const [n, ms] of times.entries()) {
+            await time(base + ms);
+            compareButton(`${at} at ${ms} ms`, want[n], await read(c.id), rest, backdrop, linear);
+          }
+        }
+        base += 1000;
+        await time(base);
+        same(`${at}: still moving after the end`, 0, await running() === false ? 0 : 1, 0);
+      }
+    }
+  });
+}
+
+// What the two show together: the fill, the border over what lies under it, the
+// label, the ring, and how far a press moved them.
+function compareButton(at, theirs, { node, label }, rest, backdrop, linear) {
+  const { outer, inner, rings: [ring] } = roles(node, 0.05);
+  const surface = outer ?? inner;
+  if (!surface || !label || !rest.label) return differences.push(`${at}: no surface or label`);
+  const ink = (color, shape) => color ? [...color.slice(0, 3), color[3] * shape.opacity] : [0, 0, 0, 0];
+  const bytes = color => color.map(v => v * 255);
+  const filled = inner ?? outer;
+  const inside = over(ink(filled.fill, filled), backdrop, linear);
+  const theirInside = over(theirs.fill, backdrop);
+  same(`${at} fill`, bytes(theirInside), bytes(inside), COLOR);
+  // Under a border the reference has no background, and the ring only where the
+  // fill of that moment is opaque.
+  const under = theirs.spread > 0 && theirs.fill[3] === 1;
+  const theirRing = over(theirs.ring, backdrop);
+  const ourRing = over(ink(ring?.border?.color, ring), backdrop, linear);
+  same(`${at} border colour`, bytes(over(theirs.border, under ? theirRing : backdrop)),
+    bytes(over(outer ? ink(outer.border?.color, outer) : [0, 0, 0, 0], !inner ? inside : under ? ourRing : backdrop, linear)), COLOR);
+  same(`${at} label colour`, bytes(over(theirs.label, theirInside)),
+    bytes(over([...label.color.slice(0, 3), label.color[3] * label.opacity], inside, linear)), COLOR);
+  same(`${at} ring reach`, theirs.spread, ring ? (ring.rect[2] - node.box[2]) / 2 : 0, LENGTH);
+  if (theirs.spread > 0.5) {
+    same(`${at} ring width`, theirs.spread + (under ? theirs.borderWidth : 0), ring?.border?.width ?? 0, LENGTH);
+    same(`${at} ring colour`, bytes(theirRing), bytes(ourRing), COLOR);
+  }
+  same(`${at} shift of the box`, theirs.shift, surface.rect[1] + surface.rect[3] / 2 - node.box[1] - node.box[3] / 2, LENGTH);
+  same(`${at} shift of the label`, theirs.shift, label.y - rest.label.y, LENGTH);
+}
+
+const only = process.argv.slice(2);
 const PARTS = {
   switch: () => switches('light', 'en', SWITCH_CASES),
   // A page of its own: a canvas that was pressed shows no keyboard ring.
@@ -516,10 +690,25 @@ const PARTS = {
   still,
   slider: () => sliderRing('light', 'en'),
   'slider-dark': () => sliderRing('dark', 'ar'),
+  button: () => buttons('light', 'en', VARIANT, POINTER),
+  // Invalid, its border is translucent here: what lies under it shows.
+  'button-dark': () => buttons('dark', 'ar', VARIANT,
+    [...POINTER, { name: 'invalid default', ...look('default', true), steps: ['in', 'out'] }]),
+  // Pages of their own, as for the Switch.
+  'button-focus': () => buttons('light', 'en', VARIANT, KEYBOARD),
+  'button-focus-dark': () => buttons('dark', 'ar', VARIANT, KEYBOARD),
+  'button-link': () => buttons('light', 'en', LINK, [{ name: 'link', ...link, steps: ['in', 'out'] }]),
+  // Reduced motion, the keyboard again on a page of its own.
+  'button-still': async () => {
+    await buttons('light', 'en', VARIANT, POINTER.slice(0, 2), true);
+    await buttons('light', 'en', VARIANT, KEYBOARD.slice(1, 3), true);
+  },
 };
+const unknown = only.filter(name => !Object.hasOwn(PARTS, name));
+if (unknown.length) throw new Error(`no part ${unknown.join(', ')}: give one of ${Object.keys(PARTS).join(', ')}`);
 try {
   for (const [name, run] of Object.entries(PARTS)) {
-    if (only && name !== only) continue;
+    if (only.length && !only.includes(name)) continue;
     await run().catch(error => differences.push(`${name}: ${error.message}`));
     console.log(`${name}: done, ${differences.length} differences so far`);
   }

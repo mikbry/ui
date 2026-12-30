@@ -25,6 +25,8 @@ pub(super) struct Moved {
     pub(super) fill: Option<Color>,
     pub(super) border: Option<Color>,
     pub(super) label: Option<Color>,
+    /// Whether CSS has the fill opaque in this frame.
+    pub(super) opaque: bool,
     /// The raw border, while it or the ring under it moves.
     pub(super) border_under_ring: Option<Color>,
     pub(super) ring: Color,
@@ -67,11 +69,24 @@ pub(super) fn paints(
         wanted.ring_width,
         timing,
     );
+    // The fill's opacity in CSS moves with it: a token that stands for an
+    // opaque colour may have less here.
+    let css_alpha = if wanted.fill.a >= super::OPAQUE {
+        1.0
+    } else {
+        wanted.fill.a
+    };
+    let alpha = motion.number(
+        channel(tree, node, "fill opacity", "background-color"),
+        css_alpha,
+        timing,
+    );
     let under_moves = border.is_some() || moving_ring.is_some() || ring_width != wanted.ring_width;
     Moved {
         fill,
         border,
         label,
+        opaque: alpha >= 1.0 - 1e-4,
         border_under_ring: under_moves.then_some(raw_border),
         ring,
         ring_width,

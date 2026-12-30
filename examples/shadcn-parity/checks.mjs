@@ -45,11 +45,22 @@ export function comparisonGroup(argv) {
   return argv[0];
 }
 
+/** The parts of `verify-motion.mjs` that each of its entries runs. */
+export const MOTION_PARTS = {
+  motion: ['switch', 'switch-focus', 'switch-rtl', 'switch-dark', 'trigger', 'list-below', 'list-above',
+    'list-below-direct', 'list-above-direct', 'still', 'slider', 'slider-dark'],
+  'motion-button': ['button', 'button-dark', 'button-link', 'button-still'],
+  'motion-button-focus': ['button-focus', 'button-focus-dark'],
+};
+
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
 // One entry per component: all of them take about 3 minutes.
 const panels = (name, seconds) => check(`panel-placement-${name}`, seconds, 'webgpu-pointer', 'verify-panel-placement.mjs', [name]);
 const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
+
+// The reference shows a thumb's ring and a hover only with a pointing device.
+const motion = (name, seconds) => check(name, seconds, 'webgpu-pointer', 'verify-motion.mjs', MOTION_PARTS[name]);
 
 // `seconds` is the slowest of several CI runs; a run prints the times again
 // in its job summary.
@@ -134,8 +145,10 @@ export const CHECKS = [
   scroller('motion-gpu', 109, 'gpu', '--motion'),
   // `ink` on the dark theme is run by hand: README.
   check('invalid', 120, 'webgpu', 'verify-invalid.mjs', ['edges', 'colours', 'ink', 'light']),
-  // The reference shows a thumb's ring on hover only with a pointing device.
-  check('motion', 75, 'webgpu-pointer'),
+  motion('motion', 75),
+  // Measured on a developer machine, with room for a slower adapter.
+  motion('motion-button', 180),
+  motion('motion-button-focus', 150),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),

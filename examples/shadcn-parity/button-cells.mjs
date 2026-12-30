@@ -13,8 +13,10 @@ const SIDES = ['x', 'y', 'width', 'height'];
 
 // "outer" is the quad the size of the box, "inner" the fill inset in it: a
 // transparent border leaves only the latter.
-function roles({ box: [, , width], shapes }) {
-  const rings = shapes.filter(shape => shape.rect[2] > width + 1);
+// `past` is how much wider than the box a ring is, at least: less than 1 for one
+// that is read while it grows.
+export function roles({ box: [, , width], shapes }, past = 1) {
+  const rings = shapes.filter(shape => shape.rect[2] > width + past);
   const surfaces = shapes.filter(shape => !rings.includes(shape) && shape.rect[2] >= width - 2.5)
     .sort((a, b) => b.rect[2] - a.rect[2]);
   const alone = surfaces.length === 1 && !surfaces[0].border && surfaces[0].rect[2] < width - 1;

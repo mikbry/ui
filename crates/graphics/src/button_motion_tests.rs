@@ -352,6 +352,10 @@ fn the_ring_goes_under_the_border_by_the_alpha_of_the_frame() {
     page.hovered = None;
     page.frame(2000);
     assert!(!ring_first(&page.frame(2075)), "translucent towards opaque");
+    assert!(
+        !ring_first(&page.frame(2112)),
+        "nearly opaque is not opaque"
+    );
     assert!(ring_first(&page.frame(2150)));
 }
 

@@ -9388,7 +9388,7 @@ fn render_button(
         if let Some(paint) = shown.fill {
             base_fill = button_motion::composite(paint, under, space);
             fill = dim(base_fill);
-            solid = sized.is_some() && paint.a >= OPAQUE;
+            solid = sized.is_some() && shown.opaque;
         }
         if let Some(paint) = shown.border {
             base_stroke = button_motion::composite(paint, under, space);

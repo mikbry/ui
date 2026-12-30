@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
-import { CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
 
@@ -105,6 +105,15 @@ test('every viewer comparison check is in one group, each group is an entry, and
   assert.equal(comparisonGroup([]), null);
   for (const group of COMPARISON_GROUPS) assert.equal(comparisonGroup([group]), group);
   for (const args of [['all'], COMPARISON_GROUPS]) assert.throws(() => comparisonGroup(args), JSON.stringify(args));
+});
+
+test('every part of the motion check is in one entry', () => {
+  const source = readFileSync(join(here, 'verify-motion.mjs'), 'utf8');
+  const parts = /^const PARTS = \{\n([\s\S]*?)^\};/m.exec(source)[1];
+  const names = [...parts.matchAll(/^  '?([\w-]+)'?(?::|,$)/gm)].map(match => match[1]);
+  assert.deepEqual(Object.values(MOTION_PARTS).flat().sort(), names.sort());
+  const entries = CHECKS.filter(entry => entry.script === 'verify-motion.mjs');
+  assert.deepEqual(entries.map(entry => [entry.name, entry.args]), Object.entries(MOTION_PARTS));
 });
 
 test('the message scroller refuses what would check nothing', () => {
