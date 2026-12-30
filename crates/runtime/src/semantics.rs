@@ -602,6 +602,19 @@ mod tests {
     use crate::view_geometry::ElementAttributes;
 
     #[test]
+    fn a_scroll_area_is_named_by_its_label_only() {
+        use crate::view_geometry::ScrollAreaLabel;
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let semantics = |tree: &AppTree| tree_access_semantics(tree, tree.get(area).unwrap());
+        assert_eq!(semantics(&tree).role, AccessRole::ScrollView);
+        assert_eq!(semantics(&tree).name, None);
+        tree.set_presentation(area, ScrollAreaLabel("Notes".into()));
+        assert_eq!(semantics(&tree).role, AccessRole::ScrollView);
+        assert_eq!(semantics(&tree).name.as_deref(), Some("Notes"));
+    }
+
+    #[test]
     fn a_declared_alert_role_is_kept_on_a_component_element() {
         let mut tree = AppTree::new();
         let custom = tree

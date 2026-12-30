@@ -343,7 +343,7 @@ async fn a_windowed_area_has_its_name_on_the_viewport() {
     );
     let (root, _) = parts(&mount);
     settle().await;
-    // Its Tab stop is not this check's concern.
+    // No Tab stop check: it stays -1, set before the first rows exist.
     let (slot, [role, name, _]) = named(&root);
     assert_eq!(slot, "scroll-area-viewport");
     assert_eq!(role.as_deref(), Some("region"));
