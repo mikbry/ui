@@ -7,7 +7,6 @@
 // --record writes what the reference gave; the canvas and native tests read it.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const COMPONENTS = ['input', 'card', 'field', 'input-group', 'combobox', 'input-otp'];
@@ -278,7 +277,7 @@ async function read(job, pane, reference) {
 }
 
 const rgba = ([r, g, b, a]) => `rgba(${r}, ${g}, ${b}, ${+a.toFixed(3)})`;
-// One step is a canvas's rounding; muted grey and the browser's are two apart.
+// Allows one step of a canvas's rounding, not the two between muted grey and the browser's.
 const sameColor = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= (i < 3 ? 1 : 1.01 / 255));
 const faded = ([r, g, b, a], by) => [r, g, b, a * by];
 const bytes = ([r, g, b, a]) => [r * 255, g * 255, b * 255, a].map((v, i) => (i < 3 ? Math.round(v) : v));

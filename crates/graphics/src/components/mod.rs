@@ -140,9 +140,8 @@ pub use carousel::{carousel, CarouselControl, CarouselRegions};
 pub(crate) use input_otp::input_otp_in;
 pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 pub use navigation_menu::WgpuNavigationMenu;
-// Crate-private: `walker::render_text_field` dims its own disabled chrome
-// by this same nominal factor (#245/#270) — unaffected by #506's
-// sRGB-correct `disabled_dim` used by buttons and retained sliders.
+// Crate-private: `walker` dims the add-on text of a disabled Input Group by
+// this nominal factor.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a

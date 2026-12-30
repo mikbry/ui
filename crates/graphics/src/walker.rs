@@ -1347,20 +1347,7 @@ impl WgpuLeafMeasure<'_> {
         match max_width_px {
             Some(width) => Measured::new(width, height),
             None => {
-                // #437: measure against the painted `text_style`'s own
-                // font size/line-height, not a `TextVariant`-derived one —
-                // `render_text_field` never reads `_style`'s resolved
-                // weight *or* `TextVariant::Body`'s flat (viewport-
-                // independent) 16px at all, it always paints at
-                // `WgpuTheme::input_for_viewport`'s own resolved
-                // `text_style`, so measuring against anything else is
-                // exactly the "measured box disagrees with painted font
-                // size" bug this issue exists to close (pre-#437, this
-                // measured a fixed `TextVariant::Body` size — 16px,
-                // unrelated to `WgpuTheme::input`'s 14px `md:text-sm` —
-                // regardless of viewport). Regular weight, same reasoning
-                // as `measure_button`'s fixed `Medium` above: the paint
-                // path never resolves a weight from `_style` either.
+                // Measured with the text style and the regular weight that paint uses.
                 let value_width = self
                     .measure_directed_text(
                         value,

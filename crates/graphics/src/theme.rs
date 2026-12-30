@@ -727,7 +727,7 @@ pub struct ThemeTokens {
     /// segmented-control active label — see `grep -n "tokens\.primary\b"`).
     /// Every other focus-visible resolver in this file already draws its
     /// ring from [`Self::primary_ring`] (`ButtonStyle::focus_ring_color`,
-    /// `ScrollAreaStyle::focus_ring_color`, `InputStyle::caret_color`) —
+    /// `ScrollAreaStyle::focus_ring_color`) —
     /// `WgpuTheme::input`'s focused `stroke` was the one holdout still
     /// reusing `primary` directly. #424 initially defaulted this to
     /// `primary`'s own value so splitting it off wouldn't change
@@ -5298,8 +5298,7 @@ mod tests {
 
     /// #540: shadcn's real `Input` recipe never conditions its
     /// `dark:bg-input/30` background on `focus-visible` — only the
-    /// border/ring do (`input_focus_stroke`, `InputStyle::caret_color`'s
-    /// halo). A prior `input_active_fill` token brightened the fill on
+    /// border/ring do (`input_focus_stroke`). A prior `input_active_fill` token brightened the fill on
     /// focus (`rgb(44,44,44)`-ish vs. the idle `rgb(12,12,12)`-ish look)
     /// where shadcn's own fill stays flat regardless of focus. Checked
     /// against both `default()` and `alt_theme()` (distinct `input`/

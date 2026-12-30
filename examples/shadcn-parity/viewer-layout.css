@@ -1,5 +1,6 @@
 /* Only layout utilities used by Rust View containers. No reset, component
-   selectors or control styles, but for the examples' own classes at the end. h-* also covers the computed row heights. */
+   selectors or control styles, but for the examples' own classes at the end.
+   h-* also covers the computed row heights. */
 @import "tailwindcss/utilities.css" source(none);
 @theme { --spacing: 0.25rem; --breakpoint-md: 48rem; --container-xs: 20rem; --container-sm: 24rem; --container-md: 28rem; --aspect-video: 16 / 9; --font-weight-normal: 400; }
 @source inline("sr-only flex flex-col flex-wrap items-center items-start justify-center justify-between shrink-0 h-full w-48 w-max mb-4 my-2 pt-2 w-32 max-w-64 h-5 gap-0.5 gap-1.5 hidden md:block md:flex md:flex-row md:gap-4 flex-1 min-w-0 -ml-1 w-1/2 w-2/3 w-3/4 aspect-video rounded-full max-w-xs max-w-sm max-w-md size-3 size-4 size-6 size-8 gap-7 w-31 w-53 font-normal");

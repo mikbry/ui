@@ -148,7 +148,7 @@ pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
 /// x-coordinate `x` in the same (absolute, logical) coordinate space as
 /// `rect`'s own origin, returns the nearest caret byte offset into `text`,
 /// clamping to the start/end of the text for a click before/after it —
-/// nearest-distance search over `glyph_offsets` naturally clamps there,
+/// nearest-distance search over [`EditorLine`]'s offsets naturally clamps there,
 /// since the first/last entries are the extreme positions a click can ever
 /// be closer to than any other.
 ///
@@ -156,7 +156,7 @@ pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
 /// does (the field's *outer* rect, not yet inset) rather than a pre-inset
 /// text rect, so a caller resolving a raw hit-test rect never has to
 /// re-derive that function's own padding/text-style transform itself —
-/// same contract, same `glyph_offsets` cache, so a hit-test and the
+/// same contract, same [`EditorLine`] measurement, so a hit-test and the
 /// caret it then paints always agree on the same glyph positions.
 pub fn caret_for_x(
     text_system: &dyn TextSystem,
@@ -367,11 +367,7 @@ pub(crate) fn text_field_with_edges(
     };
     let text = state.text();
     let line = EditorLine::measure(text_system, text, font_id, &text_style);
-    // Clamped to the text box's edge (#351 review follow-up): once the value
-    // overflows `text_rect` (the one edge case the module doc flags —
-    // unwrapped measurement here vs. the real paint pass's width-clamped
-    // layout), an unclamped x would paint the caret/selection/underline past
-    // the input's own border.
+    // A value wider than the box must not put marks past its edge.
     let base = text_style.base_direction;
     let width = line.width();
     let left = line_left(text_rect, width, base);
