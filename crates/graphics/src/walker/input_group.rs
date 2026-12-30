@@ -61,12 +61,26 @@ fn group_fade(tree: &AppTree, node: &Node) -> f32 {
     }
 }
 
-/// The base direction of a field's or a Textarea's text: the page's, but a
+/// Whether `node` is the character of a one-time code's slot.
+pub(crate) fn in_code_slot(tree: &AppTree, node: &Node) -> bool {
+    node.parent.is_some_and(|parent| {
+        tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(parent)
+            .is_some_and(|attributes| {
+                attributes
+                    .0
+                    .iter()
+                    .any(|(name, value)| *name == "data-slot" && value == "input-otp-slot")
+            })
+    })
+}
+
+/// The base direction of a field's, a Textarea's or a code slot's text: the page's, but a
 /// telephone number reads left to right. `Auto` for what has no text of its own.
 pub(crate) fn text_direction(tree: &AppTree, node: &Node) -> BaseDirection {
     let telephone = match &node.kind {
         NodeKind::TextField(f) if f.kind != TextFieldKind::File => f.kind == TextFieldKind::Tel,
         NodeKind::Custom { type_name, .. } if type_name == "textarea" => false,
+        NodeKind::Text(_) if in_code_slot(tree, node) => false,
         _ => return BaseDirection::Auto,
     };
     if !telephone && tree.direction(node.id) == mikui_runtime::Direction::Rtl {

@@ -8118,25 +8118,22 @@ fn render_text(
 
     let align = text_leaf_align(layout.geometry, node);
 
+    // The one-time code shows its value as texts in slots.
+    let in_slot = input_group::in_code_slot(ctx.tree, node);
     let text_style = TextStyle {
         font_size_px: font_size,
         line_height_px: line_height,
         color,
         align,
         weight: resolved_font_weight(style),
+        base_direction: if in_slot {
+            input_group::text_direction(ctx.tree, node)
+        } else {
+            body_style.base_direction
+        },
         ..body_style
     };
-    // The one-time code shows its value as texts in slots.
-    let in_slot = ctx.registry.records_field_paint()
-        && node.parent.is_some_and(|parent| {
-            ctx.tree
-                .presentation::<mikui_runtime::view_geometry::ElementAttributes>(parent)
-                .is_some_and(|a| {
-                    a.0.iter()
-                        .any(|(k, v)| *k == "data-slot" && v == "input-otp-slot")
-                })
-        });
-    if in_slot {
+    if in_slot && ctx.registry.records_field_paint() {
         ctx.registry.note_field_paint(node.id, || FieldPaint {
             text: text_style,
             caret: color,

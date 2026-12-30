@@ -137,6 +137,7 @@ pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 pub use calendar::{calendar, CalendarControl, CalendarDayRegion, CalendarRegions};
 pub use carousel::{carousel, CarouselControl, CarouselRegions};
+pub(crate) use input_otp::input_otp_in;
 pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 pub use navigation_menu::WgpuNavigationMenu;
 // Crate-private: `walker::render_text_field` dims its own disabled chrome

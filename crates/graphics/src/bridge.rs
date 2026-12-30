@@ -970,7 +970,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let focused = ctx.focused_node == Some(node.id);
             let from = ctx.scene.primitives.len();
-            let width = crate::components::input_otp(
+            let width = crate::components::input_otp_in(
                 ctx.scene,
                 Point::new(x, y),
                 slot_size,
@@ -978,6 +978,7 @@ pub mod builtins {
                 length,
                 focused,
                 ctx.theme,
+                ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
             );
             crate::theme::resolve_border_tokens(
                 ctx.scene,

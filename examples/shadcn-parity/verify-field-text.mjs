@@ -95,6 +95,7 @@ const readEntries = async (toRgba, focused) => {
         color: toRgba(style.color),
         caret: slot ? null : toRgba(style.caretColor === 'auto' ? style.color : style.caretColor),
         direction: style.direction,
+        ...(slot && { x: el.getBoundingClientRect().x }),
         fade,
         placeholder: placeholder && {
           size: parseFloat(placeholder.fontSize),
@@ -294,6 +295,10 @@ function differences(component, pane, theirs, ours) {
   return out;
 }
 
+// The places of a code's slots, from the left.
+const slotOrder = (list, indices) => indices.map((i, place) => [list[i].x, place])
+  .sort((a, b) => a[0] - b[0]).map(([, place]) => place).join(' ');
+
 // The canvas's caret and typed text in an empty right-to-left editor.
 function rightToLeft({ empty, typed, line }) {
   const out = [];
@@ -346,6 +351,9 @@ async function run(job) {
           failures.push(`${where(example, 'rest')} entries: ${theirs.length}, ${ours.length}`);
           continue;
         }
+        const slots = theirs.flatMap((i, n) => want[i].type === 'slot' ? [n] : []);
+        const [a, b] = [slotOrder(want, slots.map(n => theirs[n])), slotOrder(got, slots.map(n => ours[n]))];
+        if (a !== b) failures.push(`${where(example, 'rest')} slot order: ${a}, ${b}`);
         theirs.forEach((i, n) => {
           for (const state of ['rest', 'focus']) {
             const a = reference[width][state][i], b = result[width][state][ours[n]];

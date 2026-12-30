@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use mikui_core::components::{
-    textarea, InputGroup, InputGroupAlign, Mikui, TextField, Textarea, View,
+    textarea, InputGroup, InputGroupAlign, InputOtp, Mikui, TextField, Textarea, View,
 };
-use mikui_core::headless::TextareaEditState;
+use mikui_core::headless::{InputOtpPattern, TextareaEditState};
 use mikui_runtime::{Direction, NodeId, NodeKind, TextFieldKind};
 use mikui_text::bidi::BaseDirection;
 use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextSystem};
@@ -738,4 +738,76 @@ fn a_textarea_of_a_font_of_the_system_has_its_caret_where_the_text_is() {
     let left = painted.paint.text_rect.origin.x;
     near(area.caret(value.len()).origin.x, left);
     area.round_trip();
+}
+
+/// The painted texts of one character, with the left of their box.
+fn characters(core: &Mikui) -> Vec<(String, f32, BaseDirection)> {
+    let system = CompositeTextSystem::new();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let offsets = HashMap::new();
+    let options = WalkOptions {
+        viewport: Size::new(400.0, 400.0),
+        theme: WgpuTheme::default(),
+        text_system: &system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &offsets,
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    let (out, _) = walk_app_tree_cached_with_capabilities(
+        core.tree(),
+        &registry,
+        &options,
+        &mut WalkCache::default(),
+        true,
+    )
+    .unwrap();
+    let mut found: Vec<_> = texts(&out.scene)
+        .into_iter()
+        .filter(|text| text.content.chars().count() == 1)
+        .map(|text| {
+            let base = text.style.base_direction;
+            (text.content.clone(), text.rect.origin.x, base)
+        })
+        .collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found
+}
+
+fn code(direction: Direction, otp: InputOtp) -> Mikui {
+    Mikui::new().child(View::new().direction(direction).child(otp))
+}
+
+#[test]
+fn a_right_to_left_code_starts_in_the_slot_at_the_right() {
+    for (direction, shown, base) in [
+        (Direction::Rtl, ["(", "2", "1"], BaseDirection::Rtl),
+        (Direction::Ltr, ["1", "2", "("], BaseDirection::Ltr),
+    ] {
+        let slots = InputOtp::new(3)
+            .pattern(InputOtpPattern::Any)
+            .display_slots()
+            .value("12(");
+        let painted = characters(&code(direction, slots));
+        let order: Vec<&str> = painted.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(order, shown);
+        // A bracket is mirrored in a right-to-left slot, as in the page.
+        assert!(painted.iter().all(|p| p.2 == base), "{painted:?}");
+
+        let plain = characters(&code(direction, InputOtp::new(3).value("123")));
+        let order: Vec<&str> = plain.iter().map(|p| p.0.as_str()).collect();
+        let shown = if base == BaseDirection::Rtl {
+            ["3", "2", "1"]
+        } else {
+            ["1", "2", "3"]
+        };
+        assert_eq!(order, shown, "the painter of its own");
+    }
 }
