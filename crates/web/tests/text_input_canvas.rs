@@ -13,7 +13,7 @@ use mikui_core::components::{
 use mikui_core::headless::{Calendar, CalendarDate, CalendarRange};
 use mikui_core::text_access::{edit_text, TextAccess};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
-use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
+use mikui_runtime::{AppTree, Direction, NodeId, NodeKind, TextFieldKind};
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::date_picker::{WebDatePicker, WebDatePickerLayer};
 use mikui_web::utils::document;
@@ -210,14 +210,19 @@ impl Page {
     }
 
     fn press(&self, id: NodeId) {
-        let [left, top, width, height] = self.rect(id);
+        let [left, _, width, _] = self.rect(id);
+        self.press_at(id, left + width / 2.0);
+    }
+
+    fn press_at(&self, id: NodeId, x: f64) {
+        let [_, top, _, height] = self.rect(id);
         script(
             "for (const type of ['pointerdown', 'pointerup']) {
                 el.dispatchEvent(new PointerEvent(type, {clientX: a, clientY: b,
                     pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0}));
              }",
             &self.canvas,
-            &(left + width / 2.0).into(),
+            &x.into(),
             &(top + height / 2.0).into(),
         );
     }
@@ -253,6 +258,39 @@ fn form(reports: &Reports) -> Mikui {
                 .on_change(record(reports)),
         )
         .child(Button::new("After").on_press(|| {}))
+}
+
+#[wasm_bindgen_test]
+async fn a_field_in_a_right_to_left_page_is_typed_in_and_clicked_from_the_right() {
+    let page = mount(
+        Mikui::new().child(
+            View::new()
+                .direction(Direction::Rtl)
+                .child(TextField::new("").accessible_name("Key")),
+        ),
+    )
+    .await;
+    page.canvas.focus().unwrap();
+    let id = page.editors()[0];
+    page.press(id);
+    let element = proxy();
+    let [left, _, width, _] = page.rect(id);
+    let right = left + width;
+
+    // The candidate window opens at the caret: at the right of an empty field.
+    composition(&element, "compositionstart", "");
+    compose(&element, "");
+    assert!(bounds(&element)[0] > right - 20.0, "{:?}", bounds(&element));
+    commit(&element, "", "");
+
+    set(&element, "sk-", 3);
+    input(&element, false);
+    assert_eq!(page.text(id), "sk-");
+    // Far enough apart not to be a double click. The text ends at its left.
+    page.press_at(id, right - 1.0);
+    assert_eq!(caret(&proxy()), 0, "right of the text");
+    page.press_at(id, left + 20.0);
+    assert_eq!(caret(&proxy()), 3, "left of the text");
 }
 
 #[wasm_bindgen_test]
