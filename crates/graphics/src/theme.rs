@@ -23,6 +23,34 @@ use crate::types::{
 use mikui_core::components::SwitchSize;
 use mikui_style::{ColorTokens, Oklch};
 
+/// CSS `color-mix(in oklch, from, to amount)`.
+fn mix_oklch(from: Color, to: Color, amount: f32) -> Color {
+    use mikui_color::Srgb;
+
+    let oklch = |c: Color| Oklch::from_srgb(Srgb::new(c.r, c.g, c.b, c.a));
+    let (a, b) = (oklch(from), oklch(to));
+    let (wa, wb) = ((1.0 - amount) * a.alpha, amount * b.alpha);
+    let alpha = wa + wb;
+    if alpha == 0.0 {
+        return Color::from_srgb(0.0, 0.0, 0.0).multiply_alpha(0.0);
+    }
+    // A colour without chroma has no hue of its own.
+    let hue = match (a.c == 0.0, b.c == 0.0) {
+        (true, _) => b.h,
+        (_, true) => a.h,
+        // The shorter way round.
+        _ => a.h + ((b.h - a.h + 180.0).rem_euclid(360.0) - 180.0) * amount,
+    };
+    let mixed = Oklch::with_alpha(
+        (a.l * wa + b.l * wb) / alpha,
+        (a.c * wa + b.c * wb) / alpha,
+        hue,
+        alpha,
+    )
+    .to_srgb();
+    Color::from_srgb(mixed.r, mixed.g, mixed.b).multiply_alpha(mixed.a)
+}
+
 /// Resolve a recipe color against the active Graphics token overrides.
 pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeTokens) -> Color {
     use mikui_style::recipe::{Color as Paint, Token};
@@ -54,7 +82,7 @@ pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeToke
         Paint::Transparent => Color::TRANSPARENT,
         Paint::Token(role) => token(role),
         Paint::Tint(role, alpha) => token(role).multiply_alpha(alpha),
-        Paint::Mix(base, other, amount) => token(base).lerp(token(other), amount),
+        Paint::Mix(base, other, amount) => mix_oklch(token(base), token(other), amount),
         Paint::Srgb([r, g, b]) => Color::from_srgb(
             f32::from(r) / 255.0,
             f32::from(g) / 255.0,
