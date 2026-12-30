@@ -57,6 +57,30 @@ pub enum Radius {
     Full,
 }
 
+/// The radius of each corner of a box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corners {
+    pub top_left: Radius,
+    pub top_right: Radius,
+    pub bottom_right: Radius,
+    pub bottom_left: Radius,
+}
+
+/// A radius that follows the theme's: `factor` times its radius, and no more
+/// than `max` logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaledRadius {
+    pub factor: f32,
+    pub max: Option<f32>,
+}
+
+/// A value a part either sets or takes from what surrounds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Inheritable<T> {
+    Inherited,
+    Own(T),
+}
+
 /// A length on each side of a box, in logical pixels. As insets, a negative
 /// length reaches outside the box it is measured from.
 #[derive(Clone, Copy, Debug, PartialEq)]

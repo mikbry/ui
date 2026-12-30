@@ -65,6 +65,7 @@ function physical(property, dir) {
 function meaning(value) {
   if (Array.isArray(value)) return value.map(layer => ({ ...layer, color: meaning(layer.color) }));
   if (value?.token) return { token: value.token, alpha: value.alpha };
+  if (value?.mix) return { mix: value.mix, share: value.share, space: value.space };
   if (value?.factor !== undefined) return { factor: value.factor, max: value.max };
   return value;
 }
@@ -178,6 +179,11 @@ const drawn = layers => layers === 'none' ? [] : layers.filter(({ x, y, blur, sp
 const transparent = color => color === 'rgba(0, 0, 0, 0)';
 
 function cssColor(color, variables) {
+  if (color === 'inherit') return color;
+  if (color.mix) {
+    const [base, other] = color.mix.map(name => `var(${name}, ${variables[name]})`);
+    return `color-mix(in ${color.space}, ${base}, ${other} ${percent(color.share)})`;
+  }
   if (!color.token) return transparent(color) ? 'transparent' : color;
   const token = `var(${color.token}, ${variables[color.token]})`;
   return color.alpha === 1 ? token : `color-mix(in oklab, ${token} ${percent(color.alpha)}, transparent)`;
@@ -188,7 +194,7 @@ function cssValue(where, property, value, variables, radius) {
     return drawn(value).map(({ x, y, blur, spread, inset, color }) =>
       `${x} ${y} ${blur} ${spread} ${cssColor(color, variables)}${inset ? ' inset' : ''}`).join(', ') || 'none';
   }
-  if (value?.token) return cssColor(value, variables);
+  if (value?.token || value?.mix) return cssColor(value, variables);
   if (value?.factor !== undefined) {
     const length = `var(${radius}, ${variables[radius]})`;
     const scaled = value.factor === 1 ? length : `calc(${length} * ${value.factor})`;
@@ -220,6 +226,8 @@ function declarations(where, data, part, cells, axes) {
   for (const side of sides) {
     if (said.includes(`border-${side}-style`) && !said.includes(`border-${side}-width`)) said.push(`border-${side}-width`);
   }
+  // A part inside another is marked through it.
+  const on = { ...data.on, ...part.on };
   const found = new Map(said.map(property =>
     [property, decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property])]));
   for (const [shorthand, longhands] of Object.entries(shorthands)) {
@@ -242,7 +250,7 @@ function declarations(where, data, part, cells, axes) {
       // for a resting pointer has to apply.
       const into = at.hover === 'true' ? hovered : rules;
       const conditions = chosen.filter(axis => axis !== 'hover' || at.hover === 'true')
-        .map(axis => condition(where, data.on, axes, axis, at[axis])).join('');
+        .map(axis => condition(where, on, axes, axis, at[axis])).join('');
       // A pseudo element of the reference's part may be an element of its own,
       // which has no content to say: the DOM's needs some to exist.
       const css = property === 'content' && value === 'normal' && pseudo ? '""'
@@ -404,6 +412,11 @@ function unchanged(where, cells, axes) {
 }
 
 function rustColor(where, color) {
+  if (color.mix) {
+    // The renderers mix these two in this space.
+    if (color.space !== 'oklch') fail(where, `a mix in ${color.space}`);
+    return `Color::Mix(${color.mix.map(name => `Token::${pascal(name)}`).join(', ')}, ${float(color.share)})`;
+  }
   if (color.token) {
     const token = `Token::${pascal(color.token)}`;
     return color.alpha === 1 ? `Color::Token(${token})` : `Color::Tint(${token}, ${float(color.alpha)})`;
@@ -450,11 +463,15 @@ function seconds(where, text) {
   return `Duration::from_millis(${Math.round(Number(found[1]) * 1000)})`;
 }
 
-const edges = from => ({ from, type: 'Edges', say: (w, list) => literal('Edges', sides.map((side, i) => [side, number(w, list[i])])) });
+const edgesOf = (where, list) => literal('Edges', sides.map((side, i) => [side, number(where, list[i])]));
+const edges = from => ({ from, type: 'Edges', say: edgesOf });
+const radiusOf = (where, v) => v === 'full' ? 'Radius::Full' : `Radius::Px(${number(where, v)})`;
+const word = (where, value, words) => words[value] ?? fail(where, `the value ${JSON.stringify(value)}`);
 const length = (from, rest) => ({ from, type: 'f32', say: (w, [v]) => number(w, v), ...rest });
 // A size that some combinations leave to layout.
 const size = from => length(from, { optional: true });
-const color = from => ({ from, type: 'Paint', themes: true, say: (w, [light], [dark]) => themed(w, light, dark) });
+const color = from => ({ from, type: 'Paint', themes: true, inheritable: true,
+  say: (w, [light], [dark]) => themed(w, light, dark) });
 
 // What the renderers can be told about a part, with the properties each takes.
 const concepts = {
@@ -466,13 +483,24 @@ const concepts = {
   PADDING: edges(shorthands.padding),
   MARGIN: edges(shorthands.margin),
   SCROLL_MARGIN: edges(sides.map(side => `scroll-margin-${side}`)),
-  GAP: length(['column-gap', 'row-gap'], { equal: true }),
+  // `normal` is no gap in a flex box.
+  GAP: length(['column-gap', 'row-gap'], { equal: true, say: (w, [v]) => v === 'normal' ? float(0) : number(w, v) }),
   FONT_SIZE: length(['font-size']),
-  LINE_HEIGHT: length(['line-height']),
+  LINE_HEIGHT: length(['line-height'], { inheritable: true }),
+  FONT_WEIGHT: length(['font-weight']),
+  UNDERLINE: { from: ['text-decoration-line'], type: 'bool',
+    say: (w, [v]) => word(w, v, { underline: 'true', none: 'false' }) },
+  UNDERLINE_OFFSET: size(['text-underline-offset']),
+  BACKGROUND_CLIP: { from: ['background-clip'], type: '&str', say: (w, [v]) => `"${v}"` },
+  Z_INDEX: { from: ['z-index'], type: 'i32', optional: true, skippable: true,
+    say: (w, [v]) => /^-?\d+$/.test(v) ? v : fail(w, `the z-index ${v}`) },
   TEXT_COLOR: color(['color']),
-  BORDER_WIDTH: { from: shorthands['border-width'], type: 'f32', equal: true, say: (w, [v]) => number(w, v) },
+  BORDER_WIDTH: { from: shorthands['border-width'], type: 'f32', equal: true, say: (w, [v]) => number(w, v),
+    unequal: { type: 'Edges', say: edgesOf } },
   BORDER_COLOR: { from: shorthands['border-color'], type: 'Paint', equal: true, themes: true, say: (w, [light], [dark]) => themed(w, light, dark) },
-  RADIUS: { from: corners, type: 'Radius', equal: true, say: (w, [v]) => v === 'full' ? 'Radius::Full' : `Radius::Px(${number(w, v)})` },
+  RADIUS: { from: corners, type: 'Radius', equal: true, say: (w, [v]) => radiusOf(w, v),
+    unequal: { type: 'Corners', say: (w, list) => literal('Corners', corners.map((corner, i) =>
+      [corner.slice('border-'.length, -'-radius'.length).replace('-', '_'), radiusOf(w, list[i])])) } },
   FILL: color(['background-color']),
   SHADOWS: {
     from: ['box-shadow'], type: "&[Shadow]", themes: true,
@@ -513,11 +541,13 @@ function parameter(axis, values) {
 }
 
 // The items of one part: a constant, or a function of the axes that decide it.
-function items(where, constant, cells, axes, wanted, enums, animation, webOnly) {
+function items(where, constant, cells, axes, wanted, enums, animation, webOnly, sources) {
   const said = new Set();
   const found = [];
   for (const [name, concept] of Object.entries(concepts)) {
     if (!(concept.wants ? [concept.wants] : concept.from).some(property => wanted.includes(property))) continue;
+    // Listed as the DOM element's alone.
+    if (concept.skippable && concept.from.every(property => property in webOnly)) continue;
     // `auto` is left to layout: nothing to say but in the DOM rules.
     if (cells.every(cell => concept.from.every(property => cell.style[property] === 'auto'))) {
       for (const property of concept.from) said.add(property);
@@ -535,24 +565,38 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
       if (partly && (read === 'auto' || read.result !== undefined)) return 'auto';
       return property === 'box-shadow' ? drawn(read) : read;
     });
-    if (concept.equal) {
-      for (const cell of cells) {
-        if (new Set(value(cell).map(v => JSON.stringify(meaning(v)))).size > 1) fail(where, `unequal ${name.toLowerCase()}`);
-      }
-    }
+    let { type: single, say } = concept;
+    const unequal = concept.equal
+      && cells.some(cell => new Set(value(cell).map(v => JSON.stringify(meaning(v)))).size > 1);
+    if (unequal) ({ type: single, say } = concept.unequal ?? fail(where, `unequal ${name.toLowerCase()}`));
     const { axes: chosen, cases } = decide(cells, axes, value);
     // A colour takes both themes at once.
     const rest = concept.themes ? chosen.filter(axis => axis !== 'theme') : chosen;
     const left = concept.optional && cases.some(({ value }) => value[0] === 'auto');
+    const inherits = concept.inheritable && cases.some(({ value }) => value[0] === 'inherit');
+    const own = text => inherits ? `Inheritable::Own(${text})` : text;
     const arms = cases.filter(({ at }) => !concept.themes || at.theme !== 'dark').map(({ at, value: light }) => {
-      if (left) return { at, value: light[0] === 'auto' ? 'None' : `Some(${concept.say(where, light)})` };
+      if (left) return { at, value: light[0] === 'auto' ? 'None' : `Some(${say(where, light)})` };
       const dark = cases.find(other => isDeepStrictEqual(other.at, { ...at, ...(chosen.includes('theme') && { theme: 'dark' }) })).value;
+      if (inherits && (light[0] === 'inherit') !== (dark[0] === 'inherit')) {
+        fail(where, `${name.toLowerCase()} inherited in one theme only`);
+      }
+      if (inherits && light[0] === 'inherit') return { at, value: 'Inheritable::Inherited' };
       const value = partly ? literal('PartialEdges', sides.map((side, i) =>
-        [side, light[i] === 'auto' ? 'None' : `Some(${number(where, light[i])})`])) : concept.say(where, light, dark);
+        [side, light[i] === 'auto' ? 'None' : `Some(${number(where, light[i])})`])) : own(say(where, light, dark));
       return { at, value };
     });
-    const type = partly ? 'PartialEdges' : left ? `Option<${concept.type}>` : concept.type;
+    const type = partly ? 'PartialEdges' : left ? `Option<${single}>`
+      : inherits ? `Inheritable<${single}>` : single;
     found.push(item(constant, label, type, rest, axes, arms, enums));
+    // The radius a theme's variable gives, which the number above has resolved.
+    if (name === 'RADIUS' && sources?.includes('radius')) {
+      const source = decide(cells, axes, cell => cell.style[corners[0]]);
+      if (unequal) fail(where, 'the source of unequal corners');
+      found.push(item(constant, 'RADIUS_SOURCE', 'Option<ScaledRadius>', source.axes, axes,
+        source.cases.map(({ at, value: v }) => ({ at, value: v?.factor === undefined ? 'None' : `Some(${literal('ScaledRadius', [
+          ['factor', float(v.factor)], ['max', v.max ? `Some(${number(where, v.max)})` : 'None']])})` })), enums));
+    }
   }
   for (const property of wanted) {
     if (!said.has(property) && !(property in webOnly)) fail(where, `the property ${property}`);
@@ -588,7 +632,7 @@ function animations(where, cells) {
 
 function rust(data, source, parts) {
   const enums = new Map();
-  const found = parts.flatMap(({ constant, where, cells, axes, animation, motion }) => {
+  const found = parts.flatMap(({ constant, where, cells, axes, animation, motion, sources }) => {
     if (motion) {
       unchanged(where, cells, axes);
       return phaseItems(where, constant, cells, axes, motion, enums);
@@ -599,7 +643,7 @@ function rust(data, source, parts) {
     const webOnly = data.webOnly ?? {};
     const one = surface(where, cells, axes, wanted, webOnly);
     const list = one ? [`pub const ${constant}_SURFACE: Surface = ${one};\n`]
-      : items(where, constant, cells, axes, wanted, enums, animation, webOnly);
+      : items(where, constant, cells, axes, wanted, enums, animation, webOnly, sources);
     if (!animation) return list;
     const value = read => read.own === undefined ? `Some(${float(Number(read))})` : 'None';
     const frames = animation.keyframes.map(({ offset, easing, properties }) => `        Keyframe {
@@ -630,7 +674,7 @@ ${values.map(value => `    ${pascal(value)},\n`).join('')}}
   return `//! Generated from the measured ${data.component} of ${data.system}; do not edit.
 //! Source: ${source}
 
-${use('crate::element', ['Edges', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
+${use('crate::element', ['Corners', 'Edges', 'Inheritable', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'ScaledRadius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
 ${body}`;
 }
 
@@ -719,7 +763,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
-      const { ring } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
+      const { ring, rendered, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       const parts = Object.entries(data.parts).map(([id, part]) => {
@@ -736,6 +780,8 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           where,
           web: part.web,
           unmarked: part.unmarked,
+          on: part.on,
+          sources: specified[id].sources,
           motion: part.motion,
           ring: ring?.part === id ? ring : undefined,
           constant: short.toUpperCase().replaceAll('-', '_'),
@@ -743,7 +789,10 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
         };
       });
       files.set(`crates/style/src/measured/${module}/${data.component.replaceAll('-', '_')}.rs`, rust(data, source, parts));
-      styles = region(styles, data.component, css(data, source, parts));
+      // Built either way, so that what cannot be said stops here. Until a
+      // renderer draws the component, its rules are not put in the stylesheet.
+      const rules = css(data, source, parts);
+      if (rendered !== false) styles = region(styles, data.component, rules);
     }
   }
   files.set(stylesheet, styles);

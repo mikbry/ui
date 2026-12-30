@@ -224,6 +224,35 @@ function readStyles(targets, overrides, bare, holds, declare) {
   return styles;
 }
 
+// Which of `probes` each element takes from its parent: the value is set on the
+// parent alone. A pseudo element's parent is its element.
+function readFollowers(targets, probes) {
+  return targets.map(({ selector, pseudo }) => {
+    const element = find(selector);
+    const holder = pseudo ? element : element.parentElement;
+    const before = holder.getAttribute('style');
+    const animations = finish();
+    const followed = Object.entries(probes).filter(([name, value]) => {
+      holder.style.setProperty(name, value);
+      finish();
+      const follows = getComputedStyle(element, pseudo).getPropertyValue(name) === value;
+      before === null ? holder.removeAttribute('style') : holder.setAttribute('style', before);
+      return follows;
+    }).map(([name]) => name);
+    for (const animation of [...animations, ...finish()]) animation.play();
+    return followed;
+  });
+}
+
+// What two colours mixed by these shares compute to.
+function readMix(space, colors, shares) {
+  const probe = document.body.appendChild(document.createElement('div'));
+  probe.style.color = `color-mix(in ${space}, ${colors[0]} ${shares[0]}%, ${colors[1]} ${shares[1]}%)`;
+  const mixed = getComputedStyle(probe).color;
+  probe.remove();
+  return mixed;
+}
+
 // Every longhand of the parent of each element, as a style: what a child of it
 // inherits.
 function readContexts(selectors) {
@@ -283,6 +312,35 @@ function colorFrom(value, colors) {
   return colors[index] ? { token: colors[index], alpha } : null;
 }
 
+// Each sentinel has its own second number, which a mix keeps in proportion:
+// `oklch(0.5 0.07 0)`. Returns it, or null for any other colour.
+function mixed(value) {
+  const match = /^(oklab|oklch)\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)\)$/.exec(value);
+  if (!match) return null;
+  const [lightness, amount, third] = match.slice(2).map(Number);
+  return Math.abs(lightness - 0.5) < 1e-4 && Math.abs(third) < 1e-4 ? { space: match[1], amount } : null;
+}
+
+// The sentinel that one variable is moved to, to see how much of it is in a mix.
+const MOVED = 90;
+
+// The two variables a colour mixes and the share of the second, the smaller
+// one. `moved` is the recoloured value with each variable moved in turn.
+export function mixOf(recolored, moved, colors) {
+  const whole = mixed(recolored);
+  if (!whole) return null;
+  const parts = [];
+  for (const [i, token] of colors.entries()) {
+    const other = mixed(moved[i]);
+    if (!other) return null;
+    const share = (other.amount - whole.amount) / ((MOVED - i) / 100);
+    if (Math.abs(share) > 1e-3) parts.push({ token, share: Number(share.toFixed(4)) });
+  }
+  if (parts.length !== 2 || Math.abs(parts[0].share + parts[1].share - 1) > 1e-3) return null;
+  const [base, other] = parts.sort((a, b) => b.share - a.share);
+  return { mix: [base.token, other.token], share: other.share, space: whole.space };
+}
+
 const pixels = value => /^-?[\d.]+(e[+-]?\d+)?px$/.test(value) ? parseFloat(value) : NaN;
 
 // A colour that follows a variable is that variable with an alpha.
@@ -293,11 +351,12 @@ function tokenColor(value, recolored, colors) {
 }
 
 // Says where one computed value comes from, or throws.
-function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited }) {
+function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited, follows, mix }) {
   const unexplained = reason => new Error(`unexplained property ${property}: ${value} (${reason}). List it in "excluded" with a reason`);
   const colorMoves = recolored !== value;
   const radiusMoves = resized.some(other => other !== value);
   if (value.includes('://')) throw unexplained('holds an address');
+  if (follows?.includes(property)) return 'inherit';
   if (instance.includes(property)) return { instance: round(value) };
   if (inherited.includes(property)) return { inherited: round(value) };
   // An inset left at `auto` is also a style: that side is not held.
@@ -316,6 +375,7 @@ function explain(property, [value, declared], recolored, resized, laidOut, { col
       return { ...Object.fromEntries(Object.entries(layer).map(([k, v]) => [k, typeof v === 'string' ? round(v) : v])), color: source };
     });
   }
+  if (colorMoves && mix) return { ...mix, value: round(value) };
   if (colorMoves) {
     const source = tokenColor(value, recolored, colors);
     if (!source) throw unexplained(`follows a colour variable inside ${recolored}`);
@@ -688,11 +748,33 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       }
       const marks = spec.highlighted && await evaluate(cdp, inPage((list, mark) =>
         list.map(({ selector }) => find(selector).closest(mark) !== null), list, spec.highlighted));
+      const follows = spec.inheritable && await evaluate(cdp, inPage(readFollowers, list, spec.inheritable));
+      // A colour that no one variable explains may be a mix of two.
+      const mixes = list.map(() => ({}));
+      for (const [i, target] of list.entries()) {
+        const open = Object.keys(plain[i]).filter(property => !(property in spec.excluded)
+          && !follows?.[i].includes(property) && recolored[i][property] !== plain[i][property]
+          && mixed(recolored[i][property]) && !colorFrom(recolored[i][property], colors));
+        if (!open.length) continue;
+        const moved = [];
+        for (const name of colors) {
+          const overrides = Object.fromEntries(colors.map((other, n) => [other, sentinel(other === name ? MOVED : n)]));
+          moved.push((await read([target], overrides, false, holds))[0]);
+        }
+        for (const property of open) {
+          const found = mixOf(recolored[i][property], moved.map(style => style[property]), colors);
+          if (!found) continue;
+          const again = await evaluate(cdp, inPage(readMix, found.space, found.mix.map(name => values[name]),
+            [(1 - found.share) * 100, found.share * 100]));
+          if (round(again) === round(plain[i][property])) mixes[i][property] = found;
+        }
+      }
       const rects = await boxes(cdp, list);
       const declared = await read(list, {}, false, holds, true);
       return list.map((target, i) => ({
         target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
         laidOut: laidOut.map(r => r[i]), animations: animations[i], rect: rects[i],
+        follows: follows?.[i], mixes: mixes[i],
         ...(marks && { highlighted: marks[i] }),
       }));
     };
@@ -841,7 +923,8 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           if (property in spec.excluded) continue;
           explained[property] = explain(property, [value, read.declared[property] ?? ''], read.recolored[property],
             read.resized.map(r => r[property]), read.laidOut.map(r => r[property]),
-            { colors, radius: system.radius, base, instance: own, inherited });
+            { colors, radius: system.radius, base, instance: own, inherited,
+              follows: read.follows, mix: read.mixes[property] });
           if (value !== bare.get(cell.axis)[i][property]) differs.add(property);
           const unstyledState = ['left', 'pressed-away'].includes(cell.state) ? 'rest'
             : claimed(spec, cell.state) ? LOOKS_LIKE[cell.state] : cell.state;
@@ -961,7 +1044,7 @@ async function measure(systemName, component, directory = here) {
   if (pressed) for (const cells of measured.values()) for (const key of cells.keys()) if (isState(key, 'pressed')) cells.delete(key);
 
   const parts = {};
-  for (const [part, { web, motion, unmarked, instance }] of Object.entries(spec.parts)) {
+  for (const [part, { web, motion, unmarked, instance, on }] of Object.entries(spec.parts)) {
     const cells = measured.get(`${part}\n`);
     if (!cells) throw new Error(`no specimen has ${part}`);
     const base = {};
@@ -970,6 +1053,7 @@ async function measure(systemName, component, directory = here) {
     parts[part] = {
       web,
       ...(motion && { motion }),
+      ...(on && { on }),
       ...(unmarked && { unmarked }),
       ...(instance && !Array.isArray(instance) && { instance }),
       base,

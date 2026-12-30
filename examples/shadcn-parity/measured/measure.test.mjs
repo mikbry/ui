@@ -132,6 +132,46 @@ together('a keyframe the reference does not set is stored as the own value', asy
   assert.doesNotMatch(css, /100% \{/);
 });
 
+together('what is inherited, mixed or unequal by side is said so, and held back until it is rendered', async () => {
+  const { specs, data, tool, editSpec } = await open('tile');
+  const root = data.parts['tile/root'];
+  const style = (tone, place) => expand(root)
+    .find(([key]) => key.startsWith('theme=light,dir=ltr') && key.includes(`tone=${tone},place=${place}`))[1].style;
+  assert.equal(style('plain', 'upper').color, 'inherit');
+  assert.equal(style('loud', 'upper').color.token, '--wash');
+  const { mix, share, space } = style('loud', 'upper')['background-color'];
+  assert.deepEqual([mix, share, space], [['--wash', '--ink'], 0.2, 'oklch']);
+
+  const output = stylesheetFor('tile');
+  const sheetOf = files => files.get('crates/web/styles.css');
+  const excluded = { display: 'box type', 'text-decoration': 'says the line again',
+    '-webkit-text-decorations-in-effect': 'says the line again',
+    ...Object.fromEntries(['-webkit-text-fill-color', '-webkit-text-stroke-color', 'caret-color', 'column-rule-color',
+      'outline-color', 'row-rule-color', 'text-decoration-color', 'text-emphasis-color']
+      .map(name => [name, 'follows the text colour'])),
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left', 'block-start', 'block-end', 'inline-start', 'inline-end']
+      .map(side => [`border-${side}-style`, 'a solid line'])) };
+  editSpec('tile', spec => Object.assign(spec.webOnly, { position: 'lets the z-index work' }));
+  editSpec('tile', spec => Object.assign(spec.excluded, excluded));
+  assert.equal((await tool('tile')).status, 0);
+  const files = generate(specs, output);
+  const rust = files.get('crates/style/src/measured/acme/tile.rs');
+  assert.match(rust, /Inheritable::Inherited/);
+  assert.match(rust, /Color::Mix\(Token::Wash, Token::Ink, 0\.2\)/);
+  assert.match(rust, /ROOT_RADIUS|fn root_radius/);
+  assert.match(rust, /Corners \{/);
+  assert.match(rust, /fn root_border_width\([^)]*\) -> Edges/);
+  assert.match(rust, /fn root_z_index\([^)]*\) -> Option<i32>/);
+  assert.match(rust, /MARK_RADIUS_SOURCE: Option<ScaledRadius> = Some\(ScaledRadius \{\s+factor: 0\.5,\s+max: Some\(6\.0\)/);
+  // Nothing is written for a component that no renderer draws yet.
+  assert.equal(sheetOf(files), '/* generated: tile, start */\n/* generated: tile, end */\n');
+  editSpec('tile', spec => { spec.rendered = true; });
+  const css = sheetOf(generate(specs, output));
+  assert.match(css, /color: inherit;/);
+  assert.match(css, /color-mix\(in oklch, var\(--wash, [^;]+\), var\(--ink, [^;]+\) 20%\)/);
+  assert.match(css, /\.tile > b:is\(\[data-tone=loud\] > \*\)/);
+});
+
 together('a property nothing explains fails until it is excluded with a reason', async () => {
   const { specs, tool, editSpec } = invented();
   const failed = await tool('glow');
