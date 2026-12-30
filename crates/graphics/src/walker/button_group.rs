@@ -1,5 +1,5 @@
 use super::{AppTree, CornerRadii, NodeKind, Rect};
-use mikui_runtime::Node;
+use mikui_runtime::{view_geometry::ViewGeometry, Node};
 
 /// Derived from the current layout so hiding or removing a sibling also
 /// changes the silhouette used for picking.
@@ -8,6 +8,9 @@ pub(super) struct Edges {
     vertical: bool,
     before: bool,
     after: bool,
+    /// The space to the other groups, across and down, when this group is
+    /// inside another.
+    apart: [Option<f32>; 2],
 }
 
 impl Edges {
@@ -42,7 +45,20 @@ impl Edges {
         if !vertical && layout.is_rtl(parent.id) {
             std::mem::swap(&mut first, &mut last);
         }
+        let is_group =
+            |node: &&Node| matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
+        let mut apart = [None::<f32>; 2];
+        let mut group = parent;
+        while let Some(outer) = group.parent.and_then(|id| tree.get(id)).filter(is_group) {
+            let geometry = tree.presentation::<ViewGeometry>(outer.id);
+            if let Some(gap) = geometry.and_then(|geometry| geometry.gap) {
+                let space = &mut apart[usize::from(outer.resolved.flex_column)];
+                *space = Some(space.map_or(gap as f32, |near| near.min(gap as f32)));
+            }
+            group = outer;
+        }
         Self {
+            apart,
             vertical,
             before: first != Some(&node.id),
             after: last != Some(&node.id),
@@ -98,6 +114,17 @@ impl Edges {
             if self.after {
                 target.size.width = rect.width_end() - target.origin.x;
             }
+        }
+        // Nor reach across the space into another group.
+        if let Some(space) = self.apart[0] {
+            let left = target.origin.x.max(rect.origin.x - space);
+            target.size.width = target.width_end().min(rect.width_end() + space) - left;
+            target.origin.x = left;
+        }
+        if let Some(space) = self.apart[1] {
+            let top = target.origin.y.max(rect.origin.y - space);
+            target.size.height = target.height_end().min(rect.height_end() + space) - top;
+            target.origin.y = top;
         }
         target
     }

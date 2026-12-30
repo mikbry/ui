@@ -2891,7 +2891,7 @@ fn layout_container(
 
     // Fit connected controls, including wrapped controls, on the cross
     // axis. A separator spans what the controls take and does not set it.
-    if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
+    if is_button_group(node) {
         let vertical = dir == Direction::Column;
         let cross = children
             .iter()
@@ -2914,7 +2914,10 @@ fn layout_container(
                 box_width = cross + horizontal_padding;
             }
         } else {
-            content_height = cross;
+            // A height from outside, as an outer group gives, reaches the
+            // controls too.
+            content_height =
+                definite_target.map_or(cross, |height| (height - vertical_padding).max(cross));
             if style.width.is_none() && !partial_share(style) {
                 box_width = children
                     .iter()
@@ -2923,13 +2926,22 @@ fn layout_container(
                     + horizontal_padding;
             }
         }
-        for (_, origin, child) in &mut children {
+        for (id, origin, child) in &mut children {
             if vertical {
                 origin.x = 0.0;
-                child.size.width = (box_width - horizontal_padding).max(0.0);
+                // An inner group keeps its own width.
+                if !tree.get(*id).is_some_and(is_button_group) {
+                    child.size.width = (box_width - horizontal_padding).max(0.0);
+                }
             } else {
                 origin.y = 0.0;
-                child.size.height = cross;
+                // As in CSS, a Button with a size does not follow a taller
+                // group.
+                child.size.height = if tree.get(*id).is_some_and(has_size) {
+                    cross
+                } else {
+                    content_height
+                };
             }
         }
     }
@@ -2953,7 +2965,7 @@ fn layout_container(
     // `max-h-*` caps it: its vertical separators follow the final height. The
     // lines of a wrapping row and a button group have set theirs.
     let inner_height = (own_height - vertical_padding).max(0.0);
-    let in_group = matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some());
+    let in_group = is_button_group(node);
     for (id, _, computed) in &mut children {
         let child = tree.get(*id).expect("visible child must exist");
         if in_group || !fills_line(child, &child.resolved.at_viewport(viewport_width), measure) {
@@ -2993,6 +3005,15 @@ fn layout_container(
         text_wrap_width: None,
         custom_content_offset: custom_insets.map(|_| content_offset),
     }
+}
+
+fn is_button_group(node: &Node) -> bool {
+    matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some())
+}
+
+fn has_size(node: &Node) -> bool {
+    matches!(&node.kind, NodeKind::Button(button)
+        if button.details.as_ref().is_some_and(|details| details.size.is_some()))
 }
 
 /// Place the [`geometry::Along`] children against the parent's finished box,

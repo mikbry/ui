@@ -99,23 +99,17 @@ fn sizes() -> View {
     )
 }
 
-fn grouped() -> View {
-    let snooze = button("Snooze", Outline, Default);
+fn grouped() -> ButtonGroup {
+    let back = ButtonGroup::new().child(icon_button("Go Back", Icon, ARROW_LEFT));
+    let archive = ButtonGroup::new()
+        .label("Archive and report")
+        .child(button("Archive", Outline, Default))
+        .child(button("Report", Outline, Default));
     let snooze = ButtonGroup::new()
         .label("Snooze and more options")
-        .child(snooze)
+        .child(button("Snooze", Outline, Default))
         .child(icon_button("More Options", Icon, MORE_OPTIONS).class("button-sample-more-options"));
-    View::new().class("flex flex-col items-center gap-1").child(
-        pair()
-            .child(icon_button("Go Back", Icon, ARROW_LEFT))
-            .child(
-                ButtonGroup::new()
-                    .label("Archive and report")
-                    .child(button("Archive", Outline, Default))
-                    .child(button("Report", Outline, Default)),
-            )
-            .child(snooze),
-    )
+    ButtonGroup::new().child(back).child(archive).child(snooze)
 }
 
 #[cfg(target_arch = "wasm32")]

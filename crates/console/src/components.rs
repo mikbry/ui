@@ -1839,7 +1839,16 @@ fn walk_children(
                     }
                     layout.push(Line::Spacer);
                 }
-                if props.button_group.is_some() && !node.resolved.flex_column {
+                // Each inner group keeps its own lines.
+                let holds_group = || {
+                    node.children.iter().any(|id| {
+                        matches!(
+                            tree.get(*id).map(|child| &child.kind),
+                            Some(NodeKind::View(props)) if props.button_group.is_some()
+                        )
+                    })
+                };
+                if props.button_group.is_some() && !node.resolved.flex_column && !holds_group() {
                     join_buttons(layout, start, selectables, stats.term_width);
                 }
                 if let Some((columns, rows)) = frame {
@@ -5853,6 +5862,47 @@ mod tests {
             width: 200,
             height: 100
         }));
+    }
+
+    #[test]
+    fn a_group_of_groups_keeps_a_line_per_inner_group() {
+        use mikui_core::components::{ButtonGroup, ButtonGroupOrientation};
+        let button = |label| Button::new(label).on_press(|| {});
+        let one = |label| ButtonGroup::new().child(button(label));
+        let app = Mikui::new().child(
+            ButtonGroup::new()
+                .child(one("A"))
+                .child(one("B"))
+                .child(ButtonGroup::new().child(button("C")).child(button("D")))
+                .child(
+                    ButtonGroup::new()
+                        .orientation(ButtonGroupOrientation::Vertical)
+                        .child(button("E"))
+                        .child(button("F")),
+                ),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        assert_eq!(
+            layout,
+            [
+                Line::Button(0),
+                Line::Button(1),
+                Line::ButtonGroup(vec![Some(2), Some(3)]),
+                Line::Button(4),
+                Line::Button(5),
+            ]
+        );
+        let labels: Vec<_> = selectables.iter().map(Selectable::label).collect();
+        assert_eq!(labels, ["A", "B", "C", "D", "E", "F"]);
+        assert!(selectables.iter().all(|s| s.on_activate().is_some()));
     }
 
     #[test]

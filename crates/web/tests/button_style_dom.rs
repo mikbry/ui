@@ -702,3 +702,129 @@ fn an_icon_that_keeps_the_text_s_padding_names_no_side() {
         }
     }
 }
+
+#[wasm_bindgen_test]
+fn a_group_of_groups_is_spaced_and_joins_only_inner_edges() {
+    use mikui_core::components::ButtonGroupOrientation;
+
+    let button = |label: &'static str| {
+        Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Default)
+    };
+    let inner = |labels: &[&'static str]| {
+        labels.iter().fold(ButtonGroup::new(), |group, &label| {
+            group.child(button(label))
+        })
+    };
+    let page = Page::new("", STILL);
+    for (dir, vertical) in [("ltr", false), ("rtl", false), ("ltr", true), ("rtl", true)] {
+        page.0.set_attribute("dir", dir).unwrap();
+        let orientation = if vertical {
+            ButtonGroupOrientation::Vertical
+        } else {
+            ButtonGroupOrientation::Horizontal
+        };
+        let outer = ButtonGroup::new()
+            .orientation(orientation)
+            .child(inner(&["a"]))
+            .child(inner(&["a long label", "c"]));
+        let wrapper = render(&page, Mikui::new().child(outer));
+        let groups = wrapper
+            .query_selector_all("[data-slot=button-group] > [data-slot=button-group]")
+            .unwrap();
+        let group = |at| groups.item(at).unwrap().unchecked_into::<Element>();
+        let (first, second) = (group(0), group(1));
+        let outer = first.parent_element().unwrap();
+        let at = format!("{dir} vertical={vertical}");
+        assert_eq!(css(&outer, "row-gap"), "8px", "{at}");
+        assert_eq!(css(&outer, "column-gap"), "8px", "{at}");
+        assert_eq!(css(&second, "column-gap"), "normal", "{at}");
+        assert_eq!(second.get_attribute("role").as_deref(), Some("group"));
+
+        let all = wrapper.query_selector_all("button").unwrap();
+        let rect = |element: &Element| element.get_bounding_client_rect();
+        let (one, two) = (rect(&first), rect(&second));
+        let space = match (vertical, dir) {
+            (true, _) => two.top() - one.bottom(),
+            (false, "ltr") => two.left() - one.right(),
+            _ => one.left() - two.right(),
+        };
+        assert_eq!(space, 8.0, "{at}");
+        if vertical {
+            // An inner group keeps its own width.
+            assert!(one.width() < two.width(), "{at}");
+        }
+        let corners = |i: u32| {
+            let button = all.item(i).unwrap().unchecked_into::<Element>();
+            CORNERS.map(|corner| css(&button, corner) != "0px")
+        };
+        assert_eq!(corners(0), [true; 4], "{at}");
+        let start = [true, false, false, true];
+        let end = [false, true, true, false];
+        let (near, far) = if dir == "ltr" {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        assert_eq!([corners(1), corners(2)], [near, far], "{at}");
+        wrapper.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn tab_reaches_every_button_of_a_group_of_groups_in_order() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let inner = |labels: &[&'static str]| {
+        labels.iter().fold(ButtonGroup::new(), |group, &label| {
+            group.child(Button::new(label).on_press(|| {}))
+        })
+    };
+    let outer = ButtonGroup::new()
+        .child(inner(&["a"]))
+        .child(inner(&["b", "c"]));
+    let mount = app.child(outer).mount().unwrap();
+    let all = mount.root().query_selector_all("button").unwrap();
+    let labels: Vec<_> = (0..all.length())
+        .map(|at| all.item(at).unwrap().unchecked_into::<HtmlElement>())
+        .inspect(|button| assert_eq!(button.tab_index(), 0))
+        .map(|button| button.text_content().unwrap())
+        .collect();
+    assert_eq!(labels, ["a", "b", "c"]);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_taller_group_stretches_only_what_has_no_size() {
+    use mikui_core::components::View;
+    let page = Page::new("", STILL);
+    let rows = ".flex { display: flex } .tall { height: 80px }";
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(rows));
+    page.0.append_child(&style).unwrap();
+    let small = || Button::new("Go").size(ButtonSize::Xs);
+    let plain = || Button::new("Go");
+    let nested = ButtonGroup::new()
+        .child(ButtonGroup::new().child(small()).child(plain()))
+        .child(ButtonGroup::new().child(Button::new("Go").size(ButtonSize::Lg)));
+    let beside = View::new()
+        .class("flex")
+        .child(
+            ButtonGroup::new()
+                .child(small())
+                .child(plain())
+                .input(TextField::new("x")),
+        )
+        .child(View::new().class("tall"));
+    let wrapper = render(&page, Mikui::new().child(nested).child(beside));
+    let all = wrapper.query_selector_all("button, input").unwrap();
+    let heights: Vec<_> = (0..all.length())
+        .map(|i| all.item(i).unwrap().unchecked_into::<Element>())
+        .map(|e| e.get_bounding_client_rect().height())
+        .collect();
+    assert_eq!(heights, [24.0, 36.0, 36.0, 24.0, 80.0, 80.0]);
+}

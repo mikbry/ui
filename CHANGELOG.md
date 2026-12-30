@@ -94,6 +94,7 @@ breaking changes can land on minor bumps).
 - **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
+- **A Button Group holds other groups (#1369).** `ButtonGroup::child` takes a `Button` or a `ButtonGroup`; a group that directly holds a group spaces its members 8 px apart, and each inner group joins only its own controls.
 - **A Button's icon can keep the text's padding (#1369).** `Button::keep_text_padding` leaves both sides with the padding of a text Button, in DOM and on canvas. `ButtonDetails` gains the field `keep_text_padding`: a literal that names every field must add it.
 - **A `Platform` over the standalone AppKit loop (#1444).** `mikui_graphics::appkit_platform::AppKitPlatform` (macOS, `appkit-host`) has one window; `Mikui::run` does not use it yet. `mikui-native` gains `AppKitWake::wake`, `AppKitWindow::wake_at`, `AppKitEventRef::retain` and `AppKitRetainedEvent`.
 - `on_graphics_lost` on `mikui::Application`, `mikui_core::application::Application`, `WgpuApp`, `mikui_graphics`'s `Mikui` and `AppKitTextWindow`: be told why no graphics device can be had. Without a handler one line goes to stderr. Console and the DOM renderer never call it. (#1422)

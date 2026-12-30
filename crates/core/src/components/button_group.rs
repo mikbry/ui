@@ -5,6 +5,28 @@ use super::{
     SeparatorOrientation, TextField,
 };
 
+/// Between the members of a group that holds another group.
+const NESTED_GAP: u32 = 8;
+
+/// What [`ButtonGroup::child`] takes.
+#[non_exhaustive]
+pub enum ButtonGroupChild {
+    Button(Box<Button>),
+    Group(ButtonGroup),
+}
+
+impl From<Button> for ButtonGroupChild {
+    fn from(value: Button) -> Self {
+        Self::Button(Box::new(value))
+    }
+}
+
+impl From<ButtonGroup> for ButtonGroupChild {
+    fn from(value: ButtonGroup) -> Self {
+        Self::Group(value)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonGroupOrientation {
     #[default]
@@ -23,6 +45,18 @@ pub enum ButtonGroupOrientation {
 ///         .separator()
 ///         .child(Button::new("Publish").on_press(|| println!("published"))),
 /// );
+/// ```
+///
+/// A group can hold other groups. It then spaces its members apart, and each
+/// inner group joins only its own controls.
+///
+/// ```
+/// use mikui_core::prelude::*;
+/// let history = ButtonGroup::new().child(Button::new("Back"));
+/// let edit = ButtonGroup::new()
+///     .child(Button::new("Archive"))
+///     .child(Button::new("Report"));
+/// let app = Mikui::new().child(ButtonGroup::new().child(history).child(edit));
 /// ```
 pub struct ButtonGroup {
     label: String,
@@ -49,6 +83,7 @@ impl Default for ButtonGroup {
 
 enum Member {
     Button(Box<Button>),
+    Group(Box<ButtonGroup>),
     Input(TextField),
     Tooltip(Box<super::tooltip::ShortcutTooltip>),
 }
@@ -57,8 +92,8 @@ enum Member {
 pub struct InputButtonGroup(ButtonGroup);
 
 impl InputButtonGroup {
-    pub fn child(mut self, button: Button) -> Self {
-        self.0 = self.0.child(button);
+    pub fn child(mut self, child: impl Into<ButtonGroupChild>) -> Self {
+        self.0 = self.0.child(child);
         self
     }
 
@@ -72,7 +107,7 @@ impl Component for InputButtonGroup {
     fn id(&self) -> Option<&str> {
         self.0.members.iter().find_map(|(member, _)| match member {
             Member::Input(input) => input.id(),
-            Member::Button(_) | Member::Tooltip(_) => None,
+            Member::Button(_) | Member::Group(_) | Member::Tooltip(_) => None,
         })
     }
 }
@@ -118,9 +153,13 @@ impl ButtonGroup {
         self
     }
 
-    pub fn child(mut self, button: Button) -> Self {
-        self.members
-            .push((Member::Button(Box::new(button)), self.pending_separator));
+    /// Append a [`Button`] or an inner [`ButtonGroup`].
+    pub fn child(mut self, child: impl Into<ButtonGroupChild>) -> Self {
+        let member = match child.into() {
+            ButtonGroupChild::Button(button) => Member::Button(button),
+            ButtonGroupChild::Group(group) => Member::Group(Box::new(group)),
+        };
+        self.members.push((member, self.pending_separator));
         self.pending_separator = false;
         self
     }
@@ -165,6 +204,19 @@ impl LowerToTree for ButtonGroup {
             unreachable!("push_view creates a View")
         };
         props.button_group = Some(std::mem::take(&mut self.label));
+        if self
+            .members
+            .iter()
+            .any(|(member, _)| matches!(member, Member::Group(_)))
+        {
+            tree.set_presentation(
+                group,
+                ViewGeometry {
+                    gap: Some(NESTED_GAP),
+                    ..Default::default()
+                },
+            );
+        }
         for (member, separated) in self.members.drain(..) {
             if separated {
                 Separator::new()
@@ -174,6 +226,9 @@ impl LowerToTree for ButtonGroup {
             match member {
                 Member::Button(mut button) => {
                     button.lower_to_tree(tree, group, registry)?;
+                }
+                Member::Group(mut inner) => {
+                    inner.lower_to_tree(tree, group, registry)?;
                 }
                 Member::Tooltip(mut tooltip) => {
                     tooltip.lower_to_tree(tree, group, registry)?;
@@ -252,6 +307,37 @@ mod tests {
                 assert_eq!(calls.get(), if i == 0 { 1 } else { 5 });
             }
         }
+    }
+
+    #[test]
+    fn a_group_of_groups_is_spaced_and_keeps_each_group() {
+        let pair = || {
+            ButtonGroup::new()
+                .label("Inner")
+                .child(Button::new("A"))
+                .child(Button::new("B"))
+        };
+        let app = Mikui::new().child(
+            ButtonGroup::new()
+                .child(Button::new("Back"))
+                .child(pair())
+                .child(ButtonGroup::new().child(pair())),
+        );
+        let tree = app.tree();
+        let gap = |id| tree.presentation::<ViewGeometry>(id).and_then(|g| g.gap);
+        let outer = tree.get(tree.root()).unwrap().children[0];
+        let [back, second, third] = tree.get(outer).unwrap().children[..] else {
+            panic!("three members")
+        };
+        assert_eq!(gap(outer), Some(8));
+        assert!(matches!(tree.get(back).unwrap().kind, NodeKind::Button(_)));
+        // Only the group that directly holds a group is spaced.
+        assert_eq!(gap(second), None);
+        assert_eq!(gap(third), Some(8));
+        let inner = tree.get(second).unwrap();
+        assert_eq!(access_semantics(inner).role, AccessRole::Group);
+        assert_eq!(access_semantics(inner).name.as_deref(), Some("Inner"));
+        assert_eq!(inner.children.len(), 2);
     }
 
     #[test]
