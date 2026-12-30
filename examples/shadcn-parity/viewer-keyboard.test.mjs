@@ -105,6 +105,20 @@ test('a control is not called unreached where the canvas focuses something that 
   assert.match(describeFinding(pair({ acts: 'textbox', label: 'Code', ...box }, controls, []).findings[0]), /is not reached with the Tab key/);
 });
 
+test('what a canvas focuses without stating it stands for one control, the nearest, and hides no other', () => {
+  const window = { width: 640, height: 500 }, rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 900 }];
+  const box = y => ({ x: 100, y, width: 192, height: 32 });
+  const controls = [['Name', 20], ['Code', 100]].map(([label, y]) => ({ row: 'one', kind: 'input', acts: 'textbox', label, ...box(y) }));
+  const reference = { window, rows, ended: 'left', controls, steps: controls.map((c, control) => ({ control, row: 'one', name: c.label, box: box(c.y), shown: box(c.y) })) };
+  // The walk may come to the same stop again.
+  const stop = (other, y) => ({ control: -1, other, at: { x: 110, y } });
+  const walk = (...steps) => compareWalks(reference, { canvas: true, window, rows, ended: 'left', controls, steps }).get('one');
+  const got = walk(stop('a', 120), stop('a', 120));
+  assert.deepEqual(got.findings.map(describeFinding), ['focused control "Name" is not reached with the Tab key; the reference reaches it']);
+  assert.deepEqual(got.notCompared.map(n => n.count), [1]);
+  assert.deepEqual(walk(stop('a', 120), stop('b', 40)).findings, []);
+});
+
 // ---- the walk from pane to pane, in the viewer ----
 
 const viewer = () => JSON.parse(readFileSync(new URL('./structure-fixtures/button-demo-light-keyboard-viewer.json', import.meta.url), 'utf8'));
@@ -145,14 +159,14 @@ test('1 px past the edge of the scroller passes, 3 px does not', () => {
   assert.deepEqual(cut(3), ['outline: focused control "Outline" is 3 px below the window; the reference scrolls it into view']);
 });
 
-test('in the viewer, a link that has the focus is not unreached for its text being found first', () => {
+test('a link that has the focus is not unreached for its text being found first', () => {
   const window = { width: 640, height: 500 }, rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 900 }];
   const box = { x: 8, y: 100, width: 310, height: 20 };
   const reference = { window, rows, ended: 'left', controls: [{ row: 'one', acts: 'link', label: 'View', ...box }], steps: [{ control: 0, row: 'one', name: 'View', box, shown: box }] };
   const pane = { canvas: true, window, rows, ended: 'left', controls: [{ kind: 'marker-content', label: 'View', ...box, width: 130 }, { kind: 'marker', label: 'View', ...box }],
     steps: [{ control: 1, holder: 'a', box, shown: box }] };
-  assert.deepEqual(compareWalks(reference, { ...pane, entered: true }).get('one').findings, []);
-  assert.match(describeFinding(compareWalks(reference, pane).get('one').findings[0]), /is not reached/);
+  for (const entered of [false, true]) assert.deepEqual(compareWalks(reference, { ...pane, entered }).get('one').findings, []);
+  assert.match(describeFinding(compareWalks(reference, { ...pane, steps: [] }).get('one').findings[0]), /is not reached/);
 });
 
 test('a walk of the viewer that ended by its limit calls nothing unreached', () => {

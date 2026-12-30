@@ -40,9 +40,26 @@ function targetOf({ rows, controls }, control) {
 
 const sameBox = (a, b) => ['x', 'y', 'width', 'height'].every(side => Math.abs(a[side] - b[side]) <= 1);
 
+/** What the walk focuses in the example of `row` that the canvas does not state as a control, each once. */
+const unstated = (pane, row) => [...new Map(pane.steps.filter(s => s.control < 0 && s.at && contains(row, s.at)).map(s => [s.other, s])).values()];
+
+/**
+ * Of `open`, the controls that no stop of the walk was found for: those that a stop which the canvas
+ * does not state may be on. Each such stop stands for one control, the nearest.
+ */
+function explained(open, pane) {
+  const pairs = open.flatMap(control => unstated(pane, control.paneRow)
+    .map(({ at, other }) => ({ control, other, distance: Math.hypot(at.x - control.at.x, at.y - control.at.y) })))
+    .sort((a, b) => a.distance - b.distance);
+  const controls = new Set(), stops = new Set();
+  for (const { control, other } of pairs) if (!controls.has(control) && !stops.has(other)) { controls.add(control); stops.add(other); }
+  return controls;
+}
+
 /**
  * The step of `pane` on the control of `target`, as `{ step }`, or why there is none: `{ reason }`,
- * or neither when the walk went past it. A canvas may state one box twice, as a combobox and as its
+ * `{ at, paneRow, found }` where the walk focused what the canvas does not state, or neither when it
+ * went past it. A canvas may state one box twice, as a combobox and as its
  * field, may give the focus to a radio with its label or to the whole group, and may focus what it
  * does not state.
  */
@@ -59,11 +76,11 @@ function stopOf(target, pane) {
       return c && (found ? sameBox(c, found) : acts === 'radio' && c.kind.startsWith(acts) && contains(c, at));
     });
     if (step) return { step };
-    // In the viewer: the control that was found can be a part, as the text of a link or the thumb of a
+    // The control that was found can be a part, as the text of a link or the thumb of a
     // slider, while the element over the canvas that has the focus belongs to the box around it.
-    const around = pane.entered && pane.steps.find(s => s.holder && pane.controls[s.control] && contains(pane.controls[s.control], at));
+    const around = pane.steps.find(s => s.holder && pane.controls[s.control] && contains(pane.controls[s.control], at));
     if (around) return { step: around };
-    if (pane.steps.some(s => s.control < 0 && s.at && contains(paneRow, s.at))) return { reason: 'the pane focuses something in the example that it does not state as a control' };
+    if (unstated(pane, paneRow).length) return { at, paneRow, found: Boolean(found) };
   }
   return found ? {} : { reason: 'control not found in the pane' };
 }
@@ -76,7 +93,7 @@ function stopOf(target, pane) {
 export function compareWalks(reference, pane) {
   const examples = new Map();
   const of = id => {
-    if (!examples.has(id)) examples.set(id, { out: [], unreached: [], skipped: new Map() });
+    if (!examples.has(id)) examples.set(id, { out: [], unreached: [], open: [], skipped: new Map() });
     return examples.get(id);
   };
   const skip = (example, reason) => example.skipped.set(reason, (example.skipped.get(reason) ?? 0) + 1);
@@ -93,9 +110,10 @@ export function compareWalks(reference, pane) {
     }
     const example = of(control.row);
     if (outOfView(step, reference.window)) { skip(example, 'the reference itself does not show the focused control'); continue; }
-    const { step: own, reason } = stopOf(target, pane);
+    const { step: own, reason, ...stop } = stopOf(target, pane);
     if (reason) { skip(example, reason); continue; }
     const name = (control.label || step.name).replace(/\s+/g, ' ').slice(0, 40);
+    if (stop.at) { example.open.push({ name, ...stop }); continue; }
     if (!own) {
       // A walk that was cut could still have got there.
       if (pane.ended === 'cap') skip(example, 'the walk of the pane did not end by itself');
@@ -107,6 +125,15 @@ export function compareWalks(reference, pane) {
     // Of a walk that came from the pane before, the first control leads and is named as that.
     if (pane.entered && own === pane.steps[0]) example.out.unshift({ name, ...out, entry: ', the first after the pane before it,' });
     else example.out.push({ name, ...out });
+  }
+  for (const example of examples.values()) {
+    const maybe = explained(example.open, pane);
+    for (const control of example.open) {
+      if (maybe.has(control)) skip(example, 'the pane focuses something in the example that it does not state as a control');
+      else if (!control.found) skip(example, 'control not found in the pane');
+      else if (pane.ended === 'cap') skip(example, 'the walk of the pane did not end by itself');
+      else example.unreached.push(control.name);
+    }
   }
   const finding = (names, actual, expected, entry) => {
     const members = names.map(name => `focused control "${name}"`);
