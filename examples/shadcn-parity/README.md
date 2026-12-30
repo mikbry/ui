@@ -581,7 +581,8 @@ visible height below the first, the focus leaves the pane or comes round, or 40
 steps. Each box is moved by the place of its frame and judged against the part
 of the scroller that the window shows, by the same rules as above, with the
 reference pane as the reference. The finding says where the control is the first
-after the pane before it. A walk that its own limit ended calls nothing
+after the pane before it. That first one has to be in view also where the
+reference does not focus it, or focuses nothing. A walk that its own limit ended calls nothing
 unreached. Where the rules above find only a part of a control of the canvas,
 such as the thumb of a slider, the focused element over the canvas is taken
 whose box is around it. A reference that focuses nothing leaves nothing to

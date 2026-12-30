@@ -1464,9 +1464,10 @@ async function viewerKeyboardJob(context, worker, job, out) {
   }
   const empty = walks.reference?.steps.length === 0;
   for (const renderer of renderers) {
-    // Where the reference focuses nothing, there is nothing that a pane has to be entered for.
+    // Where the reference focuses nothing, there is nothing that a pane has to be entered for;
+    // one that is entered all the same has to show what it focuses.
     const own = (empty && stuck.has(renderer) ? undefined : panes[renderer].reason) ?? (panes.reference.reason && `reference: ${panes.reference.reason}`);
-    const results = own || empty ? null : compareWalks(walks.reference, walks[renderer]);
+    const results = own || !walks[renderer] ? null : compareWalks(walks.reference, walks[renderer]);
     for (const { id } of rows) {
       if (!wanted(renderer, id)) continue;
       out.structure.push({ component, example: id, theme, renderer, state: VIEWER_KEYBOARD,

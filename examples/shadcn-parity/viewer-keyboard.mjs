@@ -5,6 +5,9 @@ import { centre, contains, findControl, inOrderControl, squash } from './viewer-
 // How much of a control may be out of view, in CSS pixels.
 export const HIDDEN_SAME = 1;
 
+// Said of the first control of a walk that came from the pane before.
+const ENTRY = ', the first after the pane before it,';
+
 export const nothing = reason => ({ findings: [], notCompared: [{ reason, count: 1 }] });
 
 /** What a step has the focus on. The controls and what is not among them are counted apart, both from 0. */
@@ -86,9 +89,28 @@ function stopOf(target, pane) {
 }
 
 /**
+ * The first stop of a pane that was entered from the one before it, where it is out of view and
+ * stands for no control of the reference (`claimed` are those that do): `{ id, name, words }`, or
+ * null. `reason` in place of `words` where the canvas states no box of it.
+ */
+function lostEntry(reference, pane, claimed) {
+  const step = pane.entered && pane.steps[0];
+  if (!step || claimed.has(step)) return null;
+  const control = pane.controls[step.control];
+  const id = step.row ?? control?.row ?? pane.rows.find(r => contains(r, control ? centre(control) : step.at ?? { x: NaN, y: NaN }))?.id;
+  if (!id) return null;
+  if (!step.box) return { id, reason: 'the first focus after the pane before it has no box that the canvas states' };
+  // Where the reference loses its own first stop, there is nothing to hold the pane to.
+  const [first] = reference.steps;
+  if (first?.box && outOfView(first, reference.window)) return null;
+  const out = outOfView(step, pane.window);
+  return out && { id, name: (control?.label || step.name || control?.kind || 'without a name').replace(/\s+/g, ' ').slice(0, 40), ...out };
+}
+
+/**
  * The walk of `pane` against that of the reference, for each example in which the reference
- * focuses something: `{ findings, notCompared }`, with at most one finding of each sort. One about
- * several controls names each in `members`.
+ * focuses something, and the one in which the pane is entered: `{ findings, notCompared }`, with at
+ * most one finding of each sort. One about several controls names each in `members`.
  */
 export function compareWalks(reference, pane) {
   const examples = new Map();
@@ -97,7 +119,7 @@ export function compareWalks(reference, pane) {
     return examples.get(id);
   };
   const skip = (example, reason) => example.skipped.set(reason, (example.skipped.get(reason) ?? 0) + 1);
-  const done = new Set();
+  const done = new Set(), claimed = new Set();
   for (const step of reference.steps) {
     const key = focusedIn(step);
     if (done.has(key)) continue;
@@ -120,10 +142,11 @@ export function compareWalks(reference, pane) {
       else example.unreached.push(name);
       continue;
     }
+    claimed.add(own);
     const out = outOfView(own, pane.window);
     if (!out) continue;
     // Of a walk that came from the pane before, the first control leads and is named as that.
-    if (pane.entered && own === pane.steps[0]) example.out.unshift({ name, ...out, entry: ', the first after the pane before it,' });
+    if (pane.entered && own === pane.steps[0]) example.out.unshift({ name, ...out, entry: ENTRY });
     else example.out.push({ name, ...out });
   }
   for (const example of examples.values()) {
@@ -135,12 +158,17 @@ export function compareWalks(reference, pane) {
       else example.unreached.push(control.name);
     }
   }
+  // A stop that the reference has nothing for takes a person out of view all the same.
+  const lost = lostEntry(reference, pane, claimed);
+  if (lost?.reason) skip(of(lost.id), lost.reason);
+  else if (lost) of(lost.id).lost = lost;
   const finding = (names, actual, expected, entry) => {
     const members = names.map(name => `focused control "${name}"`);
     return { part: members[0], property: 'keyboard', expected, actual, count: members.length, level: 'wrong', ...(entry && { entry }), ...(members.length > 1 && { members }) };
   };
-  return new Map([...examples].map(([id, { out, unreached, skipped }]) => [id, {
+  return new Map([...examples].map(([id, { out, unreached, skipped, lost: entry }]) => [id, {
     findings: [
+      ...(entry ? [finding([entry.name], entry.words, reference.steps.length ? 'shows the first control that it focuses' : 'focuses nothing there', ENTRY)] : []),
       ...(out.length ? [finding(out.map(o => o.name), out[0].words, 'scrolls it into view', out[0].entry)] : []),
       ...(unreached.length ? [finding(unreached, 'is not reached with the Tab key', 'reaches it')] : []),
     ],

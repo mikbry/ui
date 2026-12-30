@@ -176,3 +176,27 @@ test('a walk of the viewer that ended by its limit calls nothing unreached', () 
   assert.deepEqual(words(got), []);
   assert.deepEqual(got.get('outline').notCompared, [{ reason: 'the walk of the pane did not end by itself', count: 1 }]);
 });
+
+test('the first focus of a pane that the reference has no partner for is named out of view, and passes in view', () => {
+  const window = { width: 640, height: 500 };
+  const rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 300 }, { id: 'two', x: 0, y: 300, width: 640, height: 300 }];
+  const box = { x: 8, y: 400, width: 100, height: 30 };
+  const reference = { window, rows, ended: 'left', controls: [{ row: 'two', acts: 'button', label: 'Go', kind: 'button', ...box }], steps: [{ control: 0, other: 0, row: 'two', name: 'Go', box, shown: box }] };
+  // The pane focuses a picture in the first example, then the button: `y` is where the window has the picture.
+  const pane = (y, more) => {
+    const picture = { x: 8, y, width: 200, height: 100 };
+    return { canvas: true, entered: true, window, rows, ended: 'left', controls: [{ kind: 'chart', label: '', x: 8, y: 50, width: 200, height: 100 }, { kind: 'button', label: 'Go', ...box }],
+      steps: [{ control: 0, name: '', box: picture, shown: picture }, { control: 1, name: 'Go', box, shown: box }], ...more };
+  };
+  assert.deepEqual(words(compareWalks(reference, pane(-240))),
+    ['one: focused control "chart", the first after the pane before it, is 240 px above the window; the reference shows the first control that it focuses']);
+  assert.deepEqual(words(compareWalks(reference, pane(20))), []);
+  // Inside an example nothing was entered.
+  assert.deepEqual(words(compareWalks(reference, pane(-240, { entered: false }))), []);
+  // A reference that focuses nothing at all.
+  assert.deepEqual(words(compareWalks({ ...reference, steps: [] }, pane(-240))),
+    ['one: focused control "chart", the first after the pane before it, is 240 px above the window; the reference focuses nothing there']);
+  // Without a box nothing can be judged, and that is said.
+  const blind = compareWalks(reference, pane(0, { steps: [{ control: -1, other: 'a', name: '', at: { x: 100, y: 100 } }] })).get('one');
+  assert.deepEqual([blind.findings, blind.notCompared], [[], [{ reason: 'the first focus after the pane before it has no box that the canvas states', count: 1 }]]);
+});
