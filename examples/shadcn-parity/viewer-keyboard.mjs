@@ -66,7 +66,8 @@ function stopOf(target, pane) {
 
 /**
  * The walk of `pane` against that of the reference, for each example in which the reference
- * focuses something: `{ findings, notCompared }`, with at most one finding of each sort.
+ * focuses something: `{ findings, notCompared }`, with at most one finding of each sort. One about
+ * several controls names each in `members`.
  */
 export function compareWalks(reference, pane) {
   const examples = new Map();
@@ -100,11 +101,14 @@ export function compareWalks(reference, pane) {
     const out = outOfView(own, pane.window);
     if (out) example.out.push({ name, ...out });
   }
-  const finding = (name, actual, expected, count) => ({ part: `focused control "${name}"`, property: 'keyboard', expected, actual, count, level: 'wrong' });
+  const finding = (names, actual, expected) => {
+    const members = names.map(name => `focused control "${name}"`);
+    return { part: members[0], property: 'keyboard', expected, actual, count: members.length, level: 'wrong', ...(members.length > 1 && { members }) };
+  };
   return new Map([...examples].map(([id, { out, unreached, skipped }]) => [id, {
     findings: [
-      ...(out.length ? [finding(out[0].name, out[0].words, 'scrolls it into view', out.length)] : []),
-      ...(unreached.length ? [finding(unreached[0], 'is not reached with the Tab key', 'reaches it', unreached.length)] : []),
+      ...(out.length ? [finding(out.map(o => o.name), out[0].words, 'scrolls it into view')] : []),
+      ...(unreached.length ? [finding(unreached, 'is not reached with the Tab key', 'reaches it')] : []),
     ],
     notCompared: [...skipped].map(([reason, count]) => ({ reason, count })),
   }]));

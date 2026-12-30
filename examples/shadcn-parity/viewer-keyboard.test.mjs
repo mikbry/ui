@@ -15,6 +15,15 @@ test('the saved walk of WebGPU is named, with the example, the control, the side
     ['outline', 'secondary', 'ghost', 'destructive', 'link', 'icon', 'with-icon', 'rounded', 'button-group']);
 });
 
+test('one finding about several controls names each of them', () => {
+  const [finding] = compareWalks(saved('reference'), saved('webgpu')).get('button-group').findings;
+  assert.equal(finding.members.length, 5);
+  assert.equal(finding.members[0], finding.part);
+  assert.ok(finding.members.every(name => /^focused control ".+"$/.test(name)));
+  const [alone] = compareWalks(saved('reference'), saved('webgpu')).get('outline').findings;
+  assert.equal(alone.members, undefined);
+});
+
 test('the reference against itself has no finding', () => {
   const results = compareWalks(saved('reference'), saved('reference'));
   assert.deepEqual(words(results), []);

@@ -158,6 +158,7 @@ test('texts that are stated as the reference has them and drawn lighter are name
     const found = inkOfPair(reference, webgpu, scale);
     assert.deepEqual(found.words, words);
     assert.deepEqual(found.findings.map(f => [f.property, f.level]), [['ink', 'wrong']]);
+    if (example === 'select/invalid') assert.deepEqual(found.findings[0].members, ['Fruit', 'Please select a fruit.'].map(name => `text "${name}" at ${scale}x`));
     assert.deepEqual(found.notCompared, []);
     for (const own of [reference, webgpu]) assert.deepEqual(inkOfPair(own, own, scale).findings, []);
   }
@@ -608,6 +609,26 @@ test('parts that moved together have the worst severity and the largest move', (
   const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
   const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
   assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+});
+
+test('a finding about several parts names each of them, as one about it alone does', () => {
+  const column = (names, more) => names.map((name, i) => text(name, 10, 40 + i * 30, more));
+  const of = (property, a, b) => compare(a, b).findings.filter(f => f.property === property);
+  const named = [...'abcde'].map(name => `text "${name}"`);
+  const sized = (n, more) => of('font size', [column([...'abcde'].slice(0, n))], [column([...'abcde'].slice(0, n), more)]);
+  const [size] = sized(5, { size: 99 });
+  assert.match(size.part, /^5 texts \("a", "b", "c", …\)$/);
+  assert.deepEqual(size.members, named);
+  // Below the number from which they are one finding, the same names.
+  assert.deepEqual(sized(3, { size: 99 }).map(f => [f.part, f.members]), named.slice(0, 3).map(name => [name, undefined]));
+  const at = dy => ['a', 'b', 'c', 'd'].map((name, i) => text(name, 10 + i * 40, 40 + dy));
+  assert.deepEqual(of('place', [at(0)], [at(12)])[0].members, named.slice(0, 4));
+  const boxes = more => [0, 1, 2, 3].map(i => control('separator', 10, { y: 10 + i * 40, height: 4, ...more }));
+  assert.deepEqual(of('width', [[], boxes()], [[], boxes({ width: 110 })])[0].members, [1, 2, 3, 4].map(n => `separator ${n}`));
+  const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+  assert.deepEqual(of('presence', [column(six)], [[]])[0].members, six.map(name => `text "${name}"`));
+  const row = [text('a', 10, 40), text('b', 110, 40)];
+  assert.deepEqual(of('arrangement', [row], [[row[0], text('b', 10, 80)]])[0].members, named.slice(0, 2));
 });
 
 test('the DOM reader states the rows that it finds with the texts', async () => {

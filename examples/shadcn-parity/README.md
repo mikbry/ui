@@ -659,16 +659,19 @@ A new `wrong` finding fails, although the picture matches, and so does a read th
 is missing. The states `open` and `chosen` belong to the entry `open-0`, a hovered
 or focused control to its own, and all others to `rest`. Many protected examples had
 wrong findings when this began. [viewer-lock-wrong.json](viewer-lock-wrong.json)
-has how many parts each is about, per state and property, and more than that fails.
-So one part that is repaired while another breaks in the same property and state is
-not seen, nor is a known difference that gets larger. `structure.md` lists the counts
-that can be lowered after a fix; write the list anew from one or more full runs in CI:
+names the parts of each, per state and property, and a part that it does not name
+fails, also when another one was repaired. The number beside a part is how many of
+that name are wrong: parts of one name in an example are not told apart. A known
+difference that gets larger is not seen. A finding about several parts has all their
+names in `members` of `result.json`; a run without them is refused. `structure.md`
+lists the parts that can go after a fix; write the list anew from one or more full
+runs in CI:
 
 ```sh
 node examples/shadcn-parity/viewer-lock.mjs known --from result.json
 ```
 
-`growth` fails when a count rose, unless `raised` in that file has a new reason for
+`growth` fails when a part is new in the list, unless `raised` in that file has a new reason for
 the entry or the property, for example `"raised": { "ink": "why" }` when the
 comparison starts to measure more.
 

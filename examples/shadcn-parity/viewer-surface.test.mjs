@@ -159,6 +159,7 @@ test('compareStructure names the state, and the parts that share a colour once',
   const ink = { scale: 1, images: [image(MUTED), image(WHITE)].map(picture => ({ image: picture, origin })) };
   const { findings } = compareStructure(page({ is: 'disabled' }), { ...pane, canvas: true }, ink);
   assert.deepEqual(findings.map(f => [f.part, f.property]), [['4 parts ("n0", "n1", "n2", …)', 'surface']]);
+  assert.deepEqual(findings[0].members, [0, 1, 2, 3].map(i => `input "n${i}", disabled`));
   const alone = compareStructure({ ...page({ is: 'disabled' }), controls: [part({ is: 'disabled' })] }, { ...pane, canvas: true, controls: [painted()] }, ink);
   assert.deepEqual(alone.findings.map(f => f.part), ['input "x", disabled']);
 });

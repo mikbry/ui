@@ -779,7 +779,7 @@ function arrangement(pairs, add) {
   const explained = new Set();
   const other = new Map(pairs);
   const back = new Map(pairs.map(([a, b]) => [b, a]));
-  const name = items => `texts ${listed(items.map(t => t.text))}`;
+  const state = (items, ...finding) => add(`texts ${listed(items.map(t => t.text))}`, ...finding, 'wrong', items.map(textName));
   for (const line of linesOf(pairs.map(([a]) => a))) {
     if (line.length < 2) continue;
     const there = line.map(a => other.get(a));
@@ -787,17 +787,17 @@ function arrangement(pairs, add) {
     if (rows.length > 1) {
       // A column: one below the other, all over about the same width.
       const column = rows.length === line.length && there.every(t => Math.abs(cx(t) - cx(there[0])) <= Math.max(t.width, there[0].width));
-      add(name(line), 'arrangement', 'in a row', column ? 'in a column' : `in ${rows.length} rows`, 'wrong');
+      state(line, 'arrangement', 'in a row', column ? 'in a column' : `in ${rows.length} rows`);
       for (const a of line) explained.add(a);
     } else if (rows[0].some((t, i) => back.get(t) !== line[i])) {
-      add(name(line), 'order', line.map(t => t.text).join(' '), rows[0].map(t => t.text).join(' '), 'wrong');
+      state(line, 'order', line.map(t => t.text).join(' '), rows[0].map(t => t.text).join(' '));
       for (const a of line) explained.add(a);
     }
   }
   for (const line of linesOf(pairs.map(([, b]) => b))) {
     const here = line.map(b => back.get(b)).filter(a => !explained.has(a));
     if (here.length < 2 || linesOf(here).length < 2) continue;
-    add(name(here), 'arrangement', `in ${linesOf(here).length} rows`, 'in one row', 'wrong');
+    state(here, 'arrangement', `in ${linesOf(here).length} rows`, 'in one row');
     for (const a of here) explained.add(a);
   }
   return explained;
@@ -817,7 +817,7 @@ function alignment(pairs, explained, add) {
       const spread = Math.max(...group.map(([, b]) => at(b))) - Math.min(...group.map(([, b]) => at(b)));
       if (placeLevel(spread) !== 'wrong') continue;
       const now = Object.entries(EDGES).find(([, other]) => group.every(([, b]) => Math.abs(other(b) - other(group[0][1])) <= PLACE_SAME))?.[0];
-      add(`texts ${listed(group.map(([a]) => a.text))}`, 'alignment', edge, now ?? 'none', 'wrong');
+      add(`texts ${listed(group.map(([a]) => a.text))}`, 'alignment', edge, now ?? 'none', 'wrong', group.map(([a]) => textName(a)));
     }
   }
 }
@@ -848,8 +848,9 @@ function compareInk(pairs, { scale, images: [had, has] }, canvas, add, notCompar
   for (const [word, list] of Object.entries(found)) {
     if (!list.length) continue;
     const sum = side => list.reduce((total, item) => total + item[side], 0);
-    const name = list.length === 1 ? `text ${quoted(list[0].text)}` : `${list.length} texts (${listed(list.map(item => item.text))})`;
-    add(`${name} at ${scale}x`, INK, "the reference's ink", `${word}: ${Math.round(sum('actual') / sum('expected') * 100)} % of the reference's ink`, 'wrong');
+    const names = list.map(item => `text ${quoted(item.text)} at ${scale}x`);
+    add(list.length === 1 ? names[0] : `${list.length} texts (${listed(list.map(item => item.text))}) at ${scale}x`, INK, "the reference's ink",
+      `${word}: ${Math.round(sum('actual') / sum('expected') * 100)} % of the reference's ink`, 'wrong', names);
   }
 }
 
@@ -907,7 +908,9 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
 /**
  * The findings `{ part, property, expected, actual, level }` of one example in
  * one state, `level` being `small` or `wrong`, and what was not compared, as
- * `{ reason, count }`. With `ink`, `{ scale, images, only }`, the ink of the
+ * `{ reason, count }`. A finding about several parts has in `members` the name of
+ * each, as a finding about it alone has it in `part`.
+ * With `ink`, `{ scale, images, only }`, the ink of the
  * texts and the edges of the parts too: `images` are `{ image, origin }` of the
  * reference and the pane, with `scale` pixels per CSS pixel and `origin` where the
  * read's row is in them. With `only`, nothing but ink and edges is stated.
@@ -920,7 +923,8 @@ function compareEdges(pairs, { scale, images: [had, has] }, canvas, add, notComp
 export function compareStructure(reference, read, ink = null, shown = null) {
   const pane = withinPanel(reference, read);
   const findings = [], places = [], styles = [], absent = [], reasons = new Map();
-  const add = (part, property, expected, actual, how) => how && findings.push({ part, property, expected, actual, level: how });
+  const add = (part, property, expected, actual, how, members = [part]) => how
+    && findings.push({ part, property, expected, actual, level: how, ...(members.length > 1 && { members }) });
   const notCompared = reason => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 
   const held = shown?.held;
@@ -1066,7 +1070,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
       for (const p of together) moved.splice(moved.indexOf(p), 1);
       const far = together.reduce((a, b) => (Math.hypot(b.dx, b.dy) > Math.hypot(a.dx, a.dy) ? b : a));
       add(`${together.length} texts and controls (${listed([...new Set(together.map(p => p.label))])})`, 'place',
-        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])));
+        'as in the reference', `moved ${round(far.dx)} right, ${round(far.dy)} down`, worse(...together.flatMap(p => [placeLevel(p.dx), placeLevel(p.dy)])), together.map(p => p.name));
       continue;
     }
     moved.shift();
@@ -1081,13 +1085,13 @@ export function compareStructure(reference, read, ink = null, shown = null) {
       if (group.length < from) findings.push(...group.map(({ name, label, ...s }) => ({ part: name, ...s })));
       else {
         const { property, expected, actual } = group[0];
-        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)));
+        add(`${group.length} ${what} (${listed(group.map(s => s.label))})`, property, expected, actual, worse(...group.map(s => s.level)), group.map(s => s.name));
       }
     }
   }
   for (const group of grouped(absent, a => `${a.kind}|${a.actual}`).values()) {
     if (group.length < ABSENT) for (const a of group) add(a.name, 'presence', a.expected, a.actual, 'wrong');
-    else add(`${group.length} ${group[0].kind} (${listed(group.map(a => a.label))})`, 'presence', group[0].expected, group[0].actual, 'wrong');
+    else add(`${group.length} ${group[0].kind} (${listed(group.map(a => a.label))})`, 'presence', group[0].expected, group[0].actual, 'wrong', group.map(a => a.name));
   }
   if (ink?.only) {
     findings.length = 0;
@@ -1148,7 +1152,7 @@ function compareSurfaces(pairs, reference, pane, { scale, images, open, held }, 
     if (group.length < ALIKE) for (const f of group) add(f.name, f.property, f.expected, f.actual, f.level);
     else {
       const [{ property, expected, actual }] = group;
-      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)));
+      add(`${group.length} parts (${listed(group.map(f => f.label))})`, property, expected, actual, worse(...group.map(f => f.level)), group.map(f => f.name));
     }
   }
 }
