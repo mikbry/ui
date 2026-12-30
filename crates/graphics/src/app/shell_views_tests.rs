@@ -230,7 +230,7 @@ fn turns(first: bool) {
                 } else {
                     (0.25, 2.0, 0.8)
                 };
-                let drawn = shell.lend(window, |app| {
+                let drawn = shell.lend_app(window, |app| {
                     app.rebuild_scene_from_tree();
                     around(app.scene(), "Name")
                 });

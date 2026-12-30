@@ -89,7 +89,9 @@ mod renderer_added_tests;
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
 mod retirement;
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
+// Only the winit host runs through it so far.
+#[cfg_attr(not(winit_shell), allow(dead_code))]
 pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "app/text_selection.rs"]
