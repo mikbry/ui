@@ -386,6 +386,42 @@ fn a_content_sized_field_is_measured_in_the_direction_it_is_painted_in() {
     near(rtl.0 - ltr.0, rtl.1 - ltr.1);
 }
 
+/// The path of a window with the system's fonts: text laid out in clusters,
+/// which paint aligns by other code.
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+#[test]
+fn hebrew_of_a_font_of_the_system_is_painted_where_the_caret_is() {
+    let long = "שלום ".repeat(12);
+    for value in ["שלום", "ab שלום", "שלום ", &long] {
+        let mut field = Field::rtl(value);
+        (field.system, field.font) = crate::editor_line_tests::scripted();
+        let painted = field.at(value.len(), None);
+        let (left, right) = ends(painted.paint.text_rect);
+        let glyphs = field.glyphs(texts(&painted.scene).last().unwrap());
+        let edge = glyphs.iter().map(|g| g.2).fold(f32::MIN, f32::max);
+        near(edge, right);
+        let starts = |x: f32| glyphs.iter().any(|g| (g.1 - x).abs() < 0.05);
+        near(field.caret_x(0), right);
+        if value == long {
+            // Each character is painted: clipped, not cut with an ellipsis.
+            assert_eq!(glyphs.len(), value.chars().count());
+            assert!(glyphs[0].1 < left);
+            near(painted.paint.caret_rect.unwrap().origin.x, left);
+        } else {
+            let last = value.trim_end().len();
+            assert!(starts(field.caret_x(last)), "{value}");
+        }
+        for at in boundaries(value) {
+            let x = field.caret_x(at);
+            if x > left {
+                let painted = field.at(at, None);
+                let found = field.hit(&painted, x, false);
+                near(field.caret_x(found), x);
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn the_platforms_caret_follows_a_right_to_left_line_in_a_scaled_view() {
