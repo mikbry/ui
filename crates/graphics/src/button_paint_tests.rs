@@ -1141,7 +1141,7 @@ fn label_at(output: &WalkOutput, label: &str) -> usize {
 }
 
 #[test]
-fn an_invalid_segment_s_halo_lies_over_its_neighbours() {
+fn only_a_focused_segment_s_halo_lies_over_the_next_one() {
     let segment = |label| sized(label, ButtonVariant::Outline, false);
     let group = ButtonGroup::new()
         .child(segment("Bad").invalid(true))
@@ -1152,9 +1152,14 @@ fn an_invalid_segment_s_halo_lies_over_its_neighbours() {
     let output = app.walk(false).0;
     let halo = edge(&output, ids[0]).ring.expect("a halo").2;
     for label in ["Next", "Last"] {
+        assert!(halo < label_at(&output, label), "{label}");
+    }
+    app.focused = Some(ids[0]);
+    let output = app.walk(false).0;
+    let halo = edge(&output, ids[0]).ring.expect("a halo").2;
+    for label in ["Next", "Last"] {
         assert!(halo > label_at(&output, label), "{label}");
     }
-    // A focused neighbour stays on top.
     app.focused = Some(ids[1]);
     let output = app.walk(false).0;
     let halo = edge(&output, ids[1]).ring.expect("its focus").2;
@@ -1210,11 +1215,11 @@ fn a_breadcrumb_link_keeps_its_look() {
     let button = sized("Docs", ButtonVariant::Link, true).invalid(true);
     let mut app = Warm::new(Mikui::new().child(Breadcrumb::list().control(button).page("Now")));
     let id = app.button("Docs");
-    for focused in [false, true] {
-        app.focused = focused.then_some(id);
-        let output = app.walk(false).0;
-        assert!(edge(&output, id).ring.is_some(), "{focused}");
-    }
+    let resting = app.walk(false).0;
+    assert!(edge(&resting, id).ring.is_some());
+    // Focus adds no outline to it.
+    app.focused = Some(id);
+    assert_eq!(app.walk(false).0.scene.primitives, resting.scene.primitives);
 }
 
 #[test]

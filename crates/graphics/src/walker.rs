@@ -6464,21 +6464,22 @@ fn render_view(
         }
     }
 
-    // Paint an invalid segment late and the focused one last, so adjacent
-    // fills cannot cover its ring. Focus traversal still follows the tree. Cache the whole group,
+    // Paint the focused segment last so adjacent fills cannot cover its
+    // ring. Focus traversal still follows the tree. Cache the whole group,
     // since sibling changes affect a child's chrome without revising it.
     let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
     let mut paint_order;
     let mut children = node.children.as_slice();
     if grouped {
-        paint_order = children.to_vec();
-        paint_order.sort_by_cached_key(|&child| {
-            let focused = ctx
-                .focused_node
-                .is_some_and(|id| mikui_core::components::overlay::contains(tree, child, id));
-            (focused, holds_invalid_button(tree, child))
-        });
-        children = &paint_order;
+        if let Some(index) = ctx.focused_node.and_then(|id| {
+            children
+                .iter()
+                .position(|&child| mikui_core::components::overlay::contains(tree, child, id))
+        }) {
+            paint_order = children.to_vec();
+            paint_order[index..].rotate_left(1);
+            children = &paint_order;
+        }
     }
     let attachment_group = conversation::is_attachment_group(node);
     let clip = attachment_group
@@ -8469,16 +8470,6 @@ pub(crate) fn button_invalid(
         })
 }
 
-fn holds_invalid_button(tree: &AppTree, id: NodeId) -> bool {
-    tree.get(id).is_some_and(|node| {
-        matches!(&node.kind, NodeKind::Button(button) if button_invalid(tree, id, button))
-            || node
-                .children
-                .iter()
-                .any(|&child| holds_invalid_button(tree, child))
-    })
-}
-
 /// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
 /// the current frame (#589, promoted from `render_button`'s own inline
 /// logic so `crate::conformance`'s ancestor-aware snapshot builder can
@@ -9416,9 +9407,11 @@ fn render_button(
             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
         };
         let ring = crate::components::halo_color(ring, ctx.current_background, ctx.blend_space);
-        if plain_link {
+        if invalid {
+            // Its own ring is drawn above.
+        } else if plain_link {
             emit_link_outline(ctx.scene, rect, ring);
-        } else if !invalid {
+        } else {
             crate::components::emit_focus_ring_with_radii(ctx.scene, rect, corner_radii, ring);
         }
     }
