@@ -683,6 +683,26 @@ node examples/shadcn-parity/viewer-lock.mjs known --from result.json
 the entry or the property, for example `"raised": { "ink": "why" }` when the
 comparison starts to measure more.
 
+### Text of the fields (#1427)
+
+`verify-field-text.mjs` compares the text of every text entry with the reference:
+size, weight, line height, the colour of value, placeholder and caret, and the
+direction, also right to left. It reads `input`, `card`, `field`, `input-group`,
+`combobox` and `input-otp`, light and dark, on both sides of 768px. The DOM pane
+is read from computed styles, the canvas from what its painters were given, so
+it needs no pixels. It reads the reference live and fails when that differs from
+`measured/shadcn-nova/input-text.json`, which the canvas and native tests read;
+`--record` writes the file anew.
+
+```bash
+node verify-field-text.mjs [component...] [--pane dom|gpu] [--record]
+```
+
+Two differences are accepted, each for one example. The reference's chips input
+of `combobox` `rtl` computes left to right, because that example sets no `dir`
+around it. The canvas placeholder of `input-group` `custom` stays grey where the
+reference takes half the text colour: no public API sets it.
+
 ## Measured components (#1367)
 
 A measured component takes its style values from the pinned reference instead
