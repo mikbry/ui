@@ -973,10 +973,9 @@ fn resolve_aria_attributes(
         // ARIA 1.2's `region` landmark role requires an accessible name
         // (https://www.w3.org/TR/wai-aria-1.2/#region) — an unnamed
         // landmark is invalid, not merely unlabeled. Built-in
-        // `ScrollArea` semantics never set a name today (#68 has no
-        // label mechanism for it yet), so fall back to the non-landmark
-        // `group` role (naming optional there) whenever there is none;
-        // only promote to `region` once the node actually has a name.
+        // `ScrollArea` without a `label` has no name, so it gets the
+        // non-landmark `group` role (naming optional there); only a
+        // named one is a `region`.
         AccessRole::ScrollView => {
             if name.is_some() {
                 Some("region")
@@ -1907,9 +1906,8 @@ mod tests {
     #[test]
     fn aria_attributes_give_an_unnamed_scroll_area_the_non_landmark_group_role() {
         // Regression: `region` requires an accessible name
-        // (https://www.w3.org/TR/wai-aria-1.2/#region). Built-in
-        // `ScrollArea` never has one today, so it must not become an
-        // unnamed `region` landmark.
+        // (https://www.w3.org/TR/wai-aria-1.2/#region), so a `ScrollArea`
+        // without a label must not become an unnamed `region` landmark.
         let mut tree = AppTree::new();
         let scroll = tree.push_scroll_area(tree.root(), "").unwrap();
         let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
@@ -1924,6 +1922,21 @@ mod tests {
         assert_eq!(aria.role, Some("group"));
         assert_eq!(aria.label, None);
         assert_eq!(aria.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn aria_attributes_make_a_named_scroll_area_a_region() {
+        use mikui_runtime::view_geometry::ScrollAreaLabel;
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "").unwrap();
+        tree.set_presentation(scroll, ScrollAreaLabel("Release notes".into()));
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let node = access.get(scroll).unwrap();
+        assert_eq!(node.name.as_deref(), Some("Release notes"));
+        let aria = aria_attributes(node);
+        assert_eq!(aria.role, Some("region"));
+        assert_eq!(aria.label.as_deref(), Some("Release notes"));
     }
 
     #[test]

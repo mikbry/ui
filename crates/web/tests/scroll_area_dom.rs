@@ -260,6 +260,97 @@ async fn both_bars_left_to_right_and_right_to_left() {
     }
 }
 
+/// The role, name and Tab stop of the one element of the area that has any.
+fn named(root: &Element) -> (String, [Option<String>; 3]) {
+    let mut found = Vec::new();
+    let elements =
+        [root.clone()]
+            .into_iter()
+            .chain(
+                ["viewport", "scrollbar", "thumb"]
+                    .into_iter()
+                    .flat_map(|part| {
+                        let all = root
+                            .query_selector_all(&format!("[data-slot=scroll-area-{part}]"))
+                            .unwrap();
+                        (0..all.length())
+                            .map(move |i| all.item(i).unwrap().unchecked_into::<Element>())
+                    }),
+            );
+    for element in elements {
+        let values = ["role", "aria-label", "tabindex"].map(|name| element.get_attribute(name));
+        if values.iter().any(Option::is_some) {
+            found.push((element.get_attribute("data-slot").unwrap(), values));
+        }
+    }
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.remove(0)
+}
+
+fn one_viewport(role: &str, name: Option<&str>) -> (String, [Option<String>; 3]) {
+    (
+        "scroll-area-viewport".into(),
+        [Some(role.into()), name.map(Into::into), Some("0".into())],
+    )
+}
+
+#[wasm_bindgen_test]
+async fn an_area_is_one_element_with_a_role_a_name_and_a_tab_stop() {
+    for label in [Some("Release notes"), None, Some(" ")] {
+        let mut area = area().horizontal_scrollbar();
+        if let Some(label) = label {
+            area = area.label(label);
+        }
+        let (host, mount) = mount(area);
+        let (root, viewport) = parts(&mount);
+        root.set_attribute("style", BOX).unwrap();
+        sized(&viewport, "width:500px;height:600px");
+        settle().await;
+        assert!(shown(&bar(&root, "vertical")) && shown(&bar(&root, "horizontal")));
+        let name = label.filter(|label| !label.trim().is_empty());
+        let role = if name.is_some() { "region" } else { "group" };
+        assert_eq!(named(&root), one_viewport(role, name), "{label:?}");
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_live_update_keeps_the_name_on_the_viewport() {
+    let (host, mount) = mount_in_body(
+        View::new().child(ScrollArea::new().label("Notes").child(Text::new("Short"))),
+    );
+    let text = {
+        let tree = mount.tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let area = tree.get(view).unwrap().children[0];
+        tree.get(area).unwrap().children[0]
+    };
+    let root = find(mount.root(), "[data-slot=scroll-area]");
+    assert!(mount.set_text(text, &"long words ".repeat(200)).unwrap());
+    settle().await;
+    assert_eq!(named(&root), one_viewport("region", Some("Notes")));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_windowed_area_has_its_name_on_the_viewport() {
+    let (host, mount) = mount(
+        ScrollArea::windowed(100, 20.try_into().unwrap(), |i| {
+            Text::new(format!("Row {i}"))
+        })
+        .class("h-48")
+        .label("Rows"),
+    );
+    let (root, _) = parts(&mount);
+    settle().await;
+    // Its Tab stop is not this check's concern.
+    let (slot, [role, name, _]) = named(&root);
+    assert_eq!(slot, "scroll-area-viewport");
+    assert_eq!(role.as_deref(), Some("region"));
+    assert_eq!(name.as_deref(), Some("Rows"));
+    host.remove();
+}
+
 #[wasm_bindgen_test]
 async fn a_height_a_max_height_and_a_full_height_all_scroll() {
     for style in ["height:100px", "max-height:100px", "height:100%"] {

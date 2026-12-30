@@ -1453,7 +1453,7 @@ fn render_node(
             .is_none()
     {
         apply_aria_attributes(tree, &element, node)?;
-        scroll_area::move_tab_stop(&element)?;
+        scroll_area::move_semantics(&element)?;
     }
     if tree
         .binding::<mikui_core::components::command::ListboxScope>(id)

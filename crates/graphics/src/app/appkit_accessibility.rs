@@ -21,7 +21,8 @@ use mikui_native::appkit::{
     AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
-    view_geometry::ElementAttributes, AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
+    view_geometry::{ElementAttributes, ScrollAreaLabel},
+    AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -745,10 +746,11 @@ fn native_nodes(
         if snapshot.part(node.id).is_some() {
             continue;
         }
-        // A scroll area of a panel that takes the keyboard's focus.
+        // A named scroll area, or one of a panel that takes the keyboard's
+        // focus.
         let region = matches!(runtime.kind, NodeKind::ScrollArea(_))
-            && within_panel.contains(&node.id)
-            && node.actions.contains(&NativeAction::Focus);
+            && (tree.presentation::<ScrollAreaLabel>(source).is_some()
+                || within_panel.contains(&node.id) && node.actions.contains(&NativeAction::Focus));
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let name = node.name.clone();
         let mut help = node.description.clone();

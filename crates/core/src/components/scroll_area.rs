@@ -22,6 +22,7 @@ pub struct ScrollArea {
     windowed: Option<(WindowedRows, RowBuilder)>,
     focusable_rows: Option<Vec<usize>>,
     horizontal_scrollbar: bool,
+    label: String,
     origin: crate::origin::Origin,
 }
 
@@ -36,6 +37,7 @@ impl ScrollArea {
             windowed: None,
             focusable_rows: None,
             horizontal_scrollbar: false,
+            label: String::new(),
         }
     }
 
@@ -48,6 +50,15 @@ impl ScrollArea {
     /// ways without it.
     pub fn horizontal_scrollbar(mut self) -> Self {
         self.horizontal_scrollbar = true;
+        self
+    }
+
+    /// Name the area for assistive technology, which then finds it as a
+    /// region. A blank name counts as none.
+    ///
+    /// `ScrollArea::new().label("Release notes")`
+    pub fn label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
         self
     }
 
@@ -120,6 +131,10 @@ impl LowerToTree for ScrollArea {
         if self.horizontal_scrollbar {
             tree.set_presentation(id, mikui_runtime::view_geometry::HorizontalScrollbar);
         }
+        if !self.label.trim().is_empty() {
+            let label = std::mem::take(&mut self.label);
+            tree.set_presentation(id, mikui_runtime::view_geometry::ScrollAreaLabel(label));
+        }
         if let Some((spec, build)) = self.windowed.take() {
             let registry = registry.clone();
             tree.install_windowed_rows(id, spec, move |tree, row, index| {
@@ -131,5 +146,32 @@ impl LowerToTree for ScrollArea {
         }
         registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mikui_runtime::{tree_access_semantics, AppTree};
+
+    use super::{LowerToTree, LoweringRegistry, ScrollArea};
+
+    #[test]
+    fn a_label_names_the_area_and_a_blank_one_does_not() {
+        let name = |mut area: ScrollArea| {
+            let mut tree = AppTree::new();
+            let root = tree.root();
+            let id = area
+                .lower_to_tree(&mut tree, root, &LoweringRegistry::with_defaults())
+                .unwrap();
+            tree_access_semantics(&tree, tree.get(id).unwrap()).name
+        };
+        assert_eq!(name(ScrollArea::new()), None);
+        assert_eq!(name(ScrollArea::new().label("")), None);
+        assert_eq!(name(ScrollArea::new().label(" \t")), None);
+        assert_eq!(name(ScrollArea::new().label("Notes").label(" ")), None);
+        assert_eq!(
+            name(ScrollArea::new().label("Notes")).as_deref(),
+            Some("Notes")
+        );
     }
 }

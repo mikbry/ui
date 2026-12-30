@@ -1153,3 +1153,43 @@ fn a_combobox_stays_one_element_while_its_view_runs_again() {
         assert_eq!(after.focus, editor[0].0);
     }
 }
+
+#[test]
+fn a_named_scroll_area_is_one_node_and_its_bars_are_none() {
+    use mikui_core::components::{ScrollArea, Text};
+    let nodes = |label: &str| {
+        let mut area = ScrollArea::new()
+            .class("h-48 w-48")
+            .horizontal_scrollbar()
+            .label(label);
+        for index in 0..30 {
+            area = area.child(Text::new(format!("Line {index}")));
+        }
+        let app = WgpuApp::with_app_tree(
+            Mikui::new().child(area),
+            WgpuRendererRegistry::with_defaults(),
+        );
+        let snapshot = frame(&mut Owner::new(app).unwrap());
+        snapshot
+            .iter()
+            .map(|node| (node.role, node.name.clone()))
+            .collect::<Vec<_>>()
+    };
+    let (unnamed, named) = (nodes(""), nodes("Release notes"));
+    assert_eq!(named.len(), unnamed.len());
+    let area = |name: Option<&str>| {
+        (
+            mikui_runtime::AccessRole::ScrollView,
+            name.map(String::from),
+        )
+    };
+    let areas = |nodes: &[(mikui_runtime::AccessRole, Option<String>)]| {
+        nodes
+            .iter()
+            .filter(|node| node.0 == mikui_runtime::AccessRole::ScrollView)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(areas(&unnamed), [area(None)]);
+    assert_eq!(areas(&named), [area(Some("Release notes"))]);
+}

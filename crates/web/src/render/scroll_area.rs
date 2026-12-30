@@ -25,12 +25,15 @@ pub(crate) fn children_holder(element: &Element) -> Element {
         .unwrap_or_else(|| element.clone())
 }
 
-/// The viewport is a framed area's Tab stop, not its root.
-pub(super) fn move_tab_stop(element: &Element) -> Result<(), JsValue> {
+/// A framed area's viewport takes the focus, so the role and the name go
+/// there with the Tab stop. The root has none of them.
+pub(super) fn move_semantics(element: &Element) -> Result<(), JsValue> {
     if element.class_list().contains(ROOT) {
-        if let Some(index) = element.get_attribute("tabindex") {
-            children_holder(element).set_attribute("tabindex", &index)?;
-            element.remove_attribute("tabindex")?;
+        for name in ["role", "aria-label", "tabindex"] {
+            if let Some(value) = element.get_attribute(name) {
+                children_holder(element).set_attribute(name, &value)?;
+                element.remove_attribute(name)?;
+            }
         }
     }
     Ok(())

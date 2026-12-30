@@ -247,6 +247,9 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
         }
         _ => access_semantics(node),
     };
+    if let Some(label) = tree.presentation::<crate::view_geometry::ScrollAreaLabel>(node.id) {
+        semantics.name = Some(label.0.clone());
+    }
     if semantics.role != AccessRole::Generic {
         if let Some(name) = explicit_accessible_name(tree, node.id) {
             semantics.name = Some(name.to_owned());
