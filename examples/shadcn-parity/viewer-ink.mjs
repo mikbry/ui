@@ -17,6 +17,8 @@ const GROUND_SHARE = 0.4;
 const GROUND_SAME = 8;
 const CONTRAST = 32;
 // A pixel this far off the line is of something else; so many of the box's pixels may be.
+// Chrome on Linux smooths letters by colour: left and right of a stem the channels are
+// off to opposite sides. So a pixel is judged by the mean of it and its neighbours in the row.
 const OFF_LINE = 40;
 const OFF_SHARE = 0.01;
 // Less ink than this in the reference's, as of a full stop, tells nothing.
@@ -36,7 +38,7 @@ function pixelsOf(image, box, scale, [x, y]) {
       out.push([image.data[i], image.data[i + 1], image.data[i + 2]]);
     }
   }
-  return out;
+  return Object.assign(out, { width: right - left });
 }
 
 /** The colour that most of the pixels have, and its share of them. */
@@ -71,13 +73,18 @@ export function inkOf(image, scale, origin, item, stated, height = item.height) 
   const line = [r, g, b].map((v, i) => (v - ground[i]) * alpha);
   if (Math.max(...line.map(Math.abs)) < CONTRAST) return { reason: 'too little contrast between the text and its ground' };
   const length = line.reduce((sum, v) => sum + v * v, 0);
-  let ink = 0, off = 0;
-  for (const pixel of pixels) {
+  let ink = 0;
+  const beside = pixels.map(pixel => {
     const from = pixel.map((v, i) => v - ground[i]);
     const at = Math.min(1, Math.max(0, from.reduce((sum, v, i) => sum + v * line[i], 0) / length));
     ink += at;
-    if (Math.hypot(...from.map((v, i) => v - at * line[i])) > OFF_LINE) off++;
-  }
+    return from.map((v, i) => v - at * line[i]);
+  });
+  const off = beside.filter((_, n) => {
+    const column = n % pixels.width;
+    const near = beside.slice(n - (column > 0), n + 1 + (column < pixels.width - 1));
+    return Math.hypot(...line.map((_, i) => near.reduce((sum, v) => sum + v[i], 0) / near.length)) > OFF_LINE;
+  }).length;
   if (off > OFF_SHARE * pixels.length) return { reason: 'something else is drawn in the box of the text' };
   return { ink: ink / scale ** 2 };
 }

@@ -9,6 +9,7 @@ import { joinRuns } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
 import { panelOf } from './panel-read.mjs';
+import { inkOf } from './viewer-ink.mjs';
 import { compareMotion, comparePanels, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
@@ -195,6 +196,29 @@ test('ink is not compared over an unknown surface, under something else or of a 
   }
   const covered = { ...webgpu, picture: { ...webgpu.picture, image: { ...image, data } } };
   assert.deepEqual(reasons(reference, covered), [{ reason: 'ink: something else is drawn in the box of the text', count: 2 }]);
+});
+
+test('letters that Linux smooths by colour are measured, and something else over them is still told', () => {
+  // Crops of captures of the CI machine, and its two texts.
+  const [reference, webgpu] = ['reference', 'webgpu'].map(pane => decodePixels(readFileSync(new URL(`alert-action-linux-ink-${pane}-1x.png`, folder))));
+  const texts = [
+    { x: 7, y: 6, width: 168, height: 17, color: [10, 10, 10, 1] },
+    { x: 7, y: 28, width: 307, height: 17, color: [115, 115, 115, 1] },
+  ];
+  const painted = pixelAt => ({ ...reference, data: Buffer.from(reference.data.map((v, i) => pixelAt(v, Math.floor(i / reference.channels) % reference.width, Math.floor(i / reference.channels / reference.width), i % reference.channels))) });
+  const lighter = painted(v => 255 - (255 - v) * 0.6);
+  const crossed = painted((v, x, y, channel) => ([14, 36].includes(y) ? [0, 0, 255][channel] : v));
+  const coloured = { ...reference, data: reference.data.filter((_, i) => i % reference.channels < 3) };
+  assert.ok(Array.from({ length: coloured.data.length / 3 }, (_, i) => coloured.data.subarray(i * 3, i * 3 + 3))
+    .filter(pixel => Math.max(...pixel) - Math.min(...pixel) > 60).length > 100, 'the fixture has no coloured edges');
+  for (const text of texts) {
+    const ink = image => inkOf(image, 1, { x: 0, y: 0 }, text, [255, 255, 255]);
+    const own = ink(reference).ink;
+    assert.ok(own > 100, ink(reference).reason);
+    assert.ok(Math.abs(ink(webgpu).ink / own - 1) < 0.2, `${ink(webgpu).reason ?? ink(webgpu).ink} of ${own}`);
+    assert.ok(Math.abs(ink(lighter).ink / own - 0.6) < 0.02, `${ink(lighter).ink} of ${own}`);
+    assert.deepEqual(ink(crossed), { reason: 'something else is drawn in the box of the text' });
+  }
 });
 
 test('what is not paired for its ink at all is listed too', () => {
