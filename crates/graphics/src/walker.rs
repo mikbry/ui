@@ -171,6 +171,8 @@ mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
 #[cfg(test)]
+mod field_rtl_tests;
+#[cfg(test)]
 mod field_text_tests;
 #[cfg(test)]
 mod hover_presentation_tests;
@@ -1134,6 +1136,30 @@ impl WgpuLeafMeasure<'_> {
         max_width_px: Option<f32>,
         weight: FontWeight,
     ) -> Measured {
+        self.measure_directed_text(
+            content,
+            font_size_px,
+            line_height_px,
+            align,
+            max_width_px,
+            weight,
+            Default::default(),
+        )
+    }
+
+    /// [`Self::measure_sized_text`] in a given base direction, which a field's
+    /// width depends on: right to left has no kerning.
+    #[allow(clippy::too_many_arguments)]
+    fn measure_directed_text(
+        &self,
+        content: &str,
+        font_size_px: f32,
+        line_height_px: f32,
+        align: TextAlign,
+        max_width_px: Option<f32>,
+        weight: FontWeight,
+        base_direction: mikui_text::bidi::BaseDirection,
+    ) -> Measured {
         // #434: measure against the same face `expand_text_primitive` will
         // actually paint this weight with — a bold/medium-resolving
         // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
@@ -1144,7 +1170,7 @@ impl WgpuLeafMeasure<'_> {
             .for_weight(weight)
             .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
-            base_direction: Default::default(),
+            base_direction,
             font_id,
             font_generation: 0,
             font_size_px,
@@ -1335,24 +1361,26 @@ impl WgpuLeafMeasure<'_> {
                 // as `measure_button`'s fixed `Medium` above: the paint
                 // path never resolves a weight from `_style` either.
                 let value_width = self
-                    .measure_sized_text(
+                    .measure_directed_text(
                         value,
                         text_style.font_size_px,
                         text_style.line_height_px,
                         TextAlign::Start,
                         None,
                         crate::types::FontWeight::Regular,
+                        text_style.base_direction,
                     )
                     .size
                     .width;
                 let placeholder_width = self
-                    .measure_sized_text(
+                    .measure_directed_text(
                         placeholder,
                         text_style.font_size_px,
                         text_style.line_height_px,
                         TextAlign::Start,
                         None,
                         crate::types::FontWeight::Regular,
+                        text_style.base_direction,
                     )
                     .size
                     .width;
@@ -1570,6 +1598,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             .text_style;
         if let Some(node) = tree.get(id) {
             input_group::own_text(tree, node, self.viewport_width, &mut text);
+            text.base_direction = input_group::text_direction(tree, node);
         }
         self.text_field_measure(text, value, placeholder, None)
     }
@@ -10011,11 +10040,22 @@ fn render_text_field(
             color,
             ..paint_style.text_style
         };
-        ctx.scene.text(Text {
-            rect: text_rect,
-            content: field.placeholder.clone(),
-            style: placeholder_style,
-        });
+        let font_id = ctx.slug_font_id.unwrap_or(FontId::BITMAP);
+        let width = crate::editor_line::EditorLine::measure(
+            ctx.text_system,
+            &field.placeholder,
+            font_id,
+            &placeholder_style,
+        )
+        .width();
+        crate::components::field_label(
+            ctx.scene,
+            rect,
+            text_rect,
+            &field.placeholder,
+            placeholder_style,
+            width,
+        );
         painted_placeholder = Some(placeholder_style);
     }
     ctx.registry.note_field_paint(node.id, || {

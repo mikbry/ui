@@ -4,6 +4,7 @@ use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
 use mikui_runtime::{Node, TextFieldKind};
 use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
+use mikui_text::bidi::BaseDirection;
 
 use crate::theme::TEXT_SM;
 
@@ -60,6 +61,23 @@ fn group_fade(tree: &AppTree, node: &Node) -> f32 {
     }
 }
 
+/// The base direction of a single-line field's text: the page's, but a
+/// telephone number reads left to right. `Auto` for what has no text of its own.
+pub(crate) fn text_direction(tree: &AppTree, node: &Node) -> BaseDirection {
+    match &node.kind {
+        NodeKind::TextField(f) if f.kind != TextFieldKind::File => {
+            if f.kind != TextFieldKind::Tel
+                && tree.direction(node.id) == mikui_runtime::Direction::Rtl
+            {
+                BaseDirection::Rtl
+            } else {
+                BaseDirection::Ltr
+            }
+        }
+        _ => BaseDirection::Auto,
+    }
+}
+
 pub(crate) fn editor_style(
     tree: &AppTree,
     node: &Node,
@@ -69,6 +87,7 @@ pub(crate) fn editor_style(
     if matches!(node.kind, NodeKind::TextField(_)) {
         let line = style.text_style.line_height_px;
         own_text(tree, node, viewport, &mut style.text_style);
+        style.text_style.base_direction = text_direction(tree, node);
         // The line stays in the middle of the box.
         let half = (line - style.text_style.line_height_px) / 2.0;
         style.padding.top = (style.padding.top + half).max(0.0);

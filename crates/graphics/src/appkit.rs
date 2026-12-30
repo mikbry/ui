@@ -2,7 +2,8 @@
 //!
 //! The standalone example owns application policy. This adapter borrows its
 //! window and pairs the last presented hit list with the native input session.
-use crate::components::glyph_offsets;
+use crate::components::{line_left, shown_x};
+use crate::editor_line::EditorLine;
 use crate::input_router::appkit::AppKitInputRouter;
 use crate::render::{report, AppKitRenderer, LostHandler};
 use crate::walker::{walk_app_tree_windowed_with_preedit, PreeditPaint};
@@ -682,11 +683,13 @@ pub(crate) fn text_caret(
     zoom: f64,
 ) -> AppKitTextCaret {
     let rect = rect.inset(style.padding);
-    let offsets = glyph_offsets(text, edit.text(), font, &style.text_style);
-    let x = offsets[edit.text()[..edit.caret()].chars().count()].min(rect.size.width);
+    let line = EditorLine::measure(text, edit.text(), font, &style.text_style);
+    let base = style.text_style.base_direction;
+    let left = line_left(rect, line.width(), base);
+    let x = shown_x(rect, left + line.x(edit.caret()), base);
     let points = |v: f32| v as f64 * zoom;
     AppKitTextCaret {
-        position: [points(rect.origin.x + x), points(rect.origin.y)],
+        position: [points(x), points(rect.origin.y)],
         size: [zoom, points(rect.size.height.max(1.0))],
     }
 }

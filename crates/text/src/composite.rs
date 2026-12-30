@@ -769,16 +769,6 @@ impl FontProvider for SfntProvider {
             .map(|&ch| self.classify(ch, spec, resolver, bmp_advance))
             .collect();
 
-        // Ligatures first, then kerning on the glyphs that result; `plain`
-        // keeps the letters for a ligature that a break cuts. Skipped across
-        // a `'\n'`: a hard line break never leaves two glyphs adjacent.
-        // Kerning at a word-wrap break point is a different story — wrapping
-        // happens *after* this pass runs, so a pair that straddles a wrap is
-        // still folded in here even though the two glyphs end up on
-        // different lines. This is a deliberate scope decision: computing
-        // kerning only among glyphs wrap decides to keep adjacent would make
-        // wrapping and kerning mutually dependent, and the visual effect of
-        // one extra/missing kern pixel at a line break is negligible.
         // L4: a right to left character can have a mirrored form.
         if let Some(directed) = directed {
             for (at, (&ch, glyph)) in chars.iter().zip(&mut shaped).enumerate() {
@@ -790,6 +780,16 @@ impl FontProvider for SfntProvider {
                 }
             }
         }
+        // Ligatures first, then kerning on the glyphs that result; `plain`
+        // keeps the letters for a ligature that a break cuts. Skipped across
+        // a `'\n'`: a hard line break never leaves two glyphs adjacent.
+        // Kerning at a word-wrap break point is a different story — wrapping
+        // happens *after* this pass runs, so a pair that straddles a wrap is
+        // still folded in here even though the two glyphs end up on
+        // different lines. This is a deliberate scope decision: computing
+        // kerning only among glyphs wrap decides to keep adjacent would make
+        // wrapping and kerning mutually dependent, and the visual effect of
+        // one extra/missing kern pixel at a line break is negligible.
         let mut plain = shaped.clone();
         ligate(&chars, &mut shaped, spec, resolver, directed);
         // The search for a pair is most of the work on a long text, so `plain`

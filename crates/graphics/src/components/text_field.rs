@@ -29,6 +29,7 @@ use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_core::headless::word_range;
+use mikui_text::bidi::BaseDirection;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
@@ -66,6 +67,56 @@ pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     }
+}
+
+/// The x where a field's line starts. A right to left line ends at the right of
+/// the box; a longer one than the box runs out of its left.
+pub(crate) fn line_left(text_rect: Rect, width: f32, base: BaseDirection) -> f32 {
+    if base == BaseDirection::Rtl {
+        text_rect.width_end() - width
+    } else {
+        text_rect.origin.x
+    }
+}
+
+/// `x`, not past the side of the box that a long line runs out of.
+pub(crate) fn shown_x(text_rect: Rect, x: f32, base: BaseDirection) -> f32 {
+    if base == BaseDirection::Rtl {
+        x.max(text_rect.origin.x)
+    } else {
+        x.min(text_rect.width_end())
+    }
+}
+
+/// Paints a field's line of `width` where [`line_left`] puts it.
+pub(crate) fn field_label(
+    scene: &mut Scene,
+    field: Rect,
+    text_rect: Rect,
+    content: &str,
+    mut style: TextStyle,
+    width: f32,
+) {
+    if style.base_direction != BaseDirection::Rtl {
+        label(scene, text_rect, content, style);
+        return;
+    }
+    // Of a paragraph laid out right to left, `Start` is still the left.
+    style.align = TextAlign::End;
+    if width <= text_rect.size.width {
+        label(scene, text_rect, content, style);
+        return;
+    }
+    // A box as wide as the line, so that paint does not cut it short.
+    let mut wide = text_rect;
+    wide.size.width = width.ceil() + 1.0;
+    wide.origin.x = text_rect.width_end() - wide.size.width;
+    scene.push_clip(Rect::new(
+        Point::new(text_rect.origin.x, field.origin.y),
+        Size::new(text_rect.size.width, field.size.height),
+    ));
+    label(scene, wide, content, style);
+    scene.pop_clip();
 }
 
 /// The left and right of each underline of `start..end` in one line, from the
@@ -120,7 +171,8 @@ pub fn caret_for_x(
         color: style.text_color,
         ..style.text_style
     };
-    EditorLine::measure(text_system, text, font_id, &text_style).caret_at(x - text_rect.origin.x)
+    let line = EditorLine::measure(text_system, text, font_id, &text_style);
+    line.caret_at(x - line_left(text_rect, line.width(), text_style.base_direction))
 }
 
 /// Resolve a point on one line to its closest source-character boundary.
@@ -179,8 +231,8 @@ pub fn word_click_byte_at_x(
         color: style.text_color,
         ..style.text_style
     };
-    EditorLine::measure(text_system, text, font_id, &text_style)
-        .character_at(x - text_rect.origin.x)
+    let line = EditorLine::measure(text_system, text, font_id, &text_style);
+    line.character_at(x - line_left(text_rect, line.width(), text_style.base_direction))
 }
 
 /// #571: the byte range of the "word" — or, symmetrically, the
@@ -283,13 +335,16 @@ pub(crate) fn text_field_with_edges(
     };
     let text = state.text();
     let line = EditorLine::measure(text_system, text, font_id, &text_style);
-    // Clamped to the text box's own right edge (#351 review follow-up):
-    // once the value overflows `text_rect` (the one edge case the module
-    // doc flags — unwrapped measurement here vs. the real paint pass's
-    // width-clamped/ellipsized layout), an unclamped x would paint the
-    // caret/selection/underline past the input's own border.
-    let max_x = text_rect.origin.x + text_rect.size.width;
-    let x_for = |byte_idx: usize| (text_rect.origin.x + line.x(byte_idx)).min(max_x);
+    // Clamped to the text box's edge (#351 review follow-up): once the value
+    // overflows `text_rect` (the one edge case the module doc flags —
+    // unwrapped measurement here vs. the real paint pass's width-clamped
+    // layout), an unclamped x would paint the caret/selection/underline past
+    // the input's own border.
+    let base = text_style.base_direction;
+    let width = line.width();
+    let left = line_left(text_rect, width, base);
+    let x_for = |x: f32| shown_x(text_rect, left + x, base);
+    let paint = |scene: &mut Scene, style| field_label(scene, rect, text_rect, text, style, width);
 
     // #504 sixth follow-up review, fourth round: `highlight_rect`'s edges
     // flow through *unrounded* — true fractional logical coordinates, not
@@ -309,8 +364,7 @@ pub(crate) fn text_field_with_edges(
             line.spans(start, end)
                 .into_iter()
                 .map(|(left, right)| {
-                    let x0 = (text_rect.origin.x + left).min(max_x);
-                    let x1 = (text_rect.origin.x + right).min(max_x);
+                    let (x0, x1) = (x_for(left), x_for(right));
                     Rect::new(
                         Point::new(x0, text_rect.origin.y),
                         Size::new((x1 - x0).max(0.0), text_rect.size.height),
@@ -363,28 +417,28 @@ pub(crate) fn text_field_with_edges(
             use crate::types::SelectionPass;
 
             scene.push_selection_pass(first, SelectionPass::PlainLeft);
-            label(scene, text_rect, text, text_style);
+            paint(scene, text_style);
             scene.pop_clip();
 
             scene.push_selection_pass(last, SelectionPass::PlainRight);
-            label(scene, text_rect, text, text_style);
+            paint(scene, text_style);
             scene.pop_clip();
 
             for gap in highlights.windows(2) {
                 scene.push_selection_pass(gap[0], SelectionPass::PlainRight);
                 scene.push_selection_pass(gap[1], SelectionPass::PlainLeft);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
                 scene.pop_clip();
             }
 
             for &highlight_rect in &highlights {
                 scene.push_selection_pass(highlight_rect, SelectionPass::Top);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
 
                 scene.push_selection_pass(highlight_rect, SelectionPass::Bottom);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
 
                 scene.push_selection_pass(highlight_rect, SelectionPass::Selected);
@@ -416,17 +470,16 @@ pub(crate) fn text_field_with_edges(
                     color: style.selected_text_color,
                     ..text_style
                 };
-                label(scene, text_rect, text, selected_text_style);
+                paint(scene, selected_text_style);
                 scene.pop_clip();
             }
         }
-        _ => label(scene, text_rect, text, text_style),
+        _ => paint(scene, text_style),
     }
 
     if let Some(range) = composing {
         for (left, right) in composing_spans(text_system, text, font_id, &text_style, range) {
-            let x0 = (text_rect.origin.x + left).min(max_x);
-            let x1 = (text_rect.origin.x + right).min(max_x);
+            let (x0, x1) = (x_for(left), x_for(right));
             // Minimum underline width for a zero-width composing run (e.g. a
             // single combining IME candidate not yet shaped to its final
             // width) — a fraction of the font's own size rather than the old
@@ -446,7 +499,7 @@ pub(crate) fn text_field_with_edges(
     }
 
     let caret = Rect::new(
-        Point::new(x_for(state.caret()), text_rect.origin.y),
+        Point::new(x_for(line.x(state.caret())), text_rect.origin.y),
         Size::new(1.0, text_rect.size.height),
     );
     if caret_visible {
