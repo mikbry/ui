@@ -821,6 +821,8 @@ struct CacheEntry {
     marks: frames::PaintMarks,
     /// How the selectable texts in it are laid out.
     texts: Vec<(NodeId, selection::Painted)>,
+    /// The settled transition values that it asked for.
+    asked: Vec<crate::transitions::Asked>,
 }
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
@@ -4181,6 +4183,7 @@ fn walk_app_tree_inner_with_snapshot(
     ))]
     RETAINED_LABEL_WALKS.set(RETAINED_LABEL_WALKS.get() + 1);
     registry.painted_tooltips.borrow_mut().clear();
+    registry.transitions.borrow_mut().start_walk();
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -5174,7 +5177,8 @@ fn walk_children(
 /// no registry dispatch.
 ///
 /// On a miss, this calls through to [`walk_node`] and, provided the walk
-/// touched no `NodeKind::Custom` node anywhere inside it, captures the
+/// touched no `NodeKind::Custom` node anywhere inside it and asked for no
+/// transition value that is moving or not replayable, captures the
 /// newly-appended primitives/hits/layouts into a fresh cache entry so the
 /// *next* frame can hit.
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
@@ -5223,7 +5227,14 @@ fn walk_node_or_cached(
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
-        if entry.key == key && entry.marks.serve(&stats.marks) {
+        if entry.key == key
+            && entry.marks.serve(&stats.marks)
+            && ctx
+                .registry
+                .transitions
+                .borrow_mut()
+                .replay(tree, &entry.asked)
+        {
             #[cfg(test)]
             if let Some(probe) = &mut cache.custom_probe {
                 probe.eligible_hits += u32::from(probe.roots.contains(&node.id));
@@ -5249,7 +5260,10 @@ fn walk_node_or_cached(
     stats.counts.walked += 1;
     let saved_saw_custom = stats.saw_custom;
     stats.saw_custom = false;
-    let asked = ctx.registry.transitions.borrow().asked();
+    let (asked, asks_start) = {
+        let motion = ctx.registry.transitions.borrow();
+        (motion.asked(), motion.mark())
+    };
     let primitives_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
@@ -5293,6 +5307,7 @@ fn walk_node_or_cached(
                 texts: layout
                     .selection
                     .map_or_else(Vec::new, |selection| selection.since(texts_start)),
+                asked: ctx.registry.transitions.borrow().since(asks_start),
             },
         );
         #[cfg(test)]
@@ -5601,6 +5616,8 @@ fn walk_node_dispatch(
             );
         }
         NodeKind::Button(b) => {
+            #[cfg(test)]
+            crate::transitions_cache_tests::ask(tree, node.id, ctx);
             // Loading chrome registers the spinner transform in the current scene.
             stats.saw_custom |= b
                 .details

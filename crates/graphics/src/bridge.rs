@@ -307,6 +307,9 @@ pub struct WgpuRendererRegistry {
     pub(crate) held_thumb: std::cell::Cell<Option<NodeId>>,
     /// What moves from one scene to the next.
     pub(crate) transitions: std::cell::RefCell<crate::transitions::Transitions>,
+    /// A test makes every plain Button ask for a transition value.
+    #[cfg(test)]
+    pub(crate) motion_probe: std::cell::RefCell<Option<crate::transitions_cache_tests::Probe>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -427,6 +430,8 @@ impl WgpuRendererRegistry {
             device_pixel_ratio: 1.0,
             held_thumb: Default::default(),
             transitions: Default::default(),
+            #[cfg(test)]
+            motion_probe: Default::default(),
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),

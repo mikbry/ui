@@ -315,6 +315,8 @@ pub use system_fonts::attach_system_fonts;
 pub(crate) mod editor_line_tests;
 #[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
 mod system_text_tests;
+#[cfg(test)]
+mod transitions_cache_tests;
 
 // Low-level types
 pub use types::{
