@@ -44,6 +44,10 @@ fn filtered(
     (start, end): (usize, usize),
     (new, caret, anchor): (&str, usize, Option<usize>),
 ) -> Option<Edit> {
+    // A caret that moved over a selection typed nothing.
+    if old == new {
+        return None;
+    }
     // The new text is between what both have before the selection and after it.
     let same = |a: &mut dyn Iterator<Item = (u8, u8)>| a.take_while(|(a, b)| a == b).count();
     let mut from = same(&mut old.bytes().zip(new.bytes())).min(start);

@@ -117,3 +117,19 @@ fn a_program_writes_what_it_likes() {
     app.tree_mut().edit_text_field(id, "n/a7", 4, None);
     assert_eq!(text(&app, id), ("n/a7", 4));
 }
+
+#[test]
+fn a_moved_caret_leaves_the_text() {
+    for value in ["1,234.50", "n/a"] {
+        let (mut app, id) = app(value);
+        let end = value.len();
+        for (caret, anchor) in [(end, Some(0)), (1, Some(0)), (end, None)] {
+            app.tree_mut().edit_text_field(id, value, caret, anchor);
+            assert_eq!(text(&app, id), (value, caret));
+        }
+        app.tree_mut().edit_text_field(id, value, end, Some(0));
+        app.tree_mut().begin_text_composition(id);
+        app.tree_mut().end_text_composition(id);
+        assert_eq!(text(&app, id).0, value);
+    }
+}
