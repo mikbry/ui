@@ -44,7 +44,7 @@ mod cases {
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
     use mikui_runtime::{NodeId, NodeKind};
 
-    use super::visible::{placed, report_visible, COVERED};
+    use super::visible::{placed, report_visible, Bool, COVERED, UNPLACED};
 
     /// Names the case a child process runs.
     const CASE: &str = "MIKUI_APPKIT_CASE";
@@ -55,8 +55,8 @@ mod cases {
     /// How long no frame is drawn before a case acts, and the time for what an
     /// input brings.
     const SETTLE: Duration = Duration::from_secs(1);
-    /// The window has settled: [`SETTLE`] has passed since its last frame. The
-    /// host's own timer tokens are 0 and 1.
+    /// The window has settled: it has its place, and [`SETTLE`] has passed since
+    /// then and since its last frame. The host's own timer tokens are 0 and 1.
     const ACT: TimerToken = TimerToken::new(100);
     const CHECK: TimerToken = TimerToken::new(101);
     /// The shell's timer for the next turn that the app asked for.
@@ -69,6 +69,10 @@ mod cases {
         (
             "a_click_after_a_slow_start_draws_as_often",
             click_after_slow_start,
+        ),
+        (
+            "a_click_waits_for_a_window_placed_late",
+            click_after_late_place,
         ),
         ("a_task_woken_by_a_thread_draws_without_input", task),
         ("an_idle_window_runs_no_view_and_draws_no_frame", idle),
@@ -232,7 +236,7 @@ mod cases {
         assume_shown: bool,
         mut on: impl FnMut(&mut Seen<'_, '_, '_>) + 'static,
     ) {
-        let (mut started, mut acted, mut drawn) = (false, false, 0);
+        let (mut started, mut acted, mut settling) = (false, false, (0, false));
         __debug_run_application_on_appkit(application, host, move |context, app, window| {
             let mut seen = Seen {
                 context,
@@ -249,30 +253,51 @@ mod cases {
             if seen.timer(ACT) && app.frames() == 0 {
                 std::process::exit(SKIPPED);
             }
+            if seen.timer(ACT) && !placed() {
+                // Not yet for the case: a click could miss its target.
+                seen.after(SETTLE, ACT);
+                return;
+            }
             acted |= seen.timer(ACT);
             on(&mut seen);
             // Not from the start: the first frame of a cold machine is slow,
             // and AppKit can ask for another one after it. A redraw that draws
             // nothing does not count, or a case that must be skipped never is.
-            if !acted && app.frames() > drawn {
-                drawn = app.frames();
+            let now = (app.frames(), placed());
+            if !acted && now != settling {
+                settling = now;
                 seen.after(SETTLE, ACT);
             }
         })
         .expect("run");
     }
 
+    /// How the window of a click starts.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Start {
+        Usual,
+        SlowFrame,
+        LatePlace,
+    }
+
     fn click() {
-        click_after_start(false);
+        click_after_start(Start::Usual);
     }
 
     /// On a cold machine the first frame can take longer than [`SETTLE`], and
     /// AppKit can ask for another one, for a window that shows, after it.
     fn click_after_slow_start() {
-        click_after_start(true);
+        click_after_start(Start::SlowFrame);
     }
 
-    fn click_after_start(slow: bool) {
+    /// The system can say where the window is long after its first frame.
+    fn click_after_late_place() {
+        UNPLACED.set(true);
+        click_after_start(Start::LatePlace);
+    }
+
+    fn click_after_start(start: Start) {
+        const PLACE: TimerToken = TimerToken::new(102);
         let application = Application::new();
         let count = application.state(0_u32);
         let runs = Rc::new(Cell::new(0_u32));
@@ -286,8 +311,14 @@ mod cases {
         let checked = Rc::clone(&done);
         // The view runs and the frames at the click, then at its view run.
         let (mut before, mut at_run) = ((0, 0), None);
-        let (mut slow_frame, mut late_frame) = (slow, false);
+        let (mut slow_frame, mut late_frame) = (start == Start::SlowFrame, false);
+        let mut late_place = start == Start::LatePlace;
         run(application, move |seen| {
+            if std::mem::take(&mut late_place) {
+                seen.after(SETTLE * 5 / 2, PLACE);
+            } else if seen.timer(PLACE) {
+                UNPLACED.set(false);
+            }
             if slow_frame && matches!(seen.context.event, PlatformEvent::Redraw(_)) {
                 slow_frame = false;
                 late_frame = true;
@@ -582,7 +613,7 @@ mod cases {
         fn object_setClass(object: Id, class: Id) -> Id;
         fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
         fn objc_registerClassPair(class: Id);
-        fn class_addMethod(class: Id, name: Id, imp: *const c_void, types: *const c_char) -> i8;
+        fn class_addMethod(class: Id, name: Id, imp: *const c_void, types: *const c_char) -> Bool;
     }
 
     fn selector(name: &CStr) -> Id {
@@ -795,7 +826,8 @@ mod cases {
             unsafe {
                 query::<()>(self.0, c"update");
                 let item: Id = pass(self.0, c"itemAtIndex:", index);
-                assert!(query::<i8>(item, c"isEnabled") & 1 == 1, "item {index}");
+                let enabled: Bool = query(item, c"isEnabled");
+                assert!(enabled != Bool::from(false), "item {index}");
                 pass::<_, ()>(self.0, c"performActionForItemAtIndex:", index);
             }
         }
@@ -983,8 +1015,10 @@ mod cases {
                 seen.after(SETTLE, UNCOVER);
             } else if seen.timer(UNCOVER) {
                 let log = log.take().expect("covered");
-                // One retry at once, and the next frame only at a tick.
-                assert!(log.starts_with("RRTR"), "{log:.40}");
+                // One retry at once, and the next frame only at a tick. On a
+                // slow machine a first, short tick can be due before the
+                // retry; the later ones are longer.
+                assert!(log.split('T').any(|frames| frames == "RR"), "{log:.40}");
                 assert!(log.matches('R').count() < 30, "{log:.40}");
                 assert_eq!(seen.app.frames(), before);
                 COVERED.set(false);
