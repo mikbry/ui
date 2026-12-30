@@ -9994,6 +9994,7 @@ fn render_text_field(
         (edges.chrome(rect, paint_style.stroke_width), radii),
         composing,
         clause,
+        Some(ctx.registry.device_pixel_ratio),
     );
     if focused {
         record_caret(ctx, node.id, caret.intersect(rect));

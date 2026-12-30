@@ -301,12 +301,14 @@ pub fn text_field_editable(
         (rect, CornerRadii::all(style.corner_radius)),
         state.composing(),
         state.composing_selection(),
+        None,
     )
     .0
 }
 
 /// The paint of [`text_field_editable`], with the composing range and its
-/// selected clause given apart from `state`. Returns the text rect and where
+/// selected clause given apart from `state`. With the screen's pixel ratio, the
+/// line stands where a browser puts the value of an `<input>`. Returns the text rect and where
 /// the caret is, painted or in its blink-off phase.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn text_field_with_edges(
@@ -320,6 +322,7 @@ pub(crate) fn text_field_with_edges(
     (chrome, radii): (Rect, CornerRadii),
     composing: Option<(usize, usize)>,
     clause: Option<(usize, usize)>,
+    device_pixel_ratio: Option<f32>,
 ) -> (Rect, Rect) {
     if chrome != rect {
         scene.push_clip(rect);
@@ -328,12 +331,27 @@ pub(crate) fn text_field_with_edges(
     if chrome != rect {
         scene.pop_clip();
     }
-    let text_rect = rect.inset(style.padding);
+    let mut text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::Start,
         color: style.text_color,
         ..style.text_style
     };
+    // Value, caret, selection, underline and placeholder all go by `text_rect`.
+    #[cfg(feature = "slug")]
+    if let Some((face, dpr)) = text_system.sfnt_face(font_id).zip(device_pixel_ratio) {
+        let center =
+            rect.origin.y + (rect.size.height + style.padding.top - style.padding.bottom) / 2.0;
+        text_rect.origin.y = center
+            + crate::slug_text::input_line_top(
+                face,
+                text_style.font_size_px,
+                text_style.line_height_px.max(text_style.font_size_px),
+                dpr,
+            );
+    }
+    #[cfg(not(feature = "slug"))]
+    let _ = device_pixel_ratio;
     let text = state.text();
     let line = EditorLine::measure(text_system, text, font_id, &text_style);
     // Clamped to the text box's edge (#351 review follow-up): once the value
