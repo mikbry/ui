@@ -3455,11 +3455,69 @@ mod tests {
         tree.push_text(end, "Footer", TextVariant::Body, "text-sm")
             .unwrap();
         let result = compute_layout(&tree, Size::new(240.0, 300.0), &FakeMeasure::new());
-        // 20px line plus 13px outer and 6px inner padding on each block row.
-        assert_eq!(result.get(start).unwrap().size.height, 39.0);
-        assert_eq!(result.get(end).unwrap().size.height, 39.0);
-        assert_eq!(result.get(row).unwrap().size.height, 36.0);
-        assert_eq!(result.get(group).unwrap().size.height, 39.0 + 36.0 + 39.0);
+        // As on the page: a 20px line, 8px outer and 6px inner padding, a
+        // 35px input, and the group's 1px border around them.
+        assert_eq!(result.get(start).unwrap().size.height, 35.0);
+        assert_eq!(result.get(end).unwrap().size.height, 35.0);
+        assert_eq!(result.get(row).unwrap().size.height, 35.0);
+        assert_eq!(result.get(group).unwrap().size.height, 105.0);
+    }
+
+    #[test]
+    fn input_group_border_surrounds_a_single_line_editor() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let field = tree
+            .push_text_field(row, "", "Amount", "", false, false, None)
+            .unwrap();
+        let end = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        tree.push_text(end, "USD", TextVariant::Body, "text-sm")
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(384.0, 300.0), &FakeMeasure::new());
+        assert_eq!(result.get(field).unwrap().origin.y, 1.0);
+        assert_eq!(result.get(end).unwrap().origin.y, 36.0);
+        assert_eq!(result.get(group).unwrap().size.height, 71.0);
+    }
+
+    #[test]
+    fn a_view_border_line_takes_its_own_pixel() {
+        for (class, top, height) in [("border-t p-4", 17.0, 53.0), ("border-b p-4", 16.0, 53.0)] {
+            let mut tree = AppTree::new();
+            let footer = tree.push_view(tree.root(), class).unwrap();
+            let child = tree.push_view(footer, "h-5").unwrap();
+            let result = compute_layout(&tree, Size::new(200.0, 300.0), &FakeMeasure::new());
+            assert_eq!(result.get(child).unwrap().origin.y, top, "{class}");
+            assert_eq!(result.get(footer).unwrap().size.height, height, "{class}");
+        }
+    }
+
+    #[test]
+    fn a_view_minimum_height_holds_and_still_grows() {
+        for (class, content, height) in [
+            ("flex flex-col", "h-5", 44.0),
+            ("flex flex-col", "h-12", 48.0),
+            ("h-5", "h-5", 44.0),
+        ] {
+            let mut tree = AppTree::new();
+            let row = tree.push_view(tree.root(), class).unwrap();
+            tree.set_presentation(
+                row,
+                mikui_runtime::view_geometry::ViewGeometry {
+                    min_height: Some(44),
+                    ..Default::default()
+                },
+            );
+            tree.push_view(row, content).unwrap();
+            let result = compute_layout(&tree, Size::new(200.0, 300.0), &FakeMeasure::new());
+            assert_eq!(result.get(row).unwrap().size.height, height);
+        }
     }
 
     #[test]

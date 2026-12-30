@@ -16,6 +16,29 @@ pub struct Transition {
     pub easing: Easing,
 }
 
+impl Transition {
+    /// Whether a change of `property`, a CSS name, moves.
+    pub fn moves(&self, property: &str) -> bool {
+        self.properties
+            .iter()
+            .any(|&name| name == "all" || name == property)
+    }
+
+    /// The eased share of the way at `elapsed` since the change, 0 through the
+    /// delay.
+    pub fn progress(&self, elapsed: Duration) -> f32 {
+        let run = elapsed.saturating_sub(self.delay);
+        if run >= self.duration {
+            return if elapsed >= self.delay { 1. } else { 0. };
+        }
+        cubic_bezier(self.easing, run.as_secs_f32() / self.duration.as_secs_f32())
+    }
+
+    pub fn finished_at(&self, elapsed: Duration) -> bool {
+        elapsed >= self.delay.saturating_add(self.duration)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keyframe {
     /// Position in the cycle, from 0 to 1.
@@ -150,6 +173,36 @@ mod tests {
             10. - 8. * sampled(DOWN, progress / 0.6)
         } else {
             2. + 8. * sampled(UP, (progress - 0.6) / 0.4)
+        }
+    }
+
+    #[test]
+    fn a_transition_waits_its_delay_and_ends_after_its_duration() {
+        let transition = Transition {
+            properties: &["color"],
+            duration: Duration::from_millis(800),
+            delay: Duration::from_millis(100),
+            easing: DOWN,
+        };
+        assert!(transition.moves("color") && !transition.moves("opacity"));
+        for (millis, share) in [
+            (0, 0.),
+            (100, 0.),
+            (300, 0.25),
+            (500, 0.5),
+            (900, 1.),
+            (2000, 1.),
+        ] {
+            let found = transition.progress(Duration::from_millis(millis));
+            let expected = sampled(DOWN, share);
+            assert!(
+                (f64::from(found) - expected).abs() < 1e-3,
+                "{millis} ms: {found}"
+            );
+            assert_eq!(
+                transition.finished_at(Duration::from_millis(millis)),
+                millis >= 900
+            );
         }
     }
 

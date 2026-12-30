@@ -583,7 +583,7 @@ struct ProgressRange {
 
 fn progress_range(node: &Node) -> Option<ProgressRange> {
     let data = node.data();
-    if node.role() != Role::ProgressIndicator {
+    if !matches!(node.role(), Role::ProgressIndicator | Role::Slider) {
         return None;
     }
     Some(ProgressRange {

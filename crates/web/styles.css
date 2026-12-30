@@ -183,6 +183,11 @@
   :where([data-slot="field-label"]) { font-size: 0.875rem; font-weight: 500; }
   :where([data-slot="field-label"][data-weight="normal"]) { font-weight: 400; }
   :where([data-slot="field-content"]) { flex: 1 1 auto; gap: 0.5rem; }
+  /* What has no colour of its own takes the invalid field's. A choice card is
+     its own field, and keeps its colour while its content takes it. */
+  :where([data-slot="field"][data-invalid]:not(.field-option), [data-slot="field"][data-invalid].field-option > *) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
   :where([data-slot="field-description"], [data-slot="field-error"]) {
     font-size: 0.875rem;
     color: var(--muted-foreground, oklch(0.556 0 0));
@@ -1159,6 +1164,11 @@
   :where(.textarea:disabled) {
     --mikui-disabled-opacity: 0.5;
     pointer-events: auto;
+  }
+  /* Text fields have a colour of their own: in an invalid field they inherit
+     the field's. A grouped one keeps the group's. */
+  :where([data-slot="field"][data-invalid] :is(input, textarea, select):is([data-slot="field-control"], [data-field-control]):not(.input-group *)) {
+    color: inherit;
   }
 
   /* Input Group owns the editor chrome. Only explicit block slots stack. */
@@ -3479,7 +3489,7 @@
 [data-mikui-action-hover] .combobox-field button[data-action="clear"]:enabled:hover { color: var(--foreground); }
 
 /* generated: skeleton, start */
-/* From shadcn-nova/skeleton.json, sha256 6b35f05b000c1d6ecea6bb334ad20b99fb9dabcad6c436f21974f6d5b2282b73. Do not edit. */
+/* From shadcn-nova/skeleton.json, sha256 cec415e661312afd6c5208d95ad816f88cba596fd50fc306dcf024c4787d8614. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .skeleton) {
     background-color: var(--muted, oklch(0.97 0 0));
@@ -3500,7 +3510,7 @@
 /* generated: skeleton, end */
 
 /* generated: choice-card, start */
-/* From shadcn-nova/choice-card.json, sha256 24e551e4b0346cfca03c667dc235e47a6db25b8b4fceec6305808fc8030cbcbc. Do not edit. */
+/* From shadcn-nova/choice-card.json, sha256 bad8e1a47042e0b4ba1765081f88ea99a9f8d604f1736bb18f41a20c88e22506. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] label.field-option:has(input:is(.switch, .checkbox)):is(.dark *):not(:has(input:is(.switch, .checkbox):checked)):not(:has(input:is(.switch, .checkbox):disabled))) {
     background-color: transparent;
@@ -3610,7 +3620,7 @@
 }
 
 /* generated: switch, start */
-/* From shadcn-nova/switch.json, sha256 f2812a05183dc43e0f369ff491464f780f2a79b05f9ade81e9e7a922104b460d. Do not edit. */
+/* From shadcn-nova/switch.json, sha256 3d253ed263aa375352772157f0b6272b73c05a3a660f2ffdf5e59f24ff811dab. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] input.switch[role=switch])::after {
     border-bottom-style: solid;
@@ -3889,7 +3899,7 @@
 }
 
 /* generated: select-trigger, start */
-/* From shadcn-nova/select-trigger.json, sha256 70479a8445f057b3f15c669bac39b776b7f774a8d1cd67100945488eabe07e6c. Do not edit. */
+/* From shadcn-nova/select-trigger.json, sha256 2a06860e829e951b638e7cac416211ec77b562f70e6b60c9ef486554a2a61a55. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] button.select-trigger > .select-icon) {
     box-sizing: border-box;
@@ -3971,10 +3981,16 @@
     border-radius: min(calc(var(--radius, 10px) * 0.8), 10px);
     height: 28px;
   }
-  :where([data-mikui-root] button.select-trigger:not([data-placeholder])) {
+  :where([data-mikui-root] button.select-trigger:not([data-placeholder]):not(:is([data-slot=field][data-invalid] *))) {
     color: var(--foreground, oklch(0.145 0 0));
   }
-  :where([data-mikui-root] button.select-trigger[data-placeholder]) {
+  :where([data-mikui-root] button.select-trigger:not([data-placeholder]):is([data-slot=field][data-invalid] *)) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where([data-mikui-root] button.select-trigger[data-placeholder]:not(:is([data-slot=field][data-invalid] *))) {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] button.select-trigger[data-placeholder]:is([data-slot=field][data-invalid] *)) {
     color: var(--muted-foreground, oklch(0.556 0 0));
   }
   :where([data-mikui-root] button.select-trigger:not(:disabled)) {
@@ -4025,7 +4041,7 @@
 /* generated: select-trigger, end */
 
 /* generated: select-list, start */
-/* From shadcn-nova/select-list.json, sha256 117b99956d211da6026c626a800c7cb655a0a03bbb8f020a16b1be8095f82929. Do not edit. */
+/* From shadcn-nova/select-list.json, sha256 ab38b4045bce8f6c657ce1ea5041759562f6135d1362e779c6594255ab2af55f. Do not edit. */
 @layer mikui-defaults {
   :where([data-mikui-root] .select-group) {
     box-sizing: border-box;
@@ -4185,7 +4201,7 @@
 /* generated: select-list, end */
 
 /* generated: select-motion, start */
-/* From shadcn-nova/select-motion.json, sha256 48d2abcbfc67178b0fdd40731af206236ee97e562d2acdc332bbc15e290adc46. Do not edit. */
+/* From shadcn-nova/select-motion.json, sha256 193ffc00e3369106c74be20920987e18bc2991d3d647eba1ab3e20f2965f9a50. Do not edit. */
 @layer mikui-defaults {
   @keyframes mikui-select-motion-panel-enter {
     0% { opacity: calc(var(--mikui-node-opacity, 1) * 0); transform: translate3d(0px, -8px, 0px) scale3d(0.95, 0.95, 0.95) rotate(0deg); animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1); }
@@ -4239,6 +4255,126 @@
   }
 }
 /* generated: select-motion, end */
+
+/* generated: slider, start */
+/* From shadcn-nova/slider.json, sha256 8724e223c5aeb9bdfb339bd2b23b9a372bd50bd71b0e61c03f378e4253bab35d. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .slider-control) {
+    align-items: center;
+    box-sizing: border-box;
+    display: flex;
+    position: relative;
+    touch-action: none;
+    user-select: none;
+  }
+  :where([data-mikui-root] .slider-control:not([data-orientation=vertical])) {
+    flex-direction: row;
+    min-height: auto;
+  }
+  :where([data-mikui-root] .slider-control[data-orientation=vertical]) {
+    flex-direction: column;
+    min-height: 160px;
+  }
+  :where([data-mikui-root] .slider-control:not([data-disabled])) {
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+  }
+  :where([data-mikui-root] .slider-control[data-disabled]) {
+    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
+  }
+
+  :where([data-mikui-root] .slider-thumb)::after {
+    bottom: -8px;
+    box-sizing: border-box;
+    content: "";
+    display: block;
+    left: -8px;
+    position: absolute;
+    right: -8px;
+    top: -8px;
+  }
+
+  :where([data-mikui-root] .slider-range) {
+    background-color: var(--primary, oklch(0.205 0 0));
+    box-sizing: border-box;
+  }
+  :where([data-mikui-root] .slider-range:not([data-orientation=vertical])) {
+    height: 4px;
+    width: auto;
+  }
+  :where([data-mikui-root] .slider-range[data-orientation=vertical]) {
+    height: auto;
+    width: 4px;
+  }
+
+  :where([data-mikui-root] .slider-root) {
+    box-sizing: border-box;
+  }
+
+  :where([data-mikui-root] .slider-thumb) {
+    background-color: rgb(255, 255, 255);
+    border-bottom-style: solid;
+    border-color: var(--ring, oklch(0.708 0 0));
+    border-left-style: solid;
+    border-radius: calc(infinity * 1px);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    height: 12px;
+    min-height: auto;
+    min-width: auto;
+    transition-duration: 0.15s;
+    transition-property: color, box-shadow;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    width: 12px;
+  }
+  :where([data-mikui-root] .slider-thumb:not(:active)) {
+    box-shadow: none;
+  }
+  :where([data-mikui-root] .slider-thumb:active) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  @media (hover: hover) {
+    :where([data-mikui-root] .slider-thumb:hover:not(:active)) {
+      box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    }
+    :where([data-mikui-root] .slider-thumb:hover:active) {
+      box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    }
+  }
+  :where([data-mikui-root] .slider-thumb:has(> input:focus-visible)) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  @media (forced-colors: active) {
+    :where([data-mikui-root] .slider-thumb:has(> input:focus-visible)) {
+      outline: solid Highlight;
+    }
+  }
+
+  :where([data-mikui-root] .slider-track) {
+    background-color: var(--muted, oklch(0.97 0 0));
+    border-radius: calc(infinity * 1px);
+    box-sizing: border-box;
+    flex-grow: 1;
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    position: relative;
+  }
+  :where([data-mikui-root] .slider-track:not([data-orientation=vertical])) {
+    height: 4px;
+    width: auto;
+  }
+  :where([data-mikui-root] .slider-track[data-orientation=vertical]) {
+    height: auto;
+    width: 4px;
+  }
+}
+/* generated: slider, end */
 
 /* As for the other controls: removing the transition properties also cancels
    transitions already running. After the generated rules, which name the

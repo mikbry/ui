@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 
 use mikui_runtime::{
-    view_geometry::{ContentInsets, JustifyEnd},
-    AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass,
+    view_geometry::JustifyEnd, AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass,
 };
 
 use super::{Component, LowerToTree, LoweringRegistry, Text, ToggleGroup, ToggleGroupItem, View};
@@ -587,14 +586,6 @@ fn lower_footer(
     if footer.class.split_whitespace().any(|c| c == "justify-end") {
         tree.set_presentation(id, JustifyEnd);
     }
-    // The top border takes room, as in CSS.
-    tree.set_presentation(
-        id,
-        ContentInsets {
-            top: 1.,
-            ..ContentInsets::default()
-        },
-    );
     registry.lower_children(&mut footer.children, tree, id)
 }
 

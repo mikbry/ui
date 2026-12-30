@@ -39,8 +39,12 @@ export async function checkSlider({ evaluate, send, origin }) {
     await key(name, code);
     assert.equal(await evaluate('ranges[0].valueAsNumber'), value, name);
   }
+  // Each input is the one slider of its thumb; the pointer works the control around it.
+  assert.deepEqual(await evaluate(`ranges.map(r => [r.parentElement.matches('.slider-thumb'),
+    r.parentElement.hasAttribute('role') || r.parentElement.hasAttribute('tabindex'),
+    r.closest('.slider-control').querySelectorAll('input').length])`), [[true, false, 1], [true, false, 1]]);
   const [active, disabled] = await evaluate(`ranges[0].scrollIntoView({block:'center',behavior:'instant'});
-    ranges.map(r => r.getBoundingClientRect().toJSON())`);
+    ranges.map(r => r.closest('.slider-control').getBoundingClientRect().toJSON())`);
   for (const rect of [active, disabled]) {
     assert(rect.left >= 0 && rect.right <= 360 && rect.top >= 0 && rect.bottom <= 240, JSON.stringify(rect));
     const y = rect.top + rect.height / 2;
@@ -53,10 +57,18 @@ export async function checkSlider({ evaluate, send, origin }) {
       }
     }
   }
-  assert.deepEqual(await evaluate('inputs.at(-1)'), [0, true, 100]);
-  assert(await evaluate('inputs.every(([i, trusted]) => i === 0 && trusted)'), 'only the enabled range emits input');
+  // The slider takes the keys and the pointer itself, as the reference does:
+  // the browser changes no input, and so reports no input event.
+  assert.deepEqual(await evaluate('inputs'), []);
   assert.deepEqual(await evaluate('ranges.map(r => r.valueAsNumber)'), [100, 30]);
+  assert.deepEqual(await evaluate(`ranges.map(r => {
+    r.value = '42';
+    r.dispatchEvent(new Event('input', { bubbles: true }));
+    return r.valueAsNumber;
+  })`), [42, 30], 'a disabled slider takes nothing');
   await evaluate('ranges[0].focus()');
+  await key('ArrowRight', 39);
+  assert.equal(await evaluate('ranges[0].valueAsNumber'), 43, 'the value given to the input was taken');
   await key('Tab', 9);
   assert(await evaluate('!ranges.includes(document.activeElement)'), 'disabled slider skipped');
 }

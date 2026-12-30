@@ -1,0 +1,92 @@
+{
+  "specimen": "[data-gauge={way}]",
+  "axes": {
+    "way": [
+      "flat",
+      "tall"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus",
+    "pressed",
+    "pressed-away"
+  ],
+  "impossible": {
+    "focus": "the ring is for the knob and the focus is on the input inside it"
+  },
+  "drive": {
+    "pointer": "{specimen} .knob",
+    "focus": "{specimen} .knob input"
+  },
+  "release": "in place",
+  "away": [
+    {
+      "when": {
+        "way": "flat"
+      },
+      "by": [
+        0,
+        100
+      ]
+    },
+    {
+      "when": {
+        "way": "tall"
+      },
+      "by": [
+        100,
+        0
+      ]
+    }
+  ],
+  "parts": {
+    "gauge/bar": {
+      "selector": "{specimen} .gauge",
+      "web": ".gauge",
+      "target": {
+        "tag": "div"
+      }
+    },
+    "gauge/knob": {
+      "selector": "{specimen} .knob",
+      "web": ".knob",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "left": "written by the page: where the knob is follows its value",
+        "right": "written by the page: where the knob is follows its value",
+        "top": "written by the page: where the knob is follows its value",
+        "bottom": "written by the page: where the knob is follows its value",
+        "inset-inline-start": "written by the page: where the knob is follows its value",
+        "inset-inline-end": "written by the page: where the knob is follows its value",
+        "inset-block-start": "written by the page: where the knob is follows its value",
+        "inset-block-end": "written by the page: where the knob is follows its value",
+        "position": "written by the page: where the knob is follows its value"
+      }
+    }
+  },
+  "on": {
+    "way": {
+      "tall": "[data-way=tall]"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    },
+    "pressed": {
+      "true": ":active"
+    }
+  },
+  "webOnly": {
+    "position": "places the knob against the bar"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}

@@ -111,7 +111,9 @@ impl Output {
             previous.extend(current.iter().map(|(key, _)| *key));
         }
         drop(previous);
-        if self.opacity.replace(node.transform.opacity) != node.transform.opacity {
+        if self.opacity.replace(node.transform.opacity) != node.transform.opacity
+            && !super::slider::styled(tree, self.id)
+        {
             super::set_node_opacity(
                 &super::table_element_style(&self.el)?,
                 node.transform.opacity,
@@ -179,7 +181,10 @@ impl Output {
             }
             _ => {}
         }
-        if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(self.id) {
+        if let Some(surface) = tree
+            .presentation::<mikui_style::element::Surface>(self.id)
+            .filter(|_| !super::slider::styled(tree, self.id))
+        {
             super::element_presentation::surface(&self.el, surface)?;
         }
         super::view_geometry::project(tree, self.id, &self.el)

@@ -12,7 +12,7 @@
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
 // "webgpu" also needs, among it "unhovered": the axis values of the instances
-// the canvas cannot hover. For an open panel, "verify.canvas" names what
+// the canvas cannot hover. "canvasCheck" names a module that replaces it. For an open panel, "verify.canvas" names what
 // verify-panel-canvas.mjs reads. Every difference is printed, then the exit
 // code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -28,6 +28,7 @@ import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
 import { verifyPanel } from './verify-panel.mjs';
+import { verifyPositions } from './verify-positions.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origin = `http://127.0.0.1:${port}`;
@@ -692,7 +693,11 @@ async function verifyCells(system, spec, data, page) {
         continue;
       }
       instances.push({
-        axis, specimen, focus: found,
+        axis, specimen,
+        // The keyboard's target can be an element inside the pointer's.
+        focus: fill(spec.verify.focus ?? control, { specimen }),
+        release: spec.release,
+        away: spec.away?.find(({ when }) => Object.entries(when).every(([name, value]) => axis[name] === value))?.by,
         pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
         parts: parts.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
       });
@@ -720,7 +725,10 @@ async function verifyCells(system, spec, data, page) {
         }
         parts.forEach((part, i) => {
           const here = { component: data.component, part: part.id, cell: key };
-          const cell = part.cells.get(stored);
+          // A ring ours has in this state: the part is compared, whole, with
+          // the state whose ring it takes.
+          const ringed = state === 'focus' && spec.ring?.part === part.id;
+          const cell = part.cells.get(ringed ? stored.replace('state=focus', `state=${spec.ring.as}`) : stored);
           if (!cell) return differ(here, 'data', 'cell', 'one', 'none');
           if (!present[i]) return differ(here, 'dom', 'part', 'drawn', 'missing');
           visited.add(`${part.id} ${key}`);
@@ -785,7 +793,10 @@ async function verifySpecimens(system, spec, data, list, beneath) {
     ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped)
       .then(() => progress(data, page, 'DOM')))) : Promise.resolve();
   const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
-    const check = canvasPage({ origin, system, spec, data, page, beneath, report: differ });
+    // A component whose WebGPU parts are read in its own way names the module.
+    const own = spec.verify.canvasCheck;
+    const canvasCheck = own ? (await import(new URL(`../${own}`, import.meta.url))).canvasCheck : canvasPage;
+    const check = canvasCheck({ origin, system, spec, data, page, beneath, report: differ });
     await Promise.all(check.before.map(pooled));
     await Promise.all(check.tasks.map(pooled));
     progress(data, page, 'WebGPU');
@@ -795,6 +806,9 @@ async function verifySpecimens(system, spec, data, list, beneath) {
   const offPage = `${stored.length - here} cells are not on the page${spec.verify.skip ? ` (${JSON.stringify(spec.verify.skip)})` : ''}`;
   if (renderers.has('dom')) {
     const read = states.get(data.component) ?? 0;
+    if (spec.ring) {
+      console.log(`${data.component}: ${spec.ring.part} with the keyboard focus compared with its ${spec.ring.as} cells: ${spec.ring.reason}`);
+    }
     console.log(`${data.component}: compared ${read} part states in DOM: ${here} stored cells`
       + `${data.pressed ? ` and ${read - here} pressed ones against hover` : ''}; ${offPage}`);
     if (spec.verify.content) {
@@ -869,6 +883,19 @@ async function main(args) {
         const beneath = under
           && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
         if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath));
+        // Once, with the first page.
+        const { positions } = spec.verify;
+        if (positions && part[0] === 1) {
+          for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
+            if (!spec.verify.renderers.includes(renderer)) continue;
+            specimens.push(async () => {
+              const found = await verifyPositions(system, folder, positions, renderer, pooled);
+              found.differences.forEach(line => differences.add(`${component} ${renderer} position ${line}`));
+              if (found.compared !== found.cases) differences.add(`${component} ${renderer} positions: compared ${found.compared} of ${found.cases}`);
+              console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}`);
+            });
+          }
+        }
       } else if (mine()) parts.push({ system, data, component, spec });
     }
   }

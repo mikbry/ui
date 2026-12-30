@@ -3,21 +3,21 @@
 use super::{composed, outputs, Progress};
 use crate::{
     components::{
-        slider::rail::{Model, Rail},
+        slider::parts::{self, Parts as SliderParts},
         view_input::{ViewEvent, ViewInput},
-        Component, LowerToTree, LoweringRegistry, Slider, View,
+        Component, LowerToTree, LoweringRegistry, Slider,
     },
-    headless::{progress_name, HeadlessComponent},
+    headless::progress_name,
 };
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
-use std::{cell::RefCell, rc::Rc};
+
+use crate::components::View;
 
 /// The slider supplies the initial value and range. The progress builder
 /// provides the accessible name, optional label, value format and direction.
 pub struct ControlledProgress {
     layout: View,
-    model: Model,
-    name: String,
+    slider: Slider,
     origin: crate::origin::Origin,
 }
 
@@ -25,14 +25,12 @@ impl ControlledProgress {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(progress: Progress, slider: Slider) -> Self {
         let model = slider.model();
-        let state = model.state();
         let name = progress_name(Some(&progress.name)).to_owned();
-        let progress = progress.controlled_range(state.value, state.min, state.max);
+        let progress = progress.controlled_range(model.values()[0], model.min(), model.max());
         Self {
             origin: crate::origin::Origin::caller(),
-            layout: Progress::controlled_layout(progress, slider.rail_root()),
-            model: Model(Rc::new(RefCell::new(model))),
-            name,
+            layout: Progress::controlled_layout(progress, slider.root_view()),
+            slider: slider.label(name),
         }
     }
 }
@@ -41,8 +39,6 @@ impl ControlledProgress {
 struct Parts {
     progress: NodeId,
     slider: NodeId,
-    rail: Rail,
-    model: Model,
 }
 
 impl mikui_runtime::reconcile::RemapIds for Parts {
@@ -50,8 +46,6 @@ impl mikui_runtime::reconcile::RemapIds for Parts {
         Self {
             progress: ids.node(self.progress),
             slider: ids.node(self.slider),
-            rail: self.rail.remap_ids(ids),
-            model: self.model.clone(),
         }
     }
 }
@@ -68,67 +62,49 @@ impl LowerToTree for ControlledProgress {
         let root = self.layout.lower_to_tree(tree, parent, registry)?;
         let children = &tree.get(root).expect("just mounted").children;
         let (progress, slider) = (children[0], children[1]);
-        let rail = Rail::lower(tree, slider, self.name.clone(), mikui_style::slider::rail())?;
-        let mut model = self.model.0.borrow_mut();
-        if tree.inherits_disabled(root) {
-            model.set_disabled(true);
-        }
-        rail.sync(tree, slider, &model, model.value().to_string());
-        if model.is_disabled() {
+        let mounted = self.slider.mount_parts(tree, slider, root)?;
+        let Some((config, _)) = parts::current(tree, slider) else {
+            return Ok(root);
+        };
+        if parts::disabled(tree, slider, config) {
             return Ok(root);
         }
-        let controls = vec![rail.track, rail.thumb];
-        let mut outputs = outputs(tree, progress);
-        outputs.extend(rail.bars);
-        outputs.push(rail.thumb);
-        tree.set_binding(
-            root,
-            ViewInput {
-                controls: controls.clone(),
-                interactive: controls,
-                outputs,
-                focus: None,
-                interval: None,
-                drag_surface: Some(rail.track),
-                swipe_surface: None,
-                observe_children: root,
-                projected_width: None,
-                projected_children: vec![],
-                handle: input,
-            },
-        );
-        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
-        tree.set_binding(
-            root,
-            Parts {
-                progress,
-                slider,
-                rail,
-                model: self.model.clone(),
-            },
-        );
+        parts::bind_input(tree, slider, input);
+        if let Some(mut input) = tree.binding::<ViewInput>(root).cloned() {
+            input.outputs = outputs(tree, progress);
+            input
+                .outputs
+                .extend([slider, mounted.control, mounted.track]);
+            input.outputs.push(mounted.range);
+            input.outputs.extend(&mounted.thumbs);
+            input.observe_children = root;
+            tree.set_binding(root, input);
+        }
+        tree.set_binding(root, Parts { progress, slider });
         tree.declare_ids::<Parts>(root);
         Ok(root)
     }
 }
 
+/// The value the progress shows: the lowest thumb's.
+fn value(tree: &AppTree, slider: NodeId) -> Option<f32> {
+    let thumb = *tree.binding::<SliderParts>(slider)?.thumbs.first()?;
+    crate::components::slider::read(tree, thumb).map(|slider| slider.values[0])
+}
+
 fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool {
-    let Some(parts) = tree.binding::<Parts>(root).cloned() else {
+    let Some(found) = tree.binding::<Parts>(root).cloned() else {
         return false;
     };
     if matches!(event, ViewEvent::Tick) {
-        return composed::tick(tree, root, parts.progress);
+        return composed::tick(tree, root, found.progress);
     }
-    let mut model = parts.model.0.borrow_mut();
-    let before = model.value();
-    if !parts.rail.handle(tree, root, event, &mut model) {
+    let before = value(tree, found.slider);
+    if !parts::handle(tree, found.slider, event) {
         return false;
     }
-    if before != model.value() {
-        parts
-            .rail
-            .sync(tree, parts.slider, &model, model.value().to_string());
-        composed::set_controlled_value(tree, root, parts.progress, model.value());
+    if let Some(after) = value(tree, found.slider).filter(|&after| Some(after) != before) {
+        composed::set_controlled_value(tree, root, found.progress, after);
     }
     true
 }
@@ -151,8 +127,9 @@ mod tests {
             .any(|n| matches!(n.kind, NodeKind::Custom { .. })));
         let root = tree.get(tree.root()).unwrap().children[0];
         let parts = tree.binding::<Parts>(root).unwrap().clone();
+        let slider = tree.binding::<SliderParts>(parts.slider).unwrap().clone();
         let assert_value = |tree: &AppTree, value: &str| {
-            for id in [parts.progress, parts.rail.thumb] {
+            for id in [parts.progress, slider.thumbs[0]] {
                 assert!(tree
                     .presentation::<ElementAttributes>(id)
                     .unwrap()
@@ -162,11 +139,11 @@ mod tests {
         };
         assert_value(tree, "50");
         assert_eq!(tree.direction(parts.progress), Direction::Rtl);
-        assert_eq!(tree.direction(parts.rail.thumb), Direction::Rtl);
+        assert_eq!(tree.direction(slider.thumbs[0]), Direction::Rtl);
         assert!(ViewInput::dispatch(
             tree,
             root,
-            ViewEvent::Key(parts.rail.thumb, "ArrowLeft"),
+            ViewEvent::Key(slider.thumbs[0], "ArrowLeft"),
             320.
         ));
         assert_value(tree, "55");
@@ -174,7 +151,7 @@ mod tests {
             tree,
             root,
             ViewEvent::Drag {
-                surface: parts.rail.track,
+                surface: slider.control,
                 width: 300.,
                 fraction: 1.,
                 start: true
@@ -182,14 +159,14 @@ mod tests {
             320.
         ));
         assert_eq!(
-            ViewInput::focus_target(tree, parts.rail.track),
-            Some(parts.rail.thumb)
+            ViewInput::focus_target(tree, slider.control),
+            Some(slider.thumbs[0])
         );
         assert_value(tree, "90");
         assert!(ViewInput::dispatch(
             tree,
             root,
-            ViewEvent::Key(parts.rail.thumb, "Home"),
+            ViewEvent::Key(slider.thumbs[0], "Home"),
             320.
         ));
         assert_value(tree, "10");

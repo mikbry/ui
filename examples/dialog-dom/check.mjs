@@ -100,7 +100,7 @@ async function run() {
   try {
     launched = await startBrowser({
       chrome,
-      args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
+      args: ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
         '--disable-gpu', '--remote-debugging-port=0',
         ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)],
       portMs: 15000,

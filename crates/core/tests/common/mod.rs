@@ -276,3 +276,36 @@ impl Drop for Reenter {
         self.1.set(self.1.get() + 1);
     }
 }
+
+/// Measures every leaf as nothing, for a tree of views only.
+pub struct Nothing;
+
+impl mikui_layout::LeafMeasure for Nothing {
+    fn measure_text(
+        &self,
+        _: &str,
+        _: mikui_runtime::TextVariant,
+        _: &mikui_runtime::ResolvedStyle,
+        _: Option<f32>,
+    ) -> mikui_layout::Measured {
+        mikui_layout::Measured::default()
+    }
+    fn measure_button(
+        &self,
+        _: &str,
+        _: mikui_runtime::ButtonVariant,
+        _: &mikui_runtime::ResolvedStyle,
+        _: Option<f32>,
+    ) -> mikui_layout::Measured {
+        mikui_layout::Measured::default()
+    }
+    fn measure_text_field(
+        &self,
+        _: &str,
+        _: &str,
+        _: &mikui_runtime::ResolvedStyle,
+        _: Option<f32>,
+    ) -> mikui_layout::Measured {
+        mikui_layout::Measured::default()
+    }
+}

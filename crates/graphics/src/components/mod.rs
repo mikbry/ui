@@ -126,7 +126,7 @@ mod text;
 mod text_field;
 mod textarea;
 mod toast;
-mod toggle;
+pub(crate) mod toggle;
 mod tooltip;
 pub(crate) mod underline;
 

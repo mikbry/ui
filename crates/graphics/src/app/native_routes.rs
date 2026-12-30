@@ -54,6 +54,12 @@ pub(super) enum Dispatch {
     Option(NodeId, usize, bool),
     Toast(PartId),
     Menubar(menus::Request),
+    /// A Slider's thumb to a value. Only AppKit asks for it.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "appkit-host")),
+        allow(dead_code)
+    )]
+    SetValue(NodeId, f32),
 }
 
 /// The request this target's focus or press becomes, or `None` if nothing
@@ -417,6 +423,12 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
                 return app.confirm_context_row(trigger);
             }
         }
+        Some(Dispatch::SetValue(node, value)) => {
+            use mikui_core::components::view_input::ViewEvent;
+            return app
+                .borrow_mut()
+                .dispatch_view_input(node, ViewEvent::Value(node, value));
+        }
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
             if app.interaction.focused_node == Some(node) {
@@ -534,6 +546,9 @@ pub(super) fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) 
                     .is_some())
             || (props(node, "slider").is_some()
                 && crate::walker::is_keyboard_focusable(node)
+                && walk.frames.get(id).is_ok())
+            || (mikui_core::components::slider::thumb(tree, id)
+                .is_some_and(|thumb| !thumb.disabled)
                 && walk.frames.get(id).is_ok())
             || crate::components::navigation_menu::retained::enabled(node)
     })

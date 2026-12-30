@@ -42,8 +42,9 @@ function limit(size) {
     }
   };
 }
-// Each job starts up to four browsers.
-const browsers = limit(Math.max(2, Math.min(5, availableParallelism() - 2)));
+// Each job starts up to three browsers.
+// MEASURED_TEST_JOBS lowers it on a machine that is shared.
+const browsers = limit(Number(process.env.MEASURED_TEST_JOBS) || Math.max(2, Math.min(5, availableParallelism() - 2)));
 const measure = (...args) => browsers(() => node(join(here, 'measure.mjs'), ...args));
 
 // A copy of the invented system, with the tool and the edits that work on it.
@@ -145,6 +146,65 @@ together('a property nothing explains fails until it is excluded with a reason',
 
   editSpec('glow', spec => { spec.excluded['no-such-property'] = 'none'; });
   assert.match((await tool('glow')).stderr, /excluded but never read: no-such-property/);
+});
+
+together('a part a held pointer drags, with a ring its focus never shows', async () => {
+  const { specs, tool, editSpec } = invented();
+  const first = await tool('gauge');
+  assert.equal(first.status, 0, first.stderr);
+  const file = join(specs, 'acme/gauge.json');
+  const data = read(file);
+  const knob = data.parts['gauge/knob'];
+  const cells = Object.fromEntries(expand(knob));
+  const at = state => cells[`theme=light,dir=ltr,state=${state},way=flat`];
+  // Held and left, the ring stays: all a press shows without hover. Under the
+  // pointer it is what hover shows, so that state is left out.
+  assert.equal(data.pressed, 'the same as hover');
+  assert.equal(at('pressed'), undefined);
+  assert.notEqual(at('pressed-away').style['box-shadow'], 'none');
+  assert.deepEqual(at('focus'), at('rest'));
+  assert.equal(typeof knob.instance.left, 'string');
+  assert.ok(at('rest').style.left.instance);
+
+  const root = stylesheetFor('gauge');
+  const files = generate(specs, root);
+  const rust = files.get('crates/style/src/measured/acme/gauge.rs');
+  // The container decides one side of the bar, by the way it lies.
+  assert.match(rust, /fn bar_width\(way: Way\) -> Option<f32>[^]*Way::Flat => None,\s*Way::Tall => Some\(4\.0\)/);
+  assert.match(rust, /Color::Srgba\(\[255, 255, 255\], 1\.0\)/);
+  const css = files.get('crates/web/styles.css');
+  assert.match(css, /\.knob:active\) \{\s*box-shadow: 0px 0px 0px 3px/);
+  assert.doesNotMatch(css, /:focus-visible/);
+  assert.match(css, /\.gauge:not\(\[data-way=tall\]\)\) \{[^}]*width: auto;/);
+
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"12px"', '"13px"'));
+  assert.notEqual((await tool('gauge', '--check')).status, 0);
+
+  editSpec('gauge', spec => { delete spec.release; });
+  assert.match((await tool('gauge')).stderr, /changed when it was pressed/);
+  editSpec('gauge', spec => { spec.release = 'in place'; spec.specimen = '[data-seen={way}]'; });
+  assert.match((await tool('gauge')).stderr, /"impossible" says focus(-hover)? shows nothing/);
+});
+
+together('positions are read without a panel, from sets of inputs', async () => {
+  const { specs } = invented();
+  const positions = (...flags) => browsers(() => node(join(here, 'positions.mjs'), 'acme', 'gauge-positions', '--dir', specs, ...flags));
+  const first = await positions();
+  assert.equal(first.status, 0, first.stderr);
+  const again = await positions('--check');
+  assert.equal(again.status, 0, again.stderr);
+  const file = join(specs, 'acme/gauge-positions.json');
+  const { cases } = read(file);
+  // Two sets, each in both directions.
+  assert.equal(cases.length, 10);
+  const { bar, knobs } = cases.find(one => one.at === '50' && one.place === 'narrow' && one.dir === 'ltr');
+  assert.equal(bar.width, 100);
+  assert.equal(knobs.length, 2);
+  assert.equal(knobs[0].x - bar.x, 50);
+  assert.equal('side' in cases[0] || 'scroll' in cases[0], false);
+
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"width":100', '"width":101'));
+  assert.notEqual((await positions('--check')).status, 0);
 });
 
 together('a state that cannot be driven is refused', async () => {

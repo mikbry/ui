@@ -33,6 +33,8 @@ pub(super) struct Animations {
     slots: Vec<(usize, Motion)>,
     anchor: Option<Instant>,
     next: Option<Instant>,
+    /// When a transition is owed its next frame. That frame walks the tree.
+    moving: Option<Instant>,
     /// Whether the last sample was taken under reduced motion.
     still: bool,
 }
@@ -253,7 +255,18 @@ impl Animations {
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.next
+        self.next.into_iter().chain(self.moving).min()
+    }
+
+    /// Note whether the scene just built still has something on its way.
+    pub(super) fn set_moving(&mut self, running: bool, now: Instant) {
+        self.moving = running.then_some(now + FRAME);
+    }
+
+    /// Whether the tree has to be walked again for a transition. A change of
+    /// the motion preference is painted at once.
+    pub(super) fn motion_due(&self, now: Instant) -> bool {
+        self.moving.is_some_and(|at| now >= at || reduced_motion())
     }
 
     pub(super) fn tick(&mut self, scene: &mut Scene, now: Instant) -> bool {

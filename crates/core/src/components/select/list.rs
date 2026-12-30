@@ -3,7 +3,8 @@
 
 use mikui_runtime::reconcile::{Facts, Ids, RemapIds};
 use mikui_runtime::view_geometry::{
-    Contents, ElementAttributes, Frameless, InlinePadding, OutOfFlow, Unbordered, ViewGeometry,
+    Contents, ElementAttributes, Frameless, GroupOpacity, InlinePadding, OutOfFlow, Unbordered,
+    ViewGeometry,
 };
 use mikui_runtime::FieldSlot;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, Direction, NodeId, NodeKind, TextVariant};
@@ -817,15 +818,18 @@ pub(crate) fn project(tree: &mut AppTree, id: NodeId) {
                 end: pixels(end),
             },
         );
-        tree.set_presentation(
-            control,
-            Surface {
-                fill: select_list::item_fill(current),
-                radius: radius(select_list::ITEM_RADIUS),
-                stroke: None,
-            },
-        );
-        tree.set_presentation(control, Foreground(select_list::item_text_color(current)));
+        // A list that closes keeps the look it had while it goes.
+        if open {
+            tree.set_presentation(
+                control,
+                Surface {
+                    fill: select_list::item_fill(current),
+                    radius: radius(select_list::ITEM_RADIUS),
+                    stroke: None,
+                },
+            );
+            tree.set_presentation(control, Foreground(select_list::item_text_color(current)));
+        }
         let opacity = select_list::item_opacity(match () {
             () if disabled => select_list::Item::Disabled,
             () if selected == Some(index) => select_list::Item::Chosen,
@@ -838,6 +842,7 @@ pub(crate) fn project(tree: &mut AppTree, id: NodeId) {
                 ..Default::default()
             },
         );
+        tree.set_presentation(control, GroupOpacity);
         crate::components::view::set_visible(tree, mark, selected == Some(index));
     }
     overlay::set_anchor_focus(tree, parts.panel, Some(focus));

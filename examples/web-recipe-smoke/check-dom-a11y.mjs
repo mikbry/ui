@@ -84,7 +84,7 @@ const evidence = { fixture: 'examples/web-recipe-smoke/contrast.html', backend: 
 try {
   browser = await startBrowser({
     chrome,
-    args: ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    args: ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--window-size=1280,1050', '--disable-gpu', ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean),
       '--remote-debugging-port=0'],
     portMs: 15000,

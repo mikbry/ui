@@ -114,7 +114,7 @@ try {
   console.log(`Compiled fixture: ${fixture}`);
   if (!process.argv.includes('--build-only')) {
     for (const mode of ['tailwind', 'showcase', 'plain', 'regressed']) {
-      const dom = run(chrome, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      const dom = run(chrome, ['--headless', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
         `--user-data-dir=${join(temp, 'chrome-profile')}`, '--dump-dom', '--virtual-time-budget=10000',
         pathToFileURL(join(fixture, `${mode}.html`)).href]);
       const expected = mode === 'regressed' ? 'fail' : 'pass';

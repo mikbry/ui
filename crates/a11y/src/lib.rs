@@ -678,7 +678,12 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
                         && matches!(tree.get(id).map(|node| &node.kind),
                             Some(NodeKind::Custom { type_name, .. }) if type_name == "select")
                 });
-                control = trigger.or(control);
+                // A Slider's first thumb is inside its root and control.
+                let below = |id| tree.get(id).into_iter().flat_map(|node| &node.children);
+                let thumb = below(id).flat_map(|&id| below(id)).copied().find(|id| {
+                    tree.field_slot(*id) == Some(FieldSlot::Control) && out.nodes.contains_key(id)
+                });
+                control = trigger.or(thumb).or(control);
             }
             Some(FieldSlot::Description) => {
                 described_by.push(id);
@@ -715,7 +720,14 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
     let invalid = match &tree.get(target).unwrap().kind {
         NodeKind::TextField(input) => input.invalid,
         NodeKind::Custom { props, .. } => props["invalid"] == true,
-        _ => false,
+        _ => tree
+            .presentation::<mikui_runtime::view_geometry::ElementAttributes>(target)
+            .is_some_and(|attributes| {
+                attributes
+                    .0
+                    .iter()
+                    .any(|(name, value)| *name == "aria-invalid" && value == "true")
+            }),
     };
     out.fields.insert(
         target,

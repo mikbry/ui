@@ -296,6 +296,9 @@ fn badge_gpu_independent_radius_clamps_at_1x_and_4x() {
 #[test]
 fn badge_gpu_real_glyphs_preserve_label_placement_and_paint_order() {
     let host = harness();
+    // On a whole pixel, where a stroked quad is put. The fractional edge is
+    // compared in `badge_gpu_all_variants_sizes_colors_interior_outline_and_transparency`.
+    let chip = |size| Rect::new(Point::new(8.0, 20.0), chip(size).size);
     let mut renderer =
         EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
     let bitmap = BitmapTextSystem::new();

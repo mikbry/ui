@@ -1,7 +1,22 @@
 use super::WgpuApp;
 use crate::theme::{SliderStyle, WgpuTheme};
 use crate::{CornerRadii, Point, Primitive, Quad, Rect, Scene, Size, Stroke, WgpuRendererRegistry};
-use mikui_core::components::{Mikui, Slider, View};
+use mikui_core::components::{Mikui, View};
+use mikui_runtime::NodeId;
+
+/// The node at `path` of child indices below the root.
+fn at(core: &Mikui, path: &[usize]) -> NodeId {
+    path.iter().fold(core.tree().root(), |id, &index| {
+        core.tree().get(id).unwrap().children[index]
+    })
+}
+
+/// Push the `"slider"` custom node, whose paint and input these tests are
+/// about, below the node at `path`.
+fn slider(core: &mut Mikui, path: &[usize], props: serde_json::Value, class: &str) -> NodeId {
+    let parent = at(core, path);
+    crate::slider_input::push_custom_slider(core, Some(parent), props, class)
+}
 
 fn legacy_quads(track: Rect, fraction: f32, style: SliderStyle) -> [Quad; 3] {
     let fraction = fraction.clamp(0.0, 1.0);
@@ -145,14 +160,12 @@ fn slider_drops_nonfinite_shapes_instead_of_falling_back_to_quads() {
 
 fn native_frames(theme: WgpuTheme, mut check: impl FnMut(&str, &Scene, &Scene)) {
     for disabled in [false, true] {
-        let core = Mikui::new().child(
-            View::new().class("p-4").child(
-                Slider::new()
-                    .class("w-40")
-                    .step(0.25)
-                    .value(0.25)
-                    .disabled(disabled),
-            ),
+        let mut core = Mikui::new().child(View::new().class("p-4"));
+        slider(
+            &mut core,
+            &[0],
+            serde_json::json!({"step": 0.25, "value": 0.25, "disabled": disabled}),
+            "w-40",
         );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
         app.set_theme(theme);
@@ -390,11 +403,16 @@ fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
     use mikui_core::components::Combobox;
     use std::time::Instant;
 
-    let core = Mikui::new().child(
+    let mut core = Mikui::new().child(
         View::new()
             .class("flex flex-col gap-4")
-            .child(Combobox::new("Fruit").item("Apple").item("Pear"))
-            .child(Slider::new().max(100.0).step(1.0).value(0.0)),
+            .child(Combobox::new("Fruit").item("Apple").item("Pear")),
+    );
+    slider(
+        &mut core,
+        &[0],
+        serde_json::json!({"max": 100.0, "step": 1.0}),
+        "",
     );
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     app.set_surface_size(360, 240, 1.0);
@@ -439,10 +457,17 @@ fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
 fn appkit_adjusts_only_the_focused_slider_on_key_down() {
     use winit::keyboard::KeyCode::*;
 
-    let core = Mikui::new()
-        .child(Slider::new().max(100.0).step(1.0).value(60.0))
-        .child(Slider::new().disabled(true))
+    let mut core = Mikui::new()
+        .child(View::new())
+        .child(View::new())
         .child(mikui_core::components::TextField::new("next"));
+    slider(
+        &mut core,
+        &[0],
+        serde_json::json!({"max": 100.0, "step": 1.0, "value": 60.0}),
+        "",
+    );
+    slider(&mut core, &[1], serde_json::json!({"disabled": true}), "");
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     assert!(app.update_frame());
     app.appkit_key(Tab.into(), true, false, false);
@@ -466,16 +491,19 @@ fn appkit_adjusts_only_the_focused_slider_on_key_down() {
 #[test]
 fn slider_tab_skips_empty_allocations_but_reveals_clipped_tracks() {
     use mikui_core::components::ScrollArea;
-    let core = Mikui::new().child(
+    let mut core = Mikui::new().child(
         ScrollArea::new().class("h-12").child(
             View::new()
                 .class("flex flex-col")
-                .child(Slider::new().class("w-0"))
-                .child(Slider::new().class("h-0"))
+                .child(View::new())
+                .child(View::new())
                 .child(View::new().class("h-32 shrink-0"))
-                .child(Slider::new().class("w-32")),
+                .child(View::new()),
         ),
     );
+    for (index, class) in [(0, "w-0"), (1, "h-0"), (3, "w-32")] {
+        slider(&mut core, &[0, 0, index], serde_json::json!({}), class);
+    }
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     assert!(app.update_frame());
     let order = app.focus_order();
@@ -506,14 +534,26 @@ fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scroll
     use crate::platform::{KeyCode::*, PhysicalKey::Code};
     use mikui_core::components::{ScrollArea, TextField};
 
-    let core = Mikui::new().child(
+    let mut core = Mikui::new().child(
         ScrollArea::new().class("h-12").child(
             View::new()
                 .class("flex flex-col")
-                .child(Slider::new().max(31.0).step(3.0).value(6.0))
-                .child(Slider::new().disabled(true))
+                .child(View::new())
+                .child(View::new())
                 .child(TextField::new("next")),
         ),
+    );
+    slider(
+        &mut core,
+        &[0, 0, 0],
+        serde_json::json!({"max": 31.0, "step": 3.0, "value": 6.0}),
+        "",
+    );
+    slider(
+        &mut core,
+        &[0, 0, 1],
+        serde_json::json!({"disabled": true}),
+        "",
     );
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     assert!(app.update_frame());
@@ -631,7 +671,13 @@ fn slider_tiny_allocations_and_high_contrast_stay_inside_the_hit_box() {
     assert_ne!(style.thumb_fill, style.thumb_stroke);
     for class in ["w-1 h-1", "w-12 h-2", "w-80"] {
         for value in [0.0, 1.0] {
-            let core = Mikui::new().child(Slider::new().class(class).value(value));
+            let mut core = Mikui::new();
+            crate::slider_input::push_custom_slider(
+                &mut core,
+                None,
+                serde_json::json!({"value": value}),
+                class,
+            );
             let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
             app.set_theme(theme);
             app.set_surface_size(80, 48, 1.0);

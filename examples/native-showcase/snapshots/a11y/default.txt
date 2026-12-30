@@ -52,8 +52,16 @@ Generic -
             ToggleButton(true) "On" focus=9 actions=[press]
             ToggleButton(false) "Disabled" disabled
           Generic -
-            Slider - focus=10
-            Slider - disabled
+            Group -
+              Generic -
+                Generic -
+                  Generic -
+                Slider - focus=10
+            Group - disabled
+              Generic -
+                Generic -
+                  Generic -
+                Slider - disabled
           Generic -
             Generic -
             Generic -

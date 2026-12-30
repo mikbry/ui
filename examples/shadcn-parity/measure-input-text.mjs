@@ -174,13 +174,15 @@ export async function waitForPaneReload(cdp, previousOrigin, language) {
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
-export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false, args = [] } = {}) {
+// `scale` is the screen's own, so that boxes are placed as on such a screen: an
+// emulated one puts them on whole CSS pixels.
+export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false, scale = 1, args = [] } = {}) {
   const browser = await startBrowser({
     chrome: chromeBinary(),
     args: [
       '--headless=new', '--no-first-run', '--no-default-browser-check',
       '--window-size=1280,800',
-      '--force-device-scale-factor=1', ...(scrollbars ? [] : ['--hide-scrollbars']),
+      `--force-device-scale-factor=${scale}`, ...(scrollbars ? [] : ['--hide-scrollbars']),
       '--remote-debugging-port=0', '--remote-allow-origins=*',
       ...EXTRA_CHROME_ARGS,
       ...args,

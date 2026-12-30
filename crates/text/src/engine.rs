@@ -150,6 +150,12 @@ impl TextLayout {
     }
 }
 
+/// The width a browser gives a box holding text this wide: its layout unit is
+/// 1/64 px, rounded up.
+pub fn layout_width_px(width_px: f32) -> f32 {
+    (width_px * 64.0).ceil() / 64.0
+}
+
 /// Line-level metrics extracted from a [`LayoutRun`].
 #[derive(Debug, Clone)]
 pub struct LineMetrics {

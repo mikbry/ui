@@ -30,20 +30,42 @@ async function verify(cdp, path, width, theme) {
     await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: x(to), y, button: 'left', clickCount: 1});
     await delay(150);
   }
-  // Each pane reports an example's thumbs as {value, rect}.
+  // Each pane reports an example's thumbs, with the one that has the focus.
   const thumbs = {
-    // A Slider is a native range; a RangeSlider has two ARIA thumbs.
-    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[type=range], .sample-id-${id} [role=slider]')]
-      .map(e => ({value: +(e.value ?? e.getAttribute('aria-valuenow')), disabled: !!e.disabled,
-        rect: e.getBoundingClientRect().toJSON()}))`,
+    // Each thumb holds one native range input, which alone is the slider to
+    // assistive technology. The pointer works the control around the thumbs.
+    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} .slider-thumb')].map(t => {
+      const inputs = t.querySelectorAll('input[type=range]');
+      if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
+          document.querySelectorAll('.sample-id-${id} [role=slider]').length) throw Error('thumb structure');
+      const e = inputs[0];
+      return {value: +e.value, disabled: e.disabled, focused: e === document.activeElement, thumb: t.getBoundingClientRect().toJSON(),
+        rect: t.closest('.slider-control').getBoundingClientRect().toJSON()};
+    })`,
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
-      .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
-        rect: s.getBoundingClientRect().toJSON()})))`,
+      .flatMap(s => [...s.querySelectorAll('[data-slot=slider-thumb]')].map(t => {
+        const inputs = t.querySelectorAll('input[type=range]');
+        if (inputs.length !== 1 || t.hasAttribute('role') || t.hasAttribute('tabindex') ||
+            document.querySelectorAll('[data-example=${id}] [role=slider]').length) throw Error('thumb structure');
+        const e = inputs[0];
+        return {value: +e.value, disabled: e.disabled, focused: e === document.activeElement, thumb: t.getBoundingClientRect().toJSON(),
+          rect: s.getBoundingClientRect().toJSON()};
+      }))`,
+    // The painted thumbs; each has one native range input over it for
+    // assistive technology. The track spans the control around them.
     'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
       const origin = document.querySelector('canvas').getBoundingClientRect();
-      return JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'slider' && p.example === '${id}')
-        .map(p => ({value: +p.value, disabled: !!p.disabled,
-          rect: {x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height}}));
+      const nodes = JSON.parse(m.debug_example_controls());
+      const inputs = document.querySelectorAll('input[type=range][data-mikui-canvas-slider]').length;
+      if (inputs !== nodes.filter(p => p.slot === 'slider-thumb').length) throw Error('thumb structure ' + inputs);
+      const mine = nodes.filter(p => p.example === '${id}');
+      const box = p => ({x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height});
+      // A thumb's track is the nearest one: Vertical has two Sliders.
+      const off = (a, b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2);
+      const tracks = mine.filter(p => p.slot === 'slider-track');
+      return mine.filter(p => p.slot === 'slider-thumb').sort((a, b) => a.index - b.index)
+        .map(p => ({value: +p.value, disabled: !!p.disabled, focused: !!p.focused, thumb: box(p),
+          rect: box(tracks.reduce((best, track) => off(track, p) < off(best, p) ? track : best))}));
     })`,
   }[path];
   const state = async id => {
@@ -53,9 +75,7 @@ async function verify(cdp, path, width, theme) {
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
   await delay(500);
-  if (path !== 'webgpu.html') {
-    assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
-  }
+  assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
   for (const [id, expected] of Object.entries(values)) {
     const found = await state(id);
@@ -65,54 +85,67 @@ async function verify(cdp, path, width, theme) {
       assert.equal(thumb.disabled, id === 'disabled', `${context} ${id} disabled`);
       assert.ok(thumb.rect.x >= 0 && thumb.rect.x + thumb.rect.width <= width + 1, `${context} ${id} fits`);
     });
+    // One Slider holds its thumbs, except Vertical's two, which stand side by side.
+    const tracks = [...new Map(found.map(({rect}) => [`${rect.x} ${rect.y}`, rect])).values()];
+    assert.equal(tracks.length, id === 'vertical' ? 2 : 1, `${context} ${id} Sliders`);
+    for (const rect of tracks) {
+      assert.equal(rect.height > rect.width, id === 'vertical', `${context} ${id} direction`);
+    }
+    if (id === 'vertical') assert.ok(near(tracks[0].y, tracks[1].y), `${context} vertical side by side`);
   }
   const value = async id => (await state(id))[0].value;
   const pair = async id => (await state(id)).map(t => Math.round(t.value * 10) / 10);
-  const click = async rect => {
+  const click = async ({rect: area, thumb}) => {
+    const rect = thumb ?? area;
     const point = {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
     for (const type of ['mousePressed', 'mouseReleased']) {
       await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
     }
     await delay(120);
   };
+  // The reference focuses a pressed thumb some time after the press. A key sent
+  // before that goes to the page.
+  const focused = async (id, index) => {
+    const deadline = Date.now() + 10000;
+    do {
+      if ((await state(id))[index].focused) return;
+      await delay(30);
+    } while (Date.now() < deadline);
+    assert.fail(`${context} ${id} thumb ${index} does not take the focus`);
+  };
   // Two thumbs stay ordered; the Controlled readout follows them.
-  const ranges = {};
-  if (path !== 'viewer-reference/index.html') {
-    await click((await state('range'))[0].rect);
-    await key('ArrowRight');
-    assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
-    await key('End');
-    assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
-    await click((await state('controlled'))[1].rect);
-    await key('ArrowRight');
-    assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
-    ranges.readout = path === 'mikui.html'
-      ? await read("document.querySelector('.sample-id-controlled [role=group]').textContent") : null;
-    if (path === 'mikui.html') assert.match(ranges.readout, /0\.3, 0\.8/, context);
-  }
+  await click((await state('range'))[0]);
+  await focused('range', 0);
+  await key('ArrowRight');
+  assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
+  await key('End');
+  assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
+  await click((await state('controlled'))[1]);
+  await focused('controlled', 1);
+  await key('ArrowRight');
+  assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
+  const readout = await read({
+    'mikui.html': "document.querySelector('.sample-id-controlled [role=group]').textContent",
+    'viewer-reference/index.html': "document.querySelector('[data-example=controlled]').textContent",
+    'webgpu.html': "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_example_elements())" +
+      ".filter(e => e.kind === 'text').map(e => e.text).find(text => /^[\\d.]+, [\\d.]+$/.test(text)))",
+  }[path]);
+  assert.match(readout, /0\.3, 0\.8/, context);
   let [demo] = await state('demo');
   await drag(demo.rect, 0.5, 0.2);
   // Hosts inset the thumb path differently, so the pointer mapping is near.
   assert.ok(Math.abs(await value('demo') - 20) <= 5, `${context} drag ${await value('demo')}`);
-  const stepped = [];
-  if (path === 'webgpu.html') {
-    // Known gap: slider key handling is compiled for native windows only.
-    const before = await value('demo');
-    for (const name of ['ArrowRight', 'PageUp', 'End']) await key(name);
-    assert.equal(await value('demo'), before, `${context} keys`);
-  }
-  if (path === 'mikui.html') {
-    // The pointer press focused the range; arrows move by one step.
-    const start = await value('demo');
-    await key('ArrowRight');
-    assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
-    await key('PageUp');
-    stepped.push(await value('demo') - start - 1);
-    await key('Home');
-    assert.equal(await value('demo'), 0, context);
-    await key('End');
-    assert.equal(await value('demo'), 100, context);
-  }
+  // The pointer press focused the thumb; arrows move by one step, pages by ten.
+  await focused('demo', 0);
+  const start = await value('demo');
+  await key('ArrowRight');
+  assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
+  await key('PageUp');
+  assert.ok(near(await value('demo'), start + 11), `${context} PageUp ${await value('demo')}`);
+  await key('Home');
+  assert.equal(await value('demo'), 0, context);
+  await key('End');
+  assert.equal(await value('demo'), 100, context);
   const [disabled] = await state('disabled');
   await drag(disabled.rect, 0.5, 0.9);
   assert.equal(await value('disabled'), 50, `${context} disabled ignores input`);
@@ -120,9 +153,8 @@ async function verify(cdp, path, width, theme) {
   const [rtl] = await state('rtl');
   await drag(rtl.rect, 0.5, 0.2);
   const mirrored = await value('rtl');
-  // The WebGPU track does not mirror; the others follow the reference.
-  assert.ok(Math.abs(mirrored - (path === 'webgpu.html' ? 20 : 80)) <= 6, `${context} rtl ${mirrored}`);
-  return {stepped, mirrored, ...ranges};
+  assert.ok(Math.abs(mirrored - 80) <= 6, `${context} rtl ${mirrored}`);
+  return {mirrored, readout};
 }
 
 try {

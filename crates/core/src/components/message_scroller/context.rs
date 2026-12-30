@@ -258,6 +258,16 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_past_the_rails_ends_stops_at_them() {
+        let (mut tree, peek) = mount(80);
+        // A host sends the fraction as the pointer has it.
+        for (fraction, value) in [(-0.5, 64), (1.5, 128), (-3., 64)] {
+            assert!(drag(&mut tree, &peek, fraction, false));
+            assert_value(&tree, &peek, value);
+        }
+    }
+
+    #[test]
     fn busy_controls_refuse_input_and_reset_retains_the_same_elements() {
         let (mut tree, peek) = mount(80);
         assert_value(&tree, &peek, 80);

@@ -25,6 +25,17 @@ export function compositeCanvasBackdrop(data, format, canvas) {
 // The canvas pane's module, as a page expression.
 export const CANVAS_API = "await import('./pkg-canvas/shadcn_parity.js')";
 
+// Evaluated in the canvas page: resolves once every transition has ended, by the
+// canvas's own clock, and what it ended on is drawn.
+export const CANVAS_STILL = `(async () => {
+  const api = ${CANVAS_API};
+  const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  await frames();
+  for (const end = performance.now() + 10000; api.debug_motion_running?.(); await frames()) {
+    if (performance.now() > end) throw new Error('the canvas never stops moving');
+  }
+})()`;
+
 export const CANVAS_BACKDROP = `window.compositeCanvasBackdrop = ${compositeCanvasBackdrop}`;
 
 // Runs in the isolated browser test page. The canvas can be blank after

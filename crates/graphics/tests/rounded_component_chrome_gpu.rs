@@ -219,8 +219,11 @@ fn progress_track_composites_border_before_transform_opacity() {
             scene.pop_transform();
             gpu.render(&scene)
         };
-        let faded = render(&mut gpu, false, 0.5, 0.0, 1.0);
-        let legacy = render(&mut gpu, true, 0.5, 0.0, 1.0);
+        // A stroked quad is put on whole pixels unless it is transformed. This
+        // rotation moves nothing visibly and keeps the fractional edge.
+        let still = 1e-6;
+        let faded = render(&mut gpu, false, 0.5, still, 1.0);
+        let legacy = render(&mut gpu, true, 0.5, still, 1.0);
         for (y, alpha) in [(11, 0), (12, 96), (13, 128), (14, 128), (18, 128)] {
             let actual = pixel(&faded, 32, y);
             let expected = pixel(&legacy, 32, y);
