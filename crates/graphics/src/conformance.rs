@@ -406,6 +406,7 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.interaction.blend_space,
                     backdrop: saved_background,
+                    inherited: None,
                 },
             );
             // #1240: a translucent border is solved against its own fill and
@@ -427,6 +428,7 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     viewport_width: ctx.viewport_width,
                     blend_space: BlendSpace::SrgbDirect,
                     backdrop: saved_background,
+                    inherited: None,
                 },
             );
             let (placeholder_color, _base_placeholder_color) =

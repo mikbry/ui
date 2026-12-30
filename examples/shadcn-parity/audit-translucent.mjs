@@ -34,7 +34,7 @@ writeFileSync(join(scratch, 'audit.html'), `<!doctype html><link rel="stylesheet
 ${Object.entries(recipes).map(([name, recipe]) => `<button hidden id="${name}" class="sample ${recipe}"></button>`).join('\n')}`);
 execFileSync(process.execPath, [cli, '-i', join(scratch, 'input.css'), '-o', join(scratch, 'output.css')]);
 const chrome = spawn(process.env.CHROME_BIN ?? 'chromium', [
-  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+  '--headless=new', '--disable-component-update', '--disable-background-networking', '--no-sandbox', '--disable-dev-shm-usage',
   '--force-color-profile=srgb', '--force-device-scale-factor=1',
   '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
   `--user-data-dir=${join(scratch, 'profile')}`, '--remote-debugging-port=0',

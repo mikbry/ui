@@ -280,6 +280,12 @@ pub trait LeafMeasure {
         None
     }
 
+    /// Intrinsic width when the backend shows text in place of a `View` and
+    /// its children. Returning `None` keeps the view's own sizing.
+    fn measure_view_alternative(&self, _tree: &mikui_runtime::AppTree, _id: NodeId) -> Option<f32> {
+        None
+    }
+
     /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box
     /// gets on every side, on top of whatever `padding`/`padding_x`/
     /// `padding_y` class it was given — this crate has no border/padding-

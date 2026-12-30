@@ -31,8 +31,6 @@ pub(super) fn place(
     viewport_width: f32,
     lists: &mut Vec<(NodeId, mikui_core::components::select::ListState)>,
 ) -> bool {
-    use mikui_runtime::view_geometry::OutOfFlow;
-
     if !overlay::anchored(tree, layer.panel) {
         return true;
     }
@@ -45,7 +43,7 @@ pub(super) fn place(
         if let Some(viewport) = scroll.get(&node.id) {
             visible = visible.intersect(viewport.rect);
         }
-        if tree.presentation::<OutOfFlow>(node.id).is_some() {
+        if mikui_runtime::view_geometry::is_overlay(tree, node.id) {
             let Some(panel) = node_rect(layout, node.id) else {
                 return false;
             };
@@ -287,13 +285,29 @@ pub(super) fn paint(
             .find(|(panel, _)| *panel == layer.panel)
             .map(|&(_, state)| state);
         emit_scrim(ctx.scene, visible, layer.scrim, backdrop, ctx.blend_space);
+        let moving =
+            list.and_then(|state| select_list::frame_of(tree, ctx.registry, layer, &state, rect));
+        let group = moving.is_some() && ctx.supports_disabled_layers;
+        if let Some(moving) = &moving {
+            if group {
+                // Its shadows reach outside the panel.
+                ctx.scene
+                    .push_layer_with_opacity(rect.expand(32.), moving.opacity);
+            }
+            ctx.scene.push_transform(moving.transform);
+        }
+        // Without a layer each colour fades by itself.
+        let single = moving.as_ref().filter(|_| !group).map(|m| m.opacity);
+        let chrome = ctx.scene.primitives.len();
         let radii = CornerRadii::all(layer.radius.max(0.0));
         let (fill, text) = match list {
             Some(_) => select_list::colors(ctx.theme, backdrop.with_alpha(1.)),
             None => (background, foreground),
         };
         if list.is_some() {
-            select_list::frame(ctx, rect, visible);
+            // Faded one primitive at a time, the panel would show its own
+            // shadows and ring through itself.
+            select_list::frame(ctx, rect, visible, moving.is_some() && !group);
         } else if let Some(&frame) =
             tree.presentation::<mikui_style::element::PanelFrame>(layer.panel)
         {
@@ -343,6 +357,11 @@ pub(super) fn paint(
             });
             ctx.scene.pop_clip();
         }
+        let content = ctx.scene.primitives.len();
+        if let Some(opacity) = single {
+            let painted = &mut ctx.scene.primitives[chrome..content];
+            select_list::fade(painted, opacity, backdrop, ctx.blend_space);
+        }
         ctx.scene.push_clip(clipped);
         // A framed panel on an edge has a border, which its frame painted with the
         // fill.
@@ -379,6 +398,16 @@ pub(super) fn paint(
         }
         ctx.scene.pop_clip();
         ctx.scene.pop_clip();
+        if let Some(opacity) = single {
+            let painted = &mut ctx.scene.primitives[content..];
+            select_list::fade(painted, opacity, fill, ctx.blend_space);
+        }
+        if moving.is_some() {
+            ctx.scene.pop_transform();
+            if group {
+                ctx.scene.pop_layer();
+            }
+        }
         result?;
         for hit in &mut ctx.hits[hit_start..] {
             hit.clip_rect = Some(

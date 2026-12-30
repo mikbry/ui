@@ -6,9 +6,10 @@
 //! 1/2/3/4/6/7/8, GDEF glyph classes and lookup flags, and mark attachment.
 //! It shapes one independent, unwrapped directional span per call and returns
 //! the same [`ClusterLine`] contract as the opt-in HarfRust adapter, so the
-//! two can be compared exactly. No `TextSystem` path calls it: the existing
-//! provider stays active until exact fixture evidence and normal-entry RTL
-//! verification permit the cutover.
+//! two can be compared exactly. No `TextSystem` path calls this span shaper: the
+//! existing provider stays active until exact fixture evidence and normal-entry
+//! RTL verification permit the cutover. The provider uses only the ligature
+//! substitution, for Latin text.
 //!
 //! Anything outside the covered lookup kinds fails the whole candidate face
 //! (never a partial result), so fallback cannot silently change shaping.
@@ -353,6 +354,56 @@ fn try_face(
         buf.reverse();
     }
     build_line(system, face, source, size_px, font_id, direction, buf)
+}
+
+/// The ligatures a browser forms by default in one Latin span of `face`, from
+/// its `rlig`, `liga` and `clig` lookups: `(first index, glyphs taken,
+/// replacement)`. A face without them, or with a table outside the covered
+/// kinds, has none.
+pub(crate) fn latin_ligatures(face: &crate::SfntFace, gids: &[u16]) -> Vec<(usize, usize, u16)> {
+    let ligatures = || {
+        let (data, index) = face.shaping_source();
+        let font = LayoutFont::parse(data, index)?;
+        let table = font.gsub?;
+        let features = table.feature_indices(&[Script::Latin.tag()])?;
+        let lookups = lookups_for(&table, &features, &globals(&[b"rlig", b"liga", b"clig"]));
+        let mut buf: Buffer = gids
+            .iter()
+            .enumerate()
+            .map(|(i, &gid)| Glyph {
+                gid,
+                cluster: i as u32,
+                mask: M_GLOBAL,
+                class: if font.gdef.has_glyph_classes() {
+                    font.gdef.glyph_class(gid)
+                } else {
+                    CLASS_BASE
+                },
+                lig_id: 0,
+                lig_comp: 0,
+                adv: 0,
+                x_off: 0,
+                y_off: 0,
+                attach_type: buffer::ATTACH_NONE,
+                attach_chain: 0,
+            })
+            .collect();
+        let engine = gsub::Gsub::new(table, &font.gdef, MAX_LOOKUP_OPS);
+        for (lookup, mask) in lookups {
+            engine.apply(lookup, mask, &mut buf).ok()?;
+        }
+        let mut out = Vec::new();
+        for (at, glyph) in buf.iter().enumerate() {
+            let start = glyph.cluster as usize;
+            let end = buf.get(at + 1).map_or(gids.len(), |g| g.cluster as usize);
+            let shared = at > 0 && buf[at - 1].cluster == glyph.cluster;
+            if !shared && end >= start + 2 && glyph.gid < face.num_glyphs() {
+                out.push((start, end - start, glyph.gid));
+            }
+        }
+        Some(out)
+    };
+    ligatures().unwrap_or_default()
 }
 
 /// Lookup index -> union of mask bits, over features of `stage` the font lists.

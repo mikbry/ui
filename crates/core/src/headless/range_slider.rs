@@ -1,109 +1,79 @@
-//! Two ordered endpoints on one stepped scale. Keep the chosen endpoint
-//! for the entire drag, even when it reaches the other endpoint.
-use super::{
-    traits::{HeadlessComponent, KeyboardInteractable},
-    Slider, SliderState,
-};
+//! Two thumbs on one stepped scale: the two-thumb case of [`SliderValues`].
+use super::{SliderTrack, SliderValues};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RangeSlider {
-    endpoints: [SliderState; 2],
-    active: usize,
-    captured: usize,
-    grab_offset: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    values: [f32; 2],
+    active: Option<usize>,
+    held: Option<(usize, f32)>,
 }
 
 impl RangeSlider {
     pub fn new(min: f32, max: f32, step: f32, values: [f32; 2]) -> Self {
-        let mut endpoints = values.map(|v| {
-            *Slider::builder()
-                .min(min)
-                .max(max)
-                .step(step)
-                .value(v)
-                .build()
-                .state()
-        });
-        if endpoints[0].value > endpoints[1].value {
-            endpoints.swap(0, 1);
-        }
+        let model = SliderValues::new(min, max, step, &values);
         Self {
-            endpoints,
-            active: 0,
-            captured: 0,
-            grab_offset: 0.,
+            min: model.min(),
+            max: model.max(),
+            step: model.step(),
+            values: [model.values()[0], model.values()[1]],
+            active: None,
+            held: None,
         }
+    }
+    fn model(&self) -> SliderValues {
+        let mut model = SliderValues::new(self.min, self.max, self.step, &self.values);
+        model.resume(&self.values, self.active, self.held);
+        model
+    }
+    fn keep(&mut self, model: &SliderValues) {
+        self.values = [model.values()[0], model.values()[1]];
+        self.active = model.last_used();
+        self.held = model.held();
     }
     pub fn values(&self) -> [f32; 2] {
-        self.endpoints.map(|e| e.value)
+        self.values
     }
     pub fn bounds(&self) -> [f32; 2] {
-        [self.endpoints[0].min, self.endpoints[0].max]
+        [self.min, self.max]
     }
+    /// The thumb used last.
     pub fn active(&self) -> usize {
-        self.active
+        self.active.unwrap_or(0)
     }
     pub fn fractions(&self) -> [f32; 2] {
-        self.endpoints.map(|e| (e.value - e.min) / (e.max - e.min))
+        self.values.map(|v| (v - self.min) / (self.max - self.min))
     }
-    fn update(&mut self, mutate: impl FnOnce(&mut Slider)) {
-        let e = self.endpoints[self.active];
-        let mut slider = Slider::builder()
-            .min(e.min)
-            .max(e.max)
-            .step(e.step)
-            .value(e.value)
-            .build();
-        mutate(&mut slider);
-        let [lo, hi] = self.values();
-        self.endpoints[self.active].value = if self.active == 0 {
-            slider.value().min(hi)
-        } else {
-            slider.value().max(lo)
-        };
-    }
-    /// Handle extents and pointer positions are fractions of the entire track.
-    /// Two handles occupy fixed space, so even coincident values have distinct centers.
+    /// A pointer at `fraction` of the whole track, with thumbs `handle_fraction`
+    /// of it long: a press when `start`, else a drag of the thumb it took.
     pub fn drag(&mut self, fraction: f32, handle_fraction: f32, start: bool) {
-        if !fraction.is_finite() || !(0.0..0.5).contains(&handle_fraction) {
+        if !(0.0..1.0).contains(&handle_fraction) {
             return;
         }
-        let travel = 1.0 - 2.0 * handle_fraction;
-        let origin = |index: usize| (index as f32 + 0.5) * handle_fraction;
-        if start {
-            let [lo, hi] = self.fractions();
-            let centers = [origin(0) + lo * travel, origin(1) + hi * travel];
-            self.captured = usize::from(fraction >= (centers[0] + centers[1]) * 0.5);
-            let delta = fraction - centers[self.captured];
-            self.grab_offset = if delta.abs() <= handle_fraction * 0.5 {
-                delta
-            } else {
-                0.
-            };
+        let track = SliderTrack {
+            length: 1.0,
+            thumb: handle_fraction,
+            reach: handle_fraction / 2.0,
+        };
+        let mut model = self.model();
+        let moved = if start {
+            model.press(fraction, track)
+        } else {
+            model.drag(fraction, track)
+        };
+        if moved.is_some() {
+            self.keep(&model);
         }
-        self.active = self.captured;
-        let value = (fraction - origin(self.captured) - self.grab_offset) / travel;
-        self.update(|slider| slider.set_fraction(value));
     }
     pub fn key(&mut self, endpoint: usize, key: &str) -> bool {
-        if endpoint > 1
-            || !matches!(
-                key,
-                "ArrowRight"
-                    | "ArrowLeft"
-                    | "ArrowUp"
-                    | "ArrowDown"
-                    | "PageUp"
-                    | "PageDown"
-                    | "Home"
-                    | "End"
-            )
-        {
-            return false;
+        let mut model = self.model();
+        let known = model.key(endpoint, key, false);
+        if known {
+            self.keep(&model);
         }
-        self.active = endpoint;
-        self.update(|s| s.handle_key_down(key));
-        true
+        known
     }
 }
 
@@ -111,28 +81,27 @@ impl RangeSlider {
 mod tests {
     use super::*;
     #[test]
-    fn coincident_endpoints_and_interleaved_keys_preserve_drag_ownership() {
+    fn coincident_endpoints_part_and_a_drag_pushes() {
         let mut range = RangeSlider::new(0., 100., 1., [0., 0.]);
+        // On both hit areas: the later thumb, which can move up.
         range.drag(0.02, 0.04, true);
-        assert_eq!(range.active(), 0);
+        assert_eq!(range.active(), 1);
         range.drag(0.6, 0.04, false);
-        assert_eq!(range.values(), [0., 0.]);
+        assert_eq!(range.values(), [0., 60.]);
         assert!(range.key(1, "End"));
-        range.drag(0.48, 0.04, false);
-        assert_eq!(range.values(), [50., 100.]);
         range.drag(0.97, 0.04, true);
-        assert_eq!(range.values(), [50., 100.]);
+        assert_eq!(range.values(), [0., 100.]);
         assert_eq!(range.active(), 1);
     }
     #[test]
-    fn drag_preserves_identity_and_keys_respect_other_endpoint() {
+    fn a_drag_pushes_the_other_endpoint_and_keys_stop_at_it() {
         let mut range = RangeSlider::new(0., 1000., 10., [800., 200.]);
         range.drag(0.334, 0., true);
         assert_eq!(range.values(), [330., 800.]);
         range.drag(1., 0., false);
-        assert_eq!(range.values(), [800., 800.]);
+        assert_eq!(range.values(), [1000., 1000.]);
         range.drag(0.5, 0., false);
-        assert_eq!(range.values(), [500., 800.]);
+        assert_eq!(range.values(), [500., 1000.]);
         assert!(range.key(1, "Home"));
         assert_eq!(range.values(), [500., 500.]);
         assert!(range.key(1, "PageUp"));

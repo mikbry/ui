@@ -180,6 +180,9 @@ fn question(
             row,
             ViewGeometry {
                 gap: Some(style::OPTION_GAP),
+                padding: Some(style::OPTION_PADDING),
+                padding_inline: Some(style::OPTION_PADDING_INLINE),
+                min_height: Some(style::OPTION_MIN_HEIGHT),
                 ..Default::default()
             },
         );

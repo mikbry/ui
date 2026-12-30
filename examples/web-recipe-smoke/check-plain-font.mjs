@@ -62,7 +62,7 @@ async function run(regressed = false) {
     return result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--window-size=1280,1050', '--disable-gpu', ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });
     let launchError;

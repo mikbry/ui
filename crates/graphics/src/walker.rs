@@ -1029,7 +1029,10 @@ impl WgpuLeafMeasure<'_> {
         let (top, bottom) =
             text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
         Measured::new(
-            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            max_width_px.map_or_else(
+                || mikui_text::layout_width_px(layout.width),
+                |width| width.max(0.0),
+            ),
             layout.height + top + bottom,
         )
     }
@@ -1172,7 +1175,9 @@ impl WgpuLeafMeasure<'_> {
                 .fold(0.0_f32, f32::max);
             natural_width = natural_width.max(run.origin_x_px + run_extent);
         }
-        let width = max_width_px.map(|w| w.max(0.0)).unwrap_or(natural_width);
+        let width = max_width_px
+            .map(|w| w.max(0.0))
+            .unwrap_or_else(|| mikui_text::layout_width_px(natural_width));
         let height = line_height_px * (balance::line_count(&runs).max(1) as f32);
         Measured::new(width, height)
     }
@@ -2303,7 +2308,9 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             // Keep the ordinary offered width. Intrinsic width and line
             // height come from the same prepared run used by paint.
             return Measured::new(
-                max_width_px.unwrap_or(label.measured.logical_width_px),
+                max_width_px.unwrap_or_else(|| {
+                    mikui_text::layout_width_px(label.measured.logical_width_px)
+                }),
                 label.measured.block_height_px,
             );
         }
@@ -3402,9 +3409,7 @@ pub fn natural_content_height(tree: &AppTree, layouts: &[NodeLayout]) -> f32 {
 fn is_in_floating_panel(tree: &AppTree, id: NodeId) -> bool {
     let mut node = tree.get(id);
     while let Some(current) = node {
-        if tree
-            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(current.id)
-            .is_some()
+        if mikui_runtime::view_geometry::is_overlay(tree, current.id)
             || current
                 .class
                 .raw()
@@ -3440,10 +3445,7 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = tree.get(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(next_id) = stack.pop() {
-        if tree
-            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(next_id)
-            .is_some()
-        {
+        if mikui_runtime::view_geometry::is_overlay(tree, next_id) {
             continue;
         }
         out.push(next_id);
@@ -4090,6 +4092,14 @@ fn walk_app_tree_inner_with_snapshot(
         {
             continue;
         }
+        select_list::note_placed(
+            source.tree(),
+            registry,
+            layer,
+            &stats.select_lists,
+            &layout_result,
+            options.scroll_offsets,
+        );
         let offsets = select_list::offsets(
             source.tree(),
             layer.panel,
@@ -4389,6 +4399,14 @@ fn walk_app_tree_inner_with_snapshot(
                     {
                         continue;
                     }
+                    select_list::note_placed(
+                        tree,
+                        registry,
+                        layer,
+                        &stats.select_lists,
+                        &layout_result,
+                        options.scroll_offsets,
+                    );
                     let offsets = select_list::offsets(
                         tree,
                         layer.panel,
@@ -4638,6 +4656,71 @@ fn walk_app_tree_inner_with_snapshot(
             }
             lists_within!(|trigger| parts.contains(tree, trigger));
         }
+        // Above everything, taking no input: nothing of these is kept.
+        for placed in select_list::leaving(tree, registry, &layout_result) {
+            let layer = placed.layer;
+            let mut geometry = mikui_layout::LayoutResult::default();
+            geometry.insert_leaving(
+                tree,
+                &registered_measure,
+                viewport.width,
+                layer.panel,
+                fixed_layers::layout_rect(layer.rect),
+            );
+            let mut offsets = options.scroll_offsets.clone();
+            if let Some(&area) = tree.get(layer.panel).and_then(|node| node.children.first()) {
+                offsets.insert(area, placed.scroll);
+            }
+            let nodes = subtree_node_ids(tree, layer.panel, false)
+                .into_iter()
+                .chain(std::iter::once(layer.panel));
+            let (offsets, lengths, viewports) =
+                apply_scroll_offsets(tree, &mut geometry, nodes, &offsets, 0., 0.);
+            stats.select_lists.push((layer.panel, placed.state));
+            let painted = fixed_layers::paint(
+                tree,
+                std::slice::from_ref(&layer),
+                layer_viewport,
+                &mut WgpuRenderCtx {
+                    tree: ctx.tree,
+                    registry: ctx.registry,
+                    scene: &mut *ctx.scene,
+                    theme: ctx.theme,
+                    hits: &mut Vec::new(),
+                    viewport_width: ctx.viewport_width,
+                    cursor_y: ctx.cursor_y,
+                    content_x: ctx.content_x,
+                    resolved_size: ctx.resolved_size,
+                    current_foreground: ctx.current_foreground,
+                    current_background: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                    supports_disabled_layers: ctx.supports_disabled_layers,
+                    text_system: ctx.text_system,
+                    scroll_offsets: &offsets,
+                    scroll_content_lens: &lengths,
+                    scroll_viewports: &viewports,
+                    hovered_node: None,
+                    armed_node: None,
+                    highlighted_node: None,
+                    focused_node: None,
+                    slug_font_id: ctx.slug_font_id,
+                    caret_visible: ctx.caret_visible,
+                    focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+                },
+                &WalkLayout {
+                    geometry: &geometry,
+                    text_offsets,
+                    text_measure: &measure,
+                    labels,
+                    selection: selected,
+                },
+                &mut Vec::new(),
+                &mut stats,
+                scrim_in_alpha,
+            );
+            stats.select_lists.pop();
+            painted?;
+        }
         paint_automatic_tooltip(
             tree,
             &mut ctx,
@@ -4731,9 +4814,14 @@ fn walk_children(
     // Keep fallback positions in document order even when a branch is
     // raised for painting. Ordinary frames need no extra allocation.
     let mut ordered = Vec::new();
+    let on_top = |id: &NodeId| {
+        tree.presentation::<mikui_runtime::view_geometry::OnTop>(*id)
+            .is_some_and(|on_top| on_top.0)
+    };
     if children.len() > 1
-        && !stats.raised.is_empty()
-        && children.iter().any(|id| stats.raised.contains(id))
+        && children
+            .iter()
+            .any(|id| stats.raised.contains(id) || on_top(id))
     {
         let mut fallback = flow_cursor_y;
         for id in children {
@@ -4742,7 +4830,7 @@ fn walk_children(
                 fallback = r.height_end();
             }
         }
-        ordered.sort_by_key(|(id, _)| stats.raised.contains(id));
+        ordered.sort_by_key(|(id, _)| (stats.raised.contains(id), on_top(id)));
     }
     let in_order = children
         .iter()
@@ -4763,9 +4851,7 @@ fn walk_children(
         // pass for a `hidden sm:block` node once the viewport is wide
         // enough to show it — the same "layout and paint must agree"
         // discipline #437 established for `Input`'s font size.
-        if tree
-            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(*child_id)
-            .is_some()
+        if mikui_runtime::view_geometry::is_overlay(tree, *child_id)
             || tree.is_node_hidden_at(node, ctx.viewport_width)
             || node.class.raw().split_whitespace().any(|token| {
                 matches!(
@@ -4912,6 +4998,7 @@ fn walk_node_or_cached(
     stats.counts.walked += 1;
     let saved_saw_custom = stats.saw_custom;
     stats.saw_custom = false;
+    let asked = ctx.registry.transitions.borrow().asked();
     let primitives_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
@@ -4929,6 +5016,7 @@ fn walk_node_or_cached(
         stats,
     )?;
 
+    stats.saw_custom |= ctx.registry.transitions.borrow().asked() != asked;
     let subtree_saw_custom = stats.saw_custom;
     stats.saw_custom = saved_saw_custom || subtree_saw_custom;
 
@@ -4995,7 +5083,21 @@ fn walk_node(
         transform.opacity *= frame.opacity;
         transform.scale *= frame.scale;
     }
-    let has_transform = !transform.is_identity();
+    // A marked group over a flat backdrop takes the colours CSS gives it.
+    // Fading each shape blends in the target's space and shows what lies under.
+    let opacity = transform.opacity;
+    let grouped = opacity > 0.
+        && opacity < 1.
+        && ctx.current_background.a >= 1.
+        && tree
+            .presentation::<mikui_runtime::view_geometry::GroupOpacity>(node.id)
+            .is_some();
+    let backdrop = ctx.current_background;
+    let mut faded = transform;
+    if grouped {
+        faded.opacity = 1.;
+    }
+    let has_transform = !faded.is_identity();
     // The pivot is fixed before the dispatch: the flow-position fallback
     // moves as the subtree advances `ctx.cursor_y`, and hit testing must
     // use the pivot paint used (#1205).
@@ -5013,15 +5115,34 @@ fn walk_node(
     if has_transform {
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
-            rotation: transform.rotation,
-            scale: transform.scale,
-            opacity: transform.opacity,
+            rotation: faded.rotation,
+            scale: faded.scale,
+            opacity: faded.opacity,
         });
     }
+    let painted_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let floating_start = stats.floating.len();
     stats.marks.record(node.id, false, ctx.scene);
     let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
+    if grouped
+        && !crate::fade::dim_group(
+            &mut ctx.scene.primitives[painted_start..],
+            opacity,
+            backdrop,
+        )
+    {
+        ctx.scene.primitives.insert(
+            painted_start,
+            Primitive::PushTransform(crate::types::NodeTransform {
+                pivot,
+                rotation: 0.,
+                scale: 1.,
+                opacity,
+            }),
+        );
+        ctx.scene.pop_transform();
+    }
     if has_transform {
         ctx.scene.pop_transform();
         // #1205: entries emitted inside this scope were painted under it.
@@ -5481,6 +5602,22 @@ fn walk_node_dispatch(
     Ok(())
 }
 
+fn is_invalid_field(tree: &AppTree, id: NodeId) -> bool {
+    matches!(
+        tree.field_slot(id),
+        Some(mikui_runtime::FieldSlot::Field { invalid: true, .. })
+    )
+}
+
+/// Whether `id` is inside an invalid `Field`, whose colour a control's own
+/// text takes, as the reference's inherits `text-destructive`.
+pub(crate) fn in_invalid_field(tree: &AppTree, id: NodeId) -> bool {
+    std::iter::successors(tree.get(id).and_then(|node| node.parent), |&at| {
+        tree.get(at).and_then(|node| node.parent)
+    })
+    .any(|at| is_invalid_field(tree, at))
+}
+
 /// Seeds [`WgpuRenderCtx::current_foreground`] for the whole walk (#589) —
 /// the exact value [`walk_app_tree`]'s own `WgpuRenderCtx` construction uses
 /// (`options.theme.body_style().color`), pulled out so
@@ -5665,6 +5802,100 @@ pub(crate) fn view_input_owner(tree: &AppTree, node: NodeId) -> Option<NodeId> {
         .then_some(root)
 }
 
+/// The ring of a Slider's thumb: hovered, held by a pointer or focused by the
+/// keyboard. It is asked for on every walk, so that a change moves.
+fn thumb_ring(
+    tree: &AppTree,
+    thumb: NodeId,
+    ctx: &WgpuRenderCtx<'_>,
+) -> (crate::types::Color, f32) {
+    use crate::transitions::Channel;
+    use mikui_style::measured::shadcn_nova::slider::{thumb_shadows, THUMB_TRANSITION};
+
+    let enabled = mikui_core::components::slider::thumb(tree, thumb).is_some_and(|t| !t.disabled);
+    let hovered = ctx.hovered_node == Some(thumb);
+    // As `:active` in the reference, also on a disabled thumb.
+    let pressed = ctx.registry.held_thumb.get() == Some(thumb);
+    let focused = enabled && ctx.focused_node == Some(thumb);
+    // The keyboard's ring is the hovered one.
+    let (color, width) = thumb_shadows(hovered || focused, pressed)
+        .first()
+        .map_or((crate::types::Color::TRANSPARENT, 0.), |ring| {
+            (preformatted::color(ring.color, ctx.theme), ring.spread)
+        });
+    let mut motion = ctx.registry.transitions.borrow_mut();
+    let channel = |part| Channel::new(tree, thumb, part, "box-shadow");
+    (
+        motion.color(channel("ring"), color, &THUMB_TRANSITION),
+        motion.number(channel("ring width"), width, &THUMB_TRANSITION),
+    )
+}
+
+/// The corners of a View's box.
+fn view_radii(tree: &AppTree, node: &mikui_runtime::Node, theme: &WgpuTheme) -> CornerRadii {
+    let style = &node.resolved;
+    let Some(surface) = tree.presentation::<mikui_style::element::Surface>(node.id) else {
+        let card = style.rounded_lg && style.background.is_some();
+        return CornerRadii::all(if card {
+            theme.card().corner_radius
+        } else {
+            0.0
+        });
+    };
+    tree.presentation::<mikui_style::element::InlineRadii>(node.id)
+        .map_or_else(
+            || CornerRadii::all(surface.radius),
+            |r| {
+                let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+                    (r.end, r.start)
+                } else {
+                    (r.start, r.end)
+                };
+                CornerRadii {
+                    top_left: left,
+                    bottom_left: left,
+                    top_right: right,
+                    bottom_right: right,
+                }
+            },
+        )
+}
+
+/// What a clipped View with a radius cuts its contents to, as
+/// `overflow: hidden` does: the inside of its border. `None` without a radius.
+#[doc(hidden)]
+pub fn view_rounded_clip(
+    tree: &AppTree,
+    id: NodeId,
+    rect: Rect,
+    theme: &WgpuTheme,
+) -> Option<(Rect, CornerRadii)> {
+    let node = tree.get(id)?;
+    let surface = tree.presentation::<mikui_style::element::Surface>(id);
+    let corners = tree
+        .presentation::<mikui_style::element::CornerRadius>(id)
+        .filter(|_| surface.is_none())
+        .map_or_else(
+            || view_radii(tree, node, theme),
+            |radius| CornerRadii::all(radius.0),
+        );
+    (corners != CornerRadii::all(0.0)).then(|| {
+        let border = surface
+            .and_then(|surface| surface.stroke)
+            .map_or(0.0, |(_, width)| width);
+        let inner = |radius: f32| (radius - border).max(0.0);
+        (
+            rect.expand(-border),
+            CornerRadii {
+                top_left: inner(corners.top_left),
+                top_right: inner(corners.top_right),
+                bottom_right: inner(corners.bottom_right),
+                bottom_left: inner(corners.bottom_left),
+            },
+        )
+    })
+}
+
 /// Insert a native input region before its children so the walker gives it
 /// the same transforms, clips, and paint order. Canvas projects these Views
 /// through its existing browser pointer adapter.
@@ -5682,6 +5913,21 @@ fn project_view_input_hit(
     };
 
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 || overlay::routed(tree, node) {
+        return;
+    }
+    // A thumb is hit beyond its edge, and a disabled one still for its ring.
+    if let Some(thumb) = mikui_core::components::slider::thumb(tree, node) {
+        hits.push(HitTestEntry {
+            node,
+            rect: crate::slider_input::thumb_hit_rect(rect),
+            action: None,
+            disabled: thumb.disabled || view_disabled(tree, node),
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        });
         return;
     }
     let disabled = view_disabled(tree, node);
@@ -5723,55 +5969,35 @@ fn render_view(
         surface.map_or(0.0, |surface| surface.radius),
         ctx.hits,
     );
-    let radius = surface.map_or_else(
-        || {
-            if style.rounded_lg && style.background.is_some() {
-                ctx.theme.card().corner_radius
-            } else {
-                0.0
-            }
-        },
-        |surface| surface.radius,
-    );
-    let radii = surface
-        .and_then(|_| tree.presentation::<mikui_style::element::InlineRadii>(node.id))
-        .map_or_else(
-            || CornerRadii::all(radius),
-            |r| {
-                let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
-                    (r.end, r.start)
-                } else {
-                    (r.start, r.end)
-                };
-                CornerRadii {
-                    top_left: left,
-                    bottom_left: left,
-                    top_right: right,
-                    bottom_right: right,
-                }
-            },
-        );
+    let radii = view_radii(tree, node, ctx.theme);
     #[cfg(not(target_arch = "wasm32"))]
     project_view_input_hit(tree, node.id, rect, radii, ctx.hits);
     // What the view's contents are painted on, when it paints a surface.
     let mut surface_backdrop = None;
+    let thumb = crate::slider_input::is_thumb(tree, node.id);
     if let Some(surface) = surface {
-        let ring = tree
-            .presentation::<mikui_style::element::HoverRing>(node.id)
-            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
-            .map(|ring| &ring.0);
-        if let Some(outline) = ring
-            .or_else(|| tree.presentation::<mikui_style::element::Outline>(node.id))
-            .filter(|o| o.width > 0.0)
-        {
-            let outer = |r: f32| r + outline.width;
-            ctx.scene.quad(Quad {
-                rect: rect.expand(outline.width),
-                fill: crate::components::halo_color(
-                    preformatted::color(outline.color, ctx.theme),
-                    ctx.current_background,
-                    ctx.blend_space,
-                ),
+        let ring = if thumb {
+            Some(thumb_ring(tree, node.id, ctx))
+        } else {
+            tree.presentation::<mikui_style::element::HoverRing>(node.id)
+                .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+                .map(|ring| &ring.0)
+                .or_else(|| tree.presentation::<mikui_style::element::Outline>(node.id))
+                .map(|outline| (preformatted::color(outline.color, ctx.theme), outline.width))
+        };
+        if let Some((color, width)) = ring.filter(|&(_, width)| width > 0.0) {
+            let outer = |r: f32| r + width;
+            // A disabled Slider's colours are flattened afterwards, from their
+            // own alpha.
+            let flattened = thumb
+                && mikui_core::components::slider::thumb(tree, node.id).is_some_and(|t| t.disabled);
+            let painted = Quad {
+                rect: rect.expand(width),
+                fill: if flattened {
+                    color
+                } else {
+                    crate::components::halo_color(color, ctx.current_background, ctx.blend_space)
+                },
                 corner_radii: CornerRadii {
                     top_left: outer(radii.top_left),
                     bottom_left: outer(radii.bottom_left),
@@ -5779,7 +6005,16 @@ fn render_view(
                     bottom_right: outer(radii.bottom_right),
                 },
                 stroke: None,
-            });
+            };
+            let crossings = if thumb {
+                crate::fade::ring_crossings(&ctx.scene.primitives, painted, color)
+            } else {
+                Vec::new()
+            };
+            ctx.scene.quad(painted);
+            for primitive in crossings {
+                ctx.scene.push(primitive);
+            }
         }
         let hover = tree
             .presentation::<mikui_style::element::HoverFill>(node.id)
@@ -5882,6 +6117,20 @@ fn render_view(
         }));
     }
 
+    // Only where layout gave the line its own pixel.
+    let lined = matches!(node.kind, NodeKind::View(_)) && !style.border;
+    if lined && (style.border_top || style.border_bottom) {
+        // Over the view's own fill, as CSS draws a border.
+        let under = surface_backdrop.or_else(|| {
+            let fill = color_role_fill(style.background?, ctx.theme);
+            Some(crate::theme::srgb_over(fill, ctx.current_background))
+        });
+        let around = ctx.current_background;
+        ctx.current_background = under.unwrap_or(around);
+        render_text_borders(ctx, style, rect);
+        ctx.current_background = around;
+    }
+
     if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(node.id) {
         dashed_border::paint(
             ctx,
@@ -5911,7 +6160,13 @@ fn render_view(
     } else if let Some((_, foreground)) = bubble {
         foreground
     } else {
-        view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
+        // An invalid `Field` colours what has no colour of its own.
+        let inherited = if is_invalid_field(tree, node.id) {
+            ctx.theme.tokens.destructive
+        } else {
+            ctx.current_foreground
+        };
+        view_ambient_foreground(style, ctx.theme, inherited)
     };
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
@@ -5969,8 +6224,14 @@ fn render_view(
         || tree
             .presentation::<mikui_runtime::view_geometry::ViewGeometry>(node.id)
             .is_some_and(|geometry| geometry.clip);
+    let round = (clip && !attachment_group)
+        .then(|| view_rounded_clip(tree, node.id, rect, ctx.theme))
+        .flatten();
+    let bounds = round.map_or(rect, |(bounds, _)| bounds);
     let first_hit = ctx.hits.len();
-    if clip {
+    if let Some((bounds, radii)) = round {
+        ctx.scene.push_clip_rounded(bounds, radii);
+    } else if clip {
         ctx.scene.push_clip(rect);
     }
     let walked = walk_children(
@@ -5994,7 +6255,14 @@ fn render_view(
         ctx.scene.pop_clip();
         if !attachment_group {
             for hit in &mut ctx.hits[first_hit..] {
-                hit.clip_rect = Some(hit.clip_rect.map_or(rect, |inner| rect.intersect(inner)));
+                hit.clip_rect = Some(
+                    hit.clip_rect
+                        .map_or(bounds, |inner| bounds.intersect(inner)),
+                );
+                if let Some(round) = round {
+                    let clips = hit.rounded_clip.get_or_insert_with(Default::default);
+                    std::sync::Arc::make_mut(clips).push(round);
+                }
             }
         }
     }
@@ -6007,6 +6275,7 @@ fn render_view(
     // The focus ring belongs on the interactive descendants. The highlight of
     // a Select's item says where the focus is.
     if ctx.focused_node == Some(node.id)
+        && !thumb
         && !select_list::is_item(node)
         && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
@@ -7807,8 +8076,8 @@ fn render_text(
 }
 
 /// Paints `style`'s `border`/`border-t`/`border-b` hairlines on `rect`
-/// (#432) — the `Text`-leaf counterpart to [`render_view`]'s `style.border`
-/// quad, since before this no `NodeKind` painted a *directional* border at
+/// (#432), for a `Text` leaf or a View's directional border. Before this no
+/// `NodeKind` painted a *directional* border at
 /// all (`border_top`/`border_bottom` parsed into `ResolvedStyle` but never
 /// consumed — see `mikui_runtime::style`). `border` (all sides) wins
 /// outright over the two directional flags and returns early: the class
@@ -9062,6 +9331,8 @@ pub(crate) struct TextFieldStyleInput<'a> {
     pub viewport_width: f32,
     pub blend_space: BlendSpace,
     pub backdrop: Color,
+    /// The text colour of an ancestor, over the theme's own.
+    pub inherited: Option<Color>,
 }
 
 /// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
@@ -9162,6 +9433,18 @@ pub(crate) fn resolve_text_field_style(
     } else {
         base_style
     };
+    // A class's own colour wins over the inherited one.
+    let base_style = match input
+        .inherited
+        .filter(|_| input.resolved.foreground.is_none())
+    {
+        Some(color) => InputStyle {
+            text_color: color,
+            caret_color: color,
+            ..base_style
+        },
+        None => base_style,
+    };
     if input.disabled {
         let dimmed = InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
@@ -9246,6 +9529,10 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
+            // A grouped editor has the group's colours.
+            inherited: (in_invalid_field(tree, node.id)
+                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
+            .then_some(theme.tokens.destructive),
         },
     );
 
@@ -16664,17 +16951,33 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
 
-        let style = options.theme.retained_slider();
+        // The thumb is the one 12px white quad.
+        let thumb = |scene: &Scene| {
+            let found: Vec<Rect> = scene
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Quad(quad)
+                        if quad.rect.size == Size::new(12.0, 12.0) && quad.stroke.is_some() =>
+                    {
+                        Some(quad.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "one painted thumb");
+            found[0]
+        };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
-        let x_0 = painted_slider_thumb(&out_0.scene, style).origin.x;
+        let x_0 = thumb(&out_0.scene).origin.x;
 
         set_value(core.tree_mut(), slider_id, 10.0);
 
         let (out_10, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 10");
         assert!(
-            painted_slider_thumb(&out_10.scene, style).origin.x > x_0,
+            thumb(&out_10.scene).origin.x == x_0 + 800.0 - 12.0,
             "a second cached walk after set_value(10.0) must repaint the \
              thumb at the new position, not replay a stale frame"
         );
@@ -16841,6 +17144,7 @@ mod tests {
                 .filter(|p| matches!(p, Primitive::Quad(_)))
                 .count()
         };
+        let _lock = crate::transitions::tests::preference();
         for reduced_motion in [false, true] {
             mikui_runtime::set_reduced_motion(reduced_motion);
             let hidden = paint(Some(false), false);
@@ -17009,6 +17313,84 @@ mod tests {
             rect.size.height,
             WgpuTheme::default().tokens.spacing.input_height
         );
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn a_questionnaire_choice_is_boxed_as_on_the_page() {
+        use mikui_core::components::questionnaire::Questionnaire;
+        use mikui_core::headless::questionnaire::{Choice, Item};
+
+        let app =
+            mikui_core::components::Mikui::new().child(Questionnaire::new(vec![Item::new("goal")
+                .label("Goal")
+                .choice(Choice::new("build"))]));
+        let tree = app.tree();
+        let theme = WgpuTheme::default();
+        let fonts = crate::default_fonts();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &fonts.text_system,
+            slug_font_id: Some(fonts.regular),
+            slug_font_id_bold: Some(fonts.bold),
+            slug_font_id_medium: Some(fonts.medium),
+            viewport_width: 640.0,
+        };
+        let layout =
+            mikui_layout::compute_layout(tree, mikui_layout::Size::new(448.0, 600.0), &measure);
+        let choice = tree
+            .nodes()
+            .find(|node| node.class.raw() == mikui_style::questionnaire::OPTION)
+            .unwrap();
+        let outer = layout.get(choice.id).unwrap();
+        let indicator = layout.get(choice.children[0]).unwrap();
+        // Chrome: 44px minimum height, 1px border, 12px and 10px padding.
+        assert_eq!(outer.size.height, 44.0);
+        assert_eq!(indicator.origin.x - outer.origin.x, 13.0);
+        assert_eq!(indicator.origin.y - outer.origin.y, 11.0);
+    }
+
+    #[test]
+    fn a_views_border_line_is_painted_along_its_edge() {
+        let app = CoreMikui::new()
+            .child(mikui_core::components::View::new().class("border-t p-4 bg-muted"));
+        let out = walk(&app);
+        let view = texts_first_node(&app);
+        let rect = out.layouts.iter().find(|l| l.node == view).unwrap().rect;
+        assert!(out.scene.primitives.iter().any(|primitive| matches!(
+            primitive,
+            Primitive::Quad(q) if q.rect == Rect::new(rect.origin, Size::new(rect.size.width, 1.0))
+        )));
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn a_button_is_as_wide_as_in_a_browser() {
+        let theme = WgpuTheme::default();
+        let fonts = crate::default_fonts();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &fonts.text_system,
+            slug_font_id: Some(fonts.regular),
+            slug_font_id_bold: Some(fonts.bold),
+            slug_font_id_medium: Some(fonts.medium),
+            viewport_width: 1024.0,
+        };
+        // Chrome's box of the same default-size button, same font file.
+        for (label, page) in [("Show Dialog", 99.0), ("Sticky Footer", 103.046875)] {
+            let button = mikui_runtime::ButtonProps {
+                label: label.to_owned(),
+                variant: ButtonVariant::Outline,
+                on_press: None,
+                disabled: false,
+                details: Some(Box::new(mikui_runtime::ButtonDetails {
+                    size: Some(mikui_runtime::ButtonSize::Default),
+                    ..Default::default()
+                })),
+            };
+            let measured = measure.measure_button_node(&button, &ResolvedStyle::default(), None);
+            assert_eq!(measured.size.width, page, "{label}");
+        }
     }
 
     /// #437: `WgpuLeafMeasure::measure_text_field`'s content-driven
@@ -21204,12 +21586,13 @@ mod tests {
     #[test]
     fn custom_widget_metrics_reach_retained_layout_and_paint() {
         use crate::theme::FontMetrics;
-        use mikui_core::components::{Badge, BadgeSize, Slider};
+        use mikui_core::components::{Badge, BadgeSize};
 
-        let core = CoreMikui::new()
+        let mut core = CoreMikui::new()
             .child(Button::new("Custom button"))
-            .child(Badge::new("Small badge").size(BadgeSize::Sm))
-            .child(Slider::new());
+            .child(Badge::new("Small badge").size(BadgeSize::Sm));
+        // The theme's slider metrics are those of the hand-pushed node.
+        crate::slider_input::push_custom_slider(&mut core, None, serde_json::json!({}), "");
         let default = walk(&core);
         let mut theme = WgpuTheme::default();
         let spacing = &mut theme.tokens.spacing;
@@ -21267,7 +21650,13 @@ mod tests {
 
     #[test]
     fn oversized_slider_thumb_is_hittable_at_both_vertical_edges() {
-        let core = CoreMikui::new().child(mikui_core::components::Slider::new().value(0.5));
+        let mut core = CoreMikui::new();
+        crate::slider_input::push_custom_slider(
+            &mut core,
+            None,
+            serde_json::json!({"value": 0.5}),
+            "",
+        );
         let default = walk(&core);
         let mut theme = WgpuTheme::default();
         theme.tokens.spacing.slider_thumb_diameter = 32.0;

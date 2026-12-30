@@ -275,6 +275,7 @@ pub(super) fn placed_tree(
     tooltips(tree, walk, root, &mut access);
     panels::panels(app, tree, walk, hits, &mut access, &mut placed);
     painted_nodes(app, tree, walk, hits, &mut access, &mut placed);
+    sliders(tree, &mut access);
 
     let order = app.focus_order();
     for &id in &order {
@@ -287,6 +288,24 @@ pub(super) fn placed_tree(
         );
     }
     (access, placed)
+}
+
+/// What each thumb of a Slider says of its value.
+fn sliders(tree: &AppTree, access: &mut AccessTree) {
+    let thumbs: Vec<_> = access
+        .iter()
+        .filter(|node| node.role == AccessRole::Slider)
+        .filter_map(|node| {
+            Some((
+                node.id,
+                mikui_core::components::slider::thumb(tree, node.id)?,
+            ))
+        })
+        .collect();
+    for (id, thumb) in thumbs {
+        let text = thumb.text.unwrap_or_else(|| thumb.value.to_string());
+        access.set_value(id.into(), text);
+    }
 }
 
 /// The topmost modal panel: the open Dialog or Alert Dialog, the topmost modal

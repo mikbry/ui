@@ -21,6 +21,8 @@ pub const ICON_ACTION_ICON: u32 = 16;
 pub struct InputGroupMetrics {
     /// The group's height, border included.
     pub height: f32,
+    /// The height of a one-line editor in a group with a block add-on.
+    pub stacked_height: f32,
     /// From the group's outer edge to a button at either end.
     pub button_inset: f32,
     /// The editor's inline padding at an edge of the group.
@@ -35,6 +37,7 @@ pub fn metrics(class: &str) -> InputGroupMetrics {
         // `h-8`, `pe-2 me-[-0.3rem]` inside the border, `px-2.5`, `pe-1.5`.
         InputGroupMetrics {
             height: 32.0,
+            stacked_height: 32.0,
             button_inset: 4.2,
             editor_pad: 10.0,
             editor_pad_beside: 6.0,
@@ -42,6 +45,7 @@ pub fn metrics(class: &str) -> InputGroupMetrics {
     } else {
         InputGroupMetrics {
             height: 36.0,
+            stacked_height: 35.0,
             button_inset: 5.8,
             editor_pad: 12.0,
             editor_pad_beside: 8.0,

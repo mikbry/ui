@@ -267,7 +267,8 @@ fn check(case: Case, space: BlendSpace, layers: bool) {
     let primitives = &output.scene.primitives;
     let focused = case.focused && !case.disabled;
     let ringed = case.invalid || focused;
-    let use_layer = case.disabled && (layers || space == BlendSpace::SrgbDirect);
+    // Over an opaque backdrop a linear target takes the colours themselves.
+    let use_layer = case.disabled && space == BlendSpace::SrgbDirect;
     let layer: Vec<_> = primitives
         .iter()
         .filter_map(|p| match p {

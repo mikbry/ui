@@ -46,7 +46,7 @@ async function run() {
     return result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
       ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });

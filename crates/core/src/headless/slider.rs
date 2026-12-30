@@ -5,12 +5,10 @@
 //! [`Slider::value`]) each frame and draws accordingly — this module owns no
 //! pixels.
 
+use super::slider_values::SliderValues;
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::ComponentState;
-
-/// `PageUp` / `PageDown` move this many regular steps at once.
-const PAGE_STEP_FACTOR: f32 = 10.0;
 
 /// State for a slider component.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,35 +97,23 @@ impl Slider {
         self.state.dragging = false;
     }
 
-    /// Clamp to `[min, max]`, then snap to the nearest multiple of `step`
-    /// measured from `min` — snapping from a fixed origin on every call
-    /// (rather than drifting the running value by `+= step`) keeps repeated
-    /// increments exact (e.g. ten 0.1 steps land on exactly 1.0).
-    ///
-    /// `min` and `max` are returned untouched whenever `value` clamps to
-    /// either of them, *before* the step-grid rounding below runs — when
-    /// `step` doesn't evenly divide `max - min` (e.g. `min=0`, `max=10`,
-    /// `step=3`), the nearest grid point short of `max` (`9`) is itself a
-    /// valid, in-range value, so the final `.clamp()` can't catch it; the
-    /// range's own endpoints would otherwise be unreachable via `End` /
-    /// `jump_to_max` or a full-width drag (`set_fraction(1.0)`).
-    fn snap(&self, value: f32) -> f32 {
-        let clamped = value.clamp(self.state.min, self.state.max);
-        if clamped == self.state.min || clamped == self.state.max {
-            return clamped;
-        }
-        if self.state.step <= 0.0 {
-            return clamped;
-        }
-        let steps = ((clamped - self.state.min) / self.state.step).round();
-        (self.state.min + steps * self.state.step).clamp(self.state.min, self.state.max)
+    /// The one-thumb case of [`SliderValues`], which holds the arithmetic.
+    fn model(&self) -> SliderValues {
+        let SliderState {
+            min,
+            max,
+            step,
+            value,
+            ..
+        } = self.state;
+        SliderValues::new(min, max, step, &[value])
     }
 
     pub fn set_value(&mut self, value: f32) {
         if self.state.disabled {
             return;
         }
-        let snapped = self.snap(value);
+        let snapped = self.model().snap(value);
         // Exact comparison, not an epsilon threshold: `snapped` is always
         // the deterministic output of `snap` for the current `state`, so
         // two different step counts are "the same" only when they produce
@@ -152,42 +138,28 @@ impl Slider {
     }
 
     pub fn increment(&mut self) {
-        self.set_value(self.state.value + self.state.step);
+        self.press_key("ArrowRight", false);
     }
 
     pub fn decrement(&mut self) {
-        self.step_back(1.0);
+        self.press_key("ArrowLeft", false);
     }
 
     pub fn page_increment(&mut self) {
-        self.set_value(self.state.value + self.state.step * PAGE_STEP_FACTOR);
+        self.press_key("PageUp", false);
     }
 
     pub fn page_decrement(&mut self) {
-        self.step_back(PAGE_STEP_FACTOR);
+        self.press_key("PageDown", false);
     }
 
-    fn step_back(&mut self, count: f32) {
-        let SliderState {
-            min,
-            max,
-            step,
-            value,
-            ..
-        } = self.state;
-        // Count the short final interval as one stop. Compare the rebuilt
-        // grid value to max so a rounded quotient cannot add a phantom stop.
-        if value == max {
-            let last = ((max - min) / step).floor();
-            let index = if min + last * step < max {
-                last + 1.0
-            } else {
-                last
-            };
-            self.set_value(min + (index - count) * step);
-        } else {
-            self.set_value(value - count * step);
+    fn press_key(&mut self, key: &str, rtl: bool) -> bool {
+        let mut model = self.model();
+        let known = !self.state.disabled && model.key(0, key, rtl);
+        if known {
+            self.set_value(model.values()[0]);
         }
+        known
     }
 
     pub(crate) fn semantics(&self, name: &str) -> mikui_runtime::AccessSemantics {
@@ -206,35 +178,16 @@ impl Slider {
         if self.is_disabled() || !fraction.is_finite() || !width.is_finite() || width <= 0. {
             return false;
         }
-        let travel = width - 2. * inset;
-        self.set_fraction(if travel > 0. {
-            (fraction * width - inset) / travel
-        } else {
-            fraction
-        });
+        self.set_fraction(mikui_runtime::view_geometry::Along::fraction_at(
+            fraction * width,
+            width,
+            2. * inset,
+        ));
         true
     }
 
     pub(crate) fn inline_key(&mut self, key: &str, rtl: bool) -> bool {
-        if self.state.disabled {
-            return false;
-        }
-
-        let key = match (rtl, key) {
-            (true, "ArrowLeft") => "ArrowRight",
-            (true, "ArrowRight") => "ArrowLeft",
-            _ => key,
-        };
-        match key {
-            "ArrowRight" | "ArrowUp" => self.increment(),
-            "ArrowLeft" | "ArrowDown" => self.decrement(),
-            "PageUp" => self.page_increment(),
-            "PageDown" => self.page_decrement(),
-            "Home" => self.jump_to_min(),
-            "End" => self.jump_to_max(),
-            _ => return false,
-        }
-        true
+        self.press_key(key, rtl)
     }
 
     pub fn jump_to_min(&mut self) {
@@ -395,7 +348,7 @@ impl SliderBuilder {
             on_change: self.on_change,
         };
         // Snap the initial value without firing `on_change` for it.
-        slider.state.value = slider.snap(self.value);
+        slider.state.value = slider.model().snap(self.value);
         slider
     }
 }

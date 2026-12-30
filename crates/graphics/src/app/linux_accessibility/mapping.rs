@@ -55,6 +55,7 @@ pub(super) enum Role {
     Image,
     Entry,
     PasswordText,
+    Slider,
 }
 
 /// States and interfaces that only some objects have, as the bits `bridge.c`
@@ -354,6 +355,7 @@ fn role(control: Control) -> Role {
         Control::Button => Role::Button,
         Control::Hyperlink => Role::Link,
         Control::ProgressBar => Role::ProgressBar,
+        Control::Slider => Role::Slider,
         Control::Menu => Role::Menu,
         Control::MenuBar => Role::MenuBar,
         Control::MenuItem => Role::MenuItem,

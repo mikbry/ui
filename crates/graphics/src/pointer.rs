@@ -2346,11 +2346,15 @@ mod tests {
 
     #[test]
     fn dispatch_custom_click_sets_a_sliders_value_from_the_cursor_position() {
-        use mikui_core::components::{Mikui as CoreMikui, Slider};
+        use mikui_core::components::Mikui as CoreMikui;
 
-        let mut app = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let id = root.children[0];
+        let mut app = CoreMikui::new();
+        let id = crate::slider_input::push_custom_slider(
+            &mut app,
+            None,
+            serde_json::json!({"max": 10.0, "step": 1.0}),
+            "",
+        );
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 24.0));
 
         let result = dispatch_custom_click(app.tree_mut(), id, rect, Point::new(150.0, 12.0));
@@ -2373,11 +2377,15 @@ mod tests {
 
     #[test]
     fn cursor_for_hit_shows_pointer_over_a_slider_despite_no_fixed_action() {
-        use mikui_core::components::{Mikui as CoreMikui, Slider};
+        use mikui_core::components::Mikui as CoreMikui;
 
-        let app = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(5.0));
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let id = root.children[0];
+        let mut app = CoreMikui::new();
+        let id = crate::slider_input::push_custom_slider(
+            &mut app,
+            None,
+            serde_json::json!({"max": 10.0, "value": 5.0}),
+            "",
+        );
         let hits = vec![entry(0.0, 0.0, 200.0, 24.0, 0)]
             .into_iter()
             .map(|mut e| {

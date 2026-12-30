@@ -48,7 +48,7 @@ await mkdir(generated, { recursive: true });
 const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
 const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 let stderr = '', failure, ws;
-const child = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...(process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean), 'about:blank']);
+const child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...(process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean), 'about:blank']);
 child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
 child.on('error', error => { failure = error; });
 child.on('exit', (code, signal) => { failure = new Error(`Chrome exited: ${code ?? signal}\n${stderr}`); });

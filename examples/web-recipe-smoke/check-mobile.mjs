@@ -48,7 +48,7 @@ async function run(profile, noViewport = false) {
     return result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });
     let launchError;

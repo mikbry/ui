@@ -28,11 +28,14 @@
 //! `mikui_core::headless::Slider`'s own entry points instead — there is no
 //! "is this grid even?" question left to answer wrong.
 //!
+//! A `Slider` is now elements with a range input in each thumb, which follows
+//! the same rules. A hand-pushed `"slider"` node keeps the input above.
+//!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{Mikui as CoreMikui, Slider};
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_core::components::{slider, Mikui as CoreMikui, Slider};
+use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use std::cell::RefCell;
@@ -73,12 +76,8 @@ fn mount_slider(slider: Slider) -> (web_sys::HtmlInputElement, Rc<RefCell<AppTre
 }
 
 fn tree_value(tree: &Rc<RefCell<AppTree>>, id: NodeId) -> f64 {
-    let tree = tree.borrow();
-    let node = tree.get(id).expect("node still in the tree");
-    let NodeKind::Custom { props, .. } = &node.kind else {
-        panic!("expected a Custom node")
-    };
-    props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0)
+    let found = slider::read(&tree.borrow(), id).expect("a slider");
+    f64::from(found.values[0])
 }
 
 #[wasm_bindgen_test]
@@ -215,4 +214,34 @@ fn pressing_end_on_an_off_grid_max_actually_reaches_it() {
          itself"
     );
     assert_eq!(input.value_as_number(), 10.0);
+}
+
+#[wasm_bindgen_test]
+fn a_hand_pushed_slider_node_keeps_its_native_input() {
+    let mut tree = AppTree::new();
+    let props = serde_json::json!({"min": 0.0, "max": 10.0, "step": 3.0, "value": 10.0});
+    let root = tree.root();
+    let id = tree.push_custom(root, "slider", props, "").unwrap();
+    let tree = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &tree.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &tree,
+    )
+    .expect("render_tree");
+    let input = wrapper
+        .first_element_child()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .expect("the node is the input itself");
+
+    assert_eq!(input.value_as_number(), 10.0);
+    assert_eq!(input.step(), "any");
+    input.set_value("4.4");
+    input
+        .dispatch_event(&web_sys::Event::new("input").unwrap())
+        .unwrap();
+    assert_eq!(slider::read(&tree.borrow(), id).unwrap().values, [3.0]);
 }

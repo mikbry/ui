@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {CANVAS_API} from './canvas-paint.mjs';
+import {CANVAS_API, CANVAS_STILL} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 import {changeLanguage} from './language-picker.mjs';
 
@@ -107,6 +107,7 @@ function tools(cdp, side) {
   async function settled(id) {
     await delay(100);
     await read('Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))).then(() => 1)');
+    if (canvas) await read(CANVAS_STILL);
     const still = async () => {
       let last;
       for (let attempt = 0; attempt < 30; attempt++) {

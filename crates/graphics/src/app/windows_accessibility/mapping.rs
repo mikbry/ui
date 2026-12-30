@@ -14,6 +14,7 @@ fn role_of(control: Control) -> Role {
         Control::Button => Role::Button,
         Control::Hyperlink => Role::Link,
         Control::ProgressBar => Role::ProgressIndicator,
+        Control::Slider => Role::Slider,
         Control::Group => Role::Group,
         Control::Menu => Role::Menu,
         Control::MenuBar => Role::MenuBar,

@@ -33,14 +33,19 @@ pub(super) fn layout(
     width: f32,
 ) -> ComputedNode {
     let ids = visible_children(tree, measure, viewport, node);
+    let group = tree.get(node.parent.unwrap()).unwrap();
+    // With a block add-on the group is a column, and its editor is shorter.
+    let stacked = group.children.iter().any(|id| {
+        tree.get(*id).is_some_and(|row| {
+            let class = row.class.raw();
+            class.starts_with("input-group-start ") || class.starts_with("input-group-end ")
+        })
+    });
     let mut children = Vec::with_capacity(ids.len());
     let mut spacers = Vec::with_capacity(ids.len());
     let mut editor = None;
     let mut used = 0.0;
-    let metrics = node.parent.and_then(|group| tree.get(group)).map_or_else(
-        || mikui_style::input_group::metrics(""),
-        |group| mikui_style::input_group::metrics(group.class.raw()),
-    );
+    let metrics = mikui_style::input_group::metrics(group.class.raw());
     for id in ids {
         let child = tree.get(id).expect("visible child");
         let spacer = tree
@@ -106,6 +111,7 @@ pub(super) fn layout(
                             })
                             .unwrap_or((rows * leading + 24.0).max(64.0))
                     }
+                    _ if stacked => metrics.stacked_height,
                     _ => metrics.height,
                 };
                 ComputedNode::leaf(Size::new(0.0, h))
@@ -185,26 +191,20 @@ pub(super) fn layout(
         8.0,
     );
     let (top, bottom) = if node.class.raw().starts_with("input-group-start ") {
-        (13.0, 6.0)
+        (8.0, 6.0)
     } else if node.class.raw().starts_with("input-group-end ") {
-        (6.0, 13.0)
-    } else if height > metrics.height {
-        let group = tree.get(node.parent.unwrap()).unwrap();
-        (
-            if group.children.first() == Some(&node.id) {
-                1.0
-            } else {
-                0.0
-            },
-            if group.children.last() == Some(&node.id) {
-                1.0
-            } else {
-                0.0
-            },
-        )
+        (6.0, 8.0)
     } else {
         (0.0, 0.0)
     };
+    // The group's border lies outside its first and last row.
+    let (first, last) = (
+        group.children.first() == Some(&node.id),
+        group.children.last() == Some(&node.id),
+    );
+    let inset = stacked || height > metrics.height;
+    let top = top + if inset && first { 1.0 } else { 0.0 };
+    let bottom = bottom + if inset && last { 1.0 } else { 0.0 };
     for ((_, origin, child), item) in children.iter_mut().zip(items) {
         *origin = Point::new(left + item.rect.origin.x, top + item.rect.origin.y);
         child.size = item.rect.size;

@@ -34,6 +34,14 @@
       @keyframes sink { to { opacity: 0; } }
       .sheet[data-way=down] { --from: -6px; }
       .sheet[data-way=up] { --from: 6px; }
+      .gauge { position: relative; background: var(--wash); }
+      .gauge[data-way=flat] { height: 4px; }
+      .gauge[data-way=tall] { width: 4px; height: 100%; }
+      .knob { width: 12px; height: 12px; background: #fff; }
+      .knob:hover, .knob:active { box-shadow: 0 0 0 3px var(--wash); }
+      .knob:focus-visible { box-shadow: 0 0 0 4px var(--ink); }
+      .knob.seen:focus-within { box-shadow: 0 0 0 4px var(--ink); }
+      .knob input { position: fixed; opacity: 0; width: 1px; height: 1px; }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -75,6 +83,35 @@
         // After the press has moved the focus.
         setTimeout(() => light(rows[0]))
       })
+      // A knob that a held pointer drags along its bar, and the knobs placed
+      // where the address says.
+      addEventListener("DOMContentLoaded", () => {
+        for (const knob of document.querySelectorAll(".knob")) {
+          const bar = knob.parentElement
+          const side = bar.dataset.way === "tall" ? "top" : "left"
+          const place = share => {
+            knob.style.cssText = `position: absolute; ${side}: ${share}%`
+            knob.firstElementChild.setAttribute("value", share)
+          }
+          place(Number(query.get("at") ?? 50))
+          // How far into the knob it was taken.
+          let grab = 0
+          // No pointer capture: it would move the hover from the knob to the bar.
+          knob.addEventListener("pointerdown", event => {
+            event.preventDefault()
+            const taken = knob.getBoundingClientRect()
+            grab = side === "top" ? event.clientY - taken.top : event.clientX - taken.left
+            const move = event => {
+              const box = bar.getBoundingClientRect()
+              const share = side === "top" ? (event.clientY - grab - box.top) / box.height
+                : (event.clientX - grab - box.left) / box.width
+              place(Math.round(share * 100))
+            }
+            addEventListener("pointermove", move)
+            addEventListener("pointerup", () => removeEventListener("pointermove", move), { once: true })
+          })
+        }
+      })
     </script>
   </head>
   <body>
@@ -89,5 +126,9 @@
       <input class="dial" type="checkbox" id="dial-big-false" data-size="big">
       <input class="dial" type="checkbox" id="dial-big-true" data-size="big" checked>
     </div>
+    <div data-gauge="flat" style="width: 200px; padding: 20px 0"><div class="gauge" data-way="flat"><div class="knob"><input type="range"></div></div></div>
+    <div data-gauge="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob"><input type="range"></div></div></div>
+    <div data-seen="flat" style="width: 200px; padding: 20px 0"><div class="gauge" data-way="flat"><div class="knob seen"><input type="range"></div></div></div>
+    <div data-seen="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob seen"><input type="range"></div></div></div>
   </body>
 </html>

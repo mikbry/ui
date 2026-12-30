@@ -4,14 +4,14 @@
     "renderers": ["dom", "webgpu"],
     "panel": true,
     "unhovered": {"disabled": "true"},
-    "node": "{size}-{value}-{disabled}-{invalid}",
+    "node": "{size}-{value}-{disabled}-{invalid}-{field}",
     "shapes": {"select-trigger/root": 0, "select-trigger/value": "content", "select-trigger/icon": "content"},
     "points": {"inside the start edge": [0, 0.5, 4, 0], "inside the end edge": [1, 0.5, -4, 0], "the ring": [0, 0.5, -1.5, 0], "the background": [0, 0.5, -8, 0]},
     "content": {
       "select-trigger/value": {"reference": "{specimen} [data-slot=select-value]", "text": {"axis": "value", "chosen": "Banana", "placeholder": "Choose one"}}
     }
   },
-  "specimen": "[data-trigger-size={size}][data-trigger-value={value}][data-trigger-disabled={disabled}][data-trigger-invalid={invalid}]",
+  "specimen": "[data-trigger-size={size}][data-trigger-value={value}][data-trigger-disabled={disabled}][data-trigger-invalid={invalid}][data-trigger-field={field}]",
   "axes": {
     "size": [
       "default",
@@ -32,6 +32,10 @@
     "expanded": [
       "false",
       "true"
+    ],
+    "field": [
+      "false",
+      "true"
     ]
   },
   "states": [
@@ -43,6 +47,10 @@
     "pressed": "the list opens on the press, so a held trigger is an open one: its own style then is the expanded one"
   },
   "unreachable": [
+    {
+      "field": "true",
+      "invalid": "false"
+    },
     {
       "state": "focus",
       "disabled": "true"
@@ -113,6 +121,7 @@
         "disabled",
         "invalid",
         "expanded",
+        "field",
         "focus",
         "hover"
       ]
@@ -129,6 +138,7 @@
         "disabled",
         "invalid",
         "expanded",
+        "field",
         "focus",
         "hover"
       ],
@@ -152,6 +162,9 @@
     },
     "expanded": {
       "true": "[aria-expanded=true]"
+    },
+    "field": {
+      "true": ":is([data-slot=field][data-invalid] *)"
     },
     "focus": {
       "true": ":focus-visible"

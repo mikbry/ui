@@ -1,0 +1,261 @@
+{
+  "page": "slider-placed",
+  "theme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "query": [
+    "values",
+    "min",
+    "max",
+    "step",
+    "orientation",
+    "width",
+    "height"
+  ],
+  "inputs": [
+    {
+      "values": [
+        "0",
+        "37",
+        "100",
+        "0,100",
+        "25,75",
+        "50,50",
+        "0,0",
+        "100,100",
+        "10,20,70"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "width": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "0",
+        "37",
+        "100",
+        "0,100",
+        "25,75",
+        "50,50",
+        "0,0",
+        "100,100",
+        "10,20,70"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "height": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "33",
+        "12,88"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "10"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "width": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "33",
+        "12,88"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "100"
+      ],
+      "step": [
+        "10"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "height": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "-50",
+        "0",
+        "50",
+        "-20,30"
+      ],
+      "min": [
+        "-50"
+      ],
+      "max": [
+        "50"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "width": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "-50",
+        "0",
+        "50",
+        "-20,30"
+      ],
+      "min": [
+        "-50"
+      ],
+      "max": [
+        "50"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "height": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "0.3,0.7"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "1"
+      ],
+      "step": [
+        "0.1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "width": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "0.3,0.7"
+      ],
+      "min": [
+        "0"
+      ],
+      "max": [
+        "1"
+      ],
+      "step": [
+        "0.1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "height": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "13"
+      ],
+      "min": [
+        "10"
+      ],
+      "max": [
+        "20"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "horizontal"
+      ],
+      "width": [
+        "320",
+        "200"
+      ]
+    },
+    {
+      "values": [
+        "13"
+      ],
+      "min": [
+        "10"
+      ],
+      "max": [
+        "20"
+      ],
+      "step": [
+        "1"
+      ],
+      "orientation": [
+        "vertical"
+      ],
+      "height": [
+        "320",
+        "200"
+      ]
+    }
+  ],
+  "parts": {
+    "control": "[data-placed] [data-slot=slider] > :first-child",
+    "track": "[data-placed] [data-slot=slider-track]",
+    "range": "[data-placed] [data-slot=slider-range]",
+    "thumbs": [
+      "[data-placed] [data-slot=slider-thumb]"
+    ]
+  }
+}

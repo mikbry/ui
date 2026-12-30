@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -154,6 +154,9 @@ impl<'a> Fragment<'a> {
     }
 }
 
+/// The characters of a ligature, and one of them as a glyph of its own.
+type Letter = (Range<usize>, [(usize, LayoutGlyph); 1]);
+
 /// One stream of styled advances, with the provider's routed runs retained
 /// so paint uses the same glyphs and metrics as measurement. The bitmap and
 /// SFNT providers supply one glyph per displayed scalar; text laid out in
@@ -166,6 +169,9 @@ pub(crate) struct PreparedRichText {
     /// `(first character, one past the last, level)` of the clusters that the
     /// text system reported, in source order. Empty for text it did not.
     grouped: Vec<(usize, usize, u8)>,
+    /// For each character of a ligature, the ligature's characters and the
+    /// glyph the character has when a line break cuts it.
+    letters: HashMap<usize, Letter>,
     /// Characters before which the system lets a line break.
     breaks: HashSet<usize>,
     /// Of the whole source, when the text system reported clusters.
@@ -216,6 +222,7 @@ impl PreparedRichText {
             glyphs: vec![Vec::new(); chars.len()],
             chars,
             grouped: Vec::new(),
+            letters: HashMap::new(),
             breaks: HashSet::new(),
             bidi: None,
             text: text.as_str().to_owned(),
@@ -320,6 +327,7 @@ impl PreparedRichText {
                 );
             }
         }
+        prepared.keep_letters(system);
         if !prepared.grouped.is_empty() {
             prepared.bidi = Some(BidiInfo::new(source, BaseDirection::Auto));
             // Asked of whole paragraphs: a style does not end a word.
@@ -404,6 +412,46 @@ impl PreparedRichText {
             for (_, glyph) in glyphs {
                 glyph.x_px -= left;
             }
+        }
+    }
+
+    /// A ligature reaches here as one drawn glyph followed by a blank one for
+    /// each further character; keep what its letters are on their own.
+    fn keep_letters(&mut self, system: &dyn TextSystem) {
+        let mut start = 0;
+        while start < self.chars.len() {
+            let mut end = start + 1;
+            let [(index, first)] = self.glyphs[start][..] else {
+                start = end;
+                continue;
+            };
+            let run = &self.runs[index].0;
+            let Some(face) = system.sfnt_face(run.font_id) else {
+                start = end;
+                continue;
+            };
+            let blank = face.glyph_index(' ').map(u32::from);
+            let is_blank = |glyph: &LayoutGlyph| Some(glyph.glyph_id) == blank;
+            while !is_blank(&first)
+                && end < self.chars.len()
+                && !self.chars[end].is_whitespace()
+                && matches!(self.glyphs[end][..], [(at, glyph)] if at == index && is_blank(&glyph))
+            {
+                end += 1;
+            }
+            if end - start > 1 {
+                let scale = run.font_size_px / f32::from(face.units_per_em());
+                for at in start..end {
+                    let (_, mut glyph) = self.glyphs[at][0];
+                    let Some(id) = face.glyph_index(self.chars[at]) else {
+                        continue;
+                    };
+                    glyph.glyph_id = u32::from(id);
+                    glyph.x_advance_px = f32::from(face.advance_width(id)) * scale;
+                    self.letters.insert(at, (start..end, [(index, glyph)]));
+                }
+            }
+            start = end;
         }
     }
 
@@ -554,9 +602,17 @@ impl PreparedRichText {
             clusters: self.text_clusters(),
         };
         for line in lines {
+            let glyphs_of = |at: usize| match self.letters.get(&at) {
+                Some((whole, letter))
+                    if !(line.contains(&whole.start) && line.contains(&(whole.end - 1))) =>
+                {
+                    &letter[..]
+                }
+                _ => &self.glyphs[at][..],
+            };
             let mut extents = self.base_line;
             let mut line_width = 0.0;
-            for (index, glyph) in line.iter().flat_map(|&at| &self.glyphs[at]) {
+            for (index, glyph) in line.iter().flat_map(|&at| glyphs_of(at)) {
                 let (_, run_extents) = &self.runs[*index];
                 extents.above = extents.above.max(run_extents.above);
                 extents.below = extents.below.max(run_extents.below);
@@ -570,10 +626,10 @@ impl PreparedRichText {
             };
             let baseline = layout.height + extents.above;
             let mut current = None;
-            for at in line {
+            for &at in &line {
                 // Where this cluster starts; its glyphs are placed from here.
                 let left = pen;
-                for &(index, mut glyph) in &self.glyphs[at] {
+                for &(index, mut glyph) in glyphs_of(at) {
                     if current != Some(index) {
                         let mut run = self.runs[index].0.clone();
                         run.origin_x_px = left + glyph.x_px;
@@ -625,5 +681,46 @@ mod medium_tests {
             .map(|run| run.font_id)
             .collect();
         assert_eq!(used, [fonts.regular, fonts.medium, fonts.regular]);
+    }
+}
+
+#[cfg(all(test, feature = "slug"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_break_inside_a_ligature_goes_back_to_its_letters() {
+        let fonts = crate::default_fonts();
+        let faces = TextFaces {
+            regular: Some(fonts.regular),
+            bold: Some(fonts.bold),
+            medium: Some(fonts.medium),
+        };
+        let face = fonts.text_system.sfnt_face(fonts.medium).unwrap();
+        let glyph = |c| u32::from(face.glyph_index(c).unwrap());
+        for markup in ["ft", "<b>a</b>ft"] {
+            let text = RichText::from_markup(markup);
+            let layout = PreparedRichText::new(
+                &text,
+                &fonts.text_system,
+                faces,
+                FontWeight::Medium,
+                14.0,
+                20.0,
+            )
+            .layout(Some(5.0), TextAlign::Start);
+            let glyphs: Vec<_> = layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|g| (g.glyph_id, g.x_advance_px))
+                .collect();
+            let letter = |c| {
+                let id = glyph(c);
+                let advance = f32::from(face.advance_width(id as u16));
+                (id, advance * (14.0 / f32::from(face.units_per_em())))
+            };
+            assert_eq!(glyphs[glyphs.len() - 2..], [letter('f'), letter('t')]);
+        }
     }
 }

@@ -700,6 +700,7 @@ fn vector_path_bounds(path: &mikui_graphics::PlacedVectorPath) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mikui_core::components::slider;
     use mikui_graphics::{pointer::hit_test, Point};
     use std::cell::Cell;
     use std::collections::HashSet;
@@ -2180,27 +2181,41 @@ mod tests {
                 assert!(app.update_frame());
             }
             assert!(app.focus_node(catalogue.preview.unwrap().1));
-            let sliders: Vec<_> = app
-                .hit_test_entries()
-                .iter()
-                .filter(|hit| hit.value_rect.is_some())
-                .cloned()
-                .collect();
+            // Each thumb is its own target, on its Slider's control.
+            let targets = |part| -> Vec<_> {
+                let core = app.core().unwrap().borrow();
+                app.hit_test_entries()
+                    .iter()
+                    .filter(|hit| slider::part(core.tree(), hit.node) == Some(part))
+                    .cloned()
+                    .collect()
+            };
+            let controls = targets(slider::SliderPart::Control);
+            // A disabled Slider's track takes no press.
+            assert_eq!(controls.len(), 1, "{width}: {controls:?}");
+            for hit in &controls {
+                let clip = hit.clip_rect.expect("preview clip");
+                assert_eq!(hit.rect.intersect(clip), hit.rect, "{width}: {hit:?}");
+                assert!(hit.rect.size.width > 90.0, "{width}: {hit:?}");
+            }
+            let sliders = targets(slider::SliderPart::Thumb);
             assert_eq!(sliders.len(), 2, "{width}: {sliders:?}");
             for (index, hit) in sliders.iter().enumerate() {
                 let rect = hit.rect;
                 let clip = hit.clip_rect.expect("preview clip");
-                assert_eq!(rect.intersect(clip), rect, "{width}: {hit:?}");
+                let seen = rect.intersect(clip).size;
+                assert!(
+                    (seen.width - rect.size.width).abs() < 0.01
+                        && (seen.height - rect.size.height).abs() < 0.01,
+                    "{width}: {hit:?}"
+                );
                 assert!(rect.origin.x > 0.0 && rect.width_end() < width as f32);
                 if width < 640 {
                     assert!(rect.origin.y >= 128.0);
                 } else {
                     assert!(rect.origin.x > 224.0);
                 }
-                assert!(
-                    rect.size.width > 90.0 && rect.height_end() < 240.0,
-                    "{width}: {hit:?}"
-                );
+                assert!(rect.height_end() < 240.0, "{width}: {hit:?}");
                 assert_eq!(hit.disabled, index == 1);
                 assert_eq!(
                     hit_test(app.hit_test_entries(), rect.center()).map(|h| h.node),

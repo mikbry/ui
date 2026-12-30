@@ -1197,7 +1197,8 @@ jobs:
         part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     # The software adapter draws a whole page for every state: 11 to 26 minutes,
-    # by the machine. Part 5 has little to compare, so it also has the tests.
+    # by the machine. Part 5 also has the tests, and the reference is measured
+    # twice a few specs to a part, so that the parts take about the same time.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -1218,7 +1219,6 @@ jobs:
       # Not against the stored file, which another Chrome version may have
       # written.
       - name: Measuring the reference twice gives the same file
-        if: matrix.part == 5
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: |
@@ -1227,6 +1227,15 @@ jobs:
           for spec in */*.spec.json; do
             system="${spec%/*}"
             component="$(basename "$spec" .spec.json)"
+            # A spec that is not named here is measured in part 5.
+            case "$component" in
+              select-list) part=1 ;;
+              slider | switch) part=2 ;;
+              select-motion) part=3 ;;
+              select-trigger) part=4 ;;
+              *) part=5 ;;
+            esac
+            [ "$part" = "${{ matrix.part }}" ] || continue
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
           done

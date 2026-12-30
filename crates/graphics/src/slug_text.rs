@@ -296,6 +296,10 @@ fn place_slug_run_in(
                     rotation: 0.0,
                 });
             }
+            // A later character of a ligature has no outline, and the bitmap
+            // lane would draw the character itself.
+            None if !glyph.fallback_char.is_some_and(char::is_whitespace)
+                && sfnt_face.is_some_and(|face| is_blank(face, glyph.glyph_id)) => {}
             // Extraction failed: degrade this one glyph to the bitmap lane
             // (#171 acceptance: fallible per-glyph fallback) instead of
             // dropping it.
@@ -312,6 +316,13 @@ fn place_slug_run_in(
         }
     }
     result
+}
+
+fn is_blank(face: &mikui_text::SfntFace, glyph_id: u32) -> bool {
+    u16::try_from(glyph_id)
+        .ok()
+        .and_then(|id| face.glyph_outline(id).ok())
+        .is_some_and(|outline| outline.commands.is_empty())
 }
 
 /// What there is to draw for a glyph of a face without an SFNT file.
@@ -1348,7 +1359,8 @@ mod tests {
                     .map(|g| g.cluster)
                     .collect::<Vec<_>>()
             );
-            assert_eq!(result.glyphs.len(), run.glyphs.len());
+            // The second `t` of the `tt` ligature has no ink of its own.
+            assert_eq!(result.glyphs.len(), run.glyphs.len() - 1);
         }
     }
 
