@@ -80,6 +80,8 @@ pub mod app;
 pub mod appkit;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub mod appkit_host;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub mod appkit_platform;
 pub mod bridge;
 pub mod components;
 // A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
@@ -118,6 +120,8 @@ pub mod render;
 pub mod render_command;
 pub mod renderer;
 pub mod scroll;
+#[doc(hidden)]
+pub mod scroll_input;
 #[doc(hidden)]
 pub mod select_host;
 pub mod sheet;
@@ -169,6 +173,8 @@ mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
 mod text_selection;
+#[cfg(native_shell)]
+mod turns;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
@@ -249,7 +255,8 @@ pub use walker::view_rounded_clip;
 pub use walker::{
     painted_rect, preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
     walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,
-    walk_app_tree_windowed_with_presentation, windowed_tab_gaps, Composing, TextViewport,
+    walk_app_tree_windowed_with_presentation, walk_app_tree_windowed_with_scroll_x,
+    windowed_tab_gaps, Composing, TextViewport,
 };
 
 pub use walker::{

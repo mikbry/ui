@@ -33,8 +33,6 @@ export const KNOWN_GAPS = {
     "mikui text-field focus recipe keeps a transparent 2px outline (forced-colors fallback); pinned shadcn uses outline-style none. Invisible except in forced-colors mode (#276 re-audit).",
   "input-focus-target/outlineWidth":
     "mikui text-field focus recipe keeps a transparent 2px outline (forced-colors fallback); pinned shadcn uses outline-style none. Invisible except in forced-colors mode (#276 re-audit).",
-  "scroll-item (representative)/bounds.width":
-    "Native scrollbar gutter, not a text advance: the pinned Radix viewport hides its scrollbar (scrollbar-width: none, ::-webkit-scrollbar display: none) and overlays a custom track, so the row fills the 318px content box; mikui's `.scroll-area` keeps the browser's native overflow-y: auto scrollbar (#328/#395), which on classic-scrollbar platforms (Linux; hosted job 152932038251 ran Chrome 158.0.8127.88) takes a 10px gutter (308px) and on macOS overlay scrollbars takes none (318px). Known only at exactly 308px vs 318px (KNOWN_GAP_VALUE_SCOPES) and tolerated absent only on darwin (PLATFORM_ABSENT_GAPS); a real fix is a production ScrollArea decision (#276 re-audit).",
   // Forced-colors outline rows of the #1150 Input Group production change: the textarea and disabled
   // editors keep a transparent 2px outline. Known only at the values in OUTLINE_SCOPE below.
   "input-group-textarea-control/outlineStyle":
@@ -72,9 +70,6 @@ export const KNOWN_GAPS = {
 export const PLATFORM_ABSENT_GAPS = {
   'input-group-textarea-control/bounds.height': ['linux'],
   'input-group-textarea-control/height': ['linux'],
-  // Overlay scrollbars on macOS take no layout space, so the native-scrollbar gutter gap does not exist there
-  // (measured 318px vs 318px in all twelve combos); Linux must reproduce it (stale-checked there).
-  'scroll-item (representative)/bounds.width': ['darwin'],
 };
 
 /**
@@ -135,8 +130,4 @@ export const KNOWN_GAP_VALUE_SCOPES = {
   ...Object.fromEntries(
     OUTLINE_GAP_KEYS.map((key) => [key, { ...OUTLINE_SCOPE[key.split('/')[1]] }]),
   ),
-  // #276: the scrollbar-gutter gap is known only at the values measured on the hosted Linux run (job 152932038251:
-  // 308px vs 318px in all twelve combos). Any other pair, including a different gutter width or a text-advance
-  // difference, is an unknown mismatch, never this gap.
-  'scroll-item (representative)/bounds.width': { mikui: ['308px'], shadcn: ['318px'] },
 };

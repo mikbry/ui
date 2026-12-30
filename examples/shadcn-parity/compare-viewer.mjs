@@ -692,7 +692,7 @@ async function captureStates(context, pane, whole, targets, reference, wanted, b
 /** Whether the control opens its panel at the pointer, with the right button. */
 const atPointer = (component, control) => component === 'context-menu' || Boolean(control.slot?.includes('context-menu'));
 
-async function openControl(pane, component, control, rest) {
+export async function openControl(pane, component, control, rest) {
   const { page } = pane;
   const { x, y } = centre(control);
   // A hover card opens under the pointer, late.
@@ -706,8 +706,12 @@ async function openControl(pane, component, control, rest) {
   await mouse(page, 'mouseMoved', x, y);
   const right = atPointer(component, control);
   const button = right ? 'right' : 'left';
-  await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
-  await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
+  // Both are sent at once: a busy run would make a long press of it, and a Select, whose list
+  // opens under the pointer, takes a release after 400 ms as a choice and closes.
+  await Promise.all([
+    mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 }),
+    mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 }),
+  ]);
   await sleep(150);
 }
 

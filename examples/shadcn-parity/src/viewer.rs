@@ -81,6 +81,7 @@ pub(super) fn content(id: &str) -> View {
         "dialog" => return super::viewer_dialog::examples(),
         "date-picker" => return super::viewer_date_picker::examples(),
         "scroll-area" => return super::viewer_scroll_area::examples(),
+        "scroll-area-specimens" => return super::viewer_scroll_area_specimens::examples(),
         "select" => return super::viewer_select::examples(),
         "select-specimens" => return super::viewer_select_specimens::examples(),
         "select-placed" => return super::viewer_select_specimens::placed_example(),

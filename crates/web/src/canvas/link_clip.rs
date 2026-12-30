@@ -4,7 +4,7 @@ use mikui_graphics::{CornerRadii, HitTestEntry, Point, Rect};
 
 pub(super) type Polygon = Vec<Point>;
 
-fn rectangle(bounds: Rect) -> Polygon {
+pub(super) fn rectangle(bounds: Rect) -> Polygon {
     vec![
         bounds.origin,
         Point::new(bounds.width_end(), bounds.origin.y),

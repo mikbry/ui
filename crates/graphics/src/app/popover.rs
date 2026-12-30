@@ -129,14 +129,11 @@ mod tests {
             viewport.rect.size.height,
         );
         assert!(state.is_scrollable());
-        let thumb = crate::components::scroll_area_regions(
-            viewport.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            viewport.corner_radius,
-            &state,
-            app.theme.scrollbar().min_thumb_len,
-        )
-        .thumb_rect;
+        let thumb =
+            crate::components::AreaBar::of(app.core.as_ref().unwrap().borrow().tree(), page)
+                .lay(viewport, &state, app.theme.scrollbar().min_thumb_len)
+                .regions
+                .thumb_rect;
         let point = thumb.intersect(hit.rect).center();
         assert!(
             crate::types::rect_contains(thumb, point)

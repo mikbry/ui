@@ -1882,3 +1882,35 @@ fn every_overlay_form_is_published_as_the_shared_tree_holds_it() {
     });
     assert!(forms > 25, "{forms}");
 }
+
+#[test]
+fn a_named_scroll_area_is_one_group_and_its_bars_are_none() {
+    let plan = |label: Option<&str>| {
+        let mut area = ScrollArea::new().class("h-48 w-48").horizontal_scrollbar();
+        if let Some(label) = label {
+            area = area.label(label);
+        }
+        for index in 0..30 {
+            area = area.child(Text::new(format!("Line {index}")));
+        }
+        first(&app(area))
+    };
+    let unnamed = plan(None);
+    let named = plan(Some("Release notes"));
+    assert_eq!(named.nodes.len(), unnamed.nodes.len() + 1);
+    let groups: Vec<_> = named
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.role, AccessibilityRole::Group))
+        .collect();
+    let [group] = groups[..] else {
+        panic!("not one group: {:?}", named.nodes);
+    };
+    assert_eq!(group.name.as_deref(), Some("Release notes"));
+    let line = named
+        .nodes
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Line 0"))
+        .unwrap();
+    assert_eq!(line.parent, Some(group.id));
+}

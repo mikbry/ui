@@ -253,6 +253,8 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-surface.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs
 run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
@@ -510,6 +512,7 @@ check questionnaire: node verify-questionnaire.mjs [webgpu]
 check radio-group: node verify-radio-group.mjs [webgpu]
 check resizable: node verify-resizable.mjs [webgpu]
 check scroll-area: node verify-scroll-area.mjs [webgpu]
+check scroll-area-bars: node verify-scroll-area-bars.mjs [webgpu-pointer]
 check select: node verify-select.mjs [webgpu]
 check select-behaviour: node verify-select-behaviour.mjs [webgpu]
 check select-behaviour-canvas: node verify-select-behaviour.mjs webgpu [webgpu]

@@ -7,6 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
+use crate::render::scroll_area::children_holder;
 use crate::render::{ComboboxProjection, Composer, NativeCheckbox, NativeEditor, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_core::components::{
@@ -1294,9 +1295,10 @@ impl DomMount {
                     self.dom.wrapper.is_connected() && self.dom.wrapper.contains(Some(element))
                 })
                 .ok_or(DomUpdateError::StaleBinding(id))?;
-            if node.parent.is_some_and(|parent| {
-                element.parent_element().as_ref() != targets.nodes.get(&parent)
-            }) {
+            if node
+                .parent
+                .is_some_and(|parent| !is_child(element, &targets, parent))
+            {
                 return Err(DomUpdateError::StaleBinding(id));
             }
             if id != target {
@@ -1366,7 +1368,7 @@ impl DomMount {
                 return Err(DomUpdateError::InvalidKeys);
             }
         }
-        let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
+        let parent_element = children_holder(&self.dom.targets.borrow().nodes[&parent]);
         let anchor = before.map(|id| self.dom.targets.borrow().nodes[&id].clone());
         let selection = SelectionEndpoints::capture(&parent_element)?;
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
@@ -1487,7 +1489,7 @@ impl DomMount {
             .filter_map(|id| tree.actions().get(id).cloned())
             .collect();
         let element = self.dom.targets.borrow().nodes[&child].clone();
-        let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
+        let parent_element = children_holder(&self.dom.targets.borrow().nodes[&parent]);
         // Controls keep association lists such as aria-describedby by element
         // id. Capture the retiring ids and the nearest Field before removal.
         let retiring = element_ids(&element)?;
@@ -1782,9 +1784,10 @@ impl DomMount {
                 .nodes
                 .get(&parent)
                 .ok_or(DomUpdateError::StaleBinding(parent))?;
-            if node.parent.is_some_and(|parent| {
-                element.parent_element().as_ref() != targets.nodes.get(&parent)
-            }) || !self.dom.wrapper.contains(Some(element))
+            if node
+                .parent
+                .is_some_and(|parent| !is_child(element, &targets, parent))
+                || !self.dom.wrapper.contains(Some(element))
                 || !element.contains(Some(descendant))
             {
                 return Err(DomUpdateError::StaleBinding(id));
@@ -1817,7 +1820,7 @@ impl DomMount {
             })
             .ok_or(DomUpdateError::StaleBinding(id))?;
         if let Some(parent) = node.parent {
-            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+            if !is_child(element, &targets, parent) {
                 return Err(DomUpdateError::StaleBinding(id));
             }
         }
@@ -2029,7 +2032,7 @@ impl DomBindings {
                 }
                 break;
             };
-            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+            if !is_child(element, &targets, parent) {
                 return Err(DomUpdateError::StaleBinding(current));
             }
             current = parent;
@@ -2063,7 +2066,7 @@ impl DomBindings {
                 }
                 break;
             };
-            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+            if !is_child(element, &targets, parent) {
                 return Err(DomUpdateError::StaleBinding(current));
             }
             current = parent;
@@ -2079,7 +2082,7 @@ impl DomBindings {
     ) -> Result<(), DomUpdateError> {
         let targets = self.targets.borrow();
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
-        let children = element.child_nodes();
+        let children = children_holder(element).child_nodes();
         if children.length() as usize != node.children.len() {
             return Err(DomUpdateError::StaleBinding(id));
         }
@@ -2452,9 +2455,9 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
 
     use mikui_runtime::view_geometry::{
         AlignStart, CenterInline, ContentWidth, CornerAdornment, EdgeOverlay, EqualActions,
-        EqualShare, FitContent, FollowChildVisibility, Frameless, InlineLimit, InlinePadding,
-        JustifyEnd, LayeredBox, ResponsiveRow, ReverseRow, ShownAt, Square, TextContentHeight,
-        Unbordered, WideSquare,
+        EqualShare, FitContent, FollowChildVisibility, Frameless, HorizontalScrollbar, InlineLimit,
+        InlinePadding, JustifyEnd, LayeredBox, ResponsiveRow, ReverseRow, ShownAt, Square,
+        TextContentHeight, Unbordered, WideSquare,
     };
     use mikui_style::element::{
         BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
@@ -2485,6 +2488,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<EqualShare>(source, id, target, new_id);
     copy::<ContentWidth>(source, id, target, new_id);
     copy::<Frameless>(source, id, target, new_id);
+    copy::<HorizontalScrollbar>(source, id, target, new_id);
     copy::<Unbordered>(source, id, target, new_id);
     copy::<ResponsiveRow>(source, id, target, new_id);
     copy::<TextContentHeight>(source, id, target, new_id);
@@ -2554,6 +2558,10 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
             target.set_presentation(new_id, ElementAttributes(attributes));
         }
     }
+}
+
+fn is_child(element: &Element, targets: &DomTargets, parent: NodeId) -> bool {
+    element.parent_element() == targets.nodes.get(&parent).map(children_holder)
 }
 
 // A plain payload has either no child (empty content) or one Text node.

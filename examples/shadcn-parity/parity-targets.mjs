@@ -169,6 +169,12 @@ export const TARGETS = [
     focusMode: 'input',
   },
   { name: 'scroll-area', mikui: '.parity-scroll', shadcn: '[data-slot="scroll-area"]' },
+  {
+    name: 'scroll-area-thumb',
+    mikui: '.parity-scroll [data-slot="scroll-area-thumb"]',
+    shadcn: '.parity-scroll [data-slot="scroll-area-thumb"]',
+    boundsRoot: '.parity-scroll',
+  },
   // Representative only: all ten rows share the same class/recipe on both
   // pages (see src/lib.rs's `scroll_area()` / shadcn.html's markup), so
   // capturing the rest would repeat this one row's values ten times over.
@@ -246,18 +252,14 @@ export const TARGETS = [
   ...inputGroupTargets(),
 ];
 
-/** Named, not silently skipped: mikui-web's `ScrollArea` is a single native-
- * scrollbar `<div>` (README.md's "structural difference, not expected to
- * converge"), so there is no mikui DOM node to pair with shadcn's custom
- * `scroll-area-scrollbar`/`scroll-area-thumb` divs, and `getComputedStyle`
- * doesn't reliably read `::-webkit-scrollbar` pseudo-elements either way. */
+/** Named, not silently skipped: what has no like-for-like pair. */
 export const NOT_COMPARABLE = [
   {
-    name: 'scroll-area-scrollbar/thumb',
+    name: 'scroll-area-scrollbar',
     reason:
-      "mikui-web's ScrollArea has no scrollbar/thumb DOM node (native scrollbar) to pair " +
-      "with shadcn's data-slot=\"scroll-area-scrollbar\"/\"scroll-area-thumb\" divs — a " +
-      'structural difference, not a CSS gap (see README.md comparison table).',
+      'Both pages have the 10px track with a 7px thumb (the thumb is compared). The reference page ' +
+      'gets the 1px around it from the track\'s padding and transparent border, mikui from where it ' +
+      'puts the thumb, so the track\'s own padding and border differ with nothing to see.',
   },
   {
     name: 'switch (#580/#598)',

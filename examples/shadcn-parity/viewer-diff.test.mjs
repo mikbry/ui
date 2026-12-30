@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { openControl } from './compare-viewer.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
   adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, layOver, loadRows, MAX_PANE_HEIGHT, openedOutside, record, recordRefusal,
@@ -193,6 +194,22 @@ test('a control that only looks hovered has not opened', () => {
   const rest = image(200, 100), control = { x: 20, y: 20, width: 60, height: 30 };
   assert.equal(openedOutside(rest, image(200, 100, [20, 20, 60, 30]), control), false);
   assert.equal(openedOutside(rest, image(200, 100, [20, 55, 100, 40]), control), true);
+});
+
+test('a control is released without waiting for the answer to its press', async () => {
+  for (const [component, button] of [['accordion', 'left'], ['context-menu', 'right']]) {
+    const log = [];
+    const page = {
+      async send(method, { type, button: used }) {
+        log.push(used ? `${type} ${used}` : type);
+        // A busy run gets the answer late.
+        await new Promise(done => setTimeout(done, 20));
+        log.push(`${type} answered`);
+      },
+    };
+    await openControl({ page }, component, { x: 20, y: 20, width: 60, height: 30, slot: 'select-trigger' });
+    assert.deepEqual(log.slice(0, 4), ['mouseMoved', 'mouseMoved answered', `mousePressed ${button}`, `mouseReleased ${button}`]);
+  }
 });
 
 test('a run on a temporary merge commit names the two commits it was made of', () => {

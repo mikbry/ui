@@ -1236,52 +1236,26 @@ test('computed font summary needs the selected target family in every measured c
   assert.equal(fontBlock(empty, fonts, sel, 'geist').shadcn.pinFaithful, false);
 });
 
-// #276: the scroll-item scrollbar-gutter gap is a platform- and value-scoped known gap, not a global allowance.
+// The bar of a `ScrollArea` takes no room, so the row is as wide as the reference's.
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
-import { partitionFindings as partitionScroll } from './compare-lib.mjs';
+import { TARGETS as scrollTargets } from './parity-targets.mjs';
 import { readFileSync as readScrollFile } from 'node:fs';
-test('scroll-item bounds.width is known only at the measured 308px vs 318px gutter and is stale-checked per platform', () => {
-  const key = 'scroll-item (representative)/bounds.width';
-  const finding = (mikui, shadcn, combo = 'light-desktop-button') => ({ target: 'scroll-item (representative)', property: 'bounds.width', combo, theme: 'light', mikui, shadcn });
-  const optionalHere = (platform) => new Set(Object.entries(PLATFORM_ABSENT_GAPS).filter(([, p]) => p.includes(platform)).map(([k]) => k));
-  const run = (findings, platform) => partitionScroll(findings, { [key]: KNOWN_GAPS[key] }, optionalHere(platform), KNOWN_GAP_VALUE_SCOPES, {});
-  // Linux: the exact gutter pair is known; absence is STALE (Linux must reproduce it).
-  assert.equal(run([finding('308px', '318px')], 'linux').known.length, 1);
-  assert.deepEqual(run([], 'linux').staleKeys, [key]);
-  // macOS: overlay scrollbars, no finding and no stale; the same gutter pair is still tolerated where it does appear.
-  assert.deepEqual(run([], 'darwin').staleKeys, []);
-  assert.equal(run([finding('308px', '318px')], 'darwin').known.length, 1);
-  // Fail closed: any other value pair is unknown, on every platform (a different gutter, a width regression, a text advance).
-  for (const platform of ['linux', 'darwin']) {
-    for (const [m, s] of [['300px', '318px'], ['307px', '318px'], ['318px', '308px'], ['308px', '320px'], ['318px', '319px']]) {
-      const r = run([finding(m, s)], platform);
-      assert.equal(r.known.length, 0, `${m} vs ${s} on ${platform}`);
-      assert.equal(r.unknown.length, 1, `${m} vs ${s} on ${platform}`);
-    }
-  }
-  // The explanation names the real cause, not a text advance.
-  assert.match(KNOWN_GAPS[key], /scrollbar gutter/);
-  assert.doesNotMatch(KNOWN_GAPS[key], /Label text advance/);
-  // The only Chrome version the explanation may name is the one the archived hosted Linux job actually ran.
-  assert.match(KNOWN_GAPS[key], /Chrome 158\.0\.8127\.88/);
-  assert.doesNotMatch(KNOWN_GAPS[key], /Chrome 159/);
-  // Nothing else gained a platform or value allowance.
-  assert.deepEqual(Object.keys(PLATFORM_ABSENT_GAPS).sort(), ['input-group-textarea-control/bounds.height', 'input-group-textarea-control/height', key]);
-  assert.ok(Object.hasOwn(KNOWN_GAP_VALUE_SCOPES, key));
-});
-
-test('the recipes still differ the way the gutter explanation says (guard: change either and the rule must be re-derived)', () => {
+test('a Scroll Area hides the native bar, draws its own and has no scroll-item gap', () => {
   const read = (f) => readScrollFile(new URL(f, import.meta.url), 'utf8');
-  const shadcn = read('shadcn.html');
-  assert.match(shadcn, /\.parity-scroll-viewport \{ overflow: auto; scrollbar-width: none; \}/);
-  assert.match(shadcn, /\.parity-scroll-viewport::-webkit-scrollbar \{ display: none; \}/);
-  assert.match(shadcn, /\.parity-scroll-scrollbar \{ position: absolute;/);
-  const web = readScrollFile(new URL('../../crates/web/styles.css', import.meta.url), 'utf8');
-  assert.match(web, /:where\(\.scroll-area\) \{\s*overflow-y: auto;/);
-  assert.match(web, /scrollbar-width: thin;/);
-  assert.match(web, /:where\(\.scroll-area\)::-webkit-scrollbar \{\s*width: 10px;/);
-  // 20rem container, 1px border each side: both panes share the 318px content box before any gutter.
-  assert.match(read('mikui.css'), /\.scroll-area\.parity-scroll \{[^}]*width: 20rem;[^}]*border: 1px solid/);
+  const styles = read('../../crates/web/styles.css');
+  assert.match(styles, /:where\(\.scroll-area-viewport\) \{[^}]*overflow: auto;[^}]*scrollbar-width: none;/);
+  assert.match(styles, /:where\(\.scroll-area-viewport\)::-webkit-scrollbar \{\s*display: none;/);
+  // The browser's own themed bar is left to the areas of built-in panels.
+  const native = styles.match(/^.*:where\(\.scroll-area[^-\n].*::-webkit-scrollbar.*$/gm);
+  assert.ok(native.length > 0);
+  for (const rule of native) assert.match(rule, /:not\(\.scroll-area-framed\)/);
+  const host = read('../../crates/web/src/render/scroll_area.rs');
+  for (const slot of ['scroll-area-viewport', 'scroll-area-scrollbar', 'scroll-area-thumb']) assert.ok(host.includes(`"${slot}"`), slot);
+  assert.ok(scrollTargets.some((t) => t.name === 'scroll-area-thumb'));
+  for (const table of [KNOWN_GAPS, PLATFORM_ABSENT_GAPS, KNOWN_GAP_VALUE_SCOPES]) {
+    assert.ok(!Object.keys(table).some((key) => key.startsWith('scroll-')));
+  }
+  assert.deepEqual(Object.keys(PLATFORM_ABSENT_GAPS).sort(), ['input-group-textarea-control/bounds.height', 'input-group-textarea-control/height']);
 });
 
 // --- unmeasured applicable rows never pass; font audit sees a target missing everywhere; capture schema is strict ---

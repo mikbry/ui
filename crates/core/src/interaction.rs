@@ -27,6 +27,9 @@ pub struct InteractionState {
     pub hovered_node: Option<NodeId>,
     /// Scroll offset of each scroll area, in logical pixels.
     pub scroll_offsets: HashMap<NodeId, f32>,
+    /// Horizontal offset of each scroll area that has one, in logical pixels
+    /// from the inline start. Never negative.
+    pub scroll_offsets_x: HashMap<NodeId, f32>,
     /// Text offset of each editor scrolled on both axes.
     pub text_offsets: HashMap<NodeId, [f32; 2]>,
     /// Field and anchor byte offset of a selection drag.
@@ -87,6 +90,7 @@ impl InteractionState {
         self.focused_node = self.focused_node.filter(|&id| live(id));
         self.hovered_node = self.hovered_node.filter(|&id| live(id));
         self.scroll_offsets.retain(|&id, _| live(id));
+        self.scroll_offsets_x.retain(|&id, _| live(id));
         self.text_offsets.retain(|&id, _| live(id));
         self.text_field_drag = self.text_field_drag.filter(|&(id, _)| live(id));
         self.text_field_click_gesture = self.text_field_click_gesture.filter(|&id| live(id));
@@ -210,6 +214,20 @@ mod tests {
             })
             .expect("node")
             .id
+    }
+
+    #[test]
+    fn prune_drops_the_horizontal_offset_of_a_removed_node() {
+        let mut core = Mikui::new()
+            .child(Button::new("Save"))
+            .child(TextField::new("Name"));
+        let (kept, gone) = (first(core.tree(), false), first(core.tree(), true));
+        let mut state = InteractionState::default();
+        state.bind(core.tree());
+        state.scroll_offsets_x = HashMap::from([(kept, 4.0), (gone, 8.0)]);
+        core.tree_mut().remove_node(gone);
+        state.prune(core.tree());
+        assert_eq!(state.scroll_offsets_x, HashMap::from([(kept, 4.0)]));
     }
 
     #[test]

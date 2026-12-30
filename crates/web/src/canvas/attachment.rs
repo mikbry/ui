@@ -348,7 +348,8 @@ impl CanvasApp {
         true
     }
 
-    pub(super) fn reveal_attachment_child(&mut self, target: NodeId) -> bool {
+    /// How far what `target` shows moved on the screen, if a row scrolled.
+    pub(super) fn reveal_attachment_child(&mut self, target: NodeId) -> Option<f32> {
         let tree = self.core.tree();
         let mut child = target;
         while let Some(parent) = tree.get(child).and_then(|node| node.parent) {
@@ -367,14 +368,15 @@ impl CanvasApp {
                         let position = (offset + shift).clamp(0.0, max);
                         if (position - offset).abs() > 0.5 {
                             self.interaction.scroll_offsets.insert(parent, position);
-                            return true;
+                            let moved = position - offset;
+                            return Some(if rtl { moved } else { -moved });
                         }
                     }
                 }
             }
             child = parent;
         }
-        false
+        None
     }
 
     pub(super) fn handle_attachment_key(&mut self, key: &str) -> bool {
@@ -414,10 +416,19 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
         } else {
             dx
         };
-        if app.scroll_preformatted(cursor, horizontal, if event.shift_key() { 0.0 } else { dy }) {
+        let over_area = app.wheel_over_drawn_area(cursor);
+        // Ctrl zooms the page: nothing in an area moves.
+        if event.ctrl_key() && over_area {
+            return false;
+        }
+        // Over a bar, nothing that lies under it takes the wheel.
+        let on_bar = app.bar_under(cursor).is_some();
+        if !on_bar
+            && app.scroll_preformatted(cursor, horizontal, if event.shift_key() { 0.0 } else { dy })
+        {
             return true;
         }
-        if horizontal != 0.0 && (event.shift_key() || dx.abs() >= dy.abs()) {
+        if !on_bar && horizontal != 0.0 && (event.shift_key() || dx.abs() >= dy.abs()) {
             if let Some(group) = app.attachment_group_over(cursor) {
                 let rtl = app.core.tree().direction(group) == mikui_runtime::Direction::Rtl;
                 let direction = horizontal.signum() as f32 * if rtl { -1.0 } else { 1.0 };
@@ -430,8 +441,10 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
         app.on_wheel(
             f64::from(cursor.x) * dpr,
             f64::from(cursor.y) * dpr,
+            dx,
             dy,
             event.delta_mode(),
+            event.shift_key(),
         )
     })
 }
