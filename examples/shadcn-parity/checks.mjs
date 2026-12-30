@@ -35,6 +35,16 @@ export const ENVIRONMENTS = {
   },
 };
 
+/** The groups of `verify-viewer-comparison.mjs`, each an entry here: all of them in one take too long for one. */
+export const COMPARISON_GROUPS = ['panes', 'findings', 'behaviour'];
+
+/** The group that the command line of that script asks for; null for every check. */
+export function comparisonGroup(argv) {
+  if (!argv.length) return null;
+  if (argv.length > 1 || !COMPARISON_GROUPS.includes(argv[0])) throw new Error(`give one of ${COMPARISON_GROUPS.join(', ')}, or nothing for every check`);
+  return argv[0];
+}
+
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
 // One entry per component: all of them take about 3 minutes.
@@ -167,7 +177,10 @@ export const CHECKS = [
 
   // The tools of the viewer comparison and of the viewer lock.
   check('viewer-diff-tests', 1, 'webgpu-pointer', 'viewer-diff.test.mjs'),
-  check('viewer-comparison', 1080, 'webgpu-pointer'),
+  // One entry per group: all of them take about 37 minutes.
+  check('viewer-comparison-panes', 750, 'webgpu-pointer', 'verify-viewer-comparison.mjs', ['panes']),
+  check('viewer-comparison-findings', 700, 'webgpu-pointer', 'verify-viewer-comparison.mjs', ['findings']),
+  check('viewer-comparison-behaviour', 750, 'webgpu-pointer', 'verify-viewer-comparison.mjs', ['behaviour']),
   check('viewer-example', 25, 'webgpu-pointer'),
   check('viewer-lock-tests', 10, 'webgpu-pointer', 'viewer-lock.test.mjs'),
   check('viewer-lock', 295, 'webgpu-pointer'),

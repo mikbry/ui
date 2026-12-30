@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { COMPARE_PARTS, joinRuns, order, partComponents, WEIGHTS } from './compare-parts.mjs';
+import { COMPARE_PARTS, joinRuns, order, partComponents, shareJoiner, sharesOf, WEIGHTS } from './compare-parts.mjs';
 import { joinFolders, outOfTime, readIndex } from './compare-viewer.mjs';
 import { record, recordRefusal, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { slotsOf } from './viewer-results.mjs';
@@ -78,6 +78,28 @@ test('the parts take every component once', () => {
     assert.deepEqual(parts.flat().sort(), [...documented].sort());
   }
   assert.deepEqual(Object.keys(WEIGHTS).filter(name => !documented.includes(name)), []);
+});
+
+test('the shares of a component take every example once, in order', () => {
+  for (let count = 1; count <= 30; count++) {
+    const rows = Array.from({ length: count }, (_, i) => ({ id: `row-${i}` }));
+    const shares = sharesOf(rows);
+    assert.deepEqual(shares.flat(), rows.map(row => row.id));
+    assert.ok(shares.every(share => share.length && share.length <= 6), `${count} rows: ${shares.map(share => share.length)}`);
+  }
+});
+
+test('a whole pane that fails in several shares is said once', () => {
+  const rows = ['a', 'b', 'c'].map(id => ({ id }));
+  const failed = examples => ({ component: 'x', example: '*', theme: 'light', examples, renderer: 'dom', state: 'open' });
+  for (const split of [false, true]) {
+    const joined = shareJoiner();
+    const share = examples => joined([failed(examples)], { rows, split, examples });
+    const [first] = share(['c']);
+    assert.deepEqual(share(['a', 'b']), []);
+    assert.deepEqual(first.examples, split ? ['a', 'b', 'c'] : undefined);
+    assert.equal('examples' in first, split);
+  }
 });
 
 test('the workflow has as many parts', () => {

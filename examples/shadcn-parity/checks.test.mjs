@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sameLines, trackMessagePaint } from './canvas-paint.mjs';
-import { CHECKS, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
 
@@ -90,6 +90,20 @@ test('the message scroller entries cover every pane, direction and mode once', (
   assert.deepEqual(runs.sort(), expected.sort());
   // As before the split: the script without arguments, then with `--motion`.
   assert.deepEqual([...messageScrollerPlan([]), ...messageScrollerPlan(['--motion'])].length, expected.length);
+});
+
+test('every viewer comparison check is in one group, each group is an entry, and no group is every check', () => {
+  const source = readFileSync(join(here, 'verify-viewer-comparison.mjs'), 'utf8');
+  const calls = [...source.matchAll(/^\s*check\((?:'(\w+)', )?'((?:[^'\\]|\\.)*)'/gm)];
+  assert.equal(calls.length, [...source.matchAll(/^\s*check\(/gm)].length);
+  for (const [, group, name] of calls) assert.ok(COMPARISON_GROUPS.includes(group), name);
+  assert.equal(new Set(calls.map(call => call[2])).size, calls.length);
+  assert.deepEqual([...new Set(calls.map(call => call[1]))].sort(), [...COMPARISON_GROUPS].sort());
+  const entries = CHECKS.filter(entry => entry.script === 'verify-viewer-comparison.mjs');
+  assert.deepEqual(entries.map(entry => entry.args), COMPARISON_GROUPS.map(group => [group]));
+  assert.equal(comparisonGroup([]), null);
+  for (const group of COMPARISON_GROUPS) assert.equal(comparisonGroup([group]), group);
+  for (const args of [['all'], COMPARISON_GROUPS]) assert.throws(() => comparisonGroup(args), JSON.stringify(args));
 });
 
 test('the message scroller refuses what would check nothing', () => {

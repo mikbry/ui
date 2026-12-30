@@ -257,8 +257,8 @@ partial run, another width than 640 px, an unknown adapter, uncommitted changes
 under `crates/` or this example, and a viewer built from another revision. To record a finished run, for example from a CI artifact:
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
 
-**CI.** The comparison runs in 4 jobs, `shadcn-parity-compare`, each with a
-quarter of the work (`--part i/N`, [compare-parts.mjs](compare-parts.mjs)).
+**CI.** The comparison runs in 10 jobs, `shadcn-parity-compare`, each with a
+tenth of the work (`--part i/N`, [compare-parts.mjs](compare-parts.mjs)).
 `shadcn-parity-compare-table` joins them, adds the table to the job summary and
 keeps the output for 14 days as the `viewer-comparison` artifact:
 
@@ -271,7 +271,8 @@ revision, width or thresholds. Parts of two browser versions or graphics
 adapters join with a warning. Differences never gate; a part
 without a result fails. The tests of the tool (`viewer-diff.test.mjs`,
 `verify-viewer-comparison.mjs`, `verify-viewer-example.mjs`) are among the
-checks above.
+checks above; `verify-viewer-comparison.mjs` is one entry per group (`panes`,
+`findings`, `behaviour`), and without a group runs them all.
 
 ### Structure and text (#1426)
 

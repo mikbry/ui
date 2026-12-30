@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
-import { joinRuns, order, partComponents } from './compare-parts.mjs';
+import { joinRuns, jobSeconds, order, partComponents, shareJoiner, sharesOf } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
   batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, layOver, loadRows, MAX_PANE_HEIGHT, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
@@ -949,11 +949,11 @@ function mergedMotion(parts) {
 }
 
 /**
- * The first control of each example that changes in place, clicked, in the light theme: one load of
- * each pane. Then the first that opens a panel, each in a load of its own: what is open covers the rest.
+ * The first control of each of the job's `examples` that changes in place, clicked, in the light
+ * theme: one load of each pane. Then the first that opens a panel, each in a load of its own: what is open covers the rest.
  */
 async function motionJob(context, worker, job, out) {
-  const { component, theme, renderers, rows } = job;
+  const { component, theme, renderers, rows, examples } = job;
   const wanted = (renderer, id) => context.wants(renderer, component, id, theme, 'rest');
   const targets = [], frames = new Map(), results = new Map();
   const state = (renderer, id, result) => {
@@ -975,7 +975,7 @@ async function motionJob(context, worker, job, out) {
         const load = async window => loadPane(context, page, pane, { ...job, clock: true, window });
         const failed = (error, list) => {
           const reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${MOTION}:`);
-          if (reference) for (const renderer of renderers) for (const { id } of rows) { if (wanted(renderer, id)) state(renderer, id, { reason: `reference: ${reason}` }); }
+          if (reference) for (const renderer of renderers) for (const id of examples) { if (wanted(renderer, id)) state(renderer, id, { reason: `reference: ${reason}` }); }
           else for (const t of list) state(pane, t.row.id, { reason });
         };
         try { loaded = await load(); }
@@ -986,7 +986,8 @@ async function motionJob(context, worker, job, out) {
         }
         if (reference) {
           const controls = await loaded.controls();
-          for (const row of loaded.rows) {
+          // The pane has every row, so that places are those of the whole.
+          for (const row of loaded.rows.filter(r => examples.includes(r.id))) {
             const own = controls.filter(c => c.row === row.id);
             const found = {};
             for (const control of own) {
@@ -1198,8 +1199,11 @@ async function keyboardJob(context, worker, job, out) {
 
 // ---- jobs ----
 
+const kindOf = job => job.run.name.replace('Job', '');
+
 /** What a result about every control in a job's pane is filed under. */
-const wholePane = ({ component, theme, rows, split }) => ({ component, example: '*', theme, ...(split && { examples: rows.map(row => row.id) }) });
+const wholePane = ({ component, theme, rows, split, examples }) => ({ component, example: '*', theme,
+  ...((split || (examples && examples.length < rows.length)) && { examples: examples ?? rows.map(row => row.id) }) });
 
 const wholeOf = pane => ({ x: 0, y: 0, width: pane.width, height: pane.height });
 
@@ -1482,7 +1486,7 @@ async function inkJob(context, worker, job, out) {
 
 /** Popups and disclosures: whole panes, and a reload after each one. */
 async function openJob(context, worker, job, out) {
-  const { component, theme } = job;
+  const { component, theme, examples } = job;
   const where = `${component} ${theme} open:`;
   const push = (example, renderer, result) => out.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
   const load = async (pane, window) => loadPane(context, await worker.page(), pane, { ...job, window });
@@ -1490,7 +1494,7 @@ async function openJob(context, worker, job, out) {
   try {
     loaded = await load('reference');
     const controls = await loaded.controls();
-    targets = [...targetsOf(loaded.rows, controls, ['open']), ...ownPopups(loaded.rows, controls)];
+    targets = [...targetsOf(loaded.rows, controls, ['open']), ...ownPopups(loaded.rows, controls)].filter(t => examples.includes(t.row.id));
   } catch (error) {
     const reason = reasonOf(error, where);
     for (const renderer of job.renderers) {
@@ -1670,10 +1674,12 @@ export async function runComparison(input = {}) {
         for (const batch of batches) {
           // Only the renderers and states something is wanted of; the rows of the pane stay the same.
           const slots = run === openJob ? ['open-0'] : ['rest', 'hover-0', 'hover-1', 'focus-0'];
-          const want = (renderer, slot) => batch.some(row => context.wants(renderer, component, row.id, theme, slot));
-          const wanted = renderers.filter(renderer => slots.some(slot => want(renderer, slot)));
-          const states = options.states.filter(state => slots.some(slot => slot.startsWith(state) && wanted.some(renderer => want(renderer, slot))));
-          if (wanted.length) jobs.push({ run, component, theme, rows: batch, split: batches.length > 1, renderers: wanted, states });
+          for (const examples of run === openJob ? sharesOf(batch) : [null]) {
+            const want = (renderer, slot) => (examples ?? batch.map(row => row.id)).some(id => context.wants(renderer, component, id, theme, slot));
+            const wanted = renderers.filter(renderer => slots.some(slot => want(renderer, slot)));
+            const states = options.states.filter(state => slots.some(slot => slot.startsWith(state) && wanted.some(renderer => want(renderer, slot))));
+            if (wanted.length) jobs.push({ run, component, theme, rows: batch, split: batches.length > 1, renderers: wanted, states, ...(examples && { examples }) });
+          }
         }
       }
     }
@@ -1687,11 +1693,21 @@ export async function runComparison(input = {}) {
         if (wanted.length) jobs.push({ run: inkJob, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
       }
       for (const batch of batchRows(rows.filter(r => r.component === component))) {
-        const wanted = renderers.filter(renderer => batch.some(row => context.wants(renderer, component, row.id, 'light', 'rest')));
-        for (const run of [motionJob, keyboardJob]) if (wanted.length) jobs.push({ run, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [] });
+        for (const run of [motionJob, keyboardJob]) {
+          for (const examples of run === motionJob ? sharesOf(batch) : [null]) {
+            const wanted = renderers.filter(renderer => (examples ?? batch.map(row => row.id)).some(id => context.wants(renderer, component, id, 'light', 'rest')));
+            if (wanted.length) jobs.push({ run, component, theme: 'light', rows: batch, split: batches.length > 1, renderers: wanted, states: [], ...(examples && { examples }) });
+          }
+        }
       }
     }
   }
+  // The longest first, so that none is left for one worker at the end.
+  const examplesOf = Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).length]));
+  const estimate = job => jobSeconds(job.component, kindOf(job), (job.examples ?? job.rows).length / examplesOf[job.component]);
+  const longestFirst = list => list.sort((a, b) => estimate(b) - estimate(a));
+  longestFirst(jobs);
+  const times = [];
   const remaining = Object.fromEntries(options.components.map(c => [c, jobs.filter(j => j.component === c).length]));
   const report = component => {
     if (--remaining[component]) return;
@@ -1706,6 +1722,7 @@ export async function runComparison(input = {}) {
 
   // Seconds per component, summed over the workers: what `WEIGHTS` estimates.
   const spent = {};
+  const joined = shareJoiner();
   // Of those, the walks with the Tab key.
   const walked = {};
   // The examples that scroll, to be read once all panes at rest have said which.
@@ -1738,8 +1755,8 @@ export async function runComparison(input = {}) {
             // The job itself failed: whatever it did not fill stays "not measured".
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
-            if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
             const own = job.run === inkJob ? INK_STATE : job.run === motionJob ? MOTION : job.run === keyboardJob ? KEYBOARD : null;
+            if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
             if (own) for (const renderer of job.renderers) out.structure.push({ ...wholePane(job), renderer, state: own, reason: result.reason });
           }
           // Once more in a new browser when this one stopped.
@@ -1747,11 +1764,11 @@ export async function runComparison(input = {}) {
           if (attempt === 2 || context.expired() || !stopped) break;
         }
         context.rows.push(...out.rows);
-        context.states.push(...out.states);
+        context.states.push(...joined(out.states, job));
         // With scrollbars, only what the pane at rest did not show is said again.
         const atRest = ({ component, example, theme, renderer }) => context.structure.find(r => r.state === 'rest'
           && r.component === component && r.example === example && r.theme === theme && r.renderer === renderer);
-        context.structure.push(...out.structure.map(r => (r.state === 'scrollbars' ? beyond(r, atRest(r)) : r)));
+        context.structure.push(...joined(out.structure, job).map(r => (r.state === 'scrollbars' ? beyond(r, atRest(r)) : r)));
         if (out.scrolls.size) scrolling.push({ ...job, run: barsJob, states: [], examples: job.rows.map(row => row.id).filter(id => out.scrolls.has(id)) });
         for (const image of out.images) saveImages(context, image);
         for (const [name, read] of out.reads) {
@@ -1760,6 +1777,7 @@ export async function runComparison(input = {}) {
           writeFileSync(file, `${JSON.stringify(read)}\n`);
         }
         const seconds = (Date.now() - began) / 1000;
+        times.push({ name: `${job.component} ${job.theme} ${kindOf(job)}${job.examples && job.run !== barsJob ? ` from ${job.examples[0]}` : ''}`, seconds });
         spent[job.component] = (spent[job.component] ?? 0) + seconds;
         if (job.run === keyboardJob) walked[job.component] = (walked[job.component] ?? 0) + seconds;
         if (job.run !== barsJob) report(job.component);
@@ -1768,6 +1786,7 @@ export async function runComparison(input = {}) {
   };
   await Promise.all(Array.from({ length: options.jobs }, () => worker(jobs)));
   if (scrolling.length) {
+    longestFirst(scrolling);
     const count = scrolling.reduce((n, job) => n + job.examples.length, 0);
     await Promise.all(Array.from({ length: Math.min(options.jobs, scrolling.length) }, () => worker(scrolling, { scrollbars: true })));
     const kinds = [...new Set(context.structure.flatMap(r => r.barKind ?? []))].join(', ') || 'unknown';
@@ -1788,6 +1807,7 @@ export async function runComparison(input = {}) {
   if (!options.structure) partial.push('structure');
 
   options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
+  options.log(`longest jobs, seconds: ${times.sort((a, b) => b.seconds - a.seconds).slice(0, 5).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
   if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);

@@ -1259,8 +1259,9 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
-    # About 9 minutes of comparison on the software adapter, 14 for Code Block
-    # alone, and up to twice that on a slow machine; the budget is 35.
+    # About 13 minutes of comparison on the software adapter, 16 for Context
+    # Menu alone and 19 for Carousel alone; runners differ up to three times.
+    # The budget is 35.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
