@@ -1,6 +1,10 @@
 {
   "page": "button-specimens",
   "panels": true,
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} button"
+  },
   "combines": ["icon"],
   "specimen": "[data-specimen-size={size}][data-specimen-icon={icon}][data-specimen-group={group}]",
   "axes": {

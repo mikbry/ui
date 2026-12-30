@@ -525,6 +525,10 @@ order does not matter.
 A spec with `verify`, as Switch and the choice card have, is checked instead in
 every stored state on its specimens page: computed styles and boxes in DOM, and
 in WebGPU what the painter was given, a few pixels and, for the card, its texts.
+The four Button specs (`button`, `button-size`, `button-link` and
+`button-link-size`) share one page and name the DOM only, so their WebGPU side is
+not checked yet. `verify.mjs` does not yet read a stored `inherit` or `mix`
+value: such a cell is reported as a difference.
 
 For a spec without it, `verify.mjs` does not cover: states other than rest, boxes
 and layout (each component's `verify-*.mjs` does that), anything the WebGPU

@@ -315,6 +315,21 @@ fn a_hovered_link_is_underlined_over_its_size() {
 }
 
 #[wasm_bindgen_test]
+fn a_sized_button_sits_on_the_baseline_and_an_inline_one_in_the_middle() {
+    let page = Page::new(
+        &format!(
+            "{}{}<a id=link class='btn btn-outline' data-size=default>Go</a>",
+            button("sized", "default", ""),
+            button("inline", "inline", ""),
+        ),
+        "",
+    );
+    assert_eq!(page.css("#sized", "vertical-align"), "baseline");
+    assert_eq!(page.css("#link", "vertical-align"), "baseline");
+    assert_eq!(page.css("#inline", "vertical-align"), "middle");
+}
+
+#[wasm_bindgen_test]
 fn a_disabled_link_blocks_what_is_under_it() {
     const BOX: &str = "style='position:absolute;left:0;top:0;width:100px;height:40px'";
     let page = Page::new(

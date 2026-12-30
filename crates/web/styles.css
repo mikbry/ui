@@ -2261,7 +2261,6 @@
   /* What neither the inline rules nor the measured ones say. */
   :where(.btn[data-size]) {
     box-sizing: border-box;
-    vertical-align: middle;
     flex: none;
     font: inherit;
     text-decoration: none;
@@ -2269,6 +2268,7 @@
   /* The `inline` size is not measured: the element carries the values of
      `button.rs` as variables. */
   :where(.btn[data-size=inline]) {
+    vertical-align: middle;
     --button-fill: var(--button-light-fill);
     --button-text: var(--button-light-text);
     --button-border: var(--button-light-border);

@@ -1,0 +1,314 @@
+//! Every combination of the Button and of a link drawn as one, for `measured/`.
+//! It is not an example: no viewer list names it.
+use mikui_core::components::element_command::ButtonState;
+use mikui_core::components::{
+    Button, ButtonGroup, ButtonGroupOrientation, ButtonIconPosition, ButtonSize, Component,
+    LowerToTree, LoweringRegistry, View,
+};
+use mikui_core::headless::ButtonVariant;
+use mikui_runtime::view_geometry::ElementAttributes;
+use mikui_runtime::{AppTree, ClassParseError, NodeId};
+
+/// A Button with a popup, open or closed. `Button` has no method for either, so
+/// both go into the tree, where each renderer reads them.
+pub(super) struct Marked {
+    button: Button,
+    popup: bool,
+    expanded: bool,
+}
+
+impl Component for Marked {}
+
+impl LowerToTree for Marked {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let id = self.button.lower_to_tree(tree, parent, registry)?;
+        let mut attributes = tree
+            .presentation::<ElementAttributes>(id)
+            .map_or_else(Vec::new, |own| own.0.clone());
+        if self.popup {
+            attributes.push(("aria-haspopup", "menu".into()));
+        }
+        // A link takes the attribute from here only.
+        attributes.push(("aria-expanded", self.expanded.to_string()));
+        tree.set_presentation(id, ElementAttributes(attributes));
+        // The canvas reads the open state from here.
+        tree.set_presentation(
+            id,
+            ButtonState {
+                controls: id,
+                expanded: Some(self.expanded),
+                pressed: None,
+            },
+        );
+        tree.declare_ids::<ButtonState>(id);
+        Ok(id)
+    }
+}
+
+/// The data attributes of a specimen's wrapper, its content, and whether its
+/// mark is the one that stands for no icon.
+// Only the DOM pane names the wrappers.
+#[cfg_attr(
+    not(all(target_arch = "wasm32", not(feature = "webgpu-canvas"))),
+    allow(dead_code)
+)]
+struct Specimen {
+    axes: Vec<(&'static str, &'static str)>,
+    content: View,
+    bare: bool,
+}
+
+const FLAGS: [(&str, bool); 2] = [("false", false), ("true", true)];
+const VARIANTS: [(&str, ButtonVariant); 6] = [
+    ("default", ButtonVariant::Primary),
+    ("outline", ButtonVariant::Outline),
+    ("secondary", ButtonVariant::Secondary),
+    ("ghost", ButtonVariant::Ghost),
+    ("destructive", ButtonVariant::Destructive),
+    ("link", ButtonVariant::Link),
+];
+const SIZES: [(&str, ButtonSize); 8] = [
+    ("default", ButtonSize::Default),
+    ("xs", ButtonSize::Xs),
+    ("sm", ButtonSize::Sm),
+    ("lg", ButtonSize::Lg),
+    ("icon", ButtonSize::Icon),
+    ("icon-xs", ButtonSize::IconXs),
+    ("icon-sm", ButtonSize::IconSm),
+    ("icon-lg", ButtonSize::IconLg),
+];
+const ICONS: [&str; 3] = ["none", "start", "end"];
+const MARK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14"/></svg>"#;
+
+// A handler, so that the Button takes the keyboard focus.
+fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
+    Button::new("Button")
+        .variant(variant)
+        .size(size)
+        .on_press(|| {})
+}
+
+/// An icon size has the mark alone. A text size has it beside the label, after
+/// it where no icon is asked for.
+fn marked_button(variant: ButtonVariant, size: (&str, ButtonSize), icon: &str) -> Button {
+    let icon_only = size.0.starts_with("icon");
+    let position = match icon {
+        "start" => ButtonIconPosition::Start,
+        "none" if icon_only => ButtonIconPosition::Start,
+        _ => ButtonIconPosition::End,
+    };
+    Button::new(if icon_only { "" } else { "Button" })
+        .variant(variant)
+        .size(size.1)
+        .on_press(|| {})
+        .icon(
+            position,
+            mikui_svg::parse_svg(MARK).expect("valid specimen mark"),
+        )
+}
+
+/// A block around its control, as the reference's wrapper is. The canvas has
+/// flex boxes only.
+fn wrapper(content: impl Component + 'static) -> View {
+    let view = View::new();
+    #[cfg(feature = "webgpu-canvas")]
+    let view = view.class("flex items-start");
+    view.child(content)
+}
+
+fn specimen(
+    axes: Vec<(&'static str, &'static str)>,
+    content: impl Component + 'static,
+) -> Specimen {
+    Specimen {
+        axes,
+        content: wrapper(content),
+        bare: false,
+    }
+}
+
+/// The same names and order as the reference's page.
+fn specimens() -> Vec<Specimen> {
+    let mut list = Vec::new();
+    for (variant_name, variant) in VARIANTS {
+        for (disabled_name, disabled) in FLAGS {
+            for (invalid_name, invalid) in FLAGS {
+                for (popup_name, popup) in FLAGS {
+                    for (expanded_name, expanded) in FLAGS {
+                        let button = button(variant, ButtonSize::Default)
+                            .disabled(disabled)
+                            .invalid(invalid);
+                        list.push(specimen(
+                            vec![
+                                ("data-specimen-variant", variant_name),
+                                ("data-specimen-disabled", disabled_name),
+                                ("data-specimen-invalid", invalid_name),
+                                ("data-specimen-popup", popup_name),
+                                ("data-specimen-expanded", expanded_name),
+                            ],
+                            Marked {
+                                button,
+                                popup,
+                                expanded,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for size in SIZES {
+        for icon in ICONS {
+            for (group_name, group) in FLAGS {
+                let button = marked_button(ButtonVariant::Primary, size, icon);
+                let axes = vec![
+                    ("data-specimen-size", size.0),
+                    ("data-specimen-icon", icon),
+                    ("data-specimen-group", group_name),
+                ];
+                let mut built = if group {
+                    specimen(axes, ButtonGroup::new().child(button))
+                } else {
+                    specimen(axes, button)
+                };
+                built.bare = icon == "none";
+                list.push(built);
+            }
+        }
+    }
+    // The group's own places. They are here so that what follows stands where
+    // the reference has it.
+    for position in ["first", "middle", "last", "only"] {
+        for (orientation_name, orientation) in [
+            ("horizontal", ButtonGroupOrientation::Horizontal),
+            ("vertical", ButtonGroupOrientation::Vertical),
+        ] {
+            let outline = || button(ButtonVariant::Outline, ButtonSize::Default);
+            let mut group = ButtonGroup::new().orientation(orientation);
+            if matches!(position, "middle" | "last") {
+                group = group.child(outline());
+            }
+            group = group.child(outline());
+            if matches!(position, "first" | "middle") {
+                group = group.child(outline());
+            }
+            list.push(specimen(
+                vec![
+                    ("data-specimen-position", position),
+                    ("data-specimen-orientation", orientation_name),
+                ],
+                group,
+            ));
+        }
+    }
+    for (variant_name, variant) in [VARIANTS[1], VARIANTS[4], VARIANTS[5]] {
+        for size in [SIZES[1], SIZES[3], SIZES[6]] {
+            let mut built = specimen(
+                vec![
+                    ("data-pair-variant", variant_name),
+                    ("data-pair-size", size.0),
+                ],
+                marked_button(variant, size, "none"),
+            );
+            built.bare = true;
+            list.push(built);
+        }
+    }
+    for (variant_name, variant) in VARIANTS {
+        for (invalid_name, invalid) in FLAGS {
+            for (popup_name, popup) in FLAGS {
+                for (expanded_name, expanded) in FLAGS {
+                    let button = button(variant, ButtonSize::Default)
+                        .link("#")
+                        .invalid(invalid);
+                    list.push(specimen(
+                        vec![
+                            ("data-link-variant", variant_name),
+                            ("data-link-invalid", invalid_name),
+                            ("data-link-popup", popup_name),
+                            ("data-link-expanded", expanded_name),
+                        ],
+                        Marked {
+                            button,
+                            popup,
+                            expanded,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    for size in SIZES {
+        for icon in ICONS {
+            let mut built = specimen(
+                vec![("data-link-size", size.0), ("data-link-icon", icon)],
+                marked_button(ButtonVariant::Primary, size, icon).link("#"),
+            );
+            built.bare = icon == "none";
+            list.push(built);
+        }
+    }
+    list
+}
+
+pub(super) fn examples() -> View {
+    // One column, 24 px in from each side, which is how the reference's page
+    // lays out: its stylesheet has none of its own page's column classes.
+    let mut grid = View::new().class("flex flex-col gap-8");
+    for specimen in specimens() {
+        grid = grid.child(specimen.content);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use mikui_core::layout::Direction;
+        let query = web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .unwrap_or_default();
+        let lang = query
+            .trim_start_matches('?')
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("lang="));
+        let ltr = lang.is_none_or(|lang| lang == "en");
+        grid = grid.direction(if ltr { Direction::Ltr } else { Direction::Rtl });
+    }
+    View::new().class("p-6").child(grid)
+}
+
+/// Names each specimen's wrapper as the reference does, in the DOM pane.
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
+pub(super) fn mount() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsValue;
+    let missing = || JsValue::from_str("Button specimen missing");
+    let grid = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(missing)?
+        .query_selector(".btn")?
+        .and_then(|button| button.parent_element())
+        .and_then(|wrapper| wrapper.parent_element())
+        .ok_or_else(missing)?;
+    let wrappers = grid.children();
+    let specimens = specimens();
+    if wrappers.length() as usize != specimens.len() {
+        return Err(missing());
+    }
+    for (index, specimen) in specimens.iter().enumerate() {
+        let wrapper = wrappers.item(index as u32).ok_or_else(missing)?;
+        for (name, value) in &specimen.axes {
+            wrapper.set_attribute(name, value)?;
+        }
+        // The reference's mark for no icon names no side, which `Button` cannot
+        // ask for. The attribute stays, without a value, so it takes no room.
+        if specimen.bare {
+            wrapper
+                .query_selector("[data-icon]")?
+                .ok_or_else(missing)?
+                .set_attribute("data-icon", "")?;
+        }
+    }
+    Ok(())
+}

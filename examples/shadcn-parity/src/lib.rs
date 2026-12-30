@@ -42,6 +42,8 @@ mod viewer_bubble;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_button;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_button_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_calendar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_card;
@@ -1421,7 +1423,16 @@ mod web {
             if id == "combobox" {
                 super::viewer_browser_widths::publish(&document)?;
             }
-            let app = mikui_web::Mikui::new()?.child(super::viewer::scene(&id));
+            let app = mikui_web::Mikui::new()?;
+            let app = if id == "button-specimens" {
+                // These specimens lower a type of their own.
+                let core = mikui_core::components::Mikui::new()
+                    .register::<super::viewer_button_specimens::Marked>()
+                    .child(super::viewer::scene(&id));
+                mikui_web::Mikui::from_core(core)?
+            } else {
+                app.child(super::viewer::scene(&id))
+            };
             if id == "select" {
                 // The Align Item switch changes a mounted Select.
                 super::viewer_select::host::keep(app.mount()?);
@@ -1459,6 +1470,8 @@ mod web {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
                 super::viewer_slider_specimens::mount(true)?;
+            } else if id == "button-specimens" {
+                super::viewer_button_specimens::mount()?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
@@ -1592,7 +1605,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("switch-specimens" | "select-specimens" | "select-placed")
+        Some("button-specimens" | "switch-specimens" | "select-specimens" | "select-placed")
     ) {
         theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
     }
@@ -1601,17 +1614,22 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("select-specimens" | "select-placed")
+        Some("button-specimens" | "select-specimens" | "select-placed")
     ) {
         let catalog = match value {
             Some("dark") => mikui_style::ColorTokens::dark(),
             _ => mikui_style::ColorTokens::light(),
         };
-        // A popover has the card's colours.
-        theme.tokens.popover_colors = Some((
-            catalog.card.to_srgb().into(),
-            catalog.card_foreground.to_srgb().into(),
-        ));
+        if viewer::selected().as_deref() == Some("button-specimens") {
+            // An outline Button's dark border and fill.
+            theme.tokens.input = catalog.input.to_srgb().into();
+        } else {
+            // A popover has the card's colours.
+            theme.tokens.popover_colors = Some((
+                catalog.card.to_srgb().into(),
+                catalog.card_foreground.to_srgb().into(),
+            ));
+        }
         theme.tokens.border = catalog.border.to_srgb().into();
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
@@ -2661,7 +2679,9 @@ mod canvas_demo {
                 query_param("checkboxGeometry").as_deref() != Some("legacy"),
             )
         };
-        let mut core = mikui_core::components::Mikui::new().child(root);
+        let mut core = mikui_core::components::Mikui::new()
+            .register::<super::viewer_button_specimens::Marked>()
+            .child(root);
         if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
             use super::viewer_browser_widths::{apply, measure};
             apply(core.tree_mut(), measure(&document)?);

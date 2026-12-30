@@ -1,6 +1,10 @@
 {
   "page": "button-specimens",
   "panels": true,
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} button"
+  },
   "specimen": "[data-specimen-variant={variant}][data-specimen-disabled={disabled}][data-specimen-invalid={invalid}][data-specimen-popup={popup}][data-specimen-expanded={expanded}]",
   "axes": {
     "variant": [
