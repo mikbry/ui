@@ -21,6 +21,9 @@ const RECORD = new URL('./measured/shadcn-nova/input-text.json', import.meta.url
 // The reference's chips example has no `dir` around it, so it computes ltr;
 // ours is right to left on purpose.
 const OWN_RTL = (component, entry) => component === 'combobox' && entry.example === 'rtl' && entry.chips;
+// The reference's textarea there takes half the text colour for its placeholder.
+// No public API sets a placeholder colour on the canvas, so ours stays grey.
+const OWN_PLACEHOLDER = (component, entry) => component === 'input-group' && entry.example === 'custom';
 
 const args = process.argv.slice(2);
 const record = args.includes('--record');
@@ -169,6 +172,26 @@ async function canvasEntries(cdp) {
     || (c.kind === 'input' && !unseen.has(c.example)));
 }
 
+// The direction of each type on the canvas, from the side of the caret in the
+// empty right-to-left input, which takes each kind in turn.
+async function canvasTypes(cdp, click) {
+  const id = 'input-rtl-api-key';
+  const field = async () => (await canvasEntries(cdp)).find(entry => entry.id === id);
+  const setKind = kind => evaluate(cdp,
+    `import('./pkg-canvas/shadcn_parity.js').then(m => m.debug_set_field_kind(${JSON.stringify(id)}, ${JSON.stringify(kind)}))`,
+    { awaitPromise: true });
+  const before = await field();
+  await click(before);
+  const found = {};
+  for (const type of TYPES) {
+    await setKind(type);
+    const { textRect: [x, , width], caretX } = await field();
+    found[type] = caretX == null ? 'no caret' : caretX - x > x + width - caretX ? 'rtl' : 'ltr';
+  }
+  await setKind(before.type);
+  return found;
+}
+
 async function readGpu(cdp, job, reference) {
   await evaluate(cdp, "import('./pkg-canvas/shadcn_parity.js').then(m => m.debug_with_field_text())", { awaitPromise: true });
   const out = {};
@@ -182,21 +205,25 @@ async function readGpu(cdp, job, reference) {
       await cdp.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
   };
   const frame = () => evaluate(cdp, 'new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)))', { awaitPromise: true });
+  let origin;
+  // At the end of the box, clear of the chips at its start.
+  const clickOn = async entry => {
+    const x = origin.x + entry.x + (entry.direction === 'rtl' ? 12 : entry.width - 12);
+    await mouse(x, origin.y + entry.y + entry.height / 2);
+    await frame();
+  };
   for (const width of WIDTHS) {
     await resize(cdp, width, height);
     const rest = await canvasEntries(cdp);
     const focus = [], rtl = [];
-    const origin = await evaluate(cdp, "(({ x, y }) => ({ x, y }))(document.querySelector('canvas').getBoundingClientRect())");
+    origin = await evaluate(cdp, "(({ x, y }) => ({ x, y }))(document.querySelector('canvas').getBoundingClientRect())");
     for (const [index, entry] of rest.entries()) {
       // A second language compares the right-to-left example only. A click on a
       // file input opens the browser's own chooser. A slot takes no focus of its
       // own, and its text does not change with it.
       if (entry.disabled || entry.type === 'file' || (job.language && entry.example !== 'rtl')) { focus.push(null); continue; }
       if (entry.kind === 'input-otp-slot') { focus.push(entry); continue; }
-      // At the end of the box, clear of the chips at its start.
-      const x = origin.x + entry.x + (entry.direction === 'rtl' ? 12 : entry.width - 12);
-      await mouse(x, origin.y + entry.y + entry.height / 2);
-      await frame();
+      await clickOn(entry);
       const now = (await canvasEntries(cdp))[index];
       focus.push(now);
       const theirs = reference[width].rest[index];
@@ -222,6 +249,7 @@ async function readGpu(cdp, job, reference) {
     }
     out[width] = { rest, focus, rtl };
   }
+  if (job.component === 'input' && job.theme === 'light' && !job.language) out.types = await canvasTypes(cdp, clickOn);
   return out;
 }
 
@@ -289,7 +317,9 @@ function differences(component, pane, theirs, ours) {
     else {
       check('placeholder size', want.size, got.size);
       check('placeholder weight', want.weight, got.weight);
-      check('placeholder color', faded(want.color, want.opacity * theirs.fade), faded(bytes(got.color), fade));
+      const colors = [faded(want.color, want.opacity * theirs.fade), faded(bytes(got.color), fade)];
+      if (!OWN_PLACEHOLDER(component, theirs)) check('placeholder color', ...colors);
+      else if (sameColor(...colors)) out.push(['placeholder color', 'the admitted difference', 'none: remove the exception']);
     }
   }
   return out;
@@ -338,7 +368,7 @@ async function run(job) {
       continue;
     }
     if (result.types) for (const type of TYPES) if (result.types[type] !== reference.types[type])
-      failures.push(`input/type-${type}/${theme}/840/rest/${pane} direction: ${reference.types[type]}, ${result.types[type]}`);
+      failures.push(`input/type-${type}/${theme}/${pane} direction: ${reference.types[type]}, ${result.types[type]}`);
     for (const width of WIDTHS) {
       const where = (example, state) => `${component}/${example}/${theme}/${width}${language ? '/' + language : ''}/${state}/${pane}`;
       const want = reference[width].rest, got = result[width].rest;

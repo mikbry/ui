@@ -1872,6 +1872,31 @@ mod canvas_demo {
         })
     }
 
+    /// Gives the field `id` another kind, as a program does: the text check reads
+    /// the direction of each kind.
+    #[wasm_bindgen]
+    pub fn debug_set_field_kind(id: &str, kind: &str) {
+        use mikui_runtime::NodeKind;
+        let Ok(kind) = serde_json::from_value(kind.into()) else {
+            return;
+        };
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else { return };
+            canvas.debug_edit_tree(|tree| {
+                let field = tree.nodes().find(|node| {
+                    matches!(&node.kind, NodeKind::TextField(f) if f.id.as_deref() == Some(id))
+                });
+                let field = field.map(|node| node.id);
+                if let Some(NodeKind::TextField(f)) = field
+                    .and_then(|id| tree.get_mut(id))
+                    .map(|node| &mut node.kind)
+                {
+                    f.kind = kind;
+                }
+            });
+        });
+    }
+
     /// Ends the composition of the editor `id`, as a program does.
     #[wasm_bindgen]
     pub fn debug_confirm_composition(id: &str) {
