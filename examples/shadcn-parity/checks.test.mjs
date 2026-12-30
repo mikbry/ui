@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { sameLines, trackMessagePaint } from './canvas-paint.mjs';
+import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
 import { CHECKS, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
@@ -129,6 +129,28 @@ test('the Calendar and Date Picker checks read the canvas, not a screenshot of i
     assert.match(text, /&canvasRenderMode=readable/, `${name}: the canvas is not readable`);
     assert.match(text, /\$\{canvasPicture\}/, `${name}: the canvas is not read`);
   }
+});
+
+test('the Scroll Area check reads the colours of the canvas, not a screenshot of it', () => {
+  const text = readFileSync(join(here, 'verify-scroll-area-bars.mjs'), 'utf8');
+  assert.match(text, /of CANVAS_PAINT\) await cdp\.send\('Page\.addScriptToEvaluateOnNewDocument'/, 'the reader is not installed');
+  assert.match(text, /&canvasRenderMode=readable/, 'the canvas is not readable');
+  assert.match(text, /pane === 'canvas' \? `\(\$\{paintedAt\}\)/, 'the canvas is not read');
+  assert.match(text, /window\.readMessagePaint\(/, 'the canvas is not read');
+});
+
+test('painted colours agree up to the rounding of a blend', () => {
+  // The dark thumb as CI painted it: the reference's page, then our canvas.
+  assert.ok(sameColour([33, 34, 34], [35, 35, 35], 'canvas'));
+  assert.ok(!sameColour([33, 34, 34], [35, 35, 35], 'dom'), 'one rasterizer draws both pages');
+  assert.ok(sameColour([34, 34, 34], [35, 35, 35], 'dom'));
+
+  assert.ok(!sameColour([33, 34, 34], [36, 35, 35], 'canvas'), 'three steps');
+  assert.ok(!sameColour([33, 34, 34], [10, 10, 10], 'canvas'), 'no thumb');
+  assert.ok(!sameColour([33, 34, 34], [47, 47, 47], 'canvas'), 'white at 15%');
+  assert.ok(!sameColour([33, 34, 34], undefined, 'canvas'), 'not read');
+  const text = readFileSync(join(here, 'verify-scroll-area-bars.mjs'), 'utf8');
+  assert.match(text, /if \(!sameColour\(a, b, pane\)\) differ\(/, 'the Scroll Area check compares otherwise');
 });
 
 test('painted lines agree when each edge is within a pixel', () => {

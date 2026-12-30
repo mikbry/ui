@@ -755,7 +755,10 @@ test('Scroll Area shows the public parts and pinned examples', () => {
   for (const {id} of rows) {
     const {rust, ref} = examples['scroll-area/' + id];
     assert.equal(sources[rust['Scroll Area API']].path, 'crates/core/src/components/scroll_area.rs');
-    assert.match(sources[rust['DOM renderer']].code, /overflow-y: auto/);
+    assert.equal(sources[rust['DOM renderer']].path, 'crates/web/src/render/scroll_area.rs');
+    for (const part of [/"scroll-area-viewport"/, /"scroll-area-scrollbar"/, /"scroll-area-thumb"/]) {
+      assert.match(sources[rust['DOM renderer']].code, part);
+    }
     assert.match(sources[rust['WebGPU renderer']].code, /fn render_scroll_area/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/scroll-area-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/scroll-area-rtl.tsx' : '/ui/scroll-area.tsx'));

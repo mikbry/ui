@@ -132,6 +132,14 @@ pub struct OutOfFlow;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frameless;
 
+/// A scrolling View that also draws a bar for its horizontal axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HorizontalScrollbar;
+
+/// The accessible name of a scrolling View.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScrollAreaLabel(pub String);
+
 /// A scrolling View that keeps no room for a border.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unbordered;

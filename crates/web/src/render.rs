@@ -67,6 +67,7 @@ mod popup;
 mod progress;
 mod recipe;
 mod rich_context_menu;
+pub(crate) mod scroll_area;
 mod scroll_projection;
 mod select_list;
 mod slider;
@@ -958,26 +959,29 @@ fn render_node(
             el
         }
         NodeKind::ScrollArea(_) => {
-            // #328: a real `overflow-y: auto` box — the browser owns
-            // scrolling (position, wheel/touch/keyboard/scrollbar input)
-            // entirely natively, same as the rest of the web backend
-            // leans on native primitives (`<input>` for `TextField`).
-            // Chrome comes from the opt-in `DEFAULT_COMPONENT_CSS`
-            // `.scroll-area` recipe, mirroring `Card`'s `.card` above.
+            // #328: the browser owns scrolling and its input. A framed area
+            // draws its own bars; a `Frameless` one keeps the browser's.
+            use mikui_runtime::view_geometry::{Frameless, HorizontalScrollbar};
             let el = document.create_element("div")?;
-            let class = if node.class.raw().is_empty() {
-                "scroll-area".to_string()
+            let framed = tree.presentation::<Frameless>(id).is_none();
+            let holder = if framed {
+                scroll_area::build(&el, node.class.raw(), document)?
             } else {
-                format!("scroll-area {}", node.class.raw())
+                let class = format!("scroll-area {}", node.class.raw());
+                el.set_class_name(class.trim_end());
+                el.clone()
             };
-            el.set_class_name(&class);
             if tree.windowed_rows(id).is_some() {
-                windowed::observe(&el, id, document, registry, owner)?;
+                windowed::observe(&holder, id, document, registry, owner)?;
             } else {
                 for child_id in &node.children {
                     let child = render_node(tree, *child_id, document, registry, owner, tables)?;
-                    el.append_child(&child)?;
+                    holder.append_child(&child)?;
                 }
+            }
+            if framed {
+                let horizontal = tree.presentation::<HorizontalScrollbar>(id).is_some();
+                scroll_area::observe(&el, &holder, horizontal, document)?;
             }
             el
         }
@@ -1473,6 +1477,7 @@ fn render_node(
             .is_none()
     {
         apply_aria_attributes(tree, &element, node)?;
+        scroll_area::move_semantics(&element)?;
     }
     if tree
         .binding::<mikui_core::components::command::ListboxScope>(id)

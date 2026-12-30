@@ -19,7 +19,8 @@ The pixel backends mount the viewport and up to two extra rows on each
 side. The console mounts one page. Shared geometry computes the extent from
 the logical count and row height. Flex sizes the viewport before measuring
 its mounted rows. The DOM gives the browser a full-height element for
-native scrolling. The console derives the page count from the logical row
+native scrolling, inside the area's viewport unless it is a built-in
+panel's. The console derives the page count from the logical row
 count. Row indices are stable keys while mounted. A row that leaves the
 window is freed and rebuilt if it enters again. Keep durable row state in
 the data source. WGPU and the console use the regular tree setters for

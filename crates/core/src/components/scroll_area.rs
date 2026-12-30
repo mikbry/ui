@@ -10,17 +10,23 @@ type RowBuilder = Box<dyn Fn(usize) -> Box<dyn Component>>;
 /// container whose children always lay out at their own natural height
 /// regardless of this box's own height budget, so content taller than the
 /// box becomes overflow for the box to show/scroll instead of something to
-/// compress. Every backend renders it through its own native scroll
-/// primitive (`mikui-web`: a real `overflow-y: auto`; `mikui-graphics`: the
-/// existing `components::scroll_area`/`scrollbar` chrome). See ADR 0015 for
-/// the promotion process this follows (`Card`/`TextField`/`Image` before
-/// it).
+/// compress.
+///
+/// On the web and in Graphics it scrolls both ways and draws the reference's
+/// bar for the vertical axis while the content overflows;
+/// [`Self::horizontal_scrollbar`] adds the other one. The areas inside
+/// built-in panels (`Frameless`) scroll as before. In the DOM the browser
+/// scrolls a viewport inside the area's element, and the classes that lay
+/// out children go to that viewport. See ADR 0015 for the promotion process
+/// this follows.
 pub struct ScrollArea {
     class: String,
     retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
     windowed: Option<(WindowedRows, RowBuilder)>,
     focusable_rows: Option<Vec<usize>>,
+    horizontal_scrollbar: bool,
+    label: String,
     origin: crate::origin::Origin,
 }
 
@@ -34,11 +40,29 @@ impl ScrollArea {
             children: Vec::new(),
             windowed: None,
             focusable_rows: None,
+            horizontal_scrollbar: false,
+            label: String::new(),
         }
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Draw a second bar for the horizontal axis. The area scrolls both
+    /// ways without it.
+    pub fn horizontal_scrollbar(mut self) -> Self {
+        self.horizontal_scrollbar = true;
+        self
+    }
+
+    /// Name the area for assistive technology, which then finds it as a
+    /// region. A blank name counts as none.
+    ///
+    /// `ScrollArea::new().label("Release notes")`
+    pub fn label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
         self
     }
 
@@ -108,6 +132,13 @@ impl LowerToTree for ScrollArea {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_scroll_area_unchecked(parent, style);
+        if self.horizontal_scrollbar {
+            tree.set_presentation(id, mikui_runtime::view_geometry::HorizontalScrollbar);
+        }
+        if !self.label.trim().is_empty() {
+            let label = std::mem::take(&mut self.label);
+            tree.set_presentation(id, mikui_runtime::view_geometry::ScrollAreaLabel(label));
+        }
         if let Some((spec, build)) = self.windowed.take() {
             let registry = registry.clone();
             tree.install_windowed_rows(id, spec, move |tree, row, index| {
@@ -119,5 +150,32 @@ impl LowerToTree for ScrollArea {
         }
         registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mikui_runtime::{tree_access_semantics, AppTree};
+
+    use super::{LowerToTree, LoweringRegistry, ScrollArea};
+
+    #[test]
+    fn a_label_names_the_area_and_a_blank_one_does_not() {
+        let name = |mut area: ScrollArea| {
+            let mut tree = AppTree::new();
+            let root = tree.root();
+            let id = area
+                .lower_to_tree(&mut tree, root, &LoweringRegistry::with_defaults())
+                .unwrap();
+            tree_access_semantics(&tree, tree.get(id).unwrap()).name
+        };
+        assert_eq!(name(ScrollArea::new()), None);
+        assert_eq!(name(ScrollArea::new().label("")), None);
+        assert_eq!(name(ScrollArea::new().label(" \t")), None);
+        assert_eq!(name(ScrollArea::new().label("Notes").label(" ")), None);
+        assert_eq!(
+            name(ScrollArea::new().label("Notes")).as_deref(),
+            Some("Notes")
+        );
     }
 }

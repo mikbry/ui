@@ -61,7 +61,7 @@ html:has(body.mikui-high-contrast) {
 
 /* An opaque outline, separate from selection and invalid borders. Keep a real
    outline for forced colors, whose UA overrides continue to own the colors. */
-.mikui-high-contrast :is(.btn, .text-field, .textarea, .segmented-select-option, .scroll-area):focus-visible {
+.mikui-high-contrast :is(.btn, .text-field, .textarea, .segmented-select-option, .scroll-area, .scroll-area-viewport):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
   box-shadow: none;

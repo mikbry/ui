@@ -18,6 +18,22 @@ pub fn document() -> Document {
         .expect("should have a document on window")
 }
 
+/// `clientX` and `clientY` with their fraction, which the typed getters drop:
+/// a Slider's value and a Scroll Area's bar follow the pointer by less than a
+/// pixel.
+pub(crate) fn client_position(event: &web_sys::MouseEvent) -> (f64, f64) {
+    let read = |name: &str, whole: i32| {
+        js_sys::Reflect::get(event, &wasm_bindgen::JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or_else(|| f64::from(whole))
+    };
+    (
+        read("clientX", event.client_x()),
+        read("clientY", event.client_y()),
+    )
+}
+
 pub(crate) fn after_delay(
     delay: std::time::Duration,
     callback: impl FnOnce(std::time::Duration) + 'static,
