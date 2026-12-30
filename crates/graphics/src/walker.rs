@@ -9384,13 +9384,8 @@ fn render_button(
         ));
     }
     if calendar_day {
-        // A note's opacity is composited on the cell as CSS does.
-        let cell = crate::theme::srgb_over(quad_fill, ctx.current_background);
-        let note = crate::theme::css_neutral_fill(
-            label_style.color.multiply_alpha(0.7),
-            cell,
-            ctx.blend_space,
-        );
+        // Text is blended as CSS does by the renderer.
+        let note = label_style.color.multiply_alpha(0.7);
         calendar::day_label(ctx.scene, rect, &button.label, label_style, note, booked);
     } else if let (Some(details), Some(parts)) = (details, sized) {
         let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
