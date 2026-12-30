@@ -8883,8 +8883,8 @@ impl SizedButton {
         let adornment = metrics.icon as f32 + gap;
         let start = if details.has_start() { adornment } else { 0.0 };
         let end = if details.has_end() { adornment } else { 0.0 };
-        let padding_start = metrics.padding_for(details.has_start()) as f32;
-        let padding_end = metrics.padding_for(details.has_end()) as f32;
+        let padding_start = metrics.padding_for(details.tightens_start()) as f32;
+        let padding_end = metrics.padding_for(details.tightens_end()) as f32;
         let width = if metrics.square {
             metrics.height as f32
         } else {
@@ -9574,7 +9574,7 @@ fn render_button(
                 .split_whitespace()
                 .any(|token| token == "justify-start");
         let start_pad = 1.0
-            + if details.has_start() || indicator.is_some() {
+            + if details.tightens_start() || indicator.is_some() {
                 parts.metrics.icon_padding
             } else {
                 parts.metrics.padding
@@ -9635,7 +9635,7 @@ fn render_button(
         ] {
             let start = position == mikui_runtime::ButtonIconPosition::Start;
             let icon_x = if !start && between {
-                let end_pad = if details.has_end() {
+                let end_pad = if details.tightens_end() {
                     parts.metrics.icon_padding
                 } else {
                     parts.metrics.padding

@@ -2308,7 +2308,7 @@
     --button-expanded-fill: var(--button-dark-expanded-fill);
     --button-expanded-text: var(--button-dark-expanded-text);
   }
-  :where(.btn[data-size=inline] > [data-icon]) { flex: none; pointer-events: none; }
+  :where(.btn[data-size=inline] > :is([data-icon], [data-button-icon])) { flex: none; pointer-events: none; }
   :where(.btn[data-size=inline]:not(:disabled, [aria-haspopup], [aria-disabled="true"]):active) {
     transform: translateY(var(--button-pressed-offset));
   }
@@ -2829,51 +2829,51 @@
 /* generated: button, end */
 
 /* generated: button-size, start */
-/* From shadcn-nova/button-size.json, sha256 5b97276b0d4be80511337088ff05a897c60ae824da70957e71118425572de68b. Do not edit. */
+/* From shadcn-nova/button-size.json, sha256 ec6432da68a8f6dadc399c4355bb248151feb6d1eff0f5cb48f3bfc0f529b09c. Do not edit. */
 @layer mikui-defaults {
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon])) {
     box-sizing: border-box;
     flex-shrink: 0;
     line-height: inherit;
     pointer-events: none;
     vertical-align: middle;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=default] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=default] > *)) {
     font-size: 14px;
     height: 16px;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=icon] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon] > *)) {
     font-size: 14px;
     height: 16px;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=icon-lg] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-lg] > *)) {
     font-size: 14px;
     height: 16px;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=icon-sm] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-sm] > *)) {
     font-size: 14px;
     height: 16px;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=icon-xs] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-xs] > *)) {
     font-size: 14px;
     height: 12px;
     width: 12px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=lg] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=lg] > *)) {
     font-size: 14px;
     height: 16px;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=sm] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=sm] > *)) {
     font-size: 12.8px;
     height: 14px;
     width: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > [data-icon]:is([data-size=xs] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=xs] > *)) {
     font-size: 12px;
     height: 12px;
     width: 12px;
@@ -3147,9 +3147,9 @@
 /* generated: button-size, end */
 
 /* generated: button-link-size, start */
-/* From shadcn-nova/button-link-size.json, sha256 d45fa698c670bc11ecced079aae1f10424b764a70b353579712e128d919033fd. Do not edit. */
+/* From shadcn-nova/button-link-size.json, sha256 4953510e3b84059e3ff626654acc5bcca92e5838eb9618e1367ee0afa693d745. Do not edit. */
 @layer mikui-defaults {
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon])) {
     box-sizing: border-box;
     flex-shrink: 0;
     height: 16px;
@@ -3158,28 +3158,28 @@
     vertical-align: middle;
     width: 16px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=default] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=default] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=icon] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=icon-lg] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-lg] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=icon-sm] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-sm] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=icon-xs] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-xs] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=lg] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=lg] > *)) {
     font-size: 14px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=sm] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=sm] > *)) {
     font-size: 12.8px;
   }
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > [data-icon]:is([data-size=xs] > *)) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=xs] > *)) {
     font-size: 12px;
   }
 
@@ -3907,7 +3907,7 @@
   }
   :where(.input-group > div > button.btn) { justify-content: center; }
   :where(.btn[data-size][data-focus-border="ring"]:not([aria-invalid="true"]):focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
-  :where(.btn[data-icon-size] > [data-icon]) { width: var(--button-icon-size); height: var(--button-icon-size); }
+  :where(.btn[data-icon-size] > :is([data-icon], [data-button-icon])) { width: var(--button-icon-size); height: var(--button-icon-size); }
   :where(.btn[data-size] > [data-button-end]) { flex: none; pointer-events: none; }
   /* End content takes its own width, past the square of an icon size. */
   :where(.btn[data-size]:has(> [data-button-end])) {

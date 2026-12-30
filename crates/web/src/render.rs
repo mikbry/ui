@@ -7293,8 +7293,14 @@ fn apply_inline_button_style(
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
         ("gap", metrics.gap as f32),
-        ("pad-start", metrics.padding_for(details.has_start()) as f32),
-        ("pad-end", metrics.padding_for(details.has_end()) as f32),
+        (
+            "pad-start",
+            metrics.padding_for(details.tightens_start()) as f32,
+        ),
+        (
+            "pad-end",
+            metrics.padding_for(details.tightens_end()) as f32,
+        ),
         ("border-width", metrics.border as f32),
         ("pressed-offset", button::ACTIVE_OFFSET as f32),
         ("focus-width", button::FOCUS_WIDTH as f32),
@@ -7387,7 +7393,13 @@ fn add_button_adornment(
         return Ok(());
     };
     adornment.set_attribute("aria-hidden", "true")?;
-    adornment.set_attribute("data-icon", placement)?;
+    // `data-icon` is what makes a side's padding smaller.
+    let attribute = if details.keep_text_padding && details.loading != Some(position) {
+        "data-button-icon"
+    } else {
+        "data-icon"
+    };
+    adornment.set_attribute(attribute, placement)?;
     element.append_child(&adornment)?;
     Ok(())
 }

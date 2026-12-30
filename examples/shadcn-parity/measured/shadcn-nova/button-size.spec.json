@@ -71,7 +71,7 @@
     },
     "button-size/icon": {
       "selector": "{specimen} [data-slot=button] > svg",
-      "web": ".btn[data-size]:not([data-size=inline], a) > [data-icon]",
+      "web": ".btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon])",
       "target": {
         "tag": "svg"
       },

@@ -1124,7 +1124,7 @@
         }
       },
       "overrides": {},
-      "web": "a.btn[data-size]:not([data-size=inline]) > [data-icon]"
+      "web": "a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon])"
     },
     "button-link-size/root": {
       "base": {

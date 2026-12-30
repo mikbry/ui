@@ -67,7 +67,7 @@
     },
     "button-link-size/icon": {
       "selector": "{specimen} a > svg",
-      "web": "a.btn[data-size]:not([data-size=inline]) > [data-icon]",
+      "web": "a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon])",
       "target": {
         "tag": "svg"
       },

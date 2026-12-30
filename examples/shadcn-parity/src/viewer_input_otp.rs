@@ -83,7 +83,8 @@ fn form() -> FieldGroup {
             .size(ButtonSize::Xs),
         ButtonIconPosition::Start,
         REFRESH,
-    );
+    )
+    .keep_text_padding();
     FieldGroup::new().width(FieldWidth::Md).content(
         Card::new()
             .header(

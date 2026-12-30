@@ -648,3 +648,57 @@ fn a_focused_invalid_breadcrumb_link_with_a_size_keeps_its_border_and_ring() {
     assert_eq!(css(&link, "box-shadow"), ring);
     assert_eq!(css(&link, "outline-style"), "auto");
 }
+
+#[wasm_bindgen_test]
+fn an_icon_that_keeps_the_text_s_padding_names_no_side() {
+    use mikui_core::components::ButtonIconPosition::{End, Start};
+    let page = Page::new("", STILL);
+    for dir in ["ltr", "rtl"] {
+        page.0.set_attribute("dir", dir).unwrap();
+        for size in [ButtonSize::Xs, ButtonSize::Sm, ButtonSize::Default] {
+            for (position, link) in [(Start, false), (End, false), (Start, true), (End, true)] {
+                let make = || {
+                    let button = Button::new("Go").size(size);
+                    if link {
+                        button.link("#x")
+                    } else {
+                        button
+                    }
+                };
+                let icon = || mikui_core::components::icon::glyph::check_document();
+                let wrapper = render(
+                    &page,
+                    Mikui::new()
+                        .child(make())
+                        .child(make().icon(position, icon()))
+                        .child(make().icon(position, icon()).keep_text_padding()),
+                );
+                let all = wrapper.query_selector_all(".btn").unwrap();
+                let item = |at| all.item(at).unwrap().unchecked_into::<Element>();
+                let (text, near, full) = (item(0), item(1), item(2));
+                let at = format!("{dir} {size:?} {position:?} link={link}");
+                assert!(
+                    full.query_selector("[data-icon]").unwrap().is_none(),
+                    "{at}"
+                );
+                for side in ["padding-left", "padding-right"] {
+                    assert_eq!(css(&full, side), css(&text, side), "{at} {side}");
+                }
+                assert_ne!(
+                    ["padding-left", "padding-right"].map(|side| css(&near, side)),
+                    ["padding-left", "padding-right"].map(|side| css(&text, side)),
+                    "{at}"
+                );
+                let svg = |button: &Element| button.query_selector("svg").unwrap().unwrap();
+                for property in ["width", "height", "flex-shrink", "pointer-events"] {
+                    assert_eq!(
+                        css(&svg(&full), property),
+                        css(&svg(&near), property),
+                        "{at} {property}"
+                    );
+                }
+                wrapper.remove();
+            }
+        }
+    }
+}

@@ -50,8 +50,7 @@ impl LowerToTree for Marked {
     }
 }
 
-/// The data attributes of a specimen's wrapper, its content, and whether its
-/// mark is the one that stands for no icon.
+/// The data attributes of a specimen's wrapper and its content.
 // Only the DOM pane names the wrappers.
 #[cfg_attr(
     not(all(target_arch = "wasm32", not(feature = "webgpu-canvas"))),
@@ -60,7 +59,6 @@ impl LowerToTree for Marked {
 struct Specimen {
     axes: Vec<(&'static str, &'static str)>,
     content: View,
-    bare: bool,
 }
 
 const FLAGS: [(&str, bool); 2] = [("false", false), ("true", true)];
@@ -102,14 +100,19 @@ fn marked_button(variant: ButtonVariant, size: (&str, ButtonSize), icon: &str) -
         "none" if icon_only => ButtonIconPosition::Start,
         _ => ButtonIconPosition::End,
     };
-    Button::new(if icon_only { "" } else { "Button" })
+    let button = Button::new(if icon_only { "" } else { "Button" })
         .variant(variant)
         .size(size.1)
         .on_press(|| {})
         .icon(
             position,
             mikui_svg::parse_svg(MARK).expect("valid specimen mark"),
-        )
+        );
+    if icon == "none" {
+        button.keep_text_padding()
+    } else {
+        button
+    }
 }
 
 /// A block around its control, as the reference's wrapper is. The canvas has
@@ -128,7 +131,6 @@ fn specimen(
     Specimen {
         axes,
         content: wrapper(content),
-        bare: false,
     }
 }
 
@@ -171,13 +173,11 @@ fn specimens() -> Vec<Specimen> {
                     ("data-specimen-icon", icon),
                     ("data-specimen-group", group_name),
                 ];
-                let mut built = if group {
+                list.push(if group {
                     specimen(axes, ButtonGroup::new().child(button))
                 } else {
                     specimen(axes, button)
-                };
-                built.bare = icon == "none";
-                list.push(built);
+                });
             }
         }
     }
@@ -208,15 +208,13 @@ fn specimens() -> Vec<Specimen> {
     }
     for (variant_name, variant) in [VARIANTS[1], VARIANTS[4], VARIANTS[5]] {
         for size in [SIZES[1], SIZES[3], SIZES[6]] {
-            let mut built = specimen(
+            list.push(specimen(
                 vec![
                     ("data-pair-variant", variant_name),
                     ("data-pair-size", size.0),
                 ],
                 marked_button(variant, size, "none"),
-            );
-            built.bare = true;
-            list.push(built);
+            ));
         }
     }
     for (variant_name, variant) in VARIANTS {
@@ -245,12 +243,10 @@ fn specimens() -> Vec<Specimen> {
     }
     for size in SIZES {
         for icon in ICONS {
-            let mut built = specimen(
+            list.push(specimen(
                 vec![("data-link-size", size.0), ("data-link-icon", icon)],
                 marked_button(ButtonVariant::Primary, size, icon).link("#"),
-            );
-            built.bare = icon == "none";
-            list.push(built);
+            ));
         }
     }
     list
@@ -338,14 +334,6 @@ pub(super) fn mount() -> Result<(), wasm_bindgen::JsValue> {
         let wrapper = wrappers.item(index as u32).ok_or_else(missing)?;
         for (name, value) in &specimen.axes {
             wrapper.set_attribute(name, value)?;
-        }
-        // The reference's mark for no icon names no side, which `Button` cannot
-        // ask for. The attribute stays, without a value, so it takes no room.
-        if specimen.bare {
-            wrapper
-                .query_selector("[data-icon]")?
-                .ok_or_else(missing)?
-                .set_attribute("data-icon", "")?;
         }
     }
     Ok(())

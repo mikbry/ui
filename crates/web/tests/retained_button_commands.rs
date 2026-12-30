@@ -251,3 +251,42 @@ async fn retained_feedback_buttons_rebind_their_owners_and_keep_both_icons() {
     drop(mount);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn an_icon_that_keeps_the_text_s_padding_is_still_swapped_for_its_feedback() {
+    let (host, app) = host_app();
+    let mount = app.child(View::new()).mount().unwrap();
+    let parent = mount.tree().get(mount.tree().root()).unwrap().children[0];
+    mount
+        .insert_child(
+            parent,
+            None,
+            Button::new("Favorite")
+                .toggle_pressed(false)
+                .icon(ButtonIconPosition::Start, glyph::chevron_document(false))
+                .feedback_icon(ButtonIconPosition::Start, glyph::check_document())
+                .keep_text_padding(),
+        )
+        .unwrap();
+    let button: HtmlButtonElement = mount
+        .root()
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    let icon = || {
+        button
+            .query_selector("[data-button-icon=inline-start]")
+            .unwrap()
+            .unwrap()
+            .outer_html()
+    };
+    let resting = icon();
+    button.click();
+    assert_ne!(icon(), resting);
+    button.click();
+    assert_eq!(icon(), resting);
+    drop(mount);
+    host.remove();
+}

@@ -1528,3 +1528,66 @@ fn a_disabled_invalid_segment_keeps_the_ring_it_had() {
     let page = app.theme.tokens.surface.with_alpha(1.0);
     assert_ink(got, disabled_dim(raw, page, page, app.space), "segment");
 }
+
+/// The width of a Button, and where its label and its icon start in it.
+fn placed(button: Button) -> (f32, f32, Option<f32>) {
+    let mut app = Warm::new(Mikui::new().child(View::new().class("flex").child(button)));
+    let node = app.button("Go");
+    let output = app.walk(false).0;
+    let rect = output
+        .hit_tests
+        .iter()
+        .find(|hit| hit.node == node)
+        .expect("the button")
+        .rect;
+    let primitives = output.scene.primitives.iter();
+    let label = primitives.clone().find_map(|primitive| match primitive {
+        Primitive::Text(text) if text.content == "Go" => Some(text.rect.origin.x),
+        _ => None,
+    });
+    let icon = primitives
+        .into_iter()
+        .find_map(|primitive| match primitive {
+            Primitive::VectorPath(path) => Some(path.origin_px[0]),
+            _ => None,
+        });
+    (
+        rect.size.width,
+        label.expect("the label") - rect.origin.x,
+        icon.map(|x| x - rect.origin.x),
+    )
+}
+
+#[test]
+fn an_icon_that_keeps_the_text_s_padding_stands_inside_it() {
+    let metrics = mikui_style::button::button("default", false);
+    let more = (metrics.padding - metrics.icon_padding) as f32;
+    let room = (metrics.icon + metrics.gap) as f32;
+    assert!(more > 0.0);
+    let make = |class: &str| outline("Go").class(class);
+    for position in [ButtonIconPosition::Start, ButtonIconPosition::End] {
+        let start = position == ButtonIconPosition::Start;
+        let (text_width, text_label, _) = placed(make(""));
+        let near = placed(make("").icon(position, chevron()));
+        let full = placed(make("").icon(position, chevron()).keep_text_padding());
+        // The text Button's padding, with the icon and its gap between.
+        assert_eq!(full.0, text_width + room, "{position:?}");
+        assert_eq!(full.0, near.0 + more, "{position:?}");
+        assert_eq!(full.1, text_label + if start { room } else { 0.0 });
+        let shift = if start { more } else { 0.0 };
+        assert_eq!(full.2.unwrap(), near.2.unwrap() + shift, "{position:?}");
+
+        // A wide one places its content from an edge.
+        for class in ["w-40 justify-start", "w-40 justify-between"] {
+            let near = placed(make(class).icon(position, chevron()));
+            let full = placed(make(class).icon(position, chevron()).keep_text_padding());
+            let (x, was) = (full.2.unwrap(), near.2.unwrap());
+            let want = match (start, class.ends_with("between")) {
+                (true, _) => was + more,
+                (false, true) => was - more,
+                (false, false) => was,
+            };
+            assert_eq!(x, want, "{position:?} {class}");
+        }
+    }
+}

@@ -123,6 +123,24 @@ impl Button {
         self
     }
 
+    /// Keep the padding of a text Button on the sides that hold an icon.
+    ///
+    /// By default an icon makes the padding on its side smaller. With this, the
+    /// icon keeps its place, its size and the gap to the label, and both sides
+    /// keep the full padding. A loading spinner is not affected.
+    ///
+    /// ```
+    /// use mikui_core::components::{icon::glyph, Button, ButtonIconPosition};
+    ///
+    /// let done = Button::new("Done")
+    ///     .icon(ButtonIconPosition::Start, glyph::check_document())
+    ///     .keep_text_padding();
+    /// ```
+    pub fn keep_text_padding(mut self) -> Self {
+        self.details().keep_text_padding = true;
+        self
+    }
+
     /// Display a passive shortcut hint at the inline end of the button.
     pub fn shortcut(mut self, key: Kbd) -> Self {
         self.avatar = None;

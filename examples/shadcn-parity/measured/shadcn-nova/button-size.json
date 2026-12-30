@@ -1223,7 +1223,7 @@
         }
       },
       "overrides": {},
-      "web": ".btn[data-size]:not([data-size=inline], a) > [data-icon]"
+      "web": ".btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon])"
     },
     "button-size/root": {
       "base": {
