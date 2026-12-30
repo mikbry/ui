@@ -7984,6 +7984,42 @@ impl CanvasHandle {
         })
     }
 
+    /// Test/debug: what each text editor, and each character of a one-time
+    /// code, was painted with. Colours are sRGB with linear alpha.
+    #[doc(hidden)]
+    pub fn debug_field_paint(&self) -> Vec<(NodeId, serde_json::Value)> {
+        CanvasApp::update(&self.inner, |app| {
+            app.registry.debug_record_field_paint();
+            let _ = app.rebuild_scene();
+            let rect = |r: Rect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
+            let style = |s: mikui_graphics::TextStyle| {
+                serde_json::json!({
+                    "size": s.font_size_px,
+                    "line": s.line_height_px,
+                    "weight": match s.weight {
+                        mikui_graphics::FontWeight::Regular => 400,
+                        mikui_graphics::FontWeight::Medium => 500,
+                        mikui_graphics::FontWeight::Bold => 700,
+                    },
+                    "color": [s.color.r, s.color.g, s.color.b, s.color.a],
+                })
+            };
+            app.registry
+                .debug_take_field_paint()
+                .into_iter()
+                .map(|(node, paint)| {
+                    let caret = paint.caret;
+                    let mut value = style(paint.text);
+                    value["caret"] = serde_json::json!([caret.r, caret.g, caret.b, caret.a]);
+                    value["placeholder"] = paint.placeholder.map(style).into();
+                    value["textRect"] = serde_json::json!(rect(paint.text_rect));
+                    value["caretX"] = paint.caret_rect.map(|r| r.origin.x).into();
+                    (node, value)
+                })
+                .collect()
+        })
+    }
+
     /// Test/debug: for each custom node in layout order, its box, its hit
     /// rects, whether it has the focus, and every shape painted on or around
     /// it, with the transforms and layers in effect.

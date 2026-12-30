@@ -257,6 +257,8 @@ pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 #[doc(hidden)]
 pub use walker::view_rounded_clip;
+#[doc(hidden)]
+pub use walker::FieldPaint;
 pub use walker::{
     painted_rect, preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
     walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,

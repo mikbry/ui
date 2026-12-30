@@ -1891,6 +1891,15 @@ mod canvas_demo {
         });
     }
 
+    thread_local!(static FIELD_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+    /// Adds what the editors were painted with to `debug_example_controls`. It
+    /// draws a frame on every call, so only the text check asks for it.
+    #[wasm_bindgen]
+    pub fn debug_with_field_text() {
+        FIELD_TEXT.set(true);
+    }
+
     /// Live control state and measured hit targets for WebGPU input tests.
     /// Keep password values out of the inspection output.
     #[wasm_bindgen]
@@ -1910,6 +1919,11 @@ mod canvas_demo {
         CANVAS_HANDLE.with_borrow(|slot| {
             let Some(canvas)=slot.as_ref() else { return "[]".into() };
             let focused = canvas.debug_focused_control_center();
+            let painted: std::collections::HashMap<_, _> = if FIELD_TEXT.get() {
+                canvas.debug_field_paint().into_iter().collect()
+            } else {
+                Default::default()
+            };
             canvas.inspect(|tree,layouts|{
                 let items=layouts.iter().filter_map(|layout|{
                     let node=tree.get(layout.node)?;
@@ -2024,6 +2038,22 @@ mod canvas_demo {
                             break;
                         }
                         parent=ancestor.parent;
+                    }
+                    // A one-time code slot has its character in a child.
+                    if let Some(paint)=painted.get(&node.id).or_else(||node.children.iter().find_map(|id|painted.get(id))) {
+                        let mut text=paint.clone();
+                        for key in ["textRect","caretX"] { data[key]=text[key].take(); }
+                        if let Some(text)=text.as_object_mut() { text.remove("textRect"); text.remove("caretX"); }
+                        data["text"]=text;
+                        // What the node and its ancestors fade it by.
+                        data["fade"]=json!(std::iter::successors(Some(node.id),|&id|tree.get(id).and_then(|n|n.parent))
+                            .filter_map(|id|tree.get(id))
+                            .map(|n|n.transform.opacity*tree.presentation::<mikui_style::element::PaintMotion>(n.id).map_or(1.,|m|m.opacity))
+                            .product::<f32>());
+                    }
+                    // A popup Combobox keeps its editor under the closed trigger.
+                    if matches!(&node.kind, NodeKind::Custom{props,..} if props["popup"]==true) {
+                        data["popup"]=json!(true);
                     }
                     data["kind"]=json!(kind);
                     data["x"]=json!(r.origin.x);

@@ -648,6 +648,20 @@ pub(crate) struct EditorPaint {
     pub caret: Option<(NodeId, Rect)>,
 }
 
+/// What a painter gave one text editor, for browser checks.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct FieldPaint {
+    /// The value's style, painted or not.
+    pub text: TextStyle,
+    pub caret: Color,
+    /// Set while a placeholder is painted.
+    pub placeholder: Option<TextStyle>,
+    pub text_rect: Rect,
+    /// Set for the focused editor.
+    pub caret_rect: Option<Rect>,
+}
+
 /// Where `local` shows if painted next: under the transforms and clips still
 /// open in `scene`. `None` when nothing of it is on screen.
 #[doc(hidden)]
@@ -8018,6 +8032,25 @@ fn render_text(
         weight: resolved_font_weight(style),
         ..body_style
     };
+    // The one-time code shows its value as texts in slots.
+    let in_slot = ctx.registry.records_field_paint()
+        && node.parent.is_some_and(|parent| {
+            ctx.tree
+                .presentation::<mikui_runtime::view_geometry::ElementAttributes>(parent)
+                .is_some_and(|a| {
+                    a.0.iter()
+                        .any(|(k, v)| *k == "data-slot" && v == "input-otp-slot")
+                })
+        });
+    if in_slot {
+        ctx.registry.note_field_paint(node.id, || FieldPaint {
+            text: text_style,
+            caret: color,
+            placeholder: None,
+            text_rect: rect,
+            caret_rect: None,
+        });
+    }
 
     // #432: a bare `Text` leaf's own `border`/`border-t`/`border-b` paints
     // a hairline on `rect` (its own border-box, already widened by any
@@ -9866,6 +9899,7 @@ fn render_text_field(
         input_group::editor_ring(ctx, rect, radii, field.invalid, focus_ring_fade_delta);
     }
 
+    let mut painted_placeholder = None;
     // The placeholder is never part of `TextEditState` (#185's logical
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
@@ -9882,7 +9916,29 @@ fn render_text_field(
             content: field.placeholder.clone(),
             style: placeholder_style,
         });
+        painted_placeholder = Some(placeholder_style);
     }
+    ctx.registry.note_field_paint(node.id, || {
+        let layer = if use_layer {
+            DISABLED_ALPHA_FACTOR
+        } else {
+            1.0
+        };
+        let faded = |style: TextStyle| TextStyle {
+            color: style.color.multiply_alpha(layer),
+            ..style
+        };
+        FieldPaint {
+            text: faded(TextStyle {
+                color: paint_style.text_color,
+                ..paint_style.text_style
+            }),
+            caret: paint_style.caret_color.multiply_alpha(layer),
+            placeholder: painted_placeholder.map(faded),
+            text_rect,
+            caret_rect: focused.then_some(caret),
+        }
+    });
     if grouped {
         ctx.scene.pop_clip();
     }

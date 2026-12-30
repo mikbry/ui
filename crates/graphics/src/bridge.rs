@@ -316,6 +316,8 @@ pub struct WgpuRendererRegistry {
     /// The tooltips the current walk painted.
     pub(crate) painted_tooltips: std::cell::RefCell<Vec<crate::walker::frames::PaintedTooltip>>,
     pub(crate) editor: std::cell::RefCell<crate::walker::EditorPaint>,
+    /// Filled only between the two `debug_*_field_paint` calls.
+    field_paint: std::cell::RefCell<Option<Vec<(NodeId, crate::walker::FieldPaint)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -431,6 +433,7 @@ impl WgpuRendererRegistry {
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
             editor: Default::default(),
+            field_paint: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -568,6 +571,32 @@ impl WgpuRendererRegistry {
 
     pub(crate) fn has_navigation_geometry(&self) -> bool {
         self.navigation_geometry == [true; 2]
+    }
+
+    /// Starts to record what the text editors are painted with.
+    #[doc(hidden)]
+    pub fn debug_record_field_paint(&self) {
+        *self.field_paint.borrow_mut() = Some(Vec::new());
+    }
+
+    /// What was recorded, in paint order; recording stops.
+    #[doc(hidden)]
+    pub fn debug_take_field_paint(&self) -> Vec<(NodeId, crate::walker::FieldPaint)> {
+        self.field_paint.borrow_mut().take().unwrap_or_default()
+    }
+
+    pub(crate) fn records_field_paint(&self) -> bool {
+        self.field_paint.borrow().is_some()
+    }
+
+    pub(crate) fn note_field_paint(
+        &self,
+        node: NodeId,
+        paint: impl FnOnce() -> crate::walker::FieldPaint,
+    ) {
+        if let Some(list) = self.field_paint.borrow_mut().as_mut() {
+            list.push((node, paint()));
+        }
     }
 
     pub fn has_renderer_for(&self, type_name: &str) -> bool {
@@ -3278,6 +3307,8 @@ pub mod builtins {
                 base_style
             };
             let painted_caret = focused.then_some(caret);
+            let value_style = style;
+            let mut painted_placeholder = None;
             let (display_value, style) = if value.is_empty() && !placeholder.is_empty() {
                 let (muted, base_muted) =
                     crate::walker::resolve_text_field_placeholder_color(ctx.theme, disabled);
@@ -3285,6 +3316,7 @@ pub mod builtins {
                     text_color: if use_layer { base_muted } else { muted },
                     ..style
                 };
+                painted_placeholder = Some(placeholder_style);
                 (placeholder, placeholder_style)
             } else {
                 (value, style)
@@ -3317,6 +3349,24 @@ pub mod builtins {
             if let Some(caret_rect) = caret_rect {
                 crate::walker::record_caret(ctx, node.id, caret_rect);
             }
+            ctx.registry.note_field_paint(node.id, || {
+                let layer = if use_layer {
+                    DISABLED_ALPHA_FACTOR
+                } else {
+                    1.0
+                };
+                let text_of = |input: InputStyle| crate::types::TextStyle {
+                    color: input.text_color.multiply_alpha(layer),
+                    ..input.text_style
+                };
+                crate::walker::FieldPaint {
+                    text: text_of(value_style),
+                    caret: value_style.caret_color.multiply_alpha(layer),
+                    placeholder: painted_placeholder.map(text_of),
+                    text_rect: rect.inset(value_style.padding),
+                    caret_rect,
+                }
+            });
             if use_layer {
                 ctx.scene.pop_layer();
             }
