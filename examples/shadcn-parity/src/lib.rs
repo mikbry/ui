@@ -4822,11 +4822,8 @@ mod tests {
              width — got {scroll_rect:?}"
         );
 
-        // `render_scroll_area` paints the track as an 8px-wide
-        // (`SCROLLBAR_TRACK_WIDTH_PX`, crate-private) Quad at the box's own
-        // right edge — found by its width rather than imported, since that
-        // constant isn't part of this crate's public API.
-        const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
+        // The reference's bar: a 10 px track, found by its width.
+        const SCROLLBAR_TRACK_WIDTH_PX: f32 = 10.0;
         let track = output
             .scene
             .primitives
@@ -4841,10 +4838,7 @@ mod tests {
             })
             .next()
             .expect("scrollbar track quad painted");
-        // #513 review round 8: the track is now derived from the
-        // border-inset content viewport (`ScrollAreaViewport`), not the
-        // outer box directly, so its right edge sits one border width in
-        // from the box's own — not flush with it.
+        // The track is flush with the inner side of the border.
         let hairline = WgpuTheme::default().tokens.spacing.stroke_width_hairline;
         let track_right_edge = track.origin.x + track.size.width;
         let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width - hairline;
@@ -4853,6 +4847,12 @@ mod tests {
             "scrollbar track must sit at the ScrollArea box's own \
              border-inset right edge ({box_right_edge}), not the full \
              canvas's — got track {track:?}"
+        );
+        assert!(
+            (track.origin.y - scroll_rect.origin.y - hairline).abs() < 0.5
+                && (track.size.height - scroll_rect.size.height + 2.0 * hairline).abs() < 0.5,
+            "scrollbar track must run the whole inner height of the box \
+             {scroll_rect:?} — got track {track:?}"
         );
     }
 }

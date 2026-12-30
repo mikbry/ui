@@ -10,11 +10,15 @@ type RowBuilder = Box<dyn Fn(usize) -> Box<dyn Component>>;
 /// container whose children always lay out at their own natural height
 /// regardless of this box's own height budget, so content taller than the
 /// box becomes overflow for the box to show/scroll instead of something to
-/// compress. Every backend renders it through its own native scroll
-/// primitive (`mikui-web`: a real `overflow-y: auto`; `mikui-graphics`: the
-/// existing `components::scroll_area`/`scrollbar` chrome). See ADR 0015 for
-/// the promotion process this follows (`Card`/`TextField`/`Image` before
-/// it).
+/// compress.
+///
+/// On the web and in Graphics it scrolls both ways and draws the reference's
+/// bar for the vertical axis while the content overflows;
+/// [`Self::horizontal_scrollbar`] adds the other one. The areas inside
+/// built-in panels (`Frameless`) scroll as before. In the DOM the browser
+/// scrolls a viewport inside the area's element, and the classes that lay
+/// out children go to that viewport. See ADR 0015 for the promotion process
+/// this follows.
 pub struct ScrollArea {
     class: String,
     retired: mikui_runtime::tree::Retired,

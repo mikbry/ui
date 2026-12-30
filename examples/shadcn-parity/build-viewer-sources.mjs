@@ -746,7 +746,7 @@ export function collectSources() {
       if (component === 'scroll-area') {
         rust['Scroll Area API'] = excerpt('crates/core/src/components/scroll_area.rs');
         rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['DOM renderer'] = excerpt('crates/web/src/render.rs', /^        NodeKind::ScrollArea\(_\) => \{/, /^        }$/);
+        rust['DOM renderer'] = excerpt('crates/web/src/render/scroll_area.rs', /^\/\/\/ Gives `root` its classes/, /^#\[cfg\(test\)\]/, -2);
         rust['DOM styles'] = excerpt('crates/web/styles.css');
         rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_scroll_area');
         if (id !== 'horizontal-demo') ref.Separator = tsx('ui/separator');
