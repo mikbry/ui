@@ -380,7 +380,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     return screenshot(region);
   };
   return {
-    page, canvas, width, height, rows, where: `${component} ${theme} ${PANE_NAMES[pane]}:`,
+    page, canvas, width, height, rows, where: `${component} ${theme} ${PANE_NAMES[pane]}:`, picturesOnly: !options.structure,
     settle,
     capture,
     /** Two identical consecutive frames, with a limit. */
@@ -1222,6 +1222,7 @@ const pictured = (context, results) => results.some(result => (context.options.p
 
 /** `{ page }` or `{ reason }`: a read that fails costs no pixel result. `control` is the one that was opened. */
 async function pageOf(pane, before = null, control = null, options = {}) {
+  if (pane.picturesOnly) return { reason: 'only pictures are compared' };
   try { return { page: await readPage(pane, pane.rows, control, options), before }; }
   catch (error) { return { reason: reasonOf(error, pane.where) }; }
 }
@@ -1233,6 +1234,7 @@ async function pageOf(pane, before = null, control = null, options = {}) {
  * of parts are compared.
  */
 function structureOf(context, out, job, example, state, renderer, reference, pane, ink = null, open = null) {
+  if (!context.options.structure) return;
   const { component, theme } = job;
   const entry = { ...(example === '*' ? wholePane(job) : { component, example, theme }), renderer, state };
   const reads = [reference, pane].map(read => read.page && exampleRead(read.page, example, read.before));
@@ -1415,7 +1417,7 @@ async function restJob(context, worker, job, out) {
       out.states.push({ component, example: row.id, theme, renderer, state, n, result });
       const slot = `${state}-${n}`;
       if (reason) {
-        out.structure.push({ component, example: row.id, theme, renderer, state: slot, reason });
+        if (context.options.structure) out.structure.push({ component, example: row.id, theme, renderer, state: slot, reason });
         continue;
       }
       const sides = [['reference', expected], [renderer, own]];
@@ -1627,11 +1629,13 @@ export const outOfTime = ({ rows, states, structure }) => [...rows.map(r => r.re
  * `script` that runs before the page's own. `renderers` and `only` (a Set of
  * `renderer/component/example/theme/rest|state-n` keys) select what is run.
  * `reads` writes what was read of each example to `<outDir>/reads/`.
+ * `structure: false` compares pictures alone: nothing is read of the panes, and
+ * the jobs that only read (2x ink, motion, keyboard, scrollbars) do not run.
  */
 export async function runComparison(input = {}) {
   const options = {
     components: documented, themes: THEMES, states: STATES, width: WIDTH, jobs: 4, budgetMinutes: 0,
-    outDir: DEFAULT_OUT, log: console.log, pictures: 'differing', keepImages: null, ...input,
+    outDir: DEFAULT_OUT, log: console.log, pictures: 'differing', keepImages: null, structure: true, ...input,
   };
   const at = new Date().toISOString();
   // Files edited since the build are not what its stamp describes.
@@ -1675,7 +1679,7 @@ export async function runComparison(input = {}) {
     }
   }
   // The ink of texts once more at 2x, in one theme: a pane is half as high there.
-  if (options.themes.includes('light')) {
+  if (options.structure && options.themes.includes('light')) {
     for (const component of options.components) {
       const batches = batchRows(rows.filter(r => r.component === component), MAX_PANE_HEIGHT / INK_SCALE);
       for (const batch of batches) {
@@ -1781,6 +1785,7 @@ export async function runComparison(input = {}) {
   if (outOfTime(context)) partial.push('time budget');
   if (options.panes) partial.push('replaced panes');
   if (options.renderers || options.only) partial.push('selection');
+  if (!options.structure) partial.push('structure');
 
   options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
   if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);

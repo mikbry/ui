@@ -35,7 +35,7 @@ try {
   const components = ['alert', 'button'];
   const registered = Object.fromEntries(components.map(c => [c, loadRows(here, [c]).map(r => r.id)]));
   const stand = (dom = {}, extra = {}) => run({
-    components, themes: ['light'], renderers: ['dom'], panes: { dom: { url: reference, ...dom } }, ...extra,
+    components, themes: ['light'], renderers: ['dom'], structure: false, panes: { dom: { url: reference, ...dom } }, ...extra,
   });
   let lock, only;
   const gate = async (dom, extra) => judge(lock, await stand(dom, { only, ...extra }), { registered, renderers: ['dom'] });
@@ -84,7 +84,7 @@ try {
     });`,
   });
 
-  await check('a run of selected keys gives the verdicts of a full run', async () => {
+  await check('a run of selected keys without structure gives the verdicts of a full run', async () => {
     const full = resultsOf(await run({ components: ['accordion'] }));
     // Single late focus targets: the canvas reaches them only through the others.
     const wanted = ['dom', 'webgpu'].flatMap(renderer => [
@@ -96,12 +96,13 @@ try {
       assert.ok(wanted.some(key => key.startsWith('webgpu/') && key.endsWith(slot) && full.get(key).status === 'measured'), `no measured ${slot}`);
     }
     wanted.push('dom/accordion/demo/dark/hover-0');
-    const selected = await run({ components: ['accordion'], only: new Set(wanted) });
+    const selected = await run({ components: ['accordion'], only: new Set(wanted), structure: false });
     const got = resultsOf(selected);
     const verdict = result => result && [result.status, result.differs, result.findings, result.reason];
     for (const key of wanted) assert.deepEqual(verdict(got.get(key)), verdict(full.get(key)), key);
     assert.deepEqual(selected.states.map(keyOf).sort(), wanted.filter(key => !key.endsWith('/rest')).sort());
-    assert.deepEqual(selected.partial, ['components', 'selection']);
+    assert.deepEqual(selected.partial, ['components', 'selection', 'structure']);
+    assert.deepEqual(selected.structure, []);
   });
 } finally {
   closeServer();

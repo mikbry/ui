@@ -323,7 +323,8 @@ async function check(values) {
         if (jobs !== undefined && !(Number.isInteger(jobs) && jobs > 0)) throw new Error('--jobs needs a positive number');
         const { runComparison } = await import('./compare-viewer.mjs');
         try {
-          run = await runComparison({ components, renderers, only, outDir, ...(jobs && { jobs }) });
+          // The list protects pictures: `judge` asks nothing of what a pane says of itself.
+          run = await runComparison({ components, renderers, only, outDir, structure: false, ...(jobs && { jobs }) });
         } finally { (await import('./measure-input-text.mjs')).closeServer(); }
         writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(run)}\n`);
       }
