@@ -10,6 +10,12 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Passive;
 
+/// A drag surface whose main axis runs from the bottom to the top. A host
+/// gives [`ViewEvent::Drag`] the height as `width` and the fraction from the
+/// bottom for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VerticalDrag;
+
 /// An inert part of a roving control can block pointer activation while
 /// leaving keyboard focus on the active member of the group.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,17 +235,33 @@ impl EditorProjection {
     }
 }
 
+/// The name of an arrow held with shift. A host offers this one first, and the
+/// plain name when nothing takes it.
+pub fn shifted_key(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "ArrowUp" => "Shift+ArrowUp",
+        "ArrowDown" => "Shift+ArrowDown",
+        "ArrowLeft" => "Shift+ArrowLeft",
+        "ArrowRight" => "Shift+ArrowRight",
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy)]
 pub enum ViewEvent<'a> {
     Activate(NodeId),
     Key(NodeId, &'a str),
-    /// Continuous pointer position across a view, normalized to its inline bounds.
+    /// Continuous pointer position along a view's main axis, as a fraction of
+    /// its length (`width`): from the inline start, or from the bottom of a
+    /// [`VerticalDrag`] surface. A host need not clamp it to the view.
     Drag {
         surface: NodeId,
         fraction: f32,
         width: f32,
         start: bool,
     },
+    /// A value given to one control, such as by assistive technology.
+    Value(NodeId, f32),
     Swipe {
         dx: f32,
         dy: f32,

@@ -325,10 +325,16 @@ fn toggle_unobserved_roundtrip_preserves_the_release_gesture() {
 #[test]
 fn toggle_focus_paints_a_ring_and_a_held_key_changes_nothing() {
     let (mut app, _, id) = fixture();
+    let time = std::rc::Rc::new(std::cell::Cell::new(std::time::Duration::ZERO));
+    let (start, read) = (std::time::Instant::now(), time.clone());
+    app.clock = crate::app::Clock(Some(std::rc::Rc::new(move || start + read.get())));
     app.set_focused_node(None);
     app.rebuild_scene_from_tree();
     let idle = app.scene.primitives.clone();
     app.set_focused_node(Some(id));
+    app.rebuild_scene_from_tree();
+    // The ring fades in: read it once it has arrived.
+    time.set(std::time::Duration::from_secs(1));
     app.rebuild_scene_from_tree();
     let focused = app.scene.primitives.clone();
     assert_ne!(idle, focused, "keyboard focus must paint a ring");

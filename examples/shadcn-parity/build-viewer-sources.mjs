@@ -807,20 +807,20 @@ export function collectSources() {
         if (id === 'card') ref.Card = tsx('ui/card');
       }
       if (component === 'slider') {
+        rust['Shared builder'] = fn(module, 'slider');
+        rust['Width classes'] = fn(module, 'horizontal');
         rust.Component = excerpt('crates/core/src/components/slider.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['Headless behavior'] = excerpt('crates/core/src/headless/slider.rs', /^use |^\/\/\//, /^#\[cfg\(test\)\]/, -2);
-        rust['Recipe classes'] = excerpt('crates/style/src/slider.rs');
-        if (id === 'range' || id === 'controlled') {
-          rust.Component = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-          rust['Headless behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
-          // A RangeSlider lowers to ordinary views; the shared view input drives them.
-          rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
-          rust['DOM drag'] = fn('crates/web/src/render/view_input.rs', 'wire_drag');
-          rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
-        } else {
-          rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_slider\(/, /^}/);
+        rust['Core parts'] = excerpt('crates/core/src/components/slider/parts.rs');
+        rust['Headless values'] = excerpt('crates/core/src/headless/slider_values.rs');
+        rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/slider.rs');
+        rust['DOM host'] = excerpt('crates/web/src/render/slider.rs');
+        rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
+        rust['WebGPU host'] = excerpt('crates/web/src/canvas/sliders.rs');
+        rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
+        if (id === 'controlled') {
+          rust['Labelled range'] = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Readout format'] = fn(module, 'readout');
         }
-        if (id === 'controlled') rust['Readout format'] = fn(module, 'readout');
         ref['Reference frame'] = tsx('slider-examples');
         if (id === 'controlled') ref.Label = tsx('ui/label');
       }
@@ -1159,7 +1159,8 @@ export function collectSources() {
           ref['Language selector'] = tsx('language-selector');
         }
         if (id === 'slider') {
-          rust['Range input'] = excerpt('crates/core/src/components/slider/range.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Range component'] = excerpt('crates/core/src/components/slider/range.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Range input'] = excerpt('crates/core/src/components/slider/parts.rs');
           rust['Range behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
           rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
         }

@@ -1,7 +1,8 @@
+use mikui_core::components::slider::SliderPart;
 use mikui_runtime::{
     view_geometry::{
-        ElementAttributes, FollowChildVisibility, ReverseRow, ShownAt, TextContentHeight,
-        ViewGeometry,
+        Along, ElementAttributes, FollowChildVisibility, OnTop, ReverseRow, ShownAt,
+        TextContentHeight, ViewGeometry,
     },
     AppTree, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
@@ -95,8 +96,9 @@ impl ViewportLayout {
 
 fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
     let node = tree.get(id).expect("projection uses a live node");
-    let geometry =
-        matches!(node.kind, NodeKind::View(_)) && tree.presentation::<ViewGeometry>(id).is_some();
+    let geometry = matches!(node.kind, NodeKind::View(_))
+        && tree.presentation::<ViewGeometry>(id).is_some()
+        && !super::slider::styled(tree, id);
     let followed = FollowChildVisibility::source(tree, id);
     let shown = tree.presentation::<ShownAt>(id).copied();
     if !geometry && followed.is_none() && shown.is_none() {
@@ -216,6 +218,25 @@ pub(super) fn project_attributes(
     let current = tree
         .presentation::<ElementAttributes>(id)
         .map_or(&[][..], |attributes| attributes.0.as_slice());
+    if super::slider::part(tree, id) != Some(SliderPart::Thumb) {
+        return write_attributes(current, element);
+    }
+    // The div keeps its `data-*`. The input has the role by its type, and the
+    // tab stop and the disabled state by native means.
+    let (own, mut rest): (Vec<_>, Vec<_>) = current
+        .iter()
+        .cloned()
+        .partition(|(name, _)| name.starts_with("data-"));
+    rest.retain(|(name, _)| !matches!(*name, "role" | "tabindex" | "aria-disabled"));
+    write_attributes(&own, element)?;
+    if let Some(input) = super::slider::input_of(element) {
+        write_attributes(&rest, &input)?;
+        super::slider::project_input(tree, id, &input)?;
+    }
+    Ok(())
+}
+
+fn write_attributes(current: &[(&str, String)], element: &Element) -> Result<(), JsValue> {
     let previous = PROJECTED.with(|map| map.get_checked(element));
     if current.is_empty() && previous.is_none() {
         return Ok(());
@@ -312,7 +333,13 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("flex", "1 1 auto")?;
         style.set_property("overflow-y", "auto")?;
     }
-    apply_geometry(tree, id, element)?;
+    if !super::slider::styled(tree, id) {
+        apply_geometry(tree, id, element)?;
+    }
+    if let Some(along) = tree.presentation::<Along>(id) {
+        let on_top = tree.presentation::<OnTop>(id).is_some_and(|top| top.0);
+        super::slider::place(element, along, on_top)?;
+    }
     if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id) {
         let style = super::table_element_style(element)?;
         style.set_property(
@@ -441,6 +468,7 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
     for (property, value) in [
         ("max-width", geometry.max_width),
         ("height", geometry.height),
+        ("min-height", geometry.min_height),
         ("gap", geometry.gap),
         ("padding", geometry.padding),
         ("padding-inline", geometry.padding_inline),

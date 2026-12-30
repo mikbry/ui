@@ -1,5 +1,4 @@
-//! A shared track, two fill segments and a single slider thumb.
-//! The containing composition chooses the model and the dependent outputs.
+//! The Message Scroller's rail: a track, two fill segments and one thumb.
 use crate::{
     components::view_input::{Passive, ViewEvent, ViewInput},
     headless::{slider::Slider, traits::HeadlessComponent},

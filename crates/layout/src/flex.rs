@@ -310,6 +310,37 @@ impl LayoutResult {
         .expect("read-only layout cannot build rows");
     }
 
+    /// As [`Self::insert_fixed`], for a panel that has just been hidden and is
+    /// painted while it goes: the panel's own `hidden` is not read.
+    pub fn insert_leaving(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+    ) {
+        let parent = tree.get(id).and_then(|node| node.parent);
+        if !is_out_of_flow(tree, id)
+            || parent.is_some_and(|parent| tree.is_hidden_at_viewport(parent, viewport_width))
+        {
+            return;
+        }
+        self.insert_fixed_subtree(
+            LayoutTree::Read(tree),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            false,
+        )
+        .expect("read-only layout cannot build rows");
+        // The panel takes the bounds it had, whatever its own size says.
+        if let Some(rect) = self.rects.get_mut(&id) {
+            *rect = bounds;
+        }
+    }
+
     /// Insert a fixed View and materialize the visible rows of nested collections.
     pub fn insert_windowed_fixed(
         &mut self,
@@ -1146,6 +1177,9 @@ pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
     (padding_x_px(style), padding_y_px(style))
 }
 
+/// The width of a `border-t` or `border-b` line.
+const LINE_PX: f32 = 1.0;
+
 /// A `ScrollArea`'s own border width (a renderer-side concern this crate
 /// otherwise knows nothing about), `0.0` for every other node kind — see
 /// `LeafMeasure::scroll_area_inset`'s own doc comment for why this gets
@@ -1582,6 +1616,11 @@ fn natural_width(
     {
         return layer_size(node).width;
     }
+    if matches!(node.kind, NodeKind::View(_)) {
+        if let Some(width) = measure.measure_view_alternative(tree, node.id) {
+            return width;
+        }
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): a `Table`'s own intrinsic width must
@@ -1800,6 +1839,11 @@ fn min_content_width(
     }
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
         return 0.0;
+    }
+    if matches!(node.kind, NodeKind::View(_)) {
+        if let Some(width) = measure.measure_view_alternative(tree, node.id) {
+            return width;
+        }
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
@@ -2563,6 +2607,11 @@ fn layout_container(
     let padding_top = block_padding(style.padding_top);
     let padding_bottom = block_padding(style.padding_bottom);
     let mut insets = custom_insets.unwrap_or_default();
+    // A border line takes a pixel of its own, outside the padding.
+    if matches!(node.kind, NodeKind::View(_)) && !style.border {
+        insets.top += if style.border_top { LINE_PX } else { 0.0 };
+        insets.bottom += if style.border_bottom { LINE_PX } else { 0.0 };
+    }
     if let Some(extra) = tree.presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id) {
         insets.left += extra.inline;
         insets.right += extra.inline;
@@ -2847,7 +2896,9 @@ fn layout_container(
         *origin = *origin + content_offset;
     }
 
-    let height = definite_target.unwrap_or(content_height + vertical_padding);
+    let height = definite_target
+        .unwrap_or(content_height + vertical_padding)
+        .max(geometry.min_height.map_or(0.0, |px| px as f32));
     let own_height = if fixed {
         height
     } else {
@@ -2890,12 +2941,61 @@ fn layout_container(
         }
     }
 
+    let size = Size::new(box_width, own_height);
+    place_along(tree, viewport_width, node, size, &mut children);
+
     ComputedNode {
-        size: Size::new(box_width, own_height),
+        size,
         children,
         text_content_width: None,
         text_wrap_width: None,
         custom_content_offset: custom_insets.map(|_| content_offset),
+    }
+}
+
+/// Place the [`geometry::Along`] children against the parent's finished box,
+/// those [`geometry::OnTop`] last. [`flatten`] mirrors them right to left.
+/// Such a child has no content of its own.
+fn place_along(
+    tree: &AppTree,
+    viewport_width: f32,
+    node: &Node,
+    size: Size,
+    children: &mut Vec<(NodeId, Point, ComputedNode)>,
+) {
+    let on_top = |id| {
+        tree.presentation::<geometry::OnTop>(id)
+            .is_some_and(|top| top.0)
+    };
+    let mut placed: Vec<_> = node
+        .children
+        .iter()
+        .filter_map(|&id| {
+            let along = *tree.presentation::<geometry::Along>(id)?;
+            let child = tree.get(id)?;
+            (is_out_of_flow(tree, id) && !tree.is_node_hidden_at(child, viewport_width))
+                .then_some((id, along))
+        })
+        .collect();
+    placed.sort_by_key(|&(id, _)| on_top(id));
+    for (id, along) in placed {
+        let (at, box_size) = if along.vertical {
+            let (start, length) = along.extent(size.height);
+            (
+                Point::new(
+                    (size.width - along.across) / 2.,
+                    size.height - start - length,
+                ),
+                Size::new(along.across, length),
+            )
+        } else {
+            let (start, length) = along.extent(size.width);
+            (
+                Point::new(start, (size.height - along.across) / 2.),
+                Size::new(length, along.across),
+            )
+        };
+        children.push((id, at, ComputedNode::leaf(box_size)));
     }
 }
 
@@ -3675,6 +3775,14 @@ fn plan_children(
         .collect()
 }
 
+/// A [`geometry::FullHeight`] view whose own classes name no height.
+fn is_full_height(tree: &AppTree, viewport_width: f32, id: NodeId) -> bool {
+    tree.presentation::<geometry::FullHeight>(id).is_some()
+        && tree.get(id).is_some_and(|node| {
+            explicit_height_px(&node.resolved.at_viewport(viewport_width)).is_none()
+        })
+}
+
 /// Distribute `free` pixels of main-axis space across `basis`, growing
 /// (positive `free`) or shrinking (negative `free`) in place. Growth splits
 /// by each child’s grow weight, never raising `basis[i]` above the
@@ -3841,6 +3949,14 @@ fn layout_column_children(
         tree.presentation::<geometry::CornerPinned>(plan.id)
             .is_none()
     });
+    // It starts from its content and takes what is left.
+    if !matches!(node.kind, NodeKind::Root) {
+        for plan in &mut plans {
+            if is_full_height(tree, viewport_width, plan.id) {
+                plan.grow = plan.grow.max(1);
+            }
+        }
+    }
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -4374,6 +4490,22 @@ fn layout_row_children(
                         p.id,
                         line_basis[idx],
                         Some(line_height),
+                    );
+                }
+            }
+        }
+
+        if let Some(cross) = cross_override.filter(|_| lines.len() == 1) {
+            for (idx, p) in line_plans.iter().enumerate() {
+                let own = line_computed[idx].size.height;
+                if own < cross && is_full_height(tree, viewport_width, p.id) {
+                    line_computed[idx] = layout_subtree_forced_width(
+                        tree,
+                        measure,
+                        viewport_width,
+                        p.id,
+                        line_basis[idx],
+                        Some(cross),
                     );
                 }
             }

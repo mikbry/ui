@@ -8,10 +8,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 // A part is every box inside the example with that data-slot, class or canvas
-// node kind, in order. A Slider of ours is one box that is its own track.
+// node kind, in order.
 const item = {name: 'item', slot: 'item'};
 const inputGroup = {name: 'input-group', slot: 'input-group'};
-const track = {name: 'track', slot: 'slider-track', own: true};
+const track = {name: 'track', slot: 'slider-track'};
 const separator = {name: 'separator', slot: 'separator', horizontal: true};
 // A Date Picker's trigger: ours by its class, the reference's as the button
 // that has its popup.
@@ -42,12 +42,6 @@ const examples = {
 // Boxes that differ for a cause other than how a width is resolved. An entry
 // that no longer differs fails.
 const known = [
-  {component: 'slider', row: 'multiple', box: 'track', panes: ['dom', 'gpu'], widths: [640, 320],
-    cause: 'there is no three-thumb Slider: one Slider per value'},
-  {component: 'slider', row: 'vertical', box: 'track', panes: ['dom', 'gpu'], widths: [640, 320],
-    cause: 'there is no vertical Slider: two horizontal tracks'},
-  {component: 'slider', row: 'rtl', box: 'track', panes: ['dom'], widths: [640, 320],
-    cause: 'the browser gives a native range a side margin, which moves it in a column'},
   {component: 'checkbox', row: 'group', box: 'outer', panes: ['dom', 'gpu'], widths: [640],
     cause: 'the example authors w-full max-w-96; the reference group is as wide as its content'},
   {component: 'code-block', row: 'demo', box: 'outer', panes: ['dom', 'gpu'], widths: [640],
@@ -124,10 +118,7 @@ const within = (node, matches) => [node, ...node.children.flatMap(child => withi
 
 function partBoxes(root, part, pane) {
   const slot = pane === 'reference' && part.reference || part.slot;
-  let found = within(root, node => node.slot === slot || node.class.split(' ').includes(slot));
-  if (!found.length && part.own && pane !== 'reference') {
-    found = within(root, node => node.slot === 'slider' || /(^| )slider( |$)/.test(node.class));
-  }
+  const found = within(root, node => node.slot === slot || node.class.split(' ').includes(slot));
   return found.map(node => node.box).filter(box => !part.horizontal || box && box[1] > box[2]);
 }
 

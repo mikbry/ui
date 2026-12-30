@@ -20,7 +20,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use mikui_core::components::view_input::EditorProjection;
-use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
 use crate::types::{
@@ -358,7 +358,7 @@ impl FrameSnapshot {
                 return visible(rect.intersect(viewport))
                     .map(|clip| (ActiveTransform::IDENTITY, clip));
             }
-            let (active, clip) = if tree.presentation::<OutOfFlow>(id).is_some() {
+            let (active, clip) = if mikui_runtime::view_geometry::is_overlay(tree, id) {
                 let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
                 let clip = visible(rect.intersect(self.overlays.viewport).intersect(viewport))?;
                 (ActiveTransform::IDENTITY, clip)

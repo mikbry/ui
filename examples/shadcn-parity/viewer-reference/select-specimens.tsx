@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select"
+import { Field } from "./ui/field"
 
 const flags = [false, true]
 const sides = ["bottom", "top", "left", "right", "inline-start", "inline-end"] as const
@@ -67,6 +68,7 @@ type Specimen = {
   width?: string
   disabled?: boolean
   invalid?: boolean
+  field?: boolean
 }
 
 // The data attributes are on the trigger's wrapper and on the list, which is
@@ -89,15 +91,16 @@ function One({ data, list, value, align = false, side, size, width, disabled, in
 
 const specimens: Specimen[] = [
   ...(["default", "sm"] as const).flatMap(size => ["chosen", "placeholder"].flatMap(value =>
-    flags.flatMap(disabled => flags.map(invalid => ({
+    flags.flatMap(disabled => flags.flatMap(invalid => (invalid ? flags : [false]).map(field => ({
       data: {
         "data-trigger-size": size, "data-trigger-value": value,
         "data-trigger-disabled": String(disabled), "data-trigger-invalid": String(invalid),
+        "data-trigger-field": String(field),
       },
       list: "groups" as const,
       value: value === "chosen" ? "banana" : null,
-      size, disabled, invalid,
-    }))))),
+      size, disabled, invalid, field,
+    })))))),
   ...(["groups", "long"] as const).flatMap(list => flags.map(align => ({
     data: { "data-list": list, "data-list-align": String(align) },
     list, align,
@@ -122,7 +125,8 @@ function Directed({ children }: { children: ReactNode }) {
 
 const place = (specimen: Specimen) => {
   const id = Object.values(specimen.data).join("-")
-  return <div key={id} {...specimen.data}><One {...specimen} /></div>
+  const one = <One {...specimen} />
+  return <div key={id} {...specimen.data}>{specimen.field ? <Field data-invalid><div>{one}</div></Field> : one}</div>
 }
 
 export function SelectSpecimens() {

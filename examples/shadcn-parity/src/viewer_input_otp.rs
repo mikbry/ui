@@ -93,7 +93,7 @@ fn form() -> FieldGroup {
             .content(
                 CardContent::new().child(
                     FieldGroup::new()
-                        .compact()
+                        .class("gap-2")
                         .group(
                             FieldGroup::new()
                                 .between()
@@ -111,7 +111,7 @@ fn form() -> FieldGroup {
             .footer(
                 CardFooter::new().child(
                     FieldGroup::new()
-                        .compact()
+                        .class("gap-2")
                         .width(FieldWidth::Md)
                         .content(
                             Button::new("Verify")
@@ -196,5 +196,25 @@ fn shared_input_otp_examples_mount_native_editors_and_slots() {
         assert_eq!(field.disabled, id == "disabled", "{id}");
         assert_eq!(field.invalid, id == "input-otp-invalid", "{id}");
         assert_eq!(field.required, id == "otp-verification", "{id}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::Mikui;
+
+    #[test]
+    fn the_form_has_the_pages_field_gaps() {
+        let app = Mikui::new().child(form());
+        // Both of the page's `Field`s in the card are `gap-2`.
+        let gaps: Vec<_> = app
+            .tree()
+            .nodes()
+            .filter(|node| node.resolved.flex_column && node.children.len() > 1)
+            .filter_map(|node| node.resolved.gap)
+            .filter(|&gap| gap == 2 || gap == 3)
+            .collect();
+        assert_eq!(gaps, [2, 2]);
     }
 }

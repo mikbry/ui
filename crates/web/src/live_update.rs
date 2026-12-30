@@ -12,7 +12,8 @@ use crate::render::{ComboboxProjection, Composer, NativeCheckbox, NativeEditor, 
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_core::components::{
     combobox,
-    view_input::{BlockText, EditorProjection, Passive, ViewInput},
+    slider::{self, SliderPart},
+    view_input::{BlockText, EditorProjection, Passive, ViewEvent, ViewInput},
     ViewUpdate,
 };
 use mikui_runtime::reconcile::reconcile_node;
@@ -1157,6 +1158,92 @@ impl DomMount {
         Ok(())
     }
 
+    /// Set the value of one thumb of a mounted `Slider`, `RangeSlider` or
+    /// `ControlledProgress`, as [`slider::set_value`] does, and show it.
+    /// `thumb` is one of [`slider::read`]'s. Release any `tree()` guard before
+    /// calling.
+    ///
+    /// [`slider::set_value`]: mikui_core::components::slider::set_value
+    /// [`slider::read`]: mikui_core::components::slider::read
+    pub fn set_slider_value(&self, thumb: NodeId, value: f32) -> Result<(), DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        self.dom.check_surface(tree.root())?;
+        let owner = slider_owner(&tree, thumb).ok_or(DomUpdateError::UnsupportedScope(thumb))?;
+        // A disabled one stays as it is. A value that snaps to the present one
+        // is only set: the event would take it as a step.
+        if slider::snaps_to_present(&tree, thumb, value) {
+            slider::set_value(&mut tree, thumb, value);
+        } else {
+            ViewInput::dispatch(&mut tree, owner, ViewEvent::Value(thumb, value), 0.);
+        }
+        drop(tree);
+        self.sync_view(owner)
+    }
+
+    /// Run the view of a mounted `Slider` or `RangeSlider` again. What a user
+    /// did is kept, as are the focus and a drag in progress. `id` is the node
+    /// the component lowered to. Nothing but its thumbs can be added or
+    /// removed, and one inside a `Field` is not supported. Release any
+    /// `tree()` guard before calling.
+    pub fn update_slider(
+        &self,
+        id: NodeId,
+        next: impl mikui_core::components::Component + 'static,
+    ) -> Result<(), DomUpdateError> {
+        let spare = mikui_core::components::Mikui::new()
+            .child(next)
+            .into_parts()
+            .0;
+        let spare_node = spare.get(spare.root()).unwrap().children[0];
+        // Declared before the borrow, so that old handlers are dropped after it.
+        let mut retired = Retired::default();
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        self.dom.check_surface(tree.root())?;
+        let same = slider_owner(&tree, id) == Some(id)
+            && slider_shape(&tree, id) == slider_shape(&spare, spare_node);
+        if !same {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        reconcile_node(&mut tree, id, spare, spare_node, &mut retired)
+            .map_err(|_| DomUpdateError::UnsupportedScope(id))?;
+        drop(tree);
+        self.sync_view(id)?;
+        // The view's own texts and names, which its input does not write.
+        let tree = self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?;
+        let element = self.dom.targets.borrow().nodes.get(&id).cloned();
+        let mut pending: Vec<_> = element.map(|element| (id, element)).into_iter().collect();
+        while let Some((id, element)) = pending.pop() {
+            let Some(node) = tree.get(id) else { continue };
+            crate::render::project_common(&tree, id, &element).map_err(DomUpdateError::Dom)?;
+            if let NodeKind::Text(text) = &node.kind {
+                if element.text_content().as_deref() != Some(&text.content) {
+                    element.set_text_content(Some(&text.content));
+                }
+            }
+            let children = element.children();
+            for (index, &child) in node.children.iter().enumerate() {
+                pending.extend(children.item(index as u32).map(|element| (child, element)));
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_view(&self, owner: NodeId) -> Result<(), DomUpdateError> {
+        let element = self.dom.targets.borrow().nodes.get(&owner).cloned();
+        let element = element.ok_or(DomUpdateError::StaleBinding(owner))?;
+        let event = web_sys::Event::new(crate::render::SYNC).map_err(DomUpdateError::Dom)?;
+        element
+            .dispatch_event(&event)
+            .map_err(DomUpdateError::Dom)?;
+        Ok(())
+    }
+
     /// Change [`Select::align_item_with_trigger`] of one mounted Select, which
     /// keeps its choice. The next time its list opens it is placed accordingly.
     /// Returns `false` for an equal value. Release any `tree()` guard before
@@ -1448,7 +1535,7 @@ impl DomMount {
     /// callers or other components added to `aria-describedby` are kept.
     ///
     /// Supports a Field whose ancestors are ordinary Views and whose control
-    /// is a TextField, Checkbox, Textarea, Select or RadioGroup. Bindings are
+    /// is a TextField, Checkbox, Textarea, Select, RadioGroup or Slider. Bindings are
     /// checked before any write. Release any `tree()` guard before calling.
     pub fn set_field_errors(
         &self,
@@ -1551,10 +1638,16 @@ impl DomMount {
             targets.buttons.extend(new_targets.buttons);
             targets.text_fields.extend(new_targets.text_fields);
         }
+        // The control can stand beside the content.
+        let slider = slider_owner(&tree, update.control);
         drop(tree);
         drop(retired);
         for element in &removed {
             crate::render::dispose_windowed_collections(element);
+        }
+        // Each thumb of a Slider has an input, which its view writes.
+        if let Some(owner) = slider {
+            self.sync_view(owner)?;
         }
         crate::render::refresh_selects(&self.owner);
         Ok(true)
@@ -2158,6 +2251,40 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
     Ok(())
 }
 
+/// The node whose input drives the slider that `id` is, owns or is a thumb of.
+fn slider_owner(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    let root = slider::root_of(tree, id)?;
+    std::iter::successors(Some(root), |&at| tree.get(at)?.parent).find(|&at| {
+        tree.binding::<ViewInput>(at)
+            .and_then(|input| input.drag_surface)
+            .and_then(|surface| slider::root_of_control(tree, surface))
+            == Some(root)
+    })
+}
+
+/// The kinds of a subtree, without the thumbs of its sliders. A Field's parts
+/// differ from a fresh component's.
+fn slider_shape(tree: &AppTree, id: NodeId) -> Vec<(u8, bool, usize)> {
+    let mut shape = Vec::new();
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        let kind = match node.kind {
+            NodeKind::View(_) => 0,
+            NodeKind::Text(_) => 1,
+            _ => 2,
+        };
+        let children: Vec<_> = node
+            .children
+            .iter()
+            .filter(|&&child| slider::part(tree, child) != Some(SliderPart::Thumb))
+            .collect();
+        shape.push((kind, tree.field_slot(id).is_some(), children.len()));
+        pending.extend(children);
+    }
+    shape
+}
+
 // Projected editors and container links own their child text and its semantics.
 // Ordinary leaf and list writes cannot update either half independently.
 fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
@@ -2200,7 +2327,9 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             || tree.binding::<mikui_core::components::view_input::DelayedTick>(id).is_some()
             // These payloads retain a relationship that the new tree must bind.
             || tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id).is_some()
-            || tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id).is_some()
+            // One placed along its parent is no overlay.
+            || (tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id).is_some()
+                && tree.presentation::<mikui_runtime::view_geometry::Along>(id).is_none())
             || tree.binding::<mikui_core::headless::button::PressAction>(id).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(id)
@@ -2336,6 +2465,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
         Paragraph, PreformattedText, SectionSpacing, Shimmer, Surface, Underline,
     };
     copy::<FollowChildVisibility>(source, id, target, new_id);
+    copy::<mikui_runtime::view_geometry::Along>(source, id, target, new_id);
+    copy::<mikui_runtime::view_geometry::OnTop>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
     copy::<ShownAt>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);

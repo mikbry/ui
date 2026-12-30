@@ -299,6 +299,12 @@ impl CanvasApp {
                 .focusable_input(target)
                 .map(|input| input.unchecked_into::<HtmlElement>())
                 .or_else(|| {
+                    app.sliders
+                        .element(target)
+                        .cloned()
+                        .map(|input| input.unchecked_into::<HtmlElement>())
+                })
+                .or_else(|| {
                     app.links
                         .anchor(target)
                         .cloned()

@@ -195,7 +195,7 @@ async function withPage(url, withPageFn) {
   const chrome = chromeBinary();
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-colorscheme-'));
   const child = spawn(chrome, [
-    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     `--user-data-dir=${userDataDir}`, '--window-size=400,400',
     '--force-device-scale-factor=1',
     '--remote-debugging-port=0', '--remote-allow-origins=*',

@@ -239,6 +239,9 @@ impl CanvasApp {
         self.overlay.cancel(pointer);
         self.pointer.cancel();
         self.pointer_press_active = false;
+        if std::mem::take(&mut self.disabled_press) {
+            self.registry.set_held_thumb(None);
+        }
         self.armed_pointer_id = None;
         self.swipe_start = None;
         self.interaction.text_field_drag = None;

@@ -303,6 +303,10 @@ pub struct WgpuRendererRegistry {
     pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
     pub(crate) device_pixel_ratio: f32,
+    /// The Slider thumb that a pointer holds, set by the host.
+    pub(crate) held_thumb: std::cell::Cell<Option<NodeId>>,
+    /// What moves from one scene to the next.
+    pub(crate) transitions: std::cell::RefCell<crate::transitions::Transitions>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -369,6 +373,32 @@ impl WgpuRendererRegistry {
         }
     }
 
+    /// Say which Slider thumb a pointer holds, which shows its ring.
+    pub fn set_held_thumb(&self, thumb: Option<NodeId>) {
+        self.held_thumb.set(thumb);
+    }
+
+    /// Start a walk for the frame a host shows at `now`, on any clock of its
+    /// own that does not go back. Without this every transition is at its end.
+    pub fn begin_frame(&self, now: std::time::Duration) {
+        self.transitions.borrow_mut().begin(now);
+    }
+
+    /// The last walk since [`Self::begin_frame`] is the one that shows.
+    pub fn commit_frame(&self) {
+        self.transitions.borrow_mut().commit();
+    }
+
+    /// Whether the last frame has to be followed by another.
+    pub fn motion_running(&self) -> bool {
+        self.transitions.borrow().running()
+    }
+
+    /// Show the next frame without moving to it, as after a change of theme.
+    pub fn settle_motion(&self) {
+        self.transitions.borrow_mut().clear();
+    }
+
     /// Set the host clock for animated paint, or disable motion.
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
@@ -395,6 +425,8 @@ impl WgpuRendererRegistry {
             text_faces: Default::default(),
             animation_seconds: None,
             device_pixel_ratio: 1.0,
+            held_thumb: Default::default(),
+            transitions: Default::default(),
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
@@ -1016,6 +1048,7 @@ pub mod builtins {
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.blend_space,
                     backdrop: ctx.current_background,
+                    inherited: None,
                 },
             );
             let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);
@@ -2125,24 +2158,83 @@ pub mod builtins {
                 focused: !disabled && ctx.focused_node == Some(node.id),
                 right_to_left,
             };
+            let mut shown = style;
+            let (on, ring) = {
+                use crate::transitions::Channel;
+                use mikui_style::measured::shadcn_nova::switch::{
+                    ROOT_TRANSITION, THUMB_TRANSITION,
+                };
+                let mut motion = ctx.registry.transitions.borrow_mut();
+                let channel = |part, property| Channel::new(ctx.tree, node.id, part, property);
+                let at = if checked { 1. } else { 0. };
+                let on = motion.number(channel("thumb", "translate"), at, &THUMB_TRANSITION);
+                let (fill, thumb) = if checked {
+                    (style.on_fill, style.on_thumb_fill)
+                } else {
+                    (style.off_fill, style.off_thumb_fill)
+                };
+                let fill =
+                    motion.color(channel("track", "background-color"), fill, &ROOT_TRANSITION);
+                let thumb = motion.color(
+                    channel("thumb", "background-color"),
+                    thumb,
+                    &THUMB_TRANSITION,
+                );
+                let stroke = if state.invalid {
+                    style.invalid_stroke
+                } else if state.focused {
+                    style.focus_stroke
+                } else {
+                    style.track_stroke
+                };
+                let stroke =
+                    motion.color(channel("track", "border-color"), stroke, &ROOT_TRANSITION);
+                let (ring_color, ring_width) = if state.invalid {
+                    (style.invalid_ring, style.ring_width)
+                } else if state.focused {
+                    (style.focus_ring, style.ring_width)
+                } else {
+                    (crate::types::Color::TRANSPARENT, 0.)
+                };
+                let ring_color =
+                    motion.color(channel("ring", "box-shadow"), ring_color, &ROOT_TRANSITION);
+                let ring_width = motion.number(
+                    channel("ring width", "box-shadow"),
+                    ring_width,
+                    &ROOT_TRANSITION,
+                );
+                let opacity = if disabled { style.disabled_opacity } else { 1. };
+                shown.disabled_opacity =
+                    motion.number(channel("group", "opacity"), opacity, &ROOT_TRANSITION);
+                (shown.on_fill, shown.off_fill) = (fill, fill);
+                (shown.on_thumb_fill, shown.off_thumb_fill) = (thumb, thumb);
+                (shown.track_stroke, shown.focus_stroke) = (stroke, stroke);
+                shown.invalid_stroke = stroke;
+                (shown.focus_ring, shown.invalid_ring) = (ring_color, ring_color);
+                shown.ring_width = ring_width;
+                (on, ring_width > 0. && ring_color.a > 0.)
+            };
+            let faded = shown.disabled_opacity < 1.;
+
             // A layer gives the exact group opacity. Without one, the colours are
             // composited on the known backdrop.
-            let use_layer = disabled
-                && (ctx.supports_disabled_layers
+            let use_layer = faded
+                && ((ctx.supports_disabled_layers && ctx.current_background.a < 1.)
                     || ctx.blend_space == crate::components::BlendSpace::SrgbDirect);
-            let painted = if disabled && !use_layer {
-                style.dimmed(checked, ctx.current_background)
+            let painted = if faded && !use_layer {
+                shown.dimmed(checked, ctx.current_background)
             } else {
-                style.painted(checked, ctx.current_background, ctx.blend_space)
+                shown.painted(checked, ctx.current_background, ctx.blend_space)
             };
             if use_layer {
                 // The ring is part of the group, and the layer is clipped to this.
                 ctx.scene.push_layer_with_opacity(
                     rect.expand(style.ring_width + 1.0),
-                    style.disabled_opacity,
+                    shown.disabled_opacity,
                 );
             }
-            let mut regions = crate::components::toggle_state(ctx.scene, rect, state, &painted);
+            let mut regions =
+                crate::components::toggle::paint(ctx.scene, rect, state, &painted, on, ring);
             if use_layer {
                 ctx.scene.pop_layer();
             }
@@ -3116,13 +3208,20 @@ pub mod builtins {
             let base_style =
                 ctx.theme
                     .input_and_blend_space(focused, ctx.blend_space, ctx.current_background);
-            let base_style = crate::walker::input_group::area_style(
+            let mut base_style = crate::walker::input_group::area_style(
                 ctx.tree,
                 node,
                 ctx.theme,
                 ctx.viewport_width,
                 base_style,
             );
+            if crate::walker::in_invalid_field(ctx.tree, node.id)
+                && node.resolved.foreground.is_none()
+                && mikui_core::components::input_group::slot_parent(ctx.tree, node).is_none()
+            {
+                base_style.text_color = ctx.theme.tokens.destructive;
+                base_style.caret_color = ctx.theme.tokens.destructive;
+            }
             let line_height = base_style
                 .text_style
                 .line_height_px
@@ -5040,13 +5139,13 @@ mod tests {
 
     #[test]
     fn slider_at_max_accepts_the_outer_thumb_half_without_stealing_sibling_hits() {
-        let mut core = mikui_core::components::Mikui::new().child(
-            mikui_core::components::Slider::new()
-                .min(0.0)
-                .max(10.0)
-                .value(10.0),
+        let mut core = mikui_core::components::Mikui::new();
+        let node_id = crate::slider_input::push_custom_slider(
+            &mut core,
+            None,
+            serde_json::json!({"max": 10.0, "value": 10.0}),
+            "",
         );
-        let node_id = core.tree().get(core.tree().root()).unwrap().children[0];
         let tree = core.tree_mut();
 
         let registry = WgpuRendererRegistry::with_defaults();

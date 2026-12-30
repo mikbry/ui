@@ -271,13 +271,17 @@ fn composed_range(start: (&str, usize, Option<usize>), text: &str) -> (usize, us
 impl CanvasApp {
     /// Whether DOM focus is on the canvas or on one of its text proxies.
     pub(super) fn holds_focus(&self) -> bool {
-        crate::live_update::focused_element(&self.canvas)
-            .is_some_and(|active| active == **self.canvas || self.inputs.owns(active.as_ref()))
+        crate::live_update::focused_element(&self.canvas).is_some_and(|active| {
+            active == **self.canvas
+                || self.inputs.owns(active.as_ref())
+                || super::sliders::is_proxy(active.as_ref())
+        })
     }
 
     /// The one place that decides which element has DOM focus: the focused
-    /// editor's proxy, or else the canvas. It also ends the browser's session
-    /// of a composition that the program confirmed or cancelled.
+    /// editor's proxy, or else the canvas. A focused thumb's input keeps it.
+    /// It also ends the browser's session of a composition that the program
+    /// confirmed or cancelled.
     pub(super) fn follow_focus(owner: &RefCell<Self>) {
         let Ok(mut app) = owner.try_borrow_mut() else {
             return;
@@ -301,8 +305,17 @@ impl CanvasApp {
             .as_ref()
             .is_some_and(|active| app_ref.inputs.owns(active.as_ref()));
         let on_canvas = active.as_ref() == Some(canvas);
+        // A thumb's input keeps DOM focus only while its thumb has the focus.
+        let left_thumb = active.as_ref().is_some_and(|active| {
+            app_ref.sliders.holds(active)
+                && app_ref
+                    .interaction
+                    .focused_node
+                    .and_then(|id| app_ref.sliders.element(id))
+                    .is_none_or(|input| active != input.unchecked_ref::<Element>())
+        });
         let mut target = None;
-        if requested || on_canvas || on_proxy {
+        if requested || on_canvas || on_proxy || left_thumb {
             let editor = tree
                 .focused_text_field()
                 .filter(|_| !app_ref.confirm_dialog.is_open())
@@ -313,7 +326,7 @@ impl CanvasApp {
                 Some(editor) if active.as_ref() != Some(editor) => {
                     target = Some(editor.clone().unchecked_into::<HtmlElement>());
                 }
-                None if on_proxy || requested && !on_canvas => {
+                None if on_proxy || left_thumb || requested && !on_canvas => {
                     target = Some(app_ref.canvas.clone().unchecked_into());
                 }
                 _ => {}

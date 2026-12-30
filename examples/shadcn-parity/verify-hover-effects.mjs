@@ -130,10 +130,6 @@ const listed = new Map([
   ].map(key => [key, ["the reference's link is muted at rest and on hover; this one takes the primary colour",
     ['over color', 'rest color']]]),
   ...[
-    'field/slider/200/dom/dark', 'field/slider/800/dom/dark',
-  ].map(key => [key, ["the reference's thumb is white in dark; this one takes the page colour at rest",
-    ['over bg', 'rest bg']]]),
-  ...[
     'message-scroller/anchoring/Anchor assistant messages/canvas/dark',
     'message-scroller/anchoring/Anchor assistant messages/dom/dark',
   ].map(key => [key, ["in dark the card under these toggles is the page colour",

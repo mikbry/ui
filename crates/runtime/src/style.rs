@@ -721,6 +721,12 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
             | "select-item-text"
             | "select-item-check"
             | "select-separator"
+            | "slider-root"
+            | "slider-control"
+            | "slider-track"
+            | "slider-range"
+            | "slider-thumb"
+            | "h-full"
     ) {
         out.tier2_count += 1;
         return;

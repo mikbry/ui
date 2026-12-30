@@ -74,7 +74,10 @@ async function startOnce({ chrome, args: flags, portMs, prefix }) {
   const userDataDir = mkdtempSync(prefix);
   // Not about:blank: Chrome then focuses its address bar, and a page opened
   // later gets no focus events.
-  const args = [`--user-data-dir=${userDataDir}`, ...flags, 'data:text/html,'];
+  // Downloads of the component and extension updaters are cut off when the
+  // browser is ended, and leave files in the temp folder.
+  const args = [`--user-data-dir=${userDataDir}`, '--disable-component-update',
+    '--disable-background-networking', ...flags, 'data:text/html,'];
   const started = Date.now();
   // Ends the browser and removes the folder if this script goes first. It must
   // outlive us, so it has its own process group and, as the shell ends at once,

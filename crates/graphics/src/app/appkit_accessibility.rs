@@ -14,6 +14,7 @@ use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
 };
 use mikui_a11y::AccessTarget;
+use mikui_core::components::slider;
 use mikui_core::text_access::{editor_state, ShownText, TextUnit};
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityEditor, AccessibilityExtras,
@@ -64,6 +65,8 @@ struct Published {
     version: TreeVersion,
     walk: WalkSnapshot,
     press_routes: HashMap<AccessTarget, PressRoute>,
+    /// The thumb behind each published element with a value to step.
+    thumbs: HashMap<u64, NodeId>,
     projection: NativeProjection,
     // Only the visible subset of the portable projection reaches AppKit.
     controls: HashSet<u64>,
@@ -425,6 +428,20 @@ impl Published {
         let action = match action {
             AccessibilityAction::Focus => NativeAction::Focus,
             AccessibilityAction::Press => NativeAction::Press,
+            AccessibilityAction::Increment | AccessibilityAction::Decrement => {
+                let up = action == AccessibilityAction::Increment;
+                let node = *self.thumbs.get(&id)?;
+                let thumb = slider::thumb(tree, node).filter(|thumb| !thumb.disabled)?;
+                // To the next step on that side: the upper limit can lie between two.
+                let min = slider::read(tree, node)?.min;
+                let steps = (thumb.value - min) / thumb.step;
+                let steps = if up {
+                    (steps + 1e-3).floor() + 1.
+                } else {
+                    (steps - 1e-3).ceil() - 1.
+                };
+                return Some(Dispatch::SetValue(node, min + steps * thumb.step));
+            }
         };
         let mut local = None;
         let target = self.projection.resolve_target_request(
@@ -494,6 +511,16 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .ok()?;
     let (nodes, focus, values) = native_nodes(app, tree, &walk, snapshot);
     let selection = selection::parts(app, tree, snapshot, &nodes, &values);
+    let thumbs = snapshot
+        .iter()
+        .filter(|node| {
+            matches!(
+                values.get(&node.id.value()),
+                Some(AccessibilityValue::Thumb { .. })
+            )
+        })
+        .filter_map(|node| Some((node.id.value(), node.source?)))
+        .collect();
     let (editors, editor_nodes) = editors(tree, snapshot, &values);
     let order = overlay_accessibility::paint_order(app, &walk, &access);
     let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
@@ -522,6 +549,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             version,
             walk,
             press_routes,
+            thumbs,
             projection,
             controls: nodes
                 .iter()
@@ -813,6 +841,28 @@ fn native_nodes(
             (_, AccessRole::Status)
                 if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
             {
+                AccessibilityRole::StaticText
+            }
+            (NodeKind::View(_), AccessRole::Slider) => {
+                // Two thumbs on one value limit each other to it.
+                let Some((thumb, (min, max))) = slider::thumb(tree, source).and_then(|thumb| {
+                    let whole = slider::read(tree, source)?;
+                    let limits = if thumb.min < thumb.max {
+                        (thumb.min, thumb.max)
+                    } else {
+                        (whole.min, whole.max)
+                    };
+                    Some((thumb, limits))
+                }) else {
+                    continue;
+                };
+                value = Some(AccessibilityValue::Thumb {
+                    min: min.into(),
+                    value: thumb.value.into(),
+                    max: max.into(),
+                    vertical: thumb.vertical,
+                    text: thumb.text,
+                });
                 AccessibilityRole::StaticText
             }
             (_, AccessRole::Slider) => {
@@ -2182,30 +2232,104 @@ mod tests {
         )));
         let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
-        let [slider, disabled] = initial.nodes.as_slice() else {
+        let [thumb, disabled, ..] = initial.nodes.as_slice() else {
             panic!("{:?}", initial.nodes)
         };
         let request = |plan: &Plan, target, action| {
             plan.published.resolve_action(&app.borrow(), target, action)
         };
-        let id = slider.id;
-        assert!(slider.focusable && !slider.pressable);
-        assert_eq!(slider.bounds[2], 64.);
-        assert!(slider.bounds[3] > 0. && slider.bounds[3] <= 40.);
-        assert_eq!(
-            initial.values[&id],
-            AccessibilityValue::Slider {
-                min: -2.,
-                value: 8.,
-                max: 8.
-            }
-        );
+        let id = thumb.id;
+        assert!(thumb.focusable && !thumb.pressable);
+        // The 12px thumb, clipped by the scroll area it reaches above.
+        assert_eq!(thumb.bounds[2..], [12., 8.]);
+        let value = |value: f64| AccessibilityValue::Thumb {
+            min: -2.,
+            value,
+            max: 8.,
+            vertical: false,
+            text: None,
+        };
+        assert_eq!(initial.values[&id], value(8.));
         assert!(!disabled.enabled && !disabled.focusable && !disabled.pressable);
-        assert!(request(&initial, disabled.id, AccessibilityAction::Focus).is_none());
+        for action in [
+            AccessibilityAction::Focus,
+            AccessibilityAction::Increment,
+            AccessibilityAction::Decrement,
+        ] {
+            assert!(
+                request(&initial, disabled.id, action).is_none(),
+                "{action:?}"
+            );
+        }
         assert!(request(&initial, id, AccessibilityAction::Press).is_none());
-        let focus = request(&initial, id, AccessibilityAction::Focus);
+        // The upper limit is off the step: down from it goes to the last step.
+        let mut published = initial;
+        let mut shown = 8.;
+        for (action, expected) in [
+            (AccessibilityAction::Decrement, 7.),
+            (AccessibilityAction::Decrement, 4.),
+            (AccessibilityAction::Increment, 7.),
+            (AccessibilityAction::Increment, 8.),
+        ] {
+            let dispatch = request(&published, id, action);
+            let (applied, walk) =
+                WgpuApp::update_owner_frame(&app, || {}, || dispatch_action(&app, dispatch));
+            assert!(applied, "{action:?} from {shown}");
+            // Setting a value moves no focus.
+            assert_eq!(app.borrow().focused_node(), None);
+            published = plan(&app.borrow(), Some(&published.published), walk.unwrap()).unwrap();
+            assert_eq!(published.values[&id], value(expected));
+            shown = expected;
+        }
+        let focus = request(&published, id, AccessibilityAction::Focus);
         assert!(dispatch_action(&app, focus));
         let target = app.borrow().focused_node().unwrap();
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let focused = plan(&app.borrow(), Some(&published.published), walk.unwrap()).unwrap();
+        assert_eq!(focused.focus, Some(id));
+        {
+            let app = app.borrow();
+            let mut core = app.core().unwrap().borrow_mut();
+            let root = slider::root_of(core.tree(), target).unwrap();
+            let area = core.tree().get(root).unwrap().parent.unwrap();
+            core.tree_mut()
+                .set_presentation(area, mikui_runtime::view_geometry::DisabledScope);
+        }
+        assert!(request(&focused, id, AccessibilityAction::Increment).is_none());
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let inactive = plan(&app.borrow(), Some(&focused.published), walk.unwrap()).unwrap();
+        assert_eq!(inactive.focus, None);
+        assert!(request(&inactive, id, AccessibilityAction::Focus).is_none());
+    }
+
+    #[test]
+    fn a_hand_pushed_slider_node_keeps_its_value_and_keys() {
+        let mut core = Mikui::new();
+        crate::slider_input::push_custom_slider(
+            &mut core,
+            None,
+            serde_json::json!({"min": -2, "max": 8, "step": 3, "value": 8}),
+            "",
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [slider] = initial.nodes.as_slice() else {
+            panic!("{:?}", initial.nodes)
+        };
+        let id = slider.id;
+        let value = |value| AccessibilityValue::Slider {
+            min: -2.,
+            value,
+            max: 8.,
+        };
+        assert_eq!(initial.values[&id], value(8.));
+        let request = |action| initial.published.resolve_action(&app.borrow(), id, action);
+        assert!(request(AccessibilityAction::Increment).is_none());
+        assert!(dispatch_action(&app, request(AccessibilityAction::Focus)));
         let (_, walk) = WgpuApp::update_owner_frame(
             &app,
             || {},
@@ -2217,25 +2341,7 @@ mod tests {
         );
         let adjusted = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
         assert_eq!(adjusted.focus, Some(id));
-        assert_eq!(
-            adjusted.values[&id],
-            AccessibilityValue::Slider {
-                min: -2.,
-                value: 7.,
-                max: 8.
-            }
-        );
-        app.borrow()
-            .core()
-            .unwrap()
-            .borrow_mut()
-            .tree_mut()
-            .set_custom_props(target, &serde_json::json!({"disabled": true}));
-        assert!(request(&adjusted, id, AccessibilityAction::Focus).is_none());
-        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
-        let inactive = plan(&app.borrow(), Some(&adjusted.published), walk.unwrap()).unwrap();
-        assert_eq!(inactive.focus, None);
-        assert!(request(&inactive, id, AccessibilityAction::Focus).is_none());
+        assert_eq!(adjusted.values[&id], value(7.));
     }
 
     #[test]

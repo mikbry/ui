@@ -268,6 +268,14 @@ run shadcn-parity-measured: cd examples/shadcn-parity/measured
 run shadcn-parity-measured: for spec in */*.spec.json; do
 run shadcn-parity-measured: system="${spec%/*}"
 run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
+run shadcn-parity-measured: case "$component" in
+run shadcn-parity-measured: select-list) part=1 ;;
+run shadcn-parity-measured: slider | switch) part=2 ;;
+run shadcn-parity-measured: select-motion) part=3 ;;
+run shadcn-parity-measured: select-trigger) part=4 ;;
+run shadcn-parity-measured: *) part=5 ;;
+run shadcn-parity-measured: esac
+run shadcn-parity-measured: [ "$part" = "${{ matrix.part }}" ] || continue
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
 run shadcn-parity-measured: done
@@ -483,6 +491,8 @@ check message-scroller-gpu-rtl: node verify-message-scroller.mjs gpu --dir rtl [
 check message-scroller-motion-dom: node verify-message-scroller.mjs dom --motion [webgpu]
 check message-scroller-motion-reference: node verify-message-scroller.mjs reference --motion [webgpu]
 check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion [webgpu]
+check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
+check motion: node verify-motion.mjs [webgpu-pointer]
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]
@@ -508,6 +518,8 @@ check sheet: node verify-sheet.mjs [webgpu]
 check sidebar: node verify-sidebar.mjs [webgpu]
 check skeleton: node verify-skeleton.mjs [webgpu]
 check slider: node verify-slider.mjs [webgpu]
+check slider-behaviour: node verify-slider-behaviour.mjs dom [webgpu]
+check slider-behaviour-canvas: node verify-slider-behaviour.mjs canvas [webgpu]
 check switch: node verify-switch.mjs [webgpu]
 check spinner: node verify-spinner.mjs [webgpu]
 check checkbox-measure: node measure-checkbox.mjs [checkbox]

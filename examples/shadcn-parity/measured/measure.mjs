@@ -355,7 +355,20 @@ export const STATES = {
   focus: { focus: true, hover: false, pressed: false },
   'focus-hover': { focus: true, hover: true, pressed: false },
   pressed: { focus: false, hover: true, pressed: true },
+  // Held, with the pointer gone from the part: all a press shows without a
+  // pointer that hovers.
+  'pressed-away': { focus: false, hover: false, pressed: true },
 };
+
+// The state a claim of "impossible" says a state looks like.
+const LOOKS_LIKE = { focus: 'rest', 'focus-hover': 'hover' };
+const isState = (key, state) => new RegExp(`(^|,)state=${state}(,|$)`).test(key);
+const asState = (key, from, to) => key.replace(new RegExp(`(^|,)state=${from}(?=,|$)`), `$1state=${to}`);
+const claimed = (spec, state) => !!spec.impossible?.focus && state in LOOKS_LIKE;
+// Properties a part's inline style writes: a list, or each with its reason.
+const names = listed => Array.isArray(listed) ? listed : Object.keys(listed);
+// Pages at once, each in a browser of its own.
+const BESIDE = 3;
 
 export const cellValues = key => Object.fromEntries(key.split(',').map(pair => pair.split('=')));
 
@@ -455,7 +468,7 @@ export async function drive(cdp, evaluate, state, instances, read) {
   ];
   await park(cdp);
   await evaluate(cdp, 'document.activeElement?.blur(); window.scrollTo(0, 0)');
-  if (!focus && !hover) {
+  if (!focus && !hover && !pressed) {
     for (const instance of instances) await read(instance, holds(instance));
     return [];
   }
@@ -480,14 +493,23 @@ export async function drive(cdp, evaluate, state, instances, read) {
     return [...left].map(i => instances[i]);
   }
   for (const instance of instances) {
-    const point = await pointAt(cdp, evaluate, instance.pointer);
+    let point = await pointAt(cdp, evaluate, instance.pointer);
     const before = pressed && await evaluate(cdp, settings(instance.focus));
     if (pressed) await mouse(cdp, 'mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 });
+    if (pressed && !hover) {
+      if (!instance.away) throw new Error(`${state} needs "away" for ${instance.pointer}`);
+      point = { x: point.x + instance.away[0], y: point.y + instance.away[1] };
+      await mouse(cdp, 'mouseMoved', point, { button: 'left', buttons: 1 });
+    }
     await read(instance, holds(instance));
     if (pressed) {
-      // Released elsewhere, so that nothing is clicked.
-      await mouse(cdp, 'mouseMoved', { x: 1, y: 1 }, { button: 'left', buttons: 1 });
-      await mouse(cdp, 'mouseReleased', { x: 1, y: 1 }, { button: 'left', clickCount: 1 });
+      // Released elsewhere, so that nothing is clicked; in place for a part
+      // that a held pointer drags.
+      if (instance.release !== 'in place' && hover) {
+        point = { x: 1, y: 1 };
+        await mouse(cdp, 'mouseMoved', point, { button: 'left', buttons: 1 });
+      }
+      await mouse(cdp, 'mouseReleased', point, { button: 'left', clickCount: 1 });
       await evaluate(cdp, 'document.activeElement?.blur()');
       if (before !== await evaluate(cdp, settings(instance.focus))) {
         throw new Error(`${instance.focus} changed when it was pressed`);
@@ -676,11 +698,15 @@ async function measurePage(tools, page, system, spec, address, targets, instance
     };
 
     // Every instance of every cell, and what each state reads on them.
-    const instances = page.axes.map(axis => ({
+    // A combination that no state reaches is not on the page.
+    const axes = page.axes.filter(axis => page.cells.some(c => c.axis === axis && !c.unreachable));
+    const instances = axes.map(axis => ({
       axis,
       pointer: fill(spec.drive?.pointer ?? '', axis),
       focus: fill(spec.drive?.focus ?? '', axis),
       list: instanceTargets(axis),
+      release: spec.release,
+      away: spec.away?.find(({ when }) => matches(when, axis))?.by,
       opening: spec.open && matches(spec.open.when, axis)
         ? { press: fill(spec.open.press, axis), panel: fill(spec.open.panel, axis), park: spec.open.park } : null,
     }));
@@ -786,7 +812,9 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       };
       await evaluate(cdp, inPage(barePage, tags.map(t => ({ ...t, context: context(t) })), page.dir));
       const each = tags.map((_, n) => ({ n, pointer: `[data-bare="${n}"]`, focus: `[data-bare="${n}"]` }));
-      for (const state of page.states.filter(state => state !== 'left')) {
+      // A bare element held or focused here would show the browser's own ring,
+      // which the reference never draws.
+      for (const state of page.states.filter(state => !['left', 'pressed-away'].includes(state) && !claimed(spec, state))) {
         const read = async (instance, holds) => unstyled.set(`${state}\n${instance.n}`,
           (await evaluate(cdp, inPage(readStyles, [{ selector: instance.pointer, pseudo: tags[instance.n].pseudo }], {}, false, holds, false)))[0]);
         if ((await drive(cdp, evaluate, state, each, read)).length) throw new Error(`${state} never reached a bare element`);
@@ -805,7 +833,8 @@ async function measurePage(tools, page, system, spec, address, targets, instance
         if (style.direction !== page.dir) throw new Error(`${target.selector} is not ${page.dir}`);
         if (!roots.has(target.name)) roots.set(target.name, read.rect);
         const explained = {}, differs = new Set(), unsaid = new Set();
-        const { instance: own = [], inherited = [] } = spec.parts[target.part];
+        const { instance: written = [], inherited = [] } = spec.parts[target.part];
+        const own = names(written);
         const n = tags.findIndex(t => t.part === target.part && t.name === target.name);
         for (const [property, value] of Object.entries(style)) {
           result.seen.add(property);
@@ -814,7 +843,8 @@ async function measurePage(tools, page, system, spec, address, targets, instance
             read.resized.map(r => r[property]), read.laidOut.map(r => r[property]),
             { colors, radius: system.radius, base, instance: own, inherited });
           if (value !== bare.get(cell.axis)[i][property]) differs.add(property);
-          const unstyledState = cell.state === 'left' ? 'rest' : cell.state;
+          const unstyledState = ['left', 'pressed-away'].includes(cell.state) ? 'rest'
+            : claimed(spec, cell.state) ? LOOKS_LIKE[cell.state] : cell.state;
           if (n >= 0 && unstyled.get(`${unstyledState}\n${n}`)[property] !== value) unsaid.add(property);
         }
         const id = `${target.part}\n${target.name ?? ''}`;
@@ -886,11 +916,18 @@ async function measure(systemName, component, directory = here) {
   const instanceTargets = axis => targets.filter(({ when }) => matches(when, axis)).map(target =>
     ({ ...target, selectorTemplate: target.selector, selector: fill(target.selector, axis) }));
   const list = pages(system, spec);
-  let results;
+  const results = new Array(list.length);
+  let next = 0;
   try {
-    results = await Promise.all(list.map(page => measurePage({ evaluate, withPage }, page, system,
-      { ...spec, drive: drivers, open: opener }, `http://127.0.0.1:${port}/${fill(system.url, { component: spec.page ?? component, ...page.query })}`,
-      targets, instanceTargets)));
+    await Promise.all(Array.from({ length: Math.min(BESIDE, list.length) }, async () => {
+      while (next < list.length) {
+        const i = next++;
+        const page = list[i];
+        results[i] = await measurePage({ evaluate, withPage }, page, system, { ...spec, drive: drivers, open: opener },
+          `http://127.0.0.1:${port}/${fill(system.url, { component: spec.page ?? component, ...page.query })}`,
+          targets, instanceTargets).catch(error => { next = list.length; throw error; });
+      }
+    }));
   } finally {
     closeServer();
   }
@@ -906,14 +943,25 @@ async function measure(systemName, component, directory = here) {
   const idle = Object.keys(spec.webOnly ?? {}).filter(property => !apart.has(property));
   if (idle.length) throw new Error(`in "webOnly" but never apart from a bare element: ${idle.join(', ')}`);
 
+  // What is said to look like another state must.
+  for (const [id, cells] of measured) {
+    for (const [key, cell] of cells) {
+      for (const [state, other] of Object.entries(LOOKS_LIKE)) {
+        if (claimed(spec, state) && isState(key, state) && !isDeepStrictEqual(cell, cells.get(asState(key, state, other)))) {
+          throw new Error(`"impossible" says ${state} shows nothing, and ${id.trim()} differs at ${key}`);
+        }
+      }
+    }
+  }
+
   // A pressed state that shows nothing hover does not is left out.
-  const asHover = key => key.replace('state=pressed', 'state=hover');
+  const asHover = key => asState(key, 'pressed', 'hover');
   const pressed = spec.states.includes('pressed') && [...measured.values()].every(cells =>
-    [...cells].every(([key, cell]) => !key.includes('state=pressed') || isDeepStrictEqual(cell, cells.get(asHover(key)))));
-  if (pressed) for (const cells of measured.values()) for (const key of cells.keys()) if (key.includes('state=pressed')) cells.delete(key);
+    [...cells].every(([key, cell]) => !isState(key, 'pressed') || isDeepStrictEqual(cell, cells.get(asHover(key)))));
+  if (pressed) for (const cells of measured.values()) for (const key of cells.keys()) if (isState(key, 'pressed')) cells.delete(key);
 
   const parts = {};
-  for (const [part, { web, motion, unmarked }] of Object.entries(spec.parts)) {
+  for (const [part, { web, motion, unmarked, instance }] of Object.entries(spec.parts)) {
     const cells = measured.get(`${part}\n`);
     if (!cells) throw new Error(`no specimen has ${part}`);
     const base = {};
@@ -923,6 +971,7 @@ async function measure(systemName, component, directory = here) {
       web,
       ...(motion && { motion }),
       ...(unmarked && { unmarked }),
+      ...(instance && !Array.isArray(instance) && { instance }),
       base,
       cells: Object.fromEntries([...cells].map(([key, cell]) =>
         [key, Object.values(base).includes(key) ? cell : difference(cell, first(key))])),

@@ -124,12 +124,14 @@ pub mod scroll_input;
 pub mod select_host;
 pub mod sheet;
 pub mod sidebar;
+pub mod slider_input;
 pub mod text_edit;
 pub mod theme;
 #[cfg(native_shell)]
 pub mod toast;
 pub mod toast_stack;
 pub mod tooltip;
+pub(crate) mod transitions;
 pub mod types;
 pub mod walker;
 
@@ -244,6 +246,8 @@ pub use tooltip::TooltipState;
 #[doc(hidden)]
 pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
+#[doc(hidden)]
+pub use walker::view_rounded_clip;
 pub use walker::{
     painted_rect, preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
     walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,

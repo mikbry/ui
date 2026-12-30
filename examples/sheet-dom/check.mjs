@@ -60,7 +60,7 @@ async function run() {
     return result.value;
   };
   try {
-    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    child = spawn(chrome, ['--headless=new', '--disable-component-update', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
       ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
     child.stderr.on('data', data => { stderr += data; });
@@ -93,7 +93,7 @@ async function run() {
     const browser = await send('Browser.getVersion');
     if (isAbsolute(chrome)) browser.binary={name:basename(chrome),sha256:createHash('sha256').update(await readFile(chrome)).digest('hex')};
     browser.delivery=inlineResources?'inlined fixture resources (data URL)':'loopback HTTP';
-    browser.launchFlags=['--headless=new','--disable-gpu',...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)];
+    browser.launchFlags=['--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu',...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)];
     await send('Page.enable');
     await send('Runtime.enable');
     if (parity) {

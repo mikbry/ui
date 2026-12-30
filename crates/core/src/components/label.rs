@@ -118,6 +118,7 @@ impl LowerToTree for Label {
         }
         if self.disabled {
             tree.declare_opacity(id, mikui_style::field::field().disabled_opacity);
+            tree.set_presentation(id, mikui_runtime::view_geometry::GroupOpacity);
         }
         Ok(id)
     }

@@ -11,7 +11,7 @@ pub use mikui_style::field::FieldWidth;
 use mikui_style::measured::shadcn_nova::choice_card;
 
 use super::{
-    textarea, view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component,
+    slider, textarea, view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component,
     InputButtonGroup, InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select,
     Separator, Slider, Switch, TextField, Textarea, Toggle,
 };
@@ -705,30 +705,48 @@ impl LowerToTree for Field {
         let mut declared_invalid = self.invalid;
         let messages = !self.errors.is_empty();
         let invalid;
-        match &mut tree.get_mut(target).expect("just lowered").kind {
-            NodeKind::TextField(input) => {
-                input.id = Some(id);
-                input.disabled |= disabled;
-                required |= input.required;
-                input.required = required;
-                declared_invalid |= input.invalid;
-                invalid = declared_invalid || messages;
-                input.invalid = invalid;
-                disabled = input.disabled;
-            }
-            NodeKind::Custom { props, .. } => {
-                disabled |= props["disabled"] == true;
-                declared_invalid |= props["invalid"] == true;
-                invalid = declared_invalid || messages;
-                props["id"] = id.into();
-                props["disabled"] = disabled.into();
-                props["invalid"] = invalid.into();
-                if let Some(name) = accessible_name {
-                    props["name"] = name.into();
-                    super::switch::describe(tree, target);
+        // A Slider's first thumb is its control; the slider holds the flags.
+        let slider = slider::parts::root_of(tree, target);
+        if let Some(root) = slider {
+            let (mut named, mut off) = (accessible_name, disabled);
+            slider::parts::reconfigure(tree, root, |config| {
+                off |= config.disabled;
+                declared_invalid |= config.invalid;
+                config.disabled = off;
+                config.invalid = declared_invalid || messages;
+                config.id = Some(id);
+                if config.label.is_empty() {
+                    config.label = named.take().unwrap_or_default();
                 }
+            });
+            disabled = off;
+            invalid = declared_invalid || messages;
+        } else {
+            match &mut tree.get_mut(target).expect("just lowered").kind {
+                NodeKind::TextField(input) => {
+                    input.id = Some(id);
+                    input.disabled |= disabled;
+                    required |= input.required;
+                    input.required = required;
+                    declared_invalid |= input.invalid;
+                    invalid = declared_invalid || messages;
+                    input.invalid = invalid;
+                    disabled = input.disabled;
+                }
+                NodeKind::Custom { props, .. } => {
+                    disabled |= props["disabled"] == true;
+                    declared_invalid |= props["invalid"] == true;
+                    invalid = declared_invalid || messages;
+                    props["id"] = id.into();
+                    props["disabled"] = disabled.into();
+                    props["invalid"] = invalid.into();
+                    if let Some(name) = accessible_name {
+                        props["name"] = name.into();
+                        super::switch::describe(tree, target);
+                    }
+                }
+                _ => unreachable!("Field controls lower to a single input or custom leaf"),
             }
-            _ => unreachable!("Field controls lower to a single input or custom leaf"),
         }
         mark(tree, target, FieldSlot::Control);
         mark(
@@ -1283,6 +1301,19 @@ fn subtree(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
 
 pub(super) fn disable_content(tree: &mut AppTree, root: NodeId) {
     for id in subtree(tree, root) {
+        if let Some(slider) = slider::parts::held_at(tree, id) {
+            slider::parts::reconfigure(tree, slider, |config| config.disabled = true);
+            if id != slider {
+                let mut attributes = tree
+                    .presentation::<ElementAttributes>(id)
+                    .cloned()
+                    .unwrap_or_default();
+                attributes.0.retain(|(name, _)| *name != "aria-disabled");
+                attributes.0.push(("aria-disabled", "true".into()));
+                tree.set_presentation(id, attributes);
+            }
+            continue;
+        }
         match tree.get(id).map(|node| &node.kind) {
             Some(NodeKind::Button(button)) if !button.disabled => {
                 let label = button.label.clone();
@@ -1444,7 +1475,9 @@ pub fn set_field_errors(
         Some(NodeKind::Custom { props, .. }) if accepts_flag(props) => {
             Some(props["invalid"] == true)
         }
-        _ => None,
+        _ => slider::parts::root_of(tree, control)
+            .and_then(|root| slider::parts::current(tree, root))
+            .map(|(config, _)| config.invalid),
     };
     if canonical && current == invalid && control_state.is_none_or(|state| state == invalid) {
         return Ok(None);
@@ -1503,7 +1536,11 @@ pub fn set_field_errors(
             tree.set_custom_props(control, &next);
             super::select::project(tree, control);
         }
-        _ => {}
+        _ => {
+            if let Some(root) = slider::parts::root_of(tree, control) {
+                slider::parts::reconfigure(tree, root, |config| config.invalid = invalid);
+            }
+        }
     }
     if let Some(label) = label {
         tree.binding::<LabelStyle>(label)

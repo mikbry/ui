@@ -1,10 +1,16 @@
-// Where an open panel ends up, read on the live reference: the inputs and the
-// expected results for a placement function.
+// Where parts end up, read on the live reference: the inputs and the expected
+// results for a placement function.
 //
 //   node positions.mjs <system> <name> [--check] [--dir <folder>]
 //
 // Reads <name>.cases.json: the page, the parts to read and the values of each
 // input. Writes <name>.json beside it. --check fails if that file would change.
+//
+// `inputs` is one set of values, each combined with every other, or a list of
+// such sets. `query` names the inputs the page reads from its address, and
+// `places` the styles of the element `placed` for each value of `place`. A part
+// is one element; a selector in brackets is every element it matches. With
+// `press` and `panel` the panel is opened first.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,22 +19,25 @@ import { fill, open } from './measure.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
-// Runs in the page: the rectangle of the one element of each selector, or null,
-// how far each box is scrolled and on which side the panel says it is.
-function read(parts, scrolled, panel) {
+// Runs in the page: the rectangle of each part, or null where it is not there,
+// how far each box is scrolled and on which side a panel says it is.
+function read(parts, scrolled = {}, panel) {
   const one = selector => {
     const found = document.querySelectorAll(selector);
     if (found.length > 1) throw new Error(`${selector} matches ${found.length} elements`);
     return found[0];
   };
   const round = number => Number(number.toFixed(2)) + 0;
+  const rect = element => {
+    const box = element?.getBoundingClientRect();
+    return box ? { x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) } : null;
+  };
+  const scroll = Object.entries(scrolled).map(([name, selector]) => [name, round(one(selector).scrollTop)]);
   return {
-    ...Object.fromEntries(Object.entries(parts).map(([name, selector]) => {
-      const box = one(selector)?.getBoundingClientRect();
-      return [name, box ? { x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) } : null];
-    })),
-    scroll: Object.fromEntries(Object.entries(scrolled).map(([name, selector]) => [name, round(one(selector).scrollTop)])),
-    side: one(panel).dataset.side,
+    ...Object.fromEntries(Object.entries(parts).map(([name, selector]) => [name, Array.isArray(selector)
+      ? [...document.querySelectorAll(selector[0])].map(rect) : rect(one(selector))])),
+    ...(scroll.length && { scroll: Object.fromEntries(scroll) }),
+    ...(panel && { side: one(panel).dataset.side }),
     viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
   };
 }
@@ -38,14 +47,12 @@ async function measure(systemName, name, directory) {
   const system = json('system.json');
   const config = json(`${name}.cases.json`);
   const { closeServer, evaluate, port, withPage } = await import('../measure-input-text.mjs');
-  let inputs = [{}];
-  for (const [input, values] of Object.entries(config.inputs)) {
-    inputs = inputs.flatMap(one => values.map(value => ({ ...one, [input]: value })));
-  }
+  const inputs = [config.inputs].flat().flatMap(set => Object.entries(set).reduce(
+    (list, [input, values]) => list.flatMap(one => values.map(value => ({ ...one, [input]: value }))), [{}]));
   const address = (input, dir) => {
     const url = new URL(fill(system.url, { component: config.page, ...system.themes[config.theme], ...system.directions[dir] }),
       `http://127.0.0.1:${port}/`);
-    for (const key of config.query) url.searchParams.set(key, input[key]);
+    for (const key of config.query) if (key in input) url.searchParams.set(key, input[key]);
     return url.href;
   };
   const settled = 'document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))';
@@ -65,14 +72,17 @@ async function measure(systemName, name, directory) {
           if (attempt === 400) throw new Error(`${url} did not load`);
           await new Promise(done => setTimeout(done, 25));
         }
-        await evaluate(cdp, `${settled}.then(() => Object.assign(document.querySelector(${JSON.stringify(config.placed)}).style,
-          ${JSON.stringify(config.places[input.place])}))`, { awaitPromise: true });
+        if (config.places) {
+          await evaluate(cdp, `${settled}.then(() => Object.assign(document.querySelector(${JSON.stringify(config.placed)}).style,
+            ${JSON.stringify(config.places[input.place])}))`, { awaitPromise: true });
+        }
         await evaluate(cdp, settled, { awaitPromise: true });
-        await open(cdp, evaluate, { press: config.parts[config.press], panel: config.parts[config.panel] });
-        // The animation is over, and the panel has done what it does after it.
-        await evaluate(cdp, `Promise.all(document.getAnimations().map(a => a.finished)).then(() => ${settled})`, { awaitPromise: true });
+        if (config.press) await open(cdp, evaluate, { press: config.parts[config.press], panel: config.parts[config.panel] });
+        // An animation is over, and the page has done what it does after it.
+        await evaluate(cdp, `Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity)
+          .map(a => a.finished)).then(() => ${settled})`, { awaitPromise: true });
         found.push({ ...input, dir, ...await evaluate(cdp,
-          `(${read})(...${JSON.stringify([config.parts, config.scrolled, config.parts[config.panel]])})`) });
+          `(${read})(...${JSON.stringify([config.parts, config.scrolled ?? {}, config.parts[config.panel] ?? null])})`) });
       }
     }).then(() => found);
   };
@@ -81,7 +91,7 @@ async function measure(systemName, name, directory) {
     // One case per line.
     return `{
   "inputs": ${JSON.stringify(config.inputs)},
-  "places": ${JSON.stringify(config.places)},
+  "places": ${JSON.stringify(config.places ?? {})},
   "cases": [
 ${columns.flat().map(one => `    ${JSON.stringify(one)}`).join(',\n')}
   ]

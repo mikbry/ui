@@ -137,7 +137,7 @@ try {
           } else {
             const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
             const result = await run(chrome, [
-              '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+              '--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
               `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
               '--force-device-scale-factor=1', '--hide-scrollbars',
               `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
@@ -153,7 +153,7 @@ try {
             // the screenshot alone.
             const domUserDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
             const dom = (await run(chrome, [
-              '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+              '--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
               `--user-data-dir=${domUserDataDir}`,
               '--dump-dom', '--virtual-time-budget=4000',
               ...EXTRA_CHROME_ARGS,

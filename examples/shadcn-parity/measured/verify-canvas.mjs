@@ -17,7 +17,7 @@
 // with the reference's page in the same state; and, for "content", the painted
 // colour, opacity and place of each text and control, with the same page.
 import { setTimeout as delay } from 'node:timers/promises';
-import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
+import { CANVAS_API, CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint } from '../canvas-paint.mjs';
 import { evaluate, withPage } from '../measure-input-text.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
@@ -163,7 +163,7 @@ async function tab(cdp) {
 // its node's report while the state holds.
 async function driveCanvas(cdp, states, instances, report, missing, pointers) {
   const nodes = async () => {
-    await evaluate(cdp, settle, { awaitPromise: true });
+    await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
     return new Map((await report()).map(node => [node.props.id, node]));
   };
   const origin = await evaluate(cdp, `(() => {

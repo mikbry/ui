@@ -70,12 +70,14 @@ mod rich_context_menu;
 pub(crate) mod scroll_area;
 mod scroll_projection;
 mod select_list;
+mod slider;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
+pub(crate) use view_input::SYNC;
 mod windowed;
 pub(crate) use select_list::refresh as refresh_selects;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
@@ -620,9 +622,21 @@ fn render_node(
                 table_element_style(&el)?
                     .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
             }
-            element_presentation::hover_ring(tree, id, &el)?;
-            if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
-                element_presentation::surface(&el, surface)?;
+            if !slider::styled(tree, id) {
+                element_presentation::hover_ring(tree, id, &el)?;
+                if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
+                    element_presentation::surface(&el, surface)?;
+                }
+            }
+            match slider::part(tree, id) {
+                Some(mikui_core::components::slider::SliderPart::Root) => {
+                    slider::ensure_fallback_stylesheet(document)?;
+                }
+                // Before the Field's part, which names the input it finds.
+                Some(mikui_core::components::slider::SliderPart::Thumb) => {
+                    slider::add_input(document, &el)?;
+                }
+                _ => {}
             }
             if let Some(hover) = tree.presentation::<mikui_style::element::HoverForeground>(id) {
                 el.set_attribute("data-mikui-hover-foreground", "")?;
@@ -755,6 +769,10 @@ fn render_node(
             dialog::wire(document, tree, owner, node, &el)?;
             scroll_projection::wire(&el, tree, owner, id)?;
             view_input::wire(&el, tree, owner, id)?;
+            // With its thumbs in it, and whether or not it takes input.
+            if slider::part(tree, id) == Some(mikui_core::components::slider::SliderPart::Control) {
+                slider::follow_into_shadow_roots(&el)?;
+            }
             if let Some(parts) = node
                 .children
                 .first()
@@ -1447,7 +1465,13 @@ fn render_node(
             }
         }
     }
+    // A Slider's thumb speaks through its input, and its control not at all.
+    use mikui_core::components::slider::SliderPart;
     if apply_generic_aria
+        && !matches!(
+            slider::part(tree, id),
+            Some(SliderPart::Control | SliderPart::Thumb)
+        )
         && tree
             .presentation::<mikui_core::components::view_input::Passive>(id)
             .is_none()
@@ -1553,10 +1577,24 @@ fn render_node(
     // widget needs). Overwriting the whole attribute would silently wipe
     // those declarations out the moment the node's transform went
     // non-identity.
-    if let Some(css) = transform_css(&node.transform) {
+    let mut transform = node.transform;
+    let part = slider::part(tree, id);
+    // The stylesheet has the opacity a Slider declares for its control: only
+    // the application's is written there.
+    if part == Some(SliderPart::Control) {
+        transform.opacity = tree.animated_transform(id).map_or(1.0, |own| own.opacity);
+    }
+    if let Some(mut css) = transform_css(&transform) {
+        // Parts inside the control inherit its disabled opacity, which is
+        // theirs already.
+        if transform.opacity != 1.0
+            && !matches!(part, None | Some(SliderPart::Root | SliderPart::Control))
+        {
+            css.push_str(" --mikui-disabled-opacity:1;");
+        }
         let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
-        ensure_transformable_box(document, &element, &node.transform)?;
+        ensure_transformable_box(document, &element, &transform)?;
     }
     view_geometry::project(tree, id, &element)?;
     crate::live_update::record_node(owner, id, &element);

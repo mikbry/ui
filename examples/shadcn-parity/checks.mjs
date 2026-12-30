@@ -122,6 +122,10 @@ export const CHECKS = [
   scroller('motion-dom', 11, 'dom', '--motion'),
   scroller('motion-reference', 10, 'reference', '--motion'),
   scroller('motion-gpu', 109, 'gpu', '--motion'),
+  // `ink` on the dark theme is run by hand: README.
+  check('invalid', 120, 'webgpu', 'verify-invalid.mjs', ['edges', 'colours', 'ink', 'light']),
+  // The reference shows a thumb's ring on hover only with a pointing device.
+  check('motion', 75, 'webgpu-pointer'),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),
@@ -147,6 +151,8 @@ export const CHECKS = [
   check('sidebar', 52),
   check('skeleton', 43),
   check('slider', 39),
+  check('slider-behaviour', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['dom']),
+  check('slider-behaviour-canvas', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['canvas']),
   check('switch', 57),
   check('spinner', 86),
 

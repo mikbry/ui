@@ -621,7 +621,9 @@ test('Input and Input Group expose the editors, recipes and behavior behind ever
 
 test('Input OTP sources expose joined slots, editing and example composition', () => {
   const {sources, examples} = collectSources();
-  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8');
+  // The page's `Field` has `gap-2`, which `FieldGroup` has no method for. Nothing else is styled here.
+  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8')
+    .replaceAll('.class("gap-2")', '');
   assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
   const rows = readJson('./viewer-input-otp-rows.json');
   assert.equal(rows.length, 10);
@@ -866,19 +868,21 @@ test('Slider shows the shared model and hosts', () => {
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples['slider/' + id];
-    const range = id === 'range' || id === 'controlled';
-    // The primary sections follow the component that the row mounts.
-    assert.equal(sources[rust.Component].path, `crates/core/src/components/slider${range ? '/range' : ''}.rs`);
-    assert.equal(sources[rust['Headless behavior']].path, `crates/core/src/headless/${range ? 'range_' : ''}slider.rs`);
-    assert.match(sources[rust.Component].code, range ? /pub struct RangeSlider\b/ : /pub struct Slider\b/);
-    assert.match(sources[rust['Headless behavior']].code, range ? /struct RangeSlider\b/ : /struct Slider\b/);
-    if (id === 'range' || id === 'controlled') {
-      assert.match(sources[rust.Component].code, /impl LowerToTree for RangeSlider/);
-      assert.equal(rust['DOM host'], undefined);
-      assert.match(sources[rust['DOM input']].code, /fn wire\(/);
-      assert.match(sources[rust['DOM drag']].code, /fn wire_drag/);
-      assert.match(sources[rust['WebGPU input']].code, /fn dispatch_view_control/);
-    } else assert.match(sources[rust['DOM host']].code, /fn render_slider/);
+    for (const [tab, path, code] of [
+      ['Component', 'crates/core/src/components/slider.rs', /pub struct Slider\b/],
+      ['Core parts', 'crates/core/src/components/slider/parts.rs', /pub\(crate\) fn mount\(/],
+      ['Headless values', 'crates/core/src/headless/slider_values.rs', /pub struct SliderValues\b/],
+      ['DOM host', 'crates/web/src/render/slider.rs', /fn add_input\(/],
+      ['WebGPU host', 'crates/web/src/canvas/sliders.rs', /fn sync_native_sliders\(/],
+    ]) {
+      assert.equal(sources[rust[tab]].path, path);
+      assert.match(sources[rust[tab]].code, code);
+    }
+    assert.match(sources[rust['DOM input']].code, /fn wire\(/);
+    assert.match(sources[rust['WebGPU input']].code, /fn dispatch_view_control/);
+    // Only the Controlled example has a readout, from the labelled range.
+    if (id === 'controlled') assert.match(sources[rust['Labelled range']].code, /impl LowerToTree for RangeSlider/);
+    else assert.equal(rust['Labelled range'], undefined);
     assert.ok(sources[ref.Example].path.endsWith('/examples/slider-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
   }

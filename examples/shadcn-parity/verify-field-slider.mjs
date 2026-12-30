@@ -5,19 +5,80 @@ const hosts = {dom: 'mikui.html', gpu: 'webgpu.html', reference: 'viewer-referen
 const width = 560;
 const range = '[data-example=slider]';
 
-async function verify(cdp, host) {
-  const gpu = host === 'gpu';
-  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+async function reader(cdp) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width, height: 3000, deviceScaleFactor: 1, mobile: false,
   });
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   await read(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  return read;
+}
+
+// Where the parts stand at rest, from the example's own top left. The canvas
+// reports no line height: there the height of the one-line text box stands for it.
+async function layout(read, host) {
+  const boxes = await read(host === 'gpu'
+    ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
+        const row = JSON.parse(m.debug_example_rows()).find(e => e.id === 'slider');
+        const texts = JSON.parse(m.debug_example_elements()).filter(e => e.kind === 'text'
+          && e.y >= row.y && e.y < row.y + row.height);
+        const parts = JSON.parse(m.debug_example_controls()).filter(e => e.example === 'slider');
+        const thumbs = parts.filter(e => e.slot === 'slider-thumb').sort((a, b) => a.index - b.index);
+        const box = e => e && {x: e.x - row.x, y: e.y - row.y, width: e.width, height: e.height};
+        return {
+          title: box(texts.find(e => e.text === 'Price Range')),
+          description: box(texts.find(e => e.text.startsWith('Set your budget range'))),
+          track: box(parts.find(e => e.slot === 'slider-track')),
+          minimum: box(thumbs[0]), maximum: box(thumbs[1]),
+        };
+      })`
+    : `(() => {
+        const row = document.querySelector('${range}');
+        const origin = row.getBoundingClientRect();
+        const box = e => {
+          if (!e) return null;
+          const r = e.getBoundingClientRect();
+          return {x: r.x - origin.x, y: r.y - origin.y, width: r.width, height: r.height};
+        };
+        const text = start => [...row.querySelectorAll('*')].find(e => e.textContent.trim().startsWith(start)
+          && ![...e.children].some(c => c.textContent.trim().startsWith(start)));
+        const title = text('Price Range'), description = text('Set your budget range');
+        const lines = e => ({...box(e), lineHeight: parseFloat(getComputedStyle(e).lineHeight)});
+        const thumbs = row.querySelectorAll('[data-slot=slider-thumb]');
+        return {
+          title: lines(title), description: lines(description),
+          track: box(row.querySelector('[data-slot=slider-track]')),
+          minimum: box(thumbs[0]), maximum: box(thumbs[1]),
+        };
+      })()`);
+  for (const [part, box] of Object.entries(boxes)) assert.ok(box, `${host} has no ${part}`);
+  return boxes;
+}
+
+function compareLayout(actual, expected, host) {
+  const differences = [];
+  for (const [part, box] of Object.entries(expected)) {
+    for (const [key, value] of Object.entries(box)) {
+      const own = actual[part][key] ?? (key === 'lineHeight' ? actual[part].height : undefined);
+      if (!(Math.abs(own - value) <= 0.5)) differences.push(`${part}.${key}: ${own}, reference ${value}`);
+    }
+  }
+  console.log(`${host} at rest: ${JSON.stringify(actual)}`);
+  assert.deepEqual(differences, [], `${host} layout at rest`);
+}
+
+async function verify(cdp, host, expected) {
+  const gpu = host === 'gpu';
+  const read = await reader(cdp);
+  if (host !== 'reference') compareLayout(await layout(read, host), expected, host);
 
   async function handles() {
     const items = await read(gpu
       ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
           const canvas = document.querySelector('#mikui-canvas').getBoundingClientRect();
-          return JSON.parse(m.debug_example_controls()).filter(e => e.kind === 'slider').map(e => ({
+          return JSON.parse(m.debug_example_controls())
+            .filter(e => e.slot === 'slider-thumb' && e.example === 'slider')
+            .sort((a, b) => a.index - b.index).map(e => ({
             width:e.width, value: Number(e.value), x: canvas.x + e.x + e.width / 2, y: canvas.y + e.y + e.height / 2,
           }));
         })`
@@ -49,9 +110,9 @@ async function verify(cdp, host) {
     await mouse('mousePressed', thumb, true);
     await mouse('mouseMoved', {x: thumb.x + 1, y: thumb.y}, true);
   }
-  async function key(key, windowsVirtualKeyCode) {
+  async function key(key, windowsVirtualKeyCode, modifiers = 0) {
     for (const type of ['keyDown', 'keyUp']) {
-      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode});
+      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode, modifiers});
     }
   }
   await read(`window.addEventListener('pointerdown', event => { window.fieldPointerId = event.pointerId }, {capture: true})`);
@@ -94,7 +155,8 @@ async function verify(cdp, host) {
     : `document.querySelector('${range}').textContent`);
   assert.match(description, /Set your budget range \(\$10\s*-\s*990\)\./, `${host} updates the description`);
 
-  if (host !== 'reference') {
+  // A gesture that loses its capture is over.
+  {
     const [thumb] = await handles();
     await press(thumb);
     assert.equal(await captured(), true, `${host} can capture a new gesture`);
@@ -104,33 +166,53 @@ async function verify(cdp, host) {
       .releasePointerCapture(window.fieldPointerId)`);
     await mouse('mouseMoved', middle, true);
     await mouse('mouseReleased', middle, false);
-    assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
+    // The reference listens on the document and follows the pointer on; ours
+    // end the gesture.
+    if (host === 'reference') {
+      assert.deepEqual(await values(), [moved, 990], `${host} keeps dragging after losing capture`);
+    } else {
+      assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
+    }
     assert.equal(await focused(), 0, `${host} retains focus after losing capture`);
-    await key('Home',36);
-    await key('Tab',9);
-    await key('Home',36);
-    assert.deepEqual(await values(),[0,0],host+' endpoints coincide');
-    const [lower]=await handles();
-    await press(lower);
-    await mouse('mouseMoved',middle,true);
-    assert.deepEqual(await values(),[0,0],host+' lower handle cannot move the upper one');
-    await key('Tab',9);
-    await key('End',35);
-    assert.deepEqual(await values(),[0,1000],host+' keyboard can move the other handle');
-    await mouse('mouseMoved',middle,true);
-    await mouse('mouseReleased',middle,false);
-    const [low,high]=await values();
-    assert.ok(low>=580 && low<=610 && high===1000,host+' drag retains its original handle');
+  }
 
+  // Both thumbs on one point. They stack, and a press takes the upper one, as
+  // in the reference.
+  {
+    // The keyboard is on the minimum, or is put there.
+    if (await focused() !== 0) {
+      await press((await handles())[0]);
+      await mouse('mouseReleased', (await handles())[0], false);
+    }
+    await key('Home', 36);
+    await key('Tab', 9);
+    await key('Home', 36);
+    assert.deepEqual(await values(), [0, 0], `${host} endpoints coincide`);
+    const [lower] = await handles();
+    await press(lower);
+    await mouse('mouseMoved', middle, true);
+    const [kept, taken] = await values();
+    assert.ok(kept === 0 && taken >= 580 && taken <= 610, `${host} drags the upper thumb: ${kept}, ${taken}`);
+    assert.equal(await focused(), 1, `${host} focuses the thumb it drags`);
+    await key('Tab', 9, 8);
+    await key('ArrowRight', 39);
+    assert.deepEqual(await values(), [10, taken], `${host} keyboard can move the other handle`);
+    await mouse('mouseMoved', {x: width - 1, y: middle.y}, true);
+    await mouse('mouseReleased', {x: width - 1, y: middle.y}, false);
+    assert.deepEqual(await values(), [10, 1000], `${host} drag retains its original handle`);
   }
   console.log(`Verified Field price range in ${host}`);
 }
 
 try {
   const requested = process.argv.slice(2);
+  const url = path => `http://127.0.0.1:${port}/${path}?component=field`;
+  // Every pane is compared with what the reference reads in this run.
+  const expected = await withPage(url(hosts.reference), async cdp => layout(await reader(cdp), 'reference'));
+  console.log(`reference at rest: ${JSON.stringify(expected)}`);
   for (const [host, path] of Object.entries(hosts)) {
     if (requested.length && !requested.includes(host)) continue;
-    await withPage(`http://127.0.0.1:${port}/${path}?component=field`, cdp => verify(cdp, host));
+    await withPage(url(path), cdp => verify(cdp, host, expected));
   }
 } finally {
   closeServer();

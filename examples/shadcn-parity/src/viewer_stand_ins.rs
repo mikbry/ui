@@ -3,8 +3,10 @@
 //! still there fails, and so does keeping it once the substitute is gone.
 use std::collections::BTreeSet;
 
-use mikui_core::components::{select::is_native, Mikui, Select, SelectOption};
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_core::components::{
+    select::is_native, slider, Mikui, Select, SelectOption, Slider, SliderOrientation, View,
+};
+use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind};
 use serde_json::Value;
 
 const LIST: &str = include_str!("../viewer-stand-ins.json");
@@ -92,6 +94,93 @@ fn lacks_a_switch(reference: &str, toggles: usize) -> bool {
     toggles < wanted
 }
 
+/// The thumbs and direction of a Slider.
+type Shape = (usize, SliderOrientation);
+
+/// Each Slider below `id`, `id` included.
+fn sliders_below(tree: &AppTree, id: NodeId) -> Vec<Shape> {
+    let mut seen = Vec::new();
+    let mut shapes = Vec::new();
+    let mut ids = vec![id];
+    while let Some(id) = ids.pop() {
+        ids.extend(&tree.get(id).unwrap().children);
+        let Some(read) = slider::read(tree, id) else {
+            // The Message Scroller's rail is a Slider of its own, which `read`
+            // does not know: one thumb, horizontal.
+            let attributes = tree.presentation::<ElementAttributes>(id);
+            let thumb = ("data-slot", "slider-thumb".to_owned());
+            if attributes.is_some_and(|a| a.0.contains(&thumb)) {
+                shapes.push((1, SliderOrientation::Horizontal));
+            }
+            continue;
+        };
+        // A thumb and a RangeSlider's group answer too. A custom node has no
+        // thumbs, and each one counts.
+        if read.thumbs.is_empty() || !seen.contains(&read.thumbs) {
+            shapes.push((read.values.len(), read.orientation));
+            seen.push(read.thumbs);
+        }
+    }
+    shapes
+}
+
+/// Each `<Slider>` of a reference's source.
+fn reference_sliders(source: &str) -> Vec<Shape> {
+    let tags = source
+        .split("<Slider")
+        .skip(1)
+        .filter(|rest| rest.starts_with(char::is_whitespace));
+    tags.map(|rest| {
+        let tag = &rest[..rest.find("/>").expect("a self-closing Slider")];
+        let value = [
+            " value={",
+            "\nvalue={",
+            " defaultValue={",
+            "\ndefaultValue={",
+        ]
+        .iter()
+        .find_map(|name| Some(tag.split_once(name)?.1))
+        .expect("a Slider with a value");
+        let list = if let Some(list) = value.strip_prefix('[') {
+            list
+        } else {
+            let name = &value[..value.find('}').unwrap()];
+            let declared = [
+                format!("const {name} = ["),
+                format!(
+                    "[{name}, set{}{}] = React.useState([",
+                    name[..1].to_uppercase(),
+                    &name[1..]
+                ),
+            ];
+            let declared = declared
+                .iter()
+                .find_map(|start| Some(source.split_once(start.as_str())?.1));
+            declared.unwrap_or_else(|| panic!("the thumbs of {name} are not known"))
+        };
+        let thumbs = list[..list.find(']').unwrap()].split(',').count();
+        let way = if tag.contains("orientation=\"vertical\"") {
+            SliderOrientation::Vertical
+        } else {
+            SliderOrientation::Horizontal
+        };
+        (thumbs, way)
+    })
+    .collect()
+}
+
+/// Whether a Slider of the reference's has none of its own here, with as many
+/// thumbs and the same direction.
+fn lacks_a_slider(reference: &str, mut shown: Vec<Shape>) -> bool {
+    let mut wanted = reference_sliders(reference);
+    wanted.sort_by_key(|&(thumbs, _)| std::cmp::Reverse(thumbs));
+    shown.sort_by_key(|&(thumbs, _)| thumbs);
+    wanted.iter().any(|&(thumbs, way)| {
+        let found = shown.iter().position(|&(n, o)| n >= thumbs && o == way);
+        found.map(|at| shown.remove(at)).is_none()
+    })
+}
+
 /// The reference itself uses the browser's menu: Native Select, or the month
 /// and year of a Calendar. Ours is then the real component.
 fn reference_has_a_browser_select(page: &str, example: &str) -> bool {
@@ -150,7 +239,7 @@ fn mounted() -> BTreeSet<Entry> {
                 .unwrap_or_else(|| panic!("{page}/{example} is not in the mounted page"));
             let key = format!("{page}/{example}");
             let native = reference_has_a_browser_select(&page, &example);
-            let (mut sliders, mut toggles) = (0, 0);
+            let mut toggles = 0;
             subtree(tree, row.id, &mut |type_name, props| match type_name {
                 "select" => {
                     if let Some(part) = select_stand_in(props, native) {
@@ -158,14 +247,15 @@ fn mounted() -> BTreeSet<Entry> {
                     }
                 }
                 "toggle" => toggles += 1,
-                "slider" => sliders += 1,
                 _ => {}
             });
-            if reference_of(&page, &example).is_some_and(|source| lacks_a_switch(&source, toggles))
-            {
+            let Some(source) = reference_of(&page, &example) else {
+                continue;
+            };
+            if lacks_a_switch(&source, toggles) {
                 add(&mut found, &key, "Switch", renderers);
             }
-            if sliders > 1 {
+            if lacks_a_slider(&source, sliders_below(tree, row.id)) {
                 add(&mut found, &key, "Slider", renderers);
             }
         }
@@ -293,6 +383,39 @@ fn a_new_substitute_for_a_switch_is_found() {
         let source = reference_of(page, example).unwrap();
         assert!(lacks_a_switch(&source, count - 1), "{page}/{example}");
         assert!(!lacks_a_switch(&source, count), "{page}/{example}");
+    }
+}
+
+/// The substitutes that the Slider page showed before are still found.
+#[test]
+fn a_new_substitute_for_a_slider_is_found() {
+    let shapes = |view: View| {
+        let app = Mikui::new().child(view);
+        sliders_below(app.tree(), app.tree().root())
+    };
+    let column = |sliders: Vec<Slider>| sliders.into_iter().fold(View::new(), View::child);
+    let single = |value| Slider::new().max(100.0).value(value);
+    let vertical = || single(50.0).orientation(SliderOrientation::Vertical);
+    for (example, substitute, real) in [
+        (
+            "multiple",
+            column([10.0, 20.0, 70.0].map(single).into()),
+            column(vec![single(0.0).values([10.0, 20.0, 70.0])]),
+        ),
+        (
+            "vertical",
+            column(vec![single(50.0), single(25.0)]),
+            column(vec![vertical(), vertical()]),
+        ),
+        (
+            "range",
+            column(vec![single(25.0)]),
+            column(vec![single(0.0).values([25.0, 50.0])]),
+        ),
+    ] {
+        let source = reference_of("slider", example).unwrap();
+        assert!(lacks_a_slider(&source, shapes(substitute)), "{example}");
+        assert!(!lacks_a_slider(&source, shapes(real)), "{example}");
     }
 }
 

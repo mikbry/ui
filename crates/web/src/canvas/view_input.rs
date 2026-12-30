@@ -1,13 +1,16 @@
 use super::CanvasApp;
-use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput, ViewResponse};
+use mikui_core::components::{
+    slider,
+    view_input::{DelayedTick, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
+};
 use mikui_graphics::{
     components::ScrollAreaViewport,
-    rect_contains,
+    rect_contains, slider_input,
     types::{Affine2, CornerRadii},
-    HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
+    view_rounded_clip, HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
 };
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, OutOfFlow, ViewGeometry},
+    view_geometry::{is_overlay, ElementAttributes, ViewGeometry},
     AppTree, Direction, NodeId, NodeKind,
 };
 use std::{cell::RefCell, cmp::Reverse, collections::HashMap, rc::Rc, sync::Arc};
@@ -74,7 +77,10 @@ pub(super) fn needs_hit_projection(tree: &AppTree, initial: &[NodeId]) -> bool {
                     .is_some()
                 || tree
                     .binding::<ViewInput>(id)
-                    .is_some_and(|input| !input.interactive.is_empty())
+                    // A disabled Slider's thumbs are still hovered.
+                    .is_some_and(|input| {
+                        !input.interactive.is_empty() || input.drag_surface.is_some()
+                    })
         })
 }
 
@@ -93,7 +99,9 @@ pub(super) fn project_hits(
         .iter()
         .enumerate()
         .filter(|(_, layout)| {
-            (is_interactive(tree, layout.node) || preserves_focus(tree, layout.node))
+            (is_interactive(tree, layout.node)
+                || preserves_focus(tree, layout.node)
+                || slider_input::is_thumb(tree, layout.node))
                 && !mikui_core::components::overlay::routed(tree, layout.node)
         })
         .collect();
@@ -107,7 +115,7 @@ pub(super) fn project_hits(
         .collect();
     let mut paint_order: Vec<_> = (0..layouts.len()).collect();
     for (index, entry) in layouts.iter().enumerate() {
-        if tree.presentation::<OutOfFlow>(entry.node).is_some() {
+        if is_overlay(tree, entry.node) {
             continue;
         }
         if let Some(&parent) = tree
@@ -183,16 +191,22 @@ impl HitGeometry<'_> {
                 if let Some(scroll) = self.scroll_viewports.get(&id) {
                     clip = clip.intersect(scroll.rect);
                     rounded.push((scroll.rect, CornerRadii::all(scroll.corner_radius)));
-                } else if let Some(bounds) = bounds.filter(|_| {
-                    ancestor.class.scrolls_horizontally()
-                        || tree
-                            .presentation::<ViewGeometry>(id)
-                            .is_some_and(|style| style.clip)
-                }) {
-                    clip = clip.intersect(bounds);
+                } else if let Some(bounds) = bounds {
+                    let clips = tree
+                        .presentation::<ViewGeometry>(id)
+                        .is_some_and(|style| style.clip);
+                    let round = clips
+                        .then(|| view_rounded_clip(tree, id, bounds, self.theme))
+                        .flatten();
+                    if let Some((inner, radii)) = round {
+                        clip = clip.intersect(inner);
+                        rounded.push((inner, radii));
+                    } else if clips || ancestor.class.scrolls_horizontally() {
+                        clip = clip.intersect(bounds);
+                    }
                 }
             }
-            if tree.presentation::<OutOfFlow>(id).is_some() {
+            if is_overlay(tree, id) {
                 if let (Some(bounds), Some(recipe)) = (
                     bounds,
                     tree.presentation::<mikui_style::element::PanelRecipe>(id),
@@ -206,15 +220,26 @@ impl HitGeometry<'_> {
             id = parent;
         }
         transform.inverse()?;
-        let visible = transform.transform_rect_bounds(layout.rect).intersect(clip);
+        // A thumb is hit beyond its edge, and a disabled one still for its
+        // ring.
+        let thumb = slider::thumb(tree, layout.node);
+        let hit_rect = match thumb {
+            Some(_) => slider_input::thumb_hit_rect(layout.rect),
+            None => layout.rect,
+        };
+        let visible = transform.transform_rect_bounds(hit_rect).intersect(clip);
         if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
             return None;
         }
         let radius = tree
             .presentation::<mikui_style::element::Surface>(layout.node)
+            .filter(|_| thumb.is_none())
             .map_or_else(
                 || {
-                    if node.resolved.rounded_lg && node.resolved.background.is_some() {
+                    if thumb.is_none()
+                        && node.resolved.rounded_lg
+                        && node.resolved.background.is_some()
+                    {
                         self.theme.card().corner_radius
                     } else {
                         0.0
@@ -224,9 +249,9 @@ impl HitGeometry<'_> {
             );
         Some(HitTestEntry {
             node: layout.node,
-            rect: layout.rect,
+            rect: hit_rect,
             action: mikui_core::headless::button::PressAction::enabled(tree, layout.node),
-            disabled: preserves_focus(tree, layout.node),
+            disabled: preserves_focus(tree, layout.node) || thumb.is_some_and(|t| t.disabled),
             corner_radii: CornerRadii::all(radius),
             clip_rect: Some(clip),
             rounded_clip: (!rounded.is_empty()).then(|| Arc::new(rounded)),
@@ -252,24 +277,28 @@ impl Drop for Interval {
 pub(super) struct Drag {
     root: NodeId,
     surface: NodeId,
+    /// The press was on a thumb, which shows as held for as long as this.
+    on_thumb: bool,
+}
+
+impl Drag {
+    /// Whether this drags a Slider, which keeps a touch from scrolling.
+    pub(super) fn is_slider(&self, tree: &AppTree) -> bool {
+        slider::part(tree, self.surface) == Some(slider::SliderPart::Control)
+    }
 }
 
 impl CanvasApp {
     pub(super) fn begin_view_drag(&mut self, hit: NodeId, point: Point, pointer: i32) -> bool {
         let tree = self.core.tree();
-        let Some(root) = ViewInput::owner(tree, hit, false) else {
+        let Some((root, surface)) = slider_input::drag_of(tree, hit) else {
             return false;
         };
-        let Some(surface) = tree
-            .binding::<ViewInput>(root)
-            .and_then(|input| input.drag_surface)
-        else {
-            return false;
+        let drag = Drag {
+            root,
+            surface,
+            on_thumb: slider_input::is_thumb(tree, hit),
         };
-        if !mikui_core::components::overlay::contains(tree, surface, hit) {
-            return false;
-        }
-        let drag = Drag { root, surface };
         if !self.dispatch_view_drag(drag, point, true) {
             return false;
         }
@@ -292,6 +321,7 @@ impl CanvasApp {
         if self.view_drag.take().is_none() {
             return false;
         }
+        self.registry.set_held_thumb(None);
         self.pointer.cancel();
         self.pointer_press_active = false;
         if let Some(pointer) = self.drag_pointer_id.take() {
@@ -316,24 +346,25 @@ impl CanvasApp {
         {
             return false;
         }
-        let Some(surface) = self.hit_tests.iter().find(|hit| hit.node == drag.surface) else {
+        // From the layout: a surface as thin as a Slider's can be clipped away
+        // while what lies over it is still seen.
+        let Some(surface) = self.layouts.iter().find(|l| l.node == drag.surface) else {
             return false;
         };
-        if surface.rect.size.width <= 0.0 {
+        let transform = self
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == drag.surface || hit.node == drag.root)
+            .and_then(|hit| hit.transform);
+        let Some((fraction, width)) = slider_input::drag_position(
+            surface.rect,
+            transform,
+            point,
+            tree.presentation::<VerticalDrag>(drag.surface).is_some(),
+            tree.direction(drag.surface) == Direction::Rtl,
+        ) else {
             return false;
-        }
-        let inline = surface
-            .transform
-            .and_then(|m| m.inverse())
-            .map_or(point, |transform| transform.apply(point))
-            .x;
-        let width = surface.rect.size.width;
-        let distance = if tree.direction(drag.surface) == Direction::Rtl {
-            surface.rect.width_end() - inline
-        } else {
-            inline - surface.rect.origin.x
         };
-        let fraction = (distance / width).clamp(0.0, 1.0);
         let handled = self.dispatch_view_event(
             drag.root,
             ViewEvent::Drag {
@@ -349,6 +380,8 @@ impl CanvasApp {
                 .filter(|&id| self.overlay_node_allowed(id) && is_interactive(self.core.tree(), id))
             {
                 self.set_focused_node(Some(target));
+                self.registry
+                    .set_held_thumb(drag.on_thumb.then_some(target));
             }
         }
         handled
@@ -463,6 +496,18 @@ impl CanvasApp {
             }
         }
         handled
+    }
+
+    /// Assistive technology set a thumb's value. Focus stays where it is.
+    pub(super) fn set_slider_value(&mut self, thumb: NodeId, value: f32) {
+        if !self.overlay_node_allowed(thumb) || !is_interactive(self.core.tree(), thumb) {
+            return;
+        }
+        let Some(root) = ViewInput::owner(self.core.tree(), thumb, false) else {
+            return;
+        };
+        self.dispatch_view_event(root, ViewEvent::Value(thumb, value));
+        self.rebuild_and_render();
     }
 
     pub(super) fn resize_input_views(&mut self) {
@@ -776,6 +821,32 @@ mod tests {
         assert!(hit_test(&hits, Point::new(90.0, 12.0)).is_none());
         assert!(hit_test(&hits, Point::new(40.0, 40.0)).is_none());
         assert_eq!(super::super::focus_order(tree, &layouts), vec![first]);
+
+        // With a radius, hits are cut to the round inside of the border.
+        tree.set_presentation(
+            container,
+            mikui_style::element::Surface {
+                fill: mikui_style::element::Paint::Background,
+                radius: 12.0,
+                stroke: Some((mikui_style::element::Paint::Border, 2.0)),
+            },
+        );
+        let mut round = Vec::new();
+        project_hits(
+            tree,
+            &layouts,
+            &mut round,
+            &HashMap::new(),
+            rect(0.0, 0.0, 200.0, 100.0),
+            &WgpuTheme::default(),
+        );
+        assert_eq!(
+            hit_test(&round, Point::new(10.0, 12.0)).unwrap().node,
+            first
+        );
+        // In the corner of the box, and on the border.
+        assert!(hit_test(&round, Point::new(3.0, 3.0)).is_none());
+        assert!(hit_test(&round, Point::new(1.0, 12.0)).is_none());
 
         assert!(ViewInput::dispatch(
             tree,

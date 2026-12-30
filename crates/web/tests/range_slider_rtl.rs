@@ -45,6 +45,11 @@ fn center(element: &Element) -> [f32; 2] {
     ]
 }
 
+/// The thumb around an input.
+fn parent(input: &Element) -> Element {
+    input.parent_element().unwrap()
+}
+
 fn drag_left(element: &Element, handle: &Element, [x, y]: [f32; 2]) {
     range_pointer(handle, "pointerdown", x, y);
     range_pointer(element, "pointermove", x - 100., y);
@@ -67,22 +72,23 @@ fn dom_range_uses_inherited_rtl_for_pointer_and_keyboard() {
         ".range-rtl-fixture .flex-col{flex-direction:column}",
         ".range-rtl-fixture .items-center{align-items:center}",
         ".range-rtl-fixture .w-full{width:100%}",
-        ".range-rtl-fixture .shrink-0{flex-shrink:0}",
-        ".range-rtl-fixture .w-3{width:12px}",
-        ".range-rtl-fixture .h-3{height:12px}",
-        ".range-rtl-fixture .h-6{height:24px}",
     )));
+    // The parts have their sizes from the bundled stylesheet.
+    let bundled = doc.create_element("style").unwrap();
+    bundled.set_text_content(Some(include_str!("../styles.css")));
+    doc.head().unwrap().append_child(&bundled).unwrap();
     doc.head().unwrap().append_child(&style).unwrap();
     let app = mikui_web::prelude::Mikui::new().unwrap();
     host.remove_attribute("id").unwrap();
     let mount = app.child(rtl_range()).mount().unwrap();
-    let track = mount
+    let control = mount
         .root()
-        .query_selector("[data-slot=slider-track]")
+        .query_selector(".slider-control")
         .unwrap()
         .unwrap();
+    // The thumbs' inputs, beside the track.
     let thumb = |label| -> HtmlElement {
-        track
+        control
             .query_selector(&format!("[aria-label='Price {label}']"))
             .unwrap()
             .unwrap()
@@ -100,18 +106,23 @@ fn dom_range_uses_inherited_rtl_for_pointer_and_keyboard() {
                 .unwrap()
         })
     };
-    let start = center(&minimum);
-    assert!(start[0] > center(&maximum)[0]);
-    drag_left(&track, &minimum, start);
-    assert_eq!(values(), [0, 0]);
+    let start = center(&parent(&minimum));
+    // Both at the minimum, so one over the other at the right end.
+    assert_eq!(start, center(&parent(&maximum)));
+    assert!(start[0] > center(&control)[0]);
+    // The upper one leaves; the lower one stays.
+    drag_left(&control, &parent(&maximum), start);
+    let [lower, upper] = values();
+    assert_eq!(lower, 0);
+    assert!((20..50).contains(&upper));
     assert_eq!(
         doc.active_element().unwrap(),
-        Element::from(minimum.clone())
+        Element::from(maximum.clone())
     );
     maximum.focus().unwrap();
     key(&maximum, "End");
     assert_eq!(values(), [0, 100]);
-    drag_left(&track, &minimum, center(&minimum));
+    drag_left(&control, &parent(&minimum), center(&parent(&minimum)));
     let [lower, upper] = values();
     assert!((20..50).contains(&lower));
     assert_eq!(upper, 100);
@@ -122,6 +133,7 @@ fn dom_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     key(&minimum, "ArrowUp");
     assert_eq!(values(), [lower + 1, 100]);
     drop(mount);
+    bundled.remove();
     style.remove();
     host.remove();
 }
@@ -140,30 +152,31 @@ fn dom_range_retains_fractional_track_width() {
         .child(RangeSlider::new("Price", [0., 10000.]).max(10000.))
         .mount()
         .unwrap();
-    let track = mount
+    let control = mount
         .root()
-        .query_selector("[data-slot=slider-track]")
+        .query_selector(".slider-control")
         .unwrap()
         .unwrap();
     let style = doc.create_element("style").unwrap();
-    style.set_text_content(Some(
-        "[data-slot=slider-track]{width:80.25px!important;height:24px}",
-    ));
+    style.set_text_content(Some(concat!(
+        ".slider-control{width:80.25px!important;height:24px;position:relative}",
+        ".slider-thumb{width:12px;height:12px}",
+    )));
     host.append_child(&style).unwrap();
-    let rect = track.get_bounding_client_rect();
+    let rect = control.get_bounding_client_rect();
     assert_eq!(rect.width(), 80.25);
     let x = (rect.left() + 35.) as f32;
     let y = (rect.top() + 12.) as f32;
-    range_pointer(&track, "pointerdown", x, y);
-    range_pointer(&track, "pointerup", x, y);
-    let thumb = track
+    range_pointer(&control, "pointerdown", x, y);
+    range_pointer(&control, "pointerup", x, y);
+    let thumb = control
         .query_selector("[aria-label='Price minimum']")
         .unwrap()
         .unwrap();
-    // Two 12px handles leave 56.25px of travel. (35 - 6) / 56.25 * 10000.
+    // A 12px thumb travels 68.25px. (35 - 6) / 68.25 * 10000.
     assert_eq!(
         thumb.get_attribute("aria-valuenow").as_deref(),
-        Some("5156")
+        Some("4249")
     );
     drop(mount);
     host.remove();
@@ -346,11 +359,26 @@ async fn webgpu_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     };
     let values = || read().map(|(value, _)| value);
     let [(_, start), (_, upper)] = read();
-    assert!(start[0] > upper[0]);
+    // Both at the minimum, so one over the other at the right end.
+    assert_eq!(start, upper);
+    let middle = handle.inspect(|tree, layouts| {
+        layouts
+            .iter()
+            .find(|layout| {
+                tree.get(layout.node)
+                    .is_some_and(|node| node.class.raw().contains("slider-control"))
+            })
+            .unwrap()
+            .rect
+            .center()
+            .x
+    });
+    assert!(start[0] > middle + canvas.get_bounding_client_rect().left() as f32);
+    // The upper one leaves; the lower one stays.
     drag_left(&canvas, &canvas, start);
-    assert_eq!(values(), [0, 0]);
-    assert_eq!(handle.debug_focused_control(), "slider: Price minimum");
-    key(&canvas, "Tab");
+    let [lower, upper] = values();
+    assert_eq!(lower, 0);
+    assert!((20..50).contains(&upper));
     assert_eq!(handle.debug_focused_control(), "slider: Price maximum");
     key(&canvas, "End");
     assert_eq!(values(), [0, 100]);
@@ -358,6 +386,16 @@ async fn webgpu_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     let [lower, upper] = values();
     assert!((20..50).contains(&lower));
     assert_eq!(upper, 100);
+    assert_eq!(handle.debug_focused_control(), "slider: Price minimum");
+    key(&canvas, "Tab");
+    assert_eq!(handle.debug_focused_control(), "slider: Price maximum");
+    // Right to left: Right goes down.
+    key(&canvas, "ArrowRight");
+    assert_eq!(values(), [lower, 99]);
+    key(&canvas, "ArrowLeft");
+    assert_eq!(values(), [lower, 100]);
+    drag_left(&canvas, &canvas, read()[0].1);
+    let [lower, _] = values();
     key(&canvas, "ArrowLeft");
     assert_eq!(values(), [lower + 1, 100]);
     key(&canvas, "ArrowRight");

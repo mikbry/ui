@@ -1,0 +1,46 @@
+{
+  "page": "gauge",
+  "theme": "light",
+  "viewport": {
+    "width": 800,
+    "height": 600
+  },
+  "query": [
+    "at"
+  ],
+  "inputs": [
+    {
+      "at": [
+        "0",
+        "50"
+      ],
+      "place": [
+        "wide",
+        "narrow"
+      ]
+    },
+    {
+      "at": [
+        "100"
+      ],
+      "place": [
+        "narrow"
+      ]
+    }
+  ],
+  "placed": "[data-gauge=flat]",
+  "places": {
+    "wide": {
+      "width": "300px"
+    },
+    "narrow": {
+      "width": "100px"
+    }
+  },
+  "parts": {
+    "bar": "[data-gauge=flat] .gauge",
+    "knobs": [
+      "[data-gauge] .knob"
+    ]
+  }
+}

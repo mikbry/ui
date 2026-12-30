@@ -207,7 +207,7 @@ pub use separator::*;
 pub use skeleton::*;
 pub use slider::{
     decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
-    set_value, RangeSlider, Slider,
+    set_value, Orientation as SliderOrientation, RangeSlider, Slider, SliderReading,
 };
 pub use spinner::Spinner;
 pub use switch::{Switch, SwitchSize};

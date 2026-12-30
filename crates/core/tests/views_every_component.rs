@@ -273,7 +273,10 @@ fn pick_card(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
 }
 
 fn drag_slider(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
-    let id = custom(tree, root, "slider");
+    let id = all(tree, root)
+        .into_iter()
+        .find(|&id| slider::read(tree, id).is_some())
+        .expect("a slider");
     slider::set_value(tree, id, 70.);
     None
 }
@@ -1141,18 +1144,6 @@ const UNFIXED: &[(&str, &str, &str, &str)] = &[
         "The table model holds node ids in its rows, which are not translated.",
     ),
     (
-        "RangeSlider",
-        "quiet",
-        "the revision moved",
-        "Both thumbs go back to the values of the view. Their model is mounted with its labels.",
-    ),
-    (
-        "RangeSlider",
-        "state",
-        "state lost by a run without change",
-        "Both thumbs go back to the values of the view. Their model is mounted with its labels.",
-    ),
-    (
         "RadioCards",
         "fresh",
         "radio_cards::Change",
@@ -1190,21 +1181,15 @@ const UNFIXED: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "ControlledProgress",
-        "fresh",
-        "controlled::Parts",
-        "The value goes back to the one of the view. Its shared model is compared by identity.",
-    ),
-    (
-        "ControlledProgress",
         "quiet",
         "the revision moved",
-        "The value goes back to the one of the view. Its shared model is compared by identity.",
+        "The value goes back to the one of the view.",
     ),
     (
         "ControlledProgress",
         "state",
         "state lost by a run without change",
-        "The value goes back to the one of the view. Its shared model is compared by identity.",
+        "The value goes back to the one of the view.",
     ),
     (
         "Questionnaire",

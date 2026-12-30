@@ -712,3 +712,53 @@ fn a_held_bar_is_let_go_when_it_or_the_gesture_goes() {
     app.handle_mouse_release(press);
     assert!(app.scroll_drag.is_none());
 }
+
+#[test]
+fn a_disabled_slider_thumb_under_a_bar_shows_neither_hover_nor_press() {
+    let slider = mikui_core::components::Slider::new()
+        .value(100.0)
+        .disabled(true);
+    let core = Mikui::new().child(
+        area("w-48 h-24").child(
+            View::new()
+                .class("w-full")
+                .child(slider)
+                .child(block("w-4 h-150")),
+        ),
+    );
+    let mut app = app(core);
+    let track = bar(&mut app, BarAxis::Vertical).track_rect;
+    let thumb = {
+        let core = app.core.clone().unwrap();
+        let core = core.borrow();
+        app.layouts
+            .iter()
+            .find(|layout| crate::slider_input::is_thumb(core.tree(), layout.node))
+            .map(|layout| (layout.node, layout.rect))
+            .expect("the thumb")
+    };
+    let under = Point::new(track.center().x, thumb.1.center().y);
+    let shown = |app: &WgpuApp, point| {
+        let core = app.core.clone().unwrap();
+        let core = core.borrow();
+        crate::slider_input::disabled_thumb_at(core.tree(), &app.hit_tests, point)
+    };
+    let held = |app: &WgpuApp| app.registry.as_ref().unwrap().held_thumb.get();
+    assert_eq!(shown(&app, under), Some(thumb.0), "the thumb is there");
+
+    let point = at(&mut app, under);
+    app.update_hovered_node();
+    assert_eq!(app.interaction.hovered_node, None);
+    app.handle_mouse_press(point, Instant::now());
+    assert!(app.holds_bar());
+    assert_eq!(held(&app), None);
+    app.handle_mouse_release(point);
+
+    // Beside the bar it shows both.
+    let beside = Point::new(track.origin.x - 1.0, thumb.1.center().y);
+    let point = at(&mut app, beside);
+    app.update_hovered_node();
+    assert_eq!(app.interaction.hovered_node, Some(thumb.0));
+    app.handle_mouse_press(point, Instant::now());
+    assert_eq!(held(&app), Some(thumb.0));
+}

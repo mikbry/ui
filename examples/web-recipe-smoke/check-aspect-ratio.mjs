@@ -25,7 +25,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/aspect-ratio.html`;
-const args = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+const args = ['--headless=new', '--disable-component-update', '--disable-background-networking', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   `--user-data-dir=${profile}`, '--window-size=760,1200', '--virtual-time-budget=10000'];
 const run = extra => new Promise((resolve, reject) => {
   const child = spawn(chrome, [...args, ...extra, url], { timeout: 60000 });

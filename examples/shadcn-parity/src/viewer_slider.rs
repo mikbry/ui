@@ -1,49 +1,44 @@
-//! The seven Slider examples. Two-thumb examples use `RangeSlider`. Three
-//! thumbs and vertical tracks have no shared component, so those rows say so.
-use mikui_core::components::{slider::RangeSlider, Slider, Text, View};
-use mikui_core::layout::Direction;
+//! The seven Slider examples, with the reference's classes.
+use mikui_core::components::{slider::RangeSlider, Slider, SliderOrientation, View};
 
 use super::{viewer_rows::Rows, viewer_rtl::localized};
 
-const WIDTH: &str = "w-full max-w-xs";
-
-fn slider(max: f32, step: f32, value: f32) -> Slider {
-    Slider::new().max(max).step(step).value(value).class(WIDTH)
+fn slider(step: f32, values: &[f32]) -> Slider {
+    Slider::new()
+        .max(100.0)
+        .step(step)
+        // The reference's, whatever the step.
+        .large_step(10.0)
+        .values(values.iter().copied())
 }
 
-fn note(text: &str) -> Text {
-    Text::new(text).class("text-sm text-muted-foreground")
+fn horizontal(step: f32, values: &[f32]) -> Slider {
+    slider(step, values).class("mx-auto w-full max-w-xs")
 }
 
-fn column() -> View {
-    View::new().class("flex flex-col w-full max-w-xs gap-3")
-}
-
-/// One independent slider for each authored thumb value.
 fn demo() -> Slider {
-    slider(100.0, 1.0, 75.0)
+    horizontal(1.0, &[75.0])
 }
 
-/// `RangeSlider` always shows its accessible label as a visible title.
-fn range() -> View {
-    View::new()
-        .class(WIDTH)
-        .child(RangeSlider::new("Range", [25.0, 50.0]).step(5.0))
+fn range() -> Slider {
+    horizontal(5.0, &[25.0, 50.0])
 }
 
-/// One independent slider for each of the three authored values.
-fn multiple() -> View {
-    [10.0, 20.0, 70.0].into_iter().fold(
-        column().child(note("No three-thumb Slider: one per value.")),
-        |column, value| column.child(slider(100.0, 10.0, value)),
-    )
+fn multiple() -> Slider {
+    horizontal(10.0, &[10.0, 20.0, 70.0])
 }
 
 fn vertical() -> View {
-    column()
-        .child(note("No vertical Slider: horizontal tracks."))
-        .child(slider(100.0, 1.0, 50.0))
-        .child(slider(100.0, 1.0, 25.0))
+    [50.0, 25.0].into_iter().fold(
+        View::new().class("mx-auto flex w-full max-w-xs items-center justify-center gap-6"),
+        |row, value| {
+            row.child(
+                slider(1.0, &[value])
+                    .orientation(SliderOrientation::Vertical)
+                    .class("h-40"),
+            )
+        },
+    )
 }
 
 /// The authored readout, rounded to the step's one decimal.
@@ -52,30 +47,23 @@ fn readout(values: [f32; 2]) -> String {
     format!("{low}, {high}")
 }
 
-fn controlled() -> View {
-    View::new().class(WIDTH).child(
-        RangeSlider::new("Temperature", [0.3, 0.7])
-            .max(1.0)
-            .step(0.1)
-            .description(readout),
-    )
+/// `RangeSlider` is the reference's grid: its label and readout in one row,
+/// which follows the thumbs, above the Slider.
+fn controlled() -> RangeSlider {
+    RangeSlider::new("Temperature", [0.3, 0.7])
+        .max(1.0)
+        .step(0.1)
+        .large_step(10.0)
+        .description(readout)
+        .output_beside_title()
 }
 
 fn disabled() -> Slider {
-    slider(100.0, 1.0, 50.0).disabled(true)
+    horizontal(1.0, &[50.0]).disabled(true)
 }
 
 fn rtl() -> View {
-    localized(|language| {
-        let direction = if language == "en" {
-            Direction::Ltr
-        } else {
-            Direction::Rtl
-        };
-        column()
-            .direction(direction)
-            .child(slider(100.0, 1.0, 75.0))
-    })
+    localized(|_| horizontal(1.0, &[75.0]))
 }
 
 pub(super) fn examples() -> View {
@@ -93,33 +81,46 @@ pub(super) fn examples() -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::Mikui;
+    use mikui_core::components::{slider, Mikui};
     use mikui_runtime::NodeKind;
 
+    /// One per Slider of the reference's seven examples, in their order.
     #[test]
-    fn every_authored_thumb_value_has_a_shared_slider() {
+    fn every_slider_is_the_references() {
+        use SliderOrientation::{Horizontal, Vertical};
         let app = Mikui::new().child(examples());
-        let single: Vec<f32> = app
-            .tree()
-            .nodes()
-            .filter_map(|node| match &node.kind {
-                NodeKind::Custom { type_name, props } if type_name == "slider" => {
-                    props["value"].as_f64().map(|value| value as f32)
+        let tree = app.tree();
+        let mut sliders: Vec<slider::SliderReading> = Vec::new();
+        for node in tree.nodes() {
+            // A thumb and a RangeSlider's group answer `read` too.
+            if let Some(read) = slider::read(tree, node.id) {
+                if sliders.iter().all(|s| s.thumbs != read.thumbs) {
+                    sliders.push(read);
                 }
-                _ => None,
-            })
+            }
+        }
+        let found: Vec<_> = sliders
+            .into_iter()
+            .map(|s| (s.values, s.min, s.max, s.step, s.orientation, s.disabled))
             .collect();
-        assert_eq!(single, [75.0, 10.0, 20.0, 70.0, 50.0, 25.0, 50.0, 75.0]);
-        let ranges = app
-            .tree()
-            .nodes()
-            .filter(|node| {
-                app.tree()
-                    .presentation::<mikui_runtime::view_geometry::ElementAttributes>(node.id)
-                    .is_some_and(|a| a.0.iter().any(|(k, v)| *k == "role" && v == "slider"))
-            })
-            .count();
-        assert_eq!(ranges, 4);
+        let wanted = |values: &[f32], max, step, orientation, disabled| {
+            (values.to_vec(), 0.0, max, step, orientation, disabled)
+        };
+        assert_eq!(
+            found,
+            [
+                wanted(&[75.0], 100.0, 1.0, Horizontal, false),
+                wanted(&[25.0, 50.0], 100.0, 5.0, Horizontal, false),
+                wanted(&[10.0, 20.0, 70.0], 100.0, 10.0, Horizontal, false),
+                wanted(&[50.0], 100.0, 1.0, Vertical, false),
+                wanted(&[25.0], 100.0, 1.0, Vertical, false),
+                wanted(&[0.3, 0.7], 1.0, 0.1, Horizontal, false),
+                wanted(&[50.0], 100.0, 1.0, Horizontal, true),
+                wanted(&[75.0], 100.0, 1.0, Horizontal, false),
+            ]
+        );
+        let shown = |node: &mikui_runtime::Node| matches!(&node.kind, NodeKind::Text(text) if text.content == "0.3, 0.7");
+        assert!(tree.nodes().any(shown));
     }
 
     #[test]
