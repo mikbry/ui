@@ -2,8 +2,26 @@
   "page": "button-specimens",
   "panels": true,
   "verify": {
-    "renderers": ["dom"],
-    "control": "{specimen} a"
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} a",
+    "canvasCheck": "button-cells.mjs",
+    "family": "data-link-variant",
+    "node": "{variant} {invalid} {popup} {expanded}",
+    "shapes": {
+      "button-link/root": 0
+    },
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the ring": [0, 0.5, -1.5, 0],
+      "the background": [0, 0.5, -8, 0]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} a::text",
+        "text": "Button"
+      }
+    }
   },
   "inert": "[aria-disabled=true]",
   "specimen": "[data-link-variant={variant}][data-link-invalid={invalid}][data-link-popup={popup}][data-link-expanded={expanded}]",

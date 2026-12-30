@@ -287,7 +287,8 @@ const PAINT_REACH: f32 = 8.0;
 
 /// Every quad and vector path painted on or just around `within`, as
 /// [`CanvasHandle::debug_painted_shapes`] returns them.
-fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Value> {
+/// With `strokes`, also each stroked path, by its geometry and stroke colour.
+fn painted_shapes(primitives: &[Primitive], within: Rect, strokes: bool) -> Vec<serde_json::Value> {
     let mut transforms = vec![ActiveTransform::IDENTITY];
     let mut layers = Vec::new();
     let mut shapes = Vec::new();
@@ -327,6 +328,11 @@ fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Val
                     ]),
                     border: quad.stroke.map(|stroke| (stroke.color, stroke.width)),
                 })
+            }
+            Primitive::VectorPath(path) if strokes && path.stroke.is_some() => {
+                let mut outline = path.clone();
+                outline.fill_color = Some(path.stroke_color);
+                PaintedShape::path(&outline)
             }
             Primitive::VectorPath(path) => PaintedShape::path(path),
             Primitive::VectorPathWithBorder {
@@ -8015,7 +8021,7 @@ impl CanvasHandle {
                         "box": json(layout.rect),
                         "hits": hits,
                         "focused": app.interaction.focused_node == Some(layout.node),
-                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                     });
                     (layout.node, value)
                 })
@@ -8067,9 +8073,49 @@ impl CanvasHandle {
                         "props": control.1,
                         "hits": hits,
                         "focused": app.interaction.focused_node == Some(control.0),
-                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                     });
                     Some((layout.node, value))
+                })
+                .collect()
+        })
+    }
+
+    /// Test/debug: each Button in layout order, with its box, its hit rects,
+    /// whether it is disabled or has the focus, and every shape painted on or
+    /// around it.
+    pub fn debug_painted_buttons(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let json = |rect: Rect| {
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            };
+            app.layouts
+                .iter()
+                .filter_map(|layout| {
+                    let NodeKind::Button(button) = &app.core.tree().get(layout.node)?.kind else {
+                        return None;
+                    };
+                    let hits: Vec<_> = app
+                        .hit_tests
+                        .iter()
+                        .filter(|hit| hit.node == layout.node)
+                        .map(|hit| json(hit.rect))
+                        .collect();
+                    Some(serde_json::json!({
+                        "box": json(layout.rect),
+                        "hits": hits,
+                        "disabled": button.disabled,
+                        "focused": app.interaction.focused_node == Some(layout.node),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, true),
+                    }))
                 })
                 .collect()
         })
@@ -8105,7 +8151,7 @@ impl CanvasHandle {
                     "box": json(layout.rect),
                     "hits": hits,
                     "focused": app.interaction.focused_node == Some(id),
-                    "shapes": painted_shapes(&scene.primitives, layout.rect),
+                    "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                 }))
             };
             app.layouts

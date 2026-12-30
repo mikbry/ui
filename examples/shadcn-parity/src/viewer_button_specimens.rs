@@ -256,23 +256,61 @@ fn specimens() -> Vec<Specimen> {
     list
 }
 
+/// One value of the address's query.
+#[cfg(target_arch = "wasm32")]
+fn query(name: &str) -> Option<String> {
+    let query = web_sys::window()?.location().search().ok()?;
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+        .map(str::to_owned)
+}
+
+/// The canvas cannot be as high as the whole page, so `specimens=` names the
+/// first attribute of the family it shows.
+#[cfg(feature = "webgpu-canvas")]
+fn shown() -> Vec<Specimen> {
+    #[cfg(target_arch = "wasm32")]
+    let family = query("specimens");
+    #[cfg(not(target_arch = "wasm32"))]
+    let family = None::<String>;
+    let mut list = specimens();
+    list.retain(|specimen| {
+        family
+            .as_deref()
+            .is_none_or(|name| specimen.axes[0].0 == name)
+    });
+    list
+}
+
+/// The axis values of each specimen shown.
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+pub(super) fn shown_names() -> Vec<String> {
+    shown()
+        .iter()
+        .map(|specimen| {
+            let values: Vec<_> = specimen.axes.iter().map(|axis| axis.1).collect();
+            values.join(" ")
+        })
+        .collect()
+}
+
 pub(super) fn examples() -> View {
     // One column, 24 px in from each side, which is how the reference's page
     // lays out: its stylesheet has none of its own page's column classes.
     let mut grid = View::new().class("flex flex-col gap-8");
-    for specimen in specimens() {
+    #[cfg(feature = "webgpu-canvas")]
+    let list = shown();
+    #[cfg(not(feature = "webgpu-canvas"))]
+    let list = specimens();
+    for specimen in list {
         grid = grid.child(specimen.content);
     }
     #[cfg(target_arch = "wasm32")]
     {
         use mikui_core::layout::Direction;
-        let query = web_sys::window()
-            .and_then(|window| window.location().search().ok())
-            .unwrap_or_default();
-        let lang = query
-            .trim_start_matches('?')
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("lang="));
+        let lang = query("lang");
         let ltr = lang.is_none_or(|lang| lang == "en");
         grid = grid.direction(if ltr { Direction::Ltr } else { Direction::Rtl });
     }

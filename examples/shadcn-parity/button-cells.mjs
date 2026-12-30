@@ -1,0 +1,164 @@
+// The Button's stored cells on the WebGPU page of its specimens. Which shapes a
+// Button paints depends on its state, variant and paint path, so they are found
+// by what they are: the surface is what covers the box, a ring is what reaches
+// past it and the rest is its mark. What is compared is what they show together.
+import { apart, bytes, canvasPage, over, shadows, wanted } from './measured/verify-canvas.mjs';
+
+const BOX = 0.05;
+const PAINTED = 1;
+const SIDES = ['x', 'y', 'width', 'height'];
+
+// "outer" is the quad the size of the box, "inner" the fill inset in it: a
+// transparent border leaves only the latter.
+function roles({ box: [, , width], shapes }) {
+  const rings = shapes.filter(shape => shape.rect[2] > width + 1);
+  const surfaces = shapes.filter(shape => !rings.includes(shape) && shape.rect[2] >= width - 2.5)
+    .sort((a, b) => b.rect[2] - a.rect[2]);
+  const alone = surfaces.length === 1 && !surfaces[0].border && surfaces[0].rect[2] < width - 1;
+  const [outer, inner] = alone ? [undefined, surfaces[0]] : surfaces;
+  return { outer, inner, surfaces, rings, marks: shapes.filter(shape => !rings.includes(shape) && !surfaces.includes(shape)) };
+}
+
+// How far down the data moves a Button in a state.
+const moved = style => style.translate === undefined || style.translate === 'none'
+  ? 0 : parseFloat(wanted(style.translate).split(' ')[1] ?? 0);
+
+function compare(differ, spec, cells, node, { backdrop, mode, colors }) {
+  const root = Object.keys(spec.parts)[0];
+  const { style, box: measured } = cells[root];
+  const length = value => parseFloat(wanted(value));
+  const color = value => colors.get(wanted(value));
+  const opacity = Number(style.opacity);
+  const near = (what, found, expected) => found.forEach((value, i) => {
+    if (!(Math.abs(value - expected[i]) <= BOX)) {
+      differ(root, `${what} ${SIDES[i]}`, Number(expected[i].toFixed(2)), Number(value.toFixed(2)));
+    }
+  });
+  const [nx, ny, nw, nh] = node.box;
+  [['width', nw, measured.width], ['height', nh, measured.height]].forEach(([side, found, expected]) => {
+    if (!(Math.abs(found - expected) <= BOX)) differ(root, `node box ${side}`, expected, found);
+  });
+  // All that takes the pointer, which may be several rects.
+  const low = i => Math.min(...node.hits.map(hit => hit[i]));
+  const high = i => Math.max(...node.hits.map(hit => hit[i] + hit[i + 2]));
+  near('hit', [low(0), low(1), high(0) - low(0), high(1) - low(1)], [nx, ny, measured.width, measured.height]);
+
+  const { outer, inner, surfaces, rings } = roles(node);
+  if (surfaces.length < 1 || surfaces.length > 2) return differ(root, 'surfaces', '1 or 2', surfaces.length);
+  const rect = [nx, ny + moved(style), measured.width, measured.height];
+  if (outer) near('box', outer.rect, rect);
+  // A family's cells hold the colours, and the sizes' cells the radius and the
+  // border's width: what a cell does not hold is not compared.
+  const corner = style['border-top-left-radius'];
+  const radius = corner === undefined ? undefined : Math.min(wanted(corner) === 'full'
+    ? Infinity : length(corner), Math.min(measured.width, measured.height) / 2);
+  const radii = (what, shape, expected) => {
+    if (radius === undefined) return;
+    const half = Math.min(shape.rect[2], shape.rect[3]) / 2;
+    const found = shape.radii?.map(value => Math.min(value, half));
+    if (!found?.every(value => Math.abs(value - Math.min(expected, half)) <= 0.01)) differ(root, what, expected, found);
+  };
+  if (outer) radii('radius', outer, radius);
+  const borderWidth = length(style['border-top-width']);
+  if (inner) {
+    // The fill stops inside the border, or a little under it between pixels.
+    // Without a border width in the cell, the left inset stands for it.
+    const [x, y, w, h] = inner.rect;
+    const insets = [x - rect[0], y - rect[1], rect[0] + rect[2] - x - w, rect[1] + rect[3] - y - h];
+    const stated = Number.isNaN(borderWidth) ? insets[0] : borderWidth;
+    insets.forEach((inset, i) => {
+      if (!(inset >= 0.8 * stated - BOX && inset <= stated + BOX)) {
+        differ(root, `fill inset ${['left', 'top', 'right', 'bottom'][i]}`, Number(stated.toFixed(2)), Number(inset.toFixed(2)));
+      }
+    });
+    radii('inner radius', inner, Math.max(radius - borderWidth, 0));
+  }
+
+  // A layer fades what is in it; without one, each shape carries the opacity.
+  const layers = (outer ?? inner).layers;
+  if (layers.length) {
+    if (opacity === 1) differ(root, 'layers', 0, layers.length);
+    else if (Math.abs(layers[0].opacity - opacity) > 1e-3) differ(root, 'group opacity', opacity, layers[0].opacity);
+  }
+  const group = seen => layers.length || opacity === 1 ? seen : over([...seen, opacity], backdrop);
+  const ink = (value, shape) => value ? [...value.slice(0, 3), value[3] * shape.opacity] : [0, 0, 0, 0];
+  const show = (what, seen, want, detail) => {
+    if (apart(seen, want) > PAINTED) differ(root, what, `${bytes(want)} on screen`, `${bytes(seen)} from ${detail}`);
+  };
+  const said = value => value ? value.map(v => v.toFixed(3)).join(' ') : 'nothing';
+
+  // The cells of the sizes hold no colour: their pixels and content say it.
+  if (style['background-color'] === undefined) return;
+  const background = color(style['background-color']);
+  const border = borderWidth === 0 ? [0, 0, 0, 0] : color(style['border-top-color']);
+  const filled = inner ?? outer;
+  const inside = over(ink(filled.fill, filled), backdrop, mode.linear);
+  show('fill', inside, group(over(background, backdrop)), said(filled.fill));
+  // With "padding-box" no background lies under the border.
+  const below = style['background-clip'] === 'padding-box' ? backdrop : over(background, backdrop);
+  const stroke = outer?.border?.color;
+  show('border', over(outer ? ink(stroke, outer) : [0, 0, 0, 0], inner ? backdrop : inside, mode.linear),
+    group(over(border, below)), `${said(stroke)}${inner ? '' : ' over the fill'}`);
+  if (borderWidth > 0 && border[3] > 0 && outer?.border && Math.abs(outer.border.width - borderWidth) > 1e-3) {
+    differ(root, 'border width', borderWidth, outer.border.width);
+  }
+
+  const wantedRings = shadows(style['box-shadow'] ?? 'none');
+  if (rings.length !== wantedRings.length) return differ(root, 'rings', wantedRings.length, rings.length);
+  const [ring] = wantedRings;
+  if (!ring) return;
+  const [shape] = rings;
+  const spread = parseFloat(ring.spread);
+  near('ring', shape.rect, [rect[0] - spread, rect[1] - spread, rect[2] + 2 * spread, rect[3] + 2 * spread]);
+  radii('ring radius', shape, radius + spread);
+  if (shape.fill && shape.fill[3] !== 0) differ(root, 'ring fill', 'none', shape.fill);
+  if (Math.abs((shape.border?.width ?? 0) - spread) > 1e-3) differ(root, 'ring width', spread, shape.border?.width);
+  show('ring colour', over(ink(shape.border?.color, shape), backdrop, mode.linear),
+    group(over(color(ring.color), backdrop)), said(shape.border?.color));
+}
+
+const hooks = family => ({
+  query: `&specimens=${family}`,
+  // Ninety-six specimens, the most a family has, at 64 px each.
+  height: 6400,
+  compare,
+  report: async run => {
+    const found = await run('return JSON.parse(api.debug_painted_buttons());');
+    if (!found) throw new Error('the Buttons on the canvas are not the specimens shown');
+    return found.map(node => {
+      const { surfaces, rings, marks } = roles(node);
+      // A surface first: the pointer goes to its middle.
+      const sorted = { ...node, shapes: [...surfaces, ...rings, ...marks] };
+      return { ...sorted, control: sorted };
+    });
+  },
+  // An icon size has no label. The families without a size have no mark.
+  content: (content, axis) => Object.fromEntries(Object.entries(content)
+    .filter(([name]) => name !== 'label' || !axis.size?.startsWith('icon'))),
+  // The mark as one more text: where its path is drawn, and in what colour.
+  texts: (texts, node, want) => [...texts.map(text => {
+    // A size read back from f32.
+    const size = want?.label?.size;
+    return text.size === Math.fround(size) ? { ...text, size } : text;
+  }), ...roles(node).marks.map(mark => {
+    const [x, y, width, height] = mark.rect;
+    const theirs = want?.icon ?? {};
+    return {
+      text: 'icon', x, width, y: y + (height - theirs.height) / 2, height: theirs.height,
+      size: theirs.size, weight: theirs.weight, color: mark.fill,
+      opacity: mark.layers.reduce((all, layer) => all * layer.opacity, mark.opacity),
+    };
+  })],
+  // The reference's places are counted from the box as it is drawn.
+  frame: (node, cells) => {
+    const [x, y, width, height] = node.box;
+    return { ...node, box: [x, y + moved(Object.values(cells)[0].style), width, height] };
+  },
+});
+
+// "canvasContent" is this check's own: "content" would ask the DOM check too.
+export const canvasCheck = ({ spec, ...options }) => canvasPage({
+  ...options,
+  spec: { ...spec, verify: { ...spec.verify, content: spec.verify.canvasContent } },
+  hooks: hooks(spec.verify.family),
+});

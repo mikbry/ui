@@ -57,7 +57,7 @@ export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v
 export const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
 export const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
 
-export const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+export const wanted = value => ['token', 'factor', 'mix'].some(name => value?.[name] !== undefined) ? value.value : value;
 export const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
   .filter(l => [l.x, l.y, l.blur, l.spread].some(length => parseFloat(length) !== 0));
 
@@ -119,8 +119,8 @@ async function readReference(url, spec, instances, page, pointers, passes, state
     for (let pass = 0; pass < passes(state); pass++) {
       const list = instances.filter(i => !i.unreachable(state) && !i.opens).map(instance => ({
         ...instance,
-        pointer: fill(pointers[pass].reference ?? spec.drive.pointer, { specimen: instance.specimen }),
-        focus: fill(spec.drive.focus, { specimen: instance.specimen }),
+        pointer: fill(pointers[pass].reference ?? spec.drive?.pointer ?? spec.verify.control, { specimen: instance.specimen }),
+        focus: fill(spec.drive?.focus ?? spec.verify.control, { specimen: instance.specimen }),
       }));
       const missed = await drive(cdp, evaluate, state, list, async (instance, holds) => {
         const key = `${state} ${pass} ${instance.id}`;
@@ -434,9 +434,11 @@ function compareContent(differ, spec, want, node, texts, mirrored, axis, under) 
   return compared;
 }
 
-async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes) {
+// "hooks", of a "canvasCheck" module, replace how nodes are reported and
+// compared, what content an instance has, and how high the window is.
+async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes, hooks) {
   await withPage(url, async cdp => {
-    await size(cdp, Math.max(2000, Math.ceil(reference.height) + 200));
+    await size(cdp, hooks.height ?? Math.max(2000, Math.ceil(reference.height) + 200));
     await cdp.send('Page.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
@@ -456,6 +458,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
     const run = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
     // Each control, with the view around it that has the class.
     const report = async () => {
+      if (hooks.report) return hooks.report(run);
       const controls = await run('return JSON.parse(api.debug_painted_shapes());');
       const views = spec.verify.views
         ? await run(`return JSON.parse(api.debug_painted_views(${JSON.stringify(spec.verify.views)}));`) : [];
@@ -499,16 +502,20 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (found !== 1) at(root, 'hit rects of all the view', 1, found);
         if (!spec.verify.surface) painted = { ...node, hits: node.hits.filter(hit => !whole(hit)) };
       }
-      compareReport(at, spec, cells, painted, { backdrop, mode, colors });
+      (hooks.compare ?? compareReport)(at, spec, cells, painted, { backdrop, mode, colors });
       tally.cells[mode.name].add(`${key} ${pass}`);
       if (instance.opens) return;
       if (spec.verify.content) {
-        const texts = await run('return JSON.parse(api.debug_texts());');
-        tally.content += compareContent(at, spec, reference.content.get(`${state} ${pass} ${instance.id}`), node,
-          texts, page.dir !== 'ltr', instance.axis,
+        let texts = await run('return JSON.parse(api.debug_texts());');
+        const want = reference.content.get(`${state} ${pass} ${instance.id}`);
+        const content = hooks.content?.(spec.verify.content, instance.axis) ?? spec.verify.content;
+        if (hooks.texts) texts = hooks.texts(texts, node, want);
+        tally.elements += Object.keys(content).length;
+        tally.content += compareContent(at, { ...spec, verify: { ...spec.verify, content } }, want,
+          hooks.frame?.(node, cells) ?? node, texts, page.dir !== 'ltr', instance.axis,
           { page: backdrop, fill: over(colors.get(wanted(cells[root].style['background-color'])), backdrop) });
       }
-      const first = spec.verify.surface ? node.box : node.shapes[0]?.rect;
+      const first = hooks.frame?.(node, cells).box ?? (spec.verify.surface ? node.box : node.shapes[0]?.rect);
       if (!first) return at(root, 'shape', 'one', 'none');
       const [x, y, width, height] = first;
       const box = { x: origin.x + x, y: origin.y + y, width, height };
@@ -531,7 +538,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
 
 // The tasks that check one theme and direction, and what to add up after them.
 // "beneath" holds the cells of the part that lies under a node, by their key.
-export function canvasPage({ origin, system, spec, data, page, beneath, report }) {
+export function canvasPage({ origin, system, spec, data, page, beneath, report, hooks = {} }) {
   const pointers = spec.verify.pointers ?? [{}];
   const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
   const skipped = values => Object.entries(spec.verify.skip ?? {}).some(([axis, value]) => values[axis] === value);
@@ -542,7 +549,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
   const ids = Object.keys(spec.parts);
   const tally = {
     cells: Object.fromEntries(MODES.map(mode => [mode.name, new Set()])),
-    reads: 0, plain: 0, pixels: 0, content: 0, largest: {},
+    reads: 0, plain: 0, pixels: 0, content: 0, elements: 0, largest: {},
   };
   const differ = (part, cell, property, expected, found) => report({ component: data.component, part, cell }, 'webgpu', property, expected, found);
   const reachable = axis => page.cells.some(cell => cell.axis === axis && !cell.unreachable);
@@ -597,9 +604,9 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     }, { coldStart: true });
   };
   const tasks = MODES.flatMap(mode => page.states.map(state => () => readCanvas(
-    `${origin}/webgpu.html${query}${mode.query}`, mode, spec,
+    `${origin}/webgpu.html${query}${hooks.query ?? ''}${mode.query}`, mode, spec,
     instances.filter(instance => mode.only?.(instance.axis) ?? true), page, state, reference, tally, differ,
-    colors, pointers, passes)));
+    colors, pointers, passes, hooks)));
   // Measured data that nothing was compared with is not checked by anything.
   const after = () => {
     for (const mode of MODES) {
@@ -619,8 +626,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     }
     const expected = tally.plain * Object.keys(instances[0].spots).length;
     if (tally.pixels !== expected) differ(ids[0], `${page.theme} ${page.dir}`, 'pixels', expected, tally.pixels);
-    const elements = tally.plain * Object.keys(spec.verify.content ?? {}).length;
-    if (tally.content !== elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', elements, tally.content);
+    if (tally.content !== tally.elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', tally.elements, tally.content);
     return tally;
   };
   return { before: [parseColors, ...readers], tasks, after };

@@ -26,10 +26,22 @@ function read(paintedStyle, root, list, mirrored) {
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const around = document.querySelector(root).getBoundingClientRect();
   return Object.fromEntries(list.map(([name, selector]) => {
-    const found = document.querySelectorAll(selector);
+    // "::text" is the element's own text, which is no element.
+    const [own, isText] = [selector.replace(/::text$/, ''), selector.endsWith('::text')];
+    const found = document.querySelectorAll(own);
     if (found.length !== 1) return [name, { count: found.length }];
-    const box = found[0].getBoundingClientRect();
+    let box = found[0].getBoundingClientRect();
     const style = paintedStyle(found[0]);
+    if (isText) {
+      const text = [...found[0].childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      if (text.length !== 1) return [name, { count: text.length }];
+      const range = document.createRange();
+      range.selectNodeContents(text[0]);
+      const { x, width } = range.getBoundingClientRect();
+      // Its line box, which a centring flex box puts in its middle.
+      const height = parseFloat(getComputedStyle(found[0]).lineHeight);
+      box = { x, right: x + width, width, height, y: box.y + (box.height - height) / 2 };
+    }
     return [name, {
       count: 1,
       text: found[0].textContent,

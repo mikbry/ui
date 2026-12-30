@@ -2194,6 +2194,31 @@ mod canvas_demo {
         })
     }
 
+    /// Each Button of the specimens shown, top to bottom, named by its axes.
+    #[wasm_bindgen]
+    pub fn debug_painted_buttons() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let mut buttons = canvas.debug_painted_buttons();
+            buttons.sort_by(|a, b| {
+                a["box"][1]
+                    .as_f64()
+                    .partial_cmp(&b["box"][1].as_f64())
+                    .unwrap()
+            });
+            let names = super::viewer_button_specimens::shown_names();
+            if names.len() != buttons.len() {
+                return "null".into();
+            }
+            for (button, name) in buttons.iter_mut().zip(names) {
+                button["props"] = serde_json::json!({"id": name, "disabled": button["disabled"]});
+            }
+            serde_json::Value::Array(buttons).to_string()
+        })
+    }
+
     /// Each view with the class `class`, as `debug_painted_shapes` reports a
     /// node, with the control inside it.
     #[wasm_bindgen]
