@@ -223,7 +223,11 @@ const POPUP_BOX = `(() => {
 // they take no room, and nothing shows what a page gives them.
 const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
 
-async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false } = {}) {
+/**
+ * With `expired`, nothing more is read of a page once it says so: one control can
+ * take a hundred reads, each of them slow on a busy machine. `send` goes on, to clean up.
+ */
+export async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false, expired = () => false } = {}) {
   let release, ready, failed;
   const opened = new Promise((done, fail) => { ready = done; failed = fail; });
   const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
@@ -242,7 +246,10 @@ async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = fals
         })]);
       } finally { clearTimeout(timer); }
     },
-    evaluate: expression => evaluate(page, expression, { awaitPromise: true }),
+    async evaluate(expression) {
+      if (expired()) throw new PaneError(BUDGET);
+      return evaluate(page, expression, { awaitPromise: true });
+    },
     scripts: [],
     product: null,
   };
@@ -303,7 +310,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     try {
       state = await page.evaluate(`({ origin: performance.timeOrigin, smoke: document.documentElement?.dataset.smoke ?? null })`);
     } catch (error) {
-      if (page.dead) throw error;
+      if (page.dead || error instanceof PaneError) throw error;
       state = null; // the old context went away during navigation
     }
     if (state && state.origin !== before && state.smoke) break;
@@ -651,26 +658,31 @@ async function captureStates(context, pane, whole, targets, reference, wanted, b
   const waiting = () => walk.some(item => !item.skip);
   if (waiting()) {
     // One walk with Tab, capturing each target as it is reached.
-    await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
-    for (let steps = 0; steps < TAB_CAP && waiting() && !context.expired(); steps++) {
-      if (walk.some(item => item.target.opens)) await page.evaluate(PANEL_MARK);
-      await page.evaluate(MARK_VISIBLE);
-      for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-      await pane.settle();
-      const at = await page.evaluate(CANVAS_FOCUS);
-      for (let i = walk.length - 1; at && i >= 0; i--) {
-        if (!contains(walk[i].control, at)) continue;
-        if (!walk[i].skip) {
-          try {
-            await panelShown(pane, walk[i].target, panelWatch(pane, walk[i].control, walk[i].control, whole), false);
-            const state = await pane.stable(walk[i].region);
-            shots.set(walk[i].target, { rest: walk[i].rest, state, held: await heldRead(pane, walk[i], state, before, false) });
+    try {
+      await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
+      for (let steps = 0; steps < TAB_CAP && waiting() && !context.expired(); steps++) {
+        if (walk.some(item => item.target.opens)) await page.evaluate(PANEL_MARK);
+        await page.evaluate(MARK_VISIBLE);
+        for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await pane.settle();
+        const at = await page.evaluate(CANVAS_FOCUS);
+        for (let i = walk.length - 1; at && i >= 0; i--) {
+          if (!contains(walk[i].control, at)) continue;
+          if (!walk[i].skip) {
+            try {
+              await panelShown(pane, walk[i].target, panelWatch(pane, walk[i].control, walk[i].control, whole), false);
+              const state = await pane.stable(walk[i].region);
+              shots.set(walk[i].target, { rest: walk[i].rest, state, held: await heldRead(pane, walk[i], state, before, false) });
+            }
+            catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
           }
-          catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
+          walk.splice(i, 1);
+          steps = -1;
         }
-        walk.splice(i, 1);
-        steps = -1;
       }
+    } catch (error) {
+      // What was captured before the time was up stays.
+      if (!context.expired()) throw error;
     }
     for (const { target } of walk.filter(item => !item.skip)) shots.set(target, { reason: context.expired() ? BUDGET : `focus did not reach the control in ${name}` });
   }
@@ -1734,7 +1746,7 @@ export async function runComparison(input = {}) {
         if (session?.page.dead) { await session.close(); session = null; }
         for (let attempt = 1; !session; attempt++) {
           // A launch can fail once on a busy machine.
-          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), browser); }
+          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), { ...browser, expired: context.expired }); }
           catch (error) {
             reasonOf(error, 'browser start:');
             if (attempt === 3) throw new PaneError('browser did not start');

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPARE_PARTS, joinRuns, order, partComponents, shareJoiner, sharesOf, WEIGHTS } from './compare-parts.mjs';
-import { joinFolders, outOfTime, readIndex } from './compare-viewer.mjs';
+import { joinFolders, openBrowser, outOfTime, readIndex } from './compare-viewer.mjs';
 import { record, recordRefusal, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { slotsOf } from './viewer-results.mjs';
 import { documented } from './viewer.mjs';
@@ -248,4 +248,27 @@ test('a time budget that ended in any of the reads makes the run partial', () =>
   // Also where only the reading with scrollbars was cut short.
   assert.equal(outOfTime({ ...none, structure: [{ state: 'scrollbars', reason: 'reference: time budget used up' }] }), true);
   assert.equal(outOfTime({ ...none, structure: [{ state: 'rest', findings: [] }] }), false);
+});
+
+test('a page is not read any more once the time budget ended, in the middle of a control too', async () => {
+  let spent = false;
+  const sent = [];
+  const cdp = { on() {}, send: async method => { sent.push(method); return { product: 'Chrome/1' }; } };
+  const withPage = (_url, body) => body(cdp);
+  const evaluate = async (page, expression) => { await page.send('Runtime.evaluate', { expression }); return expression; };
+  const { page, close } = await openBrowser({ withPage, evaluate }, 1000, { expired: () => spent });
+  assert.equal(await page.evaluate('before'), 'before');
+  spent = true;
+  sent.length = 0;
+  // The reason by which `outOfTime` knows it.
+  await assert.rejects(page.evaluate('after'), { message: 'time budget used up' });
+  assert.deepEqual(sent, []);
+  await page.send('Emulation.setEmulatedMedia');
+  assert.deepEqual(sent, ['Emulation.setEmulatedMedia']);
+  await close();
+});
+
+test('every browser of a run is told when its time budget ended', () => {
+  const source = readFileSync(join(here, 'compare-viewer.mjs'), 'utf8');
+  assert.match(source, /session = await openBrowser\(.*expired: context\.expired/);
 });
