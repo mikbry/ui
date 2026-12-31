@@ -116,10 +116,11 @@ pub mod prelude {
     pub use crate::components::overlay::AnchorSide;
     pub use crate::components::popover::layout::FormWidth as PopoverFormWidth;
     pub use crate::components::{
-        AlertDialogSize, AlertPalette, AvatarBadge, AvatarBadgeVariant, AvatarGroupCount,
-        AvatarSize, BadgePalette, BreadcrumbList, ButtonIconPosition, CardContent, CardFooter,
-        CardHeader, CardSize, CommandGroup, CommandItem, ItemSpacing, ItemWidth, MenubarPanel,
-        PaginationLink, SliderOrientation, TextFieldKind,
+        AlertColors, AlertDialogSize, AlertPalette, AvatarBadge, AvatarBadgeVariant,
+        AvatarGroupCount, AvatarSize, BadgeColors, BadgePalette, BreadcrumbList,
+        ButtonIconPosition, CardContent, CardFooter, CardHeader, CardSize, CommandGroup,
+        CommandItem, ItemSpacing, ItemWidth, MenubarPanel, PaginationLink, SliderOrientation,
+        TextFieldKind,
     };
     pub use crate::headless::code_block::{
         CodeAction, CodeLine, LineVariant as CodeLineVariant, Tone as CodeTone,

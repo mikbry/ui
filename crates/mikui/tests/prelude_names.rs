@@ -85,6 +85,25 @@ mod component_names {
 
         named::<(ToastStack, Toast, ToastId, ToastTarget, ToastVariant)>();
 
+        // The palettes have public fields, so their colors are named too.
+        let alert = AlertColors {
+            background: [0; 3],
+            foreground: [1; 3],
+            border: [2; 3],
+        };
+        component(Alert::new("Title").palette(AlertPalette {
+            light: alert,
+            dark: alert,
+        }));
+        let badge = BadgeColors {
+            background: [0; 3],
+            foreground: [1; 3],
+        };
+        component(Badge::new("New").palette(BadgePalette {
+            light: badge,
+            dark: badge,
+        }));
+
         // The size is the one the component takes.
         component(Button::new("ok").size(ButtonSize::Icon));
         named::<HeadlessButtonSize>();
