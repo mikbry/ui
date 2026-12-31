@@ -176,9 +176,23 @@ fn a_button_with_a_size_does_not_follow_a_taller_group() {
     }));
     let plain = button(&mut tree, flat, "b", "");
     button(&mut tree, row, "tall", "");
+    // Nor a taller member of its own group.
+    let mixed = group(&mut tree, row, "flex");
+    let low = button(&mut tree, mixed, "c", "");
+    let high = button(&mut tree, mixed, "tall", "");
+    for id in [low, high] {
+        let NodeKind::Button(props) = &mut tree.get_mut(id).unwrap().kind else {
+            unreachable!()
+        };
+        props.details = Some(Box::new(ButtonDetails {
+            size: Some(ButtonSize::Xs),
+            ..Default::default()
+        }));
+    }
     let layout = compute_layout(&tree, Size::new(800.0, 600.0), &Heights);
     let height = |id| layout.get(id).unwrap().size.height;
     assert_eq!([flat, sized, plain].map(height), [48.0, 24.0, 48.0]);
+    assert_eq!([mixed, low, high].map(height), [48.0, 24.0, 48.0]);
 }
 
 #[test]

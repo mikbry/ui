@@ -2937,13 +2937,10 @@ fn layout_container(
                 }
             } else {
                 origin.y = 0.0;
-                // As in CSS, a Button with a size does not follow a taller
-                // group.
-                child.size.height = if tree.get(*id).is_some_and(has_size) {
-                    cross
-                } else {
-                    content_height
-                };
+                // As in CSS, a Button with a size keeps its own height.
+                if !tree.get(*id).is_some_and(has_size) {
+                    child.size.height = content_height;
+                }
             }
             fill_trigger(tree, *id, child, vertical);
         }

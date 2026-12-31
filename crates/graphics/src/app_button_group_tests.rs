@@ -108,6 +108,63 @@ fn button_group_stretches_cross_axis_without_overlapping_neighbour_hits() {
 }
 
 #[test]
+fn a_sized_member_keeps_its_height_at_the_top_of_a_group_of_mixed_sizes() {
+    use mikui_core::components::{overlay, ButtonSize, DropdownMenu};
+
+    let button = |size| {
+        Button::new("Go")
+            .size(size)
+            .variant(ButtonVariant::Outline)
+            .on_press(|| {})
+    };
+    // The reference's group: each Button has its own `h-6` or `h-9`.
+    for (sizes, heights) in [
+        (
+            [ButtonSize::Xs, ButtonSize::Lg, ButtonSize::Xs],
+            [24.0, 36.0, 24.0],
+        ),
+        (
+            [ButtonSize::Xs, ButtonSize::Xs, ButtonSize::Lg],
+            [24.0, 24.0, 36.0],
+        ),
+    ] {
+        let core = Mikui::new().child(
+            ButtonGroup::new()
+                .child(button(sizes[0]))
+                .child(button(sizes[1]))
+                .child(DropdownMenu::new(button(sizes[2]))),
+        );
+        let tree = core.tree();
+        let group = tree.get(tree.root()).unwrap().children[0];
+        let mut ids = tree.get(group).unwrap().children.clone();
+        ids[2] = overlay::parts(tree, ids[2]).unwrap().0;
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let rect = |id| app.layouts.iter().find(|l| l.node == id).unwrap().rect;
+        let whole = rect(group);
+        assert_eq!(whole.size.height, 36.0);
+        let members = [ids[0], ids[1], ids[2]].map(rect);
+        assert_eq!(members.map(|r| r.size.height), heights, "{sizes:?}");
+        assert_eq!(members.map(|r| r.origin.y - whole.origin.y), [0.0; 3]);
+        for pair in members.windows(2) {
+            assert_eq!(pair[0].width_end(), pair[1].origin.x, "{sizes:?}");
+        }
+        for (rect, id) in members.into_iter().zip(ids) {
+            // A Button's first hit entry is its painted box. The entries
+            // after it, up to the touch target, are as for a lone Button.
+            let hit = app.hit_test_entries().iter().find(|h| h.node == id);
+            assert_eq!(hit.unwrap().rect, rect, "{sizes:?}");
+            assert!(app.scene.primitives.iter().any(|primitive| matches!(
+                primitive,
+                crate::Primitive::Quad(quad) if quad.rect.origin.y == rect.origin.y
+                    && quad.rect.size.height == rect.size.height
+                    && quad.rect.width_end() == rect.width_end()
+            )));
+        }
+    }
+}
+
+#[test]
 fn button_group_mirrors_physical_edges_and_hits_on_inherited_direction_change() {
     use mikui_core::components::View;
     use mikui_runtime::Direction::{Ltr, Rtl};
