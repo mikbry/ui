@@ -27,7 +27,7 @@ Test for whether a feature belongs in mikui, in order:
 host-flavored crate (e.g. `mikui-hud`) built from mikui primitives — not in
 `mikui-core`, `mikui-graphics`, `mikui-web`, or `mikui-console`.
 
-See [ADR 0013](docs/architecture/0013-mkui-goal-and-three-backend-bar.md)
+See [ADR 0013](/docs/architecture/0013-mkui-goal-and-three-backend-bar.md)
 for the full decision and its consequences.
 
 ---
@@ -219,7 +219,7 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
 
 Applications depend on `mikui`; the other crates are internal parts of it.
-[The public names](docs/public-names.md) lists what `mikui` exports, and which
+[The public names](/docs/public-names.md) lists what `mikui` exports, and which
 names 0.11.x keeps.
 
 ### What lives in `mikui-core`
@@ -232,10 +232,10 @@ names 0.11.x keeps.
 - `input` — `InputEvent`, `Key`, `PointerButton` (backend-neutral events).
 - `style`, `event`, `state`, `error` — supporting contracts.
 
-[Text input](docs/text-input.md) lists what works on each platform for input
+[Text input](/docs/text-input.md) lists what works on each platform for input
 methods, writes by tools, whole-character deletion and change announcements.
 
-The [generic Dialog lifecycle](docs/dialog.md) defines shared modal transitions
+The [generic Dialog lifecycle](/docs/dialog.md) defines shared modal transitions
 and focus restoration for DOM, Console, and native WGPU hosts.
 
 ### What does **not** live in `mikui-core`
@@ -263,24 +263,24 @@ If a contract change is needed (e.g. a new component type), it goes in
 
 The load-bearing architectural decisions behind the workspace shape above
 are documented as ADRs (Architecture Decision Records) under
-[`docs/architecture/`](docs/architecture/README.md):
+[`docs/architecture/`](/docs/architecture/README.md):
 
-- [ADR 0001 — `mikui-core` as the contract crate](docs/architecture/0001-mkui-core-as-contract-crate.md)
-- [ADR 0002 — mikui owns the text pipeline](docs/architecture/0002-mkui-text-own-the-stack.md)
-- [ADR 0003 — `mikui-web` registry-based extension](docs/architecture/0003-mkui-web-registry-based-extension.md)
-- [ADR 0004 — `mikui-graphics` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
-- [ADR 0005 — `mikui-runtime` as the portable AppTree substrate](docs/architecture/0005-mkui-runtime-portable-substrate.md)
-- [ADR 0006 — `mikui-graphics` declarative bridge over `mikui-runtime::AppTree`](docs/architecture/0006-wgpu-declarative-bridge.md)
-- [ADR 0007 — GPU resource ownership for wgpu text and `mikui-vector2d`](docs/architecture/0007-gpu-resource-ownership-text-vector2d.md)
+- [ADR 0001 — `mikui-core` as the contract crate](/docs/architecture/0001-mkui-core-as-contract-crate.md)
+- [ADR 0002 — mikui owns the text pipeline](/docs/architecture/0002-mkui-text-own-the-stack.md)
+- [ADR 0003 — `mikui-web` registry-based extension](/docs/architecture/0003-mkui-web-registry-based-extension.md)
+- [ADR 0004 — `mikui-graphics` 2D HUD pipeline port](/docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
+- [ADR 0005 — `mikui-runtime` as the portable AppTree substrate](/docs/architecture/0005-mkui-runtime-portable-substrate.md)
+- [ADR 0006 — `mikui-graphics` declarative bridge over `mikui-runtime::AppTree`](/docs/architecture/0006-wgpu-declarative-bridge.md)
+- [ADR 0007 — GPU resource ownership for wgpu text and `mikui-vector2d`](/docs/architecture/0007-gpu-resource-ownership-text-vector2d.md)
 
 New contributors and reviewers should start with the
-[ADR index](docs/architecture/README.md) for the format conventions and
-one-sentence summaries. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening
+[ADR index](/docs/architecture/README.md) for the format conventions and
+one-sentence summaries. Read [CONTRIBUTING.md](/CONTRIBUTING.md) before opening
 a pull request.
 
 Design directions that are real but not yet decided or scheduled live as
-proposals under [`docs/proposals/`](docs/proposals/README.md) instead —
-e.g. [Proposal 0001 — RSX-style proc-macro](docs/proposals/0001-rsx-proc-macro.md).
+proposals under [`docs/proposals/`](/docs/proposals/README.md) instead —
+e.g. [Proposal 0001 — RSX-style proc-macro](/docs/proposals/0001-rsx-proc-macro.md).
 
 ### Threading model
 
@@ -308,9 +308,9 @@ Where the boundary sits:
 
 A future host (Python, C, …) wanting to drive UI from a non-main thread should
 treat this as a hard constraint today. The design rationale lives in
-[ADR 0005](docs/architecture/0005-mkui-runtime-portable-substrate.md) (the
+[ADR 0005](/docs/architecture/0005-mkui-runtime-portable-substrate.md) (the
 `ActionRegistry` single-threaded decision) and
-[ADR 0006](docs/architecture/0006-wgpu-declarative-bridge.md) (the declarative
+[ADR 0006](/docs/architecture/0006-wgpu-declarative-bridge.md) (the declarative
 bridge over `AppTree`). Cross-thread support is explicitly out of scope until a
 real multithreaded runtime exists.
 
@@ -432,16 +432,16 @@ scroll independently. Use `--check` to validate a selection without a window or
 GPU. The catalogue uses the shared shadcn parity recipes.
 For **Actions → Context Menu**, right-click **Document** or focus it and
 press Shift+F10. Use the arrow keys to skip disabled commands.
-[Layout → Direction](examples/shadcn-parity/README.md#direction) compares
+[Layout → Direction](/examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
 
-Choose **Inputs → Field** for the [Profile recipe](examples/shadcn-parity/README.md#field-recipe).
+Choose **Inputs → Field** for the [Profile recipe](/examples/shadcn-parity/README.md#field-recipe).
 The same controls appear under **Components → Field** in the browser and in
 the Console showcase's **Field** card. Edit the multiline bio, choose a
 language, change visibility and toggle the weekly digest.
 
 
-The [Popover example](docs/popover.md) includes an editable width, a checkbox,
+The [Popover example](/docs/popover.md) includes an editable width, a checkbox,
 and a nested height panel in the native, DOM, and Console catalogues.
 
 On macOS the grouped catalogue and direct previews open in the owned AppKit
@@ -465,13 +465,13 @@ in the editor until committed. Tab to the enabled Slider and hold an arrow
 key to change its value. AppKit exposes each visible Slider’s bounds, range,
 current value and focus. The enabled Slider accepts AX focus requests.
 `--window-smoke` and `HEADLESS` stay on winit.
-See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
+See the [Typography checks](/examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 
 Open **Data display → Chart** for grouped bars, signed bars, lines and an
 area chart. Hover over the plot or focus it with Tab and use the arrow keys
 to inspect a month. Home and End select the first and last months. Each
-[chart preview](examples/shadcn-parity/README.md#chart) includes a data table.
+[chart preview](/examples/shadcn-parity/README.md#chart) includes a data table.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -482,16 +482,16 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
-[**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
-[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
+Under **Data display**, choose **Data Table**, [**Kbd**](/examples/shadcn-parity/README.md#kbd-recipe),
+[**Item**](/examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](/examples/shadcn-parity/README.md#hover-card-recipe) or
+[**Typography**](/examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Context Menu** preview accepts a secondary click, Shift+F10 or
 the Menu key when the terminal forwards those events. Enter also opens it.
 
 Under **Actions**, choose **Toggle** or **Toggle Group**. Move down past
-Typography to try [**Native Select**](examples/console-showcase/README.md#native-select).
-The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
+Typography to try [**Native Select**](/examples/console-showcase/README.md#native-select).
+The **Feedback** card shows both [Spinner](/examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
 Page down to **Inputs → Slider** or open `--slider` directly.
 Use Left and Right to adjust the enabled slider.
@@ -522,8 +522,8 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 
 **Web Showcase** - WebAssembly in browser
 
-The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, [Field](examples/web-showcase/README.md#field), Toggle, Toggle Group,
-Native Select, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group, Context Menu and
+The [web showcase](/examples/web-showcase/README.md) lists Data Table, Kbd, Item, [Field](/examples/web-showcase/README.md#field), Toggle, Toggle Group,
+Native Select, [Hover Card](/examples/shadcn-parity/README.md#hover-card-recipe), Input Group, Context Menu and
 Typography under **Components**.
 
 ```bash
@@ -562,7 +562,7 @@ cargo run -p native-window --release
 ```
 
 On macOS, `MIKUI_APPKIT=1 cargo run --locked -p native-window --release`
-opens a [retained text form in an AppKit-owned window](examples/native-window/README.md).
+opens a [retained text form in an AppKit-owned window](/examples/native-window/README.md).
 The default remains the winit quad.
 
 An isolated owned-app font preference demo uses existing registered SFNT faces,
@@ -574,7 +574,7 @@ cargo run -p mikui-graphics --example plain_font --locked -- --scale=2
 ```
 
 This opt-in recipe preserves native/HUD defaults. See the
-[native plain-font evidence and API recipe](docs/reports/native-plain-font-204/README.md).
+[native plain-font evidence and API recipe](/docs/reports/native-plain-font-204/README.md).
 
 ### Native Menu & Tray Example
 
@@ -668,10 +668,10 @@ cargo run -p native-window --release
 
 The web backend is exercised by `examples/web-showcase` via `wasm-pack`.
 For application-owned themes, see the opt-in [public Card, Image, and
-disabled Button CSS recipe](crates/web/README.md). The standalone
-[browser recipe smoke](examples/web-recipe-smoke/README.md) checks computed
+disabled Button CSS recipe](/crates/web/README.md). The standalone
+[browser recipe smoke](/examples/web-recipe-smoke/README.md) checks computed
 styling and overlapping disabled controls without showcase assets. The
-[shadcn/ui parity fixture](examples/shadcn-parity/README.md) renders Card
+[shadcn/ui parity fixture](/examples/shadcn-parity/README.md) renders Card
 and Button side by side against a pinned shadcn/ui reference, with a
 reproducible screenshot workflow and a behavior/accessibility comparison.
 The bridge-crate `cargo test` runs cover the contract + dispatch surface only.
@@ -732,7 +732,7 @@ project issues, not the README.
 
 ## 📜 Releases
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes.
+See [CHANGELOG.md](/CHANGELOG.md) for release notes.
 
 ---
 

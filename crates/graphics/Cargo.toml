@@ -2,6 +2,7 @@
 name = "mikui-graphics"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "The wgpu renderer of mikui, for native windows or inside the GPU frame of a host application."

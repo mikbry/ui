@@ -2,6 +2,7 @@
 name = "mikui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "A cross-platform UI toolkit: one set of components for native windows, the web and the terminal."

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { checkContents, checkManifest, checkMembers, filesOf, LICENCE, MAX_PACKED, REPOSITORY, table } from './packages.mjs';
+import { checkContents, checkManifest, checkMembers, filesOf, linksOf, LICENCE, MAX_PACKED, REPOSITORY, table } from './packages.mjs';
 import { PUBLISHED } from './published-crates.mjs';
 
 const dependency = (name, req = '^1.2.0', kind = null, target = null) => ({ name, req, kind, target });
@@ -79,7 +79,7 @@ test('the list has 15 crates, each once', () => {
 
 const manifest = changes => checkManifest({
   name: 'one', description: 'A crate.', repository: REPOSITORY, readme: true, keywords: ['gui'], categories: ['gui'],
-  license: LICENCE, licences: { 'LICENSE-MIT': { regular: true, equal: true }, 'LICENSE-APACHE': { regular: true, equal: true } },
+  rust_version: '1.80', rustVersion: '1.80', license: LICENCE, licences: { 'LICENSE-MIT': { regular: true, equal: true }, 'LICENSE-APACHE': { regular: true, equal: true } },
   ...changes,
 });
 
@@ -97,6 +97,18 @@ test('each thing that a manifest lacks', () => {
   for (const keyword of ['1a', '-a', 'a b', 'é', 'a'.repeat(21)]) one(manifest({ keywords: [keyword] }), /is not valid/);
   one(manifest({ categories: [] }), /no category/);
   one(manifest({ license: 'MIT' }), /the licence is MIT/);
+  one(manifest({ rust_version: null }), /minimum Rust version is not set, not 1\.80/);
+  one(manifest({ rust_version: '1.79' }), /minimum Rust version is 1\.79/);
+});
+
+test('a README of another folder has no relative link', () => {
+  assert.deepEqual(manifest({ links: ['/docs/a.md', '#part', 'https://example.invalid/a', 'mailto:a@example.invalid'] }), []);
+  for (const link of ['docs/a.md', './a.md', '../a.md']) one(manifest({ links: [link] }), /has the relative link/);
+});
+
+test('the links of a README are read, not its code', () => {
+  const text = '[a](docs/a.md) [`b`](/b.md#x) ![c](c.png)\n<img src="d.png">\n[e]: e.md\n`[f](f.md)`\n```md\n[g](g.md)\n```\n[h](h.md)';
+  assert.deepEqual(linksOf(text), ['docs/a.md', '/b.md#x', 'c.png', 'd.png', 'e.md', 'h.md']);
 });
 
 test('each licence file is a regular file equal to the root\'s', () => {

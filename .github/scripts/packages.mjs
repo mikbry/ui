@@ -92,16 +92,24 @@ export function checkMembers(members, version, published = PUBLISHED) {
 }
 
 /**
- * The faults of one manifest. `readme` is whether the named file exists, and
+ * The faults of one manifest. `readme` is whether the named file exists,
+ * `rustVersion` is that of the workspace, `links` are the links of a README that
+ * is packed from another folder, and
  * `licences` says of each licence file whether it is a regular file and whether
  * it equals the root's.
  */
-export function checkManifest({ name, description, repository, readme, keywords, categories, license, licences }) {
+export function checkManifest({ name, description, repository, readme, links = [], keywords, categories, license, licences, rust_version, rustVersion }) {
   const faults = [];
   const fault = text => faults.push(`${name}: ${text}`);
   if (!description?.trim()) fault('has no description');
   if (repository !== REPOSITORY) fault(`the repository is ${repository ?? 'not set'}, not ${REPOSITORY}`);
   if (!readme) fault('has no README that exists');
+  // crates.io reads a relative link from the folder of the crate, and one that
+  // starts with `/` from the root of the repository, as GitHub does.
+  for (const link of links) {
+    if (!/^(\/|#|[a-z][a-z0-9+.-]*:)/i.test(link)) fault(`the README has the relative link ${link}: start it with \`/\``);
+  }
+  if (rust_version !== rustVersion) fault(`the minimum Rust version is ${rust_version ?? 'not set'}, not ${rustVersion}`);
   if (keywords.length < 1 || keywords.length > 5) fault(`has ${keywords.length} keywords, not 1 to 5`);
   for (const keyword of keywords) {
     if (!KEYWORD.test(keyword)) fault(`the keyword "${keyword}" is not valid`);
@@ -171,11 +179,17 @@ export function table(rows) {
   ].join('\n');
 }
 
+/** The targets of the links and pictures of a Markdown text, without its code. */
+export function linksOf(markdown) {
+  const text = markdown.replace(/^```[^]*?^```/gm, '').replace(/`[^`\n]*`(?!\])/g, '');
+  return [...text.matchAll(/\]\(\s*([^)\s]+)|^\[[^\]]+\]:\s*(\S+)|\b(?:src|href)="([^"]+)"/gm)].map(found => found[1] ?? found[2] ?? found[3]);
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 const bytes = path => (existsSync(path) ? readFileSync(path) : undefined);
 
-function factsOf(member) {
+function factsOf(member, rustVersion) {
   const folder = dirname(member.manifest_path);
   const licences = Object.fromEntries(LICENCE_FILES.map(file => {
     const path = join(folder, file);
@@ -184,8 +198,10 @@ function factsOf(member) {
     const top = bytes(join(root, file));
     return [file, { regular, equal: Boolean(own && top && own.equals(top)) }];
   }));
-  const readme = Boolean(member.readme) && existsSync(resolve(folder, member.readme));
-  return { ...member, readme, licences };
+  const file = member.readme && resolve(folder, member.readme);
+  const readme = Boolean(file) && existsSync(file);
+  const links = readme && dirname(file) !== resolve(folder) ? linksOf(readFileSync(file, 'utf8')) : [];
+  return { ...member, readme, links, licences, rustVersion };
 }
 
 // Packs the crates in one command, so that each finds the others, and reads them.
@@ -224,11 +240,15 @@ function main(args) {
     ...member,
     folder: relative(metadata.workspace_root, dirname(member.manifest_path)).split(sep).join('/'),
   }));
-  const version = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(root, 'Cargo.toml'), 'utf8'))?.[1];
-  if (!version) throw new Error('no version in [workspace.package] of Cargo.toml');
+  const shared = /^\[workspace\.package\][^[]*/m.exec(readFileSync(join(root, 'Cargo.toml'), 'utf8'))?.[0] ?? '';
+  const [version, rustVersion] = ['version', 'rust-version'].map(key => {
+    const value = new RegExp(`^${key}\\s*=\\s*"([^"]+)"`, 'm').exec(shared)?.[1];
+    if (!value) throw new Error(`no ${key} in [workspace.package] of Cargo.toml`);
+    return value;
+  });
   const published = PUBLISHED.map(name => members.find(member => member.name === name)).filter(Boolean);
 
-  const faults = [...checkMembers(members, version), ...published.flatMap(member => checkManifest(factsOf(member)))];
+  const faults = [...checkMembers(members, version), ...published.flatMap(member => checkManifest(factsOf(member, rustVersion)))];
   const packed = pack(published, metadata.target_directory, args.includes('--allow-dirty'));
   faults.push(...packed.faults);
 
