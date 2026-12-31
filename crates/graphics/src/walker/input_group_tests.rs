@@ -1,4 +1,4 @@
-//! The actions of an Input Group on the canvas.
+//! The actions and the ring of an Input Group on the canvas.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,12 +6,12 @@ use std::sync::Arc;
 use mikui_core::components::{
     Button, ButtonIconPosition, ButtonSize, InputGroup, InputGroupAlign, Mikui, TextField,
 };
-use mikui_runtime::ButtonVariant;
+use mikui_runtime::{ButtonVariant, NodeKind};
 use mikui_text::CompositeTextSystem;
 
 use super::{walk_app_tree_cached_with_capabilities, WalkCache, WalkOptions, WalkOutput};
 use crate::theme::WgpuTheme;
-use crate::types::{Primitive, Quad, Size};
+use crate::types::{Color, Primitive, Quad, Size};
 use crate::{BlendSpace, WgpuRendererRegistry};
 
 const MARK: &str =
@@ -96,4 +96,47 @@ fn a_nova_group_gives_its_xs_action_its_own_measures() {
         let (marked, _) = small_box(Mikui::new().child(group));
         assert!((marked - nova - 20.0).abs() < 0.01, "{marked} and {nova}");
     }
+}
+
+/// The paint of the group's ring, with the focus taken or not.
+fn group_ring(action: bool, editor: bool, focused: bool, delta: f32) -> Option<Color> {
+    let group = InputGroup::new(TextField::new("").invalid(editor))
+        .action(InputGroupAlign::InlineEnd, xs().invalid(action))
+        .nova();
+    let mut core = Mikui::new().child(group);
+    if focused {
+        let id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(n.kind, NodeKind::TextField(_)))
+            .unwrap()
+            .id;
+        core.tree_mut().focus_text_field(id);
+    }
+    let out = walk(&core, delta);
+    // The group's box is the first one of its height; the ring is 3 px out.
+    let group = quads(&out).find(|q| q.rect.size.height == 32.0).unwrap();
+    let outer = group.rect.expand(3.0);
+    let ring = quads(&out).find(|q| q.rect == outer);
+    ring.map(|q| q.stroke.unwrap().color)
+}
+
+#[test]
+fn an_invalid_group_keeps_its_ring_and_a_valid_one_fades_it_in() {
+    for (action, editor) in [(true, false), (false, true)] {
+        let rest = group_ring(action, editor, false, 1.0).expect("a ring at rest");
+        assert!(rest.a > 0.0);
+        for delta in [0.0, 1.0] {
+            let focused = group_ring(action, editor, true, delta).expect("a ring with the focus");
+            assert_eq!(
+                focused, rest,
+                "action {action} editor {editor} delta {delta}"
+            );
+        }
+    }
+    assert_eq!(group_ring(false, false, false, 1.0), None);
+    let start = group_ring(false, false, true, 0.0).map_or(0.0, |ring| ring.a);
+    let end = group_ring(false, false, true, 1.0).expect("a focused ring");
+    assert_eq!(start, 0.0);
+    assert!(end.a > 0.0);
 }
