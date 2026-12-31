@@ -1376,6 +1376,7 @@
   :where(.input-group:has([aria-invalid="true"])) {
     border-color: var(--destructive, oklch(0.577 0.245 27.325));
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    box-shadow: 0 0 0 3px var(--group-ring), var(--group-shadow);
   }
   :where(.dark .input-group:has([aria-invalid="true"])) {
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
@@ -2257,8 +2258,15 @@
   border-radius: calc(var(--radius, 10px) - 5px);
   font: inherit;
   white-space: nowrap;
-  box-shadow: none;
   transition: background-color 150ms, color 150ms, box-shadow 150ms;
+}
+/* An invalid action keeps the Button's own border and ring. */
+.input-group > div > button.btn:not([aria-invalid="true"]) {
+  box-shadow: none;
+}
+.input-group-nova > div > button.btn[data-size="xs"] {
+  padding: 0 0.375rem;
+  border-radius: calc(var(--radius, 10px) - 3px);
 }
 
 /* A block-row action longer than its line is held inside the group. */
@@ -2271,10 +2279,12 @@
 .input-group > div > button.btn-ghost {
   background: transparent;
   color: inherit;
+}
+.input-group > div > button.btn-ghost:not([aria-invalid="true"]) {
   border: 0;
 }
 :root[data-mikui-reduced-motion] .input-group > div > button.btn { transition-property: none; }
-.input-group > div > button.btn:focus-visible {
+.input-group > div > button.btn:not([aria-invalid="true"]):focus-visible {
   outline: 2px solid transparent;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
 }
