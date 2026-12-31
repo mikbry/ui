@@ -28,7 +28,8 @@
     "rest"
   ],
   "verify": {
-    "renderers": ["dom"],
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "card-cells.mjs",
     "control": "{specimen} .card[data-slot=card]",
     "positions": {
       "data": "card-positions",

@@ -1,7 +1,7 @@
 //! Every combination of the Card for `measured/`, and one Card that the
 //! positions script sizes. It is not an example: no viewer list names it.
 use mikui_core::components::{
-    Card, CardContent, CardFooter, CardHeader, CardSize, Image, ImageFit, Text, View,
+    AspectRatio, Card, CardContent, CardFooter, CardHeader, CardSize, Image, ImageFit, Text, View,
 };
 use mikui_core::layout::Direction;
 
@@ -58,11 +58,7 @@ fn directed(view: View) -> View {
 fn card(size: CardSize, footer: bool, cover: bool, action: bool, description: &str) -> Card {
     let mut card = Card::new().size(size);
     if cover {
-        let image = Image::from_encoded(include_bytes!("../assets/shadcn1.png").as_slice())
-            .expect("bundled cover")
-            .fit(ImageFit::Cover)
-            .class("w-full h-24");
-        card = card.cover(image);
+        card = card.cover(image().class("w-full h-24"));
     }
     let mut header = CardHeader::new("Title", description);
     if action {
@@ -75,6 +71,12 @@ fn card(size: CardSize, footer: bool, cover: bool, action: bool, description: &s
         card = card.footer(CardFooter::new().child(Text::new("Footer")));
     }
     card
+}
+
+fn image() -> Image {
+    Image::from_encoded(include_bytes!("../assets/shadcn1.png").as_slice())
+        .expect("bundled cover")
+        .fit(ImageFit::Cover)
 }
 
 /// What `mount` writes on a wrapper in the DOM pane, as classes for the canvas.
@@ -121,13 +123,18 @@ pub(super) fn placed_example() -> View {
     let width = query("width")
         .and_then(|value| value.parse().ok())
         .unwrap_or(384.0);
-    let placed = wrapper(width).child(card(
+    let mut one = card(
         size,
         is("footer", "true"),
         false,
         is("action", "true"),
         description,
-    ));
+    );
+    // A framed cover, whose corners are to be a bare cover's.
+    if is("cover", "ratio") {
+        one = one.cover(AspectRatio::new().ratio(16, 9).image(image()));
+    }
+    let placed = wrapper(width).child(one);
     let around = View::new().child(placed);
     // Clear of the page's edges, where the DOM pane's fixed box is.
     #[cfg(feature = "webgpu-canvas")]

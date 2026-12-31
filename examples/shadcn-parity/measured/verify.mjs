@@ -901,6 +901,10 @@ async function main(args) {
         if (positions && part[0] === 1) {
           for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
             if (!spec.verify.renderers.includes(renderer)) continue;
+            if (renderer === 'webgpu' && !positions.painted) {
+              console.log(`not verified: ${component} positions in WebGPU`);
+              continue;
+            }
             specimens.push(async () => {
               const found = await verifyPositions(system, folder, positions, renderer, pooled);
               found.differences.forEach(line => differences.add(`${component} ${renderer} position ${line}`));
