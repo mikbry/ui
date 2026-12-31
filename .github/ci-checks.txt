@@ -32,6 +32,9 @@ run clippy: for features in "appkit-host" "appkit-host slug"; do
 run clippy: cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
 run clippy: cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
 run clippy: done
+run clippy: set -euo pipefail
+run clippy: cargo clippy --locked -p mikui --no-default-features --features wgpu,slug --all-targets -- -D warnings
+run clippy: cargo test --locked -p mikui --no-default-features --features wgpu,slug
 run clippy: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
 run clippy: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
 run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings

@@ -27,6 +27,7 @@ mod cases {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use mikui_core::geometry::Size;
     use mikui_core::platform::{
         ApplicationState, Platform, PlatformError, PlatformEvent, TimerToken, WindowId,
         WindowOptions,
@@ -47,6 +48,8 @@ mod cases {
 
     const CASES: &[(&str, fn())] = &[
         ("the_loop_starts_with_one_hidden_window", start),
+        ("the_window_and_its_menu_take_the_title_and_size", named),
+        ("a_window_without_title_or_size_has_the_defaults", unnamed),
         ("a_wake_from_another_thread_reaches_a_sleeping_loop", wake),
         ("a_wake_that_asks_for_a_wake_starves_nothing", flood),
         ("a_timer_fires_once", timer),
@@ -147,6 +150,85 @@ mod cases {
                 std::ptr::null_mut(),
             );
         }
+    }
+
+    /// What an `NSString` says.
+    fn string(text: Id) -> String {
+        unsafe {
+            let bytes: *const c_char = send(text, c"UTF8String");
+            std::ffi::CStr::from_ptr(bytes)
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    /// The window's title, the content view's frame and the first menu's title.
+    fn shown_as(window: Id) -> [String; 3] {
+        unsafe {
+            let value: unsafe extern "C" fn(Id, *const c_void, Id) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let item: unsafe extern "C" fn(Id, *const c_void, isize) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let text: unsafe extern "C" fn(Id, *const c_void, *const c_char) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let key = text(
+                objc_getClass(c"NSString".as_ptr()),
+                sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                c"frame".as_ptr(),
+            );
+            let content: Id = send(window, c"contentView");
+            // A rectangle as an object, whose description says its numbers.
+            let frame = value(content, sel_registerName(c"valueForKey:".as_ptr()), key);
+            let app: Id = send(
+                objc_getClass(c"NSApplication".as_ptr()),
+                c"sharedApplication",
+            );
+            let bar: Id = send(app, c"mainMenu");
+            let first = item(bar, sel_registerName(c"itemAtIndex:".as_ptr()), 0);
+            let menu: Id = send(first, c"submenu");
+            [
+                string(send(window, c"title")),
+                string(send(frame, c"description")),
+                string(send(menu, c"title")),
+            ]
+        }
+    }
+
+    /// A window made with `options` is shown with `title` and `size`, and its
+    /// menu has the same name.
+    fn is_shown_as(options: WindowOptions, title: &'static str, size: &'static str) {
+        let seen = Rc::new(Cell::new(false));
+        let told = Rc::clone(&seen);
+        AppKitPlatform::new()
+            .run(ApplicationState::new(move |platform, event| {
+                if event != PlatformEvent::Started {
+                    return ControlFlow::Continue(());
+                }
+                let id = platform.create_window(&options).expect("a window");
+                let [made] = windows()[..] else {
+                    panic!("one window");
+                };
+                let [name, frame, menu] = shown_as(made);
+                assert_eq!(name, title);
+                assert!(frame.contains(size), "{frame}");
+                assert_eq!(menu, title);
+                told.set(true);
+                platform.close_window(id);
+                ControlFlow::Break(())
+            }))
+            .expect("run");
+        assert!(seen.get());
+    }
+
+    fn named() {
+        let mut options = WindowOptions::new();
+        options.title = "Hello".into();
+        options.size = Some(Size::new(320.0, 200.0));
+        is_shown_as(options, "Hello", "{320, 200}");
+    }
+
+    fn unnamed() {
+        is_shown_as(WindowOptions::new(), "mikui", "{1280, 720}");
     }
 
     fn can_be_seen(window: Id) -> bool {

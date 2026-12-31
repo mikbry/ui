@@ -6,9 +6,10 @@
 //! An event loop is made once in a process, and some systems want it on the
 //! main thread, so each case runs in a child process of this binary, once for
 //! each window. An argument runs only the cases whose names contain it. On
-//! Linux this needs a display, and every system needs a GPU adapter. Without
-//! them the test says that it was skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes
-//! that a failure.
+//! Linux this needs a display, and every system needs a GPU adapter; on macOS
+//! AppKit needs a GUI session. Without them the test says that it was skipped,
+//! and `MIKUI_REQUIRE_DISPLAY=1` makes that a failure. The AppKit window is
+//! opened as a program opens it, without `MIKUI_APPKIT`.
 
 #[cfg(all(
     mikui_renderer = "graphics",
@@ -84,8 +85,14 @@ mod cases {
         #[cfg(target_os = "macos")]
         "appkit",
     ];
-    /// The exit code of a case whose window drew nothing.
+    /// The exit code of a case that this machine cannot run.
     const SKIPPED: i32 = 3;
+    /// The exit code of a case whose AppKit window drew nothing in time.
+    #[cfg(target_os = "macos")]
+    const NO_FRAME: i32 = 4;
+    /// The child that says whether this machine can draw.
+    #[cfg(target_os = "macos")]
+    const PROBE: &str = "probe";
     /// How long the AppKit window has for its first frame.
     #[cfg(target_os = "macos")]
     const FIRST_FRAME: Duration = Duration::from_secs(20);
@@ -94,6 +101,14 @@ mod cases {
 
     const CASES: &[(&str, fn())] = &[
         ("state_a_view_a_row_a_resource_and_a_task", parts),
+        ("the_counter_of_the_adr_runs", counter),
+        ("the_live_table_of_the_adr_follows_its_thread", quotes),
+        ("two_windows_are_refused_and_none_opens", two_windows),
+        ("a_program_without_a_view_opens_draws_and_closes", no_view),
+        #[cfg(target_os = "macos")]
+        ("a_dark_appearance_reaches_the_window", dark),
+        #[cfg(target_os = "macos")]
+        ("a_light_appearance_reaches_the_window", light),
         #[cfg(target_os = "macos")]
         ("a_held_press_outlives_a_change_of_key_window", held),
         ("a_remote_update_wakes_a_sleeping_window", remote),
@@ -112,6 +127,10 @@ mod cases {
 
     pub fn main() {
         if let Ok(name) = std::env::var(CASE) {
+            #[cfg(target_os = "macos")]
+            if name == PROBE {
+                probe();
+            }
             let (_, case) = CASES
                 .iter()
                 .find(|(known, _)| *known == name)
@@ -143,6 +162,10 @@ mod cases {
                 };
                 (label, name, window)
             })
+            // Only the AppKit window says which theme it has.
+            .filter(|(_, name, window)| {
+                *window == "appkit" || !name.ends_with("reaches_the_window")
+            })
             .filter(|(label, ..)| {
                 wanted.is_empty() || wanted.iter().any(|part| label.contains(part))
             })
@@ -168,7 +191,9 @@ mod cases {
         command
             .env(CASE, name)
             .env(WINDOW, window)
-            .env_remove("HEADLESS");
+            .env_remove("HEADLESS")
+            // The AppKit window is the default.
+            .env_remove("MIKUI_APPKIT");
         if window == "winit" {
             // macOS opens the winit window only when asked.
             command.env("MIKUI_APPKIT", "winit");
@@ -178,7 +203,17 @@ mod cases {
         loop {
             if let Some(status) = child.try_wait().expect("the child's status") {
                 if status.code() == Some(SKIPPED) {
-                    println!("test {label} ... skipped, the window draws nothing");
+                    println!("test {label} ... skipped, this machine cannot run it");
+                    return !required();
+                }
+                #[cfg(target_os = "macos")]
+                if status.code() == Some(NO_FRAME) {
+                    // A first redraw that got lost must not pass as a skip.
+                    if can_draw() {
+                        println!("test {label} ... FAILED: no frame, and this machine draws");
+                        return false;
+                    }
+                    println!("test {label} ... skipped, this machine draws nothing");
                     return !required();
                 }
                 if status.success() {
@@ -197,6 +232,64 @@ mod cases {
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Whether this machine draws into an AppKit window at all, asked of a
+    /// process of its own without the application's code.
+    #[cfg(target_os = "macos")]
+    fn can_draw() -> bool {
+        let status = Command::new(std::env::current_exe().expect("this binary"))
+            .env(CASE, PROBE)
+            .status()
+            .expect("a child process");
+        match status.code() {
+            Some(0) => true,
+            Some(SKIPPED) => false,
+            _ => panic!("the probe failed: {status}"),
+        }
+    }
+
+    /// Draw one empty frame into a window, and exit with what came of it.
+    #[cfg(target_os = "macos")]
+    fn probe() -> ! {
+        use mikui_graphics::prelude::{Scene, Size};
+        use mikui_graphics::render::AppKitRenderer;
+        use mikui_graphics::{RenderOutcome, WgpuApp};
+        use mikui_native::appkit::{AppKitApplication, AppKitEvent};
+
+        let Ok(application) = AppKitApplication::launch() else {
+            std::process::exit(SKIPPED);
+        };
+        let window = AppKitWindow::new("probe", [120.0; 2], [320.0, 200.0]);
+        window.show();
+        window.__debug_assume_shown();
+        report_visible(&window);
+        let app = WgpuApp::new(Scene::new(Size::new(320.0, 200.0)));
+        let mut renderer = None;
+        let deadline = Instant::now() + FIRST_FRAME;
+        window.wake_after(Duration::from_millis(100));
+        application.run(&window, |event| {
+            if !matches!(event, AppKitEvent::BeforeWaiting) {
+                return;
+            }
+            if renderer.is_none() {
+                renderer = AppKitRenderer::for_appkit(&window).ok();
+            }
+            let drawn = renderer.as_mut().is_some_and(|renderer| {
+                matches!(
+                    renderer.render(app.scene(), app.text_system().as_ref()),
+                    Ok(RenderOutcome::Drawn)
+                )
+            });
+            if drawn {
+                std::process::exit(0);
+            }
+            if Instant::now() >= deadline {
+                std::process::exit(SKIPPED);
+            }
+            window.wake_after(Duration::from_millis(100));
+        });
+        std::process::exit(SKIPPED);
     }
 
     /// What a user does to the window.
@@ -524,6 +617,7 @@ mod cases {
         total: usize,
         done: Rc<Cell<usize>>,
         since: Instant,
+        closed: bool,
     }
 
     impl Run {
@@ -544,6 +638,7 @@ mod cases {
             }
             let mut window = Window { context, host };
             let Some(step) = self.steps.peek_mut() else {
+                self.close(&mut window);
                 return;
             };
             let then = step(&mut window);
@@ -563,7 +658,7 @@ mod cases {
                     self.done.set(self.done.get() + 1);
                     self.since = Instant::now();
                     if self.steps.peek().is_none() {
-                        window.host.send(Input::Close);
+                        self.close(&mut window);
                         return;
                     }
                 }
@@ -575,6 +670,25 @@ mod cases {
                     .context
                     .platform
                     .set_timer(Duration::from_millis(5), token);
+            }
+        }
+    }
+
+    impl Run {
+        /// Close the window once the steps are done. A layout needs no frame,
+        /// so an AppKit window is held until its first one.
+        fn close(&mut self, window: &mut Window<'_, '_>) {
+            #[cfg(target_os = "macos")]
+            if matches!(window.host, Host::AppKit { .. }) && window.host.frames() == 0 {
+                // The timer of the first frame ends the wait.
+                window
+                    .context
+                    .platform
+                    .set_timer(Duration::from_millis(5), AGAIN);
+                return;
+            }
+            if !std::mem::replace(&mut self.closed, true) {
+                window.host.send(Input::Close);
             }
         }
     }
@@ -598,7 +712,7 @@ mod cases {
                         context.platform.set_timer(FIRST_FRAME, DRAWN);
                     }
                     if *context.event == PlatformEvent::Timer(DRAWN) && app.frames() == 0 {
-                        std::process::exit(SKIPPED);
+                        std::process::exit(NO_FRAME);
                     }
                     let pointer = &pointer;
                     run.at(
@@ -609,10 +723,6 @@ mod cases {
                             pointer,
                         },
                     );
-                    // A layout needs no frame, so a case could end without one.
-                    if run.steps.peek().is_none() && app.frames() == 0 {
-                        std::process::exit(SKIPPED);
-                    }
                 });
             }
             other => panic!("no window is named {other}"),
@@ -629,17 +739,194 @@ mod cases {
             total,
             done: Rc::clone(&done),
             since: Instant::now(),
+            closed: false,
         });
         if let Err(error) = program() {
             let error = error.to_string();
             // The second is the AppKit window's, which starts at its first frame.
             let no_gpu = error.contains("failed to initialize renderer")
                 || error.contains("request_adapter failed");
-            assert!(no_gpu && !required(), "run: {error}");
+            // AppKit without a GUI session.
+            let no_session = error.contains("AppKit rejected regular activation policy");
+            assert!((no_gpu || no_session) && !required(), "run: {error}");
             println!("winit_state: skipped, {error}");
-            return;
+            // Not back to the case, which may count what did not happen.
+            std::process::exit(SKIPPED);
         }
         assert_eq!(done.get(), total, "not every step ran");
+    }
+
+    /// A step that does `act`, then waits for `new` to show, and for a frame
+    /// after the last event that still showed the old.
+    fn then_a_frame(
+        act: impl FnOnce(&mut Window<'_, '_>) + 'static,
+        new: impl Fn(&mut Window<'_, '_>) -> bool + 'static,
+    ) -> Step {
+        let (mut act, mut before) = (Some(act), 0);
+        until(move |window| {
+            if let Some(act) = act.take() {
+                before = window.host.frames();
+                act(window);
+                return false;
+            }
+            if !new(window) {
+                before = window.host.frames();
+                return false;
+            }
+            window.host.presented(before)
+        })
+    }
+
+    fn counter() {
+        mod program {
+            include!("adr_programs/counter.rs");
+
+            pub fn run() -> Result<(), MikuiError> {
+                main()
+            }
+        }
+
+        drive(
+            program::run,
+            vec![
+                until(|window| {
+                    let button = window.button("Add");
+                    window.shows("0") && window.laid_out(button) && window.host.presented(0)
+                }),
+                then_a_frame(
+                    |window| {
+                        let add = window.button("Add").expect("there");
+                        window.click(add, None);
+                    },
+                    |window| window.shows("1"),
+                ),
+            ],
+        );
+    }
+
+    fn quotes() {
+        mod program {
+            use std::sync::mpsc::{channel, Receiver, Sender};
+            use std::sync::Mutex;
+
+            static SNAPSHOTS: Mutex<Option<Receiver<Vec<Quote>>>> = Mutex::new(None);
+
+            fn read_quotes(within: std::time::Duration) -> Option<Vec<Quote>> {
+                let snapshots = SNAPSHOTS.lock().expect("one reader");
+                snapshots.as_ref()?.recv_timeout(within).ok()
+            }
+
+            include!("adr_programs/live_table.rs");
+
+            /// What makes the thread of the program read a price.
+            pub fn prices() -> Sender<f64> {
+                let (prices, asked) = channel::<f64>();
+                let (send, snapshots) = channel();
+                *SNAPSHOTS.lock().expect("unused") = Some(snapshots);
+                std::thread::spawn(move || {
+                    for price in asked {
+                        let quote = Quote {
+                            id: 1,
+                            symbol: "AAA".into(),
+                            price,
+                        };
+                        if send.send(vec![quote]).is_err() {
+                            return;
+                        }
+                    }
+                });
+                prices
+            }
+
+            pub fn run() -> Result<(), MikuiError> {
+                main()
+            }
+        }
+
+        let prices = program::prices();
+        let second = prices.clone();
+        drive(
+            program::run,
+            vec![
+                until(|window| window.host.presented(0)),
+                then_a_frame(
+                    move |_| prices.send(1.0).expect("read"),
+                    |window| window.shows("AAA") && window.shows("1.00"),
+                ),
+                then_a_frame(
+                    move |_| second.send(2.0).expect("read"),
+                    |window| window.shows("2.00"),
+                ),
+            ],
+        );
+    }
+
+    fn two_windows() {
+        mod program {
+            include!("adr_programs/two_windows.rs");
+
+            pub fn run() -> Result<(), MikuiError> {
+                main()
+            }
+        }
+
+        // A window that opened would call this.
+        let opened = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&opened);
+        observe(Run {
+            steps: vec![once(move |_| seen.set(true))].into_iter().peekable(),
+            total: 1,
+            done: Rc::default(),
+            since: Instant::now(),
+            closed: false,
+        });
+        let error = program::run().expect_err("two windows").to_string();
+        assert!(error.contains("exactly one window"), "{error}");
+        assert!(error.contains("has 2"), "{error}");
+        assert!(!opened.get(), "a window opened");
+    }
+
+    fn no_view() {
+        use mikui::prelude::*;
+
+        drive(
+            || mikui::run(Text::new("here")),
+            vec![until(|window| {
+                let text = window.find(|kind| matches!(kind, NodeKind::Text(_)));
+                window.shows("here") && window.laid_out(text) && window.host.presented(0)
+            })],
+        );
+    }
+
+    /// The appearance of a program reaches the app of its window.
+    #[cfg(target_os = "macos")]
+    fn pinned(mode: mikui_core::theme::ThemeMode, is_dark: bool) {
+        use mikui::prelude::*;
+
+        let program = move || {
+            Application::new()?
+                .appearance(mode)
+                .window(Window::new().child(Text::new("here")))
+                .run()
+        };
+        drive(
+            program,
+            vec![until(move |window| match &window.host {
+                Host::AppKit { app, .. } => app.frames() > 0 && app.is_dark() == is_dark,
+                #[cfg(feature = "macos-winit")]
+                Host::Winit(_) => unreachable!("run in the AppKit window only"),
+            })],
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn dark() {
+        pinned(mikui_core::theme::ThemeMode::Dark, true);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn light() {
+        pinned(mikui_core::theme::ThemeMode::Light, false);
     }
 
     fn parts() {
@@ -956,9 +1243,23 @@ mod cases {
         mod program {
             include!("adr_programs/user.rs");
 
+            use std::sync::mpsc::{channel, Receiver, Sender};
+            use std::sync::Mutex;
+
+            static ANSWERS: Mutex<Option<Receiver<()>>> = Mutex::new(None);
+
             fn fetch_user(id: i32, _: &Stop) -> Result<String, String> {
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                let answers = ANSWERS.lock().expect("one request");
+                let answered = answers.as_ref().expect("a case").recv();
+                answered.map_err(|error| error.to_string())?;
                 Ok(format!("user {id}"))
+            }
+
+            /// What answers the request.
+            pub fn answers() -> Sender<()> {
+                let (answer, answers) = channel();
+                *ANSWERS.lock().expect("unused") = Some(answers);
+                answer
             }
 
             pub fn run() -> Result<(), MikuiError> {
@@ -966,11 +1267,15 @@ mod cases {
             }
         }
 
+        let answer = program::answers();
         drive(
             program::run,
             vec![
-                until(|window| window.shows("Loading")),
-                until(|window| window.shows("user 1") && !window.shows("Loading")),
+                until(|window| window.shows("Loading") && window.host.presented(0)),
+                then_a_frame(
+                    move |_| answer.send(()).expect("waiting"),
+                    |window| window.shows("user 1") && !window.shows("Loading"),
+                ),
             ],
         );
     }

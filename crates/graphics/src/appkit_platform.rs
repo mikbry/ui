@@ -314,9 +314,6 @@ impl Platform for AppKitPlatform {
         let application = AppKitApplication::launch()
             .map_err(|error| PlatformError::Failed(error.to_string()))?;
         let _ = self.state.signal.set(application.wake_handle());
-        let quit = MenuItem::new(QUIT, "Quit")
-            .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
-        install_menu_bar(&MenuBar::new().menu(mikui_native::Menu::new(TITLE).item(quit)));
         let mut driver = Driver {
             state: &mut self.state,
             app,
@@ -431,6 +428,10 @@ impl Platform for Running<'_> {
             defaults.chrome,
         )));
         self.state.created = true;
+        // The menu is named as the window is.
+        let quit = MenuItem::new(QUIT, "Quit")
+            .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
+        install_menu_bar(&MenuBar::new().menu(mikui_native::Menu::new(title).item(quit)));
         let id = WindowId::new(1);
         self.state.shared.borrow_mut().windows.push((id, window));
         Ok(id)

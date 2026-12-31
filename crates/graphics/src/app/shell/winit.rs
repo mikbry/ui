@@ -167,34 +167,7 @@ impl Shell<WinitHost> {
 
 /// Run `application`, which has one window, on winit. With `HEADLESS` set,
 /// its content is laid out once and no window opens.
-///
-/// # Errors
-///
-/// The application has no window or several, the event loop, the window or the
-/// renderer fails, or a component type is not registered. Several windows are
-/// created before they are refused.
-pub fn run_application(application: Application) -> Result<(), MikuiError> {
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    if super::appkit_run_observed() {
-        return super::run_observed(application);
-    }
-    run_on_winit(application, None)
-}
-
-/// [`run_application`] with `host`'s clipboard. Without a host the clipboard
-/// shortcuts do nothing.
-///
-/// # Errors
-///
-/// As [`run_application`].
-pub fn run_application_with_host(
-    application: Application,
-    host: Rc<dyn PlatformHost>,
-) -> Result<(), MikuiError> {
-    run_on_winit(application, Some(host))
-}
-
-fn run_on_winit(
+pub(super) fn run_on_winit(
     application: Application,
     host: Option<Rc<dyn PlatformHost>>,
 ) -> Result<(), MikuiError> {
@@ -289,7 +262,7 @@ thread_local! {
     static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
 }
 
-/// Hide the window of the next [`run_application`] on this thread, and let
+/// Hide the window of the next [`run_application`](crate::run_application) on this thread, and let
 /// `observe` see each event after the host has handled it, for tests.
 #[doc(hidden)]
 pub fn __debug_observe_next_run(
@@ -302,7 +275,7 @@ thread_local! {
     static MEASURE: RefCell<Option<Measure>> = const { RefCell::new(None) };
 }
 
-/// Time each event of the next [`run_application`] on this thread. The window
+/// Time each event of the next [`run_application`](crate::run_application) on this thread. The window
 /// is shown as usual. The input `measure` returns is delivered next.
 #[doc(hidden)]
 pub fn __debug_measure_next_run(measure: impl FnMut(&Delivered) -> Option<DebugInput> + 'static) {
@@ -313,7 +286,7 @@ thread_local! {
     static BACKENDS: Cell<Option<wgpu::Backends>> = const { Cell::new(None) };
 }
 
-/// Draw the next [`run_application`] on this thread with these backends only,
+/// Draw the next [`run_application`](crate::run_application) on this thread with these backends only,
 /// for tests.
 #[doc(hidden)]
 pub fn __debug_backends_of_next_run(backends: wgpu::Backends) {

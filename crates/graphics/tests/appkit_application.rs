@@ -131,6 +131,22 @@ mod cases {
         ("a_cut_that_ends_later_deletes_the_selection", late_cut),
         ("a_paste_that_ends_later_arrives_in_the_field", late_paste),
         (
+            "a_paste_that_is_ready_before_a_key_arrives_ahead_of_it",
+            late_paste_before_a_key,
+        ),
+        (
+            "queued_motion_and_a_ready_paste_both_go_before_a_key",
+            late_paste_behind_motion,
+        ),
+        (
+            "a_press_that_waits_with_a_paste_is_not_dropped",
+            late_paste_with_a_press,
+        ),
+        (
+            "a_paste_that_ends_during_a_retry_has_its_own_retry",
+            late_paste_retried,
+        ),
+        (
             "a_paste_that_ends_after_the_focus_moved_changes_nothing",
             late_paste_elsewhere,
         ),
@@ -1595,6 +1611,208 @@ mod cases {
         assert!(done.get());
     }
 
+    /// The type of the event AppKit took from its queue last.
+    fn current_event_type() -> usize {
+        // SAFETY: AppKit's names and classes, used on the main thread.
+        unsafe {
+            let class = objc_getClass(c"NSApplication".as_ptr());
+            let app: Id = query(class, c"sharedApplication");
+            let event: Id = query(app, c"currentEvent");
+            if event.is_null() {
+                0
+            } else {
+                query(event, c"type")
+            }
+        }
+    }
+
+    fn late_paste_before_a_key() {
+        paste_and_type(false);
+    }
+
+    fn late_paste_behind_motion() {
+        paste_and_type(true);
+    }
+
+    /// Select all of a field, paste, and have the answer ready when a key is
+    /// next in AppKit's queue; with `motion`, while a motion of the pointer is
+    /// captured and not yet applied.
+    fn paste_and_type(motion: bool) {
+        const FOCUSED: TimerToken = TimerToken::new(102);
+        const SELECTED: TimerToken = TimerToken::new(103);
+        const ASKED: TimerToken = TimerToken::new(104);
+        const MOUSE_MOVED: usize = 5;
+        let application = Application::new();
+        let text = application.state(String::from("hello"));
+        let application = application.window(Window::new().view(move |_| {
+            TextField::new("")
+                .value(text.get())
+                .on_change(move |new| text.set(new))
+        }));
+        let clipboard = Rc::new(LateClipboard::default());
+        let host = Rc::clone(&clipboard);
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut armed = false;
+        run_hosted(application, Some(clipboard), true, move |seen| {
+            if seen.timer(ACT) {
+                seen.click("TextField");
+                seen.after(SETTLE, FOCUSED);
+            } else if seen.timer(FOCUSED) {
+                command_key(seen.window, 0, c"a");
+                seen.after(SETTLE, SELECTED);
+            } else if seen.timer(SELECTED) {
+                command_key(seen.window, 9, c"v");
+                seen.after(SETTLE + BETWEEN_BLINKS, ASKED);
+            } else if seen.timer(ASKED) {
+                assert_eq!(field_values(seen), ["hello"], "before the answer");
+                if motion {
+                    armed = true;
+                    seen.window.__debug_post_mouse(MOUSE_MOVED, 1.0, 1.0);
+                } else {
+                    let host = Rc::clone(&host);
+                    let window = ptr::from_ref(seen.window);
+                    outside_the_turn(move || {
+                        host.answer();
+                        // SAFETY: the window of the run, which is open.
+                        unsafe { &*window }.__debug_post_key(11, "b");
+                    });
+                }
+                seen.after(SETTLE, CHECK);
+            } else if armed
+                && matches!(seen.context.event, PlatformEvent::Native(_))
+                && current_event_type() == MOUSE_MOVED
+            {
+                armed = false;
+                host.answer();
+                seen.window.__debug_post_key(11, "b");
+            } else if seen.timer(CHECK) {
+                assert!(!armed, "the motion arrived");
+                assert_eq!(field_values(seen), ["pastedb"]);
+                assert_eq!(native_document(seen.window), "pastedb");
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    /// An assistive technology presses a button in the event in which the
+    /// answer of a paste is ready. The press takes the focus from the field.
+    fn late_paste_with_a_press() {
+        const FOCUSED: TimerToken = TimerToken::new(102);
+        const ASKED: TimerToken = TimerToken::new(103);
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let application = application.window(Window::new().view(move |_| {
+            View::new().child(TextField::new("").value("first")).child(
+                Button::new(format!("count {}", count.get()))
+                    .on_press(move || count.update(|count| *count += 1)),
+            )
+        }));
+        let clipboard = Rc::new(LateClipboard::default());
+        let host = Rc::clone(&clipboard);
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut armed = false;
+        run_hosted(application, Some(clipboard), true, move |seen| {
+            if seen.timer(ACT) {
+                seen.click("TextField");
+                seen.after(SETTLE, FOCUSED);
+            } else if seen.timer(FOCUSED) {
+                command_key(seen.window, 9, c"v");
+                seen.after(SETTLE + BETWEEN_BLINKS, ASKED);
+            } else if seen.timer(ASKED) {
+                armed = true;
+                let id = seen.context.shared.window_ids()[0];
+                seen.context.platform.request_redraw(id);
+            } else if armed && matches!(seen.context.event, PlatformEvent::Redraw(_)) {
+                armed = false;
+                let root = seen.window.content_view().as_raw().as_ptr();
+                let button = ax::find(root, "count 0").expect("the button");
+                host.answer();
+                assert!(button.press(), "the element took the press");
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                assert!(seen.shows("count 1"), "the press");
+                // The focus left the field before the answer was applied.
+                assert_eq!(field_values(seen), ["first"]);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    /// Whether `log`, of redraws `R` and ticks `T`, starts with two attempts: the
+    /// retry that was waiting, and one for the change. On a slow machine a tick
+    /// is due between them, and adds its own frame and retry to the second.
+    fn two_attempts(log: &str) -> bool {
+        let mut frames = log.split('T').map(str::len).skip_while(|count| *count == 0);
+        match frames.next() {
+            Some(2) => true,
+            Some(1) => frames.next() == Some(3),
+            _ => false,
+        }
+    }
+
+    /// A paste is answered while a refused frame waits for its retry, which is
+    /// refused too: the pasted text gets an attempt of its own.
+    fn late_paste_retried() {
+        const FOCUSED: TimerToken = TimerToken::new(102);
+        const ASKED: TimerToken = TimerToken::new(103);
+        const UNCOVER: TimerToken = TimerToken::new(104);
+        let application = Application::new().window(Window::new().child(TextField::new("")));
+        let clipboard = Rc::new(LateClipboard::default());
+        let host = Rc::clone(&clipboard);
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        // As in `retried_change`, from the answer on.
+        let mut log = None::<String>;
+        let mut armed = false;
+        run_hosted(application, Some(clipboard), true, move |seen| {
+            let redraw = matches!(seen.context.event, PlatformEvent::Redraw(_));
+            if let Some(log) = &mut log {
+                if redraw {
+                    log.push('R');
+                } else if seen.timer(TICK) {
+                    log.push('T');
+                }
+            }
+            if armed && redraw {
+                armed = false;
+                host.answer();
+                log = Some(String::new());
+                seen.after(SETTLE, UNCOVER);
+            }
+            if seen.timer(ACT) {
+                seen.click("TextField");
+                seen.after(SETTLE, FOCUSED);
+            } else if seen.timer(FOCUSED) {
+                command_key(seen.window, 9, c"v");
+                seen.after(SETTLE + BETWEEN_BLINKS, ASKED);
+            } else if seen.timer(ASKED) {
+                COVERED.set(true);
+                armed = true;
+                let id = seen.context.shared.window_ids()[0];
+                seen.context.platform.request_redraw(id);
+            } else if seen.timer(UNCOVER) {
+                let log = log.clone().expect("answered");
+                // The retry that was waiting, and one for the paste.
+                assert!(two_attempts(&log), "{log:.40}");
+                assert_eq!(field_values(seen), ["pasted"]);
+                COVERED.set(false);
+                let id = seen.context.shared.window_ids()[0];
+                seen.context.platform.request_redraw(id);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
     fn late_paste_elsewhere() {
         const FOCUSED: TimerToken = TimerToken::new(102);
         const ASKED: TimerToken = TimerToken::new(103);
@@ -2038,8 +2256,7 @@ mod cases {
             } else if seen.timer(UNCOVER) {
                 let log = log.clone().expect("changed");
                 // The retry that was waiting, and one for the change.
-                let first = log.split('T').find(|frames| !frames.is_empty());
-                assert_eq!(first, Some("RR"), "{log:.40}");
+                assert!(two_attempts(&log), "{log:.40}");
                 COVERED.set(false);
                 seen.context.platform.request_redraw(id);
                 seen.after(SETTLE, CHECK);

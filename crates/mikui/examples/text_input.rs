@@ -1,8 +1,9 @@
 //! Two text fields and a button in a window, to try typing, an input method
 //! and resizing.
 //!
-//! On macOS, `MIKUI_APPKIT=winit cargo run -p mikui --example text_input
-//! --no-default-features --features wgpu,macos-winit` runs it on winit.
+//! `cargo run -p mikui --example text_input` opens the default window. On
+//! macOS, `MIKUI_APPKIT=winit cargo run -p mikui --example text_input
+//! --features macos-winit` runs it on winit instead.
 
 use mikui::prelude::*;
 
