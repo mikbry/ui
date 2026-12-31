@@ -962,22 +962,13 @@ async function panels(page, label, shape) {
     await trigger('links', 'button: things');
     await page.press('Enter');
     await page.frames();
-    const found = [await page.focused()];
-    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
-      await page.press(key);
-      await page.frames();
-      found.push(await page.focused());
-      await page.inView();
-    }
+    for (const name of ['link: two', 'link: three']) await page.to(name, 'ArrowDown');
     const [, y] = await page.rect();
+    // The page takes the link to the upper edge. The panel follows the window,
+    // so the link before it shows too, and stays so.
     await page.place(y - 10, 0);
-    for (const key of ['ArrowUp', 'ArrowUp']) {
-      await page.press(key);
-      await page.frames();
-      found.push(await page.focused());
-      await page.inView();
-    }
-    console.log(`  links: ${found.join(' | ')}`);
+    await page.to('link: two', 'ArrowUp');
+    await page.inView();
   });
 }
 
