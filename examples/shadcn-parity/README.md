@@ -841,6 +841,14 @@ verify-invalid.mjs ink dark` fails: text on the dark theme's canvas is 2 to 5 %
 heavier than the reference's, as the coverage curve assumes a page of 23/255 and
 this one is 10/255.
 
+`node verify-button-mix.mjs <light|dark> <ltr|rtl>` compares a Button in a
+Field, a Button Group and an Input Group with the reference at rest, hover and
+keyboard focus: the pixels around it and its Input Group, and the label's colour,
+in the DOM and on the canvas. It leaves out the points that a disabled or invalid
+Input of a Field paints itself. Where the ring of an invalid or focused Button
+lies on its neighbour, the canvas is drawn directly. CI runs all four as
+blocking checks.
+
 `node verify-select.mjs` checks the viewer's pages. On the seven Select
 examples, at 320 and 840 px in light and dark, the DOM and WebGPU panes must
 have the reference pane's closed trigger and, after each step, its open list:

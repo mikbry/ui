@@ -56,6 +56,9 @@ export const MOTION_PARTS = {
   'motion-grouped-more': ['input-group-rtl', 'button-group-dark-direct'],
 };
 
+/** The themes and directions of `verify-button-mix.mjs`, each an entry here. */
+export const BUTTON_MIX = [['light', 'ltr'], ['light', 'rtl'], ['dark', 'ltr'], ['dark', 'rtl']];
+
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
 // One entry per component: all of them take about 3 minutes.
@@ -97,6 +100,9 @@ export const CHECKS = [
   check('breadcrumb', 11),
   check('bubble', 9),
   check('button-canvas', 16),
+  // The reference shows a hover only to a pointer. Measured on a developer
+  // machine, with room for a slower adapter.
+  ...BUTTON_MIX.map(([theme, dir]) => check(`button-mix-${theme}-${dir}`, 150, 'webgpu-pointer', 'verify-button-mix.mjs', [theme, dir])),
   check('button-group-places', 40),
   // It hovers and presses: a mouse, and no GPU.
   check('button-disabled-pointer', 30, 'viewer'),

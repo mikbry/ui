@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
-import { CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { BUTTON_MIX, CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
 
@@ -114,6 +114,13 @@ test('every part of the motion check is in one entry', () => {
   assert.deepEqual(Object.values(MOTION_PARTS).flat().sort(), names.sort());
   const entries = CHECKS.filter(entry => entry.script === 'verify-motion.mjs');
   assert.deepEqual(entries.map(entry => [entry.name, entry.args]), Object.entries(MOTION_PARTS));
+});
+
+test('the Buttons in a Field and in groups are compared in every theme and direction', () => {
+  const entries = CHECKS.filter(entry => entry.script === 'verify-button-mix.mjs');
+  assert.deepEqual(entries.map(entry => entry.args), BUTTON_MIX);
+  assert.deepEqual(BUTTON_MIX.map(args => args.join(' ')).sort(), ['dark ltr', 'dark rtl', 'light ltr', 'light rtl']);
+  for (const { env } of entries) assert.ok(ENVIRONMENTS[env].browser.CHROME_EXTRA_ARGS.includes('primaryHoverType=2'), env);
 });
 
 test('the message scroller refuses what would check nothing', () => {

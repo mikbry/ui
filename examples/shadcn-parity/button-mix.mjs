@@ -1,11 +1,12 @@
 // A Button inside a Field, a Button Group and an Input Group (the `data-mix`
 // specimens), at rest, hover and keyboard focus. The reference's pane is read in
 // the same run; the DOM and the canvas should show the same pixels around each
-// Button and each Input Group, and the same label colour. No script runs
-// `verifyMix` yet: differences remain.
+// Button and each Input Group, and the same label colour. `verify-button-mix.mjs`
+// runs it for one theme and direction.
 import { setTimeout as delay } from 'node:timers/promises';
-import { CANVAS_API, CANVAS_STILL } from './canvas-paint.mjs';
+import { CANVAS_API, CANVAS_PAINT, CANVAS_STILL } from './canvas-paint.mjs';
 import { evaluate, port, withPage } from './measure-input-text.mjs';
+import { over } from './measured/verify-canvas.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
 // Each channel of 255: translucent paints round differently on the canvas.
@@ -13,6 +14,8 @@ const PIXEL = 2;
 // Device pixels per CSS pixel. The canvas does not snap a box to whole pixels,
 // so at 1 a border between two of them is neither colour.
 const SCALE = 4;
+// How far a ring reaches.
+const REACH = 3;
 const PANES = {
   reference: query => `viewer-reference/index.html?component=button-specimens${query}`,
   dom: query => `mikui.html?component=button-specimens${query}`,
@@ -61,10 +64,12 @@ function domPane(cdp) {
         const box = element => { const { x, y, width, height } = element.getBoundingClientRect(); return [x, y, width, height]; };
         const own = ${specimen(at)};
         const group = own.querySelector('[data-slot=input-group]');
-        return { group: group && box(group), buttons: [...own.querySelectorAll('button')].map(button => {
+        const input = own.dataset.mix.startsWith('field-') && own.querySelector('input');
+        return { group: group && box(group), input: input && box(input), page: colour(getComputedStyle(document.body).backgroundColor), buttons: [...own.querySelectorAll('button')].map(button => {
           const style = getComputedStyle(button);
           const [r, g, b, a] = colour(style.color);
-          return { box: box(button), disabled: button.disabled, label: [r, g, b, a * Number(style.opacity)] };
+          const opacity = Number(style.opacity);
+          return { box: box(button), disabled: button.disabled, invalid: button.ariaInvalid === 'true', label: [r, g, b, a * opacity], opacity, fill: colour(style.backgroundColor) };
         }) };
       })()`);
     },
@@ -92,19 +97,18 @@ function domPane(cdp) {
 function canvasPane(cdp, counts) {
   const read = expression => evaluate(cdp, expression, { awaitPromise: true });
   const still = () => read(CANVAS_STILL);
-  const state = async () => {
+  const report = async name => {
     await still();
-    return read(`(async () => {
-      const api = ${CANVAS_API};
-      const at = document.querySelector('canvas').getBoundingClientRect();
-      return { x: at.x, y: at.y, buttons: JSON.parse(api.debug_buttons()), texts: JSON.parse(api.debug_texts()) };
-    })()`);
+    return read(`(async () => JSON.parse((${CANVAS_API}).${name}()))()`);
   };
   const first = at => counts.slice(0, at).reduce((a, b) => a + b, 0);
   return {
+    canvas: true,
     async look(at) {
       await move(cdp, 0, 0);
-      const { x, y, buttons, texts } = await state();
+      const buttons = await report('debug_buttons');
+      const texts = await report('debug_texts');
+      const [x, y] = await read(`(() => { const { x, y } = document.querySelector('canvas').getBoundingClientRect(); return [x, y]; })()`);
       const total = counts.reduce((a, b) => a + b, 0);
       if (buttons.length !== total) throw new Error(`the canvas shows ${buttons.length} Buttons for ${total}`);
       return { group: null, buttons: buttons.slice(first(at), first(at) + counts[at]).map(button => {
@@ -115,6 +119,7 @@ function canvasPane(cdp, counts) {
           box: [x + left, y + top, width, height],
           disabled: button.disabled,
           label: text ? [...text.color.slice(0, 3).map(v => Math.round(v * 255)), (text.layers ?? []).reduce((all, layer) => all * layer.opacity, text.color[3] * text.opacity)] : null,
+          alpha: text?.color[3],
         };
       }) };
     },
@@ -126,7 +131,7 @@ function canvasPane(cdp, counts) {
       await move(cdp, 0, 0);
       // The states are taken in order, so the next one is ahead.
       for (let i = 0; i < 40; i++) {
-        if ((await state()).buttons[first(at) + j].focused) return true;
+        if ((await report('debug_buttons'))[first(at) + j].focused) return true;
         await press(cdp, 'Tab', 9);
       }
       return false;
@@ -134,17 +139,31 @@ function canvasPane(cdp, counts) {
   };
 }
 
-// The pixel of each point, from one screenshot around them.
-async function pixels(cdp, points) {
+// The pixel of each point, from one picture around them: a screenshot, or what
+// the canvas drew, which a software adapter does not show on the screen.
+async function pixels(cdp, points, canvas) {
   const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
   const [x, y] = [Math.floor(Math.min(...xs)), Math.floor(Math.min(...ys))];
-  const clip = { x, y, width: Math.ceil(Math.max(...xs)) - x + 1, height: Math.ceil(Math.max(...ys)) - y + 1, scale: 1 };
-  const scroll = await evaluate(cdp, `[scrollX, scrollY]`);
-  const { data } = await cdp.send('Page.captureScreenshot', { clip: { ...clip, x: x + scroll[0], y: y + scroll[1] } });
+  const [width, height] = [Math.ceil(Math.max(...xs)) - x + 1, Math.ceil(Math.max(...ys)) - y + 1];
+  let image = `(await (async () => {
+    await window.messagePaintDone();
+    const image = await window.readMessagePaint(${x}, ${y}, ${width}, ${height});
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    context.putImageData(image, 0, 0);
+    return context;
+  })())`;
+  if (!canvas) {
+    const [sx, sy] = await evaluate(cdp, `[scrollX, scrollY]`);
+    const { data } = await cdp.send('Page.captureScreenshot', { clip: { x: x + sx, y: y + sy, width, height, scale: 1 } });
+    image = `(await (async () => {
+      const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return context;
+    })())`;
+  }
   return evaluate(cdp, `(async () => {
-    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
-    context.drawImage(bitmap, 0, 0);
+    const context = ${image};
     const at = (v, from) => Math.floor((v - from) * ${SCALE});
     return ${JSON.stringify(points)}.map(([px, py]) => [...context.getImageData(at(px, ${x}), at(py, ${y}), 1, 1).data.slice(0, 3)]);
   })()`, { awaitPromise: true });
@@ -161,9 +180,24 @@ const around = ([, , width, height]) => {
   };
 };
 
+// Whether a point is inside a box or within a ring's reach of it.
+const near = ([x, y], [left, top, width, height]) =>
+  x >= left - REACH && x <= left + width + REACH && y >= top - REACH && y <= top + height + REACH;
+
+const inside = ([x, y], [left, top, width, height]) => x >= left && x <= left + width && y >= top && y <= top + height;
+
+// Whether a point of `state` is on one Button under the ring of another: of an
+// invalid one, or of the one the keyboard is on, which a later hover leaves there.
+// The default canvas blends that in linear light, so the direct one is compared.
+function underRing(point, buttons, { state, j }) {
+  const focused = state === 'focus' ? j : state === 'hover' ? j - 1 : -1;
+  return buttons.some(({ box }) => inside(point, box))
+    && buttons.some(({ box, invalid }, i) => (invalid || i === focused) && !inside(point, box) && near(point, box));
+}
+
 // The points of a specimen, each from the box of its first Button: every
 // Button's own, and an Input Group's, whose place only the reference gives.
-function plan({ buttons, group }) {
+function plan({ buttons, group, input }) {
   const points = buttons.flatMap(({ box }, j) => Object.entries(around(box))
     .map(([name, [x, y]]) => ({ name: `Button ${j} ${name}`, button: j, x, y })));
   if (group) {
@@ -175,52 +209,87 @@ function plan({ buttons, group }) {
     };
     for (const [name, [x, y]] of Object.entries(spots)) points.push({ name: `group ${name}`, button: 0, x: left + x, y: top + y });
   }
-  return points;
+  const at = ({ button, x, y }) => [buttons[button].box[0] + x, buttons[button].box[1] + y];
+  // A disabled or invalid Input paints a fill or a ring of its own here, which
+  // ours does not paint as the reference does: not the Button's.
+  return input ? points.filter(point => !near(at(point), input)) : points;
 }
 
-// Every state of every specimen in one pane. `plans` comes from the reference.
-async function readPane(cdp, pane, count, plans) {
+// Every state of each specimen of `which` in one pane. `plans` comes from the
+// reference.
+async function readPane(cdp, pane, which, plans, faults, label) {
   const found = [], own = [];
-  for (let at = 0; at < count; at++) {
+  for (const at of which) {
     const rest = await pane.look(at);
-    own.push(plans?.[at] ?? plan(rest));
+    own[at] = plans?.[at] ?? plan(rest);
     const take = async (state, j) => {
-      const now = rest;
-      const points = own[at].map(({ button, x, y }) => [now.buttons[button].box[0] + x, now.buttons[button].box[1] + y]);
-      return { state, j, pixels: await pixels(cdp, points) };
+      const points = own[at].map(({ button, x, y }) => [rest.buttons[button].box[0] + x, rest.buttons[button].box[1] + y]);
+      return { state, j, pixels: await pixels(cdp, points, pane.canvas) };
     };
     const states = [await take('rest')];
     for (let j = 0; j < rest.buttons.length; j++) {
       await pane.hover(at, j, rest.buttons[j].box);
       states.push(await take('hover', j));
       if (await pane.focus(at, j)) states.push(await take('focus', j));
+      else if (!rest.buttons[j].disabled) faults.push(`${label} specimen ${at} Button ${j}: the keyboard does not reach it`);
     }
-    found.push({ buttons: rest.buttons, states });
+    found[at] = { page: rest.page, buttons: rest.buttons, states };
   }
   return { found, plans: own };
 }
 
-async function open(url, pane, then) {
+// The canvas states a faded text's colour as the reference's, or blended
+// beforehand with what lies under it, or moved by what its fill lost, as
+// `measured/verify-canvas.mjs` reads it.
+function sameLabel(want, mine, page, canvas) {
+  if (!mine.label) return false;
+  const [seen, wanted] = [mine.label[3], want.label[3]];
+  let expected = want.label.slice(0, 3), alpha = true;
+  if (canvas && want.disabled && wanted < 1) {
+    const paper = page.slice(0, 3).map(v => v / 255);
+    const fill = over([...want.fill.slice(0, 3).map(v => v / 255), want.fill[3]], paper);
+    if (seen === 1) {
+      const ink = over([...expected.map(v => v / 255), wanted / want.opacity], fill);
+      expected = over([...ink, want.opacity], paper).map(v => Math.round(v * 255));
+      alpha = false;
+    } else if (mine.alpha < 1) {
+      expected = expected.map((v, i) => Math.round(v - (1 - want.opacity) * 255 * (fill[i] - paper[i])));
+    }
+  }
+  return expected.every((v, i) => Math.abs(v - mine.label[i]) <= 1) && (!alpha || Math.abs(wanted - seen) <= 0.01);
+}
+
+async function open(url, pane, then, direct = false) {
   let result;
   await withPage(`${origin}/${url}`, async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 720, height: 1000, deviceScaleFactor: SCALE, mobile: false });
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     // The canvas takes the pixel ratio when it loads.
     await cdp.send('Page.enable');
+    if (pane === 'webgpu') {
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: CANVAS_PAINT.join(';') });
+    }
+    const before = await evaluate(cdp, 'performance.timeOrigin');
     await cdp.send('Page.reload');
-    await delay(500);
-    const ready = pane === 'webgpu' ? `document.documentElement.dataset.smoke === 'pass'` : `!!document.querySelector('[data-mix] button')`;
+    const ready = `performance.timeOrigin !== ${before} && ` + (pane === 'webgpu'
+      ? `document.documentElement.dataset.smoke === 'pass'` : `!!document.querySelector('[data-mix] button')`);
     for (const end = Date.now() + 90000; !(await evaluate(cdp, ready).catch(() => false)); await delay(100)) {
       if (Date.now() > end) throw new Error(`${url}: not ready`);
     }
-    await evaluate(cdp, `document.fonts.ready.then(() => new Promise(done => setTimeout(done, 500)))`, { awaitPromise: true });
+    await evaluate(cdp, `document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))`, { awaitPromise: true });
+    if (pane === 'webgpu') {
+      const readable = await evaluate(cdp, `(async () => (${CANVAS_API}).debug_uses_readable_srgb())()`, { awaitPromise: true });
+      if (readable === direct) throw new Error(`${url}: not drawn in the mode asked for`);
+    } else if (!(await evaluate(cdp, `matchMedia('(hover: hover)').matches`))) {
+      throw new Error(`${url}: the browser has no hover`);
+    }
     result = await then(cdp);
   }, { coldStart: true });
   return result;
 }
 
 // Adds what differs to `faults`; returns the number of values compared.
-function compare(at, names, reference, ours, faults) {
+function compare(at, names, reference, ours, faults, canvas) {
   let compared = 0;
   reference.found.forEach((theirs, s) => {
     const found = ours.found[s];
@@ -232,8 +301,7 @@ function compare(at, names, reference, ours, faults) {
       const size = box => box.slice(2).map(v => v.toFixed(1)).join('x');
       if (size(button.box) !== size(mine.box)) faults.push(`${here} Button ${j} size: ${size(button.box)} expected, ${size(mine.box)}`);
       if (button.disabled !== mine.disabled) faults.push(`${here} Button ${j} disabled: ${button.disabled} expected`);
-      const same = mine.label && button.label.every((v, i) => Math.abs(v - mine.label[i]) <= (i < 3 ? 1 : 0.01));
-      if (!same) faults.push(`${here} Button ${j} label colour: ${button.label} expected, ${mine.label}`);
+      if (!sameLabel(button, mine, theirs.page, canvas)) faults.push(`${here} Button ${j} label colour: ${button.label} expected, ${mine.label}`);
     });
     for (const state of theirs.states) {
       const name = `${here} ${state.state}${state.j === undefined ? '' : ` ${state.j}`}`;
@@ -254,27 +322,38 @@ function compare(at, names, reference, ours, faults) {
   return compared;
 }
 
-export async function verifyMix(faults) {
+export async function verifyMix(faults, theme, dir) {
   let compared = 0;
-  for (const theme of ['light', 'dark']) {
-    for (const lang of ['en', 'ar']) {
-      const query = `&theme=${theme}&lang=${lang}`;
-      const { names, counts, ...reference } = await open(PANES.reference(query), 'reference', async cdp => {
-        const [names, counts] = await evaluate(cdp, `[...document.querySelectorAll('[data-mix]')].reduce((all, own) => {
-          all[0].push(own.dataset.mix + ' ' + own.dataset.mixVariant);
-          all[1].push(own.querySelectorAll('button').length);
-          return all;
-        }, [[], []])`);
-        if (!names.length) throw new Error('no mix specimen on the reference');
-        return { names, counts, ...await readPane(cdp, domPane(cdp), names.length) };
-      });
-      // Both of ours at once: three browsers at most.
-      const [dom, webgpu] = await Promise.all(['dom', 'webgpu'].map(pane => open(PANES[pane](query), pane,
-        cdp => readPane(cdp, pane === 'dom' ? domPane(cdp) : canvasPane(cdp, counts), names.length, reference.plans))));
-      for (const [pane, ours] of [['dom', dom], ['webgpu', webgpu]]) {
-        compared += compare(`${theme} ${lang} ${pane}`, names, reference, ours, faults);
-      }
-    }
+  const query = `&theme=${theme}&lang=${dir === 'rtl' ? 'ar' : 'en'}`;
+  const { names, counts, ...reference } = await open(PANES.reference(query), 'reference', async cdp => {
+    const [names, counts] = await evaluate(cdp, `[...document.querySelectorAll('[data-mix]')].reduce((all, own) => {
+      all[0].push(own.dataset.mix + ' ' + own.dataset.mixVariant);
+      all[1].push(own.querySelectorAll('button').length);
+      return all;
+    }, [[], []])`);
+    if (!names.length) throw new Error('no mix specimen on the reference');
+    return { names, counts, ...await readPane(cdp, domPane(cdp), [...names.keys()], null, faults, 'reference') };
+  });
+  const all = [...names.keys()];
+  const seams = all.filter(at => counts[at] > 1);
+  if (!seams.length) throw new Error('no specimen where two Buttons meet');
+  const read = (pane, which, mode = '') => open(PANES[pane](query) + mode, pane,
+    cdp => readPane(cdp, pane === 'dom' ? domPane(cdp) : canvasPane(cdp, counts), which, reference.plans, faults, pane + mode),
+    mode !== '');
+  // All of ours at once: three browsers at most.
+  const [dom, webgpu, direct] = await Promise.all([
+    read('dom', all), read('webgpu', all), read('webgpu', seams, '&canvasRenderMode=direct'),
+  ]);
+  for (const at of seams) {
+    const { buttons } = reference.found[at];
+    webgpu.found[at].states.forEach((state, n) => reference.plans[at].forEach(({ button, x, y }, p) => {
+      const point = [buttons[button].box[0] + x, buttons[button].box[1] + y];
+      if (underRing(point, buttons, state)) state.pixels[p] = direct.found[at].states[n]?.pixels[p] ?? state.pixels[p];
+    }));
+    if (direct.found[at].states.length !== webgpu.found[at].states.length) faults.push(`${names[at]}: the direct canvas misses a state`);
+  }
+  for (const [pane, ours] of [['dom', dom], ['webgpu', webgpu]]) {
+    compared += compare(`${theme} ${dir} ${pane}`, names, reference, ours, faults, pane === 'webgpu');
   }
   return compared;
 }
