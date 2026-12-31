@@ -145,6 +145,11 @@ ordered-float = { version = ">=5.3, <5.5", default-features = false }
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "macos", target_os = "windows")))'.dependencies]
 pollster = { workspace = true, optional = true }
 
+# winit refuses to build for Android without a kind of activity. This one needs
+# no Java; it has no input method, so text input will need `GameActivity`.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, optional = true, features = ["android-native-activity"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 mikui-a11y = { version = "0.10.0", path = "../a11y", optional = true }
 # A round trip on winit's own connection, between two input method sessions.

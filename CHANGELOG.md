@@ -128,6 +128,7 @@ breaking changes can land on minor bumps).
 - **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
+- `mikui` compiles for Android, and CI compiles it for iOS and Android in every pull request (#1477). It does not run on a phone yet.
 - **`mikui` exports `parse_svg` and `SvgError` (#1435),** at `mikui::` and in the prelude, with every renderer and on wasm32. An application that depends on `mikui` only can turn SVG text into the document of `Button::icon` and `Icon::from_document`. The parser takes the same limited subset of SVG as before.
 - **The crates are ready for crates.io (#1445).** The 15 crates of the library have their description, README, licence files and package contents, and depend on each other by version. The bindings, the tool crates and the examples are not published. Both licence texts are in the repository: `LICENSE-MIT` (was `LICENSE`) and `LICENSE-APACHE`. The crates with style values of shadcn/ui carry its MIT licence.
 - **[The public names](docs/public-names.md) of `mikui` (#1445):** which names 0.11.x keeps, which may change and what is not exported. CI compares the lists with the crate.
