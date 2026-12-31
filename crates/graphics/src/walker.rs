@@ -6493,12 +6493,6 @@ fn render_view(
         |(fill, _)| fill,
     );
 
-    // A View paints no directional border yet; a card's footer has its top
-    // line, on its own fill.
-    if card_footer(node) {
-        render_text_borders(ctx, style, rect);
-    }
-
     if group {
         if let Some(background) = input_group::chrome(ctx, node, rect) {
             ctx.current_background = background;
