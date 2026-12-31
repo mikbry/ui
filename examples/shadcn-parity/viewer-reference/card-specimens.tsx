@@ -1,6 +1,7 @@
-// Every combination of the Card's surface and of its header, for ../measured.
-// It is not an example: no viewer list names it.
+// Every combination of the Card for ../measured, and one Card that the positions
+// script sizes. It is not an example: no viewer list names it.
 import { DirectionProvider } from "@base-ui/react/direction-provider"
+import type { ReactNode } from "react"
 
 import {
   Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
@@ -8,47 +9,74 @@ import {
 
 const sizes = ["default", "sm"] as const
 const flags = [false, true]
-const surfaces = sizes.flatMap(size => flags.flatMap(footer => flags.flatMap(cover =>
-  flags.map(edge => ({ size, footer, cover, edge })))))
-const headers = sizes.flatMap(size => flags.flatMap(action => flags.map(description =>
-  ({ size, action, description }))))
+const specimens = sizes.flatMap(size => flags.flatMap(footer => flags.flatMap(cover =>
+  flags.flatMap(action => flags.map(description => ({ size, footer, cover, action, description }))))))
 
-export function CardSpecimens() {
+const descriptions: Record<string, string> = {
+  short: "Description",
+  long: "A description long enough to wrap onto a second line, both in the wide Card and in the narrow one.",
+}
+
+function Directed({ children }: { children: ReactNode }) {
   const dir = (new URLSearchParams(location.search).get("lang") ?? "en") !== "en" ? "rtl" : "ltr"
   return (
     <DirectionProvider direction={dir}>
-      <div dir={dir} className="grid grid-cols-4 items-start gap-12 p-12">
-        {surfaces.map(({ size, footer, cover, edge }) => (
-          <div key={`${size}-${footer}-${cover}-${edge}`} data-specimen="surface" data-specimen-size={size}
-            data-specimen-footer={footer} data-specimen-cover={cover} data-specimen-edge={edge}>
-            <Card size={size}>
-              {/* The first child, so that the component's own cover rules apply. */}
-              {cover && <img src="../assets/shadcn1.png" alt="" className="h-24 w-full object-cover" />}
-              {edge ? (
-                // Edge to edge is the caller's markup, as in the edge-to-edge example.
-                <CardContent className="-mb-(--card-spacing)">
-                  <div data-specimen-bleed="" className="-mx-(--card-spacing) border-t bg-muted/50 px-(--card-spacing) py-4">
-                    Content
-                  </div>
-                </CardContent>
-              ) : <CardContent>Content</CardContent>}
-              {footer && <CardFooter>Footer</CardFooter>}
-            </Card>
-          </div>
-        ))}
-        {headers.map(({ size, action, description }) => (
-          <div key={`${size}-${action}-${description}`} data-specimen="header" data-specimen-size={size}
+      <div dir={dir}>{children}</div>
+    </DirectionProvider>
+  )
+}
+
+type Props = {
+  size: "default" | "sm"
+  footer: boolean
+  cover?: boolean
+  action: boolean
+  description?: string
+}
+
+function Specimen({ size, footer, cover, action, description }: Props) {
+  return (
+    <Card size={size}>
+      {/* The first child, so that the component's own cover rules apply. */}
+      {cover && <img src="../assets/shadcn1.png" alt="" style={{ width: "100%", height: 96, objectFit: "cover" }} />}
+      <CardHeader>
+        <CardTitle>Title</CardTitle>
+        {description && <CardDescription>{description}</CardDescription>}
+        {action && <CardAction>Action</CardAction>}
+      </CardHeader>
+      <CardContent>Content</CardContent>
+      {footer && <CardFooter>Footer</CardFooter>}
+    </Card>
+  )
+}
+
+// Laid out inline: the reference's style sheet only has the classes its own
+// components and examples use.
+export function CardSpecimens() {
+  return (
+    <Directed>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 48, padding: 48 }}>
+        {specimens.map(({ size, footer, cover, action, description }) => (
+          <div key={`${size}-${footer}-${cover}-${action}-${description}`} style={{ width: 320 }}
+            data-specimen-size={size} data-specimen-footer={footer} data-specimen-cover={cover}
             data-specimen-action={action} data-specimen-description={description}>
-            <Card size={size}>
-              <CardHeader>
-                <CardTitle>Title</CardTitle>
-                {description && <CardDescription>Description</CardDescription>}
-                {action && <CardAction>Action</CardAction>}
-              </CardHeader>
-            </Card>
+            <Specimen size={size} footer={footer} cover={cover} action={action}
+              description={description ? descriptions.short : undefined} />
           </div>
         ))}
       </div>
-    </DirectionProvider>
+    </Directed>
+  )
+}
+
+export function CardPlaced() {
+  const query = new URLSearchParams(location.search)
+  return (
+    <Directed>
+      <div data-placed style={{ position: "fixed", top: 100, left: 400, width: Number(query.get("width") ?? 384) }}>
+        <Specimen size={query.get("size") === "sm" ? "sm" : "default"} action={query.get("action") === "true"}
+          footer={query.get("footer") === "true"} description={descriptions[query.get("description") ?? "none"]} />
+      </div>
+    </Directed>
   )
 }
