@@ -213,6 +213,7 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- **A disabled Button keeps its look at rest under the pointer and while pressed in the DOM (#1369).**
 - **An action in an Input Group moves as the reference's in the DOM (#1369):** every property in 150 ms with its easing, the border and label included.
 - **A ghost action in an Input Group has the reference's border in the DOM (#1369):** one transparent pixel that the fill stops inside, and that shows the focus.
 - **The fill of an action in an Input Group stops inside its border on the canvas and in native windows (#1369),** as a Button alone: it was a pixel larger on each side.

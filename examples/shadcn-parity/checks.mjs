@@ -98,6 +98,8 @@ export const CHECKS = [
   check('bubble', 9),
   check('button-canvas', 16),
   check('button-group-places', 40),
+  // It hovers and presses: a mouse, and no GPU.
+  check('button-disabled-pointer', 30, 'viewer'),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.
