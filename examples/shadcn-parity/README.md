@@ -902,6 +902,21 @@ variant, and `tabs-icon` the size of an icon. On the specimens page each list
 has one trigger with a tab stop of its own, so that the Tab key reaches it
 whether it is selected or not.
 
+The page `tabs-placed` holds one Tabs in a fixed place, between two stops; its
+address sets the variant, orientation, tabs, selection, disabled tabs, panels,
+box and content. `tabs-positions.json` has the boxes of its root, list,
+triggers and visible panel. The underline is not in it: it follows from the
+trigger's box and the measured insets, which start inside the 1 px border. In a
+horizontal list it is as wide as the trigger less 2 px, 2 px high, 2 px below
+it. In a vertical one it is as high as the trigger less 2 px, 2 px wide, 1 px
+off its end side.
+
+`node verify-tabs-behaviour.mjs reference` prints the selection, focus, ring,
+tab stops, panels and ARIA of the reference after each step of keys, mouse and
+touch, and fails if a second run differs. The reference's `Tabs` does not hand
+`orientation` to its primitive: its vertical list takes the arrows of a
+horizontal one and has no `aria-orientation`.
+
 ### Slider
 
 The core `Slider` is built from the reference's parts, and the layout engine

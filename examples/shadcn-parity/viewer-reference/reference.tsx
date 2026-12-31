@@ -94,6 +94,7 @@ import spinnerRows from "../viewer-spinner-rows.json"
 import { switchExamples } from "./switch-examples"
 import { SwitchSpecimens } from "./switch-specimens"
 import { TabsSpecimens } from "./tabs-specimens"
+import { TabsPlaced } from "./tabs-placed"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -367,6 +368,7 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["slider-specimens", <SliderSpecimens />],
   ["slider-placed", <SliderPlaced />],
   ["tabs-specimens", <TabsSpecimens />],
+  ["tabs-placed", <TabsPlaced />],
 ])
 
 function Reference({ children }: { children: ReactNode }) {
