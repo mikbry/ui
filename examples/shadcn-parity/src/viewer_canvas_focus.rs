@@ -1,10 +1,17 @@
 //! The page of `verify-canvas-focus.mjs`: controls far enough apart that a
 //! window shows only some of them, or what `?content=` names. Not in the
 //! viewer's catalogue.
+use mikui_core::components::combobox::Combobox;
+use mikui_core::components::dropdown_menu::{DropdownMenu, MenuEntry};
+use mikui_core::components::navigation_menu::{
+    NavigationMenu, NavigationMenuGroup, NavigationMenuLink,
+};
+use mikui_core::components::popover::Popover;
 use mikui_core::components::{
-    AlertDialog, Button, ScrollArea, Select, SelectOption, Slider, TextField, Textarea,
+    AlertDialog, Button, Calendar, ScrollArea, Select, SelectOption, Slider, TextField, Textarea,
     ToggleGroup, ToggleGroupItem, View,
 };
+use mikui_core::headless::CalendarDate;
 use mikui_runtime::TextFieldKind;
 
 fn gap() -> View {
@@ -99,6 +106,63 @@ fn dialog() -> View {
         .child(button("end"))
 }
 
+/// Controls at the two ends of a canvas that fills a tall frame.
+fn ends() -> View {
+    View::new()
+        .class("flex flex-col items-start p-6")
+        .child(button("top"))
+        .child(gap())
+        .child(gap())
+        .child(gap())
+        .child(gap())
+        .child(button("bottom"))
+}
+
+fn calendar() -> View {
+    let day = CalendarDate::new(2026, 1, 14).expect("a date");
+    View::new()
+        .class("flex flex-col items-start p-6")
+        .child(Calendar::new(day).cell_size(96))
+}
+
+/// A trigger between two gaps, for what opens a panel.
+fn around(panel: impl mikui_core::components::Component + 'static) -> View {
+    View::new()
+        .class("flex flex-col items-start p-6")
+        .child(gap())
+        .child(panel)
+        .child(gap())
+        .child(gap())
+        .child(gap())
+}
+
+fn menu() -> View {
+    let rows = ["Profile", "Billing", "Settings", "Team", "Support"];
+    around(DropdownMenu::new(button("actions")).entries(rows.map(MenuEntry::new)))
+}
+
+fn combobox() -> View {
+    let rows = ["Apple", "Banana", "Blueberry", "Grapes", "Pineapple"];
+    around(
+        rows.into_iter()
+            .fold(Combobox::new("fruit"), Combobox::item),
+    )
+}
+
+fn popover() -> View {
+    around(
+        Popover::new("details", "Details")
+            .child(button("inside"))
+            .child(button("more")),
+    )
+}
+
+fn links() -> View {
+    let pages = ["one", "two", "three", "four"]
+        .map(|name| NavigationMenuLink::new(name, format!("#{name}")));
+    around(NavigationMenu::new("pages").group(NavigationMenuGroup::new("things").links(pages)))
+}
+
 pub(super) fn examples() -> View {
     let query = web_sys::window()
         .and_then(|window| window.location().search().ok())
@@ -111,6 +175,12 @@ pub(super) fn examples() -> View {
         Some("areas") => areas(),
         Some("editor") => editors(),
         Some("dialog") => dialog(),
+        Some("ends") => ends(),
+        Some("calendar") => calendar(),
+        Some("menu") => menu(),
+        Some("combobox") => combobox(),
+        Some("popover") => popover(),
+        Some("links") => links(),
         _ => controls(),
     }
 }

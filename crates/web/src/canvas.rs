@@ -9085,11 +9085,9 @@ pub async fn mount_with_render_mode(
             ))
         })?;
 
-    let _ = app
-        .borrow()
-        .inputs
-        .sentinels
-        .set([sentinel_before.clone(), sentinel_after.clone()]);
+    let sentinels = [sentinel_before.clone(), sentinel_after.clone()];
+    reveal::raise(&sentinels);
+    let _ = app.borrow().inputs.sentinels.set(sentinels);
     wire_listeners(&canvas, &sentinel_before, &sentinel_after, &app);
     let read = Rc::downgrade(&app);
     let write = read.clone();
@@ -9178,8 +9176,10 @@ fn make_focus_sentinel(
     let _ = element.set_attribute("data-mikui-focus-sentinel", which);
     let _ = element.set_attribute(
         "style",
-        "position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none;",
+        "display: block; position: fixed; inset: auto; top: 0; left: 0; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; overflow: hidden; pointer-events: none;",
     );
+    reveal::dress_sentinel(document, &element)
+        .map_err(|err| CanvasError(format!("preparing a focus sentinel failed: {err:?}")))?;
     Ok(element)
 }
 
@@ -9683,6 +9683,10 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .unwrap_or(1.0)
         .max(0.0001);
     CanvasApp::update(app, |app| {
+        // Also a canvas that is attached, or attached again, after its mount.
+        if let Some(sentinels) = app.inputs.sentinels.get() {
+            reveal::raise(sentinels);
+        }
         app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
         // A moved canvas of the same size does not draw again.
         app.follow_browser_date_pickers();

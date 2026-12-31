@@ -13,6 +13,7 @@
   /* Not positioned, as a page's own scrolling element often is. */
   #scroller { height: 500px; overflow: auto; }
   #frame { display: block; width: 100%; height: 500px; border: 0; }
+  #frame.tall { height: 2000px; }
   header { position: sticky; top: 0; height: 60px; background: var(--secondary); z-index: 1; }
 </style>
 <body></body>
@@ -26,8 +27,10 @@
     return made;
   };
   const space = (name = 'space') => element('div', { class: name });
-  if (shape === 'frame') {
-    const frame = element('iframe', { id: 'frame', src: location.search.replace('shape=frame', 'shape=framed') });
+  if (shape === 'frame' || shape === 'tall') {
+    // The canvas of `tall` fills a frame that is taller than the window.
+    const src = location.search.replace(`shape=${shape}`, shape === 'tall' ? 'shape=framed&fill=1' : 'shape=framed');
+    const frame = element('iframe', { id: 'frame', src, ...(shape === 'tall' && { class: 'tall' }) });
     document.body.append(space('lead'), frame, space());
     frame.addEventListener('load', () => {
       const inner = frame.contentDocument.documentElement;
@@ -42,10 +45,18 @@
     if (params.has('margin')) canvas.style.scrollMargin = '40px';
     // Its textarea is taller than the window.
     if (params.get('content') === 'editor') canvas.style.height = '1900px';
-    const content = [element('button', { id: 'before' }, 'before'), canvas, element('button', { id: 'after' }, 'after')];
+    if (params.has('fill')) canvas.style.height = 'calc(100vh - 100px)';
+    let content = [element('button', { id: 'before' }, 'before'), canvas, element('button', { id: 'after' }, 'after')];
+    // A transform: `position: fixed` in it is relative to this box.
+    if (params.has('transform')) content = [element('div', { style: 'transform: translate(0px)' }, ...content)];
     if (shape === 'scroller') document.body.append(space('lead'), element('div', { id: 'scroller' }, ...content), space());
     else if (shape === 'framed') document.body.append(...content);
     else document.body.append(space(), ...content, space());
+    if (params.has('smooth')) {
+      for (const scroller of [document.documentElement, document.getElementById('scroller')]) {
+        if (scroller) scroller.style.scrollBehavior = 'smooth';
+      }
+    }
     if (params.has('sticky')) {
       document.body.prepend(element('header', { id: 'header' }, 'header'));
       document.documentElement.style.scrollPaddingTop = '60px';

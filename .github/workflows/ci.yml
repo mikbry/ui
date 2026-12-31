@@ -1138,6 +1138,10 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
+      - name: Run the canvas reveal tests
+        env:
+          WASM_BINDGEN_USE_BROWSER: '1'
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::reveal
       - name: Run the canvas declared-transform tests
         env:
           WASM_BINDGEN_USE_BROWSER: '1'

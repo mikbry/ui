@@ -7,13 +7,20 @@
 //! that it moves with a scrolling element that is not. Scroll margins on the
 //! canvas would not do: the browser leaves them behind after the first
 //! scrolling element.
+//!
+//! The focus sentinels around the canvas are in the top layer. The browser
+//! scrolls to a sentinel that a Tab reaches, and there `position: fixed` is
+//! the window's also inside a box with a `transform`.
 
 use super::{keyboard_focus_rect, CanvasApp, CanvasHandle};
 use mikui_graphics::{Point, Rect, Size};
 use mikui_runtime::{NodeId, NodeKind};
-use std::cell::RefCell;
-use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{HtmlCanvasElement, HtmlElement, ScrollIntoViewOptions, ScrollLogicalPosition};
+use std::cell::{Cell, RefCell};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use web_sys::{
+    Element, HtmlCanvasElement, HtmlElement, ScrollBehavior, ScrollIntoViewOptions,
+    ScrollLogicalPosition, ScrollToOptions, ShadowRoot,
+};
 
 /// What the next update is to bring into view. A press moves nothing: the
 /// page would leave from under the pointer. Nor does a scroll of the page,
@@ -113,13 +120,109 @@ fn shown(rect: Rect, ring: f32, clips: impl IntoIterator<Item = Rect>) -> Rect {
     })
 }
 
+/// Makes `sentinel` a popover, which [`raise`] puts in the top layer. A page's
+/// own `::backdrop` style must not paint behind it.
+pub(super) fn dress_sentinel(
+    document: &web_sys::Document,
+    sentinel: &HtmlElement,
+) -> Result<(), JsValue> {
+    sentinel.set_attribute("popover", "manual")?;
+    let style = document.create_element("style")?;
+    style.set_text_content(Some(
+        "[data-mikui-focus-sentinel]::backdrop{display:none!important}",
+    ));
+    sentinel.append_child(&style)?;
+    Ok(())
+}
+
+/// Puts the sentinels in the top layer, where they are not yet: the browser
+/// takes them out with the canvas's parent. Elsewhere, and in a browser without
+/// popovers, they still work as plain fixed boxes.
+pub(super) fn raise(sentinels: &[HtmlElement]) {
+    for sentinel in sentinels {
+        let _ = sentinel.show_popover();
+    }
+}
+
+/// Stops a glide that is under way. The browser would go on with it when what
+/// is to show next is in view where the page is now.
+fn halt_glides(canvas: &HtmlCanvasElement) {
+    let here = ScrollToOptions::new();
+    here.set_top(0.);
+    here.set_left(0.);
+    here.set_behavior(ScrollBehavior::Instant);
+    let mut next: Option<Element> = Some(canvas.clone().into());
+    while let Some(element) = next {
+        element.scroll_by_with_scroll_to_options(&here);
+        next = element.parent_element().or_else(|| {
+            // The host of a shadow tree, or the frame around the document.
+            match element.get_root_node().dyn_into::<ShadowRoot>() {
+                Ok(root) => Some(root.host()),
+                Err(_) => element
+                    .owner_document()?
+                    .default_view()?
+                    .frame_element()
+                    .ok()?,
+            }
+        });
+    }
+}
+
+fn reduced_motion(window: &web_sys::Window) -> bool {
+    mikui_runtime::animation::reduced_motion()
+        || window
+            .match_media("(prefers-reduced-motion: reduce)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches())
+}
+
+thread_local! {
+    /// Counts the reveals, so that only the last one looks again.
+    static REVEALS: Cell<u32> = const { Cell::new(0) };
+}
+
 fn scroll_to(canvas: &HtmlCanvasElement, rect: Rect) {
-    if let Err(error) = scroll_probe(canvas, rect) {
+    let Some(window) = canvas
+        .owner_document()
+        .and_then(|document| document.default_view())
+    else {
+        return;
+    };
+    let reduced = reduced_motion(&window);
+    let reveal = REVEALS.get().wrapping_add(1);
+    REVEALS.set(reveal);
+    halt_glides(canvas);
+    probe_reporting(canvas, rect, reduced);
+    if !reduced {
+        // A glide goes on for up to a frame after it was told to stop, so what
+        // was in view then may not be now.
+        let canvas = canvas.clone();
+        after_frames(&window, 2, move || {
+            if REVEALS.get() == reveal {
+                probe_reporting(&canvas, rect, reduced);
+            }
+        });
+    }
+}
+
+fn after_frames(window: &web_sys::Window, frames: u8, then: impl FnOnce() + 'static) {
+    let Some(left) = frames.checked_sub(1) else {
+        then();
+        return;
+    };
+    let next = window.clone();
+    let callback = Closure::once_into_js(move || after_frames(&next, left, then));
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+fn probe_reporting(canvas: &HtmlCanvasElement, rect: Rect, reduced: bool) {
+    if let Err(error) = scroll_probe(canvas, rect, reduced) {
         web_sys::console::error_1(&error);
     }
 }
 
-fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect) -> Result<(), JsValue> {
+fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect, reduced: bool) -> Result<(), JsValue> {
     let (Some(document), Some(parent)) = (canvas.owner_document(), canvas.parent_node()) else {
         return Ok(());
     };
@@ -152,10 +255,13 @@ fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect) -> Result<(), JsValue> {
         rect.size.width,
         rect.size.height,
     ));
-    // The page's own `scroll-behavior` applies.
+    // Without the preference, the page's own `scroll-behavior` applies.
     let options = ScrollIntoViewOptions::new();
     options.set_block(ScrollLogicalPosition::Nearest);
     options.set_inline(ScrollLogicalPosition::Nearest);
+    if reduced {
+        options.set_behavior(ScrollBehavior::Instant);
+    }
     probe.scroll_into_view_with_scroll_into_view_options(&options);
     holder.remove();
     Ok(())
