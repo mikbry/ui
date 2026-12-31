@@ -1,6 +1,6 @@
 {
   "page": "tabs-specimens",
-  "rendered": false,
+  "rendered": true,
   "specimen": "[data-specimen-variant={variant}][data-specimen-orientation={orientation}][data-specimen-selected={selected}][data-specimen-disabled={disabled}][data-specimen-icon={icon}]",
   "axes": {
     "variant": [
