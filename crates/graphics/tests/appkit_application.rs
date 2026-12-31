@@ -47,8 +47,8 @@ mod cases {
     use mikui_core::theme::ThemeMode;
     use mikui_graphics::appkit::AppKitTextWindow;
     use mikui_graphics::{
-        __debug_measure_next_run, __debug_run_application_on_appkit, DebugApp, DebugInput,
-        FrameOutcome,
+        __debug_measure_next_run, __debug_observe_next_appkit_run,
+        __debug_run_application_on_appkit, run_application, DebugApp, DebugInput, FrameOutcome,
     };
     use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitEvent, AppKitWindow};
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
@@ -217,6 +217,10 @@ mod cases {
         (
             "an_input_the_appkit_window_does_not_take_fails_the_run",
             measured_refused,
+        ),
+        (
+            "a_headless_run_leaves_the_hooks_for_the_next_window",
+            headless_leaves_the_hooks,
         ),
     ];
 
@@ -2385,5 +2389,28 @@ mod cases {
         let error = __debug_run_application_on_appkit(application, None, |_, _, _| {})
             .expect_err("the AppKit window takes no press");
         assert!(error.to_string().contains("only Close"), "{error}");
+    }
+
+    fn headless_leaves_the_hooks() {
+        let application = || Application::new().window(Window::new().child(Text::new("next")));
+        let observed = Rc::new(Cell::new(false));
+        let measured = Rc::new(Cell::new(false));
+        let (seen, timed) = (Rc::clone(&observed), Rc::clone(&measured));
+        __debug_observe_next_appkit_run(move |_, _, _| seen.set(true));
+        __debug_measure_next_run(move |_| {
+            timed.set(true);
+            // So that the run with a window ends.
+            Some(DebugInput::Close)
+        });
+        std::env::remove_var("MIKUI_APPKIT");
+
+        std::env::set_var("HEADLESS", "1");
+        run_application(application()).expect("a headless run");
+        assert!(!observed.get() && !measured.get(), "no window, no hook");
+
+        std::env::remove_var("HEADLESS");
+        run_application(application()).expect("run");
+        assert!(observed.get(), "the observer was not kept");
+        assert!(measured.get(), "the measuring hook was not kept");
     }
 }
