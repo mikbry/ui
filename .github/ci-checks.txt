@@ -258,26 +258,24 @@ run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-build: examples/shadcn-parity/build.sh
 run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_TEMP/build.tar.gz"
 run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
-run shadcn-parity-measured: node --test examples/shadcn-parity/measured/generate.test.mjs
-run shadcn-parity-measured: node examples/shadcn-parity/measured/generate.mjs --check
-run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
-run shadcn-parity-measured: set -euo pipefail
-run shadcn-parity-measured: cd examples/shadcn-parity/measured
-run shadcn-parity-measured: for spec in */*.spec.json; do
-run shadcn-parity-measured: system="${spec%/*}"
-run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
-run shadcn-parity-measured: case "$component" in
-run shadcn-parity-measured: select-list) part=1 ;;
-run shadcn-parity-measured: slider | switch) part=2 ;;
-run shadcn-parity-measured: select-motion | button) part=3 ;;
-run shadcn-parity-measured: select-trigger) part=4 ;;
-run shadcn-parity-measured: *) part=5 ;;
-run shadcn-parity-measured: esac
-run shadcn-parity-measured: [ "$part" = "${{ matrix.part }}" ] || continue
-run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
-run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
-run shadcn-parity-measured: done
 run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
+run shadcn-parity-reference: node --test examples/shadcn-parity/measured/generate.test.mjs
+run shadcn-parity-reference: node examples/shadcn-parity/measured/generate.mjs --check
+run shadcn-parity-reference: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
+run shadcn-parity-reference: set -euo pipefail
+run shadcn-parity-reference: cd examples/shadcn-parity/measured
+run shadcn-parity-reference: for spec in */*.spec.json; do
+run shadcn-parity-reference: system="${spec%/*}"
+run shadcn-parity-reference: component="$(basename "$spec" .spec.json)"
+run shadcn-parity-reference: case "$component" in
+run shadcn-parity-reference: button | switch) part=1 ;;
+run shadcn-parity-reference: button-link | select-trigger | slider) part=2 ;;
+run shadcn-parity-reference: *) part=3 ;;
+run shadcn-parity-reference: esac
+run shadcn-parity-reference: [ "$part" = "${{ matrix.part }}" ] || continue
+run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
+run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
+run shadcn-parity-reference: done
 run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/10 --budget-minutes 35 --pictures differing
 run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison

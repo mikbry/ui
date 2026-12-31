@@ -80,6 +80,7 @@ const usesBuild = { needs: ['changes', PARITY_BUILD], success: [PARITY_BUILD] };
 const NEEDS_MORE = {
   'shadcn-parity-browser': usesBuild,
   'shadcn-parity-measured': usesBuild,
+  'shadcn-parity-reference': usesBuild,
   'shadcn-parity-compare': usesBuild,
   'shadcn-parity-lock': usesBuild,
   // Not `success` of the comparison: the join has to say which part is missing.

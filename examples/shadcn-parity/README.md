@@ -771,7 +771,8 @@ To add a component, after `./build.sh`:
    still written by hand. Until then the spec has `"rendered": false`, and
    `verify.mjs` says that it does not verify the component.
 4. `node measured/verify.mjs <component>` compares both panes with the data.
-   CI runs it in five jobs, with `--part 1/5` to `--part 5/5`.
+   CI runs it in five jobs, with `--part 1/5` to `--part 5/5`, and measures the
+   reference twice in the three parts of `shadcn-parity-reference`.
 
 States are rest, hover, keyboard focus, focus with hover, and pressed, which is
 left out when it shows nothing hover does not. They are reached with real
