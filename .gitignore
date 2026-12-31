@@ -23,3 +23,5 @@
 
 # VS Code multi-root workspace file (personal dev layout)
 *.code-workspace
+# Copied from the root by scripts/check-two-crates.sh
+crates/mikui/tests/fixtures/two-crates/Cargo.lock

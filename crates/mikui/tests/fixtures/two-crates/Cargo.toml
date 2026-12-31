@@ -1,0 +1,5 @@
+# Two crates of one program that ask `mikui` for different things. It is not a
+# part of the repository's workspace; scripts/check-two-crates.sh builds it.
+[workspace]
+resolver = "2"
+members = ["library", "console-app", "web-app"]
