@@ -3,7 +3,9 @@
 //   - a component of `mikui_core::components` is neither exported by `mikui`
 //     nor listed as not exported;
 //   - a public function or method of an exported item takes or returns a type
-//     that is neither exported nor listed as not exported;
+//     that is not exported with the same features and not listed as not
+//     exported;
+//   - a component is exported, but only under another name;
 //   - the document and the exports differ, or a name is listed twice;
 //   - a test helper or the one-column `DataTable` is listed as kept;
 //   - `mikui::` and `mikui::prelude` differ in a name that is not marked;
@@ -38,7 +40,7 @@ const PRELUDE_ONLY = 'prelude only';
 export function readDocument(text) {
   const exported = [], missing = [], problems = [];
   let section;
-  for (const [index, line] of text.split('\n').entries()) {
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
     const heading = /^## (.+?)\s*$/.exec(line);
     if (heading) section = [KEPT, CHANGEABLE, NOT_EXPORTED].includes(heading[1]) ? heading[1] : undefined;
     if (!section || !/^\s*[-*+] /.test(line)) continue;
@@ -260,8 +262,9 @@ export function check(load, text) {
 
   // What each variant of `mikui` shows, at the root and in the prelude.
   const names = new Map();
+  // What each variant exports: a type of one renderer does not serve another.
   // Each variant has its own `Mikui`, with other methods: one key, several items.
-  const shown = new Map();
+  const byVariant = new Map();
   const notes = new Map(exported.map(entry => [entry.name, entry.note]));
   const differences = new Set();
   for (const features of VARIANTS) {
@@ -271,11 +274,14 @@ export function check(load, text) {
     if (!prelude) throw new Error('mikui has no prelude');
     const root = treeOf(namesOf, crate, crate.json.root, { skip: ['prelude'] });
     const inPrelude = treeOf(namesOf, prelude.crate, prelude.id);
+    const own = { keys: new Set(), items: new Map() };
+    byVariant.set(features, own);
     for (const target of [...root, ...inPrelude]) {
+      own.keys.add(target.key);
+      if (target.item) own.items.set(target.item, target);
       const name = target.item && kindOf(target.item) === 'macro' ? `${target.name}!` : target.name;
       if (!names.has(name)) names.set(name, new Map());
       names.get(name).set(target.key, target);
-      if (target.item) shown.set(target.item, target);
     }
     // Modules and macros may differ.
     const flat = list => new Map(list.filter(target => !target.name.includes('::')
@@ -331,6 +337,10 @@ export function check(load, text) {
       if (!reported.has(line)) failures.push(line);
       reported.add(line);
     }
+    if (!other && targets.has(component.key) && !names.get(plain)?.has(component.key) && !reported.has(component.key)) {
+      failures.push(`the component \`${component.path}\` is exported, but not as \`${plain}\``);
+      reported.add(component.key);
+    }
     if (!targets.has(component.key) && !excused.has(component.key) && !reported.has(component.key)) {
       failures.push(`the component \`${component.path}\` is not exported by mikui and not listed as not exported`);
       reported.add(component.key);
@@ -339,13 +349,16 @@ export function check(load, text) {
 
   // The types of functions and methods.
   const needed = new Map();
-  for (const target of shown.values()) {
-    for (const [method, crate, ids] of signatures(resolve, target)) {
-      for (const id of ids) {
-        const used = resolve(crate, id);
-        if (!used.path.startsWith('mikui') || targets.has(used.key) || excused.has(used.key)) continue;
-        if (!needed.has(used.path)) needed.set(used.path, new Set());
-        needed.get(used.path).add(method ? `${target.name}::${method}` : target.name);
+  for (const [features, { keys, items }] of byVariant) {
+    for (const target of items.values()) {
+      for (const [method, crate, ids] of signatures(resolve, target)) {
+        for (const id of ids) {
+          const used = resolve(crate, id);
+          if (!used.path.startsWith('mikui') || keys.has(used.key) || excused.has(used.key)) continue;
+          const at = `${used.path} [${features || 'no features'}]`;
+          if (!needed.has(at)) needed.set(at, new Set());
+          needed.get(at).add(method ? `${target.name}::${method}` : target.name);
+        }
       }
     }
   }

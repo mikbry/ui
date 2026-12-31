@@ -71,6 +71,8 @@ webgpu-canvas = [
 native-screenshot = ["dep:mikui-graphics"]
 
 [dev-dependencies]
+# The shown code of an example imports from `mikui`; no renderer comes with it.
+mikui = { path = "../../crates/mikui", default-features = false }
 mikui-runtime = { path = "../../crates/runtime" }
 # Host-side (non-wasm) regression coverage for the #374 canvas-pane layout +
 # font fix — walks the shared fixture through `mikui-graphics`'s real walker
@@ -89,5 +91,6 @@ serde = { workspace = true, features = ["derive"] }
 mikui-vector = { path = "../../crates/vector" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+mikui = { path = "../../crates/mikui", default-features = false }
 mikui-runtime = { path = "../../crates/runtime" }
 showcase-common = { path = "../showcase-common", default-features = false }

@@ -5,12 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "The accessibility tree of a mikui interface, for its renderers to expose."
 repository.workspace = true
-description = "Backend-neutral accessibility tree for mikui: pairs mikui-runtime's role/name/action semantics with mikui-layout's computed rects into a tree every backend can adapt (web ARIA, wgpu/native AccessKit-style, console)."
+readme = "README.md"
+keywords = ["accessibility", "a11y", "ui", "gui"]
+categories = ["accessibility", "gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-layout = { path = "../layout" }
-mikui-runtime = { path = "../runtime" }
+mikui-layout = { version = "0.10.0", path = "../layout" }
+mikui-runtime = { version = "0.10.0", path = "../runtime" }
 
 [dev-dependencies]
 serde_json = { workspace = true }

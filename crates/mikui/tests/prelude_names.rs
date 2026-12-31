@@ -108,4 +108,9 @@ mod component_names {
         component(Button::new("ok").size(ButtonSize::Icon));
         named::<HeadlessButtonSize>();
     }
+
+    #[test]
+    fn the_svg_parser_is_exported() {
+        let _: fn(&str) -> Result<VectorDocument, SvgError> = parse_svg;
+    }
 }

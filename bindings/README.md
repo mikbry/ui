@@ -281,4 +281,4 @@ Contributions are welcome! Please see the main project [CONTRIBUTING.md](../CONT
 
 ## License
 
-This project is licensed under MIT OR Apache-2.0. See [LICENSE](../LICENSE) for details.
+This project is licensed under MIT OR Apache-2.0. See [LICENSE-MIT](../LICENSE-MIT) and [LICENSE-APACHE](../LICENSE-APACHE).

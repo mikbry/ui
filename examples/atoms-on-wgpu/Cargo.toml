@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. Default

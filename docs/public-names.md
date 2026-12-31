@@ -219,6 +219,7 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `NavigationPanel`
 - `NodeKey`
 - `PaginationLink`
+- `parse_svg`
 - `ParseColorThemeError`
 - `Point`
 - `PopoverAlign`
@@ -241,6 +242,7 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `SnapPoint`
 - `StyleClass`
 - `SurfaceEdge`
+- `SvgError`
 - `SwitchSize`
 - `TabItem`
 - `TableAction`

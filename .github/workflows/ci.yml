@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # `labeled` added for #609: adding `ci:full-matrix` or `ci:scripts` to an
-    # open PR must itself start a run. `unlabeled` is not listed: removing a
+    # `labeled` added for #609: adding `ci:full-matrix`, `ci:scripts` or
+    # `ci:packages` to an open PR must itself start a run. `unlabeled` is not listed: removing a
     # label takes effect with the next push.
     # Any label restarts the whole run and replaces the older one (see
     # `concurrency`). Jobs are not skipped for unrelated labels, since that
@@ -93,8 +93,11 @@ jobs:
     #   code        false only when every changed path is a document
     #   full-matrix the `ci:full-matrix` label (#609, #605)
     #   scripts     the `ci:scripts` label (#1211)
-    # A push to main always gets `true` for all three: the post-merge run is
-    # the backstop and must never be skipped.
+    #   packages    a change that can change a package for crates.io, or the
+    #               `ci:packages` label (#1445)
+    # A push to main always gets `true` for the first three: the post-merge run
+    # is the backstop and must never be skipped. `packages` follows the diff of
+    # the push, and is `true` when that diff is unknown.
     #
     # Gates use `!cancelled() && ... != 'false'` (fail-closed): if this job
     # itself fails, its outputs are missing rather than 'false', and the gated
@@ -108,6 +111,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       full-matrix: ${{ steps.decide.outputs.full-matrix }}
       scripts: ${{ steps.decide.outputs.scripts }}
+      packages: ${{ steps.decide.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,6 +122,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: node .github/scripts/changes.mjs
 
   fmt:
@@ -852,10 +858,73 @@ jobs:
       # application.
       - name: A second crate breaks neither application
         run: bash scripts/check-two-crates.sh
+      # What each crate for crates.io says and holds. A new file changes no
+      # manifest, so this runs for every change of code.
+      - name: Packages for crates.io
+        run: node .github/scripts/packages.mjs
       # The exports, `docs/public-names.md` and the types that public functions
       # take or return agree.
       - name: Public names of `mikui`
         run: node .github/scripts/public-names.mjs
+      # #1435: each finished example of the parity viewer compiles as its Copy
+      # button gives it, and the list of the unfinished ones is exact.
+      - name: Examples that a reader can copy
+        run: |
+          set -euo pipefail
+          node scripts/check-examples.mjs list
+          node scripts/check-examples.mjs compile
+
+  # #1445: the two checks of what a user of crates.io gets. They run when a
+  # change can change a package (`changes`, output `packages`). The downloaded
+  # crates come from the shared entry; neither saves one.
+  publish-rehearsal:
+    name: publish-rehearsal
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.packages != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: registry
+          target: 'false'
+          save: 'false'
+      - run: node scripts/check-publish.mjs
+
+  # A project outside the repository, built from the packed crates alone, opens
+  # its windows on each system, with or without the label `ci:full-matrix`.
+  outside-project:
+    name: outside-project (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.packages != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: registry
+          target: 'false'
+          save: 'false'
+      - name: Build and start it with a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          # winit loads the X11 and keyboard libraries at run time. The software
+          # Vulkan driver serves a runner without a GPU.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 \
+            libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+          xvfb-run -a node scripts/check-outside-project.mjs
+      - name: Build and start it
+        if: runner.os != 'Linux'
+        run: node scripts/check-outside-project.mjs
 
   mikui-examples:
     # The backend-pinned showcase examples (console / web / wgpu) are
@@ -1357,6 +1426,11 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+      - name: Check that the list of unfinished examples only shrank
+        if: matrix.renderer == 'dom'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: node scripts/check-examples.mjs growth --base "$BASE"
       - name: Check the protected examples
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
@@ -1515,6 +1589,11 @@ jobs:
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
       - run: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
+      # The checks above use the lockfile, which a user of crates.io does not
+      # get. This one chooses the versions of the dependencies anew (#1445).
+      - name: Check a new project without a lockfile
+        if: needs.changes.outputs.packages != 'false'
+        run: node scripts/check-outside-project.mjs --minimum
       # #347: the opt-in `game` feature (gilrs) is not part of the default
       # `--workspace` check above; verify it on the MSRV toolchain too. The
       # lockfile pins `uuid` to 1.26.1 (the newest release that builds on
@@ -1751,6 +1830,8 @@ jobs:
       - gpu-offscreen
       - feature-slug
       - mikui-backend-matrix
+      - publish-rehearsal
+      - outside-project
       - mikui-examples
       - wasm32
       - wasm32-browser-tests
