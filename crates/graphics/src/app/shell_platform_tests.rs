@@ -946,3 +946,60 @@ fn a_hosted_window_on_linux_waits_a_turn_between_two_sessions() {
             .expect("run");
     }
 }
+
+#[test]
+fn the_appearance_reaches_the_app_at_the_start_and_once_when_it_changes() {
+    let mut platform = TestPlatform::new();
+    for _ in 0..4 {
+        platform.push_event(PlatformEvent::Waiting);
+    }
+    let waited = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&waited);
+    let application = Application::new()
+        .appearance(ThemeMode::Dark)
+        .window(Window::new());
+    run_windows(
+        &mut platform,
+        application,
+        Box::new(move |shell, mut context, calls, _| {
+            let redraws = || {
+                let calls = calls.borrow();
+                calls.iter().filter(|call| **call == Call::Redraw).count()
+            };
+            if *context.event == PlatformEvent::Started {
+                handle(shell, context, calls);
+                return;
+            }
+            if *context.event != PlatformEvent::Waiting {
+                return;
+            }
+            seen.set(seen.get() + 1);
+            let turn = seen.get();
+            // What the events so far left, before this one.
+            act(shell, &mut context, calls, |app| {
+                let dark = app.theme == WgpuTheme::dark();
+                match turn {
+                    1 => {
+                        assert_eq!(app.theme_mode(), ThemeMode::Dark);
+                        assert!(dark);
+                        app.set_theme(WgpuTheme::default());
+                    }
+                    // What the program chose stayed.
+                    2 => assert!(!dark),
+                    3 => {
+                        assert_eq!(app.theme_mode(), ThemeMode::System);
+                        app.set_theme(WgpuTheme::dark());
+                    }
+                    _ => assert!(dark),
+                }
+            });
+            if turn == 2 {
+                context.shared.set_appearance(ThemeMode::System);
+            }
+            let before = redraws();
+            handle(shell, context, calls);
+            assert_eq!(redraws() - before, usize::from(turn == 2), "turn {turn}");
+        }),
+    );
+    assert_eq!(waited.get(), 4);
+}

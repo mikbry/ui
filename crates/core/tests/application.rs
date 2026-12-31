@@ -396,3 +396,26 @@ fn a_failed_start_frees_the_application_states_after_the_windows() {
     );
     assert_eq!(state.try_get(), Err(StateError::Closed));
 }
+
+#[test]
+fn the_appearance_is_the_systems_until_the_application_chooses() {
+    for (application, expected) in [
+        (Application::new(), ThemeMode::System),
+        (
+            Application::new().appearance(ThemeMode::Light),
+            ThemeMode::Light,
+        ),
+    ] {
+        let mut platform = TestPlatform::new();
+        platform.push_event(PlatformEvent::CloseRequested(WindowId::new(1)));
+        let seen = Rc::new(Cell::new(None));
+        let told = Rc::clone(&seen);
+        application
+            .window(Window::new())
+            .run_on(&mut platform, move |context| {
+                told.set(Some(context.shared.appearance()));
+            })
+            .expect("run");
+        assert_eq!(seen.get(), Some(expected));
+    }
+}

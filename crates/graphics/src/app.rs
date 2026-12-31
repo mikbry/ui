@@ -2038,7 +2038,7 @@ impl WgpuApp {
     /// allocated, for a window that never actually shows anything through
     /// its backdrop), while the renderer's own clear stays fully opaque.
     #[cfg(not(target_arch = "wasm32"))]
-    fn clear_color_for_theme(&self, transparent: bool) -> crate::types::Color {
+    pub(crate) fn clear_color_for_theme(&self, transparent: bool) -> crate::types::Color {
         if transparent {
             self.theme.tokens.surface.with_alpha(0.0)
         } else {

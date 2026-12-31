@@ -76,6 +76,9 @@ pub(super) trait ShellHost {
     fn tree_replaced(&mut self) {
         self.with_app(WgpuApp::tree_replaced);
     }
+    /// A view has run: what the last frame told a client is of the run before,
+    /// also when nothing in the tree differs.
+    fn views_ran(&mut self) {}
     /// Hand over what the window code asked for, with the tree in place.
     fn settle(&mut self, _: WindowId, _: &mut dyn Platform) {}
     fn start(&mut self, window: WindowId) -> Result<(), MikuiError>;
@@ -103,6 +106,8 @@ pub(super) struct Shell<H: ShellHost> {
     outdated: bool,
     /// A redraw was asked for a view and has not come.
     asked: bool,
+    /// The application's light or dark setting as the app was told it last.
+    appearance: Option<ThemeMode>,
 }
 
 /// Swaps the tree and the state back when dropped, also by a panic.
@@ -133,6 +138,7 @@ impl<H: ShellHost> Shell<H> {
             lent: None,
             outdated: false,
             asked: false,
+            appearance: None,
         }
     }
 
@@ -157,6 +163,18 @@ impl<H: ShellHost> Shell<H> {
         // the app of a new tree.
         self.lent = Some(tree);
         run(&mut *lent.host)
+    }
+
+    /// Tell the app the application's light or dark setting if it is not the
+    /// one told last: at each event it would undo a theme set on the app since.
+    /// Says whether it replaced one told before.
+    fn follow_appearance(&mut self, window: &mut RunningWindow, mode: ThemeMode) -> bool {
+        let told = self.appearance.replace(mode);
+        if told == Some(mode) {
+            return false;
+        }
+        self.lend(window, |host| host.with_app(|app| app.set_theme_mode(mode)));
+        told.is_some()
     }
 
     /// [`lend`](Self::lend), then hand what the app asked of its window to
@@ -200,6 +218,16 @@ impl<H: ShellHost> Shell<H> {
         let Some(window) = context.windows.get_mut(id) else {
             return;
         };
+        // First before the host starts, so that the first frame has it. A
+        // redraw draws a later change, which otherwise asks for one.
+        if self.follow_appearance(window, context.shared.appearance())
+            && !matches!(
+                context.event,
+                PlatformEvent::Redraw(_) | PlatformEvent::CloseRequested(_)
+            )
+        {
+            context.platform.request_redraw(id);
+        }
         let mut result = Ok(());
         match context.event {
             PlatformEvent::Started => {
@@ -213,6 +241,7 @@ impl<H: ShellHost> Shell<H> {
                     self.asked = false;
                     // They have run for this frame, so they wait for the next.
                     if window.take_views_ran() {
+                        self.host.views_ran();
                         wait_for_redraw(window, context.platform);
                     }
                 }
@@ -233,6 +262,9 @@ impl<H: ShellHost> Shell<H> {
                 let dirty = window.tree.is_dirty();
                 self.outdated |= dirty;
                 let ran = window.take_views_ran();
+                if ran {
+                    self.host.views_ran();
+                }
                 if ran || window.views_waiting() {
                     if !std::mem::replace(&mut self.asked, true) {
                         context.platform.request_redraw(id);

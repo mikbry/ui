@@ -39,6 +39,7 @@ mod cases {
     use mikui_core::error::MikuiError;
     use mikui_core::geometry::Size;
     use mikui_core::platform::{PlatformEvent, PlatformHost, ShareRequest, TimerToken};
+    use mikui_core::theme::ThemeMode;
     use mikui_graphics::appkit::AppKitTextWindow;
     use mikui_graphics::{__debug_run_application_on_appkit, DebugApp};
     use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitEvent, AppKitWindow};
@@ -124,6 +125,27 @@ mod cases {
         (
             "the_applications_handler_hears_of_a_lost_graphics_device",
             graphics_lost,
+        ),
+        (
+            "the_first_frame_has_a_dark_systems_setting",
+            dark_from_the_start,
+        ),
+        (
+            "a_change_of_the_system_draws_one_frame_without_input",
+            system_changes,
+        ),
+        (
+            "a_window_pinned_to_light_ignores_a_dark_system",
+            pinned_light,
+        ),
+        (
+            "a_window_pinned_to_dark_ignores_a_light_system",
+            pinned_dark,
+        ),
+        ("a_theme_set_after_the_start_stays", theme_set_later),
+        (
+            "a_covered_window_takes_the_systems_setting_when_it_shows",
+            covered_change,
         ),
     ];
 
@@ -808,6 +830,8 @@ mod cases {
     #[link(name = "AppKit", kind = "framework")]
     extern "C" {
         static NSEventTrackingRunLoopMode: Id;
+        static NSAppearanceNameAqua: Id;
+        static NSAppearanceNameDarkAqua: Id;
     }
 
     #[link(name = "objc")]
@@ -849,6 +873,11 @@ mod cases {
     /// Run `then` from a timer of the run loop, outside the host's own
     /// callback: a loop nested in that callback gets no turn.
     fn outside_the_turn(then: impl FnOnce() + 'static) {
+        outside_the_turn_in(Duration::ZERO, then);
+    }
+
+    /// [`outside_the_turn`], once the loop has had `delay` to fall asleep.
+    fn outside_the_turn_in(delay: Duration, then: impl FnOnce() + 'static) {
         // Left in place: the process ends with its case.
         let info: &mut Work = Box::leak(Box::new(Some(Box::new(then))));
         let mut context = TimerContext {
@@ -860,8 +889,8 @@ mod cases {
         };
         // SAFETY: on the main thread; the info outlives the timer.
         unsafe {
-            let now = CFAbsoluteTimeGetCurrent();
-            let timer = CFRunLoopTimerCreate(ptr::null_mut(), now, 0.0, 0, 0, work, &mut context);
+            let due = CFAbsoluteTimeGetCurrent() + delay.as_secs_f64();
+            let timer = CFRunLoopTimerCreate(ptr::null_mut(), due, 0.0, 0, 0, work, &mut context);
             CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
             CFRelease(timer);
         }
@@ -1314,6 +1343,207 @@ mod cases {
                 after = !told.borrow().is_empty();
                 assert!(checks < 30, "the handler was not told");
                 seen.after(SETTLE, CHECK);
+            }
+        });
+        assert!(done.get());
+    }
+
+    /// Give this process the light or dark setting of a system that has it.
+    /// The Mac's own setting stays as it is.
+    fn set_system(dark: bool) {
+        // SAFETY: AppKit's names and classes, used on the main thread.
+        unsafe {
+            let name = if dark {
+                NSAppearanceNameDarkAqua
+            } else {
+                NSAppearanceNameAqua
+            };
+            let class = objc_getClass(c"NSAppearance".as_ptr());
+            let appearance: Id = pass(class, c"appearanceNamed:", name);
+            assert!(!appearance.is_null());
+            let class = objc_getClass(c"NSApplication".as_ptr());
+            let app: Id = query(class, c"sharedApplication");
+            pass::<_, ()>(app, c"setAppearance:", appearance);
+        }
+    }
+
+    /// Whether the app's theme and the background of its frames are dark.
+    fn looks(seen: &Seen<'_, '_, '_>) -> (bool, bool) {
+        (seen.app.is_dark(), seen.app.background_is_dark())
+    }
+
+    const DARK: (bool, bool) = (true, true);
+    const LIGHT: (bool, bool) = (false, false);
+
+    fn dark_from_the_start() {
+        set_system(true);
+        let application = Application::new().window(Window::new().child(Text::new("night")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut first = None;
+        run(application, move |seen| {
+            if first.is_none() && seen.app.frames() > 0 {
+                first = Some((seen.app.frames(), looks(seen)));
+            }
+            if seen.timer(ACT) {
+                // AppKit can ask for another frame after it on a cold machine.
+                assert_eq!(first, Some((1, DARK)), "the first frame");
+                assert_eq!(looks(seen), DARK);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn system_changes() {
+        const DARKENED: TimerToken = TimerToken::new(102);
+        const LIGHTENED: TimerToken = TimerToken::new(103);
+        const STILL: TimerToken = TimerToken::new(104);
+        set_system(false);
+        let application = Application::new().window(Window::new().child(Text::new("dusk")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut before = 0;
+        // From a timer the host does not hear of, once all is quiet.
+        let change = |dark| {
+            outside_the_turn_in(Duration::from_millis(300), move || set_system(dark));
+        };
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                assert_eq!(looks(seen), LIGHT);
+                before = seen.app.frames();
+                change(true);
+                seen.after(SETTLE, DARKENED);
+            } else if seen.timer(DARKENED) {
+                assert_eq!(seen.app.frames(), before + 1, "frames of the change");
+                assert_eq!(looks(seen), DARK);
+                change(false);
+                seen.after(SETTLE, LIGHTENED);
+            } else if seen.timer(LIGHTENED) {
+                assert_eq!(seen.app.frames(), before + 2, "frames of the change back");
+                assert_eq!(looks(seen), LIGHT);
+                seen.after(SETTLE, STILL);
+            } else if seen.timer(STILL) {
+                assert_eq!(seen.app.frames(), before + 2, "frames since");
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn pinned_light() {
+        pinned(ThemeMode::Light, true);
+    }
+
+    fn pinned_dark() {
+        pinned(ThemeMode::Dark, false);
+    }
+
+    /// A window pinned to `mode` on a system whose setting is `system_dark`,
+    /// which then changes and changes back.
+    fn pinned(mode: ThemeMode, system_dark: bool) {
+        const OTHER: TimerToken = TimerToken::new(102);
+        const BACK: TimerToken = TimerToken::new(103);
+        set_system(system_dark);
+        let own = if system_dark { LIGHT } else { DARK };
+        let application = Application::new()
+            .appearance(mode)
+            .window(Window::new().child(Text::new("pinned")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let (mut before, mut redraws) = (None, 0);
+        run(application, move |seen| {
+            if before.is_some() {
+                redraws += u32::from(matches!(seen.context.event, PlatformEvent::Redraw(_)));
+            }
+            if seen.timer(ACT) {
+                assert_eq!(looks(seen), own);
+                before = Some(seen.app.frames());
+                set_system(!system_dark);
+                seen.after(SETTLE, OTHER);
+            } else if seen.timer(OTHER) {
+                assert_eq!(looks(seen), own);
+                set_system(system_dark);
+                seen.after(SETTLE, BACK);
+            } else if seen.timer(BACK) {
+                assert_eq!(looks(seen), own);
+                assert_eq!(Some(seen.app.frames()), before, "frames");
+                assert_eq!(redraws, 0, "redraws");
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn theme_set_later() {
+        const CLICKED: TimerToken = TimerToken::new(102);
+        const CHANGED: TimerToken = TimerToken::new(103);
+        const BACK: TimerToken = TimerToken::new(104);
+        set_system(true);
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let application = application.window(Window::new().view(move |_| {
+            Button::new(format!("count {}", count.get()))
+                .on_press(move || count.update(|count| *count += 1))
+        }));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        run(application, move |seen| {
+            if seen.timer(ACT) {
+                assert_eq!(looks(seen), DARK);
+                seen.app.set_dark_theme(false);
+                seen.click("Button");
+                seen.after(SETTLE, CLICKED);
+            } else if seen.timer(CLICKED) {
+                assert!(seen.shows("count 1"), "the view ran");
+                assert_eq!(looks(seen), LIGHT);
+                set_system(false);
+                seen.after(SETTLE, CHANGED);
+            } else if seen.timer(CHANGED) {
+                set_system(true);
+                seen.after(SETTLE, BACK);
+            } else if seen.timer(BACK) {
+                assert_eq!(looks(seen), LIGHT);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn covered_change() {
+        const UNCOVER: TimerToken = TimerToken::new(102);
+        set_system(false);
+        let application = Application::new().window(Window::new().child(Text::new("unseen")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        // The frames when the window was covered, and the redraws since.
+        let mut covered = None::<(u64, u32)>;
+        run_window(application, false, move |seen| {
+            if let Some((_, redraws)) = &mut covered {
+                *redraws += u32::from(matches!(seen.context.event, PlatformEvent::Redraw(_)));
+            }
+            if seen.timer(ACT) {
+                COVERED.set(true);
+                covered = Some((seen.app.frames(), 0));
+                set_system(true);
+                seen.after(SETTLE, UNCOVER);
+            } else if seen.timer(UNCOVER) {
+                let (before, redraws) = covered.take().expect("covered");
+                assert_eq!((seen.app.frames(), redraws), (before, 0));
+                assert!(seen.app.is_dark());
+                COVERED.set(false);
+                // As AppKit does when the window shows again.
+                seen.window.request_redraw();
+                seen.window.wake_for_retry();
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                assert_eq!(looks(seen), DARK);
+                checked.set(true);
+                seen.window.close();
             }
         });
         assert!(done.get());

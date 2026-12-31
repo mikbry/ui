@@ -127,9 +127,16 @@ impl RetainedHost {
         let Some(host) = self.host.as_mut() else {
             return Ok(());
         };
+        // The system's setting can change with the redraw it brings.
+        host.follow_dark();
         // A commit can come with no event of the window, and the text session
         // cannot follow the frame before it is applied.
-        if host.has_waiting() && host.apply_input()? {
+        let applied = if host.has_waiting() {
+            host.apply_input()?
+        } else {
+            host.apply_action()
+        };
+        if applied {
             self.retry = false;
         }
         let fresh = !std::mem::take(&mut self.retry);
@@ -156,6 +163,12 @@ impl ShellHost for RetainedHost {
         self.with_app(WgpuApp::tree_replaced);
         if let Some(host) = self.host.as_mut() {
             host.tree_replaced();
+        }
+    }
+
+    fn views_ran(&mut self) {
+        if let Some(host) = self.host.as_mut() {
+            host.views_ran();
         }
     }
 
@@ -187,9 +200,12 @@ impl ShellHost for RetainedHost {
             return Ok(());
         };
         // Made with the tree lent, so that accessibility knows it.
-        self.host
-            .insert(Box::new(AppKitHost::detached(native, *app)))
-            .attach()
+        let host = self
+            .host
+            .insert(Box::new(AppKitHost::detached(native, *app)));
+        // Before the first frame, which would else be light on a dark system.
+        host.follow_dark();
+        host.attach()
     }
 
     fn event(
@@ -215,7 +231,7 @@ impl ShellHost for RetainedHost {
         host.watch_device();
         let app = Rc::clone(host.app());
         let (due, deadline) = app.borrow_mut().owner_tick();
-        self.ask |= due || host.dark_changed();
+        self.ask |= due | host.follow_dark();
         deadline
     }
 
@@ -234,32 +250,54 @@ impl ShellHost for RetainedHost {
 
 /// The app of an observed run, for tests.
 #[doc(hidden)]
-pub struct DebugApp<'a>(&'a RefCell<WgpuApp>);
+pub struct DebugApp<'a>(&'a AppKitHost<'static>);
 
 impl DebugApp<'_> {
     /// Where `node` was last laid out: left, top, width and height.
     pub fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
-        rect_of(&self.0.borrow(), node)
+        rect_of(&self.0.app().borrow(), node)
     }
 
     /// The frames presented so far.
     pub fn frames(&self) -> u64 {
-        self.0.borrow().presented_frame_count()
+        self.0.app().borrow().presented_frame_count()
+    }
+
+    /// Whether the app has the dark theme.
+    pub fn is_dark(&self) -> bool {
+        *self.0.app().borrow().theme() == crate::theme::WgpuTheme::dark()
+    }
+
+    /// Whether frames are cleared to a dark background.
+    pub fn background_is_dark(&self) -> bool {
+        self.0
+            .clear_color()
+            .is_some_and(|color| color.to_linear_rgba()[0] < 0.2)
+    }
+
+    /// Set the app's theme to the dark or light one, as a program does.
+    pub fn set_dark_theme(&self, dark: bool) {
+        let theme = if dark {
+            crate::theme::WgpuTheme::dark()
+        } else {
+            crate::theme::WgpuTheme::default()
+        };
+        self.0.app().borrow_mut().set_theme(theme);
     }
 
     /// Lose the graphics device as a driver loss does.
     pub fn lose_device(&self) {
-        debug::lose_device(&self.0.borrow());
+        debug::lose_device(&self.0.app().borrow());
     }
 
     /// Give no new graphics device until called with `false`.
     pub fn refuse_devices(&self, refuse: bool) {
-        debug::refuse_devices(&self.0.borrow(), refuse);
+        debug::refuse_devices(&self.0.app().borrow(), refuse);
     }
 
     /// Whether the window has no graphics device.
     pub fn device_lost(&self) -> bool {
-        debug::device_lost(&self.0.borrow())
+        debug::device_lost(&self.0.app().borrow())
     }
 }
 
@@ -340,7 +378,7 @@ fn run_shell(
         let window = context.shared.window_ids().first().copied();
         let window = window.and_then(|id| shell.host.shared.borrow().window(id));
         if let (Some(host), Some(window)) = (&shell.host.host, window) {
-            observe(&mut context, &DebugApp(host.app()), window);
+            observe(&mut context, &DebugApp(host), window);
         }
     });
     let failure = shared.borrow_mut().failure.take();

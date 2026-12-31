@@ -225,6 +225,25 @@ impl<'a> AppKitHost<'a> {
         self.dark != Some(self.window.prefers_dark())
     }
 
+    /// Give the app the system's setting if it has changed. Returns whether
+    /// that changed its theme; a pinned theme stays.
+    pub(crate) fn follow_dark(&mut self) -> bool {
+        if !self.dark_changed() {
+            return false;
+        }
+        let dark = self.window.prefers_dark();
+        self.dark = Some(dark);
+        let mut app = self.owner.app().borrow_mut();
+        let before = *app.theme();
+        app.set_host_system_dark(dark);
+        *app.theme() != before
+    }
+
+    /// The colour a frame is cleared to, once there is a renderer.
+    pub(crate) fn clear_color(&self) -> Option<crate::types::Color> {
+        self.renderer.as_ref().and_then(AppKitRenderer::clear_color)
+    }
+
     /// Whether the last frame did not settle and is due once more.
     pub(crate) fn wants_retry(&self) -> bool {
         self.retry
@@ -246,6 +265,11 @@ impl<'a> AppKitHost<'a> {
     /// The app holds a tree that replaced the one last seen.
     pub(crate) fn tree_replaced(&mut self) {
         self.owner.tree_replaced();
+    }
+
+    /// A view has run since the last publication.
+    pub(crate) fn views_ran(&mut self) {
+        self.owner.views_ran();
     }
 
     /// The queued input and commands, then a frame that nothing shows, for a
@@ -327,6 +351,14 @@ impl<'a> AppKitHost<'a> {
         changed.map(|()| queued || acted)
     }
 
+    /// The queued action of a client alone, which the next frame would discard;
+    /// [`Self::draw_frame`] must follow. One that a view run or a change of the tree overtook is
+    /// dropped: its element may stand for another one now.
+    pub(crate) fn apply_action(&mut self) -> bool {
+        let dispatch = self.owner.resolve_action();
+        dispatch.is_some() && self.owner.apply(dispatch, |_| {})
+    }
+
     /// Draw and publish what the app holds. The caller has taken the redraw
     /// request (`fresh`) and checked that the window can be seen and has a size.
     pub(crate) fn draw_frame(&mut self, fresh: bool) -> Result<AppKitFrame, MikuiError> {
@@ -377,6 +409,7 @@ impl<'a> AppKitHost<'a> {
                 renderer.set_slug_font_medium(app.slug_font_id_medium());
             }
             let _text = app.text_draw_scope();
+            renderer.set_clear_color(app.clear_color_for_theme(renderer.is_transparent()));
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
             app.note_renderer(&renderer, true);
             matches!(outcome, Ok(RenderOutcome::Drawn))
