@@ -178,7 +178,7 @@ test('CI checks the reference offline, and only its own workflow reads the pinne
   // Each job that runs something of the fixture does so with its hosts blocked:
   // by a step of its own, or by the shared setup action.
   const running = steps.split(/^(?=  [\w-]+:$)/m).filter(job => /examples\/shadcn-parity\/|actions\/parity-setup/.test(job));
-  assert.equal(running.length, 7, running.map(job => job.split('\n')[0]).join(' '));
+  assert.equal(running.length, 8, running.map(job => job.split('\n')[0]).join(' '));
   const block = 'examples/shadcn-parity/block-reference-hosts.sh';
   for (const job of running) {
     // The first line that runs something of the fixture, or the shared setup.
