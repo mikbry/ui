@@ -64,8 +64,11 @@ mod cases {
             "a_removed_focused_control_is_not_the_focused_element",
             loses,
         ),
-        ("a_press_between_a_wake_and_its_frame_arrives_once", press),
-        ("a_press_with_a_write_waiting_arrives_too", press_and_write),
+        ("a_press_between_a_run_and_its_frame_is_dropped", press),
+        (
+            "a_write_beside_a_dropped_press_arrives_once",
+            press_and_write,
+        ),
         (
             "a_press_on_a_button_that_the_run_removes_does_nothing",
             gone,
@@ -521,6 +524,9 @@ mod cases {
     /// Press the button of row 2 at the wake that ran the view, before its
     /// frame, and give back what the handlers heard. With `write`, a client
     /// also writes the text field, which is applied before that frame.
+    ///
+    /// The press is dropped: a run matches nodes without a key by position, so
+    /// the element may stand for another one by then.
     fn press_between(change: Change, write: Option<&'static str>) -> Vec<u32> {
         let Fixture {
             application,
@@ -582,11 +588,11 @@ mod cases {
     }
 
     fn press() {
-        assert_eq!(press_between(Change::Rename, None), [2]);
+        assert_eq!(press_between(Change::Rename, None), [0_u32; 0]);
     }
 
     fn press_and_write() {
-        assert_eq!(press_between(Change::Rename, Some("hello")), [2]);
+        assert_eq!(press_between(Change::Rename, Some("hello")), [0_u32; 0]);
     }
 
     fn gone() {

@@ -160,8 +160,6 @@ mod text_requests;
 #[cfg(not(target_arch = "wasm32"))]
 mod tree_binding;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-pub(crate) use appkit_accessibility::HeldAction;
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(any(
     all(target_os = "linux", feature = "linux-accessibility"),
