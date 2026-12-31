@@ -913,8 +913,9 @@ async function panels(page, label, shape) {
     const [, y] = await trigger('menu', 'Button: actions');
     const key = type => page.cdp.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: type === 'keyDown' ? ' ' : undefined });
     await key('keyDown');
-    // The page scrolls while the key is down.
-    await page.place(y + 10, 0);
+    // While the key is down, the page takes the trigger to the lower edge: in the
+    // scrolling div, the menu that then opens under it is cut off.
+    await page.place(y + 36 + RING, await page.height());
     assert.equal(await page.focused(), 'Button: actions', 'the menu is not open yet');
     await key('keyUp');
     await page.settles(async () => (await page.focused()).startsWith('menuitem: '), true, 'the focus is in the menu');
