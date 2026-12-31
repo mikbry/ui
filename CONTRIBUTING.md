@@ -110,7 +110,9 @@ neither needs a token.
   its package.
 - `node scripts/check-outside-project.mjs` makes a project outside the
   repository from the packages alone, builds it and opens its windows. It needs
-  a display and a GPU adapter.
+  a display and a GPU adapter. With `--minimum` it opens nothing: it compiles
+  the project with the `rust-version` of `Cargo.toml` and the newest
+  dependencies that the manifests allow. The job `msrv` runs that.
 
 Both take `--allow-dirty` to pack changes that are not committed.
 

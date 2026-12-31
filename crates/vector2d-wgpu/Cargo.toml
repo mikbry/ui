@@ -18,3 +18,8 @@ mikui-vector = { version = "0.10.0", path = "../vector" }
 mikui-svg = { version = "0.10.0", path = "../svg" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
+
+# Never built: it keeps a new project on a version that `rust-version` can
+# build. See the same line of `mikui-graphics`.
+[target.'cfg(any())'.dependencies]
+ordered-float = { version = ">=5.3, <5.5", default-features = false }

@@ -3140,6 +3140,7 @@ dependencies = [
  "mikui-vector",
  "mikui-vector2d-wgpu",
  "objc2-quartz-core 0.3.2",
+ "ordered-float",
  "png 0.17.16",
  "pollster",
  "serde_json",
@@ -3244,6 +3245,7 @@ dependencies = [
  "mikui-color",
  "mikui-svg",
  "mikui-vector",
+ "ordered-float",
  "wgpu",
 ]
 

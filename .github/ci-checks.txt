@@ -314,6 +314,7 @@ run msrv: rustc -V
 run msrv: [[ "$(rustc -V)" == "rustc $RUSTUP_TOOLCHAIN"[.\ ]* ]]
 run msrv: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
 run msrv: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
+run msrv: node scripts/check-outside-project.mjs --minimum
 run msrv: sudo apt-get update
 run msrv: sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
 run msrv: cargo check -p gamepad-scroll --features game --locked

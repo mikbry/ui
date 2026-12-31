@@ -1,8 +1,8 @@
 // The parts of `scripts/check-outside-project.mjs` that need no cargo.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { compareFeatures, featuresOf, firstRustBlock, manifests } from '../../scripts/check-outside-project.mjs';
+import { compareFeatures, featuresOf, firstRustBlock, isVersion, manifests, minimumEnvironment } from '../../scripts/check-outside-project.mjs';
 import { PUBLISHED } from './published-crates.mjs';
 
 test('the first Rust block is taken as it is, with LF line ends', () => {
@@ -29,6 +29,36 @@ test('the manifests patch every crate and ask for no feature', () => {
     assert.ok(texts.starts.includes(`\n${name} = { version = "1.2.0", default-features = false }\n`), name);
   }
   assert.match(texts.starts, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\nmikui-native /);
+});
+
+test('the build with the minimum version gets no help from cargo', () => {
+  const env = { PATH: 'p', RUSTUP_TOOLCHAIN: '9.9', CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: 'fallback' };
+  assert.deepEqual(minimumEnvironment(env, '1.2'), { PATH: 'p', RUSTUP_TOOLCHAIN: '1.2' });
+  // Resolver 3 would choose older dependencies.
+  const { workspace, plain } = manifests('1.2.0', []);
+  assert.match(workspace, /^resolver = "2"$/m);
+  assert.doesNotMatch(workspace + plain, /rust-version/);
+});
+
+test('the version of rustc is compared as a whole', () => {
+  const printed = 'rustc 1.2.3 (abc 2000-01-01)';
+  for (const minimum of ['1.2', '1.2.3']) assert.equal(isVersion(printed, minimum), true, minimum);
+  for (const minimum of ['1.20', '1.2.4', '1.3']) assert.equal(isVersion(printed, minimum), false, minimum);
+  assert.equal(isVersion('rustc 1.20.0 (abc 2000-01-01)', '1.2'), false);
+});
+
+// ordered-float 5.5 needs a newer Rust than our minimum, and wgpu-hal takes it.
+test('each published crate that always needs wgpu holds ordered-float back', () => {
+  const crates = new URL('../../crates/', import.meta.url);
+  const found = readdirSync(crates).filter(folder => {
+    const path = new URL(`${folder}/Cargo.toml`, crates);
+    const text = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : '';
+    const dependencies = /^\[dependencies\]\n((?:(?!\[).*\n)*)/m.exec(text)?.[1] ?? '';
+    if (!PUBLISHED.includes(/^name = "(.+)"$/m.exec(text)?.[1]) || !/^wgpu = (?!.*optional)/m.test(dependencies)) return false;
+    assert.match(text, /^\[target\.'cfg\(any\(\)\)'\.dependencies\]\nordered-float = \{ version = ">=5\.3, <5\.5"/m, folder);
+    return true;
+  });
+  assert.deepEqual(found.sort(), ['graphics', 'vector2d-wgpu']);
 });
 
 const tree = (...features) => [

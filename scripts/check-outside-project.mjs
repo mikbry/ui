@@ -3,14 +3,18 @@
 // Rust block of README.md and the `live_table` example. It opens windows and
 // needs a display and a GPU adapter; without them it fails.
 //
-//   node scripts/check-outside-project.mjs [--allow-dirty] [--keep]
+//   node scripts/check-outside-project.mjs [--minimum] [--allow-dirty] [--keep]
 //
+// `--minimum` instead compiles the project with the `rust-version` of `mikui`,
+// the versions of its dependencies chosen anew, as for a new user. It opens no
+// window, and takes the crates from their folders: the cargo of that version
+// cannot pack crates that need each other.
 // `--allow-dirty` packs a tree with changes. `--keep` leaves the temporary
 // folder, which is made in RUNNER_TEMP when that is set.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PUBLISHED } from '../.github/scripts/published-crates.mjs';
 
@@ -71,6 +75,20 @@ function outsideEnvironment(folder) {
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => !/^CARGO_(PROFILE_|INCREMENTAL$|TARGET_DIR$|BUILD_TARGET(_DIR)?$)/i.test(key)));
   return { ...env, CARGO_TARGET_DIR: join(folder, 'target') };
+}
+
+/**
+ * The environment of a build with the Rust version `minimum`. Cargo must not
+ * choose older dependencies by itself: not every project asks for that.
+ */
+export function minimumEnvironment(env, minimum) {
+  const kept = Object.entries(env).filter(([key]) => !/^CARGO_RESOLVER_/i.test(key));
+  return { ...Object.fromEntries(kept), RUSTUP_TOOLCHAIN: minimum };
+}
+
+/** Whether `rustc --version` printed the version `minimum`, as `1.2` or `1.2.3`. */
+export function isVersion(printed, minimum) {
+  return printed.startsWith(`rustc ${minimum}.`) || printed.startsWith(`rustc ${minimum} `);
 }
 
 function run(command, args, options) {
@@ -145,6 +163,16 @@ export function checkProject(folder) {
   if (failed.length) throw new Error(`did not start as expected: ${failed.join(', ')}`);
 }
 
+// Compiles `plain` with the minimum Rust version and no lockfile.
+function checkMinimum(folder, minimum) {
+  const options = { cwd: join(folder, 'project'), env: minimumEnvironment(outsideEnvironment(folder), minimum) };
+  const printed = output('rustc', ['--version'], options).trim();
+  console.log(printed);
+  // A Rust that rustup does not manage ignores RUSTUP_TOOLCHAIN.
+  if (!isVersion(printed, minimum)) throw new Error(`the minimum is Rust ${minimum}, and this is ${printed}`);
+  step(`check plain with Rust ${minimum}`, () => run('cargo', ['check', '-p', 'plain@0.0.0'], options));
+}
+
 function isInside(folder, path) {
   const from = relative(folder, path);
   return from === '' || (from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from));
@@ -169,13 +197,14 @@ function pack(folder, version, allowDirty) {
   }
 }
 
-function writeProject(folder, version) {
+// `pathOf` gives the path of a crate from the workspace, with `/`.
+function writeProject(folder, version, pathOf) {
   const project = join(folder, 'project');
   const write = (path, text) => {
     mkdirSync(join(project, path, '..'), { recursive: true });
     writeFileSync(join(project, path), text);
   };
-  const texts = manifests(version, PUBLISHED.map(name => ({ name, path: `../crates/${name}-${version}` })));
+  const texts = manifests(version, PUBLISHED.map(name => ({ name, path: pathOf(name) })));
   write('Cargo.toml', texts.workspace);
   write('plain/Cargo.toml', texts.plain);
   write('starts/Cargo.toml', texts.starts);
@@ -200,18 +229,25 @@ function sizeOf(path) {
 }
 
 function main(args) {
-  const unknown = args.filter(arg => !['--allow-dirty', '--keep'].includes(arg));
+  const unknown = args.filter(arg => !['--minimum', '--allow-dirty', '--keep'].includes(arg));
   if (unknown.length) throw new Error(`unknown argument: ${unknown.join(' ')}`);
   const started = Date.now();
-  const version = JSON.parse(output('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], { cwd: root }))
-    .packages.find(entry => entry.name === 'mikui').version;
+  const { packages } = JSON.parse(output('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], { cwd: root }));
+  const crate = name => packages.find(entry => entry.name === name);
+  const { version, rust_version: minimum } = crate('mikui');
   const folder = makeFolder();
   console.log(`folder ${folder}`);
   try {
-    step('pack and extract', () => pack(folder, version, args.includes('--allow-dirty')));
-    step('write the project', () => writeProject(folder, version));
-    console.log(output('rustc', ['--version'], { cwd: join(folder, 'project') }).trim());
-    checkProject(folder);
+    if (args.includes('--minimum')) {
+      const pathOf = name => dirname(crate(name).manifest_path).split(sep).join('/');
+      step('write the project', () => writeProject(folder, version, pathOf));
+      checkMinimum(folder, minimum);
+    } else {
+      step('pack and extract', () => pack(folder, version, args.includes('--allow-dirty')));
+      step('write the project', () => writeProject(folder, version, name => `../crates/${name}-${version}`));
+      console.log(output('rustc', ['--version'], { cwd: join(folder, 'project') }).trim());
+      checkProject(folder);
+    }
   } catch (error) {
     console.log(`FAIL ${error.message}`);
     process.exitCode = 1;

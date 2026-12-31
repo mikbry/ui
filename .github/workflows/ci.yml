@@ -1577,6 +1577,11 @@ jobs:
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
       - run: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
+      # The checks above use the lockfile, which a user of crates.io does not
+      # get. This one chooses the versions of the dependencies anew (#1445).
+      - name: Check a new project without a lockfile
+        if: needs.changes.outputs.packages != 'false'
+        run: node scripts/check-outside-project.mjs --minimum
       # #347: the opt-in `game` feature (gilrs) is not part of the default
       # `--workspace` check above; verify it on the MSRV toolchain too. The
       # lockfile pins `uuid` to 1.26.1 (the newest release that builds on
