@@ -83,6 +83,79 @@ fn typing_reveals_the_caret_whatever_the_pointer_did() {
     assert_eq!(reveal.ring(), RING);
 }
 
+/// Whether the canvas cancels the release of `button` at a point of it.
+fn release_cancelled(canvas: &HtmlCanvasElement, button: i16, (x, y): (f32, f32)) -> bool {
+    let at = canvas.get_bounding_client_rect();
+    let init = web_sys::MouseEventInit::new();
+    init.set_button(button);
+    init.set_client_x((at.left() + f64::from(x)) as i32);
+    init.set_client_y((at.top() + f64::from(y)) as i32);
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict("mouseup", &init).unwrap();
+    canvas.dispatch_event(&event).unwrap();
+    event.default_prevented()
+}
+
+/// Linux pastes into the focused field as the middle button is let go, and
+/// scrolls the page to it.
+#[wasm_bindgen_test]
+async fn a_middle_press_pastes_only_on_the_focused_field() {
+    use mikui_core::components::{Mikui, TextField, View};
+    let document = crate::utils::document();
+    let canvas: HtmlCanvasElement = document.create_element("canvas").unwrap().unchecked_into();
+    canvas
+        .style()
+        .set_css_text("position:fixed;top:0;left:0;width:400px;height:400px");
+    document.body().unwrap().append_child(&canvas).unwrap();
+    let column = View::new()
+        .class("flex flex-col items-start gap-6 p-6")
+        .child(TextField::new("").class("w-64"))
+        .child(TextField::new("").class("w-64"));
+    let handle = crate::canvas::mount(
+        canvas.clone(),
+        Mikui::new().child(column),
+        mikui_graphics::WgpuRendererRegistry::with_defaults(),
+        mikui_graphics::WgpuTheme::default(),
+        Box::new(mikui_text::BitmapTextSystem::new()),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let fields: Vec<(f32, f32)> = {
+        let app = handle.inner.borrow();
+        let tree = app.core.tree();
+        app.layouts
+            .iter()
+            .filter(|layout| {
+                tree.get(layout.node)
+                    .is_some_and(|node| matches!(node.kind, NodeKind::TextField(_)))
+            })
+            .map(|layout| {
+                let Rect { origin, size } = layout.rect;
+                (origin.x + size.width / 2., origin.y + size.height / 2.)
+            })
+            .collect()
+    };
+    let [first, second] = fields[..] else {
+        panic!("two fields: {fields:?}");
+    };
+    let empty = (390., 390.);
+    assert!(release_cancelled(&canvas, 1, first), "no field has focus");
+    canvas.focus().unwrap();
+    let focused = handle.inner.borrow().core.tree().focused_text_field();
+    assert!(focused.is_some(), "the first field has the focus");
+    assert!(!release_cancelled(&canvas, 1, first), "on that field");
+    assert!(release_cancelled(&canvas, 1, second), "on the other field");
+    assert!(release_cancelled(&canvas, 1, empty), "beside the fields");
+    for button in [0, 2] {
+        assert!(!release_cancelled(&canvas, button, empty), "{button}");
+    }
+    canvas.remove();
+}
+
 #[wasm_bindgen_test]
 fn the_ring_is_shown_as_far_as_the_scroll_areas_show_it() {
     let control = rect(10., 100., 80., 30.);

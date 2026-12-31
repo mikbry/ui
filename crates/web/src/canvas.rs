@@ -9376,6 +9376,29 @@ fn wire_listeners(
         closure.forget();
     }
 
+    // On Linux the browser pastes the selected text as the middle button is
+    // let go: into the element that has the focus, wherever the pointer is, and
+    // scrolls the page to it. Only a press on that editor asks for it.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
+            if event.button() != 1 {
+                return;
+            }
+            let (left, top, _) = canvas_origin(&app);
+            let cursor = Point::new(
+                (f64::from(event.client_x()) - left) as f32,
+                (f64::from(event.client_y()) - top) as f32,
+            );
+            if !app.borrow().on_focused_editor(cursor) {
+                event.prevent_default();
+            }
+        }) as Box<dyn FnMut(web_sys::MouseEvent)>);
+        let _ =
+            canvas.add_event_listener_with_callback("mouseup", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {

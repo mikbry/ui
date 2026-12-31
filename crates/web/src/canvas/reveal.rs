@@ -488,6 +488,14 @@ impl CanvasApp {
         scroll_to(&canvas, size, rect);
     }
 
+    /// Whether `point` is on the editor that has the focus.
+    pub(super) fn on_focused_editor(&self, point: Point) -> bool {
+        self.core.tree().focused_text_field().is_some_and(|editor| {
+            mikui_graphics::pointer::hit_test(&self.hit_tests, point)
+                .is_some_and(|hit| hit.node == editor)
+        })
+    }
+
     /// [`CanvasApp::tab_to`] for the focus that the canvas got and hands on to
     /// a control's native element. A right or middle press that gave it stays
     /// the pointer's there.
