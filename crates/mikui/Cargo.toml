@@ -10,11 +10,17 @@ mikui-core = { path = "../core" }
 
 # Optional dependencies based on features
 mikui-web = { path = "../web", optional = true }
-mikui-console = { path = "../console", optional = true }
 # Web-specific deps (only when web feature is enabled)
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true }
 
+# The console renderer does not build for wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mikui-console = { path = "../console", optional = true }
+
+# No table gives wasm32 `mikui-graphics`: the default `wgpu` must not build it
+# for a web application. `mikui-web/webgpu` asks for it by itself.
+#
 # `default-features = false`: `mikui-graphics`'s own crate default pulls in
 # `slug` (#285). Pinning this here moves the single point of truth for
 # "does a consumer of this crate get Slug" up to *this* crate's own `slug`
@@ -24,7 +30,7 @@ web-sys = { workspace = true, optional = true }
 # The windowing host is chosen per target (#605): macOS opens the owned
 # AppKit host with no winit; every other native target keeps winit. The
 # `macos-winit` feature adds the winit compatibility route on macOS.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
 mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["winit"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -49,13 +55,10 @@ wgpu = { workspace = true }
 windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D12"] }
 
 [features]
-# `slug` default-on (#311), mirroring `mikui-graphics`'s own default (#285) one
-# layer up: "every consumer that doesn't explicitly opt out inherits Slug
-# rendering." A consumer gets this for free whenever it depends on this
-# crate with its own default features on (the common case); pinning
-# `default-features = false` on *its* dependency on `mikui` is the real
-# opt-out, same shape as `mikui-graphics`'s own `--no-default-features`.
-default = ["slug"]
+# The default is a window, with Slug text (#311). `web` or `console` wins over
+# `wgpu`, so naming one of them is enough (see `renderer.rs`). `web` together
+# with `console` is refused.
+default = ["wgpu", "slug"]
 web = ["mikui-web", "wasm-bindgen", "web-sys"]
 console = ["mikui-console"]
 wgpu = ["mikui-graphics"]
@@ -64,9 +67,7 @@ macos-winit = ["mikui-graphics?/winit"]
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. The `?`
 # (a *weak* dependency feature) means this only ever turns on `mikui-graphics`'s
 # `slug` feature if `mikui-graphics` is already enabled via `wgpu` above — it
-# never pulls `mikui-graphics` in by itself, so `slug` being part of `default`
-# above stays a no-op for `web`/`console` consumers (no `wgpu` dependency to
-# turn a sub-feature on). wgpu-only — Slug has no web/console lane.
+# never pulls `mikui-graphics` in by itself. wgpu-only — Slug has no web/console lane.
 slug = ["mikui-graphics?/slug"]
 console_error_panic_hook = ["mikui-web/console_error_panic_hook"]
 # Times the window renderer's own drawing.

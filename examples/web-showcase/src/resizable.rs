@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use mikui_web::resizable::WebResizable;
-use mikui_web::{document, PanelLimits, Resizable, ResizableOrientation};
+use mikui_web::{document, HeadlessResizable, PanelLimits, ResizableOrientation};
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element};
 
@@ -41,7 +41,7 @@ fn preview(
     primary: &str,
     secondary: &str,
 ) -> Result<WebResizable, JsValue> {
-    let model = Resizable::new(
+    let model = HeadlessResizable::new(
         orientation,
         50.0,
         PanelLimits {

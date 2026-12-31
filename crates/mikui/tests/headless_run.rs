@@ -1,14 +1,10 @@
-//! With winit, [`Application::run`] goes through the core's loop, which runs
-//! views; the single-window path it replaces refuses them. `HEADLESS` keeps
-//! the test off the window system. One test, as it sets the environment.
+//! [`Application::run`] of the Graphics renderer goes through the core's loop,
+//! which runs views, in every window it has. `HEADLESS` keeps the test off the
+//! window system. One test, as it sets the environment.
 
 #![cfg(all(
-    feature = "wgpu",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    mikui_renderer = "graphics",
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 
 use std::cell::Cell;
@@ -27,8 +23,10 @@ mod counter {
 }
 
 #[test]
-fn a_view_runs_on_winit() {
+fn a_view_runs_headless() {
     std::env::set_var("HEADLESS", "1");
+    // No window opens, so it does not matter which one is asked for.
+    std::env::set_var("MIKUI_APPKIT", "winit");
     let runs = Rc::new(Cell::new(0));
     let ran = Rc::clone(&runs);
     Application::new()

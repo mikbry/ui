@@ -86,20 +86,68 @@ pub mod world_anchor;
 
 pub mod prelude {
     pub use crate::components::conversation::*;
-    // Components (high-level cross-platform components)
+    // Components (high-level cross-platform components). The plain name is
+    // the component; its logic type in `headless` is `Headless*`.
     pub use crate::components::{
-        Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
-        BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup, ButtonGroupOrientation, Card,
-        Chart, Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component,
-        ContextMenu, DirectionProvider, Empty, Field, FieldControl, FieldGroup, FieldOrientation,
-        FieldSet, Form, HoverCard, Icon, IconColor, IconLabel, IconStatus, Image, ImageFit,
-        ImageSource, InputGroup, InputGroupAlign, InputOtp, InputOtpKey, Item, ItemGroup,
-        ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu,
-        MenubarSelection, Mikui, Pagination, Popover, Progress, RadioGroup, ScrollArea,
-        SegmentedSelect, Select as SelectComponent, SelectOption, Separator, SeparatorOrientation,
-        Skeleton, Slider, Spinner, Switch, SwitchSize, Table, TableCell, TableRow, Tabs, Text,
-        TextField, Textarea, TextureHandle, Toggle, ToggleGroup, ToggleGroupItem, Tooltip, View,
+        Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar,
+        AvatarGroup, Badge, BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup,
+        ButtonGroupChild, ButtonGroupOrientation, ButtonSize, Calendar, CalendarPresets, Card,
+        Carousel, Chart, ChartTooltip, Checkbox, CodeBlock, Collapsible, CollapsibleContent,
+        CollapsibleTrigger, Combobox, Command, Component, ContextMenu, ControlledProgress,
+        DataTableView, Dialog, DialogWidth, DirectionProvider, Drawer, DropdownMenu, Empty, Field,
+        FieldControl, FieldGroup, FieldOrientation, FieldSet, Form, HoverCard, Icon, IconColor,
+        IconLabel, IconStatus, Image, ImageFit, ImageSource, InputButtonGroup, InputGroup,
+        InputGroupAlign, InputOtp, InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant,
+        Kbd, KbdGroup, Label, MarkerGroup, MenuEntry, MenuList, MenuWidth, Menubar, MenubarMenu,
+        MenubarSelection, Mikui, NavigationMenu, NavigationMenuGroup, NavigationMenuLink,
+        NavigationPanel, Pagination, PaginationLinks, Popover, PopoverAlign, PopoverContent,
+        Progress, Questionnaire, QuestionnaireLayout, RadioCards, RadioFields, RadioGroup,
+        RadioItem, RangeSlider, ScrollArea, SegmentedSelect, Select, SelectOption, Separator,
+        SeparatorOrientation, ShortcutTooltip, Skeleton, Slider, Spinner, Switch, SwitchSize,
+        Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, ToastPlacement,
+        ToastViewport, Toggle, ToggleGroup, ToggleGroupItem, Tooltip, View,
     };
+
+    // Types that the components and their logic take or return.
+    pub use crate::components::chart::{ChartDisplay, ChartIndicator, ChartTooltipItem};
+    pub use crate::components::combobox::ComboboxAppearance;
+    pub use crate::components::context_menu::ContextEntry;
+    pub use crate::components::data_table::TableController;
+    pub use crate::components::overlay::AnchorSide;
+    pub use crate::components::popover::layout::FormWidth as PopoverFormWidth;
+    pub use crate::components::{
+        AlertColors, AlertDialogSize, AlertPalette, AvatarBadge, AvatarBadgeVariant,
+        AvatarGroupCount, AvatarSize, BadgeColors, BadgePalette, BreadcrumbList,
+        ButtonIconPosition, CardContent, CardFooter, CardHeader, CardSize, CommandGroup,
+        CommandItem, ItemSpacing, ItemWidth, MenubarPanel, PaginationLink, SliderOrientation,
+        TextFieldKind,
+    };
+    pub use crate::headless::code_block::{
+        CodeAction, CodeLine, LineVariant as CodeLineVariant, Tone as CodeTone,
+    };
+    pub use crate::headless::questionnaire::{
+        Answer as QuestionnaireAnswer, Choice as QuestionnaireChoice, Item as QuestionnaireItem,
+        Shortcuts as QuestionnaireShortcuts, Status as QuestionnaireStatus,
+        Submission as QuestionnaireSubmission,
+    };
+    pub use crate::headless::surface::{Edge as SurfaceEdge, SnapPoint};
+    pub use crate::headless::toast::{Toast, ToastId, ToastStack, ToastTarget, ToastVariant};
+    pub use crate::headless::{
+        CalendarDate, CalendarLocale, CalendarRange, InputOtpEdit, InputOtpPattern, TableAction,
+        TextSize,
+    };
+    pub use crate::platform::PlatformError;
+    pub use mikui_runtime::reconcile::NodeKey;
+    pub use mikui_runtime::{
+        ButtonVariantParseError, IconDocument, ImageFitParseError, ImageFormat, NodeId,
+        TextVariantParseError,
+    };
+    pub use mikui_style::drawer::DrawerRecipe;
+    pub use mikui_style::dropdown_menu::MenuRecipe;
+    pub use mikui_style::empty::EmptyRecipe;
+    pub use mikui_style::field::FieldWidth;
+    pub use mikui_text::TextError;
+    pub use mikui_vector::document::Document as VectorDocument;
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
     // of `Image::from_encoded`'s contract.
@@ -109,23 +157,26 @@ pub mod prelude {
     pub use crate::headless::data_table::{DataTable, DataTableRow, PageSelection, TableSort};
     pub use crate::headless::{
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
-        Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
+        Button as HeadlessButton, ButtonBuilder, ButtonSize as HeadlessButtonSize, ButtonVariant,
         Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
         CarouselState, ChartCurve, ChartData, ChartError, ChartKind, ChartSelection, ChartSeries,
-        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dialog,
-        DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason, DialogOpened,
-        Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox as HeadlessCombobox,
+        ComboboxBuilder, Dialog as HeadlessDialog, DialogCloseReason, DialogCloseRequest,
+        DialogClosed, DialogOpenReason, DialogOpened, Drawer as HeadlessDrawer, DrawerDrag,
+        DrawerDragSettled, Dropdown as HeadlessDropdown, DropdownBuilder, Focusable,
         InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
         MenuListBuilder, MenuListItem, Menubar as HeadlessMenubar, MenubarFocus, MenubarKeyResult,
-        NavigationItem, NavigationKey, NavigationLayout, NavigationLink, NavigationMenu,
-        NavigationOutcome, NavigationTarget, PaginationItem, PanelLimits,
-        RadioGroup as HeadlessRadioGroup, RadioGroupBuilder, Resizable, ResizableError,
-        ResizableOrientation, SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
-        Select, Select as HeadlessSelect, SelectBuilder, Sheet, Sidebar, SidebarMode, SidebarSide,
-        Slider as HeadlessSlider, SliderBuilder, Tabs as HeadlessTabs, TabsBuilder,
-        Text as HeadlessText, TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight,
-        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, ToggleGroupMode,
-        ToggleGroupState, ToggleItemState, TooltipState,
+        NavigationItem, NavigationKey, NavigationLayout, NavigationLink,
+        NavigationMenu as HeadlessNavigationMenu, NavigationOutcome, NavigationTarget,
+        PaginationItem, PanelLimits, RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
+        Resizable as HeadlessResizable, ResizableError, ResizableOrientation,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
+        Select as HeadlessSelect, SelectBuilder, Sheet as HeadlessSheet,
+        Sidebar as HeadlessSidebar, SidebarMode, SidebarSide, Slider as HeadlessSlider,
+        SliderBuilder, Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign,
+        TextBuilder, TextEditState, TextVariant, TextWeight, TextareaEditState,
+        Toggle as HeadlessToggle, ToggleBuilder, ToggleGroupMode, ToggleGroupState,
+        ToggleItemState, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored

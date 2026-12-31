@@ -120,7 +120,9 @@ pub(crate) fn snap_stroked_quads<'a>(
                     let inner_y = (rect.origin.y + stroke.width) * ratio_y;
                     let whole = |value: f32| (value - value.round()).abs() < 0.01;
                     let kept = inner_x.round() / ratio_x - left;
-                    if whole(inner_x) && whole(inner_y) && kept > 0. {
+                    // At rest a width is whole, and equal boxes keep equal borders.
+                    let moving = !whole(stroke.width);
+                    if moving && whole(inner_x) && whole(inner_y) && kept > 0. {
                         stroke.width = kept;
                     }
                     stroke
@@ -1245,6 +1247,23 @@ mod tests {
         assert_eq!(quad.rect.origin, Point::new(22., 46.));
         // It ends where the box begins, at 24 and 48.
         assert_eq!(quad.stroke.unwrap().width, 2.);
+        // Equal borders stay equal wherever they are, at 150 % too.
+        for at in [1., 2.] {
+            let border = Primitive::Quad(Quad {
+                rect: Rect::new(Point::new(at, at), Size::new(40., 20.)),
+                fill: Color::TRANSPARENT,
+                corner_radii: CornerRadii::all(0.),
+                stroke: Some(Stroke {
+                    color: Color::TRANSPARENT,
+                    width: 1.,
+                }),
+            });
+            let snapped = snap_stroked_quads(std::slice::from_ref(&border), 1.5, 1.5, None);
+            let Primitive::Quad(quad) = &snapped[0] else {
+                panic!("a quad");
+            };
+            assert_eq!(quad.stroke.unwrap().width, 1., "at {at}");
+        }
     }
 
     /// The set of occupied pixel cells a tessellated icon's triangles

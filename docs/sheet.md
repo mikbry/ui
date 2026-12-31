@@ -5,11 +5,11 @@ Sheet is a bounded, edge-aligned modal Dialog. It reuses `PopoverState`,
 chrome/InputRouter. It has ordinary opaque panel paint and a dimming scrim.
 Aspect Ratio shipped in #701 and is unchanged by this work.
 
-The public API starts with `mikui_core::headless::Sheet` (also in the prelude):
+The public API starts with `mikui_core::headless::Sheet` (`HeadlessSheet` in the prelude):
 
 ```rust
-use mikui_core::prelude::{Sheet, Side};
-let sheet = Sheet::new().side(Side::Right).extent(320.0);
+use mikui_core::prelude::{HeadlessSheet, Side};
+let sheet = HeadlessSheet::new().side(Side::Right).extent(320.0);
 ```
 
 `side` is a physical `Top`, `Right` (default), `Bottom` or `Left` edge.

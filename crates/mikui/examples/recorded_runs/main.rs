@@ -4,7 +4,7 @@
 //! `docs/reports/state-real-window-1333/README.md`.
 
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(
         target_os = "windows",
         target_os = "linux",
@@ -13,7 +13,7 @@
 ))]
 mod large_data;
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(
         target_os = "windows",
         target_os = "linux",
@@ -23,7 +23,7 @@ mod large_data;
 mod run;
 
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(
         target_os = "windows",
         target_os = "linux",
@@ -35,7 +35,7 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(not(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(
         target_os = "windows",
         target_os = "linux",

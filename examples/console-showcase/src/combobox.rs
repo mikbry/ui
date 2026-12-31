@@ -1,7 +1,7 @@
 //! Focused retained example in the grouped Console Showcase.
 
 use mikui_console::{
-    prelude::{ComboboxComponent, Menubar, MenubarMenu, Mikui, Text, View},
+    prelude::{Combobox, Menubar, MenubarMenu, Mikui, Text, View},
     toast::{ToastVariant, ToastViewport},
 };
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
         .child(
             View::new()
                 .child(
-                    ComboboxComponent::new("Framework")
+                    Combobox::new("Framework")
                         .placeholder("Search frameworks")
                         .empty_message("No matching frameworks")
                         .item("Leptos")
@@ -28,12 +28,12 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
                         .on_select(move |i| output.borrow_mut().push(i)),
                 )
                 .child(
-                    ComboboxComponent::new("Locked")
+                    Combobox::new("Locked")
                         .item("Leptos")
                         .value(0)
                         .disabled(true),
                 )
-                .child(ComboboxComponent::new("Empty").placeholder("Search options")),
+                .child(Combobox::new("Empty").placeholder("Search options")),
         );
     // The menu sits under the results. Its command arms a real deadline
     // without adding a timer or an input loop to the example.

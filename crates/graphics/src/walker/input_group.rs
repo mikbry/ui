@@ -298,7 +298,8 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
         }),
     });
     if focused || marked {
-        let delta = if !focused || mikui_runtime::reduced_motion() {
+        // An invalid group has its ring already: only a new one fades in.
+        let delta = if marked || mikui_runtime::reduced_motion() {
             1.0
         } else {
             ctx.focus_ring_fade_delta

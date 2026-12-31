@@ -9,7 +9,9 @@ use crossterm::{
     style::Print,
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use mikui_console::prelude::{ConsoleRenderer, ConsoleSidebar, Sidebar, SidebarItem, SidebarSide};
+use mikui_console::prelude::{
+    ConsoleRenderer, ConsoleSidebar, HeadlessSidebar, SidebarItem, SidebarSide,
+};
 use mikui_runtime::NodeId;
 
 struct Terminal(ConsoleRenderer);
@@ -47,7 +49,7 @@ pub(super) fn run(right: bool) -> io::Result<()> {
         SidebarSide::Left
     };
     let mut sidebar =
-        ConsoleSidebar::new(Sidebar::new().side(side), items).on_activate(move |id| {
+        ConsoleSidebar::new(HeadlessSidebar::new().side(side), items).on_activate(move |id| {
             active_page.set(id.index() as usize);
         });
     let (mut columns, mut rows) = terminal::size()?;

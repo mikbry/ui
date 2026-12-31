@@ -8,20 +8,20 @@
 // Package-aware feature matrix (#105). The `workspace-default` leg runs default
 // features only; feature-gated code (`mikui-runtime`'s `snapshot`,
 // `mikui-core`'s `serde`, …) would rot undetected without exercising it where
-// it lives. A naive workspace `--all-features` cannot be used: Cargo feature
-// unification would enable conflicting backends on the `mikui` bridge at once
-// and trip the #102 one-backend `compile_error!`, and `mikui-py`'s
+// it lives. A naive workspace `--all-features` cannot be used: it turns on
+// `web` with `console` on the `mikui` bridge, which is refused, and
+// `mikui-py`'s
 // interpreter-linked `parity-test` mode is mutually exclusive with its default
 // `extension-module` link. So the axis is PER-CRATE instead:
 //
 //   * Compatible crates get `--all-features` (mutually-compatible per crate).
 //   * The `mikui` bridge is tested per-individual-backend AND
-//     `--no-default-features` — NEVER all backends together (#102).
+//     `--no-default-features` — NEVER `web` with `console`.
 //
 // Two crates can't take `--all-features` and are handled package-aware:
 //   * `mikui-c` — its `web` + `console` features each forward a *different*
-//     primary backend to `mikui`, so `--all-features` enables two backends and
-//     hits the #102 guard. Tested per-backend instead.
+//     renderer to `mikui`, so `--all-features` turns on `web` with `console`,
+//     which is refused. Tested per-backend instead.
 //   * `mikui-graphics` — `--all-features` pulls `gpu-tests`, which asserts a
 //     real Vulkan/Lavapipe adapter and fails (no silent skip) on the displayless
 //     runner. Compiled with `--no-run` here; the `gpu-offscreen` job owns the
@@ -36,9 +36,8 @@ const leg = (group, name, args) => ({ group, name, args: args.split(' ') });
 
 export const LEGS = [
   // Default-feature workspace test (integration + examples + default paths).
-  // Backend-pinned examples excluded — they can't be unified into one build
-  // under the #102 one-backend guard; the `mikui-examples` job covers them
-  // package-aware.
+  // Backend-pinned examples excluded — Cargo adds up features, so they can't be
+  // one build; the `mikui-examples` job covers them package-aware.
   leg('workspace', 'workspace-default', '--workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase'),
   // Compatible crates: `--all-features` per-crate.
   leg('crates', 'mikui-core', '-p mikui-core --all-features'),
@@ -66,25 +65,23 @@ export const LEGS = [
   // debug-fallback and visual-regression oracle per ADR 0002 — this leg is what
   // keeps it from silently rotting.
   leg('graphics', 'mikui-graphics-no-slug', '-p mikui-graphics --no-default-features --features winit'),
-  // mikui-c: per-backend (web+console can't coexist — #102).
+  // mikui-c: per-backend (`web` with `console` is refused).
   leg('crates', 'mikui-c-console', '-p mikui-c --no-default-features --features console'),
   leg('crates', 'mikui-c-web', '-p mikui-c --no-default-features --features web'),
   // mikui bridge: each primary backend separately + no-default-features.
   leg('crates', 'mikui-bridge-web', '-p mikui --no-default-features --features web'),
   leg('crates', 'mikui-bridge-console', '-p mikui --no-default-features --features console'),
-  // `--no-default-features` here suppresses mikui's own `default = ["slug"]`
-  // (#311): `wgpu` alone (without `--no-default-features`) still resolves `slug`
-  // ON, same as every other consumer that doesn't explicitly opt out. This
-  // leg's behavior flipped from implicit slug-on to real slug-off in #311 —
-  // it's the bitmap/no-slug bridge-level coverage `native-showcase`'s own
-  // `--no-default-features --features wgpu` opt-out path relies on.
+  // `--no-default-features` turns `slug` off (the default is `wgpu` and `slug`):
+  // the bitmap coverage of the bridge that `native-showcase`'s own
+  // `--no-default-features --features wgpu` path relies on.
   leg('graphics', 'mikui-bridge-wgpu', '-p mikui --no-default-features --features wgpu'),
-  // The explicit `slug` forward (#311, `slug = ["mikui-graphics?/slug"]`, a
-  // *weak* dependency feature) — what `native-showcase`'s own default now
-  // exercises through the declarative bridge. `macos-winit` builds the winit
-  // window on macOS, so `winit_state` runs its winit cases there; it changes
-  // nothing on other systems. The leg above keeps the AppKit-only build.
-  leg('graphics', 'mikui-bridge-wgpu-slug', '-p mikui --no-default-features --features wgpu,slug,macos-winit'),
+  // The default features, so `slug` (a *weak* dependency feature,
+  // `mikui-graphics?/slug`) is on. `macos-winit` builds the winit window on
+  // macOS, so `winit_state` runs its winit cases there. On Linux it changes
+  // nothing, and these are exactly the defaults. On macOS the defaults open the
+  // AppKit window without winit, so this leg is not the defaults there. The leg
+  // above keeps the AppKit-only build.
+  leg('graphics', 'mikui-bridge-wgpu-slug', '-p mikui --features macos-winit'),
   leg('crates', 'mikui-bridge-no-default', '-p mikui --no-default-features'),
 ];
 

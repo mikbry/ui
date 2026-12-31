@@ -17,7 +17,7 @@
 
 use mikui::prelude::*;
 
-#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[cfg(mikui_renderer = "none")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn without_a_backend_feature_init_reports_a_clear_error() {
@@ -36,7 +36,7 @@ fn without_a_backend_feature_init_reports_a_clear_error() {
 /// `Mikui::new()` — same type, same builder chain, same backend-selection
 /// semantics. This pins down that it actually returns a usable `Mikui`
 /// rather than a distinct or stub type.
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn app_free_function_mirrors_mikui_new() {
@@ -46,7 +46,7 @@ fn app_free_function_mirrors_mikui_new() {
         .child(View::new().class("flex").child(Button::new("ok")));
 }
 
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn console_backend_accepts_a_component_tree() {
@@ -68,7 +68,7 @@ fn console_backend_accepts_a_component_tree() {
 /// system must fail here exactly as it does calling
 /// `mikui_graphics::Mikui::with_slug_font` directly. No font fixture needed: the
 /// rejection fires before any SFNT bytes would be touched.
-#[cfg(all(feature = "wgpu", feature = "slug"))]
+#[cfg(all(mikui_renderer = "graphics", feature = "slug"))]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn with_slug_font_forwards_the_wgpu_backends_rejection() {

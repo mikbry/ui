@@ -42,7 +42,7 @@ screenshot = [
 png = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
-# `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it
+# `default-features = false`: mikui's default is `wgpu` and `slug`. Pinning it
 # here is what makes this crate's own `default`/`slug` features above the
 # actual source of truth, so `--no-default-features --features wgpu` really
 # does suppress Slug instead of it leaking back in through mikui's own

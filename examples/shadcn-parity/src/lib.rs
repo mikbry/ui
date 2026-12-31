@@ -1153,7 +1153,7 @@ pub fn selects(harness: bool) -> View {
             harness,
         ))
         .child(
-            SelectComponent::new()
+            Select::new()
                 .option("Light")
                 .option("Dark")
                 .option("System")
@@ -1161,7 +1161,7 @@ pub fn selects(harness: bool) -> View {
                 .class(harness_class("parity-select", harness)),
         )
         .child(
-            SelectComponent::new()
+            Select::new()
                 .option("Light")
                 .option("Dark")
                 .option("System")

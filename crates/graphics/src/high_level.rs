@@ -728,44 +728,6 @@ fn apply_window(mut app: WgpuApp, title: Option<String>, size: Option<Size>) -> 
     }
 }
 
-/// Whether a core application runs on winit here, rather than on the AppKit
-/// host that [`Mikui::run`] opens. The choice is that of [`Mikui::run`].
-///
-/// # Errors
-///
-/// `MIKUI_APPKIT` has a value that names no host.
-#[cfg(native_shell)]
-#[doc(hidden)]
-pub fn runs_on_winit() -> Result<bool, MikuiError> {
-    // A test that waits for the run takes it through `run_application`.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    if crate::app::shell::appkit_run_observed() {
-        return Ok(true);
-    }
-    #[cfg(all(winit_shell, target_os = "macos", feature = "appkit-host"))]
-    if std::env::var_os("HEADLESS").is_none() {
-        return appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
-            .map(|appkit| !appkit)
-            .map_err(MikuiError::initialization);
-    }
-    // Without winit, `Mikui::run` reports a `MIKUI_APPKIT` that asks for it.
-    Ok(cfg!(winit_shell))
-}
-
-/// Stands in where winit is not built: [`runs_on_winit`] is `false` there.
-#[cfg(all(native_shell, not(winit_shell)))]
-#[doc(hidden)]
-pub fn run_application(
-    application: mikui_core::application::Application,
-) -> Result<(), MikuiError> {
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    if crate::app::shell::appkit_run_observed() {
-        return crate::app::shell::run_observed(application);
-    }
-    drop(application);
-    Err(MikuiError::initialization("this build has no winit"))
-}
-
 /// The AppKit window `app` asks for.
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 fn appkit_options(app: &WgpuApp) -> crate::appkit_host::AppKitHostOptions {
@@ -1304,7 +1266,7 @@ mod tests {
     feature = "appkit-host",
     not(target_arch = "wasm32")
 ))]
-fn appkit_selected(value: Option<&str>) -> Result<bool, &'static str> {
+pub(crate) fn appkit_selected(value: Option<&str>) -> Result<bool, &'static str> {
     if !matches!(value, Some("0" | "winit")) {
         return Ok(true);
     }

@@ -2,7 +2,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mikui_console::{
-    ConsoleSidebar, Sidebar, SidebarArea, SidebarFocus, SidebarItem, SidebarMode, SidebarSide,
+    ConsoleSidebar, HeadlessSidebar, SidebarArea, SidebarFocus, SidebarItem, SidebarMode,
+    SidebarSide,
 };
 use mikui_core::input::{NavigationDelegate, NavigationIntent as Nav, Routed};
 use mikui_runtime::NodeId;
@@ -21,7 +22,7 @@ fn item(index: u32, label: &str, disabled: bool) -> SidebarItem {
 
 fn fixture(side: SidebarSide) -> ConsoleSidebar {
     ConsoleSidebar::new(
-        Sidebar::new().side(side),
+        HeadlessSidebar::new().side(side),
         vec![
             item(0, "Overview", false),
             item(1, "Reports", true),

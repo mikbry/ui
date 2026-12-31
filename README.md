@@ -36,6 +36,28 @@ for the full decision and its consequences.
 
 ### Rust
 
+```sh
+cargo add mikui
+```
+
+From 0.11.0 on, that is all a native window needs: the default features are
+`wgpu` and `slug`. Version 0.11.0 is not on crates.io yet; until it is, run the
+examples from a checkout.
+
+For a web page or a terminal program, turn the defaults off and name the one
+renderer in `Cargo.toml`:
+
+```toml
+# a web page (wasm32)
+mikui = { version = "0.11", default-features = false, features = ["web"] }
+# or a terminal program
+mikui = { version = "0.11", default-features = false, features = ["console"] }
+```
+
+Cargo adds up the features of every crate in a program, so `web` and `console`
+each win over `wgpu`, and a library that uses the defaults does not break your
+application. `web` with `console` is a compile error.
+
 ```rust
 use mikui::prelude::*;
 
@@ -195,6 +217,10 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-c`      | C/C++ FFI bindings — handle-based nested API over `mikui-runtime`'s `AppTree`. CI builds + clippy gates active.                  | Stable (Sprint 4)                                             |
 | `mikui-native` | Native OS menu bar + tray icon, macOS first: hand-written Objective-C FFI (`objc_msgSend`, manual class/selector lookup, manual retain/release) — zero external dependencies, not `muda`/`tray-icon`/`objc2`. Documented no-ops off macOS. | Experimental (#555) |
 | `mikui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
+
+Applications depend on `mikui`; the other crates are internal parts of it.
+[The public names](docs/public-names.md) lists what `mikui` exports, and which
+names 0.11.x keeps.
 
 ### What lives in `mikui-core`
 
@@ -628,8 +654,9 @@ PYO3_PYTHON=$(which python3) cargo test -p mikui-py \
 Backend-specific feature checks for the bridge crate:
 
 ```bash
-cargo test -p mikui                       # default: no backend, verifies init-error path
-cargo test -p mikui --features console    # console backend smoke
+cargo test -p mikui                                              # default: the window renderer
+cargo test -p mikui --no-default-features --features console     # console backend smoke
+cargo test -p mikui --no-default-features                        # no renderer: the init-error path
 ```
 
 Native WGPU smoke (opens a winit window, paints a single quad via the HUD

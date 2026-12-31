@@ -236,6 +236,8 @@ impl Button {
 
     /// Make this the submit control for an enclosing [Form](super::Form).
     /// A link retains navigation semantics.
+    /// So far the form is sent only on the Web (#1447); elsewhere use
+    /// [`Button::on_press`].
     pub fn submit(mut self) -> Self {
         self.submit = true;
         self

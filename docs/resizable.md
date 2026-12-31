@@ -1,7 +1,8 @@
 # Resizable panels
 
 Resizable provides a two-panel split with one divider. The dependency-free
-sizing policy lives in `mikui_core::headless::Resizable`. It exposes the main
+sizing policy lives in `mikui_core::headless::Resizable`
+(`HeadlessResizable` in the prelude). It exposes the main
 axis through the shared `Layout` type, the effective primary bounds, both
 panel shares, and keyboard resizing for backend projections.
 

@@ -9,6 +9,8 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
 /// A form with a local callback. Web hosts keep submission on the current
 /// page. Use a [submit button](super::Button::submit) inside its content.
+/// So far the form is sent only on the Web (#1447); elsewhere use
+/// [`Button::on_press`](super::Button::on_press).
 pub struct Form {
     content: View,
     width: Option<FieldWidth>,

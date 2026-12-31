@@ -4,7 +4,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::sync::Weak;
 
 use mikui_core::error::MikuiError;
 use mikui_core::geometry::Rect;
@@ -12,6 +11,7 @@ use mikui_core::platform::{
     CursorKind, Platform, PlatformError, PlatformHost, ShareRequest, WakeHandle, WindowId,
 };
 
+use super::late_clipboard::Inbox;
 use super::*;
 
 type ReadDone = Box<dyn FnOnce(Result<String, MikuiError>)>;
@@ -29,35 +29,6 @@ pub(super) enum Effect {
     ClipboardWrite(String, WriteDone),
 }
 
-/// A clipboard call that has ended and waits for the window's tree.
-struct Finished {
-    window: WindowId,
-    /// The tree and the focus the call was made for. Ids and values can repeat
-    /// in another tree or field.
-    tree: Option<Weak<()>>,
-    focus: Focus,
-    apply: Box<dyn FnOnce()>,
-}
-
-type Focus = (Option<NodeId>, Option<NodeId>);
-
-#[derive(Default)]
-struct Inbox {
-    finished: RefCell<VecDeque<Finished>>,
-    /// The call is being made, so its caller applies what ends now.
-    calling: Cell<bool>,
-}
-
-impl Inbox {
-    fn push(&self, finished: Finished, wake: &WakeHandle) {
-        self.finished.borrow_mut().push_back(finished);
-        if !self.calling.get() {
-            // Fails only once the loop is gone, with nothing left to change.
-            let _ = wake.wake();
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Outbox {
     effects: RefCell<VecDeque<Effect>>,
@@ -73,12 +44,6 @@ impl Outbox {
 
     pub(super) fn pop(&self) -> Option<Effect> {
         self.effects.borrow_mut().pop_front()
-    }
-
-    fn take_finished(&self, window: WindowId) -> Option<Finished> {
-        let mut finished = self.inbox.finished.borrow_mut();
-        let index = finished.iter().position(|call| call.window == window)?;
-        finished.remove(index)
     }
 }
 
@@ -137,8 +102,12 @@ impl WgpuApp {
                     outbox.inbox.calling.set(false);
                 }
                 // Applying one records effects of its own.
-                None => match outbox.take_finished(window) {
-                    Some(finished) => self.apply_finished(finished),
+                None => match outbox.inbox.take(window) {
+                    Some(finished) => {
+                        if self.apply_finished(finished) {
+                            self.redraw_window();
+                        }
+                    }
                     None => return,
                 },
             }
@@ -158,66 +127,10 @@ impl WgpuApp {
             .as_ref()
             .map(|outbox| Rc::clone(&outbox.inbox))
             .unwrap_or_default();
-        let tree = self.tree_identity();
-        let focus = self.focus();
+        let call = self.clipboard_call(window);
         Box::new(move |result| {
             let apply = Box::new(move || done(result.map_err(failed)));
-            inbox.push(
-                Finished {
-                    window,
-                    tree,
-                    focus,
-                    apply,
-                },
-                &wake,
-            );
+            inbox.push(call, apply, &wake);
         })
-    }
-
-    fn focus(&self) -> Focus {
-        let field = self
-            .core
-            .as_ref()
-            .and_then(|core| core.borrow().tree().focused_text_field());
-        (self.interaction.focused_node, field)
-    }
-
-    fn apply_finished(&mut self, finished: Finished) {
-        // A composition owns the field until it commits.
-        let same_tree = finished
-            .tree
-            .zip(self.tree_identity())
-            .is_some_and(|(then, now)| then.ptr_eq(&now));
-        if !same_tree || finished.focus != self.focus() || self.preedit.is_some() {
-            return;
-        }
-        let before = (self.edited(), self.tree_is_dirty());
-        (finished.apply)();
-        self.drain_pending_caret_blink_restart();
-        // A handler run by the change may have asked for the theme toggle.
-        self.finish_local_action(Default::default());
-        // A handler may put the value back, which only the tree's mark shows.
-        if self.edited() != before.0 || (!before.1 && self.tree_is_dirty()) {
-            self.rebuild_scene_from_tree();
-            self.redraw_window();
-        }
-    }
-
-    fn tree_is_dirty(&self) -> bool {
-        self.core
-            .as_ref()
-            .is_some_and(|core| core.borrow().tree().is_dirty())
-    }
-
-    /// What a clipboard call can change.
-    fn edited(&self) -> (Option<FocusedEditableSnapshot>, Option<String>) {
-        let Some(core) = &self.core else {
-            return Default::default();
-        };
-        let code = self
-            .interaction
-            .focused_node
-            .and_then(|id| otp_value(core, id));
-        (focused_editable_snapshot(core), code)
     }
 }

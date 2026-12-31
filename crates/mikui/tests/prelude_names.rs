@@ -47,3 +47,65 @@ mod state_names {
         }
     }
 }
+
+mod component_names {
+    use mikui::prelude::*;
+
+    #[test]
+    fn plain_names_are_components_and_logic_is_headless() {
+        fn component(_: impl Component) {}
+        fn named<T>() {}
+
+        // A logic type would not implement `Component`.
+        component(Dialog::new("Open", "Title"));
+        component(Drawer::new(Button::new("Open"), "Title"));
+        component(NavigationMenu::new("Main"));
+        component(Select::new());
+        component(Combobox::new("Framework"));
+
+        named::<(
+            HeadlessDialog,
+            HeadlessDrawer,
+            HeadlessNavigationMenu,
+            HeadlessSelect,
+            HeadlessCombobox,
+            HeadlessDropdown,
+            HeadlessSheet,
+            HeadlessSidebar,
+            HeadlessResizable,
+        )>();
+        named::<(TextFieldKind, StateError, FieldWidth, Calendar, Carousel)>();
+        named::<(
+            CodeBlock,
+            DropdownMenu,
+            MenuEntry,
+            Questionnaire,
+            ToastViewport,
+        )>();
+
+        named::<(ToastStack, Toast, ToastId, ToastTarget, ToastVariant)>();
+
+        // The palettes have public fields, so their colors are named too.
+        let alert = AlertColors {
+            background: [0; 3],
+            foreground: [1; 3],
+            border: [2; 3],
+        };
+        component(Alert::new("Title").palette(AlertPalette {
+            light: alert,
+            dark: alert,
+        }));
+        let badge = BadgeColors {
+            background: [0; 3],
+            foreground: [1; 3],
+        };
+        component(Badge::new("New").palette(BadgePalette {
+            light: badge,
+            dark: badge,
+        }));
+
+        // The size is the one the component takes.
+        component(Button::new("ok").size(ButtonSize::Icon));
+        named::<HeadlessButtonSize>();
+    }
+}

@@ -10,7 +10,7 @@ use crossterm::{
     style::{style, Print},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use mikui::{NavigationItem, NavigationLink, NavigationMenu};
+use mikui::{HeadlessNavigationMenu, NavigationItem, NavigationLink};
 use mikui_console::{
     renderer::RetainedPresenter, terminal_text::column_width, ConsoleNavigationMenu,
 };
@@ -33,7 +33,7 @@ impl Drop for Terminal {
 
 pub(super) fn run() -> io::Result<()> {
     let mut menu = ConsoleNavigationMenu::new(
-        NavigationMenu::new(vec![
+        HeadlessNavigationMenu::new(vec![
             NavigationItem::Group {
                 label: "Learn".into(),
                 links: vec![

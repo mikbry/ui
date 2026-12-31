@@ -1,11 +1,7 @@
 //! A table of 300 rows that a thread updates ten times a second, with a field
 //! that filters it: a start for an application with live data.
 //!
-//! - Linux and Windows:
-//!   `cargo run --release -p mikui --example live_table --features wgpu`
-//! - macOS, where the default window does not run views yet:
-//!   `MIKUI_APPKIT=winit cargo run --release -p mikui --example live_table
-//!   --no-default-features --features wgpu,macos-winit,slug`
+//! `cargo run --release -p mikui --example live_table`
 
 use mikui::prelude::*;
 use std::thread;

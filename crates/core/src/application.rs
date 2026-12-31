@@ -67,7 +67,9 @@ impl Window {
     /// read has changed. Only what differs changes on screen. A window has
     /// children or a view, not both.
     ///
-    /// Only [`Application::run_on`] runs views.
+    /// Views run where [`Application::run_on`] runs the application, as in the
+    /// native windows of the Graphics renderer. The Web and Console renderers
+    /// refuse them.
     pub fn view<C: Component>(mut self, view: impl Fn(Cx) -> C + 'static) -> Self {
         self.view = Some(Rc::new(move |cx| Box::new(view(cx))));
         self
@@ -425,7 +427,8 @@ impl Application {
         &self.shared
     }
 
-    /// The single window of a platform that has one, with its content lowered.
+    /// The single window of a platform that has one, with its content lowered,
+    /// for a renderer without a loop that runs views: Web and Console.
     ///
     /// Fails when the application has no window or several, when a component
     /// type is not registered, or when it has a view, a state, a resource or a

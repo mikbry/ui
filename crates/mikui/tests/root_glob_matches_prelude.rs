@@ -19,7 +19,7 @@ fn root_glob_exposes_the_same_contract_types_as_prelude() {
     assert_send_or_anything::<ThemeMode>();
 }
 
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_console_backend_accepts_a_component_tree() {
@@ -32,7 +32,7 @@ fn root_glob_console_backend_accepts_a_component_tree() {
 /// #566: `app()` must resolve through `use mikui::*;` just like it does
 /// through `use mikui::prelude::*;` — the free function follows the same
 /// root/prelude mirroring contract #565 already established for `Mikui`.
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_exposes_the_app_free_function() {
@@ -40,7 +40,7 @@ fn root_glob_exposes_the_app_free_function() {
     let _app = app.child(Text::new("hello"));
 }
 
-#[cfg(all(feature = "wgpu", feature = "slug"))]
+#[cfg(all(feature = "wgpu", feature = "slug", not(target_arch = "wasm32")))]
 #[test]
 fn graphics_module_exposes_the_slug_font_types() {
     fn assert_send_or_anything<T>() {}
@@ -63,4 +63,43 @@ fn root_glob_exposes_state_and_async_names() {
         named::<Stop>();
         let _not_run = || spawn_blocking(|_| 0u8);
     }
+}
+
+#[test]
+fn root_glob_has_the_component_and_headless_names() {
+    fn component(_: impl Component) {}
+    fn named<T>() {}
+
+    // A logic type would not implement `Component`.
+    component(Dialog::new("Open", "Title"));
+    component(Drawer::new(Button::new("Open"), "Title"));
+    component(NavigationMenu::new("Main"));
+    component(Select::new());
+    component(Combobox::new("Framework"));
+
+    named::<(
+        HeadlessDialog,
+        HeadlessDrawer,
+        HeadlessNavigationMenu,
+        HeadlessSelect,
+        HeadlessCombobox,
+        HeadlessDropdown,
+        HeadlessSheet,
+        HeadlessSidebar,
+        HeadlessResizable,
+    )>();
+    named::<(TextFieldKind, StateError, FieldWidth, Calendar, Carousel)>();
+    named::<(
+        CodeBlock,
+        DropdownMenu,
+        MenuEntry,
+        Questionnaire,
+        ToastViewport,
+    )>();
+
+    named::<(ToastStack, Toast, ToastId, ToastTarget, ToastVariant)>();
+
+    // The size is the one the component takes.
+    component(Button::new("ok").size(ButtonSize::Icon));
+    named::<HeadlessButtonSize>();
 }

@@ -825,10 +825,9 @@ mod tests {
     /// Rebuilds `examples/showcase-common::create_showcase_ui`'s structure
     /// directly against `mikui_runtime::AppTree` (the same level
     /// `mikui-graphics`'s own walker tests build at) rather than depending on
-    /// the `showcase-common`/`mikui` crates, which enable a primary backend
-    /// feature on the `mikui` bridge and would risk Cargo feature
-    /// unification tripping the workspace's one-backend `compile_error!`
-    /// guard (see the root `Cargo.toml`'s `default-members` comment).
+    /// the `showcase-common`/`mikui` crates, which would add the `mikui` bridge
+    /// and the features of its renderers to this crate's tests: Cargo adds up
+    /// features, and `web` with `console` is refused.
     struct ShowcaseTree {
         tree: AppTree,
         header_row: NodeId,

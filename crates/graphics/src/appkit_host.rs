@@ -144,6 +144,10 @@ impl<'a> AppKitHost<'a> {
         self.renderer = None;
     }
 
+    pub(crate) fn window(&self) -> &'a AppKitWindow {
+        self.window
+    }
+
     pub(crate) fn app(&self) -> &Rc<RefCell<WgpuApp>> {
         self.owner.app()
     }
@@ -337,18 +341,40 @@ impl<'a> AppKitHost<'a> {
         Ok(())
     }
 
+    /// Apply the clipboard results that came after their call. Says whether
+    /// there was a change. They wait for input that is queued, which was
+    /// captured against the text the session has now.
+    pub(crate) fn apply_late_clipboard(&mut self) -> Result<bool, MikuiError> {
+        if !self.owner.app().borrow().has_late_clipboard() || self.has_queued() {
+            return Ok(false);
+        }
+        // Not through the owner's `apply`, which empties the native tree also
+        // for a result that is dropped. The next frame retires the publication
+        // of a tree that changed.
+        let changed = self.owner.app().borrow_mut().apply_late_clipboard();
+        if changed {
+            // Before the next key, which the frame may not come ahead of.
+            self.sync_unshown_text()?;
+        }
+        Ok(changed)
+    }
+
     /// The queued input, without a frame; [`Self::draw_frame`] must follow.
-    /// Returns whether there was any input, command or action.
+    /// Returns whether there was any input, command or action, or the system's
+    /// setting changed the theme. What waits is resolved before that change.
     pub(crate) fn apply_input(&mut self) -> Result<bool, MikuiError> {
         let dark = self.window.prefers_dark();
         self.dark = Some(dark);
         let queued = self.has_queued();
         let dispatch = self.owner.resolve_action();
         let mut changed = Ok(());
+        let mut themed = false;
         let acted = self.owner.apply(dispatch, |app| {
+            let before = *app.theme();
             changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
+            themed = *app.theme() != before;
         });
-        changed.map(|()| queued || acted)
+        changed.map(|()| queued || acted || themed)
     }
 
     /// The queued action of a client alone, which the next frame would discard;

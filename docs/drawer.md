@@ -1,16 +1,16 @@
 # Drawer policy under #583
 
-This slice after #817 adds `mikui_core::headless::Drawer`, also in the core
-prelude. It composes #816's `Dialog` lifecycle with `Sheet` edge geometry.
+This slice after #817 adds `mikui_core::headless::Drawer`,
+`HeadlessDrawer` in the core prelude. It composes #816's `Dialog` lifecycle with `Sheet` edge geometry.
 Dialog is the sole source of open state, overlay ownership, dismissal and focus
 restoration. The contained Sheet is used only for geometry; its separate
 boolean state and callback API are not exposed by Drawer.
 
 ```rust
-use mikui_core::prelude::{Drawer, Side};
+use mikui_core::prelude::{HeadlessDrawer, Side};
 use mikui_runtime::NodeId;
 
-let drawer = Drawer::new(NodeId::from_raw(1, 0))
+let drawer = HeadlessDrawer::new(NodeId::from_raw(1, 0))
     .side(Side::Bottom)
     .extent(320.0);
 ```

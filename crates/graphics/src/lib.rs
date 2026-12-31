@@ -222,19 +222,17 @@ pub use app::shell::{
 pub use app::shell::{
     __debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp,
 };
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 pub use app::shell::{run_application, run_application_with_host};
+#[cfg(not(any(native_shell, target_arch = "wasm32")))]
+mod no_window;
 #[cfg(winit_shell)]
 #[doc(hidden)]
 pub use frame_probe::FrameOutcome;
-#[cfg(all(native_shell, not(winit_shell)))]
-#[doc(hidden)]
-pub use high_level::run_application;
-#[cfg(native_shell)]
-#[doc(hidden)]
-pub use high_level::runs_on_winit;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
+#[cfg(not(any(native_shell, target_arch = "wasm32")))]
+pub use no_window::{run_application, run_application_with_host};
 pub use pointer::{
     cursor_for_hit, dispatch_custom_click, hit_test, text_field_caret_hit,
     text_field_word_click_hit, textarea_caret_hit, textarea_caret_hit_for_viewport, ClickHit,

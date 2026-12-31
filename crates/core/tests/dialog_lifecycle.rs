@@ -39,7 +39,7 @@ fn named_button_disabled_state_is_live_at_open_activation_and_return() {
         )
         .unwrap();
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(100));
+    let mut dialog = HeadlessDialog::new(n(100));
     assert!(dialog
         .open(
             &mut stack,
@@ -87,7 +87,7 @@ fn named_button_disabled_state_is_live_at_open_activation_and_return() {
 #[test]
 fn actual_named_opener_is_retained_and_reentry_emits_once_per_life() {
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(1));
     for opener in [n(8), n(9)] {
         let reason = DialogOpenReason::Trigger(opener);
         let opened = dialog
@@ -123,7 +123,7 @@ fn actual_named_opener_is_retained_and_reentry_emits_once_per_life() {
 #[test]
 fn disabled_hidden_inert_and_absent_openers_do_not_block_host_opening() {
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(1));
     // The host's eligibility predicate combines disabled/visibility/inertness
     // and mounted identity checks; the model never guesses those from geometry.
     assert!(dialog
@@ -172,7 +172,7 @@ fn disabled_hidden_inert_and_absent_openers_do_not_block_host_opening() {
 #[test]
 fn only_explicit_live_owned_controls_can_cancel_confirm_or_close() {
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(1));
     for (request, expected) in [
         (
             DialogCloseRequest::Cancel(n(2)),
@@ -205,8 +205,8 @@ fn only_explicit_live_owned_controls_can_cancel_confirm_or_close() {
 #[test]
 fn nested_dialogs_reject_covered_openers_and_dismiss_only_the_top() {
     let mut stack = OverlayStack::new();
-    let mut lower = Dialog::new(n(1));
-    let mut upper = Dialog::new(n(3));
+    let mut lower = HeadlessDialog::new(n(1));
+    let mut upper = HeadlessDialog::new(n(3));
     lower
         .open(
             &mut stack,
@@ -267,7 +267,7 @@ fn nested_dialogs_reject_covered_openers_and_dismiss_only_the_top() {
 #[test]
 fn outside_press_reuses_geometry_and_identity_without_implying_cancel() {
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(1));
     dialog
         .open(&mut stack, host(), panel(), vec![n(2)], |_| true)
         .unwrap();
@@ -298,8 +298,8 @@ fn outside_press_reuses_geometry_and_identity_without_implying_cancel() {
 #[test]
 fn covered_unmount_invalidates_child_return_even_after_refresh() {
     let mut stack = OverlayStack::new();
-    let mut parent = Dialog::new(n(1));
-    let mut child = Dialog::new(n(3));
+    let mut parent = HeadlessDialog::new(n(1));
+    let mut child = HeadlessDialog::new(n(3));
     parent
         .open(&mut stack, host(), panel(), vec![n(2)], |_| true)
         .unwrap();
@@ -333,8 +333,8 @@ fn covered_unmount_invalidates_child_return_even_after_refresh() {
 #[test]
 fn shrinking_parent_ownership_keeps_order_and_invalidates_child_opener() {
     let mut stack = OverlayStack::new();
-    let mut parent = Dialog::new(n(1));
-    let mut child = Dialog::new(n(3));
+    let mut parent = HeadlessDialog::new(n(1));
+    let mut child = HeadlessDialog::new(n(3));
     parent
         .open(&mut stack, host(), panel(), vec![n(2)], |_| true)
         .unwrap();
@@ -363,8 +363,8 @@ fn shrinking_parent_ownership_keeps_order_and_invalidates_child_opener() {
 #[test]
 fn restoration_cannot_escape_a_surviving_overlay_or_steal_focus_on_covered_close() {
     let mut stack = OverlayStack::new();
-    let mut parent = Dialog::new(n(1));
-    let mut child = Dialog::new(n(3));
+    let mut parent = HeadlessDialog::new(n(1));
+    let mut child = HeadlessDialog::new(n(3));
     parent
         .open(
             &mut stack,
@@ -428,7 +428,7 @@ fn removed_and_reallocated_named_targets_are_checked_by_generation() {
         .unwrap();
     let available = |id| matches!(tree.get(id).map(|n| &n.kind), Some(NodeKind::Button(props)) if !props.disabled);
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(100));
+    let mut dialog = HeadlessDialog::new(n(100));
     dialog
         .open(
             &mut stack,
@@ -493,7 +493,7 @@ fn removed_and_reallocated_named_targets_are_checked_by_generation() {
 #[test]
 fn live_return_eligibility_is_rechecked_and_invalid_bounds_are_atomic() {
     let mut stack = OverlayStack::new();
-    let mut dialog = Dialog::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(1));
     assert!(!dialog.refresh(&mut stack, panel(), vec![], |_| true));
     for width in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         let bad = Rect::new(Point::ZERO, Size::new(width, 10.0));

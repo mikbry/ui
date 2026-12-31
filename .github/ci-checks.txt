@@ -32,6 +32,9 @@ run clippy: for features in "appkit-host" "appkit-host slug"; do
 run clippy: cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
 run clippy: cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
 run clippy: done
+run clippy: set -euo pipefail
+run clippy: cargo clippy --locked -p mikui --no-default-features --features wgpu,slug --all-targets -- -D warnings
+run clippy: cargo test --locked -p mikui --no-default-features --features wgpu,slug
 run clippy: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
 run clippy: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
 run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
@@ -186,33 +189,24 @@ run feature-slug: fi
 run feature-slug: cargo build -p vector-showcase --no-default-features --locked
 run mikui-backend-matrix: cargo fetch --locked
 run mikui-backend-matrix: set -euo pipefail
-run mikui-backend-matrix: for feat in "" "web" "console" "wgpu"; do
-run mikui-backend-matrix: if [ -z "$feat" ]; then
-run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features"
 run mikui-backend-matrix: cargo check -p mikui --no-default-features --locked
-run mikui-backend-matrix: else
-run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features --features $feat"
-run mikui-backend-matrix: cargo check -p mikui --no-default-features --features "$feat" --locked
+run mikui-backend-matrix: cargo check -p mikui --no-default-features --features web --locked
+run mikui-backend-matrix: cargo check -p mikui --no-default-features --features console --locked
+run mikui-backend-matrix: cargo check -p mikui --no-default-features --features wgpu --locked
+run mikui-backend-matrix: cargo check -p mikui --locked
+run mikui-backend-matrix: cargo check -p mikui --features web --locked
+run mikui-backend-matrix: cargo check -p mikui --features console --locked
+run mikui-backend-matrix: bash scripts/check-renderer-features.sh
+run mikui-backend-matrix: cargo check -p mikui --features web --target wasm32-unknown-unknown --all-targets --locked
+run mikui-backend-matrix: set -euo pipefail
+run mikui-backend-matrix: tree="$(cargo tree -p mikui --features web --target wasm32-unknown-unknown --locked)"
+run mikui-backend-matrix: grep -q 'mikui-web' <<<"$tree"
+run mikui-backend-matrix: if grep -q 'mikui-graphics' <<<"$tree"; then
+run mikui-backend-matrix: echo "::error::mikui-graphics is built for wasm32 with the features web and the defaults"
+run mikui-backend-matrix: exit 1
 run mikui-backend-matrix: fi
-run mikui-backend-matrix: echo "::endgroup::"
-run mikui-backend-matrix: done
-run mikui-backend-matrix: set -uo pipefail
-run mikui-backend-matrix: expected="enable exactly one primary backend feature"
-run mikui-backend-matrix: status=0
-run mikui-backend-matrix: for combo in "web,console" "web,wgpu" "console,wgpu" "web,console,wgpu"; do
-run mikui-backend-matrix: echo "::group::cargo check -p mikui --no-default-features --features $combo (must FAIL)"
-run mikui-backend-matrix: out="$(cargo check -p mikui --no-default-features --features "$combo" --locked 2>&1 || true)"
-run mikui-backend-matrix: echo "$out"
-run mikui-backend-matrix: echo "::endgroup::"
-run mikui-backend-matrix: if cargo check -p mikui --no-default-features --features "$combo" --locked >/dev/null 2>&1; then
-run mikui-backend-matrix: echo "::error::feature combo '$combo' compiled but MUST be a compile error (silent backend precedence regressed)"
-run mikui-backend-matrix: status=1
-run mikui-backend-matrix: elif ! printf '%s' "$out" | grep -q "$expected"; then
-run mikui-backend-matrix: echo "::error::feature combo '$combo' failed but not with the one-backend compile_error message"
-run mikui-backend-matrix: status=1
-run mikui-backend-matrix: fi
-run mikui-backend-matrix: done
-run mikui-backend-matrix: exit "$status"
+run mikui-backend-matrix: bash scripts/check-two-crates.sh
+run mikui-backend-matrix: node .github/scripts/public-names.mjs
 run mikui-examples: cargo build -p console-showcase --locked
 run mikui-examples: cargo build -p native-showcase --locked
 run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked
@@ -422,8 +416,8 @@ leg mikui-bridge-console [Linux]: cargo test -p mikui --no-default-features --fe
 leg mikui-bridge-console [macOS]: cargo test -p mikui --no-default-features --features console --locked
 leg mikui-bridge-wgpu [Linux]: cargo test -p mikui --no-default-features --features wgpu --locked
 leg mikui-bridge-wgpu [macOS]: cargo test -p mikui --no-default-features --features wgpu --locked
-leg mikui-bridge-wgpu-slug [Linux]: cargo test -p mikui --no-default-features --features wgpu,slug,macos-winit --locked
-leg mikui-bridge-wgpu-slug [macOS]: cargo test -p mikui --no-default-features --features wgpu,slug,macos-winit --locked
+leg mikui-bridge-wgpu-slug [Linux]: cargo test -p mikui --features macos-winit --locked
+leg mikui-bridge-wgpu-slug [macOS]: cargo test -p mikui --features macos-winit --locked
 leg mikui-bridge-no-default [Linux]: cargo test -p mikui --no-default-features --locked
 leg mikui-bridge-no-default [macOS]: cargo test -p mikui --no-default-features --locked
 check viewer-tests: node --test viewer.test.mjs [viewer]
@@ -450,6 +444,7 @@ check avatar: node verify-avatar.mjs [webgpu]
 check breadcrumb: node verify-breadcrumb.mjs [webgpu]
 check bubble: node verify-bubble.mjs [webgpu]
 check button-canvas: node verify-button-canvas.mjs [webgpu]
+check button-group-places: node verify-button-group-places.mjs [webgpu]
 check canvas-text-input: node verify-canvas-text-input.mjs [webgpu]
 check device-loss: node verify-device-loss.mjs [webgpu]
 check calendar: node verify-calendar.mjs [webgpu-pointer]
@@ -502,6 +497,9 @@ check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
 check motion: node verify-motion.mjs switch switch-focus switch-rtl switch-dark trigger list-below list-above list-below-direct list-above-direct still slider slider-dark [webgpu-pointer]
 check motion-button: node verify-motion.mjs button button-dark button-link button-still [webgpu-pointer]
 check motion-button-focus: node verify-motion.mjs button-focus button-focus-dark [webgpu-pointer]
+check motion-input-group: node verify-motion.mjs input-group input-group-dark [webgpu-pointer]
+check motion-button-group: node verify-motion.mjs button-group button-group-dark button-group-rtl button-ring-dark [webgpu-pointer]
+check motion-grouped-more: node verify-motion.mjs input-group-rtl button-group-dark-direct [webgpu-pointer]
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]
