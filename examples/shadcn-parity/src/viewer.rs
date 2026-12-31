@@ -98,6 +98,8 @@ pub(super) fn content(id: &str) -> View {
         "switch-specimens" => return super::viewer_switch_specimens::examples(),
         "spinner" => return super::viewer_spinner::examples(),
         "tabs" => return super::viewer_tabs::examples(),
+        "tabs-specimens" => return super::viewer_tabs_specimens::examples(),
+        "tabs-placed" => return super::viewer_tabs_specimens::placed_example(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }

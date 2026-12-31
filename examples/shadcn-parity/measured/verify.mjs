@@ -671,7 +671,7 @@ async function verifyCells(system, spec, data, page) {
     const made = !!pseudo && !part.pseudo;
     const cells = new Map(expand(data.parts[id]));
     const said = new Set([...cells.values()].flatMap(cell => [...cell.differs, ...cell.target]));
-    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said };
+    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said, when: part.when ?? {} };
   });
   const visited = new Set();
   // The pointers a state is reached with: once over each thing it can be on.
@@ -724,6 +724,8 @@ async function verifyCells(system, spec, data, page) {
           rects.push(present[i] ? (await boxes(cdp, [{ selector: target.selector, pseudo: target.pseudo }]))[0] : null);
         }
         parts.forEach((part, i) => {
+          // A part with "when" has cells for those instances only.
+          if (!Object.entries(part.when).every(([name, value]) => instance.axis[name] === value)) return;
           const here = { component: data.component, part: part.id, cell: key };
           // A ring ours has in this state: the part is compared, whole, with
           // the state whose ring it takes.

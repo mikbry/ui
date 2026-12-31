@@ -134,5 +134,11 @@
     "text-emphasis-color": "follows the text colour, and no part draws what it colours",
     "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
     "font-family": "the page's font, which the component inherits"
+  },
+  "verify": {
+    "renderers": [
+      "dom"
+    ],
+    "control": "{specimen} [data-slot=tabs-trigger]:first-child"
   }
 }

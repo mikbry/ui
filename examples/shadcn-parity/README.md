@@ -904,6 +904,14 @@ Tabs page shows the six examples in all three panes. On the specimens page each 
 has one trigger with a tab stop of its own, so that the Tab key reaches it
 whether it is selected or not.
 
+`verify.mjs` compares the DOM pane with the three files on `tabs-specimens`,
+every state reached with real input, and the places of `tabs-positions.json` on
+`tabs-placed`. The canvas is not compared yet. A `Tabs` cannot be given no
+selection, so where a specimen's trigger is not selected ours selects a second
+tab, which only the DOM pane hides: on the canvas it shows and holds the tab
+stop, and the boxes of `tabs-placed` are text labels there. On `tabs-placed` a controlled `Tabs` without a value,
+or a value that no tab has, is not yet the reference's.
+
 The page `tabs-placed` holds one Tabs in a fixed place, between two stops; its
 address sets the variant, orientation, tabs, selection, disabled tabs, panels,
 box and content. `tabs-positions.json` has the boxes of its root, list,

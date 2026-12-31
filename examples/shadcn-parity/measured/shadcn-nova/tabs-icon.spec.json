@@ -46,5 +46,11 @@
     "stroke-linecap": "the drawing's own attribute, not the component's style",
     "stroke-linejoin": "the drawing's own attribute, not the component's style"
   },
-  "unpainted": "a border without a width and an outline without a style draw nothing"
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "verify": {
+    "renderers": [
+      "dom"
+    ],
+    "control": "{specimen} [data-slot=tabs-trigger]:first-child"
+  }
 }

@@ -159,6 +159,8 @@ mod viewer_switch;
 mod viewer_switch_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_tabs;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_tabs_specimens;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -1461,6 +1463,10 @@ mod web {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
                 super::viewer_slider_specimens::mount(true)?;
+            } else if id == "tabs-specimens" {
+                super::viewer_tabs_specimens::mount(false)?;
+            } else if id == "tabs-placed" {
+                super::viewer_tabs_specimens::mount(true)?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {

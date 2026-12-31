@@ -4742,7 +4742,8 @@
   }
   :where([data-mikui-root] .tabs-list[role=tablist]) {
     width: fit-content;
-    flex-shrink: 0;
+    /* What the reference page's reset gives a border: none shows without a width. */
+    border-color: var(--border, oklch(0.922 0 0));
   }
   :where([data-mikui-root] .tabs-list[role=tablist][data-orientation=vertical]) {
     height: fit-content;

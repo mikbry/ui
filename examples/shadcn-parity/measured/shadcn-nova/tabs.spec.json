@@ -72,5 +72,22 @@
     "text-emphasis-color": "follows the text colour, and no part draws what it colours",
     "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
     "font-family": "the page's font, which the component inherits"
+  },
+  "verify": {
+    "renderers": [
+      "dom"
+    ],
+    "control": "{specimen} [data-slot=tabs]",
+    "positions": {
+      "data": "tabs-positions",
+      "parts": {
+        "root": "[data-placed] [data-slot=tabs]",
+        "list": "[data-placed] [data-slot=tabs-list]",
+        "triggers": [
+          "[data-placed] [data-slot=tabs-trigger]"
+        ],
+        "panel": "[data-placed] [data-slot=tabs-content]:not(.hidden)"
+      }
+    }
   }
 }

@@ -130,6 +130,7 @@ breaking changes can land on minor bumps).
 ### Added
 - **The page's address (#1369).** `mikui::page_query` reads the query of the page and `mikui::replace_page_query` loads the page with another one. They act in the Web renderer; elsewhere the query is only kept.
 - **Tabs move on canvas and native (#1369).** A trigger's colours, shadows, ring, outline width and opacity, and the underline, take the reference's 150 ms instead of jumping to the end. Reduced motion shows the end at once.
+- **A Tabs list in DOM has the reference's shrink and border colour (#1369).** The DOM stylesheet no longer sets `flex-shrink: 0` on the list, and a border that a class adds to it takes `--border`.
 - `mikui` compiles for Android, and CI compiles it for iOS and Android in every pull request (#1477). It does not run on a phone yet.
 - In native windows a finger that taps presses the control under it, once and when it is lifted (#1479). A pan, a cancelled touch and a second finger press nothing, and no hover stays behind.
 - **`mikui` exports `parse_svg` and `SvgError` (#1435),** at `mikui::` and in the prelude, with every renderer and on wasm32. An application that depends on `mikui` only can turn SVG text into the document of `Button::icon` and `Icon::from_document`. The parser takes the same limited subset of SVG as before.
