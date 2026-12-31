@@ -166,6 +166,27 @@ test('source excerpts are exact slices of the build inputs, including each Butto
   }
 });
 
+test('an example with a file of its own is shown whole', () => {
+  const { examples, sources } = collectSources();
+  let files = 0;
+  for (const component of documented) {
+    const folder = `src/viewer_${component.replaceAll('-', '_')}/`;
+    if (!existsSync(new URL(folder, import.meta.url))) continue;
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const name = id.replaceAll('-', '_');
+      const file = new URL(folder + name + '.rs', import.meta.url);
+      if (!existsSync(file)) continue;
+      const { path, code } = sources[examples[component + '/' + id].rust.Example];
+      assert.equal(path, 'examples/shadcn-parity/' + folder + name + '.rs');
+      assert.equal(code, readFileSync(file, 'utf8').trimEnd());
+      assert.ok(code.startsWith('use mikui::'), path);
+      assert.match(code, new RegExp(`^pub fn ${name}\\(`, 'm'));
+      files += 1;
+    }
+  }
+  assert.ok(files > 0);
+});
+
 test('the interactive Mik/ui viewer has no capture styles or Button-specific CSS', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   assert.doesNotMatch(read('./src/viewer.rs'), /\(true\b|parity-/);

@@ -1,6 +1,6 @@
 // Bundle only source excerpts used by the interactive comparison. Read the
 // inputs to this build, including local edits, rather than files from HEAD.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { documented } from './viewer.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -145,7 +145,10 @@ export function collectSources() {
         };
         continue;
       }
-      const rust = { Example: fn(module, name) };
+      // An example with a file of its own is shown whole, with its imports.
+      const file = `${module.slice(0, -'.rs'.length)}/${id.replaceAll('-', '_')}.rs`;
+      const whole = existsSync(new URL('../../' + file, here));
+      const rust = { Example: whole ? excerpt(file) : fn(module, name) };
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
@@ -1336,7 +1339,8 @@ export function collectSources() {
       }
       // Include the actual local helpers used by each example, transitively.
       const helpers = [...read(module).matchAll(/^(?:pub[^ ]* )?fn (\w+)\(/gm)].map(m => m[1]);
-      const pending = [rust.Example];
+      // A file example needs no helper from the component's module.
+      const pending = whole ? [] : [rust.Example];
       for (const source of pending) {
         for (const helper of helpers) {
           // A builder method can share its name with a different example.

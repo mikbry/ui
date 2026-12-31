@@ -866,6 +866,13 @@ jobs:
       # take or return agree.
       - name: Public names of `mikui`
         run: node .github/scripts/public-names.mjs
+      # #1435: each finished example of the parity viewer compiles as its Copy
+      # button gives it, and the list of the unfinished ones is exact.
+      - name: Examples that a reader can copy
+        run: |
+          set -euo pipefail
+          node scripts/check-examples.mjs list
+          node scripts/check-examples.mjs compile
 
   # #1445: the two checks of what a user of crates.io gets. They run when a
   # change can change a package (`changes`, output `packages`). The downloaded
@@ -1439,6 +1446,11 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+      - name: Check that the list of unfinished examples only shrank
+        if: matrix.renderer == 'dom'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: node scripts/check-examples.mjs growth --base "$BASE"
       - name: Check the protected examples
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2

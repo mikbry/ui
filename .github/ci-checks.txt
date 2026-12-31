@@ -208,6 +208,9 @@ run mikui-backend-matrix: fi
 run mikui-backend-matrix: bash scripts/check-two-crates.sh
 run mikui-backend-matrix: node .github/scripts/packages.mjs
 run mikui-backend-matrix: node .github/scripts/public-names.mjs
+run mikui-backend-matrix: set -euo pipefail
+run mikui-backend-matrix: node scripts/check-examples.mjs list
+run mikui-backend-matrix: node scripts/check-examples.mjs compile
 run publish-rehearsal: node scripts/check-publish.mjs
 run outside-project: sudo apt-get update
 run outside-project: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
@@ -289,6 +292,7 @@ run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-compar
 run shadcn-parity-compare-table: if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
 run shadcn-parity-compare-table: node examples/shadcn-parity/viewer-lock.mjs structure --from examples/shadcn-parity/dist/viewer-comparison/result.json --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+run shadcn-parity-lock: node scripts/check-examples.mjs growth --base "$BASE"
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
 run shadcn-parity-lock: report=examples/shadcn-parity/dist/viewer-lock/lock.md
 run shadcn-parity-lock: if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi

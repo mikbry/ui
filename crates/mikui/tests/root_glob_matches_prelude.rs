@@ -66,6 +66,11 @@ fn root_glob_exposes_state_and_async_names() {
 }
 
 #[test]
+fn root_glob_exposes_the_svg_parser() {
+    let _: fn(&str) -> Result<VectorDocument, SvgError> = parse_svg;
+}
+
+#[test]
 fn root_glob_has_the_component_and_headless_names() {
     fn component(_: impl Component) {}
     fn named<T>() {}

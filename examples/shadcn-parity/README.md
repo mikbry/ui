@@ -207,7 +207,8 @@ It reports: it exits 0 with differences and with examples it
 could not measure, and fails only when it cannot run. What gates is
 [the lock](#lock-the-matching-examples-1320). The rows are `documented`
 in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
-included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
+included without a change. To add or change the code of an example, see
+[How to write one example](WRITING-EXAMPLES.md). Output goes to `dist/viewer-comparison/`: `table.md`
 (one row per component, then one per example with its verdict and the first
 reason), `result.json`, `index.json` (what the viewer reads),
 and `images/<run>/<component>/`: `<name>.png` with reference, DOM and WebGPU side
