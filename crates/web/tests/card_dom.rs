@@ -118,6 +118,31 @@ fn a_bare_and_a_composed_card_share_one_surface() {
 }
 
 #[wasm_bindgen_test]
+fn a_callers_text_size_wins_over_the_cards() {
+    for (class, size, line) in [
+        ("", "14px", "20px"),
+        ("text-xs", "12px", "16px"),
+        ("text-lg", "18px", "28px"),
+    ] {
+        let page = one(composed().class(class), "");
+        let text = page.one("[data-slot=card-content] > *");
+        assert_eq!(computed(&text, "font-size"), size, "{class}");
+        assert_eq!(computed(&text, "line-height"), line, "{class}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_cards_own_text_size_does_not_follow_the_root() {
+    let root = document().document_element().unwrap();
+    root.set_attribute("style", "font-size: 20px").unwrap();
+    let page = one(composed(), "");
+    let text = page.one("[data-slot=card-content] > *");
+    let found = ["font-size", "line-height"].map(|property| computed(&text, property));
+    root.remove_attribute("style").unwrap();
+    assert_eq!(found, ["14px", "20px"]);
+}
+
+#[wasm_bindgen_test]
 fn a_bare_card_has_no_box_of_its_own() {
     let page = one(bare(), "");
     page.wrapper

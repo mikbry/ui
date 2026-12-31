@@ -4580,4 +4580,14 @@
 /* An exception to the rules above, which weigh the same, so it comes after. */
 @layer mikui-defaults {
   :where(.card .card-body.card-edge) { padding-inline: 0; }
+  /* A caller's text size on a composed card. `text-sm` is the card's own. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) {
+    & :where(.card[data-slot=card].text-xs) { font-size: .75rem; line-height: calc(1 / .75); }
+    & :where(.card[data-slot=card].text-base) { font-size: 1rem; line-height: 1.5; }
+    & :where(.card[data-slot=card].text-lg) { font-size: 1.125rem; line-height: calc(1.75 / 1.125); }
+    & :where(.card[data-slot=card].text-xl) { font-size: 1.25rem; line-height: calc(1.75 / 1.25); }
+    & :where(.card[data-slot=card].text-2xl) { font-size: 1.5rem; line-height: calc(2 / 1.5); }
+    & :where(.card[data-slot=card].text-3xl) { font-size: 1.875rem; line-height: calc(2.25 / 1.875); }
+    & :where(.card[data-slot=card].text-4xl) { font-size: 2.25rem; line-height: calc(2.5 / 2.25); }
+  }
 }

@@ -362,7 +362,12 @@ impl LowerToTree for Card {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            class = format!("card-composed flex flex-col gap-{spacing} {top} {bottom} {cover_class} {footer_class} {own}");
+            // The reference's text size for the card's plain texts. It goes after
+            // the tokens the picker rewrites by place, and is left out for a
+            // caller's size: CSS would order the two by stylesheet.
+            let sized = StyleClass::from_str(caller).parse()?.text_size.is_some();
+            let text = if sized { "" } else { "text-sm" };
+            class = format!("card-composed flex flex-col gap-{spacing} {top} {bottom} {cover_class} {footer_class} {text} {own}");
         }
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
@@ -633,6 +638,7 @@ mod tests {
     use super::*;
     use crate::components::{Button, Mikui, Text};
     use crate::layout::Direction;
+    use mikui_runtime::style::{Leading, TextSize};
     use mikui_runtime::NodeKind;
 
     #[test]
@@ -916,6 +922,89 @@ mod tests {
         // The gap above the footer, then its border and inset.
         assert_eq!(footer.size.height, 1. + 16. + 40. + 16.);
         assert_eq!(card.size.height, 80. + 16. + footer.size.height);
+    }
+
+    /// The text size and line of the plain or titled text `content`.
+    fn typed(app: &Mikui, content: &str) -> (Option<TextSize>, Option<Leading>) {
+        let node = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.content == content))
+            .unwrap();
+        (node.resolved.text_size, node.resolved.leading_variant())
+    }
+
+    fn texts(card: Card) -> Mikui {
+        Mikui::new().child(
+            card.heading(CardHeader::new("Title", "About").action(Text::new("action")))
+                .content(
+                    CardContent::new()
+                        .child(Text::new("plain"))
+                        .child(Text::new("own").class("text-xs")),
+                ),
+        )
+    }
+
+    #[test]
+    fn a_composed_card_gives_its_plain_texts_the_small_size() {
+        // `text-sm` carries its paired line of 20 px.
+        let small = (Some(TextSize::Sm), None);
+        for (card, title) in [
+            (Card::new(), TextSize::Base),
+            (Card::new().size(CardSize::Sm), TextSize::Sm),
+        ] {
+            let app = texts(card);
+            assert_eq!(typed(&app, "plain"), small);
+            assert_eq!(typed(&app, "action"), small);
+            assert_eq!(typed(&app, "own").0, Some(TextSize::Xs));
+            assert_eq!(typed(&app, "Title").0, Some(title));
+        }
+    }
+
+    #[test]
+    fn a_callers_text_size_replaces_the_cards() {
+        for (class, expected, small) in [
+            ("text-lg", TextSize::Lg, false),
+            ("text-xs p-2", TextSize::Xs, false),
+            ("text-center", TextSize::Sm, true),
+            ("md:text-lg", TextSize::Sm, true),
+        ] {
+            let app = texts(Card::new().class(class));
+            assert_eq!(typed(&app, "plain").0, Some(expected), "{class}");
+            let card = app.tree().get(part(app.tree(), "card")).unwrap();
+            // The DOM orders the two by its stylesheet, so only one is named.
+            let named = card.class.raw().split_whitespace().any(|t| t == "text-sm");
+            assert_eq!(named, small, "{class}");
+        }
+    }
+
+    #[test]
+    fn the_spacing_picker_keeps_the_text_size() {
+        let mut app = texts(Card::new().spacing_picker([4, 8]));
+        let tree = app.tree_mut();
+        let card = part(tree, "card");
+        let toggle = tree
+            .nodes()
+            .find(|node| {
+                matches!(&node.kind, NodeKind::Custom { props, .. } if props["label"] == "32px")
+            })
+            .unwrap()
+            .id;
+        assert_eq!(
+            super::super::toggle_group::activate(tree, toggle),
+            Some(None)
+        );
+        let raw = tree.get(card).unwrap().class.raw().to_string();
+        let tokens: Vec<_> = raw.split_whitespace().collect();
+        assert_eq!(tokens[3..6], ["gap-8", "pt-8", "pb-8"], "{raw}");
+        assert!(tokens.contains(&"text-sm"), "{raw}");
+        assert_eq!(typed(&app, "plain").0, Some(TextSize::Sm));
+    }
+
+    #[test]
+    fn a_bare_card_passes_no_text_size_on() {
+        let app = Mikui::new().child(Card::new().child(Text::new("plain")));
+        assert_eq!(typed(&app, "plain"), (None, None));
     }
 
     #[test]

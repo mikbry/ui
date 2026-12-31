@@ -165,6 +165,8 @@ mod bidi_label_tests;
 #[cfg(test)]
 mod cache_probe;
 #[cfg(test)]
+mod card_paint_tests;
+#[cfg(test)]
 mod composition_tests;
 mod conversation;
 #[cfg(test)]

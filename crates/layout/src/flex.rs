@@ -1323,8 +1323,9 @@ fn authored_button_width(tree: &AppTree, node: &Node, viewport_width: f32) -> Op
 }
 
 /// Whether a leaf takes the width its parent allots, instead of its measured
-/// width: a custom leaf that grows or asks for a share, and a text, button or
-/// field that asks for part of its parent. `w-full` keeps its own rules there.
+/// width: a custom leaf that grows or asks for a share, a text, button or
+/// field that asks for part of its parent (`w-full` keeps its own rules there),
+/// and an image with a share that no alternative text replaces.
 fn takes_allotted_width(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> bool {
     match &node.kind {
         NodeKind::Custom { type_name, props } => {
@@ -1335,6 +1336,14 @@ fn takes_allotted_width(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMe
                     || (style.width_fraction.is_some() && !has_width_property(&node.kind)))
         }
         NodeKind::Text(_) | NodeKind::Button(_) | NodeKind::TextField(_) => partial_share(style),
+        NodeKind::Image(image) => {
+            style.width_fraction.is_some()
+                && image
+                    .alt
+                    .as_deref()
+                    .and_then(|alt| measure.measure_image_alt(alt))
+                    .is_none()
+        }
         _ => false,
     }
 }
@@ -2417,7 +2426,16 @@ fn layout_subtree_inner(
                     avail_height.unwrap_or_default(),
                 ));
             }
-            let width = image_width(measure, img, &node.resolved, Some(avail_width));
+            let style = node.resolved.at_viewport(viewport_width);
+            let width = if !takes_allotted_width(node, &style, measure) {
+                image_width(measure, img, &node.resolved, Some(avail_width))
+            } else if force_width {
+                // The row or column has already taken the share, and capped it.
+                avail_width.max(0.0)
+            } else {
+                let share = share_width(&style, avail_width.max(0.0)).unwrap_or_default();
+                max_width_px(&style).map_or(share, |max| share.min(max))
+            };
             let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
             ComputedNode::leaf(Size::new(width, height))
         }
@@ -4495,7 +4513,17 @@ fn layout_row_children(
                         // A percentage-sized replaced box has no content floor.
                         0.0
                     } else {
-                        min_content_width(tree, measure, viewport_width, p.id)
+                        let min = min_content_width(tree, measure, viewport_width, p.id);
+                        // As in CSS, an image's floor is no wider than its share.
+                        let shared_image = p.allotted
+                            && tree
+                                .get(p.id)
+                                .is_some_and(|child| matches!(child.kind, NodeKind::Image(_)));
+                        if shared_image {
+                            min.min(line_basis[idx])
+                        } else {
+                            min
+                        }
                     }
                 })
                 .collect()
