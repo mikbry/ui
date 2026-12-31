@@ -140,3 +140,22 @@ fn an_invalid_group_keeps_its_ring_and_a_valid_one_fades_it_in() {
     assert_eq!(start, 0.0);
     assert!(end.a > 0.0);
 }
+
+/// The row once took the label alone, and the icon hung over the edge.
+#[test]
+fn an_action_of_another_size_has_room_for_its_icon() {
+    let sm = || {
+        Button::new("Go")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+    };
+    let mark = || mikui_svg::parse_svg(MARK).expect("a valid mark");
+    for side in [ButtonIconPosition::Start, ButtonIconPosition::End] {
+        let group = InputGroup::new(TextField::new(""))
+            .action(InputGroupAlign::InlineEnd, sm().icon(side, mark()));
+        let (inside, _) = small_box(Mikui::new().child(group));
+        let out = walk(&Mikui::new().child(sm().icon(side, mark())), 1.0);
+        let alone = quads(&out).next().unwrap().rect.size.width;
+        assert_eq!(inside, alone, "{side:?}");
+    }
+}

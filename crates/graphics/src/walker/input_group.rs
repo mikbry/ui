@@ -12,6 +12,8 @@ use mikui_text::bidi::{BaseDirection, BidiInfo};
 use crate::theme::TEXT_SM;
 
 pub(crate) const TIME_FIELD_PAD_TRIM_PX: f32 = 2.0;
+/// The row of a group gives every other action this height, as the DOM does.
+pub(super) const ACTION_HEIGHT_PX: f32 = 24.0;
 /// `px-1.5` of an `xs` action in a `nova` group.
 const ACTION_PAD_PX: u32 = 6;
 /// `size-3.5` of the icon beside its label.

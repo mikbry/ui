@@ -1560,13 +1560,17 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 
     fn input_group_action(&self, tree: &AppTree, node: &mikui_runtime::Node) -> Option<Measured> {
-        let own = input_group::action_metrics(tree, node)?;
         let NodeKind::Button(button) = &node.kind else {
             return None;
         };
         let details = button.details.as_deref()?;
-        let parts = SizedButton::new(details, &button.label, &node.resolved, self, Some(own))?;
-        Some(Measured::new(parts.width, parts.metrics.height as f32))
+        let own = input_group::action_metrics(tree, node);
+        if own.is_none() && !details.has_adornments() {
+            return None;
+        }
+        let height = own.map_or(input_group::ACTION_HEIGHT_PX, |own| own.height as f32);
+        let parts = SizedButton::new(details, &button.label, &node.resolved, self, own)?;
+        Some(Measured::new(parts.width, height))
     }
 
     fn measure_button_node(
