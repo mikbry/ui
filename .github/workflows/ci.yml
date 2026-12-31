@@ -314,6 +314,16 @@ jobs:
       - run: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
       # mikui-color (#1242): dependency-free colour crate, a wasm32 target.
       - run: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+      # The phones (#1477). Only the library: neither linking nor running needs
+      # to work here, so Linux is enough and no Xcode or Android NDK is asked for.
+      - name: Check mikui for iOS and Android (#1477)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-ios aarch64-linux-android
+          for target in aarch64-apple-ios aarch64-linux-android; do
+            cargo clippy --locked -p mikui --target "$target" --lib -- -D warnings
+          done
       - uses: ./.github/actions/cargo-prune
 
   test:
