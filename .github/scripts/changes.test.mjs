@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { changedFiles, decide, decideCode, EXCEPTIONS, isDocument } from './changes.mjs';
+import { changedFiles, covers, decide, decideCode, EXCEPTIONS, isDocument } from './changes.mjs';
 
 const script = fileURLToPath(new URL('./changes.mjs', import.meta.url));
 const temporary = [];
@@ -49,11 +49,11 @@ const pullRequest = (base, head) => ({
 const quiet = () => {};
 
 test('documents only', () => {
-  assert.equal(decideCode(['docs/a.md', 'CHANGELOG.md', 'docs/reports/x/a b.png', 'LICENSE-MIT', 'LICENSE-APACHE', '.vscode/settings.json']).code, false);
+  assert.equal(decideCode(['docs/a.md', 'CHANGELOG.md', 'docs/reports/x/a b.png', '.vscode/settings.json']).code, false);
 });
 
 test('a README under examples is a document', () => {
-  assert.equal(decideCode(['examples/python-example/README.md', 'crates/core/README.md']).code, false);
+  assert.equal(decideCode(['examples/python-example/README.md', 'crates/console/tools/README.md']).code, false);
 });
 
 test('one other file makes the list code', () => {
@@ -80,6 +80,7 @@ test('what is code', () => {
 // where no scan in `ci.test.mjs` sees the reader.
 const INPUTS = [
   'README.md',
+  'crates/core/README.md',
   'docs/architecture/0026-state-views-and-async.md',
   'docs/public-names.md',
   'docs/reports/native-overlays-1357/README.md',
@@ -100,8 +101,20 @@ test('each exception is code', () => {
     assert.equal(isDocument(path), false, path);
     assert.equal(decideCode([path]).code, true, path);
   }
-  const covers = (entry, path) => (entry.endsWith('/') ? path.startsWith(entry) : path === entry);
   for (const entry of EXCEPTIONS) assert.ok(INPUTS.some(path => covers(entry, path)), `no input listed for ${entry}`);
+});
+
+test('what the check of the packages reads is code', () => {
+  for (const path of ['LICENSE-MIT', 'LICENSE-APACHE', 'crates/core/LICENSE-MIT', 'crates/core/LICENSE-APACHE', 'crates/web/README.md']) {
+    assert.equal(decideCode([path]).code, true, path);
+  }
+});
+
+test('`*` stands for one name', () => {
+  assert.equal(covers('crates/*/README.md', 'crates/a/README.md'), true);
+  for (const path of ['crates/README.md', 'crates/a/b/README.md', 'crates/a/README.md.txt', 'x/a/README.md']) {
+    assert.equal(covers('crates/*/README.md', path), false, path);
+  }
 });
 
 test('an empty list is code', () => {

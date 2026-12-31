@@ -7,7 +7,8 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 // Files that look like documents and are inputs of a build, test or script.
-// An entry that ends in `/` covers everything below that folder.
+// An entry that ends in `/` covers everything below that folder, and `*` stands
+// for one folder or file name.
 // `ci.test.mjs` fails when an embedded file, or a Markdown file named in a
 // script or test, is missing here. It does not see a folder read through a
 // computed path: add such a folder by hand.
@@ -19,6 +20,7 @@ export const EXCEPTIONS = [
   'docs/reports/overlay-accessibility-1339/README.md',
   'examples/shadcn-parity/oracle/COVERAGE.md',
   // Read by tests and scripts at run time.
+  'crates/*/README.md',
   'docs/public-names.md',
   'docs/reference-harness/',
   'docs/reports/checkbox-276/',
@@ -31,12 +33,16 @@ export const EXCEPTIONS = [
   'examples/shadcn-parity/viewer-reference/',
 ];
 
+export function covers(entry, path) {
+  if (entry.endsWith('/')) return path.startsWith(entry);
+  const parts = entry.split('/'), names = path.split('/');
+  return parts.length === names.length && parts.every((part, i) => part === '*' || part === names[i]);
+}
+
 export function isDocument(path) {
-  if (EXCEPTIONS.some(entry => (entry.endsWith('/') ? path.startsWith(entry) : path === entry))) return false;
+  if (EXCEPTIONS.some(entry => covers(entry, path))) return false;
   return path.endsWith('.md')
     || (path.startsWith('docs/') && path.endsWith('.png'))
-    || path === 'LICENSE-MIT'
-    || path === 'LICENSE-APACHE'
     || path.startsWith('.vscode/');
 }
 

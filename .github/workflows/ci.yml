@@ -852,6 +852,10 @@ jobs:
       # application.
       - name: A second crate breaks neither application
         run: bash scripts/check-two-crates.sh
+      # What each crate for crates.io says and holds. A new file changes no
+      # manifest, so this runs for every change of code.
+      - name: Packages for crates.io
+        run: node .github/scripts/packages.mjs
       # The exports, `docs/public-names.md` and the types that public functions
       # take or return agree.
       - name: Public names of `mikui`

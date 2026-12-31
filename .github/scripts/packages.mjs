@@ -1,0 +1,245 @@
+// Checks what each crate for crates.io says and holds. It compiles nothing.
+// It fails when:
+//   - the members that can be published are not the list of `published-crates.mjs`,
+//     or a crate of the list needs one that is not listed before it;
+//   - a crate below `crates/` needs another member without the version of the
+//     workspace, or a published crate gives a version to a development dependency;
+//   - a manifest lacks what crates.io shows, or a licence file differs;
+//   - a package holds a file that it should not, or lacks one that it should.
+// It packs into the target folder. A tree with changes needs `--allow-dirty`.
+//
+//   node .github/scripts/packages.mjs [--allow-dirty]
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { PUBLISHED } from './published-crates.mjs';
+
+export const REPOSITORY = 'https://github.com/mikbry/ui';
+export const LICENCE = 'MIT OR Apache-2.0';
+export const LICENCE_FILES = ['LICENSE-MIT', 'LICENSE-APACHE'];
+// The limit of crates.io on the compressed package.
+export const MAX_PACKED = 10 * 1024 * 1024;
+// Needs another member and is not held to its version: [crate, dependency].
+// The example is never published, so it has none to give.
+export const NO_VERSION = [['mikui-py', 'showcase-common']];
+
+// Files of a package besides `src/`, README.md, LICENSE-MIT, LICENSE-APACHE and
+// what cargo writes: [path or pattern, reason], for each crate that has some.
+export const EXTRA_FILES = {
+  'mikui': [
+    ['build.rs', 'picks the renderer from the features'],
+    ['renderer.rs', 'shared by build.rs and the library'],
+  ],
+  'mikui-console': [['tests/data/UNICODE-LICENSE.txt', 'licence of the Unicode data']],
+  'mikui-core': [['LICENSE-date-fns-jalali.md', 'licence of date-fns-jalali']],
+  'mikui-graphics': [
+    ['build.rs', 'build script'],
+    [/^assets\/fonts\/[^/]+\/[^/]+\.ttf$/, 'fonts built into the renderer'],
+    [/^assets\/fonts\/[^/]+\/(OFL\.txt|PROVENANCE\.md)$/, 'licence and origin of the fonts'],
+    ['LICENSE-lucide.txt', 'licence of the Lucide icons'],
+  ],
+  'mikui-text': [['LICENSE-UNICODE', 'licence of the Unicode data']],
+  'mikui-web': [
+    ['styles.css', 'style sheet of the components'],
+    ['high-contrast.css', 'style sheet for high contrast'],
+    ['plain-font.css', 'style sheet without the web font'],
+    ['LICENSE-lucide.txt', 'licence of the Lucide icons'],
+  ],
+};
+const CARGO_FILES = ['Cargo.toml', 'Cargo.toml.orig', 'Cargo.lock', '.cargo_vcs_info.json'];
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|pdf)$/i;
+const REPORT = /(^|\/)reports?\//i;
+const FOLDERS = /^(tests|examples|tools|docs)\//;
+const KEYWORD = /^[A-Za-z][A-Za-z0-9_+-]{0,19}$/;
+
+/**
+ * The faults of the members and their dependencies. `members` are those of
+ * `cargo metadata`, each with `folder`, its path from the root with `/`.
+ */
+export function checkMembers(members, version, published = PUBLISHED) {
+  const faults = [];
+  const names = new Set(members.map(member => member.name));
+  const publishable = new Set(members.filter(member => member.publish === null).map(member => member.name));
+  for (const name of published) {
+    if (!publishable.has(name)) faults.push(`${name}: in the list to publish, and not a member that can be published`);
+  }
+  for (const name of publishable) {
+    if (!published.includes(name)) faults.push(`${name}: can be published and is not in the list (set \`publish = false\`, or list it)`);
+  }
+  for (const member of members) {
+    const listed = published.includes(member.name);
+    if (listed && member.version !== version) faults.push(`${member.name}: has version ${member.version}, not ${version}`);
+    for (const dependency of member.dependencies) {
+      const { name, req, kind, target } = dependency;
+      if (!names.has(name)) continue;
+      const where = `${member.name}: ${kind === 'dev' ? 'development ' : ''}dependency on ${name}${target ? ` for ${target}` : ''}`;
+      if (kind === 'dev') {
+        if (listed && req !== '*') faults.push(`${where} has the version "${req}", and must have none`);
+        continue;
+      }
+      const excused = NO_VERSION.some(([from, to]) => from === member.name && to === name);
+      if ((listed || member.folder.startsWith('crates/')) && !excused && req !== `^${version}`) {
+        faults.push(`${where} has the requirement "${req}", not "^${version}"`);
+      }
+      if (!listed) continue;
+      if (!published.includes(name)) faults.push(`${where}: ${name} is not in the list to publish`);
+      else if (published.indexOf(name) > published.indexOf(member.name)) faults.push(`${where}: ${name} comes after it in the list`);
+    }
+  }
+  return [...new Set(faults)];
+}
+
+/**
+ * The faults of one manifest. `readme` is whether the named file exists, and
+ * `licences` says of each licence file whether it is a regular file and whether
+ * it equals the root's.
+ */
+export function checkManifest({ name, description, repository, readme, keywords, categories, license, licences }) {
+  const faults = [];
+  const fault = text => faults.push(`${name}: ${text}`);
+  if (!description?.trim()) fault('has no description');
+  if (repository !== REPOSITORY) fault(`the repository is ${repository ?? 'not set'}, not ${REPOSITORY}`);
+  if (!readme) fault('has no README that exists');
+  if (keywords.length < 1 || keywords.length > 5) fault(`has ${keywords.length} keywords, not 1 to 5`);
+  for (const keyword of keywords) {
+    if (!KEYWORD.test(keyword)) fault(`the keyword "${keyword}" is not valid`);
+  }
+  if (categories.length === 0) fault('has no category');
+  if (license !== LICENCE) fault(`the licence is ${license ?? 'not set'}, not ${LICENCE}`);
+  for (const file of LICENCE_FILES) {
+    if (!licences[file].regular) fault(`${file} is missing or not a regular file`);
+    else if (!licences[file].equal) fault(`${file} differs from that of the root`);
+  }
+  return faults;
+}
+
+/** The faults of one package: its paths, without the leading folder. */
+export function checkContents(name, paths, packed, extra = EXTRA_FILES) {
+  const faults = [];
+  const fault = text => faults.push(`${name}: ${text}`);
+  const named = path => (extra[name] ?? []).some(([entry]) => (typeof entry === 'string' ? entry === path : entry.test(path)));
+  for (const path of paths) {
+    if (PICTURE.test(path)) fault(`packs the picture ${path}`);
+    else if (REPORT.test(path)) fault(`packs the report ${path}`);
+    else if (named(path)) continue;
+    else if (FOLDERS.test(path)) fault(`packs ${path}, from ${path.split('/')[0]}/`);
+    else if (!path.startsWith('src/') && !CARGO_FILES.includes(path) && path !== 'README.md' && !LICENCE_FILES.includes(path)) {
+      fault(`packs ${path}, which is not expected (see EXTRA_FILES)`);
+    }
+  }
+  for (const file of ['README.md', ...LICENCE_FILES]) {
+    if (!paths.includes(file)) fault(`the package has no ${file}`);
+  }
+  if (packed >= MAX_PACKED) fault(`the package is ${size(packed)}, and must be under ${size(MAX_PACKED)}`);
+  return faults;
+}
+
+/** The files of a `.crate`, a gzipped tar: `{ path, size }`, without the leading folder. */
+export function filesOf(crate) {
+  const tar = gunzipSync(crate);
+  const text = (from, length) => tar.toString('utf8', from, from + length).split('\0')[0];
+  const files = [];
+  let long;
+  for (let at = 0; at + 512 <= tar.length && tar[at] !== 0;) {
+    const length = parseInt(text(at + 124, 12).trim() || '0', 8);
+    const type = text(at + 156, 1);
+    const data = at + 512;
+    // `L` holds the long name of the next entry, and `x` can hold its path.
+    if (type === 'L') long = text(data, length);
+    else if (type === 'x') long = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(tar.toString('utf8', data, data + length))?.[1] ?? long;
+    else {
+      const prefix = text(at + 257, 6) === 'ustar' ? text(at + 345, 155) : '';
+      const path = long ?? (prefix ? `${prefix}/${text(at, 100)}` : text(at, 100));
+      if (type !== '5') files.push({ path: path.slice(path.indexOf('/') + 1), size: length });
+      long = undefined;
+    }
+    at = data + Math.ceil(length / 512) * 512;
+  }
+  return files;
+}
+
+const size = bytes => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(2)} MiB`);
+
+/** The table of `rows`, `{ name, files, unpacked, packed }`, in Markdown. */
+export function table(rows) {
+  return [
+    '| Crate | Files | Unpacked | Packed |',
+    '| --- | ---: | ---: | ---: |',
+    ...rows.map(row => `| ${row.name} | ${row.files} | ${size(row.unpacked)} | ${size(row.packed)} |`),
+  ].join('\n');
+}
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+
+const bytes = path => (existsSync(path) ? readFileSync(path) : undefined);
+
+function factsOf(member) {
+  const folder = dirname(member.manifest_path);
+  const licences = Object.fromEntries(LICENCE_FILES.map(file => {
+    const path = join(folder, file);
+    const regular = lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+    const own = regular ? readFileSync(path) : undefined;
+    const top = bytes(join(root, file));
+    return [file, { regular, equal: Boolean(own && top && own.equals(top)) }];
+  }));
+  const readme = Boolean(member.readme) && existsSync(resolve(folder, member.readme));
+  return { ...member, readme, licences };
+}
+
+// Packs the crates in one command, so that each finds the others, and reads them.
+function pack(members, directory, allowDirty) {
+  const faults = [], rows = [];
+  const file = member => join(directory, 'package', `${member.name}-${member.version}.crate`);
+  // An old package must not be read.
+  for (const member of members) rmSync(file(member), { force: true });
+  const args = ['package', '--no-verify', '--locked', ...(allowDirty ? ['--allow-dirty'] : []),
+    ...members.flatMap(member => ['-p', member.name])];
+  console.log(`cargo ${args.join(' ')}`);
+  const run = spawnSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (run.status !== 0) {
+    console.log(run.error?.message ?? run.stderr);
+    const lines = (run.error?.message ?? run.stderr).split('\n');
+    const from = lines.findIndex(line => line.startsWith('error'));
+    const why = lines.slice(Math.max(from, 0)).map(line => line.trim()).filter(Boolean).join(' ');
+    return { faults: [`cargo package failed, so no package was read: ${why}`], rows };
+  }
+  for (const member of members) {
+    const crate = readFileSync(file(member));
+    const files = filesOf(crate);
+    faults.push(...checkContents(member.name, files.map(entry => entry.path), crate.length));
+    rows.push({ name: member.name, files: files.length, unpacked: files.reduce((sum, entry) => sum + entry.size, 0), packed: crate.length });
+  }
+  return { faults, rows };
+}
+
+function main(args) {
+  const unknown = args.filter(arg => arg !== '--allow-dirty');
+  if (unknown.length) throw new Error(`unknown argument: ${unknown.join(' ')}`);
+  const started = Date.now();
+  const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+  const members = metadata.packages.map(member => ({
+    ...member,
+    folder: relative(metadata.workspace_root, dirname(member.manifest_path)).split(sep).join('/'),
+  }));
+  const version = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(root, 'Cargo.toml'), 'utf8'))?.[1];
+  if (!version) throw new Error('no version in [workspace.package] of Cargo.toml');
+  const published = PUBLISHED.map(name => members.find(member => member.name === name)).filter(Boolean);
+
+  const faults = [...checkMembers(members, version), ...published.flatMap(member => checkManifest(factsOf(member)))];
+  const packed = pack(published, metadata.target_directory, args.includes('--allow-dirty'));
+  faults.push(...packed.faults);
+
+  if (packed.rows.length) {
+    const text = table(packed.rows);
+    console.log(text);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Packages for crates.io\n\n${text}\n`);
+  }
+  for (const fault of faults) console.log(`FAIL ${fault}`);
+  console.log(`${published.length} crates, ${faults.length} failures, ${Math.round((Date.now() - started) / 1000)} s`);
+  process.exitCode = faults.length ? 1 : 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));

@@ -206,6 +206,7 @@ run mikui-backend-matrix: echo "::error::mikui-graphics is built for wasm32 with
 run mikui-backend-matrix: exit 1
 run mikui-backend-matrix: fi
 run mikui-backend-matrix: bash scripts/check-two-crates.sh
+run mikui-backend-matrix: node .github/scripts/packages.mjs
 run mikui-backend-matrix: node .github/scripts/public-names.mjs
 run mikui-examples: cargo build -p console-showcase --locked
 run mikui-examples: cargo build -p native-showcase --locked
