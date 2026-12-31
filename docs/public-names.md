@@ -242,10 +242,14 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `StyleClass`
 - `SurfaceEdge`
 - `SwitchSize`
+- `TabItem`
 - `TableAction`
 - `TableCell`
 - `TableController`
 - `TableRow`
+- `TabsOrientation`
+- `TabsReading`
+- `TabsVariant`
 - `TextAlign`
 - `TextError`
 - `TextFieldKind`
