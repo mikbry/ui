@@ -22,7 +22,7 @@ use mikui_native::appkit::{
     AccessibilityValue, AppKitCommand, AppKitCommandAttachment, AppKitWindow,
 };
 use mikui_runtime::{
-    reconcile::path_below,
+    reconcile::{path_below, Step},
     view_geometry::{ElementAttributes, ScrollAreaLabel},
     AccessChecked, AccessRole, AppTree, NodeId, NodeKind,
 };
@@ -80,6 +80,8 @@ struct Published {
     editor_nodes: HashMap<u64, NodeId>,
     /// What each element of the window reads as, parents first.
     readings: Vec<Reading>,
+    /// When anything in or below the node of each element last changed.
+    revisions: HashMap<NativeNodeId, u64>,
     #[cfg(test)]
     menus: menus::Projection,
 }
@@ -434,6 +436,8 @@ pub(crate) struct HeldAction {
     action: AccessibilityAction,
     /// What told its element from others when the action was asked of it.
     context: Vec<Reading>,
+    /// The elements that `context` cannot tell apart, with their revisions.
+    alike: Vec<(NativeNodeId, u64)>,
 }
 
 /// What a client reads of one element, without its state.
@@ -441,8 +445,8 @@ pub(crate) struct HeldAction {
 struct Reading {
     id: NativeNodeId,
     parent: Option<NativeNodeId>,
-    /// A run matches its node by a key, not by its position.
-    keyed: bool,
+    /// The key by which a run matches its node, not by its position.
+    key: Option<Step>,
     role: Discriminant<AccessRole>,
     name: Option<String>,
     description: Option<String>,
@@ -595,11 +599,12 @@ impl Published {
             id,
             action,
             context: self.context(id)?,
+            alike: self.alike(id),
         })
     }
 
     fn resolve_held(&self, app: &WgpuApp, held: &HeldAction) -> Option<Dispatch> {
-        if self.context(held.id)? != held.context {
+        if self.context(held.id)? != held.context || self.alike(held.id) != held.alike {
             return None;
         }
         self.resolve_action(app, held.id, held.action)
@@ -624,7 +629,7 @@ impl Published {
         let mut apart = HashSet::new();
         let mut context = Vec::new();
         for reading in &self.readings {
-            if reading.keyed && !above.contains(&reading.id)
+            if reading.key.is_some() && !above.contains(&reading.id)
                 || reading.parent.is_some_and(|parent| apart.contains(&parent))
             {
                 apart.insert(reading.id);
@@ -633,6 +638,74 @@ impl Published {
             }
         }
         Some(context)
+    }
+
+    /// What [`Self::context`] leaves open: rows without keys can read the same
+    /// and differ in a value, or below a key. For the element `id` and each
+    /// one above it that has siblings like it, these are it and them. If none
+    /// has changed, none has taken the place of another.
+    fn alike(&self, id: u64) -> Vec<(NativeNodeId, u64)> {
+        let at: HashMap<_, _> = (self.readings.iter().enumerate())
+            .map(|(at, reading)| (reading.id, at))
+            .collect();
+        let mut path = Vec::new();
+        let mut next = at.get(&NativeNodeId::from_raw(id));
+        while let Some(&found) = next {
+            path.push(found);
+            next = (self.readings[found].parent).and_then(|parent| at.get(&parent));
+        }
+        let keys: Vec<_> = (path.iter())
+            .filter_map(|&at| self.readings[at].key.as_ref())
+            .collect();
+        let mut alike = Vec::new();
+        for own in path {
+            let reading = &self.readings[own];
+            if reading.key.is_some() {
+                continue;
+            }
+            let shape = self.shape(own, &keys);
+            let same: Vec<_> = (self.readings.iter().enumerate())
+                .filter(|(_, other)| other.parent == reading.parent && other.key.is_none())
+                .filter(|&(at, _)| at == own || self.shape(at, &keys) == shape)
+                .filter_map(|(_, other)| Some((other.id, *self.revisions.get(&other.id)?)))
+                .collect();
+            if same.len() > 1 {
+                alike.extend(same);
+            }
+        }
+        alike
+    }
+
+    /// How the element at `top` and those below it read, each with the place
+    /// of its parent. As in [`Self::context`], what is below a key is left
+    /// out, unless it is one of `keys`, those on the way to the element.
+    fn shape<'a>(&'a self, top: usize, keys: &[&Step]) -> Vec<impl PartialEq + 'a> {
+        // The place of each element below `top`, or none for one left out.
+        let mut places = HashMap::from([(self.readings[top].id, Some(0))]);
+        let mut shape = Vec::new();
+        for (at, reading) in self.readings.iter().enumerate().skip(top) {
+            let mut parent = None;
+            if at > top {
+                // Preorder: the first element from elsewhere ends it.
+                let Some(&above) = reading.parent.and_then(|id| places.get(&id)) else {
+                    break;
+                };
+                let left_out = (reading.key.as_ref()).is_some_and(|key| !keys.contains(&key));
+                parent = above.filter(|_| !left_out);
+                places.insert(reading.id, parent.map(|_| shape.len()));
+                if parent.is_none() {
+                    continue;
+                }
+            }
+            shape.push((
+                parent,
+                &reading.key,
+                reading.role,
+                &reading.name,
+                &reading.description,
+            ));
+        }
+        shape
     }
 
     fn resolve_action(
@@ -749,19 +822,25 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .filter_map(|node| Some((node.id.value(), node.source?)))
         .collect();
     let (editors, editor_nodes) = editors(tree, snapshot, &values);
-    let keyed = keyed_nodes(tree);
+    let keys = keys(tree);
     let readings = snapshot
         .iter()
         .map(|node| Reading {
             id: node.id,
             parent: node.parent,
             // A part has the source of its owner, and no key of its own.
-            keyed: snapshot.part(node.id).is_none()
-                && node.source.is_some_and(|source| keyed.contains(&source)),
+            key: (node.source)
+                .filter(|_| snapshot.part(node.id).is_none())
+                .and_then(|source| keys.get(&source).cloned()),
             role: std::mem::discriminant(&node.role),
             name: node.name.clone(),
             description: node.description.clone(),
         })
+        .collect();
+    let revisions = snapshot
+        .iter()
+        .filter(|node| snapshot.part(node.id).is_none())
+        .filter_map(|node| Some((node.id, tree.subtree_revision(node.source?)?)))
         .collect();
     let order = overlay_accessibility::paint_order(app, &walk, &access);
     let shown: HashSet<_> = nodes.iter().map(|node| node.id).collect();
@@ -799,6 +878,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
                 .collect(),
             editor_nodes,
             readings,
+            revisions,
             #[cfg(test)]
             menus: menus::Projection { popup },
         },
@@ -811,25 +891,25 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     })
 }
 
-/// The nodes with a key. Counted from itself on, a node without one is number
-/// 0 among its siblings. The key 0 looks the same and is left out, which can
-/// only refuse an action.
-fn keyed_nodes(tree: &AppTree) -> HashSet<NodeId> {
-    let mut keyed = HashSet::new();
+/// The key of each node that has one. Counted from itself on, a node without
+/// one is number 0 among its siblings. The key 0 looks the same and is left
+/// out, which can only refuse an action.
+fn keys(tree: &AppTree) -> HashMap<NodeId, Step> {
+    let mut keys = HashMap::new();
     let mut parents = vec![tree.root()];
     while let Some(parent) = parents.pop() {
         let Some(node) = tree.get(parent) else {
             continue;
         };
         for (at, &child) in node.children.iter().enumerate() {
-            let path = path_below(tree, child, parent, at);
-            if path.last().is_some_and(|step| step.to_string() != "0") {
-                keyed.insert(child);
+            let step = path_below(tree, child, parent, at).pop();
+            if let Some(step) = step.filter(|step| step.to_string() != "0") {
+                keys.insert(child, step);
             }
             parents.push(child);
         }
     }
-    keyed
+    keys
 }
 
 /// What a client may write into each published editor, and its node.
@@ -1679,6 +1759,82 @@ mod tests {
             core.borrow_mut().tree_mut().set_key(*row, (at + 1).into());
         }
         assert!(survives(0, "renamed"), "another row with a key");
+    }
+
+    #[test]
+    fn a_held_press_is_refused_when_only_state_or_a_keyed_part_tells_its_row() {
+        // Each row is a field, a text in a keyed box and "Delete". The rows
+        // before the last one read like it, `section` does not.
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|_| {});
+        let top = tree.push_view(tree.root(), "flex flex-col").unwrap();
+        let field = |tree: &mut AppTree, parent, value: &str| {
+            tree.push_text_field(parent, value, "", "w-40 h-8", false, false, None)
+                .unwrap()
+        };
+        let section = tree.push_view(top, "flex flex-col").unwrap();
+        let other = field(&mut tree, section, "other");
+        let list = tree.push_view(top, "flex flex-col").unwrap();
+        let rows = ["alpha", "beta"].map(|name| {
+            let row = tree.push_view(list, "flex flex-col").unwrap();
+            let value = field(&mut tree, row, name);
+            let keyed = tree.push_view(row, "flex flex-col").unwrap();
+            tree.set_key(keyed, name.into());
+            let text = tree
+                .push_text(keyed, name, TextVariant::Body, "h-8")
+                .unwrap();
+            let (variant, class) = (ButtonVariant::Primary, "w-40 h-8");
+            tree.push_button(row, "Delete", variant, class, Some(action))
+                .unwrap();
+            (row, value, text)
+        });
+        let core = Mikui::with_tree(tree);
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(400, 480, 1.0);
+        let app = Rc::new(RefCell::new(app));
+        let core = app.borrow().core().unwrap().clone();
+        let lease = FakeLease::default();
+        let mut published = None;
+        // Whether a press on the last "Delete" outlives `change`.
+        let mut survives = |change: &dyn Fn(&mut AppTree)| {
+            assert!(frame_with(&app, &lease, &mut published, true).published);
+            let before = published.as_ref().unwrap();
+            let id = *before.controls.iter().max().unwrap();
+            let held = before.hold(id, AccessibilityAction::Press).unwrap();
+            assert!(before.resolve_held(&app.borrow(), &held).is_some());
+            change(core.borrow_mut().tree_mut());
+            assert!(frame_with(&app, &lease, &mut published, true).published);
+            let after = published.as_ref().unwrap();
+            assert!(after.controls.contains(&id));
+            after.resolve_held(&app.borrow(), &held).is_some()
+        };
+        let write = |tree: &mut AppTree, field, value: &str| {
+            assert!(tree.set_text_field_value(field, value, 0, None));
+        };
+        assert!(survives(&|_| {}), "no change");
+        assert!(survives(&|tree| write(tree, other, "new")), "elsewhere");
+        // What a run writes when the first row goes and a new one comes last.
+        assert!(
+            !survives(&|tree| {
+                write(tree, rows[0].1, "beta");
+                write(tree, rows[1].1, "gamma");
+            }),
+            "the values moved up"
+        );
+        assert!(
+            !survives(&|tree| {
+                assert!(tree.set_text(rows[0].2, "beta"));
+                assert!(tree.set_text(rows[1].2, "gamma"));
+            }),
+            "the keyed texts moved up"
+        );
+        for (at, (row, ..)) in rows.iter().enumerate() {
+            core.borrow_mut().tree_mut().set_key(*row, (at + 1).into());
+        }
+        assert!(
+            survives(&|tree| write(tree, rows[0].1, "renamed")),
+            "another row with a key"
+        );
     }
 
     #[test]
