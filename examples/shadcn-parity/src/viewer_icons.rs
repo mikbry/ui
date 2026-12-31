@@ -14,6 +14,10 @@ pub(super) fn document(paths: &str) -> mikui_svg::Document {
 }
 
 pub(super) const BADGE_CHECK: &str = r#"<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/>"#;
+// The icon parser takes no `rx`: the reference's rounded `rect` as a path.
+pub(super) const APP_WINDOW: &str = r#"<path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>"#;
+pub(super) const CODE: &str =
+    r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#;
 pub(super) const BOOKMARK: &str =
     r#"<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>"#;
 pub(super) const ARROW_UP_RIGHT: &str = r#"<path d="M7 7h10v10M7 17 17 7"/>"#;

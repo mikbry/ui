@@ -97,6 +97,7 @@ pub(super) fn content(id: &str) -> View {
         "text-input" => return super::viewer_text_input::examples(),
         "switch-specimens" => return super::viewer_switch_specimens::examples(),
         "spinner" => return super::viewer_spinner::examples(),
+        "tabs" => return super::viewer_tabs::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -115,7 +116,6 @@ fn preview(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "tabs" => root.child(super::tabs(false)),
         "toggle" => root.child(recipes::toggles::toggle()),
         "toggle-group" => root.child(recipes::toggles::group()),
         "textarea" => root.child(super::textareas(false)),

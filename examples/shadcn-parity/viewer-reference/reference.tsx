@@ -95,6 +95,8 @@ import { switchExamples } from "./switch-examples"
 import { SwitchSpecimens } from "./switch-specimens"
 import { TabsSpecimens } from "./tabs-specimens"
 import { TabsPlaced } from "./tabs-placed"
+import { tabsExamples } from "./tabs-examples"
+import tabsRows from "../viewer-tabs-rows.json"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -326,6 +328,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["skeleton", { rows: skeletonRows, examples: skeletonExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["slider", { rows: sliderRows, examples: sliderExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["switch", { rows: switchRows, examples: switchExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["tabs", { rows: tabsRows, examples: tabsExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["spinner", { rows: spinnerRows, examples: spinnerExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],

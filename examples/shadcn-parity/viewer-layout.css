@@ -9,6 +9,7 @@
 @source inline("p-0 pt-0 pb-0 bg-card");
 @source inline("max-md:text-[1rem]");
 @source inline("justify-start px-1");
+@source inline("w-100");
 /* As wide as the browser makes the reference's input, which the page measures
    (`src/viewer_browser_widths.rs`). */
 .browser-field-width { max-width: var(--browser-field-narrow); }
