@@ -8,8 +8,7 @@ use std::rc::Rc;
 use mikui_runtime::{
     reconcile::{Facts, Ids, RemapIds},
     view_geometry::{
-        ContentInsets, ContentWidth, DisabledScope, ElementAttributes, FillFrom, InlinePadding,
-        ViewGeometry,
+        ContentInsets, DisabledScope, ElementAttributes, FillFrom, InlinePadding, ViewGeometry,
     },
     ActionId, AppTree, ClassParseError, Direction, IconLabel, NodeId, RuntimeCtx, TextVariant,
 };
@@ -125,7 +124,6 @@ fn wrapper_class(orientation: Orientation, class: &str) -> String {
 }
 
 fn list_geometry(tree: &mut AppTree, list: NodeId, config: &Config) {
-    let horizontal = config.orientation == Orientation::Horizontal;
     let padding = measured::LIST_PADDING;
     tree.set_presentation(
         list,
@@ -137,9 +135,6 @@ fn list_geometry(tree: &mut AppTree, list: NodeId, config: &Config) {
             ..Default::default()
         },
     );
-    if horizontal {
-        tree.set_presentation(list, ContentWidth);
-    }
 }
 
 fn trigger_geometry(
@@ -200,7 +195,8 @@ pub(super) fn mount(
     let list = tree.push_view(
         wrapper,
         if horizontal {
-            "flex items-center shrink-0"
+            // `w-max`: a narrow window does not shrink it.
+            "flex items-center shrink-0 w-max"
         } else {
             "flex flex-col shrink-0 h-auto"
         },

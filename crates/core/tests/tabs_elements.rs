@@ -306,7 +306,6 @@ fn triggers_do_not_shrink_in_a_window_narrower_than_the_list() {
     let width = |id| layout.get(id).unwrap().size.width;
     let widths = [0, 1, 2].map(|index| width(reading.triggers[index]));
     assert_eq!(widths, [30., 52., 50.]);
-    // The list's own box is held to the window: the layout cannot say
-    // `width: fit-content` without that limit.
-    assert_eq!(width(reading.list), 100.);
+    // The list keeps its triggers and padding, and overflows the window.
+    assert_eq!(width(reading.list), 138.);
 }
