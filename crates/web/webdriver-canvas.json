@@ -1,5 +1,5 @@
 {
   "goog:chromeOptions": {
-    "args": ["--no-sandbox", "--disable-dev-shm-usage", "--disable-component-update", "--disable-background-networking", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader"]
+    "args": ["--no-sandbox", "--disable-dev-shm-usage", "--disable-component-update", "--disable-background-networking", "--disable-features=MacAppCodeSignClone", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader"]
   }
 }
