@@ -269,6 +269,18 @@ pub use walker::arrow_moves_back;
 pub use walker::covered_field_style;
 #[doc(hidden)]
 pub use walker::debug_text_lines;
+
+/// The alpha at which a text of `color` shows, where `linear` says how it is
+/// blended. For browser checks.
+#[doc(hidden)]
+pub fn debug_text_shown_alpha(color: types::Color, linear: bool) -> f32 {
+    let space = if linear {
+        mikui_color::BlendSpace::Linear
+    } else {
+        mikui_color::BlendSpace::SrgbDirect
+    };
+    theme::text_alpha_shown(color, space)
+}
 pub use walker::icon::render_document as paint_icon_document;
 #[doc(hidden)]
 pub use walker::view_rounded_clip;

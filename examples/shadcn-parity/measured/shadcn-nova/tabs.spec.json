@@ -75,11 +75,15 @@
   },
   "verify": {
     "renderers": [
-      "dom"
+      "dom",
+      "webgpu"
     ],
+    "canvasCheck": "tabs-cells.mjs",
     "control": "{specimen} [data-slot=tabs]",
     "positions": {
       "data": "tabs-positions",
+      "painted": "debug_painted_tabs",
+      "boxes": true,
       "parts": {
         "root": "[data-placed] [data-slot=tabs]",
         "list": "[data-placed] [data-slot=tabs-list]",

@@ -137,8 +137,10 @@
   },
   "verify": {
     "renderers": [
-      "dom"
+      "dom",
+      "webgpu"
     ],
+    "canvasCheck": "tabs-cells.mjs",
     "control": "{specimen} [data-slot=tabs-trigger]:first-child"
   }
 }

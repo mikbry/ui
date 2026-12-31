@@ -479,3 +479,108 @@ fn a_focused_panel_has_no_ring() {
         format!("{:?}", walk(&tree, Input::default()).scene.primitives)
     );
 }
+
+/// What `color` shows over `under` in an sRGB target.
+fn seen(color: Color, under: Color) -> Color {
+    srgb_over(color, under)
+}
+
+/// The same in a linear target.
+#[cfg(feature = "slug")]
+fn linear_over(color: Color, under: Color) -> Color {
+    let mix = |color_v: f32, under_v: f32| {
+        let (color_v, under_v) = (
+            mikui_color::srgb_to_linear(color_v),
+            mikui_color::srgb_to_linear(under_v),
+        );
+        mikui_color::linear_to_srgb(color.a * color_v + (1. - color.a) * under_v)
+    };
+    Color::rgba(
+        mix(color.r, under.r),
+        mix(color.g, under.g),
+        mix(color.b, under.b),
+        1.,
+    )
+}
+
+fn close(found: Color, wanted: Color) {
+    for (found, wanted) in [
+        (found.r, wanted.r),
+        (found.g, wanted.g),
+        (found.b, wanted.b),
+    ] {
+        assert!((found - wanted).abs() < 1. / 255., "{found} for {wanted}");
+    }
+}
+
+#[test]
+fn a_disabled_selected_trigger_is_faded_with_its_fill_as_one() {
+    let tree = tree(three(Variant::Default, Orientation::Horizontal, false).disabled(true));
+    let out = walk(&tree, Input::default());
+    let around = srgb_over(
+        color(measured::list_fill(measured::Variant::Default), false),
+        super::seed_ambient_background(&theme(false), None),
+    );
+    let fill = color(trigger::root_fill(trigger::Variant::Default, true), false);
+    let text = color(trigger::root_text_color(true, false), false);
+    let opacity = trigger::root_opacity(true);
+    let faded = |color: Color| seen(seen(color, fill).with_alpha(opacity), around);
+    let painted = seen(fill.with_alpha(opacity), around);
+    close(seen(text_color(&out, "Alpha"), painted), faded(text));
+}
+
+#[cfg(feature = "slug")]
+#[test]
+fn a_faded_icon_keeps_the_place_css_gives_it_in_a_linear_target() {
+    use mikui_vector::Document;
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" fill="currentColor"><path d="M0 0h8v8H0z"/></svg>"#;
+    let document: Document = mikui_svg::parse_svg(svg).expect("an icon");
+    let tree = tree(
+        Tabs::new()
+            .item(TabItem::new("Alpha"))
+            .item(TabItem::new("Beta").disabled(true).icon(document)),
+    );
+    let out = with_options(Input::default(), |options| {
+        let options = WalkOptions {
+            blend_space: BlendSpace::Linear,
+            ..*options
+        };
+        walk_app_tree(&tree, &WgpuRendererRegistry::with_defaults(), &options).expect("walk")
+    });
+    let ink = out
+        .scene
+        .primitives
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::VectorPath(path) => path.fill_color,
+            _ => None,
+        })
+        .expect("the icon");
+    let under = srgb_over(
+        color(measured::list_fill(measured::Variant::Default), false),
+        super::seed_ambient_background(&theme(false), None),
+    );
+    let text = color(trigger::root_text_color(false, false), false);
+    let wanted = text.multiply_alpha(trigger::root_opacity(true));
+    close(linear_over(ink, under), seen(wanted, under));
+}
+
+#[test]
+fn a_disabled_underline_hides_the_ring_under_it() {
+    let tree = tree(
+        three(Variant::Line, Orientation::Horizontal, false)
+            .default_selected(2)
+            .disabled(true),
+    );
+    let node = triggers(&tree)[2];
+    let out = walk(&tree, Input::default());
+    let line = underline_rect(rect(&out, node), Orientation::Horizontal, false);
+    let fill = quad_at(&out, line).expect("underlined").fill;
+    assert_eq!(fill.a, 1.);
+    let under = super::seed_ambient_background(&theme(false), None);
+    let ink = color(trigger::UNDERLINE_FILL, false);
+    close(
+        fill,
+        seen(ink.with_alpha(trigger::root_opacity(true)), under),
+    );
+}

@@ -5,6 +5,8 @@
 use super::tabs_motion::{Layers, Shown};
 use super::*;
 use crate::components::shadow::{emit_shadow, painter_falloff};
+use crate::types::Primitive;
+use crate::BlendSpace;
 use mikui_core::components::tabs::{self, Orientation, TabsElement, TabsPart, Variant};
 use mikui_runtime::Direction;
 use mikui_style::element::{Paint, Radius, Shadow};
@@ -131,6 +133,9 @@ pub(super) struct Painted {
     around: Color,
     shown: Option<Shown>,
     rtl: bool,
+    /// Where the box and then the content start among the primitives.
+    boxed: usize,
+    content: usize,
 }
 
 /// Paint what lies behind the content of `node`, if it is a list or a trigger.
@@ -143,6 +148,7 @@ pub(super) fn chrome(
     let element = tabs::element(tree, node)?;
     let around = ctx.current_background;
     let rtl = tree.direction(node) == Direction::Rtl;
+    let mut boxed = ctx.scene.primitives.len();
     let (fill, text, shown) = if element.part == TabsPart::List {
         let variant = match element.variant {
             Variant::Default => measured::Variant::Default,
@@ -174,6 +180,7 @@ pub(super) fn chrome(
         // A faded fill lets through what lies under it.
         let covers = fill.a >= 1. && shown.opacity >= 1.;
         shadows(ctx, rect, &shown.shadows, covers);
+        boxed = ctx.scene.primitives.len();
         if fill.a > 0. || border.a > 0. {
             // The stroke also puts the box on whole pixels, as CSS does.
             ctx.scene.quad(Quad {
@@ -208,6 +215,8 @@ pub(super) fn chrome(
         around,
         shown,
         rtl,
+        boxed,
+        content: ctx.scene.primitives.len(),
     })
 }
 
@@ -253,6 +262,69 @@ fn shadows(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, shadows: &Layers, covers: bo
     }
 }
 
+/// What lies on the fill of a faded trigger. CSS fades the two as one, so
+/// what lies there is solved against the faded fill, not against what is
+/// around the trigger.
+struct OnFill {
+    /// The trigger's fill over `around`.
+    fill: Color,
+    around: Color,
+    opacity: f32,
+    space: BlendSpace,
+}
+
+impl OnFill {
+    /// The faded fill, as it shows.
+    fn under(&self) -> Color {
+        crate::theme::srgb_over(self.fill.with_alpha(self.opacity), self.around)
+    }
+
+    /// `color`, with the alpha as CSS counts it that gives CSS's pixel over
+    /// the faded fill.
+    fn faded(&self, color: Color) -> Color {
+        if self.fill == self.around {
+            return color.multiply_alpha(self.opacity);
+        }
+        let seen = crate::theme::srgb_over(color, self.fill);
+        let wanted = crate::theme::srgb_over(seen.with_alpha(self.opacity), self.around);
+        let under = self.under();
+        let along = [color.r - under.r, color.g - under.g, color.b - under.b];
+        let span: f32 = along.iter().map(|v| v * v).sum();
+        let way = [wanted.r - under.r, wanted.g - under.g, wanted.b - under.b];
+        let alpha = if span > 1e-6 {
+            (0..3).map(|i| way[i] * along[i]).sum::<f32>() / span
+        } else {
+            color.a * self.opacity
+        };
+        color.with_alpha(alpha.clamp(0., 1.))
+    }
+
+    fn painted(&self, color: Color) -> Color {
+        crate::theme::css_neutral_fill(self.faded(color), self.under(), self.space)
+    }
+
+    /// Fade one primitive of the content, whose text is `text`.
+    fn fade(&self, primitive: &mut Primitive, text: Color) {
+        let written = |color| crate::theme::text_shown_at(color, self.painted(text).a, self.space);
+        match primitive {
+            Primitive::Text(found) => found.style.color = written(text),
+            Primitive::PositionedText { color, .. } => *color = written(text),
+            Primitive::Icon(icon) => icon.tint = self.painted(icon.tint),
+            #[cfg(feature = "slug")]
+            Primitive::VectorPath(path) => {
+                path.stroke_color = self.painted(path.stroke_color);
+                path.fill_color = path.fill_color.map(|color| self.painted(color));
+            }
+            #[cfg(feature = "slug")]
+            Primitive::SlugGlyph(glyph) => {
+                let color = written(text);
+                glyph.color = [color.r, color.g, color.b, color.a];
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Painted {
     pub(super) fn is_trigger(&self) -> bool {
         self.element.part == TabsPart::Trigger
@@ -262,6 +334,7 @@ impl Painted {
     /// Its own paint starts at `first_primitive`.
     pub(super) fn finish(self, ctx: &mut WgpuRenderCtx<'_>, rect: Rect, first_primitive: usize) {
         let Some(look) = self.shown else { return };
+        let end = ctx.scene.primitives.len();
         if look.underline > 0. {
             let color = preformatted::color(trigger::UNDERLINE_FILL, ctx.theme)
                 .multiply_alpha(look.underline);
@@ -284,12 +357,36 @@ impl Painted {
             });
         }
         if look.opacity < 1. {
-            select_list::fade(
-                &mut ctx.scene.primitives[first_primitive..],
-                look.opacity,
-                self.around,
-                ctx.blend_space,
-            );
+            let space = ctx.blend_space;
+            let primitives = &mut ctx.scene.primitives;
+            for range in [first_primitive..self.content, end..primitives.len()] {
+                select_list::fade(&mut primitives[range], look.opacity, self.around, space);
+            }
+            let on = OnFill {
+                fill: self.backdrop,
+                around: self.around,
+                opacity: look.opacity,
+                space,
+            };
+            // A box that nothing is painted for has no border either.
+            if let Some(Primitive::Quad(quad)) = primitives[self.boxed..self.content].first_mut() {
+                if let Some(stroke) = &mut quad.stroke {
+                    stroke.color = on.painted(look.border);
+                }
+            }
+            for primitive in &mut primitives[self.content..end] {
+                on.fade(primitive, look.text);
+            }
+            // The ring runs under the underline. Fading each would let it show
+            // through, where CSS fades them as one: a full underline is painted
+            // in the colour it shows, which hides what is under it.
+            let color = preformatted::color(trigger::UNDERLINE_FILL, ctx.theme);
+            if look.underline * color.a >= 1. {
+                if let Some(Primitive::Quad(quad)) = primitives.get_mut(end) {
+                    quad.fill =
+                        crate::theme::srgb_over(color.with_alpha(look.opacity), self.around);
+                }
+            }
         }
     }
 }

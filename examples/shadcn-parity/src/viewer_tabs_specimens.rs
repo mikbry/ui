@@ -19,7 +19,7 @@ const LABELS: [&str; 5] = [
     "Notification preferences",
     "Go",
 ];
-#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
+#[cfg(target_arch = "wasm32")]
 const BOXES: [u32; 5] = [20, 60, 35, 50, 25];
 
 /// The attributes of a specimen, in the order of the reference's page.
@@ -120,7 +120,7 @@ pub(super) fn examples() -> View {
         grid.child(View::new().child(specimen(axes)))
     });
     #[cfg(feature = "webgpu-canvas")]
-    let grid = grid.class("flex flex-col gap-12 p-12");
+    let grid = grid.class("flex flex-col gap-12 py-12 px-18");
     directed(grid)
 }
 
@@ -192,6 +192,55 @@ pub(super) fn placed_example() -> View {
     #[cfg(feature = "webgpu-canvas")]
     let around = around.class("p-50");
     directed(around)
+}
+
+/// Gives the contents of `tabs-placed` the sizes of the reference's boxes.
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+pub(super) fn size_boxes(tree: &mut mikui_runtime::AppTree) {
+    use mikui_core::components::tabs::{element, TabsPart};
+    use mikui_runtime::view_geometry::{InlinePadding, ViewGeometry};
+    use mikui_runtime::NodeKind;
+    let boxed = is("content", "box");
+    let labels: Vec<_> = tree
+        .nodes()
+        .filter(|_| boxed)
+        .filter(|node| matches!(node.kind, NodeKind::Text { .. }))
+        .filter_map(|node| {
+            let parent = node.parent?;
+            (element(tree, parent)?.part == TabsPart::Trigger).then_some((node.id, parent))
+        })
+        .collect();
+    for (index, (label, trigger)) in labels.into_iter().enumerate() {
+        tree.remove_node(label);
+        let stand_in = tree
+            .push_view(trigger, "h-5 shrink-0")
+            .expect("a valid class");
+        // Padding alone gives an empty View a width of any number of pixels.
+        let width = InlinePadding {
+            start: BOXES[index % BOXES.len()],
+            end: 0,
+        };
+        tree.set_presentation(stand_in, width);
+    }
+    // A Button has a height of its own, whatever its class says. Without boxes
+    // it is as high as its line of text.
+    let buttons: Vec<_> = tree
+        .nodes()
+        .filter(|node| matches!(node.kind, NodeKind::Button { .. }))
+        // Those inside the Tabs.
+        .filter(|node| {
+            std::iter::successors(node.parent, |&id| tree.get(id)?.parent)
+                .any(|id| mikui_core::components::tabs::read(tree, id).is_some())
+        })
+        .map(|node| node.id)
+        .collect();
+    for id in buttons {
+        let height = ViewGeometry {
+            height: Some(if boxed { 40 } else { 20 }),
+            ..Default::default()
+        };
+        tree.set_presentation(id, height);
+    }
 }
 
 /// Lays the specimens out as the reference's page does, and names their

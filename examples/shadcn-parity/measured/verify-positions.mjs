@@ -1,7 +1,8 @@
 // A pane's parts against the positions measured on the reference: every case of
 // <data>.json, loaded at its size, relative to its first part. "parts" names the
 // DOM pane's elements; on the WebGPU pane they are the parts of the same names
-// that the canvas export named by "painted" reports.
+// that the canvas export named by "painted" reports. With "boxes" a part is
+// where it is laid out; else one that nothing is painted for has no size.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -25,21 +26,23 @@ function read(parts) {
 }
 
 // Runs in the canvas page.
-async function readPainted(api, report, names) {
+async function readPainted(api, report, names, boxes) {
   const [found] = JSON.parse(api[report]());
-  const rect = ({ box: [x, y, width, height], shapes }, painted) => {
+  const rect = (part, painted) => {
+    if (!part) return null;
+    const { box: [x, y, width, height], shapes } = part;
     // What has a size is painted at its box.
-    const drawn = !painted || !width || !height || shapes.some(shape => shape.fill?.[3] > 0
+    const drawn = boxes || !painted || !width || !height || shapes.some(shape => shape.fill?.[3] > 0
       && shape.rect.every((v, i) => Math.abs(v - [x, y, width, height][i]) <= 0.05));
     return drawn ? { x, y, width, height } : { x, y, width: 0, height: 0 };
   };
-  return Object.fromEntries(names.map(name => [name, name === 'thumbs'
-    ? found.thumbs.map(thumb => rect(thumb, true)) : rect(found[name], name !== 'control')]));
+  return Object.fromEntries(names.map(name => [name, Array.isArray(found[name])
+    ? found[name].map(part => rect(part, true)) : rect(found[name], name !== 'control')]));
 }
 
 // Differences as lines, and the number of cases compared. Each browser is
 // opened under the caller's limit.
-export async function verifyPositions(system, folder, { data, parts, painted, exactly = {} }, renderer, pooled) {
+export async function verifyPositions(system, folder, { data, parts, painted, boxes = false, exactly = {} }, renderer, pooled) {
   const pane = renderer === 'dom' ? 'mikui.html' : 'webgpu.html';
   const json = file => JSON.parse(readFileSync(join(folder, file), 'utf8'));
   const { cases } = json(`${data}.json`);
@@ -75,7 +78,7 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
         }
         await evaluate(cdp, 'document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))', { awaitPromise: true });
         const ours = relative(renderer === 'dom' ? await evaluate(cdp, `(${read})(${JSON.stringify(parts)})`)
-          : await evaluate(cdp, `(async () => (${readPainted})(${CANVAS_API}, ${JSON.stringify(painted)}, ${JSON.stringify(names)}))()`, { awaitPromise: true }));
+          : await evaluate(cdp, `(async () => (${readPainted})(${CANVAS_API}, ${JSON.stringify(painted)}, ${JSON.stringify(names)}, ${boxes}))()`, { awaitPromise: true }));
         const theirs = relative(one);
         const at = `${config.query.filter(key => key in one).map(key => `${key}=${one[key]}`).join(' ')} ${dir}`;
         compared++;

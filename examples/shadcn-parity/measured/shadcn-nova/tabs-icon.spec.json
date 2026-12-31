@@ -49,8 +49,10 @@
   "unpainted": "a border without a width and an outline without a style draw nothing",
   "verify": {
     "renderers": [
-      "dom"
+      "dom",
+      "webgpu"
     ],
+    "canvasCheck": "tabs-cells.mjs",
     "control": "{specimen} [data-slot=tabs-trigger]:first-child"
   }
 }

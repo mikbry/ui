@@ -2275,6 +2275,17 @@ mod canvas_demo {
         })
     }
 
+    /// Each Tabs' parts and what is painted around them.
+    #[wasm_bindgen]
+    pub fn debug_painted_tabs() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                |canvas| serde_json::Value::Array(canvas.debug_painted_tabs()).to_string(),
+            )
+        })
+    }
+
     /// Each Select list's state, as the canvas holds it.
     #[wasm_bindgen]
     pub fn debug_select_lists() -> String {
@@ -2736,6 +2747,9 @@ mod canvas_demo {
             )
         };
         let mut core = mikui_core::components::Mikui::new().child(root);
+        if selected.as_deref() == Some("tabs-placed") {
+            super::viewer_tabs_specimens::size_boxes(core.tree_mut());
+        }
         if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
             use super::viewer_browser_widths::{apply, measure};
             apply(core.tree_mut(), measure(&document)?);

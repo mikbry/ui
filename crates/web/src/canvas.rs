@@ -282,6 +282,8 @@ fn painted_quads(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Valu
     quads
 }
 
+mod tabs_report;
+
 /// How far outside its node a shape still counts as the node's, as a ring does.
 const PAINT_REACH: f32 = 8.0;
 
@@ -8181,6 +8183,19 @@ impl CanvasHandle {
                     Some((layout.node, value))
                 })
                 .collect()
+        })
+    }
+
+    /// Test/debug: for each Tabs, the boxes of its parts and everything painted
+    /// around it, in paint order.
+    pub fn debug_painted_tabs(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, mode)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let linear = mode == CanvasRenderMode::ReadableSrgb
+                || matches!(app.renderer.color_space(), EmbeddedColorSpace::Linear);
+            tabs_report::report(app, &scene.primitives, linear)
         })
     }
 
