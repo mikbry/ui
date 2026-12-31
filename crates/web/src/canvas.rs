@@ -291,6 +291,7 @@ const PAINT_REACH: f32 = 8.0;
 fn painted_shapes(primitives: &[Primitive], within: Rect, strokes: bool) -> Vec<serde_json::Value> {
     let mut transforms = vec![ActiveTransform::IDENTITY];
     let mut layers = Vec::new();
+    let mut clips: Vec<Rect> = Vec::new();
     let mut shapes = Vec::new();
     for primitive in primitives {
         let active = transforms[transforms.len() - 1];
@@ -313,6 +314,15 @@ fn painted_shapes(primitives: &[Primitive], within: Rect, strokes: bool) -> Vec<
             }
             Primitive::PopLayer => {
                 layers.pop();
+                None
+            }
+            Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                let rect = active.affine.transform_rect_bounds(*rect);
+                clips.push(clips.last().map_or(rect, |outer| outer.intersect(rect)));
+                None
+            }
+            Primitive::PopClip => {
+                clips.pop();
                 None
             }
             Primitive::Quad(quad) => {
@@ -369,6 +379,10 @@ fn painted_shapes(primitives: &[Primitive], within: Rect, strokes: bool) -> Vec<
             }),
             "opacity": active.opacity,
             "layers": layers,
+            // What of it shows, where something clips it.
+            "clip": clips.last().map(|clip| {
+                [clip.origin.x, clip.origin.y, clip.size.width, clip.size.height]
+            }),
         }));
     }
     shapes
@@ -8083,7 +8097,7 @@ impl CanvasHandle {
         })
     }
 
-    /// Test/debug: each Button in layout order, with its box, its hit rects,
+    /// Test/debug: each Button in the tree's order, with its box, its hit rects,
     /// whether it is disabled or has the focus, and every shape painted on or
     /// around it.
     pub fn debug_painted_buttons(&self) -> Vec<serde_json::Value> {
@@ -8099,10 +8113,13 @@ impl CanvasHandle {
                     rect.size.height,
                 ]
             };
-            app.layouts
-                .iter()
-                .filter_map(|layout| {
-                    let NodeKind::Button(button) = &app.core.tree().get(layout.node)?.kind else {
+            // In the tree's order: the layouts follow the painting, which
+            // draws a focused segment last.
+            let tree = app.core.tree();
+            tree.nodes()
+                .filter_map(|node| {
+                    let layout = app.layouts.iter().find(|layout| layout.node == node.id)?;
+                    let NodeKind::Button(button) = &node.kind else {
                         return None;
                     };
                     let hits: Vec<_> = app

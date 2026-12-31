@@ -168,6 +168,10 @@ fn the_inline_values_are_kept_by_hand() {
                 factor: 1.0,
                 max: None
             },
+            group_radius: ScaledRadius {
+                factor: 1.0,
+                max: None
+            },
             font_weight: 400,
         }
     );

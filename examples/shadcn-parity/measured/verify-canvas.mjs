@@ -10,7 +10,7 @@
 // class, all of which is one more hit rect of it: "surface" then says that the
 // view is what is checked, with the shapes that cover its box. "pointers" says
 // which of the two the pointer rests on, "points" where pixels are compared
-// (fractions of the box, then pixels from there) and "under" which other part's
+// (fractions of the box, then pixels from there; "at" of a point with "when") and "under" which other part's
 // fill lies behind the node where the axes say so.
 //
 // Compared: what the painter was given, with the measured values; a few pixels,
@@ -526,7 +526,8 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (found !== 1) at(root, 'hit rects of all the view', 1, found);
         if (!spec.verify.surface) painted = { ...node, hits: node.hits.filter(hit => !whole(hit)) };
       }
-      (hooks.compare ?? compareReport)(at, spec, cells, painted, { backdrop, mode, colors, axis: instance.axis });
+      (hooks.compare ?? compareReport)(at, spec, cells, painted,
+        { backdrop, mode, colors, axis: instance.axis, mirrored: page.dir !== 'ltr' });
       tally.cells[mode.name].add(`${key} ${pass}`);
       if (instance.opens) return;
       if (spec.verify.content) {
@@ -600,8 +601,11 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
       unreachable: state => cellOf(state).unreachable || unhovered({ ...axis, state }),
       key,
       cell: (id, state) => parts[id].get(stored(state)),
+      // A point may be for some instances only: "when" names their axes.
       spots: spec.verify.points
-        ? Object.fromEntries(Object.entries(spec.verify.points).map(([name, at]) => [name, placed(rest[0].box, at)]))
+        ? Object.fromEntries(Object.entries(spec.verify.points)
+          .filter(([, point]) => Object.entries(point.when ?? {}).every(([name, value]) => axis[name] === value))
+          .map(([name, point]) => [name, placed(rest[0].box, Array.isArray(point) ? point : point.at)]))
         // The second part is the child of the first.
         : points(rest[0].box, rest[1].box),
     };

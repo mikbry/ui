@@ -274,7 +274,7 @@ pub(crate) fn text_field_with_edges(
     if chrome != rect {
         scene.pop_clip();
     }
-    let text_rect = rect.inset(style.padding);
+    let text_rect = chrome.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::Start,
         color: style.text_color,

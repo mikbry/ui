@@ -27,6 +27,8 @@ pub struct ButtonMetrics {
     pub border: u32,
     /// The corner radius, as it follows the theme's.
     pub radius: ScaledRadius,
+    /// The same inside a Button Group.
+    pub group_radius: ScaledRadius,
     pub font_weight: u32,
 }
 
@@ -78,6 +80,10 @@ const INLINE: ButtonMetrics = ButtonMetrics {
         factor: 1.0,
         max: None,
     },
+    group_radius: ScaledRadius {
+        factor: 1.0,
+        max: None,
+    },
     font_weight: 400,
 };
 
@@ -116,6 +122,10 @@ fn button_metrics(size: &str) -> ButtonMetrics {
             Some(radius) => radius,
             None => unreachable!("every measured radius follows the theme's"),
         },
+        group_radius: match measured_size::root_radius_source(size, true) {
+            Some(radius) => radius,
+            None => unreachable!("every measured radius follows the theme's"),
+        },
         font_weight: measured_size::ROOT_FONT_WEIGHT as u32,
     }
 }
@@ -143,6 +153,11 @@ fn link_metrics(size: &str) -> ButtonMetrics {
         square: measured_link_size::root_width(size).is_some(),
         border: measured_link_size::ROOT_BORDER_WIDTH as u32,
         radius: match measured_link_size::ROOT_RADIUS_SOURCE {
+            Some(radius) => radius,
+            None => unreachable!("every measured radius follows the theme's"),
+        },
+        // A link's sizes were not measured in a group.
+        group_radius: match measured_link_size::ROOT_RADIUS_SOURCE {
             Some(radius) => radius,
             None => unreachable!("every measured radius follows the theme's"),
         },

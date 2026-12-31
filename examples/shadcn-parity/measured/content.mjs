@@ -38,9 +38,12 @@ function read(paintedStyle, root, list, mirrored) {
       const range = document.createRange();
       range.selectNodeContents(text[0]);
       const { x, width } = range.getBoundingClientRect();
-      // Its line box, which a centring flex box puts in its middle.
-      const height = parseFloat(getComputedStyle(found[0]).lineHeight);
-      box = { x, right: x + width, width, height, y: box.y + (box.height - height) / 2 };
+      // Its line box, which a centring flex box puts in the middle of what
+      // its borders leave.
+      const { lineHeight, borderTopWidth, borderBottomWidth } = getComputedStyle(found[0]);
+      const height = parseFloat(lineHeight);
+      const [top, bottom] = [parseFloat(borderTopWidth), parseFloat(borderBottomWidth)];
+      box = { x, right: x + width, width, height, y: box.y + top + (box.height - top - bottom - height) / 2 };
     }
     return [name, {
       count: 1,

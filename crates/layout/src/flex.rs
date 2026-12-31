@@ -1728,6 +1728,7 @@ fn natural_width(
                 .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
                 .size
                 .width
+                - measure.joined_border(tree, id, viewport_width)
         }
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
         NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
@@ -2483,6 +2484,7 @@ fn button_layout_size(
         size.width =
             (size.width + content + end.gap as f32 - end.padding_reduction as f32).max(0.0);
     }
+    size.width -= measure.joined_border(tree, node.id, viewport_width);
     size
 }
 

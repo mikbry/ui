@@ -146,6 +146,17 @@ pub trait LeafMeasure {
         self.measure_button(&button.label, button.variant, style, max_width_px)
     }
 
+    /// How much narrower a node is for the border its Button Group takes from
+    /// it. `0.0` for a renderer that draws no such border.
+    fn joined_border(
+        &self,
+        _tree: &mikui_runtime::AppTree,
+        _id: mikui_runtime::NodeId,
+        _viewport_width: f32,
+    ) -> f32 {
+        0.0
+    }
+
     /// Measure a `TextField` node (#312). Unlike [`Self::measure_button`],
     /// a text field's width is normally container-driven (it stretches to
     /// fill its row, like a real `<input>`), not content-driven — callers

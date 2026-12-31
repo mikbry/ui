@@ -280,14 +280,29 @@ fn shown() -> Vec<Specimen> {
     list
 }
 
-/// The axis values of each specimen shown.
+/// The name of each Button shown, in order: the axis values of its specimen.
+/// A group's specimen measures one of its Buttons, and the others are numbered.
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 pub(super) fn shown_names() -> Vec<String> {
     shown()
         .iter()
-        .map(|specimen| {
+        .flat_map(|specimen| {
             let values: Vec<_> = specimen.axes.iter().map(|axis| axis.1).collect();
-            values.join(" ")
+            let name = values.join(" ");
+            let (count, measured) = match specimen.axes[0] {
+                ("data-specimen-position", "only") => (1, 0),
+                ("data-specimen-position", "first") => (2, 0),
+                ("data-specimen-position", "last") => (2, 1),
+                ("data-specimen-position", _) => (3, 1),
+                _ => (1, 0),
+            };
+            (0..count).map(move |at| {
+                if at == measured {
+                    name.clone()
+                } else {
+                    format!("{name} beside {at}")
+                }
+            })
         })
         .collect()
 }

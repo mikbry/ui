@@ -202,7 +202,7 @@ async function verify(cdp, host) {
   await key('Tab', 9);
   await focus('Save');
   if (host === 'dom') {
-    assert.equal(await read("getComputedStyle(document.activeElement.parentElement).zIndex"), '1',
+    assert.equal(await read("getComputedStyle(document.activeElement.parentElement).zIndex"), '10',
       'focused wrapper paints above its neighbour');
   }
   await tooltip('Save Changes', ['S']);

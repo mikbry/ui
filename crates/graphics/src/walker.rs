@@ -1453,6 +1453,10 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         Measured::new(width, self.theme.tokens.spacing.button_height)
     }
 
+    fn joined_border(&self, tree: &AppTree, id: NodeId, viewport_width: f32) -> f32 {
+        button_group::joined_border(tree, id, viewport_width)
+    }
+
     fn measure_button_node(
         &self,
         button: &mikui_runtime::ButtonProps,
@@ -2413,6 +2417,10 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         max_width_px: Option<f32>,
     ) -> Measured {
         self.leaf.measure_button_node(button, style, max_width_px)
+    }
+
+    fn joined_border(&self, tree: &AppTree, id: NodeId, viewport_width: f32) -> f32 {
+        self.leaf.joined_border(tree, id, viewport_width)
     }
 
     fn text_field_min_width(
@@ -9138,7 +9146,11 @@ fn render_button(
         invalid,
     );
     if let Some(parts) = &sized {
-        style.corner_radius = parts.metrics.radius_px(theme.tokens.spacing.radius_relaxed);
+        let mut metrics = parts.metrics;
+        if button_group::inside(ctx.tree, node.id) {
+            metrics.radius = metrics.group_radius;
+        }
+        style.corner_radius = metrics.radius_px(theme.tokens.spacing.radius_relaxed);
         style.label_style.font_size_px = parts.metrics.font_size;
         style.label_style.line_height_px = parts.metrics.line_height_px();
     }
@@ -9430,10 +9442,9 @@ fn render_button(
         ring_width = shown.ring_width;
         moving_border = shown.border_under_ring;
     }
-    // A segment of a Button Group shares its edges with the next one.
-    let alone = sized.is_some() && !grouped && !calendar_day && bubble.is_none() && !edges.joined();
+    let plain_box = sized.is_some() && !calendar_day && bubble.is_none();
     // A browser paints the ring under the border too where the fill is opaque.
-    let under_ring = ring.filter(|_| alone && solid && (invalid || !plain_link));
+    let under_ring = ring.filter(|_| plain_box && solid && (invalid || !plain_link));
     if let Some(ring) = under_ring {
         let border = match moving_border {
             Some(paint) if ctx.current_background.a >= 1.0 => paint,
@@ -9592,12 +9603,14 @@ fn render_button(
         ..style.label_style
     };
     let label_height = label_style.line_height_px;
+    // A border that a group takes away is taken whatever its colour.
+    let chrome = edges.chrome(rect, effective_stroke_width);
     let label_rect = Rect::new(
         Point::new(
-            rect.origin.x,
-            rect.origin.y + (rect.size.height - label_height) * 0.5,
+            chrome.origin.x,
+            chrome.origin.y + (chrome.size.height - label_height) * 0.5,
         ),
-        Size::new(rect.size.width, label_height),
+        Size::new(chrome.size.width, label_height),
     );
     if use_layer {
         // `rect.union(label_rect)`, not `rect` alone — see this block's
@@ -9637,23 +9650,18 @@ fn render_button(
         && !grouped
         && !calendar_day
         && bubble.is_none()
-        && (base_stroke.a <= 0.0 || focused || ring.is_some() || (alone && base_stroke.a < 1.0));
+        && (focused || ring.is_some() || base_stroke.a < 1.0);
     // Without a layer or group opacity, what is disabled is faded here.
     let faded = button.disabled && !use_layer && !use_shader_group_opacity;
     let under = ctx.current_background;
     // The disabled stroke is composited over the fill, which this one is not on.
-    let quad_stroke = if faded && clipped && alone {
+    let quad_stroke = if faded && clipped {
         disabled_dim(base_stroke, under, under, ctx.blend_space)
     } else {
         quad_stroke
     };
     let ring = ring.map(|ring| {
-        // A segment or a grouped action fades the ring as it stands.
-        let ring = if faded && !alone {
-            ring
-        } else {
-            crate::components::halo_color(ring, under, ctx.blend_space)
-        };
+        let ring = crate::components::halo_color(ring, under, ctx.blend_space);
         if faded {
             disabled_dim(ring, under, under, ctx.blend_space)
         } else {
@@ -9683,14 +9691,6 @@ fn render_button(
     if under_ring.is_some() {
         paint_ring(ctx.scene);
     }
-    let chrome = edges.chrome(
-        rect,
-        if quad_stroke.a > 0.0 {
-            effective_stroke_width
-        } else {
-            0.0
-        },
-    );
     if chrome != rect {
         ctx.scene.push_clip(rect);
     }
@@ -9787,21 +9787,22 @@ fn render_button(
             } as f32;
         let content_x = if align_start {
             if rtl {
-                rect.width_end() - content_width - start_pad
+                chrome.width_end() - content_width - start_pad
             } else {
-                rect.origin.x + start_pad
+                chrome.origin.x + start_pad
             }
         } else {
-            rect.origin.x + (rect.size.width - content_width) / 2.0 + bias
+            chrome.origin.x + (chrome.size.width - content_width) / 2.0 + bias
         };
         let text_x = content_x + left;
         // Snapped to device pixels where it rests, and moved from there.
         let adorn = |x: f32| {
             let ratio = ctx.registry.device_pixel_ratio;
             if shift == press {
-                parts.adornment_rect(x, rect, ratio)
+                parts.adornment_rect(x, chrome, ratio)
             } else {
-                let mut at = parts.adornment_rect(x, hit_rect, ratio);
+                let at_rest = edges.chrome(hit_rect, effective_stroke_width);
+                let mut at = parts.adornment_rect(x, at_rest, ratio);
                 at.origin.y += shift;
                 at
             }
@@ -9856,9 +9857,9 @@ fn render_button(
                     + end_width
                     - padding_reduction;
                 if rtl {
-                    rect.origin.x + end_pad
+                    chrome.origin.x + end_pad
                 } else {
-                    rect.width_end() - end_pad - parts.metrics.icon as f32
+                    chrome.width_end() - end_pad - parts.metrics.icon as f32
                 }
             } else if start != rtl {
                 content_x + if start { extra } else { end_width }
@@ -9884,8 +9885,8 @@ fn render_button(
         let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
         ctx.scene.text(Text {
             rect: Rect::new(
-                Point::new(rect.origin.x + inset, label_rect.origin.y),
-                Size::new((rect.size.width - 2.0 * inset).max(0.0), label_height),
+                Point::new(chrome.origin.x + inset, label_rect.origin.y),
+                Size::new((chrome.size.width - 2.0 * inset).max(0.0), label_height),
             ),
             content: text.clone(),
             style: TextStyle {

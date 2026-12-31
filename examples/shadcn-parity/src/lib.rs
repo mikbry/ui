@@ -2194,29 +2194,40 @@ mod canvas_demo {
         })
     }
 
-    /// Each Button of the specimens shown, top to bottom, named by its axes.
+    /// Every Button, top to bottom.
     #[wasm_bindgen]
-    pub fn debug_painted_buttons() -> String {
+    pub fn debug_buttons() -> String {
+        serde_json::Value::Array(buttons_top_to_bottom().unwrap_or_default()).to_string()
+    }
+
+    fn buttons_top_to_bottom() -> Option<Vec<serde_json::Value>> {
         CANVAS_HANDLE.with_borrow(|slot| {
-            let Some(canvas) = slot.as_ref() else {
-                return "null".into();
-            };
-            let mut buttons = canvas.debug_painted_buttons();
+            let mut buttons = slot.as_ref()?.debug_painted_buttons();
             buttons.sort_by(|a, b| {
                 a["box"][1]
                     .as_f64()
                     .partial_cmp(&b["box"][1].as_f64())
                     .unwrap()
             });
-            let names = super::viewer_button_specimens::shown_names();
-            if names.len() != buttons.len() {
-                return "null".into();
-            }
-            for (button, name) in buttons.iter_mut().zip(names) {
-                button["props"] = serde_json::json!({"id": name, "disabled": button["disabled"]});
-            }
-            serde_json::Value::Array(buttons).to_string()
+            Some(buttons)
         })
+    }
+
+    /// Each Button of the specimens shown, top to bottom, named by its axes.
+    #[wasm_bindgen]
+    pub fn debug_painted_buttons() -> String {
+        let Some(buttons) = buttons_top_to_bottom() else {
+            return "null".into();
+        };
+        let names = super::viewer_button_specimens::shown_names();
+        if names.len() != buttons.len() {
+            return "null".into();
+        }
+        let named = buttons.into_iter().zip(names).map(|(mut button, name)| {
+            button["props"] = serde_json::json!({"id": name, "disabled": button["disabled"]});
+            button
+        });
+        serde_json::Value::Array(named.collect()).to_string()
     }
 
     /// Each view with the class `class`, as `debug_painted_shapes` reports a

@@ -170,7 +170,16 @@ fn button_group_mirrors_physical_edges_and_hits_on_inherited_direction_change() 
             assert_eq!(corners.top_right > 0.0, id == right);
             assert_eq!(corners.top_left, corners.bottom_left);
             assert_eq!(corners.top_right, corners.bottom_right);
-            // Only the physical right button clips its leading outline.
+            // Only the second button of the tree has no border on the joined
+            // side: it is drawn past its box there and clipped.
+            let past = |physical| {
+                if id == last && direction == physical {
+                    1.0
+                } else {
+                    0.0
+                }
+            };
+            let (before, after) = (past(Ltr), past(Rtl));
             assert!(app.scene.primitives.iter().any(|primitive| {
                 let crate::Primitive::Quad(quad) = primitive else {
                     return false;
@@ -178,11 +187,10 @@ fn button_group_mirrors_physical_edges_and_hits_on_inherited_direction_change() 
                 let Some(stroke) = &quad.stroke else {
                     return false;
                 };
-                let offset = if id == right { stroke.width } else { 0.0 };
                 stroke.width > 0.0
                     && quad.corner_radii == corners
-                    && quad.rect.origin.x == rect.origin.x - offset
-                    && quad.rect.width_end() == rect.width_end()
+                    && quad.rect.origin.x == rect.origin.x - before * stroke.width
+                    && quad.rect.width_end() == rect.width_end() + after * stroke.width
             }));
         }
     }
@@ -426,4 +434,145 @@ fn a_vertical_group_of_groups_joins_and_hits_inside_each_group() {
         assert_eq!(corners.top_left > 0.0, at != 2, "{at}");
         assert_eq!(corners.bottom_left > 0.0, at != 1, "{at}");
     }
+}
+
+/// The boxes of the Buttons of a group and where their labels start in them.
+fn segments(
+    group: ButtonGroup,
+    direction: mikui_runtime::Direction,
+) -> Vec<(crate::Rect, Option<f32>)> {
+    let core = Mikui::new().child(
+        mikui_core::components::View::new()
+            .direction(direction)
+            .class("flex")
+            .child(group),
+    );
+    let ids: Vec<_> = core
+        .tree()
+        .nodes()
+        .filter(|node| matches!(node.kind, NodeKind::Button(_)))
+        .map(|node| node.id)
+        .collect();
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    let mut found: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| app.layouts.iter().find(|l| l.node == id))
+        .map(|layout| (layout.rect, None))
+        .collect();
+    for (rect, label) in &mut found {
+        *label = app.scene.primitives.iter().find_map(|primitive| {
+            let crate::Primitive::Text(text) = primitive else {
+                return None;
+            };
+            let (at, end) = (text.rect.center(), (rect.width_end(), rect.height_end()));
+            (at.x > rect.origin.x && at.x < end.0 && at.y > rect.origin.y && at.y < end.1)
+                .then(|| text.rect.center().x - rect.center().x)
+        });
+    }
+    found
+}
+
+#[test]
+fn a_segment_gives_up_the_width_of_the_border_it_does_not_have() {
+    use mikui_core::components::ButtonSize;
+    use mikui_runtime::Direction::{Ltr, Rtl};
+
+    let text = || {
+        Button::new("Same")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Default)
+    };
+    let icon = || Button::new("i").size(ButtonSize::Icon);
+    let group = || ButtonGroup::new().child(text()).child(text()).child(icon());
+    for (direction, side) in [(Ltr, -1.0), (Rtl, 1.0)] {
+        let found = segments(group(), direction);
+        let [(first, a), (second, b), (third, c)] = found[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(second.size.width, first.size.width - 1.0);
+        assert_eq!(third.size.width, third.size.height);
+        // The content sits half a border toward the side without one.
+        assert_eq!(a.unwrap(), 0.0);
+        assert!(
+            (b.unwrap() - side * 0.5).abs() < 1e-3,
+            "{direction:?} {b:?}"
+        );
+        assert!(
+            (c.unwrap() - side * 0.5).abs() < 1e-3,
+            "{direction:?} {c:?}"
+        );
+    }
+    // Which one is first follows what is shown.
+    let found = segments(
+        ButtonGroup::new()
+            .child(text().class("hidden"))
+            .child(text())
+            .child(text()),
+        Ltr,
+    );
+    let shown: Vec<_> = found.iter().filter(|(r, _)| r.size.width > 0.0).collect();
+    assert_eq!(shown[1].0.size.width, shown[0].0.size.width - 1.0);
+}
+
+#[test]
+fn a_vertical_group_moves_the_content_and_keeps_the_heights() {
+    use mikui_core::components::ButtonSize;
+
+    let button = || Button::new("Same").size(ButtonSize::Default);
+    let found = segments(
+        ButtonGroup::new()
+            .orientation(ButtonGroupOrientation::Vertical)
+            .child(button())
+            .child(button()),
+        mikui_runtime::Direction::Ltr,
+    );
+    assert_eq!(found[0].0.size, found[1].0.size);
+    assert_eq!(found[1].1.unwrap(), 0.0);
+}
+
+#[test]
+fn a_text_input_and_a_popups_trigger_join_as_buttons_do() {
+    use mikui_core::components::{ButtonSize, DropdownMenu, LowerToTree, TextField, View};
+
+    // The natural width of the group.
+    let width = |group: ButtonGroup, popup: bool| {
+        let core = Mikui::new().child(View::new().class("flex").child(group));
+        let row = core.tree().get(core.tree().root()).unwrap().children[0];
+        let outer = core.tree().get(row).unwrap().children[0];
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        if popup {
+            let core = app.core.as_ref().unwrap();
+            DropdownMenu::new(Button::new("Go").size(ButtonSize::Default))
+                .lower_to_tree(core.borrow_mut().tree_mut(), outer, &Default::default())
+                .unwrap();
+        }
+        assert!(app.update_frame());
+        let found = app.layouts.iter().find(|l| l.node == outer).unwrap();
+        found.rect.size.width
+    };
+    let button = || Button::new("Go").size(ButtonSize::Default);
+    let alone = width(ButtonGroup::new().child(button()), false);
+    let popup = width(ButtonGroup::new().child(button()), true);
+    assert_eq!(popup, 2.0 * alone - 1.0);
+    let search = || TextField::new("query");
+    let input = ButtonGroup::new().input(search());
+    let field = width_of(input);
+    let joined = width_of(ButtonGroup::new().child(button()).input(search()));
+    assert_eq!(joined, alone + field - 1.0);
+}
+
+/// The natural width of a group with a text input.
+fn width_of(group: mikui_core::components::InputButtonGroup) -> f32 {
+    let core = Mikui::new().child(
+        mikui_core::components::View::new()
+            .class("flex")
+            .child(group),
+    );
+    let row = core.tree().get(core.tree().root()).unwrap().children[0];
+    let outer = core.tree().get(row).unwrap().children[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    let found = app.layouts.iter().find(|l| l.node == outer).unwrap();
+    found.rect.size.width
 }

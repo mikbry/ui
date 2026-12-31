@@ -28,7 +28,7 @@ export function roles({ box: [, , width], shapes }, past = 1) {
 const moved = style => style.translate === undefined || style.translate === 'none'
   ? 0 : parseFloat(wanted(style.translate).split(' ')[1] ?? 0);
 
-function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, familyBorder) {
+function compare(differ, spec, cells, node, { backdrop, mode, colors, axis, mirrored }, familyBorder) {
   const root = Object.keys(spec.parts)[0];
   const { style, box: measured } = cells[root];
   const length = value => parseFloat(wanted(value));
@@ -47,37 +47,64 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
   const low = i => Math.min(...node.hits.map(hit => hit[i]));
   const high = i => Math.max(...node.hits.map(hit => hit[i] + hit[i + 2]));
   const least = axis.disabled === 'true' ? 0 : TOUCH;
-  const [width, height] = [measured.width, measured.height].map(side => Math.max(side, least));
+  const [across, down] = [measured.width, measured.height].map(side => Math.max(least - side, 0) / 2);
+  // It reaches no further on a side where its group has a neighbour.
+  const before = ['middle', 'last'].includes(axis.position), after = ['first', 'middle'].includes(axis.position);
+  const vertical = axis.orientation === 'vertical';
+  const [start, end] = mirrored && !vertical ? [after, before] : [before, after];
+  const grow = [!vertical && start ? 0 : across, vertical && start ? 0 : down, !vertical && end ? 0 : across, vertical && end ? 0 : down];
   near('hit', [low(0), low(1), high(0) - low(0), high(1) - low(1)],
-    [nx - (width - measured.width) / 2, ny - (height - measured.height) / 2, width, height]);
+    [nx - grow[0], ny - grow[1], measured.width + grow[0] + grow[2], measured.height + grow[1] + grow[3]]);
 
-  const { outer, inner, surfaces, rings } = roles(node);
+  // A group's segment is drawn past its box where it has no border, and clipped.
+  const cut = shape => {
+    if (!shape?.clip) return shape;
+    const [x, y, w, h] = shape.rect, [cx, cy, cw, ch] = shape.clip;
+    const [left, top] = [Math.max(x, cx), Math.max(y, cy)];
+    const rect = [left, top, Math.min(x + w, cx + cw) - left, Math.min(y + h, cy + ch) - top];
+    // The border's sides that are cut off, as left, top, right and bottom.
+    const gone = [rect[0] - x, rect[1] - y, x + w - rect[0] - rect[2], y + h - rect[1] - rect[3]].map(past => past > BOX);
+    return { ...shape, rect, gone };
+  };
+  const found = roles({ ...node, shapes: node.shapes.map(cut) });
+  const { outer, inner, surfaces, rings } = found;
   if (surfaces.length < 1 || surfaces.length > 2) return differ(root, 'surfaces', '1 or 2', surfaces.length);
   const rect = [nx, ny + moved(style), measured.width, measured.height];
   if (outer) near('box', outer.rect, rect);
   // A family's cells hold the colours, and the sizes' cells the radius and the
   // border's width: what a cell does not hold is not compared.
-  const corner = style['border-top-left-radius'];
-  const radius = corner === undefined ? undefined : Math.min(wanted(corner) === 'full'
-    ? Infinity : length(corner), Math.min(measured.width, measured.height) / 2);
-  const radii = (what, shape, expected) => {
+  const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(corner => style[`border-${corner}-radius`]);
+  const radius = corners.some(corner => corner === undefined) ? undefined : corners.map(corner => Math.min(
+    wanted(corner) === 'full' ? Infinity : length(corner), Math.min(measured.width, measured.height) / 2));
+  // Each corner by `by` past the box's, and none below zero.
+  const radii = (what, shape, by) => {
     if (radius === undefined) return;
     const half = Math.min(shape.rect[2], shape.rect[3]) / 2;
+    const expected = radius.map(value => Math.min(value && Math.max(value + by, 0), half));
     const found = shape.radii?.map(value => Math.min(value, half));
-    if (!found?.every(value => Math.abs(value - Math.min(expected, half)) <= 0.01)) differ(root, what, expected, found);
+    if (!found?.every((value, i) => Math.abs(value - expected[i]) <= 0.01)) differ(root, what, expected, found);
   };
-  if (outer) radii('radius', outer, radius);
-  const borderWidth = length(style['border-top-width'] ?? familyBorder);
+  if (outer) radii('radius', outer, 0);
+  // Left, top, right and bottom.
+  const widths = ['left', 'top', 'right', 'bottom'].map(side => length(style[`border-${side}-width`] ?? familyBorder));
+  const borderWidth = Math.max(...widths);
+  if (outer) {
+    widths.forEach((width, i) => {
+      const painted = outer.border && !outer.gone?.[i] ? outer.border.width : 0;
+      // A border of no colour is not painted at all.
+      if (outer.border && Math.abs(painted - width) > 1e-3) differ(root, `border ${['left', 'top', 'right', 'bottom'][i]}`, width, painted);
+    });
+  }
   if (inner) {
     // The fill stops inside the border, or a little under it between pixels.
     const [x, y, w, h] = inner.rect;
     const insets = [x - rect[0], y - rect[1], rect[0] + rect[2] - x - w, rect[1] + rect[3] - y - h];
     insets.forEach((inset, i) => {
-      if (!(inset >= 0.8 * borderWidth - BOX && inset <= borderWidth + BOX)) {
-        differ(root, `fill inset ${['left', 'top', 'right', 'bottom'][i]}`, Number(borderWidth.toFixed(2)), Number(inset.toFixed(2)));
+      if (!(inset >= 0.8 * widths[i] - BOX && inset <= widths[i] + BOX)) {
+        differ(root, `fill inset ${['left', 'top', 'right', 'bottom'][i]}`, Number(widths[i].toFixed(2)), Number(inset.toFixed(2)));
       }
     });
-    radii('inner radius', inner, Math.max(radius - borderWidth, 0));
+    radii('inner radius', inner, -borderWidth);
   }
 
   // A layer fades what is in it; without one, each shape carries the opacity.
@@ -109,9 +136,6 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
   const stroke = outer?.border?.color;
   show('border', over(outer ? ink(stroke, outer) : [0, 0, 0, 0], inner ? backdrop : inside, mode.linear),
     group(over(border, below)), `${said(stroke)}${inner ? '' : ' over the fill'}`);
-  if (borderWidth > 0 && border[3] > 0 && outer?.border && Math.abs(outer.border.width - borderWidth) > 1e-3) {
-    differ(root, 'border width', borderWidth, outer.border.width);
-  }
 
   if (rings.length !== wantedRings.length) return differ(root, 'rings', wantedRings.length, rings.length);
   const [ring] = wantedRings;
@@ -119,7 +143,7 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis }, fa
   const [shape] = rings;
   const spread = parseFloat(ring.spread);
   near('ring', shape.rect, [rect[0] - spread, rect[1] - spread, rect[2] + 2 * spread, rect[3] + 2 * spread]);
-  radii('ring radius', shape, radius + spread);
+  radii('ring radius', shape, spread);
   if (shape.fill && shape.fill[3] !== 0) differ(root, 'ring fill', 'none', shape.fill);
   if (Math.abs((shape.border?.width ?? 0) - spread - under) > 1e-3) differ(root, 'ring width', spread + under, shape.border?.width);
   show('ring colour', over(ink(shape.border?.color, shape), backdrop, mode.linear),

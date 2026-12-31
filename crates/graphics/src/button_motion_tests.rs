@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use mikui_color::{Oklch, Srgb};
 use mikui_core::components::{
-    Button, ButtonIconPosition, Calendar, InputGroup, InputGroupAlign, Kbd, Mikui, TextField, View,
+    Button, ButtonGroup, ButtonIconPosition, Calendar, InputGroup, InputGroupAlign, Kbd, Mikui,
+    TextField, View,
 };
 use mikui_core::headless::CalendarDate;
 use mikui_runtime::animation::set_reduced_motion;
@@ -553,4 +554,50 @@ fn after_a_hover_only_what_changes_is_walked() {
     let end = START + ROOT_TRANSITION.duration.as_millis() as u64;
     assert_eq!(count(&mut page, end), moving);
     assert_eq!(count(&mut page, end + 10), (0, 1));
+}
+
+#[test]
+fn a_joined_segment_keeps_its_places_halfway() {
+    let _lock = preference();
+    let segment = |label| {
+        button(label)
+            .variant(ButtonVariant::Destructive)
+            .on_press(|| {})
+    };
+    let group = ButtonGroup::new()
+        .child(segment("First"))
+        .child(segment("Go"));
+    let mut page = Page::new(Mikui::new().child(View::new().child(group)));
+    // Keeps the CSS alpha.
+    page.space = BlendSpace::SrgbDirect;
+    let go = page.button("Go");
+    let places = |output: &WalkOutput| {
+        let clips: Vec<_> = output
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::PushClip(rect) => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        (hit(output, go), clips, label(output, "Go").0)
+    };
+    let rest = places(&page.frame(0));
+    assert_eq!(rest.1, [rest.0], "the segment without a border is clipped");
+    page.focused = Some(go);
+    page.flush();
+    page.frame(START);
+    let half = page.frame(HALF);
+    let full = page.frame(END);
+    assert_eq!(places(&half), rest);
+    assert_eq!(places(&full), rest);
+    // Reaching a pixel under the border, with the width the motion gives.
+    let width = |output: &WalkOutput| {
+        let found = quads(output)
+            .into_iter()
+            .find(|quad| quad.fill.a == 0. && quad.rect.size.width > rest.0.size.width + 1.);
+        found.and_then(|quad| quad.stroke).expect("a ring").width
+    };
+    assert!(width(&half) > 1. && width(&half) < width(&full));
 }

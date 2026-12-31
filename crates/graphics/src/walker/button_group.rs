@@ -1,5 +1,98 @@
 use super::{AppTree, CornerRadii, NodeKind, Rect};
-use mikui_runtime::{view_geometry::ViewGeometry, Node};
+use mikui_runtime::{view_geometry::ViewGeometry, Node, NodeId};
+use mikui_style::measured::shadcn_nova::button_group::{root_border_width, Orientation, Position};
+
+/// The group a control is joined in, and the child of it that holds the
+/// control.
+fn member<'a>(tree: &'a AppTree, node: &'a Node) -> Option<(&'a Node, &'a Node)> {
+    let parent = tree.get(node.parent?)?;
+    // A grouped overlay occupies one slot through its in-flow trigger.
+    let (node, group) = if mikui_core::components::overlay::parts(tree, parent.id)
+        .is_some_and(|(trigger, _)| trigger == node.id)
+    {
+        (parent, tree.get(parent.parent?)?)
+    } else {
+        (node, parent)
+    };
+    is_group(&group).then_some((node, group))
+}
+
+fn is_group(node: &&Node) -> bool {
+    matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some())
+}
+
+/// Whether any Button Group is around `id`. The content of a popup is not part
+/// of the group its trigger is in.
+pub(super) fn inside(tree: &AppTree, id: NodeId) -> bool {
+    let mut at = id;
+    while !mikui_core::components::overlay::is_panel(tree, at) {
+        let Some(parent) = tree.get(at).and_then(|node| node.parent) else {
+            break;
+        };
+        if tree.get(parent).is_some_and(|node| is_group(&node)) {
+            return true;
+        }
+        at = parent;
+    }
+    false
+}
+
+/// Which sides of a segment have no border, as left, top, right and bottom.
+/// `before` and `after` are in the order of the tree.
+fn lacks(rtl: bool, vertical: bool, before: bool, after: bool) -> [bool; 4] {
+    let orientation = if vertical {
+        Orientation::Vertical
+    } else {
+        Orientation::Horizontal
+    };
+    let position = match (before, after) {
+        (false, false) => Position::Only,
+        (false, true) => Position::First,
+        (true, false) => Position::Last,
+        (true, true) => Position::Middle,
+    };
+    let own = root_border_width(rtl, position, orientation);
+    let full = root_border_width(rtl, Position::Only, orientation);
+    [
+        own.left < full.left,
+        own.top < full.top,
+        own.right < full.right,
+        own.bottom < full.bottom,
+    ]
+}
+
+/// The width a segment gives up with the border it does not have. A height is
+/// the Button's own, so a vertical group takes none.
+pub(super) fn joined_border(tree: &AppTree, id: NodeId, viewport_width: f32) -> f32 {
+    // Only these are drawn with a group's edges. A Button of a fixed size
+    // keeps it.
+    let joins = |node: &&Node| match &node.kind {
+        NodeKind::Button(button) => !button.details.as_ref().is_some_and(|details| {
+            let size = details.size.map(mikui_runtime::ButtonSize::as_str);
+            mikui_style::button::sized(size, details.has_adornments(), details.href.is_some())
+                .is_some_and(|metrics| metrics.square)
+        }),
+        NodeKind::TextField(_) => true,
+        _ => false,
+    };
+    let Some((node, group)) = tree
+        .get(id)
+        .filter(joins)
+        .and_then(|node| member(tree, node))
+    else {
+        return 0.0;
+    };
+    let before = group
+        .children
+        .iter()
+        .take_while(|&&child| child != node.id)
+        .any(|&child| !tree.is_hidden_at_viewport(child, viewport_width));
+    if group.resolved.flex_column || !before {
+        return 0.0;
+    }
+    let width = |position| root_border_width(false, position, Orientation::Horizontal).left;
+    width(Position::Only) - width(Position::Last)
+}
 
 /// Derived from the current layout so hiding or removing a sibling also
 /// changes the silhouette used for picking.
@@ -8,6 +101,8 @@ pub(super) struct Edges {
     vertical: bool,
     before: bool,
     after: bool,
+    /// The sides without a border, as left, top, right and bottom.
+    open: [bool; 4],
     /// The space to the other groups, across and down, when this group is
     /// inside another.
     apart: [Option<f32>; 2],
@@ -19,34 +114,25 @@ impl Edges {
         node: &Node,
         layout: &mikui_layout::LayoutResult,
     ) -> Self {
-        let Some(parent) = node.parent.and_then(|id| tree.get(id)) else {
+        let Some((node, parent)) = member(tree, node) else {
             return Self::default();
         };
-        // A grouped overlay occupies one slot through its in-flow trigger.
-        let (node, parent) = if mikui_core::components::overlay::parts(tree, parent.id)
-            .is_some_and(|(trigger, _)| trigger == node.id)
-        {
-            let Some(group) = parent.parent.and_then(|id| tree.get(id)) else {
-                return Self::default();
-            };
-            (parent, group)
-        } else {
-            (node, parent)
-        };
-        if !matches!(&parent.kind, NodeKind::View(p) if p.button_group.is_some()) {
-            return Self::default();
-        }
         let visible = |id: &&mikui_runtime::NodeId| layout.get(**id).is_some();
         let vertical = parent.resolved.flex_column;
         // These edges are physical (left/top and right/bottom). Layout
         // mirrors horizontal placement without reordering the tree.
         let mut first = parent.children.iter().find(visible);
         let mut last = parent.children.iter().rfind(visible);
-        if !vertical && layout.is_rtl(parent.id) {
+        let rtl = layout.is_rtl(parent.id);
+        let open = lacks(
+            rtl,
+            vertical,
+            first != Some(&node.id),
+            last != Some(&node.id),
+        );
+        if !vertical && rtl {
             std::mem::swap(&mut first, &mut last);
         }
-        let is_group =
-            |node: &&Node| matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
         let mut apart = [None::<f32>; 2];
         let mut group = parent;
         while let Some(outer) = group.parent.and_then(|id| tree.get(id)).filter(is_group) {
@@ -58,16 +144,12 @@ impl Edges {
             group = outer;
         }
         Self {
+            open,
             apart,
             vertical,
             before: first != Some(&node.id),
             after: last != Some(&node.id),
         }
-    }
-
-    /// Whether the control has a neighbour in its group.
-    pub(super) fn joined(&self) -> bool {
-        self.before || self.after
     }
 
     pub(super) fn radii(&self, radius: f32) -> CornerRadii {
@@ -81,18 +163,14 @@ impl Edges {
         }
     }
 
-    /// Move the leading stroke outside the clip. The preceding button
-    /// already owns the seam, and a Quad has one uniform stroke width.
+    /// The box as the border draws it and its content sits in it: wider by
+    /// the border on a side that has none. What is past `rect` is clipped.
     pub(super) fn chrome(&self, mut rect: Rect, stroke: f32) -> Rect {
-        if self.before {
-            if self.vertical {
-                rect.origin.y -= stroke;
-                rect.size.height += stroke;
-            } else {
-                rect.origin.x -= stroke;
-                rect.size.width += stroke;
-            }
-        }
+        let [left, top, right, bottom] = self.open.map(|open| if open { stroke } else { 0.0 });
+        rect.origin.x -= left;
+        rect.origin.y -= top;
+        rect.size.width += left + right;
+        rect.size.height += top + bottom;
         rect
     }
 

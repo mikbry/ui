@@ -14,8 +14,8 @@ use mikui_core::components::Mikui;
 use mikui_core::components::{element_command::ButtonState, overlay};
 use mikui_core::components::{
     AlertDialog, AlertDialogSize, Breadcrumb, Button, ButtonGroup, ButtonIconPosition, Card,
-    Collapsible, CollapsibleTrigger, Component, Drawer, DropdownMenu, HoverCard, Kbd, MenuEntry,
-    Text, Tooltip, View,
+    Collapsible, CollapsibleTrigger, Component, Drawer, DropdownMenu, HoverCard, InputGroup,
+    InputGroupAlign, Kbd, MenuEntry, Text, TextField, Tooltip, View,
 };
 use mikui_runtime::snapshot::NodeSnapshot;
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -1426,7 +1426,7 @@ fn the_ring_lies_under_the_border_only_where_the_fill_is_opaque() {
             }
         }
     }
-    // A segment of a Button Group keeps its ring outside.
+    // A segment of a Button Group has its ring where a lone Button does.
     let segment = |label| sized(label, ButtonVariant::Secondary, false);
     let group = ButtonGroup::new()
         .child(segment("Bad").invalid(true))
@@ -1434,23 +1434,47 @@ fn the_ring_lies_under_the_border_only_where_the_fill_is_opaque() {
     let mut app = Warm::new(Mikui::new().child(group));
     let id = app.button("Bad");
     let output = app.walk(false).0;
-    assert_eq!(edge(&output, id).ring.expect("a ring").3, spread);
+    assert_eq!(edge(&output, id).ring.expect("a ring").3, spread + 1.0);
 }
 
 #[test]
 fn a_disabled_invalid_ring_is_faded_once_in_each_way_of_drawing() {
-    for variant in [ButtonVariant::Secondary, ButtonVariant::Destructive] {
+    // Alone, a segment of a Button Group and a grouped action of an Input Group.
+    let places: [fn(Button) -> Warm; 3] = [
+        on_muted,
+        |button| {
+            let next = sized("Next", ButtonVariant::Secondary, false);
+            let group = ButtonGroup::new().child(button).child(next);
+            Warm::new(Mikui::new().child(View::new().class("bg-muted p-4").child(group)))
+        },
+        |button| {
+            let group = InputGroup::new(TextField::new(""))
+                .action(InputGroupAlign::InlineEnd, button.on_press(|| {}));
+            Warm::new(Mikui::new().child(View::new().class("bg-muted p-4").child(group)))
+        },
+    ];
+    for (place, variant) in (0..3).flat_map(|place| {
+        [ButtonVariant::Secondary, ButtonVariant::Destructive].map(|variant| (place, variant))
+    }) {
         for (layers, space) in [
             (true, BlendSpace::SrgbDirect),
             (true, BlendSpace::Linear),
             (false, BlendSpace::SrgbDirect),
             (false, BlendSpace::Linear),
         ] {
-            let mut app = on_muted(sized("Go", variant, false).invalid(true).disabled(true));
+            let button = sized("Go", variant, false).invalid(true).disabled(true);
+            let mut app = places[place](button);
             (app.layers, app.space) = (layers, space);
             let id = app.button("Go");
             let output = app.walk(false).0;
-            let (color, _, at, _) = edge(&output, id).ring.expect("a ring");
+            let (color, _, at, width) = edge(&output, id).ring.expect("a ring");
+            // Under the border too where the fill is opaque, in every place.
+            let under = f32::from(u8::from(variant == ButtonVariant::Secondary));
+            assert_eq!(
+                width,
+                button::FOCUS_WIDTH as f32 + under,
+                "{place} {variant:?}"
+            );
             // The opacity the scene still applies to the ring.
             let mut open = Vec::new();
             for primitive in &output.scene.primitives[..at] {
@@ -1484,7 +1508,7 @@ fn a_disabled_invalid_ring_is_faded_once_in_each_way_of_drawing() {
                 Color::from_srgb(ring[0], ring[1], ring[2]).with_alpha(faded),
                 page,
             );
-            let at = format!("{variant:?} layers={layers} {space:?}");
+            let at = format!("{place} {variant:?} layers={layers} {space:?}");
             assert_bytes(seen, css_over(css, page), &at);
         }
     }
@@ -1512,22 +1536,6 @@ fn linear_over(top: Color, bottom: Color) -> [f32; 3] {
         mix(top.g, bottom.g),
         mix(top.b, bottom.b),
     ]
-}
-
-#[test]
-fn a_disabled_invalid_segment_keeps_the_ring_it_had() {
-    let segment = |label| sized(label, ButtonVariant::Secondary, false);
-    let group = ButtonGroup::new()
-        .child(segment("Bad").invalid(true).disabled(true))
-        .child(segment("Next"));
-    let mut app = Warm::new(Mikui::new().child(group));
-    app.space = BlendSpace::Linear;
-    let id = app.button("Bad");
-    let got = edge(&app.walk(false).0, id).ring.expect("a ring").0;
-    let paint = button::colors("secondary", false, false, false).invalid_ring;
-    let raw = recipe_color(paint, &app.theme.tokens);
-    let page = app.theme.tokens.surface.with_alpha(1.0);
-    assert_ink(got, disabled_dim(raw, page, page, app.space), "segment");
 }
 
 /// The width of a Button, and where its label and its icon start in it.
