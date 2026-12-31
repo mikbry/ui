@@ -52,20 +52,15 @@ members = [
     "examples/host-embed-bevy", # Bevy scene + mikui HUD overlay via EmbeddedRenderer; bevy lives here, opt-in (#665)
 ]
 
-# The backend-pinned showcase examples each enable a primary backend feature
-# on the `mikui` bridge crate (`console` / `web` / `wgpu`). Since #102 the
-# bridge enforces exactly one primary backend at compile time (no silent
-# precedence — see ADR 0006). Cargo unifies a shared dependency's features
-# across every member built in one invocation, so building them all together
-# (`cargo build`, `cargo test --workspace`, …) would enable conflicting
-# backends on `mikui` at once and trip the `compile_error!` guard.
+# Each of the backend-pinned showcase examples needs its own renderer of
+# `mikui` (`console`, `web`, `wgpu`). Cargo adds up the features of every member
+# built in one command: `web` with `console` is refused, and either of them
+# takes the renderer from a member that needs the window.
 #
 # `default-members` therefore excludes them from bare/aggregate commands; they
 # build package-aware (`cargo build -p console-showcase`, the `trunk` wasm
 # build for `web-showcase`, etc.) and CI compiles each separately. The broad
-# `--workspace` CI jobs pass `--exclude` for each of them. #105 owns the
-# wider package-aware feature matrix; this list only keeps the default build
-# green under the one-backend invariant.
+# `--workspace` CI jobs pass `--exclude` for each of them.
 default-members = [
     "crates/runtime",
     "crates/core",

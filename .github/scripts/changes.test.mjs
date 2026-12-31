@@ -81,6 +81,7 @@ test('what is code', () => {
 const INPUTS = [
   'README.md',
   'docs/architecture/0026-state-views-and-async.md',
+  'docs/public-names.md',
   'docs/reports/native-overlays-1357/README.md',
   'docs/reports/overlay-accessibility-1339/README.md',
   'docs/reference-harness/goldens/a file.png',

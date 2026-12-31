@@ -3,7 +3,7 @@
 //! the test off the window system. One test, as it sets the environment.
 
 #![cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(
         target_os = "windows",
         target_os = "linux",

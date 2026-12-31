@@ -31,6 +31,11 @@ existing tessellation pipeline.
 
 ### Cross-binding identity: one primary backend
 
+> **Note, 2026-12-31 (#1445):** the one-renderer rule below was relaxed. The
+> default features are now `wgpu` and `slug`, and `web` or `console` each win
+> over `wgpu`. Only `web` with `console` is refused, and on wasm32 any set
+> without `web` that names a renderer. See the `mikui` crate documentation.
+
 The `mkui` bridge crate's identity is "depend on `mkui`, pick a backend with a
 Cargo feature, get one `mkui::Mkui` type." That identity holds only if the
 backend selection is unambiguous. The `web`, `console`, and `wgpu` features

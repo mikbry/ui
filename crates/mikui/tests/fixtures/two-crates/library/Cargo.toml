@@ -1,0 +1,9 @@
+[package]
+name = "library"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The default features, as `cargo add mikui` writes it.
+mikui = { path = "../../../.." }

@@ -2,7 +2,7 @@
 
 use js_sys::Function;
 use mikui_web::resizable::WebResizable;
-use mikui_web::{document, PanelLimits, Resizable, ResizableOrientation};
+use mikui_web::{document, HeadlessResizable, PanelLimits, ResizableOrientation};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{Element, HtmlInputElement, KeyboardEvent, KeyboardEventInit};
@@ -50,7 +50,7 @@ fn connected_content_can_dispatch_during_reparenting() {
     input.set_value("Keep my draft");
     input.set_selection_range(1, 4).unwrap();
 
-    let model = Resizable::new(
+    let model = HeadlessResizable::new(
         ResizableOrientation::Horizontal,
         50.0,
         PanelLimits {

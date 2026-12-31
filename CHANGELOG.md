@@ -8,6 +8,33 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **`mikui` opens a window by default (#1445).** `default` is now `wgpu` and `slug`, so `cargo add mikui` is enough for a native window. Cargo adds up the features of every crate in a program, so `web` and `console` each win over `wgpu` where two renderers used to be a compile error. A Web or a Console application must write:
+  ```toml
+  mikui = { version = "0.11", default-features = false, features = ["web"] }
+  mikui = { version = "0.11", default-features = false, features = ["console"] }
+  ```
+  `web` with `console` is still refused. On wasm32 the only renderer is `web`: `wgpu` or `console` without it is refused. Effects to know:
+  - When another crate of the program turns on `console` or `web`, the methods of the deprecated `Mikui` that only Graphics has are not there.
+  - `mikui::graphics` and `mikui::console` are not there on wasm32.
+  - On native, `console` or `web` without `default-features = false` still builds the Graphics crate.
+- **In the prelude and `mikui::`, the plain name is the component (#1445).** The logic types keep their names in `mikui_core::headless`.
+
+  | Old name | New name |
+  | --- | --- |
+  | `Dialog` (logic) | `HeadlessDialog` |
+  | `Drawer` (logic) | `HeadlessDrawer` |
+  | `NavigationMenu` (logic) | `HeadlessNavigationMenu` |
+  | `Select` (logic) | `HeadlessSelect` |
+  | `Combobox` (logic) | `HeadlessCombobox` |
+  | `Dropdown` | `HeadlessDropdown` |
+  | `Sheet` | `HeadlessSheet` |
+  | `Sidebar` | `HeadlessSidebar` |
+  | `Resizable` | `HeadlessResizable` |
+  | `ButtonSize` (of `HeadlessButton`) | `HeadlessButtonSize` |
+  | `SelectComponent` | `Select` |
+  | `ComboboxComponent` | `Combobox` |
+
+  `ButtonSize` is now the type that `Button::size` takes. The same names change in `mikui_console`, `mikui_web` and their preludes.
 - **A number field (#1427).** `mikui_runtime::TextFieldKind` has a new variant, `Number`; a `match` that names every kind must add it. The DOM has `<input type="number">` and keeps the application's last value while the text is not a number. The canvas and native windows refuse what Chrome refuses, report the rest as typed (`"1-"`, `"1,5"`) and have no step arrows or keys.
 - `mikui_text::LayoutSpec` and `mikui_graphics::TextStyle` gain the field `base_direction` (automatic by default); a literal that names every field must set it (#1427).
 - **Text entries have the reference's text (#1427).** In the DOM, 16/24 below 768px and 14/20 from there, with a muted placeholder, whatever the size around them; a box whose height followed its line is taller, as is a canvas or native `Textarea` below 768px. On the canvas and in native windows the caret has the value's colour, a class's text colour reaches value and caret, a disabled field shows at 0.5, and the input among a Combobox's chips is 14/20. A `text-*` class of the caller still wins. `mikui_layout::LeafMeasure` has a new defaulted method, `measure_text_field_leaf`.
@@ -100,6 +127,8 @@ breaking changes can land on minor bumps).
 - **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
+- **[The public names](docs/public-names.md) of `mikui` (#1445):** which names 0.11.x keeps, which may change and what is not exported. CI compares the lists with the crate.
+- **The prelude and `mikui::` export the missing components and the types that public functions take or return (#1445):** among them `Dialog`, `Drawer`, `NavigationMenu`, `Calendar`, `Carousel`, `CodeBlock`, `DropdownMenu`, `Questionnaire`, `RangeSlider` and `ToastViewport` with its `ToastStack`, `TextFieldKind`, `FieldWidth`, `VectorDocument` and `SliderOrientation`, and `AlertColors` and `BadgeColors`, from which an `AlertPalette` or a `BadgePalette` is built; in `mikui`, also `Scope`, `StateError`, `TaskError`, `Panicked`, `Blocking` and `BlockingError`.
 - **A `Platform` over the standalone AppKit loop (#1444).** `mikui_graphics::appkit_platform::AppKitPlatform` (macOS, `appkit-host`) has one window; `Mikui::run` does not use it yet. `mikui-native` gains `AppKitWake::wake`, `AppKitWindow::wake_at`, `AppKitEventRef::retain` and `AppKitRetainedEvent`.
 - `on_graphics_lost` on `mikui::Application`, `mikui_core::application::Application`, `WgpuApp`, `mikui_graphics`'s `Mikui` and `AppKitTextWindow`: be told why no graphics device can be had. Without a handler one line goes to stderr. Console and the DOM renderer never call it. (#1422)
 - **Characters that the application's fonts lack are drawn with fonts of the system, on macOS, Windows and Linux (#1431).** `WgpuApp`, `Mikui` and the AppKit hosts attach them: Japanese, Chinese, Hindi, Thai, Arabic, emoji and others now show, in text, rich text and editors, where the caret, clicks and highlights go by grapheme cluster. `language("ja")` on `WgpuApp`, `Mikui` and `Application` picks the shapes of Chinese characters. A character that no font has is one box, named once in a development build; the browser canvas says with `console.warn` which script to register a font for. New public API: the `mikui_text::system_fonts` module; `TextSystem::attach_system_fonts`, `set_language`, `set_missing_glyph_hook`, `is_system_face`, `has_system_fonts`, `system_picture` and `system_line_breaks`; `mikui_graphics::attach_system_fonts`; `SlugBlobCache::get_with_units_per_em`, `remember_without_blob` and `without_blob`. The glyph outline store now keeps at most 8192 unhinted outlines, the least recently used out first. On Linux it takes fontconfig, FreeType and HarfBuzz (and libthai for the line breaks of Thai), loaded at run time, and installed fonts; without them such characters stay boxes.

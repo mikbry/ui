@@ -1,6 +1,6 @@
 # Responsive Sidebar
 
-`mikui_core::headless::Sidebar` stores the physical edge and independent
+`mikui_core::headless::Sidebar` (`HeadlessSidebar` in the prelude) stores the physical edge and independent
 desktop and mobile expansion values. It defaults to an expanded left desktop
 panel and a closed mobile panel. Hosts select the current presentation with
 `set_mode` and update its expansion with `set_open`.

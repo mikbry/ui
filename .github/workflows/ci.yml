@@ -205,11 +205,10 @@ jobs:
       - uses: ./.github/actions/cargo-cache
         with:
           name: clippy
-      # `--exclude` the three backend-pinned showcase examples: each enables a
-      # different primary backend on `mikui`, and Cargo feature unification
-      # would otherwise enable all three at once and trip the one-backend
-      # `compile_error!` guard (#102). They build package-aware (see the
-      # `mikui-examples` job + ADR 0006). #105 owns the wider feature matrix.
+      # `--exclude` the three backend-pinned showcase examples: each asks for its
+      # own renderer of `mikui`, and Cargo adds up features, so one command would
+      # turn on `web` with `console`, which is refused. They build package-aware
+      # (see the `mikui-examples` job + ADR 0006). #105 owns the wider matrix.
       - name: Clippy workspace (macOS also excludes mikui-py — see job doc comment)
         run: |
           set -euo pipefail
@@ -798,25 +797,18 @@ jobs:
       - run: cargo build -p vector-showcase --no-default-features --locked
 
   mikui-backend-matrix:
-    # Enforces the `mikui` one-primary-backend invariant (#102). The bridge
-    # crate selects a backend via a Cargo feature (`web` / `console` / `wgpu`);
-    # enabling more than one is a hard `compile_error!`, not silent cfg
-    # precedence. Cargo feature unification across a dependency graph means a
-    # workspace-wide `--all-features` build would mask this — so this job is
-    # deliberately PACKAGE-AWARE (`-p mikui --no-default-features`) and never
-    # uses `--all-features`. It does NOT duplicate #105's general
-    # package-aware matrix; it owns only the backend-conflict assertion.
-    #
-    # Valid builds (exactly one or zero primary backends) must succeed; every
-    # conflicting pair (and the all-three combo) must fail with the intended
-    # message. A regression that re-introduces silent precedence makes an
-    # invalid combo compile, which fails this job loudly.
+    # The renderer that `mikui` runs, from its Cargo features (ADR 0006). Cargo
+    # adds up the features of every crate in a program, so `web` and `console`
+    # each win over the default `wgpu`. `web` with `console` is refused, and so
+    # is wasm32 without `web`. Every command names its package and none uses
+    # `--all-features`, which would turn on both.
     name: mikui-backend-matrix
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Also installs the wasm32-unknown-unknown target of `rust-toolchain.toml`.
       - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-cache
         with:
@@ -824,44 +816,44 @@ jobs:
           target: 'false'
       # Every crate of the lockfile, so that the shared entry is complete.
       - run: cargo fetch --locked
-      - name: Valid single-backend (and no-backend) builds must succeed
+      - name: Sets of features that must compile
         run: |
           set -euo pipefail
-          for feat in "" "web" "console" "wgpu"; do
-            if [ -z "$feat" ]; then
-              echo "::group::cargo check -p mikui --no-default-features"
-              cargo check -p mikui --no-default-features --locked
-            else
-              echo "::group::cargo check -p mikui --no-default-features --features $feat"
-              cargo check -p mikui --no-default-features --features "$feat" --locked
-            fi
-            echo "::endgroup::"
-          done
-      - name: Conflicting-backend builds must fail with the intended message
+          cargo check -p mikui --no-default-features --locked
+          cargo check -p mikui --no-default-features --features web --locked
+          cargo check -p mikui --no-default-features --features console --locked
+          cargo check -p mikui --no-default-features --features wgpu --locked
+          cargo check -p mikui --locked
+          cargo check -p mikui --features web --locked
+          cargo check -p mikui --features console --locked
+      - name: Sets of features that must be refused with their message
+        run: bash scripts/check-renderer-features.sh
+      - name: A web application keeps the defaults and adds `web`
+        run: cargo check -p mikui --features web --target wasm32-unknown-unknown --all-targets --locked
+      # The default `wgpu` must not build the Graphics crate for a web page.
+      - name: Assert that it builds no `mikui-graphics`
         run: |
-          set -uo pipefail
-          expected="enable exactly one primary backend feature"
-          status=0
-          for combo in "web,console" "web,wgpu" "console,wgpu" "web,console,wgpu"; do
-            echo "::group::cargo check -p mikui --no-default-features --features $combo (must FAIL)"
-            out="$(cargo check -p mikui --no-default-features --features "$combo" --locked 2>&1 || true)"
-            echo "$out"
-            echo "::endgroup::"
-            if cargo check -p mikui --no-default-features --features "$combo" --locked >/dev/null 2>&1; then
-              echo "::error::feature combo '$combo' compiled but MUST be a compile error (silent backend precedence regressed)"
-              status=1
-            elif ! printf '%s' "$out" | grep -q "$expected"; then
-              echo "::error::feature combo '$combo' failed but not with the one-backend compile_error message"
-              status=1
-            fi
-          done
-          exit "$status"
+          set -euo pipefail
+          tree="$(cargo tree -p mikui --features web --target wasm32-unknown-unknown --locked)"
+          grep -q 'mikui-web' <<<"$tree"
+          if grep -q 'mikui-graphics' <<<"$tree"; then
+            echo "::error::mikui-graphics is built for wasm32 with the features web and the defaults"
+            exit 1
+          fi
+      # A library that uses the default features, beside a Console and a Web
+      # application.
+      - name: A second crate breaks neither application
+        run: bash scripts/check-two-crates.sh
+      # The exports, `docs/public-names.md` and the types that public functions
+      # take or return agree.
+      - name: Public names of `mikui`
+        run: node .github/scripts/public-names.mjs
 
   mikui-examples:
     # The backend-pinned showcase examples (console / web / wgpu) are
-    # excluded from the aggregate `--workspace` jobs because they enable
-    # mutually-exclusive `mikui` backends that cannot be unified into one build
-    # under the #102 one-backend guard. This job restores their coverage by
+    # excluded from the aggregate `--workspace` jobs: Cargo adds up features,
+    # `web` with `console` is refused, and either one takes the renderer from an
+    # example that needs the window. This job restores their coverage by
     # building each one PACKAGE-AWARE, so a real regression in an example still
     # fails CI.
     #
@@ -895,7 +887,7 @@ jobs:
       # #570: native-showcase's own `mod tests` (pinning that `main` renders
       # `shadcn-parity`'s canonical `canvas_root()` fixture, not a separate
       # component list) is excluded from every aggregate `--workspace` test
-      # job above (same #102 one-backend reason this whole job exists), so
+      # job above (for the reason this whole job exists), so
       # it needs its own explicit step here or it never runs in CI at all.
       # Backend-free (`mikui_core::components::Mikui`, no GPU/display
       # server), so it runs fine on this job's plain ubuntu runner.
@@ -1408,9 +1400,9 @@ jobs:
     # `RUSTDOCFLAGS` is job-scoped (not set in `Cargo.toml [build]`), so it
     # never affects a developer's local `cargo doc`. `--no-deps` keeps doc
     # warnings scoped to this workspace's own crates. `--all-features` is
-    # deliberately not used — see the #102 one-backend
-    # `compile_error!` note in `.github/scripts/test-legs.mjs`; the three backend-pinned showcase examples are
-    # excluded for the same reason.
+    # deliberately not used (see the note on features in
+    # `.github/scripts/test-legs.mjs`); the three backend-pinned showcase
+    # examples are excluded for the same reason.
     name: cargo-doc
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}

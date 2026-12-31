@@ -6,10 +6,10 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-# `default-features = false`: mikui's own default is `slug`-on (#311). Pinning
-# this here, mirrored one layer up by native-showcase's own dependency on
-# this crate, is what keeps an explicit `--no-default-features --features
-# wgpu` opt-out meaningful at every layer instead of just this one.
+# `default-features = false`: mikui's own default is `wgpu` and `slug`. This
+# dependency names no renderer; this crate's features forward the renderer and
+# Slug, so that an explicit `--no-default-features --features wgpu` opt-out
+# keeps its meaning at every layer.
 mikui = { path = "../../crates/mikui", default-features = false }
 mikui-core = { path = "../../crates/core" }
 # An application turns its SVG icons into `mikui-vector` data; `mikui-core` parses none (#1250).
@@ -26,7 +26,7 @@ web-sys = { workspace = true, optional = true }
 mikui-runtime = { path = "../../crates/runtime" }
 
 [features]
-# Slug default-on (#311), mirroring mikui's own default one layer down.
+# Slug default-on (#311).
 default = ["slug"]
 web = ["mikui/web", "wasm-bindgen", "web-sys"]
 console = ["mikui/console"]

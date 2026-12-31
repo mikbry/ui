@@ -22,10 +22,10 @@ const CHILD: u32 = 3;
 const CHILD_CONTENT: u32 = 4;
 
 /// Parent dialog owning `BUTTON`, with a child dialog opened from that button.
-fn open_parent_and_child() -> (OverlayStack, Dialog, Dialog) {
+fn open_parent_and_child() -> (OverlayStack, HeadlessDialog, HeadlessDialog) {
     let mut stack = OverlayStack::new();
-    let mut parent = Dialog::new(n(PARENT));
-    let mut child = Dialog::new(n(CHILD));
+    let mut parent = HeadlessDialog::new(n(PARENT));
+    let mut child = HeadlessDialog::new(n(CHILD));
     parent
         .open(&mut stack, host(), panel(), vec![n(BUTTON)], |_| true)
         .unwrap();
@@ -67,13 +67,13 @@ fn dialog_trigger_ineligible_for_one_refresh_still_receives_focus_on_close() {
     assert_eq!(closed.refocus, Some(n(BUTTON)));
 }
 
-type Counting = (Dropdown, Rc<Cell<Option<usize>>>, Rc<Cell<u32>>);
+type Counting = (HeadlessDropdown, Rc<Cell<Option<usize>>>, Rc<Cell<u32>>);
 
 fn counting_dropdown() -> Counting {
     let last = Rc::new(Cell::new(None));
     let calls = Rc::new(Cell::new(0));
     let (l, c) = (last.clone(), calls.clone());
-    let dropdown = Dropdown::builder()
+    let dropdown = HeadlessDropdown::builder()
         .item("Delete")
         .on_select(move |i| {
             l.set(Some(i));
@@ -103,7 +103,7 @@ fn closed_dropdown_does_not_select_on_space() {
 fn closed_combobox_does_not_select_on_enter() {
     let calls = Rc::new(Cell::new(0u32));
     let c = calls.clone();
-    let mut combobox = Combobox::builder()
+    let mut combobox = HeadlessCombobox::builder()
         .item("Apple")
         .item("Banana")
         .on_select(move |_| c.set(c.get() + 1))

@@ -9,12 +9,12 @@
 //! Note: `cargo test --workspace` unifies features (resolver = 2), so when
 //! any sibling crate depends on `mikui` with a backend enabled, the no-backend
 //! assertion is meaningless. The `cfg` gate below pins the assertion to the
-//! configuration where it is actually testable — no primary backend feature
+//! configuration where it is actually testable — no renderer feature
 //! (`web`, `console`, or `wgpu`) enabled.
 
 use mikui::prelude::*;
 
-#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[cfg(mikui_renderer = "none")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn new_without_backend_returns_initialization_error() {
@@ -28,7 +28,7 @@ fn new_without_backend_returns_initialization_error() {
 /// #566: `mikui::app()` must fail exactly the same way `Mikui::new()` does
 /// when no backend feature is enabled — it is an alternative entry point,
 /// not a separate code path with its own error contract.
-#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[cfg(mikui_renderer = "none")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn app_without_backend_returns_initialization_error() {

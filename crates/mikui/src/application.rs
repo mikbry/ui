@@ -31,31 +31,31 @@ pub struct Application {
     /// How many windows were declared; the core does not tell.
     windows: usize,
     /// Only the Graphics renderer reads it.
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg_attr(not(mikui_renderer = "graphics"), allow(dead_code))]
     language: Option<String>,
     /// Kept for the entry point that gets the window without the core's
     /// application.
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg_attr(not(mikui_renderer = "graphics"), allow(dead_code))]
     appearance: ThemeMode,
 }
 
 impl Application {
-    /// An application for the renderer selected by Cargo features.
+    /// An application for the renderer that the Cargo features choose.
     ///
     /// # Errors
     ///
     /// No renderer feature is enabled.
     pub fn new() -> Result<Self, MikuiError> {
-        #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+        #[cfg(mikui_renderer = "none")]
         {
             Err(MikuiError::initialization(crate::NO_RENDERER))
         }
-        #[cfg(any(feature = "web", feature = "console", feature = "wgpu"))]
+        #[cfg(not(mikui_renderer = "none"))]
         {
             let inner = CoreApplication::new();
-            #[cfg(feature = "console")]
+            #[cfg(mikui_renderer = "console")]
             let inner = inner.register::<mikui_console::ConsoleResizable>();
-            #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+            #[cfg(mikui_renderer = "graphics")]
             let inner = inner.register::<mikui_graphics::sidebar::WgpuSidebar>();
             Ok(Self {
                 inner,
@@ -163,18 +163,18 @@ impl Application {
     /// runs views and serves states, resources and tasks so far; elsewhere an
     /// application that has one of them is refused.
     pub fn run(self) -> Result<(), MikuiError> {
-        #[cfg(feature = "console")]
+        #[cfg(mikui_renderer = "console")]
         {
             self.prepare()?.run()?;
             Ok(())
         }
-        #[cfg(feature = "web")]
+        #[cfg(mikui_renderer = "web")]
         {
             self.prepare()?
                 .run()
                 .map_err(crate::js_value_to_mikui_error)
         }
-        #[cfg(feature = "wgpu")]
+        #[cfg(mikui_renderer = "graphics")]
         {
             // Refused here, before the platform opens anything.
             if self.windows != 1 {
@@ -191,7 +191,7 @@ impl Application {
             }
             self.prepare()?.run()
         }
-        #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+        #[cfg(mikui_renderer = "none")]
         {
             self.inner.into_single_window()?;
             Err(MikuiError::initialization(crate::NO_RENDERER))
@@ -199,13 +199,13 @@ impl Application {
     }
 
     /// The renderer's entry point for the single window, not yet running.
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     fn prepare(self) -> Result<mikui_console::prelude::Mikui, MikuiError> {
         let (_, core) = self.inner.into_single_window()?;
         Ok(mikui_console::prelude::Mikui::from_core(core)?)
     }
 
-    #[cfg(feature = "web")]
+    #[cfg(mikui_renderer = "web")]
     fn prepare(self) -> Result<mikui_web::prelude::Mikui, MikuiError> {
         let (options, core) = self.inner.into_single_window()?;
         let app =
@@ -217,7 +217,7 @@ impl Application {
         })
     }
 
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     fn prepare(mut self) -> Result<mikui_graphics::prelude::Mikui, MikuiError> {
         let graphics_lost = self.inner.take_graphics_lost();
         let (options, core) = self.inner.into_single_window()?;
@@ -295,7 +295,7 @@ pub fn run<Marker>(view: impl IntoWindow<Marker>) -> Result<(), MikuiError> {
     Application::new()?.window(view.into_window()).run()
 }
 
-#[cfg(all(test, any(feature = "web", feature = "console", feature = "wgpu")))]
+#[cfg(all(test, not(mikui_renderer = "none")))]
 mod tests {
     use super::*;
     use mikui_core::components::Text;
@@ -334,7 +334,7 @@ mod tests {
     }
 
     /// The entry point without the core's application has it too.
-    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    #[cfg(mikui_renderer = "graphics")]
     #[test]
     fn the_appearance_reaches_the_graphics_app() {
         for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
@@ -353,14 +353,14 @@ mod tests {
         assert_refused(2);
     }
 
-    #[cfg(any(feature = "console", feature = "wgpu"))]
+    #[cfg(any(mikui_renderer = "console", mikui_renderer = "graphics"))]
     #[test]
     fn one_window_is_accepted() {
         assert!(app(1).prepare().is_ok());
     }
 
     /// The Graphics app `window` becomes, with its title as `Debug` shows it.
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     fn graphics_app(window: Window) -> (mikui_graphics::Size, String) {
         let app = Application::new()
             .expect("renderer")
@@ -371,7 +371,7 @@ mod tests {
         (app.scene().viewport, format!("{app:?}"))
     }
 
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     #[test]
     fn title_and_size_reach_the_graphics_app() {
         use mikui_core::geometry::Size;
@@ -382,7 +382,7 @@ mod tests {
         assert!(debug.contains(r#"window_title: "Hello""#), "{debug}");
     }
 
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     #[test]
     fn a_window_without_title_or_size_keeps_the_graphics_defaults() {
         let (viewport, debug) = graphics_app(Window::new());
@@ -390,7 +390,7 @@ mod tests {
         assert!(debug.contains(r#"window_title: "mikui""#), "{debug}");
     }
 
-    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    #[cfg(mikui_renderer = "graphics")]
     #[test]
     fn a_graphics_sidebar_lowers_direct_and_nested() {
         use mikui_core::components::View;
@@ -406,7 +406,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     fn resizable() -> mikui_console::ConsoleResizable {
         use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 
@@ -419,7 +419,7 @@ mod tests {
         mikui_console::ConsoleResizable::new(model, 4, Text::new("a"), Text::new("b"))
     }
 
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     #[test]
     fn a_console_resizable_lowers_direct_and_nested() {
         use mikui_core::components::View;
@@ -433,7 +433,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     #[test]
     fn an_unregistered_component_is_an_error() {
         use mikui_core::components::View;

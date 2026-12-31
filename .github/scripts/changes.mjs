@@ -19,6 +19,7 @@ export const EXCEPTIONS = [
   'docs/reports/overlay-accessibility-1339/README.md',
   'examples/shadcn-parity/oracle/COVERAGE.md',
   // Read by tests and scripts at run time.
+  'docs/public-names.md',
   'docs/reference-harness/',
   'docs/reports/checkbox-276/',
   'examples/shadcn-parity/reference/',

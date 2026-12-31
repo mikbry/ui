@@ -1,6 +1,7 @@
 # Generic Dialog lifecycle and backend projections under #597
 
-#816 added `mikui_core::headless::Dialog`, also exported from the core prelude.
+#816 added `mikui_core::headless::Dialog`, exported from the core
+prelude as `HeadlessDialog`.
 It supplies retained modal lifecycle and focus policy using the #271
 `OverlayStack`, `OverlayEntry`, identity ownership and `DismissOn::modal()`.
 The bounded DOM, Console and native WGPU projections below follow that policy.
@@ -19,7 +20,7 @@ with the standalone `examples/dialog-dom` host.
 
 ## Transitions and application ownership
 
-Construct one `Dialog::new(panel_id)` per unique mounted panel. Supply the
+Construct one `HeadlessDialog::new(panel_id)` per unique mounted panel. Supply the
 host's shared stack, a finite positive panel rectangle, ordered control IDs and
 an eligibility predicate to `open`. The predicate checks exact generational
 identity, mounting, visibility, disabled state, focusability and inertness.

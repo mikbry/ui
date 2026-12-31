@@ -211,9 +211,12 @@ mod counter {
         /// Returns before anything opens, so it is safe to call here.
         /// The winit window does run views: `winit_run.rs` runs this program.
         #[cfg(any(
-            feature = "web",
-            feature = "console",
-            all(feature = "wgpu", not(any(target_os = "windows", target_os = "linux")))
+            mikui_renderer = "web",
+            mikui_renderer = "console",
+            all(
+                mikui_renderer = "graphics",
+                not(any(target_os = "windows", target_os = "linux"))
+            )
         ))]
         #[test]
         fn a_window_without_the_loop_does_not_run_a_view_yet() {
