@@ -92,3 +92,46 @@ fn a_vertical_one_is_painted_over_the_height_of_its_row() {
         );
     }
 }
+
+#[test]
+fn a_capped_vertical_one_is_painted_within_the_cap() {
+    // class, `max-h-*` of the separator, then y and height of it and of the
+    // box beside it.
+    for (class, sep, separator, beside) in [
+        (
+            "flex h-10 items-center",
+            "max-h-4",
+            [12.0, 16.0],
+            [10.0, 20.0],
+        ),
+        ("flex flex-col h-40 max-h-10", "", [0.0, 40.0], [40.0, 20.0]),
+        ("flex flex-wrap h-40 max-h-10", "", [0.0, 40.0], [0.0, 20.0]),
+        (
+            "flex flex-wrap items-center h-40 max-h-10",
+            "",
+            [0.0, 40.0],
+            [10.0, 20.0],
+        ),
+    ] {
+        let line = upright().class(sep);
+        let other = View::new().class("w-4 h-5 bg-muted");
+        // In a column the box follows the separator.
+        let view = View::new().class(class);
+        let view = if class.contains("flex-col") {
+            view.child(line).child(other)
+        } else {
+            view.child(other).child(line)
+        };
+        let (quads, outer) = painted(view);
+        assert_eq!(outer[1], 40.0, "{class}");
+        let spans = |wide: f32| -> Vec<[f32; 2]> {
+            quads
+                .iter()
+                .filter(|quad| quad[2] == wide)
+                .map(|quad| [quad[1], quad[3]])
+                .collect()
+        };
+        assert_eq!(spans(1.0), [separator], "{class}");
+        assert_eq!(spans(16.0), [beside], "{class}");
+    }
+}
