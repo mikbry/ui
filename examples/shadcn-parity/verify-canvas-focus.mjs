@@ -277,6 +277,7 @@ async function layout(page, label, shape) {
     ['in a centred flex column with a gap', 'parent=centred'],
     ['last in a flex column with space between, unanchored', 'parent=between&unanchored=1'],
     ['in a centred flex column with a gap, unanchored', 'parent=centred&unanchored=1'],
+    ['last in a grid with space between, unanchored', 'parent=grid&unanchored=1'],
     ['at half size', 'scale=0.5'],
     ['at one and a half times its size', 'scale=1.5'],
   ]) {

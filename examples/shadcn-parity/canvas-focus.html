@@ -51,16 +51,20 @@
     let content = [element('button', { id: 'before' }, 'before'), canvas, element('button', { id: 'after' }, 'after')];
     // A transform: `position: fixed` in it is relative to this box.
     if (params.has('transform')) content = [element('div', { style: 'transform: translate(0px)' }, ...content)];
-    // A flex column with room to spare, which a box put in it would share out.
+    // A flex column or a grid with room to spare, which a box put in it would share out.
     const parent = params.get('parent');
     if (parent) {
       // As in a browser without scroll anchoring, which would undo a scroll
       // made while the column was shared out otherwise.
       if (params.has('unanchored')) document.head.append(element('style', {}, '* { overflow-anchor: none; }'));
-      const spread = parent === 'between' ? 'justify-content: space-between' : 'justify-content: center; gap: 80px';
-      // `between`: the canvas is the last of the column.
-      const rest = parent === 'between' ? content.splice(2) : [];
-      content = [element('div', { style: `display: flex; flex-direction: column; height: 7000px; ${spread}` }, ...content), ...rest];
+      const column = {
+        between: 'display: flex; flex-direction: column; justify-content: space-between',
+        centred: 'display: flex; flex-direction: column; justify-content: center; gap: 80px',
+        grid: 'display: grid; align-content: space-between',
+      }[parent];
+      // Not centred: the canvas is the last of the column.
+      const rest = parent === 'centred' ? [] : content.splice(2);
+      content = [element('div', { style: `height: 7000px; ${column}` }, ...content), ...rest];
     }
     const scale = Number(params.get('scale'));
     if (scale) content = [element('div', { style: `transform: scale(${scale}); transform-origin: 0 0; width: ${100 / scale}%` }, ...content)];
