@@ -185,6 +185,7 @@ breaking changes can land on minor bumps).
 
 ### Fixed
 - **An action in an Input Group moves as the reference's in the DOM (#1369):** every property in 150 ms with its easing, the border and label included.
+- **A ghost action in an Input Group has the reference's border in the DOM (#1369):** one transparent pixel that the fill stops inside, and that shows the focus.
 - **An Input Group with an invalid action is drawn as invalid on the canvas (#1369),** and an invalid group has its ring without the focus, as the reference's.
 - **An action in an Input Group has the reference's ring and size in the DOM (#1369).** An invalid action keeps its red border and ring, an invalid group has its ring without the focus, and an `xs` action in a `nova` group has the reference's padding and corners.
 - **On the web canvas, a tap right after a quick swipe opens its link (#1424).** After a swipe that scrolled an open panel, a browser that saw a fling spent the next tap on stopping it, so the link under it did nothing. The canvas now claims such a swipe, except in WebKit; a pinch and a sideways pan stay with the browser.

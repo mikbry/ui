@@ -2283,7 +2283,11 @@
   color: inherit;
 }
 .input-group > div > button.btn-ghost:not([aria-invalid="true"]) {
-  border: 0;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+.input-group > div > button.btn-ghost:not([aria-invalid="true"]):focus-visible {
+  border-color: var(--ring, oklch(0.708 0 0));
 }
 :root[data-mikui-reduced-motion] .input-group > div > button.btn { transition-property: none; }
 .input-group > div > button.btn:not([aria-invalid="true"]):focus-visible {
@@ -5170,7 +5174,8 @@
 .input-group > div > button.btn-ghost[data-mikui-tone]:enabled { color: var(--mikui-tone); }
 .input-group > div > button.btn-ghost[data-mikui-tone]:enabled:hover {
   color: var(--mikui-tone-hover);
-  background: var(--mikui-tone-fill);
+  /* The shorthand would put the fill under the border. */
+  background-color: var(--mikui-tone-fill);
 }
 /* These two paint a component's own parts, outside the layers. */
 [data-mikui-hover-ring] { --mikui-active-ring: 0 0 #0000; }
