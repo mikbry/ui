@@ -35,7 +35,7 @@ pub struct Application {
     language: Option<String>,
     /// Kept for the entry point that gets the window without the core's
     /// application.
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg_attr(not(mikui_renderer = "graphics"), allow(dead_code))]
     appearance: ThemeMode,
 }
 
@@ -334,7 +334,7 @@ mod tests {
     }
 
     /// The entry point without the core's application has it too.
-    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    #[cfg(mikui_renderer = "graphics")]
     #[test]
     fn the_appearance_reaches_the_graphics_app() {
         for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
