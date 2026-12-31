@@ -4445,7 +4445,7 @@ impl CanvasApp {
         // #581 review round 5: tried before the `ScrollArea` key handling
         // below, same precedence the text-field path above already has
         // — an arrow/Home/End key aimed at a Tab-focused `checkbox`/
-        // `radio_group`/`select`/`tabs` must reach it, not an enclosing/
+        // `radio_group`/`select` must reach it, not an enclosing/
         // hovered `ScrollArea` instead.
         if let Some(focused) = self.interaction.focused_node {
             if !event.shift_key() && !event.ctrl_key() && !event.meta_key() && !event.alt_key() {
@@ -5479,7 +5479,7 @@ impl CanvasApp {
 }
 
 /// Whether a `Custom` node is a MenuList or one of the interactive controls —
-/// `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/`"textarea"` — with
+/// `"checkbox"`/`"radio_group"`/`"select"`/`"textarea"` — with
 /// real keyboard operability, the canvas counterpart of the native
 /// `mikui_graphics::app::is_keyboard_focusable_custom` (not reusable directly:
 /// that function is `#[cfg(not(target_arch = "wasm32"))]`-gated and not
@@ -5512,7 +5512,6 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
                 | "checkbox"
                 | "radio_group"
                 | "select"
-                | "tabs"
                 | "textarea"
                 | "context_menu_trigger"
                 | mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER
@@ -6371,8 +6370,8 @@ fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<Node
 /// (#391), mirroring `mikui_graphics::app::WgpuApp::sync_focused_node_on_click`:
 /// a click on an enabled `TextField`, or one of #581's keyboard-operable
 /// `Custom` controls ([`is_keyboard_focusable_custom`] — `checkbox`/
-/// `radio_group`/`select`/`tabs`/`textarea`, round 4 scoped this to
-/// `"textarea"` alone, widened to all five by round 5's review), sets it;
+/// `radio_group`/`select`/`textarea`, round 4 scoped this to
+/// `"textarea"` alone, widened to the rest by round 5's review), sets it;
 /// any other outcome — a miss, a `Button`, anything else — clears it, so
 /// a Tab-focused `Button`'s ring never lingers once the mouse clicks
 /// elsewhere (real `:focus-visible` convention: a mouse-driven focus
@@ -6986,13 +6985,13 @@ fn apply_context_menu_key(
 }
 
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
-/// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
+/// `radio_group`/`select` `Custom` node's own tree-level
 /// write-back (#581 review round 5 — "WebGPU canvas omits keyboard
 /// support for Checkbox, RadioGroup, Select, and Tabs"), the canvas
 /// counterpart of the native `WgpuApp::apply_custom_control_key_down`:
 /// the same functions a mouse click already dispatches through
 /// (`dispatch_custom_click`'s own per-`type_name` arms), reused here so
-/// Tab-focusing one of these four controls and using the keyboard
+/// Tab-focusing one of these controls and using the keyboard
 /// actually works on this backend too, not only a mouse. Must be tried
 /// in [`CanvasApp::on_key_down`] before [`CanvasApp::apply_key_to_scroll_area`],
 /// the same ordering [`apply_focused_text_field_key`]/
@@ -7001,11 +7000,9 @@ fn apply_context_menu_key(
 /// `ScrollArea` instead.
 ///
 /// Key semantics mirror the native method's own doc exactly: `checkbox`
-/// Space toggles; `radio_group`/`tabs` Arrow Right/Down and Left/Up cycle
-/// next/previous (wrapping); `tabs` additionally supports Home/End (its
-/// own tree-level `select_first`/`select_last` — `radio_group` never
-/// exposed those, so Home/End stays out of scope there, same as every
-/// other backend); `select` Enter/Space confirms the highlight if open,
+/// Space toggles; `radio_group` Arrow Right/Down and Left/Up cycle
+/// next/previous (wrapping), with no Home/End, same as every other
+/// backend; `select` Enter/Space confirms the highlight if open,
 /// else opens, and Arrow Down/Up moves the highlight if open, else opens
 /// (`select`'s own Escape-closes-if-open path is
 /// [`close_focused_open_select`]'s, not this function's — #581 review
@@ -7028,7 +7025,7 @@ fn apply_context_menu_key(
 /// mirrors `apply_custom_control_key_down`'s own identical rule.
 ///
 /// Returns `false` (nothing applied) when nothing is focused, the
-/// focused node isn't one of these four live `Custom` kinds, or `key`
+/// focused node isn't one of these three live `Custom` kinds, or `key`
 /// isn't one this control kind handles.
 fn apply_focused_custom_control_key(
     tree: &mut AppTree,
@@ -7038,10 +7035,7 @@ fn apply_focused_custom_control_key(
 ) -> bool {
     let (type_name, is_open) = match tree.get(focused).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props })
-            if matches!(
-                type_name.as_str(),
-                "checkbox" | "radio_group" | "select" | "tabs"
-            ) =>
+            if matches!(type_name.as_str(), "checkbox" | "radio_group" | "select") =>
         {
             let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
             (type_name.clone(), is_open)
@@ -7066,13 +7060,6 @@ fn apply_focused_custom_control_key(
             Key::Left | Key::Up => {
                 mikui_core::components::radio_group::select_previous(tree, focused)
             }
-            _ => return false,
-        },
-        "tabs" => match key {
-            Key::Right | Key::Down => mikui_core::components::tabs::select_next(tree, focused),
-            Key::Left | Key::Up => mikui_core::components::tabs::select_previous(tree, focused),
-            Key::Home => mikui_core::components::tabs::select_first(tree, focused),
-            Key::End => mikui_core::components::tabs::select_last(tree, focused),
             _ => return false,
         },
         "select" => {
@@ -8579,7 +8566,6 @@ impl CanvasHandle {
                     "Textarea: filled".into()
                 }
                 "textarea" => "Textarea: empty".into(),
-                "tabs" => "Tabs".into(),
                 "select" => "Select".into(),
                 "disclosure_trigger" | "context_menu_trigger" | "alert_dialog_trigger" => {
                     let control = match type_name.as_str() {
@@ -10535,9 +10521,25 @@ mod tests {
                     .disabled(true),
             );
 
+        // An enabled `Tabs` stops on its selected tab and on the panel, a
+        // disabled one on its panel.
+        let (tab, panel, disabled_panel) = {
+            let tree = core.tree();
+            let top = &tree.get(tree.root()).unwrap().children;
+            let read = |at: usize| mikui_core::components::tabs::read(tree, top[at]).unwrap();
+            let (enabled, disabled) = (read(7), read(8));
+            (
+                enabled.triggers[0],
+                enabled.panels[0].unwrap(),
+                disabled.panels[0].unwrap(),
+            )
+        };
         let node_kinds = |tree: &AppTree, ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .map(|&id| match &tree.get(id).unwrap().kind {
+                    _ if id == tab => "tab".to_string(),
+                    _ if id == panel => "panel".to_string(),
+                    _ if id == disabled_panel => "disabled panel".to_string(),
                     NodeKind::Button(_) => "button".to_string(),
                     NodeKind::Custom { type_name, .. } => type_name.clone(),
                     other => format!("{other:?}"),
@@ -10549,47 +10551,46 @@ mod tests {
         let order = focus_order(core.tree(), &layouts);
         assert_eq!(
             node_kinds(core.tree(), &order),
-            vec!["button", "checkbox", "radio_group", "select", "tabs"],
+            vec![
+                "button",
+                "checkbox",
+                "radio_group",
+                "select",
+                "tab",
+                "panel",
+                "disabled panel"
+            ],
             "every enabled control must be a Tab stop, in document order, \
              and every disabled one must be skipped: {order:?}"
         );
     }
 
     /// #581 review round 5: a click on an enabled `checkbox`/
-    /// `radio_group`/`select`/`tabs` must also set [`CanvasApp::
+    /// `radio_group`/`select` must also set [`CanvasApp::
     /// focused_node`] via [`clicked_keyboard_focus`] (round 4 only
     /// widened this for `"textarea"`) — otherwise an arrow/Space key
-    /// right after clicking one of these four does nothing, and the
+    /// right after clicking one of these three does nothing, and the
     /// next Tab press restarts the cycle instead of advancing from it,
     /// the exact regression the native round-3 fix's own doc describes.
     /// A disabled one of each must still decline, same as a disabled
     /// `TextField` already does.
     #[wasm_bindgen_test::wasm_bindgen_test]
-    fn clicked_keyboard_focus_also_tracks_the_four_newly_keyboard_operable_custom_controls() {
-        use mikui_core::components::{Checkbox, Mikui as CoreMikui, RadioGroup, Select, Tabs};
+    fn clicked_keyboard_focus_also_tracks_the_three_newly_keyboard_operable_custom_controls() {
+        use mikui_core::components::{Checkbox, Mikui as CoreMikui, RadioGroup, Select};
 
         let core = CoreMikui::new()
             .child(Checkbox::new())
             .child(Checkbox::new().disabled(true))
             .child(RadioGroup::new().option("x").option("y"))
-            .child(Select::new().option("x").option("y"))
-            .child(Tabs::new().tab("A", mikui_core::components::View::new()));
-        // `Tabs::new()` wraps its own `"tabs"` bar node inside a `View`
-        // wrapper (see `tabs.rs`'s own doc: "`View` wrapper plus one
-        // panel per tab"), unlike `Checkbox`/`RadioGroup`/`Select`, so a
-        // plain `root.children[n]` index would resolve to that wrapper,
-        // not the real bar `focus_order`/`clicked_keyboard_focus` act
-        // on — `layouts_for`'s own real walk (and so `focus_order`)
-        // already resolves through it correctly, same as every other
-        // consumer of a `Tabs` fixture in this test module.
+            .child(Select::new().option("x").option("y"));
         let layouts = layouts_for(&core);
         let order = focus_order(core.tree(), &layouts);
         assert_eq!(
             order.len(),
-            4,
-            "fixture precondition: checkbox, radio_group, select, tabs: {order:?}"
+            3,
+            "fixture precondition: checkbox, radio_group, select: {order:?}"
         );
-        let (checkbox, radio_group, select, tabs) = (order[0], order[1], order[2], order[3]);
+        let (checkbox, radio_group, select) = (order[0], order[1], order[2]);
         let disabled_checkbox = core
             .tree()
             .nodes()
@@ -10601,7 +10602,7 @@ mod tests {
             .expect("fixture must contain a disabled checkbox")
             .id;
 
-        for &id in &[checkbox, radio_group, select, tabs] {
+        for &id in &[checkbox, radio_group, select] {
             assert_eq!(
                 clicked_keyboard_focus(core.tree(), Some(id)),
                 Some(id),
@@ -10725,57 +10726,6 @@ mod tests {
         assert_eq!(selected(&app), Some(0));
     }
 
-    /// #581 review round 5: Home/End on a Tab-focused `tabs` bar must
-    /// jump to the first/last tab via [`apply_focused_custom_control_key`]
-    /// — mirrors the native `home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last`
-    /// test exactly.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn apply_focused_custom_control_key_jumps_a_focused_tabs_bar_to_first_and_last_via_home_and_end(
-    ) {
-        use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
-
-        let mut app = CoreMikui::new().child(
-            Tabs::new()
-                .tab("A", View::new())
-                .tab("B", View::new())
-                .tab("C", View::new()),
-        );
-        // `Tabs::new()` wraps its own `"tabs"` bar node inside a `View`
-        // wrapper (see `tabs.rs`'s own doc) — `root.children[0]` would
-        // resolve to that wrapper, not the real bar.
-        let tabs_id = app
-            .tree()
-            .nodes()
-            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "tabs"))
-            .expect("fixture must contain a tabs bar")
-            .id;
-
-        let selected = |app: &mikui_core::components::Mikui| -> u64 {
-            match &app.tree().get(tabs_id).unwrap().kind {
-                NodeKind::Custom { props, .. } => {
-                    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0)
-                }
-                _ => panic!("expected a Custom tabs node"),
-            }
-        };
-        assert_eq!(selected(&app), 0);
-
-        assert!(apply_focused_custom_control_key(
-            app.tree_mut(),
-            tabs_id,
-            &Key::End,
-            false
-        ));
-        assert_eq!(selected(&app), 2);
-        assert!(apply_focused_custom_control_key(
-            app.tree_mut(),
-            tabs_id,
-            &Key::Home,
-            false
-        ));
-        assert_eq!(selected(&app), 0);
-    }
-
     /// #581 review round 5: a focused, closed `select` opens on
     /// ArrowDown (highlighting, not confirming); a focused, open one
     /// commits the live highlight on Enter — mirrors the native
@@ -10863,7 +10813,7 @@ mod tests {
 
         assert!(
             !apply_focused_custom_control_key(app.tree_mut(), text_field_id, &Key::Space, false),
-            "a TextField is not one of these four Custom kinds"
+            "a TextField is not one of these three Custom kinds"
         );
         assert!(
             !apply_focused_custom_control_key(app.tree_mut(), checkbox_id, &Key::Left, false),

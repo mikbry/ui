@@ -1138,7 +1138,6 @@ const CONTROLS: &[&str] = &[
     "segmented_select",
     "select",
     "slider",
-    "tabs",
     "textarea",
     "toggle",
     "toggle_button",

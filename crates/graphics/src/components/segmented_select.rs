@@ -70,7 +70,8 @@ pub fn segmented_select<T>(
     segmented_track::<T, true>(scene, layout, rect, labels, selected, style, to_target)
 }
 
-// Tabs shares the layout/label pass but is outside this bounded chrome port.
+// The quads alone, to compare with the legacy painter.
+#[cfg(test)]
 pub(crate) fn segmented_select_quads<T>(
     scene: &mut Scene,
     layout: &mut PanelLayout<T>,

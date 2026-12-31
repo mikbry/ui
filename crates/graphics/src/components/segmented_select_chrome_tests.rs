@@ -267,7 +267,7 @@ fn segmented_chrome_has_independent_track_and_selected_radius_inset_and_paints()
 }
 
 #[test]
-fn segmented_chrome_fallbacks_and_tabs_retain_the_original_quads() {
+fn segmented_chrome_fallbacks_and_muted_tracks_retain_the_original_quads() {
     let base = WgpuTheme::dark().segmented_select();
     for bounds in [
         rect(0.0, 24.0),
@@ -297,11 +297,19 @@ fn segmented_chrome_fallbacks_and_tabs_retain_the_original_quads() {
         assert_eq!(actual.primitives, expected.primitives);
     }
     for selected in [0, 1, 2, 3] {
-        let mut tabs = scene();
+        let mut muted = scene();
         let mut layout = PanelLayout::default();
-        let style = WgpuTheme::light().tabs_list();
+        // A filled track with no stroke, and a deeper highlight.
+        let theme = WgpuTheme::light();
+        let style = SegmentedStyle {
+            track_fill: theme.tokens.muted,
+            track_stroke: Color::TRANSPARENT,
+            track_stroke_width: 0.0,
+            highlight_inset: 3.0,
+            ..theme.segmented_select()
+        };
         segmented_select_quads(
-            &mut tabs,
+            &mut muted,
             &mut layout,
             rect(48.0, 24.0),
             &["A", "B", "C"],
@@ -319,8 +327,8 @@ fn segmented_chrome_fallbacks_and_tabs_retain_the_original_quads() {
             &style,
             |i| i,
         );
-        assert_eq!(tabs.primitives, expected.primitives);
-        assert_eq!(vertices(&tabs), vertices(&expected));
+        assert_eq!(muted.primitives, expected.primitives);
+        assert_eq!(vertices(&muted), vertices(&expected));
     }
 }
 

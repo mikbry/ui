@@ -226,6 +226,9 @@ mod opacity_tests;
 #[path = "app_slider_element_tests.rs"]
 mod slider_element_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_tabs_input_tests.rs"]
+mod tabs_input_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_tabs_panel_focus_tests.rs"]
 mod tabs_panel_focus_tests;
 
@@ -1031,8 +1034,7 @@ const RESIZE_REDRAW_PUMP_TICKS: u8 = 60;
 const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 
 /// Whether a `Custom` node is one of #581's new interactive form
-/// controls — `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/
-/// `"textarea"` — with real keyboard operability (see each one's own
+/// controls — `"checkbox"`/`"radio_group"`/`"select"`/`"textarea"` — with real keyboard operability (see each one's own
 /// `mikui_core::headless` `KeyboardInteractable` impl), and so needs the
 /// same "[`WgpuApp::focused_node`] tracks it" treatment `NodeKind::
 /// TextField` already has. Shared by [`WgpuApp::focus_order`]'s own
@@ -4555,8 +4557,7 @@ impl WgpuApp {
     /// at), every enabled `TextField`, every non-empty `ScrollArea`
     /// (#390 — the `<div tabindex="0">`-style scroll-container stop;
     /// gamepad/D-pad traversal stays #203, out of scope), and every
-    /// enabled `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/
-    /// `"textarea"` `Custom` node ([`is_keyboard_focusable_custom`]), in
+    /// enabled `"checkbox"`/`"radio_group"`/`"select"`/`"textarea"` `Custom` node ([`is_keyboard_focusable_custom`]), in
     /// document order.
     ///
     /// A pre-order walk of [`mikui_runtime::AppTree`]'s own `Node::children`
@@ -5396,8 +5397,8 @@ impl WgpuApp {
     /// (#581 round 3) focuses it for typing exactly the way a click would
     /// (mirrors `handle_text_field_focus_click`'s own rule, including its
     /// blink-phase restart); leaving either blurs it. `focus_order` itself
-    /// also now includes the other four #581 controls (`checkbox`/
-    /// `radio_group`/`select`/`tabs`); Tab landing on one of those sets
+    /// also now includes the other three #581 controls (`checkbox`/
+    /// `radio_group`/`select`); Tab landing on one of those sets
     /// `focused_node` the same as any other stop, but doesn't touch this
     /// separate text-editing singleton. Returns `true` when the caller
     /// should rebuild and redraw. Even if focus wraps to the same stop,
@@ -6017,7 +6018,7 @@ impl WgpuApp {
     /// is the same `NodeId` that call is handed. A click landing on an
     /// enabled `TextField`, a common-component trigger or input, or one of #581's keyboard-operable `Custom`
     /// controls ([`is_keyboard_focusable_custom`] — `checkbox`/
-    /// `radio_group`/`select`/`tabs`/`textarea`), sets `focused_node` to
+    /// `radio_group`/`select`/`textarea`), sets `focused_node` to
     /// it, keeping a later Tab press's "current position" in sync with
     /// what the click just focused, and a later arrow/Space/Enter key
     /// ([`WgpuApp::apply_custom_control_key_down`]) routed to the right
@@ -6568,7 +6569,7 @@ impl WgpuApp {
     }
 
     /// Routes a real keyboard key to the Tab-focused `checkbox`/
-    /// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
+    /// `radio_group`/`select` `Custom` node's own tree-level
     /// write-back (#581 review round 3) — the same functions a mouse
     /// click already dispatches through
     /// ([`crate::pointer::dispatch_custom_click`]'s own per-`type_name`
@@ -6582,13 +6583,10 @@ impl WgpuApp {
     ///
     /// Key semantics mirror each control's own `mikui_core::headless`
     /// `KeyboardInteractable` impl (and `mikui-web`'s own real keyboard
-    /// handling, `crates/web/src/render.rs`'s `TabsAction`/radio-group
-    /// arrow dispatch): `checkbox` Space toggles; `radio_group`/`tabs`
-    /// Arrow Right/Down and Left/Up cycle next/previous (wrapping);
-    /// `tabs` additionally supports Home/End (its own tree-level
-    /// `select_first`/`select_last` — unlike `radio_group`, which never
-    /// exposed those at the component layer, so Home/End stays out of
-    /// scope there, consistent with every existing backend); `select`
+    /// handling, `crates/web/src/render.rs`'s radio-group arrow dispatch):
+    /// `checkbox` Space toggles; `radio_group` Arrow Right/Down and Left/Up
+    /// cycle next/previous (wrapping), with no Home/End, consistent with
+    /// every existing backend; `select`
     /// Enter/Space confirms the highlight if open, else opens, and
     /// Arrow Down/Up moves the highlight if open, else opens (Escape's
     /// own close-if-open path is [`Self::apply_escape_press`]'s, not
@@ -6632,7 +6630,6 @@ impl WgpuApp {
                                 | "checkbox"
                                 | "radio_group"
                                 | "select"
-                                | "tabs"
                         ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -6694,25 +6691,6 @@ impl WgpuApp {
                         core.borrow_mut().tree_mut(),
                         focused,
                     )
-                }
-                _ => return false,
-            },
-            "tabs" => match physical_key {
-                PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
-                    mikui_core::components::tabs::select_next(core.borrow_mut().tree_mut(), focused)
-                }
-                PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => {
-                    mikui_core::components::tabs::select_previous(
-                        core.borrow_mut().tree_mut(),
-                        focused,
-                    )
-                }
-                PhysicalKey::Code(KeyCode::Home) => mikui_core::components::tabs::select_first(
-                    core.borrow_mut().tree_mut(),
-                    focused,
-                ),
-                PhysicalKey::Code(KeyCode::End) => {
-                    mikui_core::components::tabs::select_last(core.borrow_mut().tree_mut(), focused)
                 }
                 _ => return false,
             },
@@ -10168,8 +10146,8 @@ impl WgpuApp {
                     // doc), so at most one of the two calls below ever
                     // actually does anything. #581 review round 3:
                     // `apply_custom_control_key_down` gets the same
-                    // priority for the other four new controls
-                    // (`checkbox`/`radio_group`/`select`/`tabs`) — an
+                    // priority for the other three new controls
+                    // (`checkbox`/`radio_group`/`select`) — an
                     // arrow/Home/End key aimed at a Tab-focused one of
                     // those must reach it, not an enclosing/hovered
                     // `ScrollArea` instead.
@@ -12570,7 +12548,7 @@ mod tests {
     }
 
     /// #581 review round 3: `focus_order` must include an enabled
-    /// `checkbox`/`radio_group`/`select`/`tabs`/`textarea`, in document
+    /// `checkbox`/`radio_group`/`select`/`textarea` and `Tabs`, in document
     /// order alongside a `Button`, and must exclude a disabled one of
     /// each — the same `!disabled` bar every existing Tab stop already
     /// clears, via [`is_keyboard_focusable_custom`].
@@ -12601,10 +12579,27 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
 
+        // An enabled `Tabs` stops on its selected tab and on the panel, a
+        // disabled one on its panel.
+        let (tab, panel, disabled_panel) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let tree = core_ref.tree();
+            let top = &tree.get(tree.root()).unwrap().children;
+            let read = |at: usize| mikui_core::components::tabs::read(tree, top[at]).unwrap();
+            let (enabled, disabled) = (read(7), read(8));
+            (
+                enabled.triggers[0],
+                enabled.panels[0].unwrap(),
+                disabled.panels[0].unwrap(),
+            )
+        };
         let node_kinds = |app: &WgpuApp, ids: &[NodeId]| -> Vec<String> {
             let core_ref = app.core.as_ref().unwrap().borrow();
             ids.iter()
                 .map(|&id| match &core_ref.tree().get(id).unwrap().kind {
+                    _ if id == tab => "tab".to_string(),
+                    _ if id == panel => "panel".to_string(),
+                    _ if id == disabled_panel => "disabled panel".to_string(),
                     NodeKind::Button(_) => "button".to_string(),
                     NodeKind::Custom { type_name, .. } => type_name.clone(),
                     other => format!("{other:?}"),
@@ -12619,7 +12614,9 @@ mod tests {
                 "checkbox",
                 "radio_group",
                 "select",
-                "tabs",
+                "tab",
+                "panel",
+                "disabled panel",
                 "textarea"
             ],
             "every enabled new control must be a Tab stop, in document \
@@ -12628,8 +12625,8 @@ mod tests {
     }
 
     /// #581 review round 3: Tab must actually cycle onto each of the
-    /// four non-textarea new controls (`checkbox`/`radio_group`/
-    /// `select`/`tabs`), setting [`WgpuApp::focused_node`] the same way
+    /// three non-textarea new controls (`checkbox`/`radio_group`/
+    /// `select`) and `Tabs`, setting [`WgpuApp::focused_node`] the same way
     /// it already does for a `Button` — none of these are `NodeKind::
     /// TextField`, so this exercises the `focus_order`/`apply_tab_press`
     /// path specifically for the new `NodeKind::Custom` arm, independent
@@ -12843,47 +12840,6 @@ mod tests {
         );
         assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowRight), false));
         assert_eq!(selected(&app), Some(0));
-    }
-
-    /// #581 review round 3: Home/End on a Tab-focused `tabs` bar must
-    /// jump to the first/last tab via
-    /// [`WgpuApp::apply_custom_control_key_down`] —
-    /// `mikui_core::components::tabs` is the one of these four controls
-    /// that exposes `select_first`/`select_last` at the tree level (see
-    /// that module's own doc), unlike `radio_group`.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last() {
-        use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
-
-        let core = CoreMikui::new().child(
-            Tabs::new()
-                .tab("A", View::new())
-                .tab("B", View::new())
-                .tab("C", View::new()),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        assert!(app.update_frame());
-        let tabs_id = app.focus_order()[0];
-        assert!(app.apply_tab_press(false));
-
-        let selected = |app: &WgpuApp| -> u64 {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            match &core_ref.tree().get(tabs_id).unwrap().kind {
-                NodeKind::Custom { props, .. } => {
-                    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0)
-                }
-                _ => panic!("expected a Custom tabs node"),
-            }
-        };
-        assert_eq!(selected(&app), 0);
-
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::End), false));
-        assert_eq!(selected(&app), 2);
-        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Home), false));
-        assert_eq!(selected(&app), 0);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -18072,80 +18028,6 @@ mod tests {
             crate::types::Size::new(48.0, 48.0),
             "the painted box itself must also be 48×48, agreeing with the \
              hit-test rect's own (padded) size"
-        );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_size_class_on_tabs_sizes_the_wrapper_without_stretching_the_bar() {
-        // Review follow-up (round 3): `Tabs::class` targets the wrapper
-        // `View` `lower_to_tree` builds, not the `"tabs"` bar Custom node
-        // itself (see `components::tabs::lower_to_tree`'s own doc) —
-        // mirroring `mikui-web`'s own `.tabs-list { display: inline-flex }`
-        // (shadcn's default: the bar hugs its label content, it never
-        // stretches to fill a wider wrapper). So a `class("w-96 h-16")`
-        // must size the *wrapper* to 384×64 while the bar keeps its own
-        // intrinsic (label-count-derived) size — asserting the opposite
-        // (the bar itself stretching) would be a *regression* against
-        // web, not a fix. `measure_custom`/`TabsRenderer`'s own
-        // `ctx.resolved_size` fix (exercised directly, at the node-style
-        // level, by `measure_custom_honors_an_explicit_width_and_height_
-        // on_a_tabs_node` in `walker.rs`) only ever matters for a node
-        // whose *own* style actually carries a class, which a raw/future
-        // `"tabs"` Custom node could, even though the public `Tabs`
-        // builder itself never produces one.
-        use mikui_core::components::Tabs;
-        use mikui_core::prelude::View;
-
-        let core = mikui_core::components::Mikui::new().child(
-            Tabs::new()
-                .tab("A", View::new())
-                .tab("B", View::new())
-                .class("w-96 h-16"),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        app.rebuild_scene_from_tree();
-
-        let core_ref = app.core.as_ref().unwrap().borrow();
-        let wrapper = core_ref
-            .tree()
-            .get(core_ref.tree().root())
-            .unwrap()
-            .children[0];
-        let bar = core_ref.tree().get(wrapper).unwrap().children[0];
-        assert!(matches!(
-            core_ref.tree().get(bar).map(|n| &n.kind),
-            Some(NodeKind::Custom { type_name, .. }) if type_name == "tabs"
-        ));
-
-        let wrapper_rect = app
-            .layouts
-            .iter()
-            .find(|l| l.node == wrapper)
-            .expect("the wrapper must be laid out")
-            .rect;
-        assert_eq!(
-            wrapper_rect.size,
-            crate::types::Size::new(384.0, 64.0),
-            "a `w-96 h-16` class must size the wrapper to 384×64"
-        );
-
-        let bar_rect = app
-            .hit_tests
-            .iter()
-            .find(|entry| entry.node == bar)
-            .expect("the tabs bar must produce a hit-test entry")
-            .rect;
-        assert_eq!(
-            bar_rect.size,
-            crate::types::Size::new(
-                2.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
-                crate::components::SEGMENTED_SELECT_HEIGHT_PX,
-            ),
-            "the bar itself must keep hugging its own label-count-derived \
-             size, matching mikui-web's `.tabs-list` inline-flex display \
-             — the wrapper's own class must not stretch it"
         );
     }
 

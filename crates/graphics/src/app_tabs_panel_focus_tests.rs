@@ -35,7 +35,7 @@ fn two(pressed: &Rc<Cell<u32>>) -> Tabs {
         .tab("Beta", Text::new("second"))
 }
 
-fn open(core: Mikui) -> WgpuApp {
+pub(super) fn open(core: Mikui) -> WgpuApp {
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     app.set_surface_size(600, 600, 1.0);
     app.rebuild_scene_from_tree();
@@ -67,7 +67,7 @@ fn window(disabled: bool) -> Window {
 
 /// What the window of this build does with a key, down and up.
 #[cfg(winit_shell)]
-fn key(app: &mut WgpuApp, code: KeyCode, shift: bool) {
+pub(super) fn key(app: &mut WgpuApp, code: KeyCode, shift: bool) {
     app.note_focus_input(None);
     app.shift_held = shift;
     if code == KeyCode::Tab {
@@ -89,7 +89,7 @@ fn key(app: &mut WgpuApp, code: KeyCode, shift: bool) {
 }
 
 #[cfg(not(winit_shell))]
-fn key(app: &mut WgpuApp, code: KeyCode, shift: bool) {
+pub(super) fn key(app: &mut WgpuApp, code: KeyCode, shift: bool) {
     app.appkit_key(code.into(), true, false, shift);
     app.appkit_key(code.into(), false, false, shift);
     app.rebuild_scene_from_tree();

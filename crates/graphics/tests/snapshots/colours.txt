@@ -1049,59 +1049,6 @@ SegmentedStyle {
         base_direction: Auto,
     },
 }
-== light tabs_list
-SegmentedStyle {
-    track_fill: Color {
-        r: 0.96058697,
-        g: 0.96058697,
-        b: 0.96058697,
-        a: 1.0,
-    },
-    track_stroke: Color {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    },
-    track_stroke_width: 0.0,
-    track_corner_radius: 6.0,
-    highlight_fill: Color {
-        r: 0.99999994,
-        g: 0.99999994,
-        b: 0.99999994,
-        a: 1.0,
-    },
-    highlight_inset: 3.0,
-    segment_corner_radius: 4.0,
-    label_idle: Color {
-        r: 0.4515192,
-        g: 0.45151925,
-        b: 0.4515192,
-        a: 0.85,
-    },
-    label_active: Color {
-        r: 0.039388236,
-        g: 0.039388232,
-        b: 0.039388232,
-        a: 1.0,
-    },
-    label_style: TextStyle {
-        font: FontFaceId(
-            0,
-        ),
-        font_size_px: 13.0,
-        line_height_px: 18.0,
-        color: Color {
-            r: 0.039388236,
-            g: 0.039388232,
-            b: 0.039388232,
-            a: 1.0,
-        },
-        align: Start,
-        weight: Regular,
-        base_direction: Auto,
-    },
-}
 == light select_list
 SelectListStyle {
     list_fill: Color {
@@ -24069,59 +24016,6 @@ SegmentedStyle {
         r: 0.09052741,
         g: 0.09052741,
         b: 0.09052741,
-        a: 1.0,
-    },
-    label_style: TextStyle {
-        font: FontFaceId(
-            0,
-        ),
-        font_size_px: 13.0,
-        line_height_px: 18.0,
-        color: Color {
-            r: 0.980256,
-            g: 0.980256,
-            b: 0.9802559,
-            a: 1.0,
-        },
-        align: Start,
-        weight: Regular,
-        base_direction: Auto,
-    },
-}
-== dark tabs_list
-SegmentedStyle {
-    track_fill: Color {
-        r: 0.14938208,
-        g: 0.14938208,
-        b: 0.14938208,
-        a: 1.0,
-    },
-    track_stroke: Color {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    },
-    track_stroke_width: 0.0,
-    track_corner_radius: 6.0,
-    highlight_fill: Color {
-        r: 0.09052741,
-        g: 0.09052741,
-        b: 0.09052741,
-        a: 0.92,
-    },
-    highlight_inset: 3.0,
-    segment_corner_radius: 4.0,
-    label_idle: Color {
-        r: 0.63016325,
-        g: 0.63016325,
-        b: 0.6301632,
-        a: 0.85,
-    },
-    label_active: Color {
-        r: 0.980256,
-        g: 0.980256,
-        b: 0.9802559,
         a: 1.0,
     },
     label_style: TextStyle {
