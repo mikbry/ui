@@ -564,7 +564,10 @@ fn native_frame_preserves_dark_elevation_with_clips_blur_layers_and_resize() {
             .request_adapter(&Default::default())
             .await
             .expect("#464 native adapter");
-        let (device, queue) = adapter.request_device(&device_descriptor()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&device_descriptor(device_limits(&adapter)))
+            .await
+            .unwrap();
         let info = adapter.get_info();
         let candidate_features = adapter.get_texture_format_features(CANDIDATE);
         let preferred_samples = pick_sample_count(

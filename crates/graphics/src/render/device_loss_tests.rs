@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use super::buffer_init::loss_point;
 use super::device_loss::{Kept, Present};
+use super::limit_cap::small_gpu;
 use super::shared_state_tests::{fonts, objects, texture, Fonts, Window};
+use super::small_gpu_tests::assert_small;
 use super::*;
 use crate::types::Color;
 
@@ -104,6 +106,19 @@ impl Owner {
 fn submit(window: &mut Window, fonts: &Fonts) {
     let (commands, _target) = window.encode(fonts);
     window.frame.queue.submit([commands]);
+}
+
+#[test]
+fn the_first_window_device_and_the_next_ask_for_what_the_adapter_offers() {
+    let _cap = small_gpu();
+    let application = ApplicationRenderer::default();
+    let first = open(&application, ms(0));
+    assert_small(&first.gpu.device.limits());
+
+    application.__debug_lose_device();
+    let next = application.recover(ms(1_000), None).expect("a new device");
+    assert!(!Arc::ptr_eq(&first, &next));
+    assert_small(&next.gpu.device.limits());
 }
 
 #[test]

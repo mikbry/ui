@@ -111,6 +111,8 @@ pub(super) struct DeviceState {
     refuse: bool,
     /// Test seam: a new device serves no window that was open.
     unserving: bool,
+    /// Test seam: give surfaces the window's size as it is.
+    unfitted: bool,
 }
 
 impl Default for DeviceState {
@@ -125,6 +127,7 @@ impl Default for DeviceState {
             opened: false,
             refuse: false,
             unserving: false,
+            unfitted: false,
         }
     }
 }
@@ -168,7 +171,8 @@ fn request(
     }))
     .ok_or("request_adapter gave no answer")?
     .map_err(|e| format!("request_adapter failed: {e}"))?;
-    let (device, queue) = at_once(adapter.request_device(&super::device_descriptor()))
+    let descriptor = super::device_descriptor(super::device_limits(&adapter));
+    let (device, queue) = at_once(adapter.request_device(&descriptor))
         .ok_or("request_device gave no answer")?
         .map_err(|e| format!("request_device failed: {e}"))?;
     let cell = Arc::new(LossCell::default());
@@ -373,6 +377,23 @@ impl ApplicationRenderer {
     pub fn __debug_unserve_windows(&self, unserve: bool) {
         lock(&self.0.device).unserving = unserve;
     }
+
+    /// Test seam: with `false`, a surface gets the window's size as it is, so
+    /// that it refuses one larger than the device's largest texture.
+    #[doc(hidden)]
+    pub fn __debug_fit_windows(&self, fit: bool) {
+        lock(&self.0.device).unfitted = !fit;
+    }
+
+    /// The size of the surface and frame of a window of `size`: both sides
+    /// shrink by the same factor until `device` has textures that large.
+    pub(super) fn fit_window(&self, device: &wgpu::Device, size: (u32, u32)) -> (u32, u32) {
+        if lock(&self.0.device).unfitted {
+            return size;
+        }
+        let largest = device.limits().max_texture_dimension_2d;
+        crate::types::clamped_physical_size(size.0.into(), size.1.into(), 1.0, largest)
+    }
 }
 
 /// What a window keeps across devices.
@@ -559,7 +580,10 @@ impl<W> SurfaceRenderer<'_, W> {
             .surface
             .as_ref()
             .ok_or_else(|| MikuiError::initialization("create_surface failed"))?;
-        let (config, mut frame) = super::surface_frame(&present, surface, &self.kept)?;
+        let size = self
+            .application
+            .fit_window(&present.gpu.device, self.kept.size);
+        let (config, mut frame) = super::surface_frame(&present, surface, &self.kept, size)?;
         self.kept.apply(&mut frame);
         self.kept.transparent = frame.transparent;
         self.kept.sample_count = frame.sample_count;
