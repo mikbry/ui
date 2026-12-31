@@ -277,6 +277,14 @@ jobs:
             cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
             cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
           done
+      # What a program gets by default on macOS: `mikui::run` in the AppKit
+      # window. A test leg builds winit beside it.
+      - name: Check the bridge with the AppKit window without winit (#1444)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p mikui --no-default-features --features wgpu,slug --all-targets -- -D warnings
+          cargo test --locked -p mikui --no-default-features --features wgpu,slug
       # #302: the shaping adapter stays feature isolated; check its own
       # targets explicitly rather than enabling it in renderer defaults.
       - run: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
