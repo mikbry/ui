@@ -940,6 +940,8 @@ export function collectSources() {
         }
         rust['Canvas link clipping'] = excerpt('crates/web/src/canvas/link_clip.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
         rust['Button colors'] = fn('crates/style/src/button.rs', 'colors');
+        rust['Button color mapping'] = excerpt('crates/style/src/button.rs', /^fn themed\(/, /^\/\/\/ The colours of a button, or with/, -2);
+        rust['Generated link values'] = excerpt('crates/style/src/measured/shadcn_nova/button_link.rs');
         rust['Button sizing'] = excerpt('crates/style/src/button.rs', /^pub struct ButtonMetrics/, /^pub fn sized/, -2);
         rust['Link semantics'] = fn('crates/core/src/components/view_input.rs', 'link_view');
         rust['Native canvas links'] = excerpt('crates/web/src/canvas_links.rs');

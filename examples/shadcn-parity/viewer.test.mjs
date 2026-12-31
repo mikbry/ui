@@ -342,7 +342,12 @@ test('Pagination maps each row to its production links, field and upstream templ
     assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|size|style)\(/);
     assert.equal(sources[rust['Pagination parts']].path, 'crates/core/src/components/pagination/links.rs');
     assert.match(sources[rust['Headless links']].code, /struct Destination/);
-    assert.match(sources[rust['Button colors']].code, /"outline" if dark/);
+    // An outline link's colours in dark: the variant, its measured module, the value.
+    assert.match(sources[rust['Button colors']].code, /measured_colors!\(measured_link, variant, dark\)/);
+    assert.match(sources[rust['Button color mapping']].code, /"outline" => Variant::Outline/);
+    assert.match(sources[rust['Button color mapping']].code, /themed\(\$measured::root_fill\(/);
+    assert.equal(sources[rust['Generated link values']].path, 'crates/style/src/measured/shadcn_nova/button_link.rs');
+    assert.match(sources[rust['Generated link values']].code, /fn root_fill[\s\S]*?\(Variant::Outline, false, false\) => Paint::Themed \{[^}]*dark: Color::/);
     assert.equal(sources[rust['Pagination recipe']].path, 'crates/style/src/pagination.rs');
     assert.ok(sources[ref.Example].path.endsWith('/examples/pagination-' + id + '.tsx'));
     assert.match(sources[ref.Component].code, /aria-current/);
