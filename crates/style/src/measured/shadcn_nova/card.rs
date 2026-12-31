@@ -1,7 +1,7 @@
 //! Generated from the measured card of shadcn-nova; do not edit.
 //! Source: shadcn-nova/card.json, sha256 5b6237c4a94194b1589b325b7030b8ab06bedba8cba50e5e663e1e33b18a935b
 
-use crate::element::{Edges, Paint, Radii, Radius, Shadow};
+use crate::element::{Corners, Edges, Paint, Radius, Shadow};
 use crate::recipe::{Color, Token};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub const CONTENT_PADDING_SCALE: Edges = Edges {
     left: 1.0,
 };
 
-pub const COVER_RADII: Radii = Radii {
+pub const COVER_RADIUS: Corners = Corners {
     top_left: Radius::Px(14.0),
     top_right: Radius::Px(14.0),
     bottom_right: Radius::Px(0.0),
@@ -42,7 +42,7 @@ pub const FOOTER_PADDING_SCALE: Edges = Edges {
     left: 1.0,
 };
 
-pub const FOOTER_BORDER_WIDTHS: Edges = Edges {
+pub const FOOTER_BORDER_WIDTH: Edges = Edges {
     top: 1.0,
     right: 0.0,
     bottom: 0.0,
@@ -54,7 +54,7 @@ pub const FOOTER_BORDER_COLOR: Paint = Paint::Themed {
     dark: Color::Token(Token::Border),
 };
 
-pub const FOOTER_RADII: Radii = Radii {
+pub const FOOTER_RADIUS: Corners = Corners {
     top_left: Radius::Px(0.0),
     top_right: Radius::Px(0.0),
     bottom_right: Radius::Px(14.0),
@@ -76,7 +76,7 @@ pub const HEADER_PADDING_SCALE: Edges = Edges {
 
 pub const HEADER_GAP: f32 = 4.0;
 
-pub const HEADER_RADII: Radii = Radii {
+pub const HEADER_RADIUS: Corners = Corners {
     top_left: Radius::Px(14.0),
     top_right: Radius::Px(14.0),
     bottom_right: Radius::Px(0.0),

@@ -230,7 +230,7 @@ impl HoverCard {
                 if matches!(draft.get(control).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled) {
                     attributes.push(("tabindex", "0".into()));
                 }
-                draft.set_presentation(control, ElementAttributes(attributes));
+                super::button::set_owner_attributes(draft, control, attributes);
                 let panel = draft.push_view(root, format!("hidden {}", style.panel))?;
                 let trigger_name = match &draft.get(control).expect("just lowered").kind {
                     NodeKind::Button(props) => props.details.as_ref()

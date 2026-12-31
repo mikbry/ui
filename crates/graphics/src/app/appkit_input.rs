@@ -564,7 +564,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 }
             }
             text_caret(
-                hit.rect,
+                hit,
                 &style,
                 app.text_system.as_ref(),
                 app.text_field_font_id(),

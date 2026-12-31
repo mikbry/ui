@@ -1,10 +1,9 @@
 // What a part is told in another form than one value for a whole box or a
-// fixed length: corners and borders that are not all equal, and lengths that
+// fixed length: the colour of borders that are not all equal, and lengths that
 // follow a variable (lengths.mjs). The helpers of the generator come in `kit`.
 import { isDeepStrictEqual } from 'node:util';
 
 const sides = ['top', 'right', 'bottom', 'left'];
-const corners = ['top_left', 'top_right', 'bottom_right', 'bottom_left'];
 // The concepts that can say a multiple of a variable.
 const scaled = ['PADDING', 'GAP'];
 
@@ -16,14 +15,9 @@ export function shape(where, name, concept, cells, lengths, kit) {
   const { literal, float, fail, meaning } = kit;
   const differ = values => values.some(value => !isDeepStrictEqual(meaning(value), meaning(values[0])));
   const unequal = () => cells.some(cell => differ(sides.map(side => widthOf(cell, side))));
-  if (name === 'RADIUS' && cells.some(cell => differ(concept.from.map(property => cell.style[property])))) {
-    const say = (w, values) => literal('Radii', corners.map((corner, i) => [corner, concept.say(w, [values[i]])]));
-    return { label: 'RADII', concept: { from: concept.from, type: 'Radii', say } };
-  }
-  if (name === 'BORDER_WIDTH' && unequal()) {
-    return { label: 'BORDER_WIDTHS', concept: kit.edges(concept.from) };
-  }
-  if (name === 'BORDER_COLOR' && cells.every(cell => widthOf(cell, 'top') !== undefined) && unequal()) {
+  // A part whose spec leaves its border's colour out has none to say.
+  const known = property => cells.every(cell => cell.style[property] !== undefined);
+  if (name === 'BORDER_COLOR' && [...concept.from, 'border-top-width'].every(known) && unequal()) {
     // The colour of the sides that have a width. A cell without any takes it
     // from the sides that have one in other cells.
     const drawn = cell => sides.map(side => (widthOf(cell, side) ?? '0px') !== '0px');

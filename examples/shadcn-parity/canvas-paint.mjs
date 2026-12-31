@@ -25,15 +25,32 @@ export function compositeCanvasBackdrop(data, format, canvas) {
 // The canvas pane's module, as a page expression.
 export const CANVAS_API = "await import('./pkg-canvas/shadcn_parity.js')";
 
+// Runs in the page: waits until `running` says no, one `frame` at a time. A busy
+// machine can leave the page without a frame for longer than `ms`, which says
+// nothing about the canvas: only enough frames as well show that it never stops.
+export async function untilStill(running, frame, { ms = 10000, frames = 60, now = () => performance.now() } = {}) {
+  const start = now();
+  let last = start, longest = 0;
+  for (let count = 1; ; count++) {
+    await frame();
+    const time = now();
+    longest = Math.max(longest, time - last);
+    last = time;
+    if (!running()) return;
+    if (time - start > ms && count >= frames) {
+      throw new Error(`the canvas never stops moving: ${count} frames in ${Math.round(time - start)} ms, the longest ${Math.round(longest)} ms`);
+    }
+  }
+}
+
 // Evaluated in the canvas page: resolves once every transition has ended, by the
 // canvas's own clock, and what it ended on is drawn.
 export const CANVAS_STILL = `(async () => {
   const api = ${CANVAS_API};
-  const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-  await frames();
-  for (const end = performance.now() + 10000; api.debug_motion_running?.(); await frames()) {
-    if (performance.now() > end) throw new Error('the canvas never stops moving');
-  }
+  const frame = () => new Promise(done => requestAnimationFrame(done));
+  await frame();
+  await (${untilStill})(() => api.debug_motion_running?.(), frame);
+  await frame();
 })()`;
 
 export const CANVAS_BACKDROP = `window.compositeCanvasBackdrop = ${compositeCanvasBackdrop}`;

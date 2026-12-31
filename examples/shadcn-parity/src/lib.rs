@@ -42,6 +42,10 @@ mod viewer_bubble;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_button;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_button_examples;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_button_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_calendar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_card;
@@ -1423,7 +1427,16 @@ mod web {
             if id == "combobox" {
                 super::viewer_browser_widths::publish(&document)?;
             }
-            let app = mikui_web::Mikui::new()?.child(super::viewer::scene(&id));
+            let app = mikui_web::Mikui::new()?;
+            let app = if id == "button-specimens" {
+                // These specimens lower a type of their own.
+                let core = mikui_core::components::Mikui::new()
+                    .register::<super::viewer_button_specimens::Marked>()
+                    .child(super::viewer::scene(&id));
+                mikui_web::Mikui::from_core(core)?
+            } else {
+                app.child(super::viewer::scene(&id))
+            };
             if id == "select" {
                 // The Align Item switch changes a mounted Select.
                 super::viewer_select::host::keep(app.mount()?);
@@ -1435,8 +1448,6 @@ mod web {
                 "bubble" | "drawer" | "marker" | "questionnaire"
             ) {
                 super::viewer_toast::mount()?;
-            } else if id == "button" {
-                super::viewer_button::mount_group_menu()?;
             } else if id == "attachment" {
                 super::viewer_attachment::mount_preview()?;
             } else if id == "command" {
@@ -1465,6 +1476,8 @@ mod web {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
                 super::viewer_slider_specimens::mount(true)?;
+            } else if id == "button-specimens" {
+                super::viewer_button_specimens::mount()?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
@@ -1598,7 +1611,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("switch-specimens" | "select-specimens" | "select-placed")
+        Some("button-specimens" | "switch-specimens" | "select-specimens" | "select-placed")
     ) {
         theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
     }
@@ -1607,17 +1620,22 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("select-specimens" | "select-placed")
+        Some("button-specimens" | "select-specimens" | "select-placed")
     ) {
         let catalog = match value {
             Some("dark") => mikui_style::ColorTokens::dark(),
             _ => mikui_style::ColorTokens::light(),
         };
-        // A popover has the card's colours.
-        theme.tokens.popover_colors = Some((
-            catalog.card.to_srgb().into(),
-            catalog.card_foreground.to_srgb().into(),
-        ));
+        if viewer::selected().as_deref() == Some("button-specimens") {
+            // An outline Button's dark border and fill.
+            theme.tokens.input = catalog.input.to_srgb().into();
+        } else {
+            // A popover has the card's colours.
+            theme.tokens.popover_colors = Some((
+                catalog.card.to_srgb().into(),
+                catalog.card_foreground.to_srgb().into(),
+            ));
+        }
         theme.tokens.border = catalog.border.to_srgb().into();
     }
     // The parity pane owns an opaque page. Keep opacity on the Card
@@ -2237,6 +2255,42 @@ mod canvas_demo {
         })
     }
 
+    /// Every Button, top to bottom.
+    #[wasm_bindgen]
+    pub fn debug_buttons() -> String {
+        serde_json::Value::Array(buttons_top_to_bottom().unwrap_or_default()).to_string()
+    }
+
+    fn buttons_top_to_bottom() -> Option<Vec<serde_json::Value>> {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let mut buttons = slot.as_ref()?.debug_painted_buttons();
+            buttons.sort_by(|a, b| {
+                a["box"][1]
+                    .as_f64()
+                    .partial_cmp(&b["box"][1].as_f64())
+                    .unwrap()
+            });
+            Some(buttons)
+        })
+    }
+
+    /// Each Button of the specimens shown, top to bottom, named by its axes.
+    #[wasm_bindgen]
+    pub fn debug_painted_buttons() -> String {
+        let Some(buttons) = buttons_top_to_bottom() else {
+            return "null".into();
+        };
+        let names = super::viewer_button_specimens::shown_names();
+        if names.len() != buttons.len() {
+            return "null".into();
+        }
+        let named = buttons.into_iter().zip(names).map(|(mut button, name)| {
+            button["props"] = serde_json::json!({"id": name, "disabled": button["disabled"]});
+            button
+        });
+        serde_json::Value::Array(named.collect()).to_string()
+    }
+
     /// Each view with the class `class`, as `debug_painted_shapes` reports a
     /// node, with the control inside it.
     #[wasm_bindgen]
@@ -2438,7 +2492,7 @@ mod canvas_demo {
         })
     }
 
-    /// The Button fixture exposes the menu hit geometry to the CDP checks.
+    /// Attached menu hit geometry, for the CDP checks.
     #[wasm_bindgen]
     pub fn debug_dropdown() -> String {
         CANVAS_HANDLE.with_borrow(|slot| {
@@ -2733,7 +2787,9 @@ mod canvas_demo {
                 query_param("checkboxGeometry").as_deref() != Some("legacy"),
             )
         };
-        let mut core = mikui_core::components::Mikui::new().child(root);
+        let mut core = mikui_core::components::Mikui::new()
+            .register::<super::viewer_button_specimens::Marked>()
+            .child(root);
         if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
             use super::viewer_browser_widths::{apply, measure};
             apply(core.tree_mut(), measure(&document)?);
@@ -2862,14 +2918,6 @@ mod canvas_demo {
             )
             .map_err(JsValue::from_str)?;
         }
-        let group_trigger = if selected.as_deref() == Some("button") {
-            Some(
-                super::viewer_button::canvas_group_menu_trigger(&core)
-                    .ok_or_else(|| JsValue::from_str("More Options trigger is unavailable"))?,
-            )
-        } else {
-            None
-        };
         let avatar_menu = if selected.as_deref() == Some("avatar") {
             Some(
                 super::viewer_avatar::canvas_menu_trigger(&core)
@@ -2956,9 +3004,6 @@ mod canvas_demo {
             handle
                 .attach_dropdown(menu)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        }
-        if let Some(trigger) = group_trigger {
-            super::viewer_button::canvas_group_menu(&handle, trigger)?;
         }
         CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
 

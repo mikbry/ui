@@ -78,7 +78,8 @@ async function checkActions(send, evaluate) {
   await click(0);
   for (const i of [2, 3, 4, 5, 6]) {
     await key('Tab', 9);
-    assert(await evaluate(`buttons[${i}].matches(':focus-visible') && css(buttons[${i}]).zIndex === '1'`), `focus ${i}`);
+    assert(await evaluate(`buttons[${i}].matches(':focus-visible') && Number(css(buttons[${i}]).zIndex) > 0 &&
+      buttons.every((b, n) => n === ${i} || css(b).zIndex === 'auto')`), `focus ${i}`);
     if (i === 2) await key('Enter', 13);
     if (i === 3) await key('Space', 32);
   }

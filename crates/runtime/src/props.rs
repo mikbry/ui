@@ -124,6 +124,9 @@ pub struct ButtonDetails {
     pub end_text: Option<String>,
     pub leading_icon: Option<crate::IconDocument>,
     pub trailing_icon: Option<crate::IconDocument>,
+    /// The icons leave the padding of their side as a text Button has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_text_padding: bool,
     /// Where to draw the busy indicator. Activation uses the element's disabled flag.
     pub loading: Option<ButtonIconPosition>,
     pub href: Option<String>,
@@ -142,6 +145,17 @@ impl ButtonDetails {
 
     pub fn has_end(&self) -> bool {
         self.trailing_icon.is_some() || self.loading == Some(ButtonIconPosition::End)
+    }
+
+    /// Whether the start takes the smaller padding of an adorned side.
+    pub fn tightens_start(&self) -> bool {
+        self.has_start()
+            && (!self.keep_text_padding || self.loading == Some(ButtonIconPosition::Start))
+    }
+
+    /// Whether the end takes the smaller padding of an adorned side.
+    pub fn tightens_end(&self) -> bool {
+        self.has_end() && (!self.keep_text_padding || self.loading == Some(ButtonIconPosition::End))
     }
 }
 

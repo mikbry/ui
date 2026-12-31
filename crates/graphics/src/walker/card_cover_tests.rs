@@ -6,7 +6,7 @@ use mikui_core::components::{
     AspectRatio, Avatar, Card, CardContent, Image, Item, ItemMedia, Mikui, Text, View,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextVariant};
-use mikui_style::measured::shadcn_nova::card::COVER_RADII;
+use mikui_style::measured::shadcn_nova::card::COVER_RADIUS;
 use mikui_text::BitmapTextSystem;
 
 use super::{walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput};
@@ -48,10 +48,10 @@ fn cover_radii() -> CornerRadii {
         Radius::Full => panic!("a measured cover is not fully round"),
     };
     CornerRadii {
-        top_left: px(COVER_RADII.top_left),
-        top_right: px(COVER_RADII.top_right),
-        bottom_right: px(COVER_RADII.bottom_right),
-        bottom_left: px(COVER_RADII.bottom_left),
+        top_left: px(COVER_RADIUS.top_left),
+        top_right: px(COVER_RADIUS.top_right),
+        bottom_right: px(COVER_RADIUS.bottom_right),
+        bottom_left: px(COVER_RADIUS.bottom_left),
     }
 }
 

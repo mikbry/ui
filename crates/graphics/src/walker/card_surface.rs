@@ -3,7 +3,7 @@
 
 use mikui_runtime::{AppTree, Node, NodeKind};
 use mikui_style::element::Radius;
-use mikui_style::measured::shadcn_nova::card::{COVER_RADII, ROOT_SHADOWS};
+use mikui_style::measured::shadcn_nova::card::{COVER_RADIUS, ROOT_SHADOWS};
 
 use super::{preformatted, resolve_card_colors, WgpuRenderCtx};
 use crate::components::card_border;
@@ -144,10 +144,10 @@ pub(super) fn round_cover(scene: &mut Scene, tree: &AppTree, image: &Node) {
             Radius::Full => placed.rect.size.width.min(placed.rect.size.height) / 2.0,
         };
         placed.corner_radii = CornerRadii {
-            top_left: px(COVER_RADII.top_left),
-            top_right: px(COVER_RADII.top_right),
-            bottom_right: px(COVER_RADII.bottom_right),
-            bottom_left: px(COVER_RADII.bottom_left),
+            top_left: px(COVER_RADIUS.top_left),
+            top_right: px(COVER_RADIUS.top_right),
+            bottom_right: px(COVER_RADIUS.bottom_right),
+            bottom_left: px(COVER_RADIUS.bottom_left),
         };
     }
 }

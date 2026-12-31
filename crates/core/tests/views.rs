@@ -19,6 +19,7 @@ use mikui_core::components::{
 use mikui_core::layout::Direction;
 use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken, WindowId};
 use mikui_core::state::{State, StateError, Task, TaskError};
+use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 
 type Count = Rc<Cell<usize>>;
@@ -1462,4 +1463,36 @@ fn a_part_under_a_direction_provider_runs_alone_in_the_same_direction() {
     );
     use Direction::{Ltr, Rtl};
     assert_eq!(*probed.borrow(), [Rtl, Rtl, Ltr, Ltr]);
+}
+
+#[test]
+fn a_run_that_makes_a_button_valid_takes_the_attribute_off() {
+    let app = Application::new();
+    let bad = app.state(true);
+    let app = app.window(Window::new().view(move |_| {
+        let button = Button::new("Save").invalid(bad.get());
+        View::new().child(button)
+    }));
+    let says = |window: &mut RunningWindow| {
+        let id = nodes(window)
+            .into_iter()
+            .find(|&id| matches!(window.tree.get(id).expect("live").kind, NodeKind::Button(_)))
+            .expect("the button");
+        let attributes = window.tree.presentation::<ElementAttributes>(id);
+        attributes.is_some_and(|all| all.0.iter().any(|(name, _)| *name == "aria-invalid"))
+    };
+    let check = move |cx: &mut EventContext<'_>, want: bool, then: Option<bool>| {
+        assert_eq!(says(window(cx, 0)), want);
+        if let Some(then) = then {
+            bad.set(then);
+        }
+    };
+    drive(
+        app,
+        vec![
+            step(move |cx| check(cx, true, Some(false))),
+            step(move |cx| check(cx, false, Some(true))),
+            step(move |cx| check(cx, true, None)),
+        ],
+    );
 }

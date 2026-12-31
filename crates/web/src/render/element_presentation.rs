@@ -393,7 +393,8 @@ fn refresh_button_feedback(
         ButtonIconPosition::Start => "inline-start",
         ButtonIconPosition::End => "inline-end",
     };
-    let Some(old) = button.query_selector(&format!(":scope > [data-icon='{side}']"))? else {
+    let selector = format!(":scope > [data-icon='{side}'], :scope > [data-button-icon='{side}']");
+    let Some(old) = button.query_selector(&selector)? else {
         return Ok(());
     };
     let Some(NodeKind::Button(props)) = tree.get(id).map(|node| &node.kind) else {
@@ -408,6 +409,7 @@ fn refresh_button_feedback(
     let size = mikui_style::button::sized(
         details.size.map(mikui_runtime::ButtonSize::as_str),
         details.has_adornments(),
+        details.href.is_some(),
     )
     .map_or(0, |metrics| metrics.icon);
     let staged = document.create_element("span")?;

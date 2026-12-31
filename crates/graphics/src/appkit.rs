@@ -520,9 +520,9 @@ impl<'window> AppKitTextWindow<'window> {
             width,
             WgpuTheme::default().input_for_viewport(true, width),
         );
-        let rect = hits.iter().find(|hit| hit.node == node)?.rect;
+        let hit = hits.iter().find(|hit| hit.node == node)?;
         Some(text_caret(
-            rect,
+            hit,
             &style,
             self.text.as_ref(),
             self.font,
@@ -740,7 +740,7 @@ fn tab_target(mut fields: impl Iterator<Item = NodeId>, current: Option<NodeId>)
 }
 
 pub(crate) fn text_caret(
-    rect: crate::Rect,
+    hit: &HitTestEntry,
     style: &crate::theme::InputStyle,
     text: &dyn mikui_text::TextSystem,
     font: FontId,
@@ -748,7 +748,7 @@ pub(crate) fn text_caret(
     zoom: f64,
     device_pixel_ratio: Option<f32>,
 ) -> AppKitTextCaret {
-    let rect = field_text_rect(rect, style, text, font, device_pixel_ratio);
+    let rect = field_text_rect(hit.value_box(), style, text, font, device_pixel_ratio);
     let line = EditorLine::measure(text, edit.text(), font, &style.text_style);
     let base = style.text_style.base_direction;
     let left = line_left(rect, line.width(), base);

@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
-import { CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { sameColour, sameLines, trackMessagePaint, untilStill } from './canvas-paint.mjs';
+import { BUTTON_MIX, BUTTON_MIX_SLICES, CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
 
@@ -105,6 +105,34 @@ test('every viewer comparison check is in one group, each group is an entry, and
   assert.equal(comparisonGroup([]), null);
   for (const group of COMPARISON_GROUPS) assert.equal(comparisonGroup([group]), group);
   for (const args of [['all'], COMPARISON_GROUPS]) assert.throws(() => comparisonGroup(args), JSON.stringify(args));
+});
+
+test('every part of the motion check is in one entry', () => {
+  const source = readFileSync(join(here, 'verify-motion.mjs'), 'utf8');
+  const parts = /^const PARTS = \{\n([\s\S]*?)^\};/m.exec(source)[1];
+  const names = [...parts.matchAll(/^  '?([\w-]+)'?(?::|,$)/gm)].map(match => match[1]);
+  // A part is in one entry whole, or in all its slices, each in one.
+  const slices = {};
+  for (const listed of Object.values(MOTION_PARTS).flat()) {
+    const [name, slice] = listed.split(':');
+    (slices[name] ??= []).push(slice ?? 'whole');
+  }
+  assert.deepEqual(Object.keys(slices).sort(), names.sort());
+  for (const [name, found] of Object.entries(slices)) {
+    const whole = found[0] === 'whole';
+    assert.deepEqual(found.sort(), whole ? ['whole'] : found.map((_, i) => `${i + 1}/${found.length}`), name);
+    if (!whole) assert.match(source, new RegExp(`^  '?${name}'?: slice =>`, 'm'), `${name} takes no slice`);
+  }
+  const entries = CHECKS.filter(entry => entry.script === 'verify-motion.mjs');
+  assert.deepEqual(entries.map(entry => [entry.name, entry.args]), Object.entries(MOTION_PARTS));
+});
+
+test('the Buttons in a Field and in groups are compared in every theme and direction', () => {
+  const entries = CHECKS.filter(entry => entry.script === 'verify-button-mix.mjs');
+  assert.deepEqual(entries.map(entry => entry.args), BUTTON_MIX.flatMap(mix =>
+    Array.from({ length: BUTTON_MIX_SLICES }, (_, i) => [...mix, `${i + 1}/${BUTTON_MIX_SLICES}`])));
+  assert.deepEqual(BUTTON_MIX.map(args => args.join(' ')).sort(), ['dark ltr', 'dark rtl', 'light ltr', 'light rtl']);
+  for (const { env } of entries) assert.ok(ENVIRONMENTS[env].browser.CHROME_EXTRA_ARGS.includes('primaryHoverType=2'), env);
 });
 
 test('the message scroller refuses what would check nothing', () => {
@@ -323,4 +351,27 @@ test('a time budget ends the run with its summary, whatever hangs', () => {
   assert.doesNotMatch(done.stdout, /late ran/);
   assert.match(done.stdout, /0 of 2 checks passed\./);
   assert.equal(run([fake('late')], ['--budget-minutes', 'x']).status, 2);
+});
+
+test('the wait for a still canvas tells a busy machine from a canvas that never stops', async () => {
+  // Each frame takes the next of `times`, the last one for ever.
+  const page = times => {
+    let time = 0, count = 0;
+    return {
+      now: () => time,
+      frame: async () => { time += times[Math.min(count++, times.length - 1)]; },
+      frames: () => count,
+    };
+  };
+  // One frame of 12 s, then the move ends.
+  const busy = page([16, 12000, 16]);
+  await untilStill(() => busy.frames() < 4, busy.frame, { now: busy.now });
+  assert.equal(busy.frames(), 4);
+  // Frames keep coming and it still moves.
+  const stuck = page([16]);
+  await assert.rejects(untilStill(() => true, stuck.frame, { now: stuck.now }),
+    /never stops moving: 626 frames in 10016 ms, the longest 16 ms/);
+  // The same on a slow machine, which needs the frames as well as the time.
+  const slow = page([1000]);
+  await assert.rejects(untilStill(() => true, slow.frame, { now: slow.now }), /60 frames in 60000 ms/);
 });

@@ -1747,6 +1747,7 @@ fn natural_width(
                 .measure_text_field_leaf(tree, node.id, &f.value, &f.placeholder, &node.resolved)
                 .size
                 .width
+                - measure.joined_border(tree, id, viewport_width)
         }
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
         NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
@@ -2514,6 +2515,7 @@ fn button_layout_size(
         size.width =
             (size.width + content + end.gap as f32 - end.padding_reduction as f32).max(0.0);
     }
+    size.width -= measure.joined_border(tree, node.id, viewport_width);
     size
 }
 
@@ -2926,7 +2928,7 @@ fn layout_container(
 
     // Fit connected controls, including wrapped controls, on the cross
     // axis. A separator spans what the controls take and does not set it.
-    if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
+    if is_button_group(node) {
         let vertical = dir == Direction::Column;
         let cross = children
             .iter()
@@ -2936,9 +2938,9 @@ fn layout_container(
                     Some(NodeKind::Button(_) | NodeKind::View(_))
                 )
             })
-            .map(|(_, _, child)| {
+            .map(|(id, _, child)| {
                 if vertical {
-                    child.size.width
+                    member_width(tree, *id, child)
                 } else {
                     child.size.height
                 }
@@ -2949,7 +2951,10 @@ fn layout_container(
                 box_width = cross + horizontal_padding;
             }
         } else {
-            content_height = cross;
+            // A height from outside, as an outer group gives, reaches the
+            // controls too.
+            content_height =
+                definite_target.map_or(cross, |height| (height - vertical_padding).max(cross));
             if style.width.is_none() && !partial_share(style) {
                 box_width = children
                     .iter()
@@ -2961,12 +2966,20 @@ fn layout_container(
         for (id, origin, child) in &mut children {
             if vertical {
                 origin.x = 0.0;
-                child.size.width = (box_width - horizontal_padding).max(0.0);
+                // An inner group keeps its own width.
+                if !tree.get(*id).is_some_and(is_button_group) {
+                    child.size.width = (box_width - horizontal_padding).max(0.0);
+                }
             } else {
                 origin.y = 0.0;
+                // As in CSS, a Button with a size keeps its own height.
                 let node = tree.get(*id).expect("visible child must exist");
-                child.size.height = cross.min(separator_cap(node, viewport_width, measure));
+                if !has_size(node) {
+                    child.size.height =
+                        content_height.min(separator_cap(node, viewport_width, measure));
+                }
             }
+            fill_trigger(tree, *id, child, vertical);
         }
     }
 
@@ -2983,7 +2996,7 @@ fn layout_container(
     // columns: its vertical separators follow. The lines of a wrapping row and
     // a button group have set theirs, and a column passed its height down.
     let inner_height = (own_height - vertical_padding).max(0.0);
-    let in_group = matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some());
+    let in_group = is_button_group(node);
     // An attachment wraps without `flex-wrap`: its lines keep their place.
     let wraps = matches!(node.class.conversation(), Some(Slot::Attachment(..)));
     for (id, origin, computed) in &mut children {
@@ -3033,6 +3046,56 @@ fn layout_container(
         text_wrap_width: None,
         custom_content_offset: custom_insets.map(|_| content_offset),
     }
+}
+
+fn is_button_group(node: &Node) -> bool {
+    matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some())
+}
+
+/// A View member that is no group, such as a popup around its trigger.
+fn is_wrapper(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::View(_)) && !is_button_group(node))
+}
+
+/// The width a member asks of a vertical group. A wrapper asks for its
+/// Button's, not for all the room it was offered.
+fn member_width(tree: &AppTree, id: NodeId, computed: &ComputedNode) -> f32 {
+    computed
+        .children
+        .iter()
+        .filter(|(child, _, _)| {
+            is_wrapper(tree, id)
+                && matches!(tree.get(*child).map(|n| &n.kind), Some(NodeKind::Button(_)))
+        })
+        .map(|(_, _, child)| child.size.width)
+        .reduce(f32::max)
+        .unwrap_or(computed.size.width)
+}
+
+/// A wrapper's Button takes the wrapper's place as a direct Button does.
+fn fill_trigger(tree: &AppTree, member: NodeId, computed: &mut ComputedNode, vertical: bool) {
+    if !is_wrapper(tree, member) {
+        return;
+    }
+    let size = computed.size;
+    for (id, origin, child) in &mut computed.children {
+        let Some(node) = tree.get(*id) else { continue };
+        if !matches!(node.kind, NodeKind::Button(_)) {
+            continue;
+        }
+        if vertical {
+            origin.x = 0.0;
+            child.size.width = size.width;
+        } else if !has_size(node) {
+            child.size.height = size.height;
+        }
+    }
+}
+
+fn has_size(node: &Node) -> bool {
+    matches!(&node.kind, NodeKind::Button(button)
+        if button.details.as_ref().is_some_and(|details| details.size.is_some()))
 }
 
 /// Place the [`geometry::Along`] children against the parent's finished box,

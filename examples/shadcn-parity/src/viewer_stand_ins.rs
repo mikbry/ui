@@ -276,7 +276,6 @@ type Written = (
 
 const WRITTEN: &[Written] = &[
     ("attachment/trigger", "Dialog", WEBGPU, "viewer_attachment", ".attach_browser_dialog("),
-    ("button/button-group", "Button Group around three groups", BOTH, "viewer_button", "fn grouped() -> View"),
     ("code-block/chat", "Message", BOTH, "viewer_code_block", r#".child(question("How do I stream a response?"))"#),
     ("code-block/markdown", "Message with Markdown", BOTH, "viewer_code_block", r#".child(words("Wrap the value"#),
     ("code-block/trace", "Trace", BOTH, "viewer_code_block", r#"Collapsible::new("Ran node --version")"#),
