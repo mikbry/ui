@@ -28,6 +28,8 @@ impl WgpuApp {
             self.left_press = LeftPress::Cancelled;
         }
         self.pointer.cancel();
+        #[cfg(native_shell)]
+        self.refuse_tap();
         self.armed_node = None;
         self.key_pressed_button = None;
         self.scroll_drag = None;
