@@ -140,12 +140,18 @@ export function listFaults(text, expected) {
 }
 
 /** A finished file must be the code that the viewer runs. */
-export function runFaults({ component, name, path }, viewer) {
+export function runFaults({ key, component, name, path }, viewer) {
   const text = mask(viewer);
+  const id = key.slice(key.indexOf('/') + 1);
   const file = `${SOURCES}viewer_${component}.rs`;
   const faults = [];
   if (!new RegExp(`\\bmod\\s+${name}\\s*;`).test(text)) faults.push(`${file} has no \`mod ${name};\`, so ${path} is not what runs`);
   if (new RegExp(`\\bfn\\s+${name}\\s*[(<]`).test(text)) faults.push(`${file} defines its own \`fn ${name}\`, so ${path} is not what runs`);
+  if (!new RegExp(`\\buse\\s+${name}\\s*::\\s*${name}\\s*;`).test(text)) faults.push(`${file} has no \`use ${name}::${name};\`, so ${path} is not what runs`);
+  // The id is a literal, which `text` has blanked: take the calls that `text` has too.
+  const calls = [...viewer.matchAll(/\.sample\(\s*"([\w-]+)",\s*(\w+)\(/g)].filter(call => text.startsWith('.sample(', call.index));
+  const called = calls.filter(call => call[1] === id).map(call => call[2]);
+  if (called.join() !== name) faults.push(`${file}: the row \`${id}\` calls ${called.join(', ') || 'nothing'}, not \`${name}()\`, so ${path} is not what runs`);
   return faults;
 }
 

@@ -114,10 +114,28 @@ test('the list: too long, too short, unsorted or not a list', () => {
 });
 
 test('a finished file is the one that the viewer runs', () => {
-  const found = { component: 'bubble', name: 'demo', path: 'viewer_bubble/demo.rs' };
-  assert.deepEqual(runFaults(found, 'mod demo;\nuse demo::demo;\nfn demo_two() {}'), []);
-  assert.match(runFaults(found, '// mod demo;').join(), /has no `mod demo;`/);
-  assert.match(runFaults(found, 'mod demo;\nfn demo() -> View {}').join(), /defines its own `fn demo`/);
+  const found = { key: 'bubble/demo', component: 'bubble', name: 'demo', path: 'viewer_bubble/demo.rs' };
+  const viewer = `mod demo;
+mod group;
+use demo::demo;
+use group::group;
+fn demo_two() {}
+fn examples() -> View {
+    Rows::new("").sample("demo", demo()).sample("group", group()).finish()
+}`;
+  const run = (from, to) => {
+    assert.ok(viewer.includes(from));
+    return runFaults(found, viewer.replace(from, to)).join();
+  };
+  assert.deepEqual(runFaults(found, viewer), []);
+  assert.equal(run('use demo::demo;', 'pub(super) use demo::demo;'), '');
+  assert.match(run('mod demo;', '// mod demo;'), /has no `mod demo;`/);
+  assert.match(run('fn demo_two() {}', 'fn demo() -> View {}'), /defines its own `fn demo`/);
+  assert.match(run('use demo::demo;', 'use group::demo;'), /has no `use demo::demo;`/);
+  // Two rows with their calls swapped: each shows a file that it does not run.
+  const swapped = viewer.replace('"demo", demo()', '"demo", group()').replace('"group", group()', '"group", demo()');
+  assert.match(runFaults(found, swapped).join(), /the row `demo` calls group, not `demo\(\)`/);
+  assert.match(run('.sample("demo", demo())', '// .sample("demo", demo())\n'), /the row `demo` calls nothing/);
 });
 
 test('the list only shrinks', t => {
