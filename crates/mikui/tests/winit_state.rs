@@ -11,7 +11,7 @@
 //! that a failure.
 
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 fn main() {
@@ -19,7 +19,7 @@ fn main() {
 }
 
 #[cfg(not(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 )))]
 fn main() {
@@ -28,19 +28,19 @@ fn main() {
 
 /// The example, with the view under test.
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 #[path = "../examples/live_table.rs"]
 #[allow(dead_code)]
 mod live_table;
 
-#[cfg(all(feature = "wgpu", target_os = "macos"))]
+#[cfg(all(mikui_renderer = "graphics", target_os = "macos"))]
 #[path = "../../graphics/tests/common/visible.rs"]
 mod visible;
 
 #[cfg(all(
-    feature = "wgpu",
+    mikui_renderer = "graphics",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod cases {

@@ -39,12 +39,9 @@
 //!   `app` (backend state), `renderer` (output surface), `components`
 //!   (backend-specific projections of the contract), `high_level` (the
 //!   `Mikui` entry point), and `prelude`. Depends on [`mikui_core`] only.
-//! - **Bridge crate** (this crate) — picks **exactly one** backend at compile
-//!   time via Cargo features (`web`, `console`, or `wgpu`) and exports
-//!   `Application` and `Window` plus the shared contract. Enabling more than one primary
-//!   backend feature is a hard compile error (see ADR 0006): there is no
-//!   silent precedence, so feature unification cannot quietly swap the backend
-//!   a consumer intended.
+//! - **Bridge crate** (this crate) — runs **one** backend, chosen at compile
+//!   time from the Cargo features (see below), and exports `Application` and
+//!   `Window` plus the shared contract.
 //!
 //! Adding a new backend means copying the five-module template, depending on
 //! [`mikui_core`], implementing `Mikui::new() / .child(...) / .run()`, and
@@ -68,31 +65,42 @@
 //!
 //! [`run()`](fn@crate::run) is the short form for one view.
 //!
-//! With `--features web` the window is mounted into the DOM, with `--features
-//! console` it is drawn in the terminal, and with `--features wgpu` it is a
-//! native window. Enabling more than one of these is a compile-time error.
-//! Without any, [`Application::new`] returns a [`MikuiError`] that says what
-//! to enable. For now an application runs exactly one window.
+//! ## The renderer
+//!
+//! Cargo adds up the features of every crate in a program, so the features are
+//! read in one order:
+//!
+//! | Enabled | Renderer |
+//! |---|---|
+//! | the defaults, `wgpu` and `slug` | Graphics: a native window |
+//! | `web`, with or without `wgpu` | Web: mounted into the DOM |
+//! | `console`, with or without `wgpu` | Console: drawn in the terminal |
+//! | `web` and `console` | compile-time error |
+//! | none | [`Application::new`] returns a [`MikuiError`] |
+//!
+//! A web application writes
+//! `default-features = false, features = ["web"]`; wasm32 has no other
+//! renderer. For now an application runs exactly one window.
 //!
 //! Names that belong to one renderer are in `mikui::graphics` and
-//! `mikui::console`, each behind that renderer's feature.
+//! `mikui::console`, each behind that renderer's feature. Neither is there on
+//! wasm32.
 //!
 //! `Mikui`, `app()` and `run!` still work and are deprecated.
 
 /// Names that belong to the Graphics renderer.
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
 pub mod graphics {
     // #311: `Mikui::with_slug_font`'s parameter types, so a caller needs no
     // direct `mikui-text` dependency.
     #[cfg(feature = "slug")]
     pub use mikui_graphics::{CompositeTextSystem, FontId};
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub use mikui_graphics::sidebar::WgpuSidebar;
 }
 
 /// Names that belong to the Console renderer.
-#[cfg(feature = "console")]
+#[cfg(all(feature = "console", not(target_arch = "wasm32")))]
 pub mod console {
     pub use mikui_console::ConsoleResizable;
 }
@@ -110,80 +118,66 @@ pub use mikui_core::state::{
     Panicked, Remote, Resource, ResourceError, Scope, State, StateError, Task, TaskError,
 };
 
-// One-primary-backend invariant (see ADR 0006 "Cross-binding identity: one
-// primary backend"). The `web`, `console`, and `wgpu` features each select a
-// different `Mikui` implementation; enabling more than one is ambiguous, and
-// Cargo feature unification across a dependency graph could otherwise pick a
-// backend the consumer never intended — silently. Make every conflicting pair
-// a hard compile error instead of resolving it by hidden cfg precedence.
-//
-// Critically, the entire valid implementation below (`struct Mikui`, `impl
-// Mikui`, the prelude re-export, and the web error-translation helper) is gated
-// on `not(<any conflict>)` so that a conflicting feature set produces *only*
-// this `compile_error!` — not a wall of E0124 (duplicate `inner` field) and
-// E0308 (mismatched types) noise from two backends' bodies being compiled at
-// once. A user who enables `web` + `console` must see one clear message.
-#[cfg(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-))]
-compile_error!("mikui: enable exactly one primary backend feature: `web`, `console`, or `wgpu`");
+// `build.rs` chooses the renderer. A set of features that it refuses builds as
+// one without a renderer, so these are then the only errors.
+#[cfg(mikui_refused = "web_and_console")]
+compile_error!(concat!(
+    "mikui: the features `web` and `console` cannot both be enabled. ",
+    "In Cargo.toml write, for a web page:\n",
+    "    mikui = { version = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\", default-features = false, features = [\"web\"] }\n",
+    "or, for a terminal program:\n",
+    "    mikui = { version = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\", default-features = false, features = [\"console\"] }",
+));
+#[cfg(mikui_refused = "not_on_wasm")]
+compile_error!(concat!(
+    "mikui: on wasm32 the only renderer is `web`. In Cargo.toml write:\n",
+    "    mikui = { version = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\", default-features = false, features = [\"web\"] }",
+));
 
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
 mod application;
 // `application::run`, not `crate::run`: that would also name the `run!` macro.
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
 pub use application::{run, Application, Cx, Window};
 
-#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
-const NO_RENDERER: &str = "No mikui backend feature enabled (enable `web`, `console`, or `wgpu`)";
+#[cfg(mikui_renderer = "none")]
+const NO_RENDERER: &str = concat!(
+    "No mikui backend feature enabled. In Cargo.toml write `mikui = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"` for a window, or add `default-features = false, features = [\"web\"]` ",
+    "for a web page or `features = [\"console\"]` for a terminal program"
+);
 
 /// Cross-backend `Mikui` app.
 ///
 /// The component tree is built from the shared `mikui-core` model and dispatched
-/// to the backend selected by exactly one Cargo feature (`web`, `console`, or
-/// `wgpu`). Enabling more than one is a compile-time error; enabling none makes
-/// [`Mikui::new`] return an initialization error so library consumers get a clear
+/// to the backend that the Cargo features choose (see the crate
+/// documentation). Without one,
+/// [`Mikui::new`] returns an initialization error so library consumers get a clear
 /// message instead of a link error.
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
 #[deprecated(
     note = "use `mikui::Application` and `mikui::Window`; the font, platform host, theme toggle and retained-run settings have no replacement yet"
 )]
 pub struct Mikui {
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     inner: mikui_console::prelude::Mikui,
-    #[cfg(feature = "web")]
+    #[cfg(mikui_renderer = "web")]
     inner: mikui_web::prelude::Mikui,
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     inner: mikui_graphics::prelude::Mikui,
-    #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+    #[cfg(mikui_renderer = "none")]
     _marker: std::marker::PhantomData<()>,
 }
 
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
 #[allow(deprecated)] // the deprecated type's own methods
 impl Mikui {
     /// Create a new [`Mikui`] app for the backend selected by Cargo features.
     ///
-    /// Exactly one primary backend feature (`web`, `console`, or `wgpu`) must
-    /// be enabled; the selected backend's initialization runs here. With **no**
+    /// The chosen backend's initialization runs here. With **no**
     /// backend feature enabled this returns an [`MikuiError`]
     /// explaining what to enable, so library consumers get a clear message
     /// instead of an opaque link error.
@@ -219,7 +213,7 @@ impl Mikui {
     /// instead of panicking:
     ///
     /// ```
-    /// # #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+    /// # #[cfg(mikui_renderer = "none")]
     /// # {
     /// use mikui::prelude::*;
     ///
@@ -227,25 +221,25 @@ impl Mikui {
     /// # }
     /// ```
     pub fn new() -> Result<Self, MikuiError> {
-        #[cfg(feature = "console")]
+        #[cfg(mikui_renderer = "console")]
         {
             let inner = mikui_console::prelude::Mikui::new()?;
             Ok(Self { inner })
         }
 
-        #[cfg(feature = "web")]
+        #[cfg(mikui_renderer = "web")]
         {
             let inner = mikui_web::prelude::Mikui::new().map_err(js_value_to_mikui_error)?;
             Ok(Self { inner })
         }
 
-        #[cfg(feature = "wgpu")]
+        #[cfg(mikui_renderer = "graphics")]
         {
             let inner = mikui_graphics::prelude::Mikui::new()?;
             Ok(Self { inner })
         }
 
-        #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+        #[cfg(mikui_renderer = "none")]
         {
             Err(MikuiError::initialization(NO_RENDERER))
         }
@@ -281,13 +275,13 @@ impl Mikui {
     /// # }
     /// ```
     pub fn child(self, child: impl mikui_core::components::Component + 'static) -> Self {
-        #[cfg(any(feature = "web", feature = "console", feature = "wgpu"))]
+        #[cfg(not(mikui_renderer = "none"))]
         {
             Self {
                 inner: self.inner.child(child),
             }
         }
-        #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+        #[cfg(mikui_renderer = "none")]
         {
             let _ = child;
             self
@@ -298,13 +292,13 @@ impl Mikui {
     /// shapes of Chinese characters in fonts of the system. Only the Graphics
     /// renderer uses it.
     pub fn language(self, language: impl Into<String>) -> Self {
-        #[cfg(feature = "wgpu")]
+        #[cfg(mikui_renderer = "graphics")]
         {
             Self {
                 inner: self.inner.language(language),
             }
         }
-        #[cfg(not(feature = "wgpu"))]
+        #[cfg(not(mikui_renderer = "graphics"))]
         {
             let _ = language.into();
             self
@@ -312,7 +306,7 @@ impl Mikui {
     }
 
     /// Mount responsive navigation and main content in a native WGPU window.
-    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    #[cfg(mikui_renderer = "graphics")]
     pub fn with_sidebar(self, sidebar: graphics::WgpuSidebar) -> Self {
         Self {
             inner: self.inner.with_sidebar(sidebar),
@@ -353,23 +347,23 @@ impl Mikui {
     /// # }
     /// ```
     pub fn run(self) -> Result<(), MikuiError> {
-        #[cfg(feature = "console")]
+        #[cfg(mikui_renderer = "console")]
         {
             self.inner.run()?;
             Ok(())
         }
 
-        #[cfg(feature = "web")]
+        #[cfg(mikui_renderer = "web")]
         {
             self.inner.run().map_err(js_value_to_mikui_error)
         }
 
-        #[cfg(feature = "wgpu")]
+        #[cfg(mikui_renderer = "graphics")]
         {
             self.inner.run()
         }
 
-        #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+        #[cfg(mikui_renderer = "none")]
         {
             Err(MikuiError::generic("No mikui backend feature enabled"))
         }
@@ -379,7 +373,7 @@ impl Mikui {
     ///
     /// Unchanged frames emit no terminal bytes. Tree updates still rebuild
     /// layout. Callbacks must not write to stdout during this session.
-    #[cfg(feature = "console")]
+    #[cfg(mikui_renderer = "console")]
     pub fn run_retained(self) -> Result<(), MikuiError> {
         self.inner.run_retained()?;
         Ok(())
@@ -394,7 +388,7 @@ impl Mikui {
     /// dependency edge that is a no-op unless `wgpu` is already enabled —
     /// so this method only exists to call when both features are active
     /// together, matching the shape `slug`'s own forwarding already assumes.
-    #[cfg(all(feature = "wgpu", feature = "slug"))]
+    #[cfg(all(mikui_renderer = "graphics", feature = "slug"))]
     pub fn with_slug_font(
         self,
         text_system: graphics::CompositeTextSystem,
@@ -412,7 +406,7 @@ impl Mikui {
     /// `Mikui::with_slug_font_weights`.
     ///
     /// wgpu-only, same reasoning as [`Mikui::with_slug_font`].
-    #[cfg(all(feature = "wgpu", feature = "slug"))]
+    #[cfg(all(mikui_renderer = "graphics", feature = "slug"))]
     pub fn with_slug_font_weights(
         self,
         text_system: graphics::CompositeTextSystem,
@@ -442,7 +436,7 @@ impl Mikui {
     /// `mikui-graphics`'s `WgpuApp` — `mikui-web`'s canvas path wires its own
     /// `PlatformHost` directly (`WebClipboardHost`), not through this
     /// facade.
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     pub fn with_platform_host(
         self,
         host: std::rc::Rc<dyn mikui_core::platform::PlatformHost>,
@@ -463,7 +457,7 @@ impl Mikui {
     /// keyboard-shortcut interception this seam feeds lives in
     /// `mikui-graphics`'s `WgpuApp` — there is no console/web equivalent to
     /// forward to.
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     pub fn with_theme_toggle(self, enabled: bool) -> Self {
         Self {
             inner: self.inner.with_theme_toggle(enabled),
@@ -479,7 +473,7 @@ impl Mikui {
     ///
     /// wgpu-only, like [`Mikui::with_theme_toggle`]: there is no
     /// console/web equivalent to forward to.
-    #[cfg(feature = "wgpu")]
+    #[cfg(mikui_renderer = "graphics")]
     pub fn theme_toggle_flag(&self) -> std::rc::Rc<std::cell::Cell<bool>> {
         self.inner.theme_toggle_flag()
     }
@@ -511,11 +505,6 @@ impl Mikui {
 /// # Ok(())
 /// # }
 /// ```
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
 #[deprecated(note = "use `mikui::Application::new`")]
 #[allow(deprecated)] // returns the deprecated type
 pub fn app() -> Result<Mikui, MikuiError> {
@@ -529,7 +518,7 @@ pub fn app() -> Result<Mikui, MikuiError> {
 /// so we fall back to a rendered string in `Rendering`. Either way, the
 /// bridge never re-stringifies via `format!("{:?}", e)` on user-reachable
 /// paths beyond this single translation layer.
-#[cfg(all(feature = "web", not(any(feature = "console", feature = "wgpu"))))]
+#[cfg(mikui_renderer = "web")]
 fn js_value_to_mikui_error(value: wasm_bindgen::JsValue) -> MikuiError {
     #[cfg(target_arch = "wasm32")]
     {
@@ -615,27 +604,9 @@ macro_rules! run {
 }
 
 pub mod prelude {
-    // These only exist when the one-backend invariant holds; on a conflicting
-    // feature set they are gated out so the sole error is the top-level
-    // `compile_error!` rather than an additional unresolved-import (E0432).
-    #[cfg(not(any(
-        all(feature = "web", feature = "console"),
-        all(feature = "web", feature = "wgpu"),
-        all(feature = "console", feature = "wgpu"),
-    )))]
     #[allow(deprecated)] // still exported while deprecated
     pub use crate::app;
-    #[cfg(not(any(
-        all(feature = "web", feature = "console"),
-        all(feature = "web", feature = "wgpu"),
-        all(feature = "console", feature = "wgpu"),
-    )))]
     pub use crate::application::{run, Application, Cx, Window};
-    #[cfg(not(any(
-        all(feature = "web", feature = "console"),
-        all(feature = "web", feature = "wgpu"),
-        all(feature = "console", feature = "wgpu"),
-    )))]
     #[allow(deprecated)] // still exported while deprecated
     pub use crate::Mikui;
     pub use mikui_core::prelude::*;

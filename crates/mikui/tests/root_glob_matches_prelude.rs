@@ -19,7 +19,7 @@ fn root_glob_exposes_the_same_contract_types_as_prelude() {
     assert_send_or_anything::<ThemeMode>();
 }
 
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_console_backend_accepts_a_component_tree() {
@@ -32,7 +32,7 @@ fn root_glob_console_backend_accepts_a_component_tree() {
 /// #566: `app()` must resolve through `use mikui::*;` just like it does
 /// through `use mikui::prelude::*;` — the free function follows the same
 /// root/prelude mirroring contract #565 already established for `Mikui`.
-#[cfg(feature = "console")]
+#[cfg(mikui_renderer = "console")]
 #[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_exposes_the_app_free_function() {
