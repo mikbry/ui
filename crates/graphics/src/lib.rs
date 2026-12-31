@@ -166,6 +166,8 @@ mod fade;
 mod focus_paint_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
+#[cfg(native_shell)]
+mod measure;
 #[cfg(all(test, feature = "slug"))]
 mod modal_panel_tests;
 mod rich_text;
@@ -214,8 +216,7 @@ pub fn css_text(text: Color, backdrop: Color, space: BlendSpace) -> Color {
 #[cfg(winit_shell)]
 #[doc(hidden)]
 pub use app::shell::{
-    __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
-    __debug_run_application, DebugWindow,
+    __debug_backends_of_next_run, __debug_observe_next_run, __debug_run_application, DebugWindow,
 };
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 #[doc(hidden)]
@@ -226,11 +227,14 @@ pub use app::shell::{
 pub use app::shell::{run_application, run_application_with_host};
 #[cfg(not(any(native_shell, target_arch = "wasm32")))]
 mod no_window;
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 #[doc(hidden)]
 pub use frame_probe::FrameOutcome;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
+#[cfg(native_shell)]
+#[doc(hidden)]
+pub use measure::{__debug_measure_next_run, DebugInput, Delivered};
 #[cfg(not(any(native_shell, target_arch = "wasm32")))]
 pub use no_window::{run_application, run_application_with_host};
 pub use pointer::{

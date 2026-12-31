@@ -5,30 +5,18 @@
 
 #[cfg(all(
     mikui_renderer = "graphics",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod large_data;
 #[cfg(all(
     mikui_renderer = "graphics",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod run;
 
 #[cfg(all(
     mikui_renderer = "graphics",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 fn main() -> std::process::ExitCode {
     run::main()
@@ -36,12 +24,8 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(all(
     mikui_renderer = "graphics",
-    any(
-        target_os = "windows",
-        target_os = "linux",
-        all(target_os = "macos", feature = "macos-winit")
-    )
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
 )))]
 fn main() {
-    println!("recorded_runs: no winit window in this build; nothing was recorded");
+    println!("recorded_runs: no window in this build; nothing was recorded");
 }

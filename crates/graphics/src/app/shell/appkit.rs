@@ -441,6 +441,9 @@ fn run_shell(
         let app = retained.app.take();
         retained.app = app.map(|app| Box::new(app.on_graphics_lost(handler)));
     }
+    if let Some(measure) = crate::measure::take() {
+        platform.measure(measure);
+    }
     let shared = platform.shared();
     retained.shared = Rc::clone(&shared);
     retained.wake = Some(platform.wake_handle());

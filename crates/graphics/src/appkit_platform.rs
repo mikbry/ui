@@ -33,6 +33,7 @@ use mikui_native::appkit::{
 use mikui_native::{install_menu_bar, poll_actions, KeyEquivalent, MenuBar, MenuItem, Modifiers};
 
 use crate::appkit_host::{AppKitHostOptions, PasteboardHost};
+use crate::measure::{DebugInput, Measure, Timed};
 use crate::turns::{Step, Turns};
 
 const QUIT: u64 = 1;
@@ -179,6 +180,8 @@ struct State {
     /// A run has one window.
     created: bool,
     host: Rc<dyn PlatformHost>,
+    /// Sees each delivered event, for a run that records frame times.
+    measure: Option<Measure>,
 }
 
 impl State {
@@ -268,6 +271,7 @@ impl AppKitPlatform {
                 turns: Turns::default(),
                 created: false,
                 host: Rc::new(PasteboardHost),
+                measure: None,
             },
             source: Some(source),
         }
@@ -280,6 +284,11 @@ impl AppKitPlatform {
     /// Use `host`'s clipboard as the platform's, in place of the pasteboard.
     pub fn set_platform_host(&mut self, host: Rc<dyn PlatformHost>) {
         self.state.host = host;
+    }
+
+    /// Time every delivered event and tell `measure`.
+    pub(crate) fn measure(&mut self, measure: Measure) {
+        self.state.measure = Some(measure);
     }
 
     /// Describes what is behind the event being delivered, for tests.
@@ -319,6 +328,7 @@ impl Platform for AppKitPlatform {
             app,
             source,
             done: false,
+            closing: false,
         };
         driver.deliver(PlatformEvent::Started);
         let first = driver.state.shared.borrow().windows.first().copied();
@@ -334,11 +344,11 @@ impl Platform for AppKitPlatform {
                         window.close();
                     }
                 });
-                // Still listed: the application did not close it itself, and
-                // its owner of the window has to be closed.
-                if window.is_closed() && driver.state.window(id).is_some() {
-                    driver.deliver(PlatformEvent::CloseRequested(id));
-                }
+            }
+            // Still listed: the application did not close it itself, and its
+            // owner of the window has to be closed.
+            if window.is_closed() && driver.state.window(id).is_some() {
+                driver.deliver(PlatformEvent::CloseRequested(id));
             }
         }
         let without_window = !driver.done && !driver.state.created;
@@ -428,6 +438,10 @@ impl Platform for Running<'_> {
             defaults.chrome,
         )));
         self.state.created = true;
+        // A covered window draws nothing, so a recorded one stays on top.
+        if self.state.measure.is_some() {
+            window.__debug_keep_on_top();
+        }
         // The menu is named as the window is.
         let quit = MenuItem::new(QUIT, "Quit")
             .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
@@ -484,18 +498,49 @@ struct Driver<'a> {
     source: WakeSource,
     /// The application ended or failed: deliver nothing more.
     done: bool,
+    /// The measuring hook closed the window: only the close is left.
+    closing: bool,
 }
 
 impl Driver<'_> {
     fn deliver(&mut self, event: PlatformEvent) {
-        if self.done {
+        if self.done || (self.closing && !matches!(event, PlatformEvent::CloseRequested(_))) {
             return;
         }
+        let timed = self.state.measure.is_some().then(|| Timed::start(&event));
         let mut platform = Running {
             state: &mut *self.state,
         };
         let flow = self.app.deliver(&mut platform, event);
+        if let Some(timed) = timed {
+            self.report(timed);
+        }
         self.done = flow.is_break() || self.state.shared.borrow().failure.is_some();
+    }
+
+    fn report(&mut self, timed: Timed) {
+        let Some(measure) = self.state.measure.as_mut() else {
+            return;
+        };
+        match timed.report(measure) {
+            None => {}
+            Some(DebugInput::Close) => {
+                self.closing = true;
+                let window = self.state.shared.borrow().windows.first().copied();
+                // Outside the borrow: closing may call back into the system.
+                if let Some((_, window)) = window {
+                    window.close();
+                }
+            }
+            Some(input) => {
+                let error = format!("the AppKit window takes only Close as input, not {input:?}");
+                self.state
+                    .shared
+                    .borrow_mut()
+                    .failure
+                    .get_or_insert_with(|| MikuiError::initialization(error));
+            }
+        }
     }
 
     fn deliver_native(&mut self, id: WindowId, native: Native) {

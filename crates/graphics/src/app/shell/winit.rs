@@ -11,7 +11,7 @@ use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
 
 use super::super::*;
 use super::{debug, rect_of, run_headless, Shell, ShellHost};
-use crate::winit_platform::{DebugInput, Delivered, Measure, Native, Shared, WinitPlatform};
+use crate::winit_platform::{DebugInput, Native, Shared, WinitPlatform};
 
 /// The app, and what it shares with the platform.
 pub(super) struct WinitHost {
@@ -178,7 +178,7 @@ pub(super) fn run_on_winit(
     if let Some(host) = host {
         platform.set_platform_host(host);
     }
-    if let Some(measure) = MEASURE.with(RefCell::take) {
+    if let Some(measure) = crate::measure::take() {
         platform.measure(measure);
     }
     match OBSERVER.with(RefCell::take) {
@@ -269,17 +269,6 @@ pub fn __debug_observe_next_run(
     observe: impl FnMut(&mut EventContext<'_>, &DebugWindow<'_>) + 'static,
 ) {
     OBSERVER.with(|next| *next.borrow_mut() = Some(Box::new(observe)));
-}
-
-thread_local! {
-    static MEASURE: RefCell<Option<Measure>> = const { RefCell::new(None) };
-}
-
-/// Time each event of the next [`run_application`](crate::run_application) on this thread. The window
-/// is shown as usual. The input `measure` returns is delivered next.
-#[doc(hidden)]
-pub fn __debug_measure_next_run(measure: impl FnMut(&Delivered) -> Option<DebugInput> + 'static) {
-    MEASURE.with(|next| *next.borrow_mut() = Some(Box::new(measure)));
 }
 
 thread_local! {
