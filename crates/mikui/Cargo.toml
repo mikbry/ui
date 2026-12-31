@@ -4,19 +4,25 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "A cross-platform UI toolkit: one set of components for native windows, the web and the terminal."
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["ui", "gui", "tui", "wasm", "components"]
+categories = ["gui", "wasm", "command-line-interface", "graphics"]
+include = ["/src/**", "/build.rs", "/renderer.rs", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-core = { path = "../core" }
+mikui-core = { version = "0.10.0", path = "../core" }
 
 # Optional dependencies based on features
-mikui-web = { path = "../web", optional = true }
+mikui-web = { version = "0.10.0", path = "../web", optional = true }
 # Web-specific deps (only when web feature is enabled)
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true }
 
 # The console renderer does not build for wasm32.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-mikui-console = { path = "../console", optional = true }
+mikui-console = { version = "0.10.0", path = "../console", optional = true }
 
 # No table gives wasm32 `mikui-graphics`: the default `wgpu` must not build it
 # for a web application. `mikui-web/webgpu` asks for it by itself.
@@ -31,10 +37,10 @@ mikui-console = { path = "../console", optional = true }
 # AppKit host with no winit; every other native target keeps winit. The
 # `macos-winit` feature adds the winit compatibility route on macOS.
 [target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
-mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["winit"] }
+mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true, default-features = false, features = ["winit"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["appkit-host"] }
+mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true, default-features = false, features = ["appkit-host"] }
 
 [dev-dependencies]
 # The tests of the programs read the retained tree.

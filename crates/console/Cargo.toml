@@ -4,13 +4,19 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "The terminal renderer of mikui."
+repository.workspace = true
+readme = "README.md"
+keywords = ["tui", "terminal", "console", "ui"]
+categories = ["command-line-interface", "gui"]
+include = ["/src/**", "/tests/data/UNICODE-LICENSE.txt", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-core = { path = "../core" }
-mikui-runtime = { path = "../runtime" }
+mikui-core = { version = "0.10.0", path = "../core" }
+mikui-runtime = { version = "0.10.0", path = "../runtime" }
 # `Table` (#274 review round 8) column-width negotiation routed through
 # the shared layout engine (F1) — see `measure.rs`'s own doc comment.
-mikui-layout = { path = "../layout" }
+mikui-layout = { version = "0.10.0", path = "../layout" }
 crossterm = { workspace = true }
 thiserror = { workspace = true }
 # `"menu_list"` `NodeKind::Custom` props decoding (#189).

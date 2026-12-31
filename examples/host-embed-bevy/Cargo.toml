@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "mikui HUD rendered over a live Bevy scene via EmbeddedRenderer (#665)"
+publish = false
 
 [features]
 # Opt-in (#665): `cargo run -p host-embed-bevy --features bevy --release`.

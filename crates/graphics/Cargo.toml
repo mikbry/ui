@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "The wgpu renderer of mikui, for native windows or inside the GPU frame of a host application."
 repository.workspace = true
-description = "WGPU-oriented scene primitives and declarative builders for mikui"
+readme = "README.md"
+keywords = ["wgpu", "gui", "ui", "renderer", "gpu"]
+categories = ["gui", "graphics", "rendering"]
+include = ["/src/**", "/build.rs", "/assets/**", "/README.md", "/LICENSE-*"]
 
 [features]
 # Surfaceless offscreen harness (`render::offscreen`) + the headless scene
@@ -69,24 +73,24 @@ windows-accessibility = [
 ]
 
 [dependencies]
-mikui-core = { path = "../core" }
+mikui-core = { version = "0.10.0", path = "../core" }
 # `features = ["snapshot"]` (#577): `crate::conformance` builds a
 # `mikui_runtime::snapshot::TreeSnapshot`, which only exists behind that
 # feature. `serde`/`serde_json` are already unconditional dependencies of
 # `mikui-runtime` regardless, so this costs the small `Serialize` derives
 # on `TreeSnapshot`/`NodeSnapshot`, not a new external dependency.
-mikui-runtime = { path = "../runtime", features = ["snapshot"] }
-mikui-text = { path = "../text" }
+mikui-runtime = { version = "0.10.0", path = "../runtime", features = ["snapshot"] }
+mikui-text = { version = "0.10.0", path = "../text" }
 # `WgpuTheme::light()`/`WgpuTheme::dark()` (#549) source the shadcn-mapped
 # color tokens from this shared oklch catalog rather than hand-picked
 # literals — see `crates/graphics/src/theme.rs`'s `oklch_to_color`.
-mikui-style = { path = "../style" }
+mikui-style = { version = "0.10.0", path = "../style" }
 # Colour types, transfer functions and the oklch conversion (#1242).
-mikui-color = { path = "../color" }
+mikui-color = { version = "0.10.0", path = "../color" }
 # `walker.rs` calls `mikui_layout::compute_layout` for its layout pass (#287);
 # this was a dev-only dependency (see the removed comment below) while the
 # walker still owned its own hand-rolled layout math.
-mikui-layout = { path = "../layout" }
+mikui-layout = { version = "0.10.0", path = "../layout" }
 serde_json = { workspace = true }
 unicode-segmentation = "1.13.2"
 unicode-width = "0.2.2"
@@ -106,6 +110,7 @@ bytemuck = { workspace = true }
 # `Primitive::SlugGlyph` variant resolve on every target; the dependency is
 # optional, so default (and all WASM) builds never compile it or its `wgpu`.
 [dependencies.mikui-vector2d-wgpu]
+version = "0.10.0"
 path = "../vector2d-wgpu"
 optional = true
 
@@ -115,20 +120,21 @@ optional = true
 # `slug` + `gpu-tests` offscreen acceptance tests (#66) also build their
 # hand-authored `SlugGlyph` blobs through it.
 [dependencies.mikui-vector]
+version = "0.10.0"
 path = "../vector"
 optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true, optional = true }
 # Always: every native host attaches the system's fonts.
-mikui-native = { path = "../native" }
+mikui-native = { version = "0.10.0", path = "../native" }
 
 # The winit shell blocks on the adapter; embedded hosts need no executor.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "macos", target_os = "windows")))'.dependencies]
 pollster = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-mikui-a11y = { path = "../a11y", optional = true }
+mikui-a11y = { version = "0.10.0", path = "../a11y", optional = true }
 # A round trip on winit's own connection, between two input method sessions.
 wayland-client = { version = "0.31", features = ["system"], optional = true }
 
@@ -136,11 +142,11 @@ wayland-client = { version = "0.31", features = ["system"], optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CATransaction"], optional = true }
 pollster = { workspace = true }
-mikui-a11y = { path = "../a11y", optional = true }
+mikui-a11y = { version = "0.10.0", path = "../a11y", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 pollster = { workspace = true, optional = true }
-mikui-a11y = { path = "../a11y", optional = true }
+mikui-a11y = { version = "0.10.0", path = "../a11y", optional = true }
 accesskit = { version = "=0.24.1", optional = true }
 accesskit_consumer = { version = "=0.38.0", optional = true }
 windows-core = { version = "=0.62.2", optional = true }

@@ -35,7 +35,8 @@ export function isDocument(path) {
   if (EXCEPTIONS.some(entry => (entry.endsWith('/') ? path.startsWith(entry) : path === entry))) return false;
   return path.endsWith('.md')
     || (path.startsWith('docs/') && path.endsWith('.png'))
-    || path === 'LICENSE'
+    || path === 'LICENSE-MIT'
+    || path === 'LICENSE-APACHE'
     || path.startsWith('.vscode/');
 }
 

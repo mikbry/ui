@@ -4,15 +4,20 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Shared component, event, state, theme, and layout contracts for mikui backends"
+description = "Components, events, state and themes shared by the mikui renderers."
+repository.workspace = true
+readme = "README.md"
+keywords = ["ui", "gui", "components", "headless", "theme"]
+categories = ["gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-style = { path = "../style" }
+mikui-style = { version = "0.10.0", path = "../style" }
 thiserror = { workspace = true }
-mikui-text = { path = "../text" }
-mikui-runtime = { path = "../runtime" }
+mikui-text = { version = "0.10.0", path = "../text" }
+mikui-runtime = { version = "0.10.0", path = "../runtime" }
 # `components::Icon` takes parsed `mikui-vector` data (#1250); core parses no SVG.
-mikui-vector = { path = "../vector" }
+mikui-vector = { version = "0.10.0", path = "../vector" }
 serde = { workspace = true, optional = true }
 # Real (non-dev) dependency: `components::MenuList` lowers through the
 # `NodeKind::Custom` extension slot, whose `props` field is a

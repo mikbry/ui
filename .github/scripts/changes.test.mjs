@@ -49,7 +49,7 @@ const pullRequest = (base, head) => ({
 const quiet = () => {};
 
 test('documents only', () => {
-  assert.equal(decideCode(['docs/a.md', 'CHANGELOG.md', 'docs/reports/x/a b.png', 'LICENSE', '.vscode/settings.json']).code, false);
+  assert.equal(decideCode(['docs/a.md', 'CHANGELOG.md', 'docs/reports/x/a b.png', 'LICENSE-MIT', 'LICENSE-APACHE', '.vscode/settings.json']).code, false);
 });
 
 test('a README under examples is a document', () => {
@@ -69,7 +69,7 @@ test('what is code', () => {
   for (const path of [
     'scripts/record-real-window.sh', '.cargo/audit.toml', '.github/workflows/ci.yml', '.github/scripts/changes.mjs',
     'docs/a.json', 'docs/a.toml', 'docs/a.rs', 'docs/a.mjs', 'docs/a.py', 'Cargo.toml', 'deny.toml',
-    'crates/graphics/tests/goldens/A_1x.png', 'crates/text/LICENSE', 'x/docs/a.png', 'some/unknown-file', '.gitignore',
+    'crates/graphics/tests/goldens/A_1x.png', 'crates/text/LICENSE-MIT', 'x/docs/a.png', 'some/unknown-file', '.gitignore',
     'a.md.rs', 'docs',
   ]) {
     assert.equal(isDocument(path), false, path);

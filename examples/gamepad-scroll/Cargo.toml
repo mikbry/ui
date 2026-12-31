@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Gamepad-driven ScrollArea, built on mikui-graphics's public API only (#347)"
+publish = false
 
 [features]
 # Opt-in gamepad support (#347): `cargo run -p gamepad-scroll --features game`.
