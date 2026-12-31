@@ -96,6 +96,8 @@ mod cases {
     fn passes(name: &str) -> bool {
         let mut child = Command::new(std::env::current_exe().expect("this binary"))
             .env(CASE, name)
+            // `run_application` opens winit on macOS only when asked.
+            .env("MIKUI_APPKIT", "winit")
             .spawn()
             .expect("a child process");
         let deadline = Instant::now() + DEADLINE;

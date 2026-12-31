@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use mikui_core::application::{Application, EventContext, RunningWindow};
 use mikui_core::error::MikuiError;
+#[cfg(native_shell)]
+use mikui_core::platform::PlatformHost;
 use mikui_core::platform::{Platform, PlatformEvent, TestPlatform, TimerToken, WindowId};
 
 use super::*;
@@ -24,13 +26,11 @@ mod on_appkit;
 
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp};
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
-pub(crate) use on_appkit::{appkit_run_observed, run_observed};
 
 #[cfg(winit_shell)]
 pub use on_winit::{
     __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
-    __debug_run_application, run_application, run_application_with_host, DebugWindow,
+    __debug_run_application, DebugWindow,
 };
 
 #[cfg(all(test, winit_shell))]
@@ -40,6 +40,64 @@ use on_winit::WinitHost;
 /// The shell as the tests of the winit host name it.
 #[cfg(all(test, winit_shell))]
 type WinitShell = Shell<WinitHost>;
+
+/// Run `application`, which has one window, in the window of this build: on
+/// macOS the owned AppKit window, and winit only with `MIKUI_APPKIT=0` or
+/// `winit`; winit on Linux and Windows. With `HEADLESS` set, no window opens
+/// and the content is laid out once.
+///
+/// # Errors
+///
+/// The application has no window or several, the event loop, the window or the
+/// renderer fails, or a component type is not registered. `MIKUI_APPKIT` asks
+/// for winit in a build without it. On winit, several windows are created
+/// before they are refused.
+#[cfg(native_shell)]
+pub fn run_application(application: Application) -> Result<(), MikuiError> {
+    run_in_window(application, None)
+}
+
+/// [`run_application`] with `host`'s clipboard. Without a host the AppKit
+/// window uses the pasteboard, and on winit the clipboard shortcuts do
+/// nothing.
+///
+/// # Errors
+///
+/// As [`run_application`].
+#[cfg(native_shell)]
+pub fn run_application_with_host(
+    application: Application,
+    host: Rc<dyn PlatformHost>,
+) -> Result<(), MikuiError> {
+    run_in_window(application, Some(host))
+}
+
+/// The one place that chooses the window.
+#[cfg(native_shell)]
+fn run_in_window(
+    application: Application,
+    host: Option<Rc<dyn PlatformHost>>,
+) -> Result<(), MikuiError> {
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    {
+        // `HEADLESS` opens no window, whatever `MIKUI_APPKIT` says.
+        if std::env::var_os("HEADLESS").is_some()
+            || crate::high_level::appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
+                .map_err(MikuiError::initialization)?
+        {
+            return on_appkit::run_application_on_appkit(application, host);
+        }
+    }
+    #[cfg(winit_shell)]
+    {
+        on_winit::run_on_winit(application, host)
+    }
+    #[cfg(not(winit_shell))]
+    {
+        drop((application, host));
+        Err(MikuiError::initialization("this build has no winit"))
+    }
+}
 
 /// Ends the sleep when the per-turn tick asks to run again.
 const TICK: TimerToken = TimerToken::new(0);

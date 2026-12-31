@@ -1,5 +1,5 @@
 //! The shell's host on the owned AppKit window: what runs a core
-//! [`Application`] on [`AppKitPlatform`]. Not the default yet.
+//! [`Application`] on [`AppKitPlatform`]: the default window on macOS.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -387,8 +387,9 @@ thread_local! {
     static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
 }
 
-/// Run the next [`run_application`](crate::run_application) on this thread in
-/// the AppKit window, and let `observe` see each event, for tests.
+/// Let `observe` see each event of the next
+/// [`run_application`](crate::run_application) on this thread that opens the
+/// AppKit window, for tests. It does not choose the window.
 #[doc(hidden)]
 pub fn __debug_observe_next_appkit_run(
     observe: impl FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow) + 'static,
@@ -396,27 +397,17 @@ pub fn __debug_observe_next_appkit_run(
     OBSERVER.with(|next| *next.borrow_mut() = Some(Box::new(observe)));
 }
 
-/// Whether a test waits for the next run.
-pub(crate) fn appkit_run_observed() -> bool {
-    OBSERVER.with(|next| next.borrow().is_some())
-}
-
-/// The run the test waits for.
-pub(crate) fn run_observed(application: Application) -> Result<(), MikuiError> {
-    let observe = OBSERVER.with(RefCell::take).expect("a test waits");
-    run_shell(application, None, observe)
-}
-
 /// Run `application`, which has one window, on the AppKit loop, with `host`'s
 /// clipboard in place of the pasteboard. With `HEADLESS` set, its content is
 /// laid out once and no window opens.
-// The default entry points do not use this host yet.
-#[allow(dead_code)]
-pub(crate) fn run_application_on_appkit(
+pub(super) fn run_application_on_appkit(
     application: Application,
     host: Option<Rc<dyn PlatformHost>>,
 ) -> Result<(), MikuiError> {
-    __debug_run_application_on_appkit(application, host, |_, _, _| {})
+    match OBSERVER.with(RefCell::take) {
+        Some(observe) => __debug_run_application_on_appkit(application, host, observe),
+        None => __debug_run_application_on_appkit(application, host, |_, _, _| {}),
+    }
 }
 
 /// [`run_application_on_appkit`], with `observe` seeing each event after the
