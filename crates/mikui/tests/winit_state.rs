@@ -162,6 +162,10 @@ mod cases {
                 };
                 (label, name, window)
             })
+            // Only the AppKit window says which theme it has.
+            .filter(|(_, name, window)| {
+                *window == "appkit" || !name.ends_with("reaches_the_window")
+            })
             .filter(|(label, ..)| {
                 wanted.is_empty() || wanted.iter().any(|part| label.contains(part))
             })
@@ -238,7 +242,11 @@ mod cases {
             .env(CASE, PROBE)
             .status()
             .expect("a child process");
-        status.success()
+        match status.code() {
+            Some(0) => true,
+            Some(SKIPPED) => false,
+            _ => panic!("the probe failed: {status}"),
+        }
     }
 
     /// Draw one empty frame into a window, and exit with what came of it.
@@ -748,16 +756,24 @@ mod cases {
         assert_eq!(done.get(), total, "not every step ran");
     }
 
-    /// A step that waits for `old` to give way to `new`, and then for a frame
-    /// after the last event that still showed `old`.
-    fn then_a_frame(new: impl Fn(&mut Window<'_, '_>) -> bool + 'static) -> Step {
-        let mut before = None;
+    /// A step that does `act`, then waits for `new` to show, and for a frame
+    /// after the last event that still showed the old.
+    fn then_a_frame(
+        act: impl FnOnce(&mut Window<'_, '_>) + 'static,
+        new: impl Fn(&mut Window<'_, '_>) -> bool + 'static,
+    ) -> Step {
+        let (mut act, mut before) = (Some(act), 0);
         until(move |window| {
-            if !new(window) {
-                before = Some(window.host.frames());
+            if let Some(act) = act.take() {
+                before = window.host.frames();
+                act(window);
                 return false;
             }
-            window.host.presented(before.unwrap_or(0))
+            if !new(window) {
+                before = window.host.frames();
+                return false;
+            }
+            window.host.presented(before)
         })
     }
 
@@ -777,11 +793,13 @@ mod cases {
                     let button = window.button("Add");
                     window.shows("0") && window.laid_out(button) && window.host.presented(0)
                 }),
-                once(|window| {
-                    let add = window.button("Add").expect("there");
-                    window.click(add, None);
-                }),
-                then_a_frame(|window| window.shows("1")),
+                then_a_frame(
+                    |window| {
+                        let add = window.button("Add").expect("there");
+                        window.click(add, None);
+                    },
+                    |window| window.shows("1"),
+                ),
             ],
         );
     }
@@ -831,10 +849,14 @@ mod cases {
             program::run,
             vec![
                 until(|window| window.host.presented(0)),
-                once(move |_| prices.send(1.0).expect("read")),
-                then_a_frame(|window| window.shows("AAA") && window.shows("1.00")),
-                once(move |_| second.send(2.0).expect("read")),
-                then_a_frame(|window| window.shows("2.00")),
+                then_a_frame(
+                    move |_| prices.send(1.0).expect("read"),
+                    |window| window.shows("AAA") && window.shows("1.00"),
+                ),
+                then_a_frame(
+                    move |_| second.send(2.0).expect("read"),
+                    |window| window.shows("2.00"),
+                ),
             ],
         );
     }
@@ -889,13 +911,10 @@ mod cases {
         };
         drive(
             program,
-            vec![until(move |window| {
-                match &window.host {
-                    Host::AppKit { app, .. } => app.frames() > 0 && app.is_dark() == is_dark,
-                    // Only the AppKit window says which theme it has.
-                    #[cfg(feature = "macos-winit")]
-                    Host::Winit(_) => true,
-                }
+            vec![until(move |window| match &window.host {
+                Host::AppKit { app, .. } => app.frames() > 0 && app.is_dark() == is_dark,
+                #[cfg(feature = "macos-winit")]
+                Host::Winit(_) => unreachable!("run in the AppKit window only"),
             })],
         );
     }
@@ -1253,8 +1272,10 @@ mod cases {
             program::run,
             vec![
                 until(|window| window.shows("Loading") && window.host.presented(0)),
-                once(move |_| answer.send(()).expect("waiting")),
-                then_a_frame(|window| window.shows("user 1") && !window.shows("Loading")),
+                then_a_frame(
+                    move |_| answer.send(()).expect("waiting"),
+                    |window| window.shows("user 1") && !window.shows("Loading"),
+                ),
             ],
         );
     }
