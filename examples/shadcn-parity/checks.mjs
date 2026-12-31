@@ -51,6 +51,8 @@ export const MOTION_PARTS = {
     'list-below-direct', 'list-above-direct', 'still', 'slider', 'slider-dark'],
   'motion-button': ['button', 'button-dark', 'button-link', 'button-still'],
   'motion-button-focus': ['button-focus', 'button-focus-dark'],
+  'motion-input-group': ['input-group', 'input-group-dark'],
+  'motion-button-group': ['button-group', 'button-group-dark', 'button-group-rtl', 'button-ring-dark'],
 };
 
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
@@ -153,6 +155,8 @@ export const CHECKS = [
   // Measured on a developer machine, with room for a slower adapter.
   motion('motion-button', 180),
   motion('motion-button-focus', 150),
+  motion('motion-input-group', 145),
+  motion('motion-button-group', 165),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),

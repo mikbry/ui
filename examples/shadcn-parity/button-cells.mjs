@@ -24,6 +24,17 @@ export function roles({ box: [, , width], shapes }, past = 1) {
   return { outer, inner, surfaces, rings, marks: shapes.filter(shape => !rings.includes(shape) && !surfaces.includes(shape)) };
 }
 
+// A group's segment is drawn past its box where it has no border, and clipped.
+export const cut = shape => {
+  if (!shape?.clip) return shape;
+  const [x, y, w, h] = shape.rect, [cx, cy, cw, ch] = shape.clip;
+  const [left, top] = [Math.max(x, cx), Math.max(y, cy)];
+  const rect = [left, top, Math.min(x + w, cx + cw) - left, Math.min(y + h, cy + ch) - top];
+  // The border's sides that are cut off, as left, top, right and bottom.
+  const gone = [rect[0] - x, rect[1] - y, x + w - rect[0] - rect[2], y + h - rect[1] - rect[3]].map(past => past > BOX);
+  return { ...shape, rect, gone };
+};
+
 // How far down the data moves a Button in a state.
 const moved = style => style.translate === undefined || style.translate === 'none'
   ? 0 : parseFloat(wanted(style.translate).split(' ')[1] ?? 0);
@@ -56,16 +67,6 @@ function compare(differ, spec, cells, node, { backdrop, mode, colors, axis, mirr
   near('hit', [low(0), low(1), high(0) - low(0), high(1) - low(1)],
     [nx - grow[0], ny - grow[1], measured.width + grow[0] + grow[2], measured.height + grow[1] + grow[3]]);
 
-  // A group's segment is drawn past its box where it has no border, and clipped.
-  const cut = shape => {
-    if (!shape?.clip) return shape;
-    const [x, y, w, h] = shape.rect, [cx, cy, cw, ch] = shape.clip;
-    const [left, top] = [Math.max(x, cx), Math.max(y, cy)];
-    const rect = [left, top, Math.min(x + w, cx + cw) - left, Math.min(y + h, cy + ch) - top];
-    // The border's sides that are cut off, as left, top, right and bottom.
-    const gone = [rect[0] - x, rect[1] - y, x + w - rect[0] - rect[2], y + h - rect[1] - rect[3]].map(past => past > BOX);
-    return { ...shape, rect, gone };
-  };
   const found = roles({ ...node, shapes: node.shapes.map(cut) });
   const { outer, inner, surfaces, rings } = found;
   if (surfaces.length < 1 || surfaces.length > 2) return differ(root, 'surfaces', '1 or 2', surfaces.length);

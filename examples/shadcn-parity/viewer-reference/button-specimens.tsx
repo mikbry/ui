@@ -149,6 +149,16 @@ export function ButtonSpecimens() {
             {mixed(mix, variant)}
           </div>
         ))}
+        {(["ghost", "outline", "default"] as const).map(variant => (
+          <div key={`action-${variant}`} data-action-variant={variant} style={{ gridColumn: "1 / -1", width: 320 }}>
+            <InputGroup>
+              <InputGroupInput aria-label="Value" />
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton variant={variant}>Button</InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+          </div>
+        ))}
       </div>
     </DirectionProvider>
   )

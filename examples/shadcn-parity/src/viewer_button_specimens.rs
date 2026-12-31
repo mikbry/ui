@@ -255,6 +255,16 @@ fn specimens() -> Vec<Specimen> {
             list.push(mixed(mix, variant_name, variant));
         }
     }
+    // A valid Input Group action, for its motion.
+    for (variant_name, variant) in [VARIANTS[3], VARIANTS[1], VARIANTS[0]] {
+        let group = InputGroup::new(TextField::new("").accessible_name("Value"))
+            .nova()
+            .action(InputGroupAlign::InlineEnd, button(variant, ButtonSize::Xs));
+        list.push(Specimen {
+            axes: vec![("data-action-variant", variant_name)],
+            content: wrapper(FieldGroup::new().width(FieldWidth::Xs).content(group)),
+        });
+    }
     list
 }
 
