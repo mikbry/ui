@@ -265,9 +265,13 @@ fn panels_are_tab_stops_and_hidden_until_selected() {
             .tab(
                 "b",
                 View::new().child(Button::new("control").on_press(|| {})),
+            )
+            .tab(
+                "c",
+                View::new().child(Button::new("unseen").class("hidden").on_press(|| {})),
             ),
     );
-    for at in [0, 1, 0] {
+    for at in [0, 1, 2, 0] {
         page.triggers()[at].click();
         page.assert_shown(at);
         for panel in page.panels() {
@@ -280,6 +284,33 @@ fn panels_are_tab_stops_and_hidden_until_selected() {
         }
         page.assert_hooks();
     }
+}
+
+#[wasm_bindgen_test]
+fn a_disabled_tabs_in_a_panel_leaves_the_panel_as_the_tab_stop() {
+    let inner = named(&["x", "y"]).disabled(true);
+    let page = Page::new(
+        Tabs::new()
+            .tab("a", View::new().child(inner))
+            .tab("b", View::new()),
+    );
+    let outer = &page.panels()[0];
+    assert_eq!(outer.get_attribute("tabindex").as_deref(), Some("0"));
+    let found = outer.query_selector_all("[role=tab]").unwrap();
+    let inner: [HtmlElement; 2] = [0, 1].map(|i| found.item(i).unwrap().unchecked_into());
+    for trigger in &inner {
+        assert!(!trigger.has_attribute("disabled"));
+        let disabled = trigger.get_attribute("aria-disabled");
+        assert_eq!(disabled.as_deref(), Some("true"));
+    }
+    // A disabled group has no stop of its own: the panel around it is one.
+    for trigger in &inner {
+        assert_eq!(trigger.get_attribute("tabindex").as_deref(), Some("-1"));
+    }
+    inner[1].click();
+    let selected = inner[0].get_attribute("aria-selected");
+    assert_eq!(selected.as_deref(), Some("true"));
+    assert!(!outer.has_attribute("hidden"));
 }
 
 #[wasm_bindgen_test]
