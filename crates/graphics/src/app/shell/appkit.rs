@@ -80,15 +80,25 @@ impl RetainedHost {
         let queued = host.has_queued();
         match native {
             Some(Native::BeforeDispatch(event)) if takes_input => {
-                if waiting && !again {
+                // A clipboard result that is ready goes before this event, and
+                // behind the input that is queued already.
+                let late = !again && host.app().borrow().has_late_clipboard();
+                let mut applied = false;
+                if !again && (waiting || (late && shows && queued)) {
+                    self.apply(shows)?;
+                    applied = true;
+                }
+                if late {
+                    applied |= self.apply_late(shows)?;
+                }
+                if applied {
                     // The event is captured against the text session, so the
                     // views run first, and the session follows them.
-                    self.apply(shows)?;
                     let mut shared = self.shared.borrow_mut();
                     shared.urgent = true;
                     shared.native = Some(Native::BeforeDispatch(event));
                     shared.replay = true;
-                } else {
+                } else if let Some(host) = self.host.as_mut() {
                     host.capture(&event);
                 }
             }
@@ -126,6 +136,34 @@ impl RetainedHost {
         // It emptied the native tree, which only a frame fills again.
         self.ask = true;
         Ok(())
+    }
+
+    /// Apply the clipboard results that are ready. What waits was made against
+    /// the tree last presented, which an edit changes, so it goes first. A
+    /// changed field is a new frame, with a retry of its own. Says whether
+    /// anything was applied.
+    fn apply_late(&mut self, shows: bool) -> Result<bool, MikuiError> {
+        let Some(host) = self.host.as_mut() else {
+            return Ok(false);
+        };
+        if !host.app().borrow().has_late_clipboard() {
+            return Ok(false);
+        }
+        let acted = if !shows && host.has_waiting() {
+            self.apply(false)?;
+            true
+        } else {
+            Self::apply_waiting(host)?
+        };
+        let Some(host) = self.host.as_mut() else {
+            return Ok(acted);
+        };
+        let changed = host.apply_late_clipboard()?;
+        if acted || changed {
+            self.retry = false;
+            self.ask = true;
+        }
+        Ok(acted || changed)
     }
 
     /// What waits for the next frame: commits and commands, else a client's
@@ -266,10 +304,11 @@ impl ShellHost for RetainedHost {
         }
         // Here, at the end of a turn: the frame it asks for is drawn in the
         // next one, after the wake and the view that the change brings.
-        match host.apply_late_clipboard() {
-            Ok(changed) => self.ask |= changed,
-            Err(error) => self.shared.borrow_mut().failure = Some(error),
+        let shows = Self::shows(host.window());
+        if let Err(error) = self.apply_late(shows) {
+            self.shared.borrow_mut().failure = Some(error);
         }
+        let host = self.host.as_mut()?;
         let app = Rc::clone(host.app());
         let (due, deadline) = app.borrow_mut().owner_tick();
         self.ask |= due | acted | themed;
