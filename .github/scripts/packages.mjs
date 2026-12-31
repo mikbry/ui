@@ -33,21 +33,30 @@ export const EXTRA_FILES = {
     ['renderer.rs', 'shared by build.rs and the library'],
   ],
   'mikui-console': [['tests/data/UNICODE-LICENSE.txt', 'licence of the Unicode data']],
-  'mikui-core': [['LICENSE-date-fns-jalali.md', 'licence of date-fns-jalali']],
+  'mikui-core': [
+    ['LICENSE-date-fns-jalali.md', 'licence of date-fns-jalali'],
+    ['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui'],
+  ],
   'mikui-graphics': [
     ['build.rs', 'build script'],
     [/^assets\/fonts\/[^/]+\/[^/]+\.ttf$/, 'fonts built into the renderer'],
     [/^assets\/fonts\/[^/]+\/(OFL\.txt|PROVENANCE\.md)$/, 'licence and origin of the fonts'],
     ['LICENSE-lucide.txt', 'licence of the Lucide icons'],
+    ['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui'],
   ],
+  'mikui-style': [['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui']],
   'mikui-text': [['LICENSE-UNICODE', 'licence of the Unicode data']],
   'mikui-web': [
     ['styles.css', 'style sheet of the components'],
     ['high-contrast.css', 'style sheet for high contrast'],
     ['plain-font.css', 'style sheet without the web font'],
     ['LICENSE-lucide.txt', 'licence of the Lucide icons'],
+    ['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui'],
   ],
 };
+// The licence of other work in a package, and the file of the repository that it
+// is a copy of.
+export const NOTICES = { 'LICENSE-shadcn-ui.txt': 'examples/shadcn-parity/viewer-reference/LICENSE.md' };
 const CARGO_FILES = ['Cargo.toml', 'Cargo.toml.orig', 'Cargo.lock', '.cargo_vcs_info.json'];
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|pdf)$/i;
 const REPORT = /(^|\/)reports?\//i;
@@ -96,9 +105,10 @@ export function checkMembers(members, version, published = PUBLISHED) {
  * `rustVersion` is that of the workspace, `links` are the links of a README that
  * is packed from another folder, and
  * `licences` says of each licence file whether it is a regular file and whether
- * it equals the root's.
+ * it equals the root's, and `notices` the same of each file of NOTICES that the
+ * table names for the crate.
  */
-export function checkManifest({ name, description, repository, readme, links = [], keywords, categories, license, licences, rust_version, rustVersion }) {
+export function checkManifest({ name, description, repository, readme, links = [], keywords, categories, license, licences, notices = {}, rust_version, rustVersion }) {
   const faults = [];
   const fault = text => faults.push(`${name}: ${text}`);
   if (!description?.trim()) fault('has no description');
@@ -120,6 +130,10 @@ export function checkManifest({ name, description, repository, readme, links = [
     if (!licences[file].regular) fault(`${file} is missing or not a regular file`);
     else if (!licences[file].equal) fault(`${file} differs from that of the root`);
   }
+  for (const [file, { regular, equal }] of Object.entries(notices)) {
+    if (!regular) fault(`${file} is missing or not a regular file`);
+    else if (!equal) fault(`${file} differs from ${NOTICES[file]}`);
+  }
   return faults;
 }
 
@@ -139,6 +153,10 @@ export function checkContents(name, paths, packed, extra = EXTRA_FILES) {
   }
   for (const file of ['README.md', ...LICENCE_FILES]) {
     if (!paths.includes(file)) fault(`the package has no ${file}`);
+  }
+  // The licence of other work stays with it.
+  for (const [entry, reason] of extra[name] ?? []) {
+    if (typeof entry === 'string' && /^licen[cs]e of /.test(reason) && !paths.includes(entry)) fault(`the package has no ${entry}`);
   }
   if (packed >= MAX_PACKED) fault(`the package is ${size(packed)}, and must be under ${size(MAX_PACKED)}`);
   return faults;
@@ -191,17 +209,21 @@ const bytes = path => (existsSync(path) ? readFileSync(path) : undefined);
 
 function factsOf(member, rustVersion) {
   const folder = dirname(member.manifest_path);
-  const licences = Object.fromEntries(LICENCE_FILES.map(file => {
+  const compare = (file, source) => {
     const path = join(folder, file);
     const regular = lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
     const own = regular ? readFileSync(path) : undefined;
-    const top = bytes(join(root, file));
-    return [file, { regular, equal: Boolean(own && top && own.equals(top)) }];
-  }));
+    const first = bytes(join(root, source));
+    return [file, { regular, equal: Boolean(own && first && own.equals(first)) }];
+  };
+  const licences = Object.fromEntries(LICENCE_FILES.map(file => compare(file, file)));
+  const named = (EXTRA_FILES[member.name] ?? []).map(([entry]) => entry);
+  const notices = Object.fromEntries(Object.entries(NOTICES)
+    .filter(([file]) => named.includes(file)).map(([file, source]) => compare(file, source)));
   const file = member.readme && resolve(folder, member.readme);
   const readme = Boolean(file) && existsSync(file);
   const links = readme && dirname(file) !== resolve(folder) ? linksOf(readFileSync(file, 'utf8')) : [];
-  return { ...member, readme, links, licences, rustVersion };
+  return { ...member, readme, links, licences, notices, rustVersion };
 }
 
 // Packs the crates in one command, so that each finds the others, and reads them.

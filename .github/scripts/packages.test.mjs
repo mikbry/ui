@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { checkContents, checkManifest, checkMembers, filesOf, linksOf, LICENCE, MAX_PACKED, REPOSITORY, table } from './packages.mjs';
+import { checkContents, checkManifest, checkMembers, filesOf, linksOf, EXTRA_FILES, LICENCE, MAX_PACKED, REPOSITORY, table } from './packages.mjs';
 import { PUBLISHED } from './published-crates.mjs';
 
 const dependency = (name, req = '^1.2.0', kind = null, target = null) => ({ name, req, kind, target });
@@ -115,6 +115,21 @@ test('each licence file is a regular file equal to the root\'s', () => {
   const licences = apache => ({ 'LICENSE-MIT': { regular: true, equal: true }, 'LICENSE-APACHE': apache });
   one(manifest({ licences: licences({ regular: false, equal: false }) }), /LICENSE-APACHE is missing or not a regular file/);
   one(manifest({ licences: licences({ regular: true, equal: false }) }), /LICENSE-APACHE differs/);
+});
+
+test('a notice of other work is a regular file equal to its source', () => {
+  const notices = file => ({ 'LICENSE-shadcn-ui.txt': file });
+  assert.deepEqual(manifest({ notices: notices({ regular: true, equal: true }) }), []);
+  one(manifest({ notices: notices({ regular: false, equal: false }) }), /LICENSE-shadcn-ui\.txt is missing or not a regular file/);
+  one(manifest({ notices: notices({ regular: true, equal: false }) }), /LICENSE-shadcn-ui\.txt differs from examples\/shadcn-parity/);
+});
+
+test('the crates with values of shadcn/ui pack its licence', () => {
+  for (const name of ['mikui-web', 'mikui-style', 'mikui-core', 'mikui-graphics']) {
+    const others = EXTRA_FILES[name].map(([entry]) => entry).filter(entry => typeof entry === 'string');
+    assert.deepEqual(checkContents(name, [...BASE, ...others], 100), []);
+    one(checkContents(name, [...BASE, ...others.filter(entry => entry !== 'LICENSE-shadcn-ui.txt')], 100), /has no LICENSE-shadcn-ui\.txt/);
+  }
 });
 
 const BASE = ['Cargo.toml', 'Cargo.toml.orig', 'Cargo.lock', '.cargo_vcs_info.json', 'README.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'src/lib.rs'];
