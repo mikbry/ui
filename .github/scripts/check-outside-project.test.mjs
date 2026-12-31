@@ -33,7 +33,9 @@ test('the manifests patch every crate and ask for no feature', () => {
 
 test('the build with the minimum version gets no help from cargo', () => {
   const env = { PATH: 'p', RUSTUP_TOOLCHAIN: '9.9', CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: 'fallback' };
-  assert.deepEqual(minimumEnvironment(env, '1.2'), { PATH: 'p', RUSTUP_TOOLCHAIN: '1.2' });
+  assert.deepEqual(minimumEnvironment(env, '1.2'), {
+    PATH: 'p', CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: 'allow', RUSTUP_TOOLCHAIN: '1.2',
+  });
   // Resolver 3 would choose older dependencies.
   const { workspace, plain } = manifests('1.2.0', []);
   assert.match(workspace, /^resolver = "2"$/m);

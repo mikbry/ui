@@ -86,11 +86,12 @@ export function channelOf(text) {
 
 /**
  * The environment of a build with the Rust version `minimum`. Cargo must not
- * choose older dependencies by itself: not every project asks for that.
+ * choose older dependencies by itself: not every project asks for that, and a
+ * configuration of the machine could.
  */
 export function minimumEnvironment(env, minimum) {
   const kept = Object.entries(env).filter(([key]) => !/^CARGO_RESOLVER_/i.test(key));
-  return { ...Object.fromEntries(kept), RUSTUP_TOOLCHAIN: minimum };
+  return { ...Object.fromEntries(kept), CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: 'allow', RUSTUP_TOOLCHAIN: minimum };
 }
 
 /** Whether `rustc --version` printed the version `minimum`, as `1.2` or `1.2.3`. */
@@ -181,11 +182,13 @@ function checkVersion(cwd, env, wanted) {
   if (!isVersion(printed, wanted)) throw new Error(`Rust ${wanted} is needed, and this is ${printed}`);
 }
 
-// Compiles `plain` with the minimum Rust version and no lockfile.
+// Compiles both packages with the minimum Rust version and no lockfile.
 function checkMinimum(folder, minimum) {
   const options = { cwd: join(folder, 'project'), env: minimumEnvironment(outsideEnvironment(folder), minimum) };
   checkVersion(options.cwd, options.env, minimum);
-  step(`check plain with Rust ${minimum}`, () => run('cargo', ['check', '-p', 'plain@0.0.0'], options));
+  for (const name of ['plain', 'starts']) {
+    step(`check ${name} with Rust ${minimum}`, () => run('cargo', ['check', '-p', `${name}@0.0.0`], options));
+  }
 }
 
 function isInside(folder, path) {
