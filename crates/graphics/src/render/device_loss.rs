@@ -385,15 +385,35 @@ impl ApplicationRenderer {
         lock(&self.0.device).unfitted = !fit;
     }
 
-    /// The size of the surface and frame of a window of `size`: both sides
-    /// shrink by the same factor until `device` has textures that large.
+    /// The size of the surface and frame of a window of `size` on `device`:
+    /// [`fitted_size`] for its largest texture.
     pub(super) fn fit_window(&self, device: &wgpu::Device, size: (u32, u32)) -> (u32, u32) {
         if lock(&self.0.device).unfitted {
             return size;
         }
         let largest = device.limits().max_texture_dimension_2d;
-        crate::types::clamped_physical_size(size.0.into(), size.1.into(), 1.0, largest)
+        fitted_size(size, largest)
     }
+}
+
+/// `size`, both sides shrunk by the same factor until they are at most
+/// `largest`.
+///
+/// Wayland ends an application whose buffer is not a multiple of the window's
+/// integer scale. The window's own size is one, so the result keeps the factors
+/// it shares with 12, which holds the scales 1, 2, 3, 4 and 6.
+pub(super) fn fitted_size((width, height): (u32, u32), largest: u32) -> (u32, u32) {
+    let step = [12, 6, 4, 3, 2]
+        .into_iter()
+        .find(|step| width % step == 0 && height % step == 0)
+        .unwrap_or(1);
+    let (width, height) = crate::types::clamped_physical_size(
+        (width / step).into(),
+        (height / step).into(),
+        1.0,
+        largest / step,
+    );
+    (width * step, height * step)
 }
 
 /// What a window keeps across devices.

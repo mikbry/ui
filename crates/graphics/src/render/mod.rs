@@ -658,6 +658,8 @@ mod device_loss;
 pub(crate) use device_loss::{report, LostHandler};
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod device_loss_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_limits_tests;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod scrim_gpu;
 #[cfg(not(target_arch = "wasm32"))]
@@ -3980,40 +3982,6 @@ pub(super) mod limit_cap {
             limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(4096);
         }
         limits
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod limits_to_ask_tests {
-    use super::limits_to_ask;
-
-    #[test]
-    fn lower_limits_are_asked_for_as_they_are() {
-        let small = wgpu::Limits {
-            max_color_attachments: 4,
-            max_inter_stage_shader_variables: 15,
-            max_texture_dimension_1d: 4096,
-            max_texture_dimension_2d: 4096,
-            ..wgpu::Limits::default()
-        };
-        assert_eq!(limits_to_ask(&small), small);
-    }
-
-    #[test]
-    fn no_more_than_the_defaults_is_asked_for() {
-        let defaults = wgpu::Limits::default();
-        assert_eq!(limits_to_ask(&defaults), defaults);
-        // A smaller alignment is the better one.
-        let better = wgpu::Limits {
-            max_color_attachments: 16,
-            max_inter_stage_shader_variables: 32,
-            max_texture_dimension_1d: 32768,
-            max_texture_dimension_2d: 32768,
-            min_uniform_buffer_offset_alignment: 16,
-            min_storage_buffer_offset_alignment: 16,
-            ..defaults.clone()
-        };
-        assert_eq!(limits_to_ask(&better), defaults);
     }
 }
 

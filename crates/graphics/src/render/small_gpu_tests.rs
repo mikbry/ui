@@ -130,6 +130,17 @@ fn draw_oversized(size: (u32, u32), fitted: (u32, u32)) {
     mark(&mut drawn, too_long);
     drawn.image(strip(4096, drawable, 8));
     drawn.image(strip(4097, too_long, 9));
+    // A layer as large as the window: half of red over a mark.
+    let layered = rect(x - 288.0, y, 48.0, 48.0);
+    mark(&mut drawn, layered);
+    drawn.push_layer_with_opacity(rect(0.0, 0.0, size.0 as f32, size.1 as f32), 0.5);
+    drawn.quad(Quad {
+        rect: layered,
+        fill: Color::rgb(1.0, 0.0, 0.0),
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    });
+    drawn.pop_layer();
 
     let (commands, target) = window.encode_scene(&fonts, &drawn, fitted);
     window.frame.queue.submit([commands]);
@@ -146,14 +157,20 @@ fn draw_oversized(size: (u32, u32), fitted: (u32, u32)) {
     assert_ne!(at(x + 72.0, y + 24.0), green, "beyond the mark");
     assert_eq!(at(x - 168.0, y + 24.0), [255, 0, 0, 255], "a picture");
     assert_eq!(at(x - 72.0, y + 24.0), green, "under the longer picture");
+    let [r, g, b, _] = at(x - 264.0, y + 24.0);
+    let half = 100..=220;
+    assert!(
+        half.contains(&r) && half.contains(&g) && b == 0,
+        "the layer: {r} {g} {b}"
+    );
 }
 
 #[test]
 fn a_window_wider_than_the_largest_texture_is_drawn_scaled() {
-    draw_oversized((6144, 384), (4096, 256));
+    draw_oversized((8192, 512), (4096, 256));
 }
 
 #[test]
 fn a_window_higher_than_the_largest_texture_is_drawn_scaled() {
-    draw_oversized((384, 6144), (256, 4096));
+    draw_oversized((512, 8192), (256, 4096));
 }

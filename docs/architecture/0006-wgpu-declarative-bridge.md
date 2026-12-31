@@ -594,8 +594,10 @@ the caller gives.
 
 A window with a side longer than the largest texture is drawn at a lower
 resolution, both axes by the same factor, and the window system shows the
-picture. macOS and Windows stretch it over the window; on Linux this is not
-verified. `SurfaceRenderer::size` stays the window's own size.
+picture. Both sides stay multiples of an integer window scale (1, 2, 3, 4 or 6),
+as Wayland requires of a buffer. macOS and Windows stretch the picture over the
+window; on Linux this is not verified. `SurfaceRenderer::size` stays the
+window's own size.
 
 An image or a glyph picture larger than the limit is not drawn. An offscreen
 target larger than it is an error. There is no glyph atlas texture, and vector
