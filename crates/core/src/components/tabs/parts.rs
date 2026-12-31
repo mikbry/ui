@@ -336,6 +336,9 @@ pub(super) fn mount(
     {
         tree.declare_own::<ElementAttributes>(id);
     }
+    for id in std::iter::once(list).chain(parts.triggers.iter().copied()) {
+        tree.declare_own::<TabsElement>(id);
+    }
     tree.set_after_run(wrapper, move |tree, wrapper, _| {
         keep_across_runs(tree, wrapper, &identities);
     });
@@ -416,6 +419,7 @@ fn element_id(part: &str, node: NodeId) -> String {
 }
 
 /// Write the attributes and the shown panel from the config and the state.
+/// The [`TabsElement`]s revise the list and triggers, which a host may keep.
 fn project(tree: &mut AppTree, wrapper: NodeId) {
     let (Some(config), Some(&state), Some(parts)) = (
         tree.binding::<Config>(wrapper).cloned(),
@@ -449,6 +453,14 @@ fn project(tree: &mut AppTree, wrapper: NodeId) {
             ("data-orientation", orientation.into()),
         ]),
     );
+    let element = |part, selected, disabled| TabsElement {
+        part,
+        variant: config.variant,
+        orientation: config.orientation,
+        selected,
+        disabled,
+    };
+    tree.set_presentation(parts.list, element(TabsPart::List, false, group_disabled));
     let stop = state.stop.filter(|_| !group_disabled);
     for (index, (&trigger, &panel)) in parts.triggers.iter().zip(&parts.panels).enumerate() {
         let selected = state.selected == Some(index);
@@ -474,6 +486,8 @@ fn project(tree: &mut AppTree, wrapper: NodeId) {
             list.push(("data-disabled", String::new()));
         }
         tree.set_presentation(trigger, ElementAttributes(list));
+        let disabled = group_disabled || config.disabled_tabs[index];
+        tree.set_presentation(trigger, element(TabsPart::Trigger, selected, disabled));
         let Some(panel) = panel else { continue };
         tree.set_presentation(
             panel,
@@ -522,6 +536,23 @@ pub fn root_of(tree: &AppTree, id: NodeId) -> Option<NodeId> {
         TabsPart::Trigger => tree.get(tree.get(id)?.parent?)?.parent,
         TabsPart::Panel => None,
     }
+}
+
+/// What a host needs to draw a list or a trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabsElement {
+    pub part: TabsPart,
+    pub variant: Variant,
+    pub orientation: Orientation,
+    /// Of a trigger.
+    pub selected: bool,
+    /// By itself or with its group.
+    pub disabled: bool,
+}
+
+/// The [`TabsElement`] of a list or trigger.
+pub fn element(tree: &AppTree, id: NodeId) -> Option<TabsElement> {
+    tree.presentation::<TabsElement>(id).copied()
 }
 
 /// What a `Tabs` in a tree holds now.

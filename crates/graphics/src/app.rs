@@ -4381,6 +4381,7 @@ impl WgpuApp {
                 }
             }
             crate::components::hover::reacts(core_ref.tree(), id)
+                || crate::walker::tabs::hovers(core_ref.tree(), id)
                 || crate::slider_input::is_thumb(core_ref.tree(), id)
                 || matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")

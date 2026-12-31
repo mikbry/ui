@@ -11,8 +11,8 @@ use mikui_vector::Document;
 use super::{ButtonIconPosition, Component, LowerToTree, LoweringRegistry};
 pub use mikui_style::measured::shadcn_nova::tabs::{Orientation, Variant};
 pub use parts::{
-    part, read, root_of, select, select_first, select_last, select_next, select_previous, TabsPart,
-    TabsReading,
+    element, part, read, root_of, select, select_first, select_last, select_next, select_previous,
+    TabsElement, TabsPart, TabsReading,
 };
 
 /// One tab of [`Tabs`]: its trigger, and what its panel shows.

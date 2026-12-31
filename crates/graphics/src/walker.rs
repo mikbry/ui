@@ -185,6 +185,9 @@ mod scroll_x_tests;
 pub(crate) mod select_list;
 pub(crate) mod selection;
 mod shimmer;
+pub(crate) mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -6346,6 +6349,10 @@ fn render_view(
             }),
         });
     }
+    let tab = tabs::chrome(ctx, tree, node.id, rect);
+    if let Some(tab) = &tab {
+        surface_backdrop = Some(tab.backdrop);
+    }
     if let Some(under) = crate::components::choice_card::field_option(ctx, node, rect) {
         surface_backdrop = Some(under);
     }
@@ -6472,6 +6479,10 @@ fn render_view(
         view_ambient_foreground(style, ctx.theme, inherited)
     };
 
+    if let Some(tab) = &tab {
+        ctx.current_foreground = tab.foreground;
+    }
+
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
     // a `View` that actually painted a background quad changes it; one
@@ -6580,6 +6591,7 @@ fn render_view(
     if ctx.focused_node == Some(node.id)
         && !thumb
         && !select_list::is_item(node)
+        && !tab.as_ref().is_some_and(tabs::Painted::is_trigger)
         && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
@@ -6623,6 +6635,9 @@ fn render_view(
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
+    if let Some(tab) = tab {
+        tab.finish(ctx, rect, first_primitive);
+    }
 
     layouts.push(NodeLayout {
         node: node.id,
