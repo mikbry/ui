@@ -1,13 +1,16 @@
 //! A finger that taps a control, through the app's window events.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use mikui_core::components::select::{list_touched, SelectOption};
 use mikui_core::components::{
-    Button, Checkbox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea, Switch, View,
+    Button, Checkbox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea, SegmentedSelect,
+    Select, Switch, View,
 };
+use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 use mikui_runtime::NodeId;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::app::WgpuApp;
 use crate::bridge::WgpuRendererRegistry;
@@ -52,10 +55,45 @@ fn tap_with(app: &mut WgpuApp, finger: u64, point: Point) {
     touch(app, TouchPhase::Ended, finger, point);
 }
 
+fn mouse_to(app: &mut WgpuApp, point: Point) {
+    let scale = app.cursor_scale_factor();
+    let position = PhysicalPosition::new(point.x as f64 * scale, point.y as f64 * scale);
+    let device_id = DeviceId::dummy();
+    let event = WindowEvent::CursorMoved {
+        device_id,
+        position,
+    };
+    app.own_window_event(event, &mut None);
+}
+
+fn mouse(app: &mut WgpuApp, state: ElementState) {
+    let event = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state,
+        button: MouseButton::Left,
+    };
+    app.own_window_event(event, &mut None);
+}
+
+/// Two buttons, and which of them were pressed.
+fn a_and_b(first: impl Component + 'static) -> (WgpuApp, Rc<RefCell<Vec<char>>>) {
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let button = |name: char| {
+        let pressed = Rc::clone(&pressed);
+        Button::new(name.to_string()).on_press(move || pressed.borrow_mut().push(name))
+    };
+    let column = View::new().class("flex flex-col").child(first);
+    let app = app(column.child(button('A')).child(button('B')));
+    (app, pressed)
+}
+
 /// The controls that can be hit, in the order of the tree.
 fn controls(app: &WgpuApp) -> Vec<(NodeId, Point)> {
     let hits = app.hit_tests.iter().filter(|hit| !hit.disabled);
-    hits.map(|hit| (hit.node, hit.rect.center())).collect()
+    let mut controls: Vec<_> = hits.map(|hit| (hit.node, hit.rect.center())).collect();
+    // A small control has a second entry, for the finger.
+    controls.dedup_by_key(|(id, _)| *id);
+    controls
 }
 
 fn moved(from: Point, x: f32, y: f32) -> Point {
@@ -176,4 +214,121 @@ fn a_second_finger_does_not_press_and_ends_the_tap_of_the_first() {
     // With both gone, a tap is a tap again.
     tap(&mut app, point);
     assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_finger_that_slides_over_a_control_of_parts_chooses_none() {
+    let (chosen, choose) = counter();
+    let segments = SegmentedSelect::new().option("One").option("Two");
+    let mut app = app(segments.on_change(move |_| choose()));
+    let (_, middle) = controls(&app)[0];
+    let (from, to) = (moved(middle, 20.0, 0.0), moved(middle, -20.0, 0.0));
+    touch(&mut app, TouchPhase::Started, 1, from);
+    touch(&mut app, TouchPhase::Moved, 1, to);
+    // Also back where it began.
+    touch(&mut app, TouchPhase::Moved, 1, from);
+    touch(&mut app, TouchPhase::Ended, 1, from);
+    assert_eq!(chosen.get(), 0);
+    tap(&mut app, from);
+    assert_eq!(chosen.get(), 1);
+}
+
+#[test]
+fn a_control_that_comes_under_a_held_finger_is_not_pressed() {
+    let (mut app, pressed) = a_and_b(View::new().class("h-0 shrink-0"));
+    let (a, b) = (controls(&app)[0].1, controls(&app)[1].1);
+    touch(&mut app, TouchPhase::Started, 1, b);
+    {
+        let mut core = app.core.as_ref().unwrap().borrow_mut();
+        let tree = core.tree_mut();
+        let column = tree.get(tree.root()).unwrap().children[0];
+        let spacer = tree.get(column).unwrap().children[0];
+        tree.set_class(spacer, "h-9 shrink-0").unwrap();
+    }
+    app.rebuild_scene_from_tree();
+    assert!((controls(&app)[0].1.y - b.y).abs() < b.y - a.y, "A moved");
+    touch(&mut app, TouchPhase::Ended, 1, b);
+    assert!(pressed.borrow().is_empty());
+}
+
+#[test]
+fn a_mouse_that_rests_clicks_where_it_is_after_a_tap() {
+    let (mut app, pressed) = a_and_b(View::new());
+    let (a, b) = (controls(&app)[0].1, controls(&app)[1].1);
+    mouse_to(&mut app, a);
+    tap(&mut app, b);
+    mouse(&mut app, ElementState::Pressed);
+    mouse(&mut app, ElementState::Released);
+    assert_eq!(*pressed.borrow(), ['B', 'A']);
+}
+
+#[test]
+fn a_finger_does_not_end_what_the_mouse_holds() {
+    let (mut app, pressed) = a_and_b(View::new());
+    let (a, b) = (controls(&app)[0].1, controls(&app)[1].1);
+    mouse_to(&mut app, a);
+    mouse(&mut app, ElementState::Pressed);
+    tap(&mut app, b);
+    touch(&mut app, TouchPhase::Started, 1, b);
+    touch(&mut app, TouchPhase::Cancelled, 1, b);
+    mouse(&mut app, ElementState::Released);
+    assert_eq!(*pressed.borrow(), ['A']);
+    tap(&mut app, b);
+    assert_eq!(*pressed.borrow(), ['A', 'B']);
+}
+
+#[test]
+fn a_finger_lifted_while_another_drags_a_divider_is_forgotten() {
+    let (count, press) = counter();
+    let mut app = app(Button::new("Add").on_press(press));
+    let (_, button) = controls(&app)[0];
+    let root = app.core.as_ref().unwrap().borrow().tree().root();
+    let half = PanelLimits {
+        min: 10.0,
+        max: 90.0,
+    };
+    let model = Resizable::new(ResizableOrientation::Horizontal, 50.0, half, half).unwrap();
+    let split = app
+        .mount_resizable(root, "w-96 h-24 shrink-0", model, false, |_, _, _, _| {})
+        .unwrap();
+    app.rebuild_scene_from_tree();
+    let divider = controls(&app).into_iter().find(|(id, _)| *id == split);
+    let (_, divider) = divider.expect("a divider");
+    let empty = Point::new(700.0, 500.0);
+    touch(&mut app, TouchPhase::Started, 1, empty);
+    touch(&mut app, TouchPhase::Started, 2, divider);
+    assert!(app.resizable_input.press.is_some());
+    touch(&mut app, TouchPhase::Ended, 1, empty);
+    touch(&mut app, TouchPhase::Ended, 2, divider);
+    tap_with(&mut app, 3, button);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_select_knows_whether_a_finger_opened_it() {
+    for finger in [true, false] {
+        let item = SelectOption::new("a", "Apple");
+        let mut app = app(Select::new().aria_label("Fruit").item(item));
+        let (select, point) = controls(&app)[0];
+        if finger {
+            tap(&mut app, point);
+        } else {
+            mouse_to(&mut app, point);
+            mouse(&mut app, ElementState::Pressed);
+            mouse(&mut app, ElementState::Released);
+        }
+        assert!(app.open_list().is_some());
+        let core = app.core.as_ref().unwrap().borrow();
+        assert_eq!(list_touched(core.tree(), select), finger);
+    }
+}
+
+#[test]
+fn a_cancelled_touch_leaves_no_hover_where_the_pointer_follows_the_finger() {
+    let mut app = app(Button::new("Add").class("hover:bg-card").on_press(|| {}));
+    let (_, point) = controls(&app)[0];
+    mouse_to(&mut app, point);
+    touch(&mut app, TouchPhase::Started, 1, point);
+    touch(&mut app, TouchPhase::Cancelled, 1, point);
+    assert_eq!(app.hovered_node, None);
 }

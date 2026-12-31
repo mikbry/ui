@@ -4,8 +4,9 @@
 
 use mikui_runtime::NodeId;
 
-use super::WgpuApp;
+use super::{LeftPress, WgpuApp};
 use crate::platform::{DeviceId, Touch, TouchPhase};
+use crate::pointer::PressTarget;
 use crate::scroll_input::PAN_SLOP_PX;
 use crate::types::Point;
 
@@ -14,8 +15,20 @@ use crate::types::Point;
 pub(super) struct FingerTap {
     finger: (DeviceId, u64),
     start: Point,
-    /// It panned, or a second finger came: it presses nothing.
+    /// What was under the finger when it went down.
+    on: Option<(NodeId, PressTarget)>,
+    /// It moved, a second finger came, or the mouse holds something: it presses
+    /// nothing.
     refused: bool,
+    /// It was lifted, and its press is on the way.
+    presses: bool,
+}
+
+impl FingerTap {
+    #[cfg(winit_shell)]
+    pub(super) fn is_of(&self, finger: (DeviceId, u64)) -> bool {
+        self.finger == finger
+    }
 }
 
 impl WgpuApp {
@@ -33,6 +46,11 @@ impl WgpuApp {
         }
     }
 
+    /// Whether the press that is handled now is of a finger, not of a mouse.
+    pub(super) fn finger_presses(&self) -> bool {
+        self.touch_tap.is_some_and(|tap| tap.presses)
+    }
+
     fn touch_to_tap(&mut self, touch: &Touch, pans: bool) {
         self.bind_interaction();
         let finger = (touch.device_id, touch.id);
@@ -40,7 +58,7 @@ impl WgpuApp {
         if touch.phase == TouchPhase::Started {
             // A contact can start again after a lost end.
             let second = self.touch_tap.filter(|held| held.finger != finger);
-            self.touch_tap = Some(match second {
+            let tap = match second {
                 Some(held) => FingerTap {
                     refused: true,
                     ..held
@@ -48,41 +66,61 @@ impl WgpuApp {
                 None => FingerTap {
                     finger,
                     start: point,
-                    refused: false,
+                    on: self.part_under(point),
+                    refused: self.mouse_holds(),
+                    presses: false,
                 },
-            });
-            self.show_finger_on(second.is_none().then_some(point));
+            };
+            self.touch_tap = Some(tap);
+            self.show_finger_on((!tap.refused).then_some(point));
             return;
         }
         let Some(mut tap) = self.touch_tap.filter(|held| held.finger == finger) else {
             return;
         };
-        tap.refused |= pans || touch.phase == TouchPhase::Cancelled;
+        // A finger trembles, and one that goes further is no tap.
+        let moved = (point.x - tap.start.x).hypot(point.y - tap.start.y) > PAN_SLOP_PX;
+        tap.refused |= pans || moved || touch.phase == TouchPhase::Cancelled || self.mouse_holds();
+        // Nor is it a tap on what came under the finger since.
+        let taps = !tap.refused && self.part_under(tap.start) == tap.on;
         if touch.phase == TouchPhase::Moved {
             self.touch_tap = Some(tap);
-            let on = !tap.refused && self.tap_at(tap.start, point).is_some();
-            self.show_finger_on(on.then_some(tap.start));
+            self.show_finger_on(taps.then_some(tap.start));
             return;
         }
         self.drop_tap();
-        if let Some(at) = self.tap_at(tap.start, point).filter(|_| !tap.refused) {
-            self.tap(at);
+        if taps {
+            self.touch_tap = Some(FingerTap {
+                presses: true,
+                ..tap
+            });
+            self.tap(tap.start);
+            self.touch_tap = None;
+        } else if !self.mouse_holds() {
+            // On X11 the pointer went with the finger.
+            self.finger_left();
         }
     }
 
-    /// Where a finger that went down at `start` and is at `point` would tap: a
-    /// finger trembles, and further away it has to be on the same control.
-    fn tap_at(&self, start: Point, point: Point) -> Option<Point> {
-        let node = |at| crate::pointer::hit_test(&self.hit_tests, at).map(|hit| hit.node);
-        if (point.x - start.x).hypot(point.y - start.y) <= PAN_SLOP_PX {
-            return Some(start);
-        }
-        let control: Option<NodeId> = node(start);
-        (control.is_some() && control == node(point)).then_some(start)
+    fn part_under(&self, point: Point) -> Option<(NodeId, PressTarget)> {
+        let core = self.core.as_ref().map(|core| core.borrow());
+        crate::pointer::part_at(
+            &self.hit_tests,
+            point,
+            core.as_ref().map(|core| core.tree()),
+        )
+    }
+
+    /// Whether a mouse button is down: a finger does not end what it holds.
+    fn mouse_holds(&self) -> bool {
+        self.left_press == LeftPress::Active
     }
 
     /// Give the control at `point` its pressed look, or take it away.
     fn show_finger_on(&mut self, point: Option<Point>) {
+        if self.mouse_holds() {
+            return;
+        }
         self.pointer.cancel();
         let free = |app: &Self, at| {
             !app.under_popup(at)
@@ -104,6 +142,7 @@ impl WgpuApp {
     }
 
     fn tap(&mut self, point: Point) {
+        let mouse = self.pointer;
         let scale = self.cursor_scale_factor();
         self.pointer
             .update_cursor_raw(f64::from(point.x) * scale, f64::from(point.y) * scale);
@@ -112,9 +151,18 @@ impl WgpuApp {
             self.rebuild_scene_from_tree();
         }
         self.handle_mouse_release(point);
-        // The finger is gone.
-        self.handle_cursor_left();
+        self.finger_left();
+        // A mouse that rests elsewhere clicks there, not where the finger was.
+        self.pointer.restore_position(mouse);
         self.rebuild_scene_from_tree();
         self.request_redraw();
+    }
+
+    /// The finger is gone, and with it what hovered.
+    fn finger_left(&mut self) {
+        if self.handle_cursor_left() {
+            self.rebuild_scene_from_tree();
+            self.request_redraw();
+        }
     }
 }

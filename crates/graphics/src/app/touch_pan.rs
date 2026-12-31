@@ -29,6 +29,22 @@ impl WgpuApp {
         }
     }
 
+    /// A divider that is dragged takes every touch, also the end of a finger
+    /// that went down on the content. That finger is gone, and pressed nothing.
+    #[cfg(winit_shell)]
+    pub(super) fn forget_ended_finger(&mut self, event: &WindowEvent) {
+        let WindowEvent::Touch(touch) = event else {
+            return;
+        };
+        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            let finger = (touch.device_id, touch.id);
+            self.touch_pan = self.touch_pan.filter(|&(held, _)| held != finger);
+            if self.touch_tap.is_some_and(|tap| tap.is_of(finger)) {
+                self.drop_tap();
+            }
+        }
+    }
+
     pub(super) fn touch_to_pan(&mut self, touch: &Touch) -> bool {
         let finger = (touch.device_id, touch.id);
         let point = self.resizable_point(touch.location);

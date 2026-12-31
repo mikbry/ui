@@ -9816,11 +9816,11 @@ impl WgpuApp {
         {
             self.end_cleared_preedit(std::env::consts::OS);
         }
-        if self.route_toast(&event)
-            || self.route_resizable(&event)
-            || self.route_touch(&event)
-            || self.route_menubar_event(&event)
-        {
+        if self.route_toast(&event) || self.route_resizable(&event) {
+            self.forget_ended_finger(&event);
+            return;
+        }
+        if self.route_touch(&event) || self.route_menubar_event(&event) {
             return;
         }
         match event {
