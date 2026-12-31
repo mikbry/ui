@@ -22,7 +22,8 @@ const CODES = { Tab: 9, Enter: 13, ' ': 32, Escape: 27, ArrowUp: 38, ArrowDown: 
 
 /** `areas`: the canvas's scroll areas and a dialog. `caret`: typing. `motion`:
  * reduced motion. `ends`: the ends of the canvas, and panels. `layout`: the
- * parents and ancestors of the canvas. Else: the focus. */
+ * parents and ancestors of the canvas. `presses`: presses that the canvas hands
+ * on. Else: the focus. */
 const part = process.argv[2];
 const failures = [];
 let passed = 0;
@@ -1077,6 +1078,10 @@ try {
       for (const [label, shape] of shapes) await layout(page, label, shape);
       return;
     }
+    if (part === 'presses') {
+      for (const [label, shape] of shapes) await firsts(page, label, shape);
+      return;
+    }
     if (part === 'ends') {
       await ends(page, 'tall frame', 'shape=tall', -1200, 100);
       await ends(page, 'transform in the page', 'shape=page&transform=1', -1200, 100);
@@ -1104,7 +1109,6 @@ try {
       await given(page, label, query);
       await arrows(page, label, query);
     }
-    for (const [label, shape] of shapes) await firsts(page, label, shape);
     await margins(page);
   });
 } finally {
