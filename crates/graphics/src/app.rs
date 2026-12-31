@@ -104,6 +104,8 @@ mod text_pointer;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod device_loss;
 #[cfg(not(target_arch = "wasm32"))]
+mod group_focus;
+#[cfg(not(target_arch = "wasm32"))]
 mod skipped_frames;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
@@ -214,6 +216,9 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_group_focus_tests.rs"]
+mod group_focus_tests;
 #[cfg(test)]
 #[path = "app_opacity_tests.rs"]
 mod opacity_tests;
@@ -451,6 +456,12 @@ pub struct WgpuApp {
     toasts: toast::RetainedToasts,
     #[cfg(winit_shell)]
     touch_pan: Option<touch_pan::FingerPan>,
+    /// The member of a marked group that the left button holds.
+    #[cfg(not(target_arch = "wasm32"))]
+    member_press: Option<NodeId>,
+    /// The finger on such a member, while it may still be a tap.
+    #[cfg(winit_shell)]
+    member_tap: Option<touch_pan::FingerTap>,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1188,6 +1199,10 @@ impl WgpuApp {
             toasts: Default::default(),
             #[cfg(winit_shell)]
             touch_pan: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            member_press: None,
+            #[cfg(winit_shell)]
+            member_tap: None,
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -4627,6 +4642,7 @@ impl WgpuApp {
             id: NodeId,
             width: f32,
             walked: &HashSet<NodeId>,
+            focused: Option<NodeId>,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
@@ -4644,11 +4660,12 @@ impl WgpuApp {
             }
             // Each enabled thumb of a Slider is a stop of its own.
             let interactive_view = matches!(node.kind, NodeKind::View(_))
-                && (mikui_core::components::view_input::ViewInput::focus_target(tree, id)
-                    == Some(id)
-                    || mikui_core::components::slider::thumb(tree, id)
-                        .is_some_and(|thumb| !thumb.disabled)
-                        && !crate::walker::view_disabled(tree, id));
+                && (group_focus::tab_stop(tree, id, focused).unwrap_or_else(|| {
+                    mikui_core::components::view_input::ViewInput::focus_target(tree, id)
+                        == Some(id)
+                }) || mikui_core::components::slider::thumb(tree, id)
+                    .is_some_and(|thumb| !thumb.disabled)
+                    && !crate::walker::view_disabled(tree, id));
             if walked.contains(&id)
                 && (interactive_view || crate::walker::is_tab_stop(tree, node))
                 && !crate::select_host::is_list_viewport(tree, id)
@@ -4658,13 +4675,13 @@ impl WgpuApp {
             if let Some(spec) = collection {
                 for &(index, row) in tree.mounted_windowed_rows(id) {
                     if index < spec.count {
-                        visit(tree, row, width, walked, out);
+                        visit(tree, row, width, walked, focused, out);
                     }
                 }
                 return;
             }
             for &child in &node.children {
-                visit(tree, child, width, walked, out);
+                visit(tree, child, width, walked, focused, out);
             }
         }
 
@@ -4693,6 +4710,7 @@ impl WgpuApp {
                 .unwrap_or_else(|| tree.root()),
             self.scene.viewport.width,
             &walked,
+            self.interaction.focused_node,
             &mut order,
         );
         if order.is_empty() {
@@ -4731,6 +4749,7 @@ impl WgpuApp {
         self.interaction.text_field_drag = None;
         self.interaction.text_field_click_gesture = None;
         self.text_gesture = None;
+        self.member_press = None;
         self.key_pressed_button = None;
         let slider_ended = self.end_slider_drag();
         self.update_armed_node() || slider_ended
@@ -5398,7 +5417,10 @@ impl WgpuApp {
         let (target, edited) = self.tab_target(shift);
         let changed = match target {
             Some(id) => {
-                let changed = self.focus_tab_stop(id);
+                let mut changed = self.focus_tab_stop(id);
+                if self.interaction.focused_node == Some(id) {
+                    changed |= self.focus_member(id);
+                }
                 self.sync_native_text_field_ime();
                 changed
             }
@@ -6467,11 +6489,18 @@ impl WgpuApp {
         // A value from outside moves no focus, and a drag takes it as a click
         // does.
         let moves_focus = !matches!(event, ViewEvent::Value(..) | ViewEvent::Drag { .. });
+        // A disabled member of a marked group holds the focus and hears these.
+        let reaches_disabled = matches!(event, ViewEvent::Key(..) | ViewEvent::Focus(_));
+        // Only a move the view asks for follows the user's own.
+        let follows_stop = !matches!(event, ViewEvent::Focus(_));
         let Some(core) = &self.core else { return false };
         let (next, overlay_changed, notify) = {
             let mut core = core.borrow_mut();
             let tree = core.tree_mut();
-            let Some(root) = self.view_input_owner(tree, id) else {
+            let owner = self
+                .view_input_owner(tree, id)
+                .or_else(|| self.member_owner(tree, id).filter(|_| reaches_disabled));
+            let Some(root) = owner else {
                 return false;
             };
             let response = tree.binding::<ViewResponse>(root).cloned();
@@ -6481,11 +6510,12 @@ impl WgpuApp {
             let target = response
                 .as_ref()
                 .and_then(ViewResponse::take_focus)
-                .or_else(|| ViewInput::focus_target(tree, id));
+                .or_else(|| ViewInput::focus_target(tree, id).filter(|_| follows_stop));
             let next = target.filter(|_| moves_focus).filter(|&target| {
                 self.overlay_allows(tree, target)
                     && !tree.is_hidden_at_viewport(target, self.scene.viewport.width)
-                    && !crate::walker::view_disabled(tree, target)
+                    && (!crate::walker::view_disabled(tree, target)
+                        || self.member_owner(tree, target).is_some())
             });
             (
                 next,
@@ -7255,7 +7285,9 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
-        let target = crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node);
+        let target = self
+            .member_at(cursor)
+            .or_else(|| crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node));
         self.note_focus_input(Some(target));
         self.bind_interaction();
         // A disabled thumb takes no press, and still shows one.
@@ -7284,6 +7316,7 @@ impl WgpuApp {
         // A fresh press supersedes a release lost while unfocused.
         self.left_press = LeftPress::Active;
         self.text_gesture = None;
+        self.member_press = None;
         self.navigation_pointer_press = false;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
@@ -7407,6 +7440,10 @@ impl WgpuApp {
         let navigation_closed =
             !self.navigation_pointer_press && self.navigation_focus_changed(None);
         let click_count = self.press_click_count(armed, cursor, now);
+        self.member_press = self.member_at(cursor);
+        if let Some(member) = self.member_press {
+            self.press_member(member);
+        }
         // #571: a 2nd/3rd press within the double-click interval/radius
         // of the last one that landed on this same `TextField` selects
         // the whole word/entire value under the pointer instead of just
@@ -7458,6 +7495,7 @@ impl WgpuApp {
             || text_field_hit.is_some()
             || textarea_hit.is_some()
             || text.changed
+            || self.member_press.is_some()
             || needs_redraw
             || navigation_closed
     }
@@ -7545,6 +7583,7 @@ impl WgpuApp {
         // Retire both owners before any early return or dispatch. A release
         // can itself toggle the Sidebar or dismiss a dialog and cancel input.
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
+        let member = self.member_press.take();
         // Before the cancelled check: a highlight that follows a drag cancels
         // other gestures.
         if let Some(changed) = self.list_release(cursor) {
@@ -7642,6 +7681,10 @@ impl WgpuApp {
         // or lose) — fold that into this release's own rebuild decision
         // below.
         let armed_changed = self.update_armed_node();
+        // Released elsewhere: the focus stays where the press left it.
+        if member.is_some_and(|member| click.is_none_or(|hit| hit.node != member)) {
+            return armed_changed || context_menu_closed;
+        }
         // #312/#446: a click on a `TextField` focuses it instead of
         // firing (text fields never carry an action); a click anywhere
         // else — a `None` miss, or a hit on some other node — blurs
