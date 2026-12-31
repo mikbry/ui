@@ -191,8 +191,13 @@ async function tab(cdp) {
 // Drives the canvas through `states` and calls `read` with each instance and
 // its node's report while the state holds.
 async function driveCanvas(cdp, states, instances, report, missing, pointers) {
+  let doing = 'at first';
   const nodes = async () => {
-    await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
+    try {
+      await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
+    } catch (error) {
+      throw new Error(`${await evaluate(cdp, 'location.href')} ${doing}: ${error.message}`);
+    }
     return new Map((await report()).map(node => [node.props.id, node]));
   };
   const origin = await evaluate(cdp, `(() => {
@@ -221,6 +226,7 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
   await blockDrag(cdp, evaluate);
   return async read => {
     for (const { state, hover, focus, pressed, pass } of states) {
+      doing = `${state} ${pass}`;
       const reachable = found.filter(instance => !instance.unreachable(state));
       if (!focus) {
         await blur();
@@ -255,6 +261,7 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
         for (const instance of left.values()) missing(instance, `never focused in ${state}`);
         // A disabled control takes no focus.
         for (let step = 0; step <= found.length; step++) {
+          doing = `${state} ${pass}, Tab ${step} after the last control`;
           await tab(cdp);
           const focused = [...(await nodes()).values()].find(node => node.focused);
           if (focused?.props.disabled) missing({ id: focused.props.id, key: () => focused.props.id }, 'focused while disabled');

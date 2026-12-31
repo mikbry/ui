@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
+import { sameColour, sameLines, trackMessagePaint, untilStill } from './canvas-paint.mjs';
 import { BUTTON_MIX, BUTTON_MIX_SLICES, CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
@@ -351,4 +351,27 @@ test('a time budget ends the run with its summary, whatever hangs', () => {
   assert.doesNotMatch(done.stdout, /late ran/);
   assert.match(done.stdout, /0 of 2 checks passed\./);
   assert.equal(run([fake('late')], ['--budget-minutes', 'x']).status, 2);
+});
+
+test('the wait for a still canvas tells a busy machine from a canvas that never stops', async () => {
+  // Each frame takes the next of `times`, the last one for ever.
+  const page = times => {
+    let time = 0, count = 0;
+    return {
+      now: () => time,
+      frame: async () => { time += times[Math.min(count++, times.length - 1)]; },
+      frames: () => count,
+    };
+  };
+  // One frame of 12 s, then the move ends.
+  const busy = page([16, 12000, 16]);
+  await untilStill(() => busy.frames() < 4, busy.frame, { now: busy.now });
+  assert.equal(busy.frames(), 4);
+  // Frames keep coming and it still moves.
+  const stuck = page([16]);
+  await assert.rejects(untilStill(() => true, stuck.frame, { now: stuck.now }),
+    /never stops moving: 626 frames in 10016 ms, the longest 16 ms/);
+  // The same on a slow machine, which needs the frames as well as the time.
+  const slow = page([1000]);
+  await assert.rejects(untilStill(() => true, slow.frame, { now: slow.now }), /60 frames in 60000 ms/);
 });
