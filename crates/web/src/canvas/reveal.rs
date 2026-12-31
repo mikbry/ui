@@ -31,6 +31,9 @@ pub(super) struct PageReveal {
     by_pointer: bool,
     /// The native element of a control that was pressed, whose focus follows.
     pressed: Option<NodeId>,
+    /// A button other than the primary is down on the canvas. The focus that
+    /// it gives the canvas looks like any other that no primary press gave.
+    holding: bool,
     pending: Option<Target>,
 }
 
@@ -46,6 +49,17 @@ impl PageReveal {
     /// The pointer pressed, moved or turned its wheel, or the page scrolled.
     pub(super) fn pointer(&mut self) {
         self.by_pointer = true;
+    }
+
+    /// A button other than the primary went down on the canvas.
+    pub(super) fn hold(&mut self) {
+        self.holding = true;
+        self.by_pointer = true;
+    }
+
+    /// That press has given its focus.
+    pub(super) fn let_go(&mut self) {
+        self.holding = false;
     }
 
     /// The pointer pressed the native element of `node`.
@@ -71,7 +85,7 @@ impl PageReveal {
 
     /// `node` has the focus, or is the row that the keys are on.
     pub(super) fn request(&mut self, node: NodeId) {
-        if !self.by_pointer && self.pending != Some(Target::Caret(node)) {
+        if !self.by_pointer && !self.holding && self.pending != Some(Target::Caret(node)) {
             self.pending = Some(Target::Focus(node));
         }
     }
@@ -464,6 +478,14 @@ mod tests {
         reveal.request(node);
         assert_eq!(reveal.pending, None, "the pointer's focus");
         reveal.keyboard();
+        reveal.request(node);
+        assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
+        // The focus of a right or middle press, which counts as a key's.
+        reveal.hold();
+        reveal.keyboard();
+        reveal.request(node);
+        assert_eq!(reveal.pending, None);
+        reveal.let_go();
         reveal.request(node);
         assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
     }

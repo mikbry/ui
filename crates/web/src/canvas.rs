@@ -3817,6 +3817,7 @@ impl CanvasApp {
         if belongs_to_input_method(event) {
             return None;
         }
+        self.reveal.let_go();
         self.reveal.keyboard();
         if shows_focus_ring(&event.key()) && !event.ctrl_key() && !event.meta_key() {
             let before = self.interaction.ring_focus(self.core.tree());
@@ -4816,6 +4817,7 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        self.reveal.let_go();
         self.finish_view_drag(true);
         let bar_let_go = self.let_go_of_bar();
         self.finger_pan = None;
@@ -9289,6 +9291,9 @@ fn wire_listeners(
             // right/middle-click must never arm (and, on release, fire) a
             // canvas button.
             if event.button() != 0 {
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.reveal.hold();
+                }
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
@@ -9328,6 +9333,7 @@ fn wire_listeners(
                 );
                 if CanvasApp::update(&app, |app| {
                     app.reveal.pointer();
+                    app.reveal.let_go();
                     app.on_context_menu(cursor)
                 }) {
                     event.prevent_default();
@@ -9343,6 +9349,9 @@ fn wire_listeners(
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
             if event.button() != 0 {
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.reveal.let_go();
+                }
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
@@ -9395,7 +9404,10 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            CanvasApp::update(&app, |app| app.on_pointer_cancel(event.pointer_id()));
+            CanvasApp::update(&app, |app| {
+                app.reveal.let_go();
+                app.on_pointer_cancel(event.pointer_id());
+            });
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());

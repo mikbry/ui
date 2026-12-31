@@ -303,6 +303,25 @@ async function clicks(page, label, query) {
     }
     assert.deepEqual(moved, [], 'moved');
   });
+  await check(`${label} a right or middle press that gives the canvas the focus moves nothing`, async () => {
+    for (const [button, buttons] of [['right', 2], ['middle', 4]]) {
+      await page.load(query);
+      await page.start('before');
+      // The first control, which gets the focus, is above the window.
+      await page.place(600, 0);
+      const before = await page.scrolls();
+      const point = await page.at(700, 700);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await page.cdp.send('Input.dispatchMouseEvent', { type, ...point, button, buttons: type === 'mousePressed' ? buttons : 0, clickCount: 1 });
+      }
+      await page.frames();
+      await page.settles(() => page.focused(), FIRST, `the ${button} press gives the focus`);
+      assert.deepEqual(await page.scrolls(), before, `after the ${button} press`);
+      // And the next Tab brings its control into view as ever.
+      await page.to(CONTROLS[1]);
+      await page.inView();
+    }
+  });
   await check(`${label} presses that open and close a Select move nothing`, async () => {
     await page.load(query);
     await page.measure();
