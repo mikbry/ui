@@ -42,6 +42,18 @@
       .knob:focus-visible { box-shadow: 0 0 0 4px var(--ink); }
       .knob.seen:focus-within { box-shadow: 0 0 0 4px var(--ink); }
       .knob input { position: fixed; opacity: 0; width: 1px; height: 1px; }
+      [data-tray] * { border: 0 solid var(--ink); }
+      [data-tray] .tray { --gutter: 16px; display: flex; flex-direction: column; gap: var(--gutter); padding: var(--gutter) 0;
+        background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent); }
+      [data-tray=small] .tray { --gutter: 12px; }
+      [data-tray] .tray-head { padding: 0 var(--gutter); border-radius: 12px 12px 0 0; font-weight: 500; }
+      [data-tray] .tray-foot { padding: calc(var(--gutter) * 0.5) var(--gutter) var(--gutter); background: var(--wash);
+        border-top: 1px solid var(--wash); border-radius: 0 0 12px 12px; }
+      [data-tray=small] .tray-foot { padding-bottom: 0; }
+      /* What the tool or the generator must refuse. */
+      [data-tray] .tray-odd { padding-top: calc(var(--gutter) + 2px); }
+      [data-tray] .tray-torn { margin-top: calc(var(--gutter) + var(--corner)); }
+      [data-tray] .tray-aside { margin-left: var(--gutter); }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -130,5 +142,7 @@
     <div data-gauge="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob"><input type="range"></div></div></div>
     <div data-seen="flat" style="width: 200px; padding: 20px 0"><div class="gauge" data-way="flat"><div class="knob seen"><input type="range"></div></div></div>
     <div data-seen="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob seen"><input type="range"></div></div></div>
+    <div data-tray="big" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
+    <div data-tray="small" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
   </body>
 </html>

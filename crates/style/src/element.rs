@@ -57,6 +57,15 @@ pub enum Radius {
     Full,
 }
 
+/// The radius of each corner of a box, where they are not all equal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Radii {
+    pub top_left: Radius,
+    pub top_right: Radius,
+    pub bottom_right: Radius,
+    pub bottom_left: Radius,
+}
+
 /// A length on each side of a box, in logical pixels. As insets, a negative
 /// length reaches outside the box it is measured from.
 #[derive(Clone, Copy, Debug, PartialEq)]
