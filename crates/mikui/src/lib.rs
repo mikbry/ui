@@ -113,6 +113,8 @@ pub mod console {
 // component type, the same way `prelude` below shadows it with its explicit
 // `pub use crate::Mikui;`.
 pub use mikui_core::prelude::*;
+// SVG text to the `VectorDocument` of an icon, in the root and the prelude.
+pub use mikui_svg::{parse_svg, SvgError};
 // Application state and async work (ADR 0026), in the root and the prelude.
 #[cfg(not(target_arch = "wasm32"))]
 pub use mikui_core::state::{spawn_blocking, Blocking, BlockingError, Stop};
@@ -617,4 +619,5 @@ pub mod prelude {
     pub use mikui_core::state::{
         Panicked, Remote, Resource, ResourceError, Scope, State, StateError, Task, TaskError,
     };
+    pub use mikui_svg::{parse_svg, SvgError};
 }

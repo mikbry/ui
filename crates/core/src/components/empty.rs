@@ -19,7 +19,8 @@ use super::{Button, ButtonSize, Component, Icon, LowerToTree, LoweringRegistry, 
 /// use mikui_core::prelude::*;
 ///
 /// // Vector data comes from the application (`mikui-svg` turns an SVG file
-/// // into a `Document`); here a stroked check mark stands in for it.
+/// // into a `Document`, and `mikui` exports `parse_svg`); here a stroked
+/// // check mark stands in for it.
 /// let plus = mikui_core::components::icon::fixture::check_document();
 /// let projects = Empty::new("No projects")
 ///     .icon(Icon::from_document(plus, IconLabel::Decorative))

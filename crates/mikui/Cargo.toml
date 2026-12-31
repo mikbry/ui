@@ -14,6 +14,8 @@ include = ["/src/**", "/build.rs", "/renderer.rs", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 mikui-core = { version = "0.10.0", path = "../core" }
+# `mikui-core` parses no SVG (ADR 0020), so `mikui` exports the parser itself.
+mikui-svg = { version = "0.10.0", path = "../svg" }
 
 # Optional dependencies based on features
 mikui-web = { version = "0.10.0", path = "../web", optional = true }

@@ -58,7 +58,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// `mikui-vector` data, with a size, a colour and an accessible name (or
 /// "decorative"). This crate parses no SVG (#1250): an application turns SVG
 /// source or a file into a [`Document`] with `mikui-svg` and passes it to
-/// [`Icon::from_document`].
+/// [`Icon::from_document`]; `mikui` exports its `parse_svg`.
 ///
 /// Every renderer implements it from the same tree: Graphics draws vector
 /// paths, Web an inline `<svg>`, Console one fallback glyph. See ADR 0015 for
