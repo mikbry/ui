@@ -282,15 +282,14 @@ run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
 run shadcn-parity-measured: case "$component" in
 run shadcn-parity-measured: select-list) part=1 ;;
 run shadcn-parity-measured: slider | switch) part=2 ;;
-run shadcn-parity-measured: select-motion) part=3 ;;
-run shadcn-parity-measured: select-trigger) part=4 ;;
+run shadcn-parity-measured: card | select-motion | select-trigger) part=6 ;;
 run shadcn-parity-measured: *) part=5 ;;
 run shadcn-parity-measured: esac
 run shadcn-parity-measured: [ "$part" = "${{ matrix.part }}" ] || continue
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
 run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
 run shadcn-parity-measured: done
-run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
+run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/6
 run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/10 --budget-minutes 35 --pictures differing
 run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison

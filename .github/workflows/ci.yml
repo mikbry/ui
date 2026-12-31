@@ -1284,10 +1284,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
-    # The software adapter draws a whole page for every state: 11 to 26 minutes,
-    # by the machine. Part 5 also has the tests, and the reference is measured
+    # The software adapter draws a whole page for every state: up to 30 minutes
+    # expected. Part 5 also has the tests, and the reference is measured
     # twice a few specs to a part, so that the parts take about the same time.
     timeout-minutes: 45
     steps:
@@ -1320,8 +1320,8 @@ jobs:
             # A spec that is not named here is measured in part 5.
             case "$component" in
               select-list) part=1 ;;
-              select-motion | slider | switch) part=3 ;;
-              card | select-trigger) part=4 ;;
+              slider | switch) part=2 ;;
+              card | select-motion | select-trigger) part=6 ;;
               *) part=5 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
@@ -1332,7 +1332,7 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
+        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/6
 
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
