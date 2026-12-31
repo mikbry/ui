@@ -399,12 +399,14 @@ The state and behavior of a component, with no drawing.
 - `NoopPlatformHost`
 - `OverlayEntry`
 - `OverlayStack`
+- `page_query`
 - `place_anchored`
 - `PlatformError`
 - `PlatformHost`
 - `PointerButton`
 - `PopoverState`
 - `reduced_motion`
+- `replace_page_query`
 - `ResolvedStyle`
 - `Routed`
 - `set_reduced_motion`

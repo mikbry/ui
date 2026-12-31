@@ -851,15 +851,12 @@ export function collectSources() {
         rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/tabs.rs');
         rust['DOM host'] = excerpt('crates/web/src/render/tabs.rs');
         rust['DOM rules'] = excerpt('crates/web/styles.css', /^\/\* generated: tabs, start/, /^\/\* generated: tabs-icon, end/);
+        rust['WebGPU host'] = excerpt('crates/graphics/src/walker/tabs.rs');
         if (id === 'demo' || id === 'rtl') {
-          rust['Card texts'] = excerpt(module, /^const CARD_TEXT/, /^fn carded\(/, -2);
           rust.Card = excerpt('crates/core/src/components/card.rs', /^impl Card /, /^}$/);
           ref.Card = tsx('ui/card');
         }
-        if (id === 'icons') {
-          rust['Icon paths'] = excerpt(fixture + 'src/viewer_icons.rs');
-          rust['SVG wrapper'] = fn(button, 'svg_source');
-        }
+        if (id === 'rtl') rust['Page address'] = excerpt('crates/mikui/src/page.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
         // The right-to-left wrapper stands outside ui/, whose files are locked by digest.
         if (id === 'rtl') ref.Component = tsx('tabs-rtl');
         ref['Reference frame'] = tsx('tabs-examples');
@@ -1368,9 +1365,12 @@ export function collectSources() {
         }
       }
       if (id === 'rtl') {
-        rust['Language selector'] = fn(rtl, 'selector');
-        const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
-        rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
+        // A whole file has its own picker and direction.
+        if (!whole) {
+          rust['Language selector'] = fn(rtl, 'selector');
+          const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
+          rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
+        }
         rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
         ref['Language selector'] = tsx('language-selector');
       }

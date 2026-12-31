@@ -897,7 +897,7 @@ itself scrolls.
 
 ### Tabs
 
-Tabs are measured. The DOM renderer draws the values, the canvas does not yet:
+Tabs are measured, and the DOM renderer and the canvas draw the values:
 `tabs` has the root, list and panel, `tabs-trigger` the trigger and the
 underline of the line variant, and `tabs-icon` the size of an icon. The viewer's
 Tabs page shows the six examples in all three panes. On the specimens page each list
