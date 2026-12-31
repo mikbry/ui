@@ -2,6 +2,7 @@
 //! the line variant. The texts and icons are ordinary nodes, and a panel
 //! paints nothing.
 
+use super::tabs_motion::{Layers, Shown};
 use super::*;
 use crate::components::shadow::{emit_shadow, painter_falloff};
 use mikui_core::components::tabs::{self, Orientation, TabsElement, TabsPart, Variant};
@@ -128,7 +129,7 @@ pub(super) struct Painted {
     pub foreground: Color,
     /// What the element lies on.
     around: Color,
-    look: Option<Look>,
+    shown: Option<Shown>,
     rtl: bool,
 }
 
@@ -142,7 +143,7 @@ pub(super) fn chrome(
     let element = tabs::element(tree, node)?;
     let around = ctx.current_background;
     let rtl = tree.direction(node) == Direction::Rtl;
-    let (fill, text, look) = if element.part == TabsPart::List {
+    let (fill, text, shown) = if element.part == TabsPart::List {
         let variant = match element.variant {
             Variant::Default => measured::Variant::Default,
             Variant::Line => measured::Variant::Line,
@@ -156,21 +157,23 @@ pub(super) fn chrome(
                 stroke: Some(WHOLE_PIXELS),
             });
         }
-        (fill, measured::LIST_TEXT_COLOR, None)
+        let text = preformatted::color(measured::LIST_TEXT_COLOR, ctx.theme);
+        (fill, text, None)
     } else {
         let hover = crate::components::hover::within(tree, ctx.hovered_node, node);
+        let focus = ctx.focused_node == Some(node);
         let look = look(
             element.variant,
             element.selected,
             hover,
-            ctx.focused_node == Some(node),
+            focus,
             element.disabled,
         );
-        let fill = preformatted::color(look.fill, ctx.theme);
+        let shown = super::tabs_motion::shown(ctx, tree, node, &look, focus);
+        let (fill, border) = (shown.fill, shown.border);
         // A faded fill lets through what lies under it.
-        let covers = fill.a >= 1. && look.opacity >= 1.;
-        shadows(ctx, rect, look.shadows, covers);
-        let border = preformatted::color(look.border, ctx.theme);
+        let covers = fill.a >= 1. && shown.opacity >= 1.;
+        shadows(ctx, rect, &shown.shadows, covers);
         if fill.a > 0. || border.a > 0. {
             // The stroke also puts the box on whole pixels, as CSS does.
             ctx.scene.quad(Quad {
@@ -188,13 +191,12 @@ pub(super) fn chrome(
                 }),
             });
         }
-        (fill, look.text, Some(look))
+        (fill, shown.text, Some(shown))
     };
     let backdrop = crate::theme::srgb_over(fill, around);
-    let text = preformatted::color(text, ctx.theme);
     // A faded text keeps its own colour and loses alpha: a paler mix of it
     // would be drawn as light text on a dark ground.
-    let disabled = look.is_some_and(|look| look.opacity < 1.);
+    let disabled = shown.is_some_and(|shown| shown.opacity < 1.);
     Some(Painted {
         element,
         backdrop,
@@ -204,7 +206,7 @@ pub(super) fn chrome(
             crate::theme::srgb_over(text, backdrop)
         },
         around,
-        look,
+        shown,
         rtl,
     })
 }
@@ -212,11 +214,11 @@ pub(super) fn chrome(
 /// CSS draws no outer shadow under its own box, whose fill may be clear: a ring
 /// is stroked, and a blurred shadow is cut to the outside unless the box
 /// `covers` it. The cut is square, so it also takes the shadow of the corners.
-fn shadows(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, shadows: &[Shadow], covers: bool) {
+fn shadows(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, shadows: &Layers, covers: bool) {
     // The first one listed lies on top.
-    for shadow in shadows.iter().rev() {
-        let color = preformatted::color(shadow.color, ctx.theme);
-        let color = crate::theme::css_neutral_fill(color, ctx.current_background, ctx.blend_space);
+    for shadow in shadows.iter().rev().filter(|shadow| shadow.color.a > 0.) {
+        let color =
+            crate::theme::css_neutral_fill(shadow.color, ctx.current_background, ctx.blend_space);
         if shadow.blur == 0. {
             ctx.scene.quad(Quad {
                 rect: rect.expand(shadow.spread),
@@ -259,7 +261,7 @@ impl Painted {
     /// Paint what lies over the content, then fade all of a disabled trigger.
     /// Its own paint starts at `first_primitive`.
     pub(super) fn finish(self, ctx: &mut WgpuRenderCtx<'_>, rect: Rect, first_primitive: usize) {
-        let Some(look) = self.look else { return };
+        let Some(look) = self.shown else { return };
         if look.underline > 0. {
             let color = preformatted::color(trigger::UNDERLINE_FILL, ctx.theme)
                 .multiply_alpha(look.underline);
@@ -271,7 +273,6 @@ impl Painted {
             });
         }
         if let Some((color, width)) = look.outline {
-            let color = preformatted::color(color, ctx.theme);
             ctx.scene.quad(Quad {
                 rect: rect.expand(width),
                 fill: Color::TRANSPARENT,

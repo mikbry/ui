@@ -186,6 +186,9 @@ pub(crate) mod select_list;
 pub(crate) mod selection;
 mod shimmer;
 pub(crate) mod tabs;
+mod tabs_motion;
+#[cfg(test)]
+mod tabs_motion_tests;
 #[cfg(test)]
 mod tabs_tests;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
