@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use mikui_color::{Oklch, Srgb};
 use mikui_core::components::{
-    Button, ButtonGroup, ButtonIconPosition, Calendar, InputGroup, InputGroupAlign, Kbd, Mikui,
-    TextField, View,
+    Button, ButtonGroup, Calendar, InputGroup, InputGroupAlign, Mikui, TextField, View,
 };
+#[cfg(feature = "slug")]
+use mikui_core::components::{ButtonIconPosition, Kbd};
 use mikui_core::headless::CalendarDate;
 use mikui_runtime::animation::set_reduced_motion;
 use mikui_runtime::{ButtonSize, ButtonVariant, NodeId, NodeKind};
@@ -16,6 +17,7 @@ use mikui_style::measured::shadcn_nova::button::ROOT_TRANSITION;
 use mikui_text::BitmapTextSystem;
 
 use crate::components::BlendSpace;
+#[cfg(feature = "slug")]
 use crate::theme::button_paint_tests::chevron;
 use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
 use crate::transitions::tests::preference;
@@ -388,6 +390,7 @@ fn a_ring_fades_in_and_out_by_colour_and_width() {
     assert_eq!(gone.scene.primitives, idle.scene.primitives);
 }
 
+#[cfg(feature = "slug")]
 #[test]
 fn the_press_shift_moves_box_label_and_icon_but_not_the_hit() {
     let _lock = preference();

@@ -10,12 +10,14 @@ use crate::{
     WgpuRendererRegistry,
 };
 use mikui_core::components::popover::{Parts, Popover, Popovers};
+#[cfg(feature = "slug")]
+use mikui_core::components::ButtonIconPosition;
 use mikui_core::components::Mikui;
 use mikui_core::components::{element_command::ButtonState, overlay};
 use mikui_core::components::{
-    AlertDialog, AlertDialogSize, Breadcrumb, Button, ButtonGroup, ButtonIconPosition, Card,
-    Collapsible, CollapsibleTrigger, Component, Drawer, DropdownMenu, HoverCard, InputGroup,
-    InputGroupAlign, Kbd, MenuEntry, Text, TextField, Tooltip, View,
+    AlertDialog, AlertDialogSize, Breadcrumb, Button, ButtonGroup, Card, Collapsible,
+    CollapsibleTrigger, Component, Drawer, DropdownMenu, HoverCard, InputGroup, InputGroupAlign,
+    Kbd, MenuEntry, Text, TextField, Tooltip, View,
 };
 use mikui_runtime::snapshot::NodeSnapshot;
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -623,6 +625,7 @@ fn a_disabled_button_fades_the_inherited_colour() {
     );
 }
 
+#[cfg(feature = "slug")]
 pub(crate) fn chevron() -> mikui_vector::Document {
     use mikui_vector::{
         Affine2, Bounds, Document, FillRule, Paint as Ink, PathCommand, Shape, Stroke, Vec2,
@@ -651,6 +654,7 @@ pub(crate) fn chevron() -> mikui_vector::Document {
     }
 }
 
+#[cfg(feature = "slug")]
 #[test]
 fn the_icon_and_the_spinner_take_the_label_s_colour() {
     let chevron = chevron();
@@ -1539,6 +1543,7 @@ fn linear_over(top: Color, bottom: Color) -> [f32; 3] {
 }
 
 /// The width of a Button, and where its label and its icon start in it.
+#[cfg(feature = "slug")]
 fn placed(button: Button) -> (f32, f32, Option<f32>) {
     let mut app = Warm::new(Mikui::new().child(View::new().class("flex").child(button)));
     let node = app.button("Go");
@@ -1567,6 +1572,7 @@ fn placed(button: Button) -> (f32, f32, Option<f32>) {
     )
 }
 
+#[cfg(feature = "slug")]
 #[test]
 fn an_icon_that_keeps_the_text_s_padding_stands_inside_it() {
     let metrics = mikui_style::button::button("default", false);

@@ -410,8 +410,11 @@ fn only_an_inline_button_carries_its_values() {
 
 #[wasm_bindgen_test]
 fn a_hovered_link_is_underlined_over_its_size() {
-    // A test cannot hover: the rules are read under an attribute instead.
-    let hovering = DEFAULT_COMPONENT_CSS.replace(":hover", "[data-test-hover]");
+    // A test cannot hover, and a headless browser may have no pointer that
+    // does: the rules are read under an attribute instead.
+    let hovering = DEFAULT_COMPONENT_CSS
+        .replace("@media (hover: hover)", "@media all")
+        .replace(":hover", "[data-test-hover]");
     let style = document().create_element("style").unwrap();
     style.set_text_content(Some(&format!("{hovering}{STILL}")));
     let root = document().create_element("div").unwrap();

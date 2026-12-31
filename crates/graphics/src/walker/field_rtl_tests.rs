@@ -523,32 +523,30 @@ fn a_joined_field_finds_the_caret_where_its_text_is() {
                         check(format!("word click at {x}"), found as f32, at as f32);
                     }
                 }
+                #[cfg(target_os = "macos")]
                 for at in 0..=VALUE.len() {
                     let painted = field.at(at, None);
-                    #[cfg(target_os = "macos")]
-                    {
-                        let node = field.core.tree().get(field.id).unwrap();
-                        let style = super::input_group::editor_style(
-                            field.core.tree(),
-                            node,
-                            WIDTH,
-                            WgpuTheme::default().input_for_viewport(true, WIDTH),
-                        );
-                        let hit = painted.out.hit_tests.iter().find(|h| h.node == field.id);
-                        let platform = crate::appkit::text_caret(
-                            hit.unwrap(),
-                            &style,
-                            &field.system,
-                            field.font,
-                            &crate::text_edit::TextEditState::from_parts(VALUE, at, None),
-                            1.0,
-                            super::input_group::set_height_ratio(field.core.tree(), node, 1.0),
-                        );
-                        let caret = painted.paint.caret_rect.unwrap();
-                        let [x, y] = platform.position.map(|v| v as f32);
-                        check(format!("platform x {at}"), x, caret.origin.x);
-                        check(format!("platform y {at}"), y, caret.origin.y);
-                    }
+                    let node = field.core.tree().get(field.id).unwrap();
+                    let style = super::input_group::editor_style(
+                        field.core.tree(),
+                        node,
+                        WIDTH,
+                        WgpuTheme::default().input_for_viewport(true, WIDTH),
+                    );
+                    let hit = painted.out.hit_tests.iter().find(|h| h.node == field.id);
+                    let platform = crate::appkit::text_caret(
+                        hit.unwrap(),
+                        &style,
+                        &field.system,
+                        field.font,
+                        &crate::text_edit::TextEditState::from_parts(VALUE, at, None),
+                        1.0,
+                        super::input_group::set_height_ratio(field.core.tree(), node, 1.0),
+                    );
+                    let caret = painted.paint.caret_rect.unwrap();
+                    let [x, y] = platform.position.map(|v| v as f32);
+                    check(format!("platform x {at}"), x, caret.origin.x);
+                    check(format!("platform y {at}"), y, caret.origin.y);
                 }
             }
         }
