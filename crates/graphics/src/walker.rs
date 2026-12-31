@@ -279,7 +279,8 @@ pub struct HitTestEntry {
     /// `None` means use `rect` itself, the common case (and the only case
     /// before #580/#598's review follow-up). A slider accepts presses
     /// across its whole box and maps positions along the inset path
-    /// travelled by the thumb's center.
+    /// travelled by the thumb's center. A text field joined into a group
+    /// places its text in the box with the border the group takes away.
     pub value_rect: Option<Rect>,
     /// The composed transform (#1205) every enclosing node transform scope
     /// applied when this entry was painted, mapping the entry's layout-space
@@ -289,6 +290,13 @@ pub struct HitTestEntry {
     /// zero) is never hit. `clip_rect`/`rounded_clip` are still tested
     /// against the untransformed cursor.
     pub transform: Option<crate::types::Affine2>,
+}
+
+impl HitTestEntry {
+    /// Where a position is measured against: [`Self::value_rect`], or `rect`.
+    pub(crate) fn value_box(&self) -> Rect {
+        self.value_rect.unwrap_or(self.rect)
+    }
 }
 
 impl HitTestEntry {
@@ -10513,6 +10521,7 @@ fn render_text_field(
         ctx.scene.push_clip(rect);
     }
     let radii = edges.radii(paint_style.corner_radius);
+    let chrome = edges.chrome(rect, paint_style.stroke_width);
     let (text_rect, caret) = crate::components::text_field_with_edges(
         ctx.scene,
         rect,
@@ -10521,7 +10530,7 @@ fn render_text_field(
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
-        (edges.chrome(rect, paint_style.stroke_width), radii),
+        (chrome, radii),
         composing,
         clause,
         input_group::set_height_ratio(tree, node, ctx.registry.device_pixel_ratio),
@@ -10627,7 +10636,7 @@ fn render_text_field(
         corner_radii: radii,
         clip_rect: None,
         rounded_clip: None,
-        value_rect: None,
+        value_rect: (chrome != rect).then_some(chrome),
         transform: None,
     });
 

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use mikui_core::components::{
-    textarea, InputGroup, InputGroupAlign, InputOtp, Mikui, TextField, Textarea, View,
+    textarea, Button, ButtonGroup, ButtonGroupOrientation, InputGroup, InputGroupAlign, InputOtp,
+    Mikui, TextField, Textarea, View,
 };
 use mikui_core::headless::{InputOtpPattern, TextareaEditState};
 use mikui_runtime::{Direction, NodeId, NodeKind, TextFieldKind};
@@ -451,7 +452,7 @@ fn the_platforms_caret_follows_a_right_to_left_line_in_a_scaled_view() {
         let rect = painted.out.hit_tests.iter().find(|h| h.node == field.id);
         let edit = crate::text_edit::TextEditState::from_parts("sk-...", at, None);
         let platform = crate::appkit::text_caret(
-            rect.unwrap().rect,
+            rect.unwrap(),
             &style,
             &field.system,
             field.font,
@@ -462,6 +463,97 @@ fn the_platforms_caret_follows_a_right_to_left_line_in_a_scaled_view() {
         near(platform.position[0] as f32, caret.origin.x * 2.0);
         near(platform.position[1] as f32, caret.origin.y * 2.0);
     }
+}
+
+/// A group takes a border from a member that is not its first: the text moves
+/// into that space, and a click and the platform's caret go with it.
+#[test]
+fn a_joined_field_finds_the_caret_where_its_text_is() {
+    const VALUE: &str = "ab cd";
+    let mut wrong = Vec::new();
+    for orientation in [
+        ButtonGroupOrientation::Horizontal,
+        ButtonGroupOrientation::Vertical,
+    ] {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            for first in [true, false] {
+                let group = ButtonGroup::new().orientation(orientation);
+                let input = TextField::new(VALUE);
+                let group = if first {
+                    View::new().child(group.input(input).child(Button::new("Go")))
+                } else {
+                    View::new().child(group.child(Button::new("Go")).input(input))
+                };
+                let mut field = Field::within(Mikui::new().child(group.direction(direction)));
+                let case = format!("{orientation:?} {direction:?} first={first}");
+                let mut check = |what: String, got: f32, expected: f32| {
+                    if (got - expected).abs() >= 0.05 {
+                        wrong.push(format!("{case}: {what}: {got} for {expected}"));
+                    }
+                };
+                let painted = field.at(0, None);
+                let text = *texts(&painted.scene)
+                    .iter()
+                    .find(|text| text.content == VALUE)
+                    .unwrap();
+                // Left to right in both directions, so glyph `i` is byte `i`.
+                let glyphs = field.glyphs(text);
+                let mut xs: Vec<(f32, usize)> = (0..=VALUE.len())
+                    .map(|at| (field.caret_x(at), at))
+                    .collect();
+                xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                check("left of the text".into(), glyphs[0].1, xs[0].0);
+                check(
+                    "right of the text".into(),
+                    glyphs.last().unwrap().2,
+                    xs.last().unwrap().0,
+                );
+                let painted = field.at(0, None);
+                // Just each side of the middle, where the nearer caret changes.
+                for pair in xs.windows(2).filter(|pair| pair[1].0 - pair[0].0 > 2.0) {
+                    let middle = (pair[0].0 + pair[1].0) / 2.0;
+                    for (x, expected) in [(middle - 0.4, pair[0].1), (middle + 0.4, pair[1].1)] {
+                        let found = field.hit(&painted, x, false);
+                        check(format!("click at {x}"), found as f32, expected as f32);
+                    }
+                }
+                for (at, glyph) in glyphs.iter().enumerate() {
+                    for x in [glyph.1 + 0.4, glyph.2 - 0.4] {
+                        let found = field.hit(&painted, x, true);
+                        check(format!("word click at {x}"), found as f32, at as f32);
+                    }
+                }
+                for at in 0..=VALUE.len() {
+                    let painted = field.at(at, None);
+                    #[cfg(target_os = "macos")]
+                    {
+                        let node = field.core.tree().get(field.id).unwrap();
+                        let style = super::input_group::editor_style(
+                            field.core.tree(),
+                            node,
+                            WIDTH,
+                            WgpuTheme::default().input_for_viewport(true, WIDTH),
+                        );
+                        let hit = painted.out.hit_tests.iter().find(|h| h.node == field.id);
+                        let platform = crate::appkit::text_caret(
+                            hit.unwrap(),
+                            &style,
+                            &field.system,
+                            field.font,
+                            &crate::text_edit::TextEditState::from_parts(VALUE, at, None),
+                            1.0,
+                            super::input_group::set_height_ratio(field.core.tree(), node, 1.0),
+                        );
+                        let caret = painted.paint.caret_rect.unwrap();
+                        let [x, y] = platform.position.map(|v| v as f32);
+                        check(format!("platform x {at}"), x, caret.origin.x);
+                        check(format!("platform y {at}"), y, caret.origin.y);
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A right-to-left Textarea, driven as [`Field`] drives a single line.

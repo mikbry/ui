@@ -1084,7 +1084,7 @@ pub fn text_field_caret_hit(
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
-        .map(|entry| entry.rect)?;
+        .map(HitTestEntry::value_box)?;
     let style = crate::walker::input_group::editor_style(
         tree,
         node,
@@ -1126,7 +1126,7 @@ pub fn text_field_word_click_hit(
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
-        .map(|entry| entry.rect)?;
+        .map(HitTestEntry::value_box)?;
     let style = crate::walker::input_group::editor_style(
         tree,
         node,
