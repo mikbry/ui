@@ -4,12 +4,13 @@
 # docs/reports/state-real-window-1333/README.md.
 #
 # Usage: scripts/record-real-window.sh [--trial] [--seconds N]
-#            [--only large|table] --out <dir>
+#            [--only large|table] [--window appkit|winit] --out <dir>
 #
 #   --trial      a try-out: a locked screen or a tree with changes is accepted,
 #                and the record says it is a trial
 #   --seconds N  how long each table run lasts (default 600); the large data
 #                streams for at most 30 of them
+#   --window W   the window that is recorded: appkit (default) or winit
 #
 # Exit code: 0 every run is valid, 2 at least one is only a trial, 1 a failure.
 # A build that runs meanwhile does not stop a run: it can only make a frame
@@ -27,6 +28,7 @@ RECORDS=docs/reports/state-real-window-1333
 trial=false
 seconds=600
 only=
+window=appkit
 out=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -39,6 +41,11 @@ while [ $# -gt 0 ]; do
         --only)
             [ $# -ge 2 ] || die "--only needs large or table"
             only=$2
+            shift
+            ;;
+        --window)
+            [ $# -ge 2 ] || die "--window needs appkit or winit"
+            window=$2
             shift
             ;;
         --out)
@@ -58,6 +65,18 @@ case "$only" in
     large) modes=(large large-close-loading) ;;
     table) modes=(table-10 table-1000 table-idle) ;;
     *) die "--only takes large or table" ;;
+esac
+# How the program is built and started: MIKUI_APPKIT chooses the window.
+case "$window" in
+    appkit)
+        features=wgpu,slug
+        start=(env -u MIKUI_APPKIT)
+        ;;
+    winit)
+        features=wgpu,macos-winit,slug
+        start=(env MIKUI_APPKIT=winit)
+        ;;
+    *) die "--window takes appkit or winit" ;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -82,13 +101,15 @@ if ! $trial && [ "$dirty" != 0 ]; then
     die "the tree has $dirty changed paths; commit them, or use --trial"
 fi
 
-features=wgpu,macos-winit,slug
 cargo build --release --locked -p mikui --no-default-features \
     --features "$features" --example recorded_runs
 program=$(cargo metadata --format-version 1 --no-deps --locked |
     jq -r .target_directory)/release/examples/recorded_runs
 
 work=$(mktemp -d)
+# A copy: a build of the other window writes to the same path.
+cp "$program" "$work/recorded_runs"
+program="$work/recorded_runs"
 running=
 awake=
 cleanup() {
@@ -135,7 +156,7 @@ for mode in "${modes[@]}"; do
     screen_locked && locked=true
     load_before=$(load_average)
     : >"$work/samples"
-    MIKUI_APPKIT=winit "$program" --record "$mode" --seconds "$seconds" \
+    "${start[@]}" "$program" --record "$mode" --seconds "$seconds" \
         --out "$work/$mode.json" 2>"$work/stderr" &
     running=$!
     started=$SECONDS
@@ -159,7 +180,7 @@ for mode in "${modes[@]}"; do
     jq --argjson trial "$trial" --argjson locked "$locked" --argjson built "$built" \
         --argjson dirty "$dirty" --arg commit "$commit" --arg crates_tree "$crates_tree" \
         --arg load_before "$load_before" --arg load_after "$(load_average)" \
-        --arg features "$features" --argjson machine "$machine" \
+        --arg features "$features" --arg window "$window" --argjson machine "$machine" \
         --slurpfile samples "$work/samples.json" '
         def load: split(" ") | map(tonumber);
         ([
@@ -176,6 +197,7 @@ for mode in "${modes[@]}"; do
                 .from_epoch_ms <= $event.epoch_ms and $event.epoch_ms <= .to_epoch_ms)
         })
         | {
+            window: $window,
             valid: ($why == []),
             trial_because: $why,
             limit_met: (.over_limit.count == 0 and .close.until_run_returns_ms <= .over_limit.limit_ms),
@@ -196,11 +218,11 @@ done
 
 # One row for each run, in the order they ran.
 {
-    echo "| Run | Valid | Drawn / skipped | Redraw busy, median / max ms | Redraw with the wait for a drawable, median / max ms | Wake busy, max ms | Over 16 ms (after first frame) | Close until return ms | Footprint start / last / peak MiB | Processor % | Events after 5 s | View runs |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Run | Window | Valid | Drawn / skipped | Redraw busy, median / max ms | Redraw with the wait for a drawable, median / max ms | Wake busy, max ms | Over 16 ms (after first frame) | Close until return ms | Footprint start / last / peak MiB | Processor % | Processor at rest % | Events after 5 s | View runs |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     for mode in "${modes[@]}"; do
         jq -r 'def mib: if . == null then "-" else . / 1048576 | floor end;
-            "| \(.mode) | \(if .valid then "yes" else "no, trial" end) " +
+            "| \(.mode) | \(.window) | \(if .valid then "yes" else "no, trial" end) " +
             "| \(.frames.drawn) / \(.frames.skipped) " +
             "| \(.by_kind.redraw.busy_ms.median // "-") / \(.by_kind.redraw.busy_ms.max // "-") " +
             "| \(.by_kind.redraw.elapsed_ms.median // "-") / \(.by_kind.redraw.elapsed_ms.max // "-") " +
@@ -209,6 +231,7 @@ done
             "| \(.close.until_run_returns_ms) " +
             "| \(.memory.at_start.footprint_bytes | mib) / \(.memory.before_close.footprint_bytes | mib) / \(.memory.after_run.footprint_peak_bytes | mib) " +
             "| \(.processor.percent_of_one_core) " +
+            "| \(.processor_at_rest.percent_of_one_core // "-") " +
             "| \(.events_after_settle) " +
             "| \(.view_runs) |"' "$work/run/$mode.json"
     done

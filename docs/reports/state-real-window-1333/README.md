@@ -77,8 +77,11 @@ the second recording did.
 On macOS, with the screen unlocked and a clean tree:
 
 ```sh
-scripts/record-real-window.sh --out docs/reports/state-real-window-1333
+scripts/record-real-window.sh --window winit --out docs/reports/state-real-window-1333
 ```
+
+`--window winit` records the window that these records have. Without it the
+recorder records the AppKit window (`--window appkit`, the default).
 
 It takes a little over 30 minutes. The window stays on top of the others: a
 covered window draws nothing. The exit code is 0 when every run is valid, 2
@@ -93,6 +96,16 @@ in release with `wgpu,macos-winit,slug` and `MIKUI_APPKIT=winit`, through
 `mikui::Application::run`. What an application would write imports `mikui`
 only: [`live_table.rs`](../../../crates/mikui/examples/live_table.rs) and
 [`large_data.rs`](../../../crates/mikui/examples/recorded_runs/large_data.rs).
+
+The records here were made this way. The recorder now takes `--window`: `winit`
+builds and starts as above; `appkit`, the default, builds with `wgpu,slug` and
+starts without `MIKUI_APPKIT`. A new record names its window and has
+`processor_at_rest`: the processor time from 10 s after the first event until
+just before the window is closed, or `null` if the window closes sooner. It
+starts that late because a new AppKit window keeps its loop turning for a while
+after it is shown, also without any code of ours. In a run with updates the
+window is not at rest, and the field is the processor time under updates. The
+records here do not have it.
 
 | Run | What happens |
 |---|---|
@@ -140,9 +153,13 @@ refuses to run when `CI` is set.
   while it was read has `during_memory_sample: true`.
 - The recorder wakes the window once, at the end, to close it, and its script
   reads memory from outside once a minute.
-- One machine, one window of the default size, macOS on winit only.
+- One machine, one window of the default size; these records have macOS on winit
+  only.
 
 ## Web, Console and AppKit
+
+**Note, 31 December 2026:** since issue #1444 the AppKit window runs views. The
+table and the raw output show what was seen when they were recorded.
 
 Raw output: [`web-console-appkit.txt`](web-console-appkit.txt).
 
@@ -154,18 +171,16 @@ Raw output: [`web-console-appkit.txt`](web-console-appkit.txt).
 
 What is missing:
 
-- **All three.** `Application::run` in
+- **Both Web and Console.** `Application::run` in
   [`mikui`](../../../crates/mikui/src/application.rs) calls
   `into_single_window` in
   [`mikui-core`](../../../crates/core/src/application.rs), which refuses a view,
   a state, a resource or a task. A host runs views through
-  `Application::run_on`, which needs a `Platform`; only winit has one
-  (`crates/graphics/src/winit_platform.rs`).
+  `Application::run_on`, which needs a `Platform`; winit and the AppKit loop
+  have one (`crates/graphics/src/winit_platform.rs` and
+  `crates/graphics/src/appkit_platform.rs`).
 - **Web.** `mikui-web` has no `Platform` over the page's loop. It also has no
   threads: `live_table` feeds its table from one, and `spawn_blocking` is not
   there on `wasm32`. A page's example needs a task that waits on the page's
   clock instead.
 - **Console.** `mikui-console` has no `Platform` over its terminal loop.
-- **AppKit window.** The host of `mikui-graphics` without winit
-  (`crates/graphics/src/app/appkit_host.rs`) has its own loop and no
-  `Platform`, so it has nothing to give `run_on`.

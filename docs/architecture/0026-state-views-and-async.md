@@ -46,8 +46,9 @@ What the code does today:
   rules.
 
 The [four programs](#four-programs) are compiled and run on the test platform.
-Of the real windows, only the winit window runs views so far, and names may
-still move while the rest is implemented.
+Of the real windows, the native ones run views (on macOS the AppKit window by
+default); Web and Console do not yet. Names may still move while the rest is
+implemented.
 
 ### State
 
@@ -459,9 +460,9 @@ The trial also compares the peak memory of the two candidates.
 ### Four programs
 
 `crates/mikui/tests/adr_programs.rs` compiles these programs word for word and
-runs their views on the test platform. Of the real windows, only the winit
-window runs views so far: elsewhere `mikui::run` and `Application::run` return an
-error for a view.
+runs their views on the test platform. Of the real windows, the native ones run
+views; on Web and Console `mikui::run` and `Application::run` return an error for
+a view.
 
 A counter:
 

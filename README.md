@@ -89,6 +89,9 @@ fn main() -> Result<(), MikuiError> {
 }
 ```
 
+On macOS both programs open the AppKit window. To open the winit window instead,
+turn on the `macos-winit` feature of `mikui` and set `MIKUI_APPKIT=winit`.
+
 From a checkout, run it in a terminal with `cargo run -p mikui --no-default-features --features console --example hello`.
 
 ### C++
