@@ -465,6 +465,7 @@
 
   :where(.card.card-composed) {
     min-width: 0;
+    & .card-heading { align-items: flex-start; }
   }
 
   :where([data-slot="button-end-text"]) {
