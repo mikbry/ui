@@ -169,7 +169,7 @@ script, arguments, environment and measured time. After `./build.sh`:
 node examples/shadcn-parity/run-checks.mjs                  # every check
 node examples/shadcn-parity/run-checks.mjs dialog drawer    # by name
 node examples/shadcn-parity/run-checks.mjs --list           # the names
-node examples/shadcn-parity/run-checks.mjs --part 2/8       # one CI part
+node examples/shadcn-parity/run-checks.mjs --part 2/10      # one CI part
 node examples/shadcn-parity/run-checks.mjs --budget-minutes 20  # stops then; what is left counts as failed
 ```
 
@@ -842,13 +842,13 @@ verify-invalid.mjs ink dark` fails: text on the dark theme's canvas is 2 to 5 %
 heavier than the reference's, as the coverage curve assumes a page of 23/255 and
 this one is 10/255.
 
-`node verify-button-mix.mjs <light|dark> <ltr|rtl>` compares a Button in a
+`node verify-button-mix.mjs <light|dark> <ltr|rtl> [i/n]` compares a Button in a
 Field, a Button Group and an Input Group with the reference at rest, hover and
 keyboard focus: the pixels around it and its Input Group, and the label's colour,
 in the DOM and on the canvas. It leaves out the points that a disabled or invalid
 Input of a Field paints itself. Where the ring of an invalid or focused Button
-lies on its neighbour, the canvas is drawn directly. CI runs all four as
-blocking checks.
+lies on its neighbour, the canvas is drawn directly. `i/n` takes the i-th of n
+runs of specimens. CI runs all four, each in two slices, as blocking checks.
 
 `node verify-select.mjs` checks the viewer's pages. On the seven Select
 examples, at 320 and 840 px in light and dark, the DOM and WebGPU panes must
@@ -879,6 +879,8 @@ it fades shape by shape there. Drawn directly that looks as the reference's
 group does; blended in linear light, the partly covered pixels of its text fade
 more slowly. A disabled Switch changed from code fades but is not compared, as
 the canvas page cannot disable one. A change of theme is painted at once.
+Arguments name the parts to run; `part:i/n` takes every n-th case of a part
+that compares a group, from the i-th.
 
 - `inheritable` gives each listed property a value to set on the parent alone:
   where the part follows it, the cell says `inherit`, and Rust says

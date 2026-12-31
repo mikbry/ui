@@ -4,7 +4,7 @@
 //
 //   node run-checks.mjs                 every check
 //   node run-checks.mjs <name>...       the named checks
-//   node run-checks.mjs --part 2/8      one CI part
+//   node run-checks.mjs --part 2/10     one CI part
 //   node run-checks.mjs --list [...]    print the selection and stop
 //
 // `--budget-minutes N` limits the whole run: a check still running then is

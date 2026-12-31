@@ -1,7 +1,9 @@
 // How the Switch, Select, Slider and Button move: our canvas against the
 // reference at the same times of the same motion.
 //
-//   node verify-motion.mjs [part...]
+//   node verify-motion.mjs [part[:i/n]...]
+//
+// `part:i/n` takes every n-th case of a part, from the i-th.
 //
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
@@ -61,32 +63,26 @@ const button = (cdp, type, point) => cdp.send('Input.dispatchMouseEvent',
 // Where no Button is.
 const corner = { x: 1, y: 1 };
 
-async function page(url, height, run) {
+async function page(url, height, run, source) {
+  const size = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+  const before = async cdp => {
+    await size(cdp);
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  };
   await withPage(url, async cdp => {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+    if (!source) await size(cdp);
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await media(cdp, false);
     await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
     await run(cdp);
-  }, { coldStart: true });
+  }, { coldStart: true, before: source && before });
 }
 
-// The canvas page, reloaded so that the drawn texture can be read.
+// The canvas page, made so that the drawn texture can be read.
 async function canvasPage(query, height, run) {
   const url = `${origin}/webgpu.html?${query}`;
   await page(url, height, async cdp => {
-    await cdp.send('Page.enable');
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
-    });
-    const before = await evaluate(cdp, 'performance.timeOrigin');
-    await cdp.send('Page.reload');
-    for (const end = Date.now() + 60000; ; await delay(100)) {
-      try {
-        if (await evaluate(cdp, `performance.timeOrigin !== ${before} && document.documentElement.dataset.smoke === 'pass'`)) break;
-      } catch {} // The page is being replaced.
-      if (Date.now() > end) throw new Error(`${url}: the canvas is not ready`);
-    }
     await delay(500);
     const api = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
     const linear = await api('return api.debug_uses_readable_srgb();');
@@ -94,7 +90,7 @@ async function canvasPage(query, height, run) {
     const time = ms => api(`api.debug_set_motion_time?.(${ms}); await ${settle};`);
     const running = () => api('return api.debug_motion_running?.();');
     await run(cdp, { api, time, running, linear });
-  });
+  }, `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`);
 }
 
 // ---- The Switch.
@@ -615,6 +611,9 @@ const KEYBOARD = [
 
 // The page is one column; this holds the lowest specimen used.
 const TALL = 4400;
+// The Input Group and Button Group specimens alone end well above this, and
+// every frame draws the whole canvas.
+const SHORT = 800;
 
 // Takes each case through its steps and gives what it showed at each time, with
 // the colour under it: an Input Group has a fill of its own.
@@ -685,7 +684,7 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
       }, backdrop);
     });
   }
-  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, TALL, async (cdp, { api, time, running, linear }) => {
+  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, family === VARIANT || family === LINK ? TALL : SHORT, async (cdp, { api, time, running, linear }) => {
     if (reduced) await media(cdp, true);
     const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
     const all = () => api('return JSON.parse(api.debug_painted_buttons());');
@@ -808,8 +807,11 @@ const SEGMENTS = ['middle horizontal', 'last vertical'].map(id => {
   return { name: `group ${id}`, id, steps: COMBINED_STEPS,
     selector: `[data-specimen-position=${position}][data-specimen-orientation=${orientation}] [data-measured]` };
 });
-const actions = (theme, lang) => buttons(theme, lang, 'data-action-variant', ACTIONS, { combined: true });
-const segments = (theme, lang, direct) => buttons(theme, lang, 'data-specimen-position', SEGMENTS, { combined: true, direct });
+const share = (cases, [i, n] = [1, 1]) => cases.filter((c, at) => at % n === i - 1);
+const actions = (theme, lang, slice) =>
+  buttons(theme, lang, 'data-action-variant', share(ACTIONS, slice), { combined: true });
+const segments = (theme, lang, slice, direct) =>
+  buttons(theme, lang, 'data-specimen-position', share(SEGMENTS, slice), { combined: true, direct });
 
 // A Button alone, on whole pixels: a ring halfway must stay off its border.
 const RING = [{ name: 'outline', ...look('outline'), selector: look('outline').selector.replace('[data-slot=button]', 'button'),
@@ -839,26 +841,33 @@ const PARTS = {
   'button-focus-dark': () => buttons('dark', 'ar', VARIANT, KEYBOARD),
   'button-link': () => buttons('light', 'en', LINK, [{ name: 'link', ...link, steps: ['in', 'out'] }]),
   'button-ring-dark': () => buttons('dark', 'en', VARIANT, RING, { combined: true, borderRow: true }),
-  'input-group': () => actions('light', 'en'),
-  'input-group-dark': () => actions('dark', 'en'),
-  'button-group': () => segments('light', 'en'),
-  'button-group-dark': () => segments('dark', 'en'),
-  'button-group-rtl': () => segments('light', 'ar'),
-  'button-group-dark-direct': () => segments('dark', 'en', true),
-  'input-group-rtl': () => actions('light', 'ar'),
+  'input-group': slice => actions('light', 'en', slice),
+  'input-group-dark': slice => actions('dark', 'en', slice),
+  'button-group': slice => segments('light', 'en', slice),
+  'button-group-dark': slice => segments('dark', 'en', slice),
+  'button-group-rtl': slice => segments('light', 'ar', slice),
+  'button-group-dark-direct': slice => segments('dark', 'en', slice, true),
+  'input-group-rtl': slice => actions('light', 'ar', slice),
   // Reduced motion, the keyboard again on a page of its own.
   'button-still': async () => {
     await buttons('light', 'en', VARIANT, POINTER.slice(0, 2), { reduced: true });
     await buttons('light', 'en', VARIANT, KEYBOARD.slice(1, 3), { reduced: true });
   },
 };
-const unknown = only.filter(name => !Object.hasOwn(PARTS, name));
-if (unknown.length) throw new Error(`no part ${unknown.join(', ')}: give one of ${Object.keys(PARTS).join(', ')}`);
+// Only a part that takes a slice can be given one.
+const asked = only.map(arg => {
+  const [, name, i, n] = /^([\w-]+)(?::([1-9])\/([1-9]))?$/.exec(arg) ?? [];
+  if (!Object.hasOwn(PARTS, name) || (n && (!PARTS[name].length || Number(i) > Number(n)))) {
+    throw new Error(`no part ${arg}: give one of ${Object.keys(PARTS).join(', ')}`);
+  }
+  return { name, label: arg, slice: n && [Number(i), Number(n)] };
+});
 try {
   for (const [name, run] of Object.entries(PARTS)) {
-    if (only.length && !only.includes(name)) continue;
-    await run().catch(error => differences.push(`${name}: ${error.message}`));
-    console.log(`${name}: done, ${differences.length} differences so far`);
+    for (const { label, slice } of only.length ? asked.filter(part => part.name === name) : [{ label: name }]) {
+      await run(slice).catch(error => differences.push(`${label}: ${error.message}`));
+      console.log(`${label}: done, ${differences.length} differences so far`);
+    }
   }
 } finally {
   closeServer();

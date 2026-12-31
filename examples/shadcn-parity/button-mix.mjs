@@ -2,7 +2,7 @@
 // specimens), at rest, hover and keyboard focus. The reference's pane is read in
 // the same run; the DOM and the canvas should show the same pixels around each
 // Button and each Input Group, and the same label colour. `verify-button-mix.mjs`
-// runs it for one theme and direction.
+// runs it for one theme and direction, on all specimens or a slice of them.
 import { setTimeout as delay } from 'node:timers/promises';
 import { CANVAS_API, CANVAS_PAINT, CANVAS_STILL } from './canvas-paint.mjs';
 import { evaluate, port, withPage } from './measure-input-text.mjs';
@@ -261,18 +261,21 @@ function sameLabel(want, mine, page, canvas) {
 
 async function open(url, pane, then, direct = false) {
   let result;
-  await withPage(`${origin}/${url}`, async cdp => {
+  // The canvas takes the pixel ratio when it loads.
+  const before = async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 720, height: 1000, deviceScaleFactor: SCALE, mobile: false });
-    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    // The canvas takes the pixel ratio when it loads.
     await cdp.send('Page.enable');
     if (pane === 'webgpu') {
       await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: CANVAS_PAINT.join(';') });
+      // Only settled states are read: without this, every frame on the way to
+      // one is drawn too, on a large canvas.
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     }
-    const before = await evaluate(cdp, 'performance.timeOrigin');
-    await cdp.send('Page.reload');
-    const ready = `performance.timeOrigin !== ${before} && ` + (pane === 'webgpu'
-      ? `document.documentElement.dataset.smoke === 'pass'` : `!!document.querySelector('[data-mix] button')`);
+  };
+  await withPage(`${origin}/${url}`, async cdp => {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const ready = pane === 'webgpu'
+      ? `document.documentElement.dataset.smoke === 'pass'` : `!!document.querySelector('[data-mix] button')`;
     for (const end = Date.now() + 90000; !(await evaluate(cdp, ready).catch(() => false)); await delay(100)) {
       if (Date.now() > end) throw new Error(`${url}: not ready`);
     }
@@ -284,7 +287,7 @@ async function open(url, pane, then, direct = false) {
       throw new Error(`${url}: the browser has no hover`);
     }
     result = await then(cdp);
-  }, { coldStart: true });
+  }, { coldStart: true, before });
   return result;
 }
 
@@ -322,19 +325,21 @@ function compare(at, names, reference, ours, faults, canvas) {
   return compared;
 }
 
-export async function verifyMix(faults, theme, dir) {
+// `[i, n]` takes the i-th of n runs of specimens. A run, not every n-th one:
+// the canvas keeps its keyboard focus from one specimen to the next.
+export async function verifyMix(faults, theme, dir, [i, n] = [1, 1]) {
   let compared = 0;
   const query = `&theme=${theme}&lang=${dir === 'rtl' ? 'ar' : 'en'}`;
-  const { names, counts, ...reference } = await open(PANES.reference(query), 'reference', async cdp => {
+  const { names, counts, all, ...reference } = await open(PANES.reference(query), 'reference', async cdp => {
     const [names, counts] = await evaluate(cdp, `[...document.querySelectorAll('[data-mix]')].reduce((all, own) => {
       all[0].push(own.dataset.mix + ' ' + own.dataset.mixVariant);
       all[1].push(own.querySelectorAll('button').length);
       return all;
     }, [[], []])`);
     if (!names.length) throw new Error('no mix specimen on the reference');
-    return { names, counts, ...await readPane(cdp, domPane(cdp), [...names.keys()], null, faults, 'reference') };
+    const all = [...names.keys()].filter(at => Math.floor(at * n / names.length) === i - 1);
+    return { names, counts, all, ...await readPane(cdp, domPane(cdp), all, null, faults, 'reference') };
   });
-  const all = [...names.keys()];
   const seams = all.filter(at => counts[at] > 1);
   if (!seams.length) throw new Error('no specimen where two Buttons meet');
   const read = (pane, which, mode = '') => open(PANES[pane](query) + mode, pane,

@@ -1251,16 +1251,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
-    # About 13 minutes of checks. The budget ends before the job's time, so that
+    # Up to 30 minutes of checks expected. The budget ends before the job's time, so that
     # the summary appears even when several checks hang.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       - name: Run the checks of this part
-        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
+        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/10 --budget-minutes 38
 
   shadcn-parity-measured:
     # #1367: both renderers against the measured reference data. Fails on any

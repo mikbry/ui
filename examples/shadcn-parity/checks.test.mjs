@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sameColour, sameLines, trackMessagePaint } from './canvas-paint.mjs';
-import { BUTTON_MIX, CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
+import { BUTTON_MIX, BUTTON_MIX_SLICES, CHECKS, COMPARISON_GROUPS, comparisonGroup, DEFAULT_SECONDS, ENVIRONMENTS, MOTION_PARTS, NOT_IN_CI, partition, PARTS, RUN_ELSEWHERE } from './checks.mjs';
 import { messageScrollerPlan } from './message-scroller-plan.mjs';
 import { environmentOf, limitOf, select } from './run-checks.mjs';
 
@@ -111,14 +111,26 @@ test('every part of the motion check is in one entry', () => {
   const source = readFileSync(join(here, 'verify-motion.mjs'), 'utf8');
   const parts = /^const PARTS = \{\n([\s\S]*?)^\};/m.exec(source)[1];
   const names = [...parts.matchAll(/^  '?([\w-]+)'?(?::|,$)/gm)].map(match => match[1]);
-  assert.deepEqual(Object.values(MOTION_PARTS).flat().sort(), names.sort());
+  // A part is in one entry whole, or in all its slices, each in one.
+  const slices = {};
+  for (const listed of Object.values(MOTION_PARTS).flat()) {
+    const [name, slice] = listed.split(':');
+    (slices[name] ??= []).push(slice ?? 'whole');
+  }
+  assert.deepEqual(Object.keys(slices).sort(), names.sort());
+  for (const [name, found] of Object.entries(slices)) {
+    const whole = found[0] === 'whole';
+    assert.deepEqual(found.sort(), whole ? ['whole'] : found.map((_, i) => `${i + 1}/${found.length}`), name);
+    if (!whole) assert.match(source, new RegExp(`^  '?${name}'?: slice =>`, 'm'), `${name} takes no slice`);
+  }
   const entries = CHECKS.filter(entry => entry.script === 'verify-motion.mjs');
   assert.deepEqual(entries.map(entry => [entry.name, entry.args]), Object.entries(MOTION_PARTS));
 });
 
 test('the Buttons in a Field and in groups are compared in every theme and direction', () => {
   const entries = CHECKS.filter(entry => entry.script === 'verify-button-mix.mjs');
-  assert.deepEqual(entries.map(entry => entry.args), BUTTON_MIX);
+  assert.deepEqual(entries.map(entry => entry.args), BUTTON_MIX.flatMap(mix =>
+    Array.from({ length: BUTTON_MIX_SLICES }, (_, i) => [...mix, `${i + 1}/${BUTTON_MIX_SLICES}`])));
   assert.deepEqual(BUTTON_MIX.map(args => args.join(' ')).sort(), ['dark ltr', 'dark rtl', 'light ltr', 'light rtl']);
   for (const { env } of entries) assert.ok(ENVIRONMENTS[env].browser.CHROME_EXTRA_ARGS.includes('primaryHoverType=2'), env);
 });
