@@ -1,6 +1,6 @@
 {
   "page": "card-specimens",
-  "rendered": false,
+  "panels": true,
   "specimen": "[data-specimen-size={size}][data-specimen-footer={footer}][data-specimen-cover={cover}][data-specimen-action={action}][data-specimen-description={description}]",
   "axes": {
     "size": [
@@ -30,7 +30,7 @@
   "parts": {
     "card/root": {
       "selector": "{specimen} [data-slot=card]",
-      "web": ".card",
+      "web": ".card[data-slot=card]",
       "target": {
         "tag": "div"
       },
@@ -41,7 +41,7 @@
     },
     "card/cover": {
       "selector": "{specimen} [data-slot=card] > img:first-child",
-      "web": ".card > img:first-child",
+      "web": ".card[data-slot=card].card-has-cover > :first-child",
       "target": {
         "tag": "img"
       },
@@ -62,23 +62,30 @@
     },
     "card/header": {
       "selector": "{specimen} [data-slot=card-header]",
-      "web": ".card [data-slot=card-header]",
+      "web": ".card[data-slot=card] [data-slot=card-header]",
       "target": {
         "tag": "div"
+      },
+      "instance": {
+        "display": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "grid-auto-rows": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "align-items": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "container-name": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "container-type": "the header is a flex row that our own classes lay out, not the reference's grid"
       }
     },
     "card/title": {
       "selector": "{specimen} [data-slot=card-title]",
-      "web": ".card [data-slot=card-title]",
+      "web": ".card[data-slot=card] [data-slot=card-title]",
       "target": {
-        "tag": "div"
+        "tag": "p"
       }
     },
     "card/description": {
       "selector": "{specimen} [data-slot=card-description]",
-      "web": ".card [data-slot=card-description]",
+      "web": ".card[data-slot=card] [data-slot=card-description]",
       "target": {
-        "tag": "div"
+        "tag": "p"
       },
       "when": {
         "description": "true"
@@ -90,9 +97,16 @@
     },
     "card/action": {
       "selector": "{specimen} [data-slot=card-action]",
-      "web": ".card [data-slot=card-action]",
+      "web": ".card[data-slot=card] [data-slot=card-action]",
       "target": {
         "tag": "div"
+      },
+      "instance": {
+        "align-self": "the action is an item of the header's flex row, which our own classes place",
+        "justify-self": "the action is an item of the header's flex row, which our own classes place",
+        "grid-column-start": "the action is an item of the header's flex row, which our own classes place",
+        "grid-row-start": "the action is an item of the header's flex row, which our own classes place",
+        "grid-row-end": "the action is an item of the header's flex row, which our own classes place"
       },
       "when": {
         "action": "true"
@@ -100,14 +114,14 @@
     },
     "card/content": {
       "selector": "{specimen} [data-slot=card-content]",
-      "web": ".card [data-slot=card-content]",
+      "web": ".card[data-slot=card] [data-slot=card-content]",
       "target": {
         "tag": "div"
       }
     },
     "card/footer": {
       "selector": "{specimen} [data-slot=card-footer]",
-      "web": ".card [data-slot=card-footer]",
+      "web": ".card[data-slot=card] [data-slot=card-footer]",
       "target": {
         "tag": "div"
       },
@@ -130,10 +144,10 @@
       "sm": ":is([data-size=sm], .card[data-size=sm] :not(.card))"
     },
     "footer": {
-      "true": ":has(> [data-slot=card-footer])"
+      "true": ".card-has-footer"
     },
     "cover": {
-      "true": ":has(> img:first-child)"
+      "true": ".card-has-cover"
     }
   },
   "unpainted": "a border without a width and an outline without a style draw nothing",

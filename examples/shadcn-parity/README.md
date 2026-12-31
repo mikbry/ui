@@ -889,6 +889,8 @@ the canvas page cannot disable one. A change of theme is painted at once.
 - `pressed-away` is a press with the pointer gone from the part, by `away`. It
   is what a press shows where no pointer hovers. `"release": "in place"` lets
   go on the part, for one that a held pointer drags.
+- `"panels": true` also scopes the DOM rules to what holds parts outside the
+  root: a dialog, a drawer, a sheet or a toast viewport.
 - A part with `motion` has its `enter` and `leave` animations stored, and the
   generator writes one item for each number that moves.
 - `when` on a part limits it to some specimens. `keep` adds a property the

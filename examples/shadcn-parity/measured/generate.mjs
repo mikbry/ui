@@ -18,6 +18,8 @@ import { followedLengths, shape } from './shapes.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const stylesheet = 'crates/web/styles.css';
+// The root of a tree, and what holds its parts outside it.
+const panels = ':is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport)';
 const sides = ['top', 'right', 'bottom', 'left'];
 const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
 const transitions = ['transition-behavior', 'transition-delay', 'transition-duration', 'transition-property',
@@ -664,7 +666,8 @@ function css(data, source, parts) {
     if (motion) return phaseRules(where, `mikui-${data.component}${suffix}`, data, part, cells, axes);
     const { rules, hovered, pseudo } = declarations(where, data, part, cells, axes);
     const element = web.slice(0, web.length - pseudo.length);
-    const scope = conditions => `:where([data-mikui-root] ${element}${conditions})${pseudo}`;
+    const within = part.panels ? panels : '[data-mikui-root]';
+    const scope = conditions => `:where(${within} ${element}${conditions})${pseudo}`;
     const name = `mikui-${data.component}${suffix}`;
     // An animation wins over the inline opacity of the node's transform, so its
     // frames multiply with it. Set here, the value is not inherited.
@@ -742,7 +745,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
-      const { ring, rendered } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
+      const { ring, rendered, panels: inPanels } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       data.followed = followedLengths(data, { measured, axesOf, decide });
@@ -762,6 +765,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           web: part.web,
           unmarked: part.unmarked,
           motion: part.motion,
+          panels: inPanels,
           ring: ring?.part === id ? ring : undefined,
           constant: short.toUpperCase().replaceAll('-', '_'),
           suffix: short === 'root' ? '' : `-${short}`,

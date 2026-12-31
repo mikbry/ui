@@ -94,3 +94,10 @@ test('the tool, the generator and the check name nothing of a measured reference
     assert.deepEqual([...names].filter(name => word(name).test(text)), [], source);
   }
 });
+
+test('the rules of a spec with "panels" reach what holds parts outside the root', () => {
+  const [, rules] = /\/\* generated: card, start \*\/(.*?)\/\* generated: card, end/s.exec(generate().get(stylesheet));
+  const selectors = rules.split('\n').filter(line => line.trimStart().startsWith(':where('));
+  assert.notEqual(selectors.length, 0);
+  for (const selector of selectors) assert.match(selector, /^\s*:where\(:is\(\[data-mikui-root\], \.mikui-dialog, /);
+});

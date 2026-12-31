@@ -371,7 +371,7 @@
       & :where(h4) { font-size: var(--mikui-page-font-size); }
     }
     /* A component with a text size of its own is what is around them instead. */
-    & :where(.table, .mikui-item, .mikui-menubar, .mikui-context-popup, .mikui-context-menu-surface, [data-mikui-conversation], [data-slot="accordion-content"], [data-slot="breadcrumb-list"], [data-slot="dropdown-content"]) {
+    & :where(.card[data-slot=card], .table, .mikui-item, .mikui-menubar, .mikui-context-popup, .mikui-context-menu-surface, [data-mikui-conversation], [data-slot="accordion-content"], [data-slot="breadcrumb-list"], [data-slot="dropdown-content"]) {
       --mikui-page-font-size: 1em;
       --mikui-field-font-size: initial;
     }
@@ -429,14 +429,14 @@
   :where(.mb-2) { margin-block-end: 0.5rem; }
   :where(p.mt-1) { margin-block-start: 0.25rem; }
 
+  /* A Card with only children has the surface and nothing else. A composed one
+     is drawn by the generated rules at the end of this file, which give it the
+     same surface. */
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
-    border: 1px solid var(--border, oklch(0.922 0 0));
-    /* shadcn/ui's real Card uses Tailwind's `rounded-xl` (`--radius-xl:
-       calc(var(--radius) * 1.4)`), not the flat `--radius` value — #647. */
-    border-radius: var(--radius-xl, 14px);
-    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    border-radius: calc(var(--radius, 10px) * 1.4);
+    box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
   }
 
   :where(.card:has(> .card-header)) {
@@ -464,30 +464,8 @@
   }
 
   :where(.card.card-composed) {
-    --mikui-card-spacing: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: var(--mikui-card-spacing);
-    padding-block: var(--mikui-card-spacing);
     min-width: 0;
-    overflow: hidden;
-    border: 0;
-    border-radius: .75rem;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
-
-    &.card-has-cover { padding-block-start: 0; }
-    &.card-has-footer { padding-block-end: 0; }
-    & .card-heading,
-    & .card-body { padding-inline: var(--mikui-card-spacing); }
-    & .card-body.card-edge { padding-inline: 0; }
     & .card-heading { align-items: flex-start; }
-    & .card-title { margin: 0; font-weight: 500; line-height: 1.375; }
-    & .card-description { margin: 0; line-height: 1.25rem; }
-    & .card-footer {
-      padding: var(--mikui-card-spacing);
-      border-top: 1px solid var(--border, oklch(0.922 0 0));
-      background: color-mix(in oklab, var(--muted) 50%, transparent);
-    }
   }
 
   :where([data-slot="button-end-text"]) {
@@ -4489,4 +4467,115 @@
       outline-offset: 2px;
     }
   }
+}
+
+/* generated: card, start */
+/* From shadcn-nova/card.json, sha256 ea0ba3716c850b3c81a66debb1a69e8a01722d15ee9e64e9c966e6f6371d4ff6. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-action]) {
+    box-sizing: border-box;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-content]) {
+    box-sizing: border-box;
+    padding-left: var(--mikui-card-spacing, 16px);
+    padding-right: var(--mikui-card-spacing, 16px);
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card].card-has-cover > :first-child) {
+    border-top-left-radius: calc(var(--radius, 10px) * 1.4);
+    border-top-right-radius: calc(var(--radius, 10px) * 1.4);
+    box-sizing: border-box;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-description]) {
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 14px;
+    line-height: 20px;
+    margin-bottom: 0px;
+    margin-top: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-footer]) {
+    align-items: center;
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    border-bottom-left-radius: calc(var(--radius, 10px) * 1.4);
+    border-bottom-right-radius: calc(var(--radius, 10px) * 1.4);
+    border-top-color: var(--border, oklch(0.922 0 0));
+    border-top-style: solid;
+    border-top-width: 1px;
+    box-sizing: border-box;
+    display: flex;
+    padding: var(--mikui-card-spacing, 16px);
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-header]) {
+    border-top-left-radius: calc(var(--radius, 10px) * 1.4);
+    border-top-right-radius: calc(var(--radius, 10px) * 1.4);
+    box-sizing: border-box;
+    column-gap: 4px;
+    padding-left: var(--mikui-card-spacing, 16px);
+    padding-right: var(--mikui-card-spacing, 16px);
+    row-gap: 4px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card]:not(:is([data-size=sm], .card[data-size=sm] :not(.card)))) {
+    --mikui-card-spacing: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card]:is([data-size=sm], .card[data-size=sm] :not(.card))) {
+    --mikui-card-spacing: 12px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card]) {
+    background-color: var(--card, oklch(1 0 0));
+    border-radius: calc(var(--radius, 10px) * 1.4);
+    box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
+    box-sizing: border-box;
+    color: var(--card-foreground, oklch(0.145 0 0));
+    column-gap: var(--mikui-card-spacing, 16px);
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+    line-height: 20px;
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    row-gap: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card]:not(.card-has-footer)) {
+    padding-bottom: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card].card-has-footer) {
+    padding-bottom: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card]:not(.card-has-cover)) {
+    padding-top: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card].card-has-cover) {
+    padding-top: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-title]) {
+    box-sizing: border-box;
+    font-weight: 500;
+    margin-bottom: 0px;
+    margin-top: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-title]:not(:is([data-size=sm], .card[data-size=sm] :not(.card)))) {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-title]:is([data-size=sm], .card[data-size=sm] :not(.card))) {
+    font-size: 14px;
+    line-height: 19.25px;
+  }
+}
+/* generated: card, end */
+
+/* An exception to the rules above, which weigh the same, so it comes after. */
+@layer mikui-defaults {
+  :where(.card .card-body.card-edge) { padding-inline: 0; }
 }

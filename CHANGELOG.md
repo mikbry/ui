@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **The DOM draws the Card from the reference's measured values (#1369).** A bare and a composed `Card` lose their border and shadow for a ring outside the box. A composed one has `data-slot="card"` and `data-size`, takes the reference's spacing above and below as the spacing picker changes, and keeps its look in a dialog. `CardHeader::new(title, "")` adds no description. The canvas and native windows look as before, apart from that empty line.
 - **`mikui` opens a window by default (#1445).** `default` is now `wgpu` and `slug`, so `cargo add mikui` is enough for a native window. Cargo adds up the features of every crate in a program, so `web` and `console` each win over `wgpu` where two renderers used to be a compile error. A Web or a Console application must write:
   ```toml
   mikui = { version = "0.11", default-features = false, features = ["web"] }

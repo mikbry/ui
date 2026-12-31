@@ -23,6 +23,15 @@ fn pads(class: &str, prefixes: &[&str]) -> bool {
     })
 }
 
+/// Whether the caller says anything about this padding, under any variant.
+fn names(class: &str, prefixes: &[&str]) -> bool {
+    class.split_whitespace().any(|token| {
+        let utility = token.rsplit(':').next().unwrap_or(token);
+        let utility = utility.trim_start_matches('!');
+        prefixes.iter().any(|prefix| utility.starts_with(prefix))
+    })
+}
+
 /// Inset and gap defaults for a composed card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CardSize {
@@ -319,6 +328,10 @@ impl LowerToTree for Card {
         let has_cover = matches!(self.children.front(), Some(Part::Cover(_)));
         let mut class = std::mem::take(&mut self.class);
         let caller = self.caller_class.as_str();
+        let block_inset = mikui_style::element::SectionBlockInset {
+            top: !has_cover && !names(caller, &["p-", "py-", "pt-"]),
+            bottom: !has_footer && !names(caller, &["p-", "py-", "pb-"]),
+        };
         if self.has_header && pads(caller, &["p-"]) {
             if let Some(at) = class.rfind(HEADER_PADDING) {
                 class.replace_range(at..at + HEADER_PADDING.len(), "");
@@ -355,7 +368,18 @@ impl LowerToTree for Card {
         let _ = style.parse()?;
         let id = tree.push_card_unchecked(parent, style);
         if composed {
-            slot(tree, id, "card");
+            let size = match self.size {
+                CardSize::Default => "default",
+                CardSize::Sm => "sm",
+            };
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::ElementAttributes(vec![
+                    ("data-slot", "card".into()),
+                    ("data-size", size.into()),
+                ]),
+            );
+            tree.set_presentation(id, block_inset);
             tree.set_presentation(
                 id,
                 mikui_style::element::SectionSpacing(u32::from(spacing) * 4),
@@ -398,23 +422,26 @@ impl LowerToTree for Card {
                     };
                     slot(tree, header_id, "card-header");
                     tree.set_presentation(header_id, mikui_style::element::SectionInset::Inline);
-                    let copy =
+                    let mut copy =
                         View::new()
                             .class(format!("{width} flex flex-col gap-1"))
                             .child(Text::new(&header.title).class(format!(
                                 "card-title {title_class} leading-snug font-medium"
-                            )))
-                            .child(
-                                Text::new(&header.description)
-                                    .class("card-description text-sm text-muted-foreground"),
-                            )
-                            .lower_to_tree(tree, header_id, registry)?;
-                    if let Some([title, description]) =
-                        tree.get(copy).map(|node| node.children.as_slice())
+                            )));
+                    if !header.description.is_empty() {
+                        copy = copy.child(
+                            Text::new(&header.description)
+                                .class("card-description text-sm text-muted-foreground"),
+                        );
+                    }
+                    let copy = copy.lower_to_tree(tree, header_id, registry)?;
+                    let lines = tree.get(copy).map(|node| node.children.clone());
+                    for (line, name) in lines
+                        .into_iter()
+                        .flatten()
+                        .zip(["card-title", "card-description"])
                     {
-                        let (title, description) = (*title, *description);
-                        slot(tree, title, "card-title");
-                        slot(tree, description, "card-description");
+                        slot(tree, line, name);
                     }
                     if let Some(action) = header.action.as_mut() {
                         let action_id = tree.push_view(header_id, "card-action shrink-0")?;

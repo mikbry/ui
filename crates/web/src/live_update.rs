@@ -2514,6 +2514,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<HoverUnderline>(source, id, target, new_id);
     copy::<ExpandedFill>(source, id, target, new_id);
     copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
+    copy::<mikui_style::element::SectionBlockInset>(source, id, target, new_id);
     copy::<SectionSpacing>(source, id, target, new_id);
     copy::<mikui_style::avatar::GroupRecipe>(source, id, target, new_id);
     copy::<mikui_style::accordion::AccordionRecipe>(source, id, target, new_id);
