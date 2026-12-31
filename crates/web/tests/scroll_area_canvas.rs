@@ -718,8 +718,7 @@ async fn a_text_field_and_tabs_keep_left_and_right() {
     let page = mounted(Mikui::new().child(area)).await;
     let id = page.areas()[0];
     page.canvas.focus().unwrap();
-    // The area, then the field, then the tabs.
-    press("Tab", "");
+    // The focus of the canvas is on the area: then the field, then the tabs.
     press("Tab", "");
     for key in ["ArrowLeft", "ArrowRight", "ArrowRight", "ArrowRight"] {
         press(key, "");

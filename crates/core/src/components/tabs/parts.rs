@@ -19,7 +19,7 @@ use mikui_style::measured::shadcn_nova::{
 use super::{Orientation, TabItem, Variant};
 use crate::components::{
     find_item,
-    view_input::{RepeatPolicy, TabindexFocus, ViewEvent, ViewInput, ViewResponse},
+    view_input::{RepeatPolicy, TabStopOnly, TabindexFocus, ViewEvent, ViewInput, ViewResponse},
     ButtonIconPosition, Icon, Identities, Identity, LoweringRegistry,
 };
 use crate::headless::{TabOutcome, TabSelection};
@@ -294,6 +294,7 @@ pub(super) fn mount(
         tree.set_facts(panel, &PANEL);
         // Takes the rest. The DOM has no part in this.
         tree.set_presentation(panel, FillFrom(0.));
+        tree.set_presentation(panel, TabStopOnly);
         // Before the content, whose states are found by the path to it.
         if let Some(key) = key {
             tree.set_key(panel, key);

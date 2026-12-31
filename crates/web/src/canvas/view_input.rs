@@ -1,7 +1,9 @@
 use super::CanvasApp;
 use mikui_core::components::{
     slider,
-    view_input::{DelayedTick, TabindexFocus, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
+    view_input::{
+        DelayedTick, TabStopOnly, TabindexFocus, VerticalDrag, ViewEvent, ViewInput, ViewResponse,
+    },
 };
 use mikui_graphics::{
     components::ScrollAreaViewport,
@@ -64,6 +66,9 @@ pub(super) struct MemberPress {
 }
 
 pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
+    if tree.presentation::<TabStopOnly>(id).is_some() {
+        return true;
+    }
     may_hold_focus(tree, id)
         && attribute_ref(tree, id, "tabindex").map_or_else(
             || {

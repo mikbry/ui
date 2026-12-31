@@ -27,6 +27,11 @@ pub struct PreservePointerFocus;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TabindexFocus;
 
+/// On a View: a stop of the Tab key and nothing else, as a shown tab panel is.
+/// It hears no input and gets no hit target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TabStopOnly;
+
 /// Non-interactive feedback above an input surface leaves the underlying
 /// pointer targets reachable. Canvas already hit-tests only controls.
 #[derive(Clone, Copy, PartialEq, Eq)]

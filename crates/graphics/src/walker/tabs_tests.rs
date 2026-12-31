@@ -464,3 +464,18 @@ fn a_cached_walk_is_a_fresh_walk_after_each_change() {
     }
     check(&tree, input, "a variant");
 }
+
+#[test]
+fn a_focused_panel_has_no_ring() {
+    let tree = tree(three(Variant::Default, Orientation::Horizontal, false));
+    let wrapper = tree.get(tree.root()).unwrap().children[0];
+    let panel = tabs::read(&tree, wrapper).unwrap().panels[0].unwrap();
+    let focused = Input {
+        focused: Some(panel),
+        ..Default::default()
+    };
+    assert_eq!(
+        format!("{:?}", walk(&tree, focused).scene.primitives),
+        format!("{:?}", walk(&tree, Input::default()).scene.primitives)
+    );
+}

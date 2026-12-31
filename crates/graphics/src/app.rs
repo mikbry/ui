@@ -225,6 +225,9 @@ mod opacity_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_slider_element_tests.rs"]
 mod slider_element_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_tabs_panel_focus_tests.rs"]
+mod tabs_panel_focus_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_hit_transform_tests.rs"]
@@ -12646,7 +12649,8 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
         let order = app.focus_order();
-        assert_eq!(order.len(), 4);
+        // Tabs is two stops: its selected tab and the panel.
+        assert_eq!(order.len(), 5);
 
         for &expected in &order {
             assert!(app.apply_tab_press(false));

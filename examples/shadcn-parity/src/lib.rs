@@ -1943,6 +1943,15 @@ mod canvas_demo {
             }
             node.children.iter().map(|&id| text_length(tree, id)).sum()
         }
+        fn text_of(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> String {
+            match tree.get(id) {
+                Some(node) => match &node.kind {
+                    NodeKind::Text(text) => text.content.clone(),
+                    _ => node.children.iter().map(|&id| text_of(tree, id)).collect(),
+                },
+                None => String::new(),
+            }
+        }
         CANVAS_HANDLE.with_borrow(|slot| {
             let Some(canvas)=slot.as_ref() else { return "[]".into() };
             let focused = canvas.debug_focused_control_center();
@@ -2053,6 +2062,8 @@ mod canvas_demo {
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
                     if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
+                    // A tab and its panel are named by their text, as the DOM names them.
+                    if matches!(kind,"tab"|"tabpanel") && data["label"].is_null() {data["label"]=json!(text_of(tree,node.id));}
                     if matches!(node.kind,NodeKind::View(_)) {
                         data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));

@@ -3023,6 +3023,9 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
 pub(crate) fn is_tab_stop(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
     // A preview trigger is one with or without a handler: focus opens it.
     is_keyboard_focusable(node)
+        || tree
+            .presentation::<mikui_core::components::view_input::TabStopOnly>(node.id)
+            .is_some()
         || matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
             && mikui_core::components::overlay::hover_anchor(tree, node.id)
 }
