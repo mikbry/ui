@@ -15,3 +15,6 @@
 @media (width >= 48rem) { .browser-field-width { max-width: var(--browser-field-wide); } }
 /* A class of its own in the reference's Input Group example: a mono textarea. */
 .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+/* The ground of the Card's edge-to-edge example. */
+@theme inline { --color-muted: var(--muted, oklch(0.97 0 0)); }
+@source inline("bg-muted/50");

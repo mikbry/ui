@@ -24,7 +24,7 @@ pub fn demo() -> Card {
                 .child(
                     View::new()
                         .class("flex flex-col gap-2")
-                        .child(Label::new("Email").for_id("email").class("leading-none"))
+                        .child(Label::new("Email").for_id("email").standalone())
                         .child(
                             TextField::new("")
                                 .kind(TextFieldKind::Email)
@@ -40,15 +40,11 @@ pub fn demo() -> Card {
                         .child(
                             View::new()
                                 .class("flex items-center justify-between gap-2")
-                                .child(
-                                    Label::new("Password")
-                                        .for_id("password")
-                                        .class("leading-none"),
-                                )
+                                .child(Label::new("Password").for_id("password").standalone())
                                 .child(
                                     Button::new("Forgot your password?")
                                         .variant(ButtonVariant::Link)
-                                        .size(ButtonSize::Sm)
+                                        .size(ButtonSize::Inline)
                                         .link("#"),
                                 ),
                         )

@@ -92,7 +92,7 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                 .child(
                     View::new()
                         .class("flex flex-col gap-2")
-                        .child(Label::new(copy.email).for_id(email).class("leading-none"))
+                        .child(Label::new(copy.email).for_id(email).standalone())
                         .child(
                             TextField::new("")
                                 .kind(TextFieldKind::Email)
@@ -108,15 +108,11 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                         .child(
                             View::new()
                                 .class("flex items-center justify-between gap-2")
-                                .child(
-                                    Label::new(copy.password)
-                                        .for_id(password)
-                                        .class("leading-none"),
-                                )
+                                .child(Label::new(copy.password).for_id(password).standalone())
                                 .child(
                                     Button::new(copy.forgot_password)
                                         .variant(ButtonVariant::Link)
-                                        .size(ButtonSize::Sm)
+                                        .size(ButtonSize::Inline)
                                         .link("#"),
                                 ),
                         )

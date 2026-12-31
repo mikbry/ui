@@ -24,11 +24,7 @@ pub fn spacing() -> Card {
                 .child(
                     View::new()
                         .class("flex flex-col gap-2")
-                        .child(
-                            Label::new("Email")
-                                .for_id("email-spacing")
-                                .class("leading-none"),
-                        )
+                        .child(Label::new("Email").for_id("email-spacing").standalone())
                         .child(
                             TextField::new("")
                                 .kind(TextFieldKind::Email)
@@ -47,12 +43,12 @@ pub fn spacing() -> Card {
                                 .child(
                                     Label::new("Password")
                                         .for_id("password-spacing")
-                                        .class("leading-none"),
+                                        .standalone(),
                                 )
                                 .child(
                                     Button::new("Forgot your password?")
                                         .variant(ButtonVariant::Link)
-                                        .size(ButtonSize::Sm)
+                                        .size(ButtonSize::Inline)
                                         .link("#"),
                                 ),
                         )

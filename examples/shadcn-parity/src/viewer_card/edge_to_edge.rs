@@ -11,7 +11,7 @@ pub fn edge_to_edge() -> Card {
     ]
     .into_iter()
     .fold(
-        ScrollArea::new().class("w-full h-48 flex flex-col gap-4 px-4 py-4 border-t bg-muted"),
+        ScrollArea::new().class("w-full h-48 flex flex-col gap-4 px-4 py-4 border-t"),
         |body, paragraph| body.child(Text::new(paragraph).class("text-sm leading-relaxed")),
     );
 
@@ -21,7 +21,12 @@ pub fn edge_to_edge() -> Card {
             "Terms of Service",
             "Review the terms before accepting the agreement.",
         ))
-        .content(CardContent::new().edge_to_edge(true).child(scroll))
+        .content(
+            CardContent::new()
+                .edge_to_edge(true)
+                .class("bg-muted/50")
+                .child(scroll),
+        )
         .footer(
             CardFooter::new()
                 .class("justify-end gap-2")
