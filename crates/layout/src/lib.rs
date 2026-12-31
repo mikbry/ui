@@ -67,6 +67,8 @@ mod authored_widths_tests;
 
 #[cfg(test)]
 mod image_width_tests;
+#[cfg(test)]
+mod row_items_start_tests;
 
 #[cfg(test)]
 mod separator_tests;
