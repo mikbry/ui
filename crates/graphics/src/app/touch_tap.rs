@@ -48,6 +48,18 @@ impl WgpuApp {
         pans
     }
 
+    /// Every touch comes here first, whoever takes it: a finger on a Toast or a
+    /// divider is down too.
+    #[cfg(winit_shell)]
+    pub(super) fn note_finger(&mut self, touch: &Touch) {
+        let finger = (touch.device_id, touch.id);
+        // A contact can start again after a lost end.
+        self.fingers_down.retain(|down| *down != finger);
+        if matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved) {
+            self.fingers_down.push(finger);
+        }
+    }
+
     /// Let the finger go without a press.
     pub(super) fn drop_tap(&mut self) {
         if self.touch_tap.take().is_some() {
@@ -73,20 +85,18 @@ impl WgpuApp {
         let finger = (touch.device_id, touch.id);
         let point = self.resizable_point(touch.location);
         if touch.phase == TouchPhase::Started {
-            // A contact can start again after a lost end.
-            let second = self.touch_tap.filter(|held| held.finger != finger);
-            let tap = match second {
-                Some(held) => FingerTap {
-                    refused: true,
-                    ..held
-                },
-                None => FingerTap {
-                    finger,
-                    start: point,
-                    on: self.under(point),
-                    refused: self.mouse_holds(),
-                    presses: false,
-                },
+            // Also when the first finger is gone and another is still down.
+            if self.fingers_down.iter().any(|down| *down != finger) {
+                self.refuse_tap();
+                self.show_finger_on(None);
+                return;
+            }
+            let tap = FingerTap {
+                finger,
+                start: point,
+                on: self.under(point),
+                refused: self.mouse_holds(),
+                presses: false,
             };
             self.touch_tap = Some(tap);
             self.show_finger_on((!tap.refused).then_some(point));
