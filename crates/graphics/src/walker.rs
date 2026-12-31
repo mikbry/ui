@@ -9778,7 +9778,6 @@ fn render_button(
     // it, so the border lies over the page. A bubble has its fill up to its
     // edge.
     let clipped = sized.is_some()
-        && !grouped
         && !calendar_day
         && bubble.is_none()
         && (focused || ring.is_some() || base_stroke.a < 1.0);
