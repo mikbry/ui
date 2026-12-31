@@ -421,7 +421,7 @@ pub(super) struct Scale(pub(super) Box<dyn Fn() -> f64 + Send + Sync>);
 
 impl Scale {
     /// For a window system that takes a surface of any size.
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn any() -> Self {
         Self(Box::new(|| 1.0))
     }
