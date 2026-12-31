@@ -1320,9 +1320,8 @@ jobs:
             # A spec that is not named here is measured in part 5.
             case "$component" in
               select-list) part=1 ;;
-              slider | switch) part=2 ;;
-              select-motion) part=3 ;;
-              select-trigger) part=4 ;;
+              select-motion | slider | switch) part=3 ;;
+              card | select-trigger) part=4 ;;
               *) part=5 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
