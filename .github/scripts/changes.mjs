@@ -1,5 +1,6 @@
-// Decides what a CI run has to do. Writes `code`, `full-matrix` and `scripts`
-// (each `true` or `false`) to $GITHUB_OUTPUT and logs why.
+// Decides what a CI run has to do. Writes `code`, `full-matrix`, `scripts` and
+// `packages` (each `true` or `false`) to $GITHUB_OUTPUT and logs why. A push to
+// `main` gets `true` for the first three; `packages` follows its diff.
 //
 // Every doubt answers `true`: more CI than needed is safe, less is not.
 import { execFileSync } from 'node:child_process';
@@ -58,13 +59,37 @@ export function decideCode(paths) {
     : { code: true, why: `not a document: ${other.slice(0, 10).map(quoted).join(', ')}${other.length > 10 ? ', ...' : ''}` };
 }
 
+// What can change a package for crates.io or how one is used: these names in any
+// folder, these files, and what is below these folders. A change of them runs the
+// rehearsal of the publication and the project outside the repository.
+const PACKAGE_NAMES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs'];
+export const PACKAGE_PATHS = [
+  '.github/scripts/published-crates.mjs',
+  '.github/workflows/ci.yml',
+  'crates/graphics/tests/common/visible.rs',
+  'crates/mikui/renderer.rs',
+  'crates/mikui/tests/fixtures/outside-project/',
+  'scripts/check-outside-project.mjs',
+  'scripts/check-publish.mjs',
+];
+
+export function decidePackages(paths) {
+  if (paths.length === 0) return { packages: true, why: 'the list of changed files is empty' };
+  const found = paths.filter(path => PACKAGE_NAMES.includes(path.slice(path.lastIndexOf('/') + 1))
+    || PACKAGE_PATHS.some(entry => covers(entry, path)));
+  return found.length === 0
+    ? { packages: false, why: 'no changed file can change a package' }
+    : { packages: true, why: `can change a package: ${found.slice(0, 10).map(quoted).join(', ')}${found.length > 10 ? ', ...' : ''}` };
+}
+
 // Three dots: compare with the merge base, so that what `main` gained since the
-// branch started does not count. No renames: both paths of a move count.
-export function changedFiles(base, head, { cwd } = {}) {
+// branch started does not count. A push takes two dots: from the commit before
+// it to its last one. No renames: both paths of a move count.
+export function changedFiles(base, head, { cwd, dots = '...' } = {}) {
   for (const sha of [base, head]) {
     if (!/^[0-9a-f]{40,64}$/.test(sha ?? '')) throw new Error(`not a commit id: "${sha ?? ''}"`);
   }
-  const out = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', `${base}...${head}`, '--'],
+  const out = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', `${base}${dots}${head}`, '--'],
     { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   return out.split('\0').filter(Boolean);
 }
@@ -87,21 +112,48 @@ export async function readLabels({ api, repository, number, token, fetch = globa
   return labels.map(label => label.name);
 }
 
+// The changed files, logged, or `undefined` with a warning.
+function listFiles(base, head, options, log) {
+  try {
+    const paths = changedFiles(base, head, options);
+    log(`Changed files:\n${paths.map(path => `  ${quoted(path)}`).join('\n')}`);
+    return paths;
+  } catch (error) {
+    log(`::warning::cannot list the changed files, so every output of the diff is true: ${error.message.replaceAll('\n', ' ')}`);
+    return undefined;
+  }
+}
+
+// `before` is the commit of the branch before the push. A first push has only
+// zeros there.
+function decidePush(env, { cwd, log }) {
+  log('A push: code, full-matrix and scripts are true.');
+  const before = /^0+$/.test(env.PUSH_BEFORE ?? '') ? '' : env.PUSH_BEFORE;
+  const paths = listFiles(before, env.PUSH_SHA, { cwd, dots: '..' }, log);
+  const { packages, why } = paths ? decidePackages(paths) : { packages: true, why: 'the diff of the push is unknown' };
+  log(`packages=${packages}: ${why}`);
+  return packages;
+}
+
 export async function decide(env, { cwd, fetch, log = console.log } = {}) {
+  if (env.GITHUB_EVENT_NAME === 'push') {
+    return { code: true, 'full-matrix': true, scripts: true, packages: decidePush(env, { cwd, log }) };
+  }
   if (env.GITHUB_EVENT_NAME !== 'pull_request') {
-    log(`Event "${env.GITHUB_EVENT_NAME}" is not a pull request: everything runs.`);
-    return { code: true, 'full-matrix': true, scripts: true };
+    log(`Event "${env.GITHUB_EVENT_NAME}" is not known: everything runs.`);
+    return { code: true, 'full-matrix': true, scripts: true, packages: true };
   }
 
   let code = true;
-  try {
-    const paths = changedFiles(env.PR_BASE_SHA, env.PR_HEAD_SHA, { cwd });
-    log(`Changed files:\n${paths.map(path => `  ${quoted(path)}`).join('\n')}`);
+  let packages = true;
+  const paths = listFiles(env.PR_BASE_SHA, env.PR_HEAD_SHA, { cwd }, log);
+  if (paths) {
     const decision = decideCode(paths);
     code = decision.code;
     log(`code=${code}: ${decision.why}`);
-  } catch (error) {
-    log(`::warning::cannot list the changed files, so code=true: ${error.message.replaceAll('\n', ' ')}`);
+    const forPackages = decidePackages(paths);
+    packages = forPackages.packages;
+    log(`packages=${packages}: ${forPackages.why}`);
   }
 
   let fullMatrix = true;
@@ -116,13 +168,17 @@ export async function decide(env, { cwd, fetch, log = console.log } = {}) {
     });
     fullMatrix = labels.includes('ci:full-matrix');
     scripts = labels.includes('ci:scripts');
+    const byHand = labels.includes('ci:packages');
+    packages ||= byHand;
     log(`full-matrix=${fullMatrix}: label ci:full-matrix ${fullMatrix ? 'present' : 'absent'}`);
     log(`scripts=${scripts}: label ci:scripts ${scripts ? 'present' : 'absent'}`);
+    log(`packages=${packages}: label ci:packages ${byHand ? 'present' : 'absent'}`);
   } catch (error) {
-    log(`::warning::cannot read the labels, so full-matrix=true and scripts=true: ${error.message}`);
+    packages = true;
+    log(`::warning::cannot read the labels, so full-matrix=true, scripts=true and packages=true: ${error.message}`);
   }
 
-  return { code, 'full-matrix': fullMatrix, scripts };
+  return { code, 'full-matrix': fullMatrix, scripts, packages };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

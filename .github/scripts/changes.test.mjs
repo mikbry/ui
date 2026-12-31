@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { changedFiles, covers, decide, decideCode, EXCEPTIONS, isDocument } from './changes.mjs';
+import { changedFiles, covers, decide, decideCode, decidePackages, EXCEPTIONS, isDocument, PACKAGE_PATHS } from './changes.mjs';
 
 const script = fileURLToPath(new URL('./changes.mjs', import.meta.url));
 const temporary = [];
@@ -158,9 +158,11 @@ test('labels present and absent', async () => {
   repo.write('docs/a.md', 'more\n');
   const env = pullRequest(repo.base, repo.commit());
   const run = (...names) => decide(env, { cwd: repo.cwd, fetch: labelled(...names), log: quiet });
-  assert.deepEqual(await run(), { code: false, 'full-matrix': false, scripts: false });
-  assert.deepEqual(await run('ci:full-matrix', 'other'), { code: false, 'full-matrix': true, scripts: false });
-  assert.deepEqual(await run('ci:scripts'), { code: false, 'full-matrix': false, scripts: true });
+  const none = { code: false, 'full-matrix': false, scripts: false, packages: false };
+  assert.deepEqual(await run(), none);
+  assert.deepEqual(await run('ci:full-matrix', 'other'), { ...none, 'full-matrix': true });
+  assert.deepEqual(await run('ci:scripts'), { ...none, scripts: true });
+  assert.deepEqual(await run('ci:packages'), { ...none, packages: true });
 });
 
 test('the labels are read from the pull request', async () => {
@@ -175,7 +177,7 @@ test('the labels are read from the pull request', async () => {
   assert.deepEqual(asked, [['https://api.invalid/repos/o/r/pulls/7', 'Bearer token']]);
 });
 
-test('an API error turns both label outputs on, with a warning', async () => {
+test('an API error turns the outputs of the labels on, with a warning', async () => {
   const repo = repository(['docs/a.md']);
   repo.write('docs/a.md', 'more\n');
   const env = pullRequest(repo.base, repo.commit());
@@ -188,7 +190,7 @@ test('an API error turns both label outputs on, with a warning', async () => {
   for (const fetch of failures) {
     const lines = [];
     const outputs = await decide(env, { cwd: repo.cwd, fetch, log: line => lines.push(line) });
-    assert.deepEqual(outputs, { code: false, 'full-matrix': true, scripts: true });
+    assert.deepEqual(outputs, { code: false, 'full-matrix': true, scripts: true, packages: true });
     assert.ok(lines.some(line => line.startsWith('::warning::')));
   }
 });
@@ -199,25 +201,97 @@ test('an error of git is code', async () => {
   for (const [base, head] of [[repo.base, unknown], [unknown, repo.base], ['', repo.base], [repo.base, undefined]]) {
     const outputs = await decide(pullRequest(base, head), { cwd: repo.cwd, fetch: labelled(), log: quiet });
     assert.equal(outputs.code, true, `${base}...${head}`);
+    assert.equal(outputs.packages, true, `${base}...${head}`);
   }
   // No difference at all: an empty list.
   const same = await decide(pullRequest(repo.base, repo.base), { cwd: repo.cwd, fetch: labelled(), log: quiet });
   assert.equal(same.code, true);
+  assert.equal(same.packages, true);
 });
 
-test('a push runs everything and asks nothing', async () => {
-  const outputs = await decide({ GITHUB_EVENT_NAME: 'push' }, { fetch: () => assert.fail('asked the API'), log: quiet });
-  assert.deepEqual(outputs, { code: true, 'full-matrix': true, scripts: true });
+// One path for each name and each entry of `PACKAGE_PATHS`.
+const OF_PACKAGES = [
+  'Cargo.toml', 'crates/core/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'crates/graphics/build.rs',
+  '.github/scripts/published-crates.mjs',
+  '.github/workflows/ci.yml',
+  'crates/graphics/tests/common/visible.rs',
+  'crates/mikui/renderer.rs',
+  'crates/mikui/tests/fixtures/outside-project/main.rs',
+  'scripts/check-outside-project.mjs',
+  'scripts/check-publish.mjs',
+];
+
+test('what can change a package', () => {
+  for (const path of OF_PACKAGES) assert.equal(decidePackages(['docs/a.md', path]).packages, true, path);
+  for (const entry of PACKAGE_PATHS) assert.ok(OF_PACKAGES.some(path => covers(entry, path)), `no path listed for ${entry}`);
+  for (const path of [
+    'crates/core/src/lib.rs', 'docs/a.md', 'README.md', 'docs/a.toml', 'crates/core/src/renderer.rs', 'x/Cargo.toml.orig',
+    'a-build.rs', 'scripts/check-two-crates.sh', '.github/scripts/changes.mjs', '.github/workflows/other.yml',
+  ]) {
+    assert.equal(decidePackages([path]).packages, false, path);
+  }
+  assert.equal(decidePackages([]).packages, true);
 });
 
-test('the command line writes the three outputs', () => {
+test('a manifest in a pull request turns `packages` on', async () => {
+  const repo = repository(['crates/a/Cargo.toml']);
+  repo.write('crates/a/Cargo.toml', 'more\n');
+  const outputs = await decide(pullRequest(repo.base, repo.commit()), { cwd: repo.cwd, fetch: labelled(), log: quiet });
+  assert.deepEqual(outputs, { code: true, 'full-matrix': false, scripts: false, packages: true });
+});
+
+const push = (before, sha) => ({ GITHUB_EVENT_NAME: 'push', PUSH_BEFORE: before, PUSH_SHA: sha });
+const pushed = (env, cwd, log = quiet) => decide(env, { cwd, log, fetch: () => assert.fail('asked the API') });
+
+test('a push runs everything; `packages` follows its diff', async () => {
+  const repo = repository(['Cargo.toml', 'docs/a.md']);
+  repo.write('docs/a.md', 'more\n');
+  const documents = repo.commit();
+  const all = { code: true, 'full-matrix': true, scripts: true };
+  assert.deepEqual(await pushed(push(repo.base, documents), repo.cwd), { ...all, packages: false });
+  repo.write('Cargo.toml', 'more\n');
+  const manifest = repo.commit();
+  assert.deepEqual(await pushed(push(documents, manifest), repo.cwd), { ...all, packages: true });
+  // The whole push counts, not only its last commit.
+  repo.write('docs/a.md', 'again\n');
+  assert.deepEqual(await pushed(push(documents, repo.commit()), repo.cwd), { ...all, packages: true });
+});
+
+test('a push that replaced the branch compares the two ends', async () => {
+  const repo = repository(['docs/a.md']);
+  repo.write('Cargo.toml');
+  const before = repo.commit();
+  repo.git('checkout', '-q', 'main');
+  repo.write('docs/a.md', 'more\n');
+  assert.equal((await pushed(push(before, repo.commit()), repo.cwd)).packages, true);
+});
+
+test('a push without a usable diff turns `packages` on, with a warning', async () => {
+  const repo = repository(['docs/a.md']);
+  const unknown = 'a'.repeat(40);
+  const cases = [['0'.repeat(40), repo.base], [unknown, repo.base], [repo.base, unknown], ['', repo.base], [undefined, undefined]];
+  for (const [before, sha] of cases) {
+    const lines = [];
+    assert.equal((await pushed(push(before, sha), repo.cwd, line => lines.push(line))).packages, true, `${before}..${sha}`);
+    assert.ok(lines.some(line => line.startsWith('::warning::')), `${before}..${sha}`);
+  }
+  // No difference at all: an empty list.
+  assert.equal((await pushed(push(repo.base, repo.base), repo.cwd)).packages, true);
+});
+
+test('another event runs everything', async () => {
+  const outputs = await decide({ GITHUB_EVENT_NAME: 'workflow_dispatch' }, { fetch: () => assert.fail('asked the API'), log: quiet });
+  assert.deepEqual(outputs, { code: true, 'full-matrix': true, scripts: true, packages: true });
+});
+
+test('the command line writes the four outputs', () => {
   const directory = mkdtempSync(join(tmpdir(), 'ci-outputs-'));
   temporary.push(directory);
   const file = join(directory, 'output');
   const run = spawnSync(process.execPath, [script], {
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_OUTPUT: file },
+    env: { ...process.env, GITHUB_EVENT_NAME: 'push', PUSH_BEFORE: '', GITHUB_OUTPUT: file },
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(readFileSync(file, 'utf8'), 'code=true\nfull-matrix=true\nscripts=true\n');
+  assert.equal(readFileSync(file, 'utf8'), 'code=true\nfull-matrix=true\nscripts=true\npackages=true\n');
 });

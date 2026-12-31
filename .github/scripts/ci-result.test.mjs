@@ -12,7 +12,7 @@ const script = fileURLToPath(new URL('./ci-result.mjs', import.meta.url));
 // A `needs` context in which everything succeeded, then the given changes.
 function needs({ outputs = {}, jobs = {} } = {}) {
   const all = Object.fromEntries(Object.keys(GATES).map(job => [job, { result: 'success', outputs: {} }]));
-  all.changes.outputs = { code: 'true', 'full-matrix': 'true', scripts: 'true', ...outputs };
+  all.changes.outputs = { code: 'true', 'full-matrix': 'true', scripts: 'true', packages: 'true', ...outputs };
   for (const [job, result] of Object.entries(jobs)) all[job] = { ...all[job], result };
   return all;
 }
@@ -26,13 +26,15 @@ test('green when every job succeeded', () => {
 });
 
 test('green for documents only: every code job skipped', () => {
-  const run = needs({ outputs: { code: 'false', 'full-matrix': 'false', scripts: 'false' }, jobs: skipped([...gatedBy('code'), ...gatedBy('scripts')]) });
+  const run = needs({ outputs: { code: 'false', 'full-matrix': 'false', scripts: 'false', packages: 'false' }, jobs: skipped([...gatedBy('code'), ...gatedBy('scripts')]) });
   assert.equal(judge(run).ok, true);
 });
 
 test('green when a label is absent and its jobs are skipped', () => {
   assert.equal(judge(needs({ outputs: { 'full-matrix': 'false' }, jobs: skipped(['windows-uia']) })).ok, true);
   assert.equal(judge(needs({ outputs: { scripts: 'false' }, jobs: skipped(gatedBy('scripts')) })).ok, true);
+  assert.deepEqual(gatedBy('packages'), ['publish-rehearsal', 'outside-project']);
+  assert.equal(judge(needs({ outputs: { packages: 'false' }, jobs: skipped(gatedBy('packages')) })).ok, true);
 });
 
 test('red for a failed, cancelled or unknown result', () => {
@@ -52,7 +54,7 @@ test('red for a skip that nothing explains', () => {
   // Switched off by another gate than its own.
   assert.deepEqual(redJobs(needs({ outputs: { scripts: 'false' }, jobs: skipped(['fmt']) })), ['fmt']);
   // A job without a gate is never skipped on purpose.
-  const off = { code: 'false', 'full-matrix': 'false', scripts: 'false' };
+  const off = { code: 'false', 'full-matrix': 'false', scripts: 'false', packages: 'false' };
   assert.deepEqual(redJobs(needs({ outputs: off, jobs: skipped(['cargo-deny']) })), ['cargo-deny']);
 });
 
@@ -67,7 +69,7 @@ test('red when `changes` failed, was cancelled or skipped', () => {
 });
 
 test('red when an output of `changes` is not `true` or `false`', () => {
-  for (const name of ['code', 'full-matrix', 'scripts']) {
+  for (const name of ['code', 'full-matrix', 'scripts', 'packages']) {
     for (const value of ['', 'TRUE', 'yes', false, undefined]) {
       assert.deepEqual(redJobs(needs({ outputs: { [name]: value } })), ['changes'], `${name}: ${value}`);
     }

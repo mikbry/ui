@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # `labeled` added for #609: adding `ci:full-matrix` or `ci:scripts` to an
-    # open PR must itself start a run. `unlabeled` is not listed: removing a
+    # `labeled` added for #609: adding `ci:full-matrix`, `ci:scripts` or
+    # `ci:packages` to an open PR must itself start a run. `unlabeled` is not listed: removing a
     # label takes effect with the next push.
     # Any label restarts the whole run and replaces the older one (see
     # `concurrency`). Jobs are not skipped for unrelated labels, since that
@@ -93,8 +93,11 @@ jobs:
     #   code        false only when every changed path is a document
     #   full-matrix the `ci:full-matrix` label (#609, #605)
     #   scripts     the `ci:scripts` label (#1211)
-    # A push to main always gets `true` for all three: the post-merge run is
-    # the backstop and must never be skipped.
+    #   packages    a change that can change a package for crates.io, or the
+    #               `ci:packages` label (#1445)
+    # A push to main always gets `true` for the first three: the post-merge run
+    # is the backstop and must never be skipped. `packages` follows the diff of
+    # the push, and is `true` when that diff is unknown.
     #
     # Gates use `!cancelled() && ... != 'false'` (fail-closed): if this job
     # itself fails, its outputs are missing rather than 'false', and the gated
@@ -108,6 +111,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       full-matrix: ${{ steps.decide.outputs.full-matrix }}
       scripts: ${{ steps.decide.outputs.scripts }}
+      packages: ${{ steps.decide.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,6 +122,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: node .github/scripts/changes.mjs
 
   fmt:
@@ -860,6 +866,58 @@ jobs:
       # take or return agree.
       - name: Public names of `mikui`
         run: node .github/scripts/public-names.mjs
+
+  # #1445: the two checks of what a user of crates.io gets. They run when a
+  # change can change a package (`changes`, output `packages`). The downloaded
+  # crates come from the shared entry; neither saves one.
+  publish-rehearsal:
+    name: publish-rehearsal
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.packages != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: registry
+          target: 'false'
+          save: 'false'
+      - run: node scripts/check-publish.mjs
+
+  # A project outside the repository, built from the packed crates alone, opens
+  # its windows on each system, with or without the label `ci:full-matrix`.
+  outside-project:
+    name: outside-project (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.packages != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: registry
+          target: 'false'
+          save: 'false'
+      - name: Build and start it with a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          # winit loads the X11 and keyboard libraries at run time. The software
+          # Vulkan driver serves a runner without a GPU.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 \
+            libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+          xvfb-run -a node scripts/check-outside-project.mjs
+      - name: Build and start it
+        if: runner.os != 'Linux'
+        run: node scripts/check-outside-project.mjs
 
   mikui-examples:
     # The backend-pinned showcase examples (console / web / wgpu) are
@@ -1755,6 +1813,8 @@ jobs:
       - gpu-offscreen
       - feature-slug
       - mikui-backend-matrix
+      - publish-rehearsal
+      - outside-project
       - mikui-examples
       - wasm32
       - wasm32-browser-tests

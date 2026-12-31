@@ -208,6 +208,11 @@ run mikui-backend-matrix: fi
 run mikui-backend-matrix: bash scripts/check-two-crates.sh
 run mikui-backend-matrix: node .github/scripts/packages.mjs
 run mikui-backend-matrix: node .github/scripts/public-names.mjs
+run publish-rehearsal: node scripts/check-publish.mjs
+run outside-project: sudo apt-get update
+run outside-project: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+run outside-project: xvfb-run -a node scripts/check-outside-project.mjs
+run outside-project: node scripts/check-outside-project.mjs
 run mikui-examples: cargo build -p console-showcase --locked
 run mikui-examples: cargo build -p native-showcase --locked
 run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked

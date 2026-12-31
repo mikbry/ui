@@ -67,6 +67,8 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
    build or test reads count as code. The one check to look at is `ci-result`.
    A green pull request without the label has not run the macOS tests, so it
    can still turn `main` red.
+   The two checks of [the crates for crates.io](#before-a-release) do not
+   depend on this label.
 
 6. **No new component until the conformance checks can fail.**
    No new component is added until the checks of the baselines step of
@@ -97,3 +99,26 @@ The per-crate feature combinations are the legs of
 `node .github/scripts/run-test-legs.mjs --group <name>` runs the legs of one
 group. On Linux, CI also installs headers for the `graphics` group and runs
 display and accessibility tests after it.
+
+## Before a release
+
+Two checks try what a user of crates.io gets. Neither uploads anything, and
+neither needs a token.
+
+- `node scripts/check-publish.mjs` rehearses the publication: one
+  `cargo publish --dry-run` of every published crate, which compiles each from
+  its package.
+- `node scripts/check-outside-project.mjs` makes a project outside the
+  repository from the packages alone, builds it and opens its windows. It needs
+  a display and a GPU adapter.
+
+Both take `--allow-dirty` to pack changes that are not committed.
+
+CI runs them as the jobs `publish-rehearsal` and `outside-project` (Linux, macOS
+and Windows) when a change can change a package: a `Cargo.toml`, `Cargo.lock`,
+`build.rs` or `rust-toolchain.toml`, `crates/mikui/renderer.rs`, these checks
+and their fixtures, or the workflow. `.github/scripts/changes.mjs` has the list,
+and reads the diff of a pull request and of a push to `main` alike. A release
+changes the version in the manifests, so it runs both by itself. Add the label
+`ci:packages` to run them for another change of code; a change of documents
+only still skips them.

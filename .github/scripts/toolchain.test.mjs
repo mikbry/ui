@@ -48,7 +48,7 @@ function stepsOfJobs(text) {
 const usesOf = step => /^\s*(?:- )?uses:\s*(\S+)/m.exec(step)?.[1];
 const commandsOf = step => runLines(step).map(([, line]) => line);
 
-const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b|run-test-legs\.mjs\b/;
+const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b|run-test-legs\.mjs\b|check-(publish|outside-project)\.mjs\b/;
 // Actions that call the Rust of the runner.
 const RUST_ACTIONS = /^rustsec\/audit-check@/;
 
