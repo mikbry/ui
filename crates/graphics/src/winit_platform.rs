@@ -30,7 +30,9 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
-use crate::frame_probe::{self, FrameOutcome};
+#[doc(hidden)]
+pub use crate::measure::{DebugInput, Delivered};
+use crate::measure::{Measure, Timed};
 use crate::turns::{Step, Turns};
 
 /// The title and content size of a window whose options give none.
@@ -45,63 +47,6 @@ pub(crate) enum Native {
     Suspended,
     /// Text of a key press that a test sent.
     Typed(String),
-}
-
-/// One event the loop delivered and how long the interface thread was busy
-/// with it, for a run that records frame times.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct Delivered {
-    pub kind: &'static str,
-    pub started: Instant,
-    /// From the delivery to its return, view runs included.
-    pub total: Duration,
-    /// The part of `total` spent blocked until the system gave a drawable.
-    pub drawable_wait: Duration,
-    /// `None` when no frame was asked of the surface.
-    pub frame: Option<FrameOutcome>,
-}
-
-/// Sees each delivered event; the input it returns is delivered next.
-pub(crate) type Measure = Box<dyn FnMut(&Delivered) -> Option<DebugInput>>;
-
-fn kind(event: &PlatformEvent) -> &'static str {
-    match event {
-        PlatformEvent::Started => "started",
-        PlatformEvent::Wake => "wake",
-        PlatformEvent::Waiting => "waiting",
-        PlatformEvent::Timer(_) => "timer",
-        PlatformEvent::Redraw(_) => "redraw",
-        PlatformEvent::Resized { .. } => "resized",
-        PlatformEvent::Input { .. } => "input",
-        PlatformEvent::CloseRequested(_) => "close",
-        PlatformEvent::Native(_) => "native",
-        _ => "other",
-    }
-}
-
-/// What a user does to the window, for tests: it takes the same way as what
-/// winit reports.
-#[doc(hidden)]
-#[derive(Debug)]
-pub enum DebugInput {
-    /// Move the pointer to this point of the content, in logical pixels.
-    Move {
-        x: f32,
-        y: f32,
-    },
-    Press,
-    Release,
-    /// Turn the wheel, towards the end of the content when positive.
-    Wheel {
-        lines: f32,
-    },
-    /// The text of a key press. winit's key events cannot be made outside it,
-    /// so the host takes this where it takes their text.
-    Type(String),
-    /// For a system that does not paint a hidden window.
-    Redraw,
-    Close,
 }
 
 impl DebugInput {
@@ -557,17 +502,14 @@ impl Driver<'_> {
         if self.done {
             return;
         }
-        let timed = self.state.measure.is_some().then(|| {
-            frame_probe::start();
-            (kind(&event), Instant::now())
-        });
+        let timed = self.state.measure.is_some().then(|| Timed::start(&event));
         let mut platform = Running {
             state: &mut *self.state,
             event_loop,
         };
         let flow = self.app.deliver(&mut platform, event);
-        if let Some((kind, started)) = timed {
-            self.report(kind, started);
+        if let Some(timed) = timed {
+            self.report(timed);
         }
         if flow.is_break() || self.state.shared.borrow().failure.is_some() {
             self.done = true;
@@ -575,21 +517,11 @@ impl Driver<'_> {
         }
     }
 
-    /// Tell the recorder about the event that just returned.
-    fn report(&mut self, kind: &'static str, started: Instant) {
-        let total = started.elapsed();
-        let probe = frame_probe::finish();
+    fn report(&mut self, timed: Timed) {
         let Some(measure) = self.state.measure.as_mut() else {
             return;
         };
-        let input = measure(&Delivered {
-            kind,
-            started,
-            total,
-            drawable_wait: probe.drawable_wait,
-            frame: probe.frame,
-        });
-        if let Some(input) = input {
+        if let Some(input) = timed.report(measure) {
             self.state.shared.borrow_mut().debug_input.push_back(input);
         }
     }

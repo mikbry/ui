@@ -404,6 +404,10 @@ pub(super) fn run_application_on_appkit(
     application: Application,
     host: Option<Rc<dyn PlatformHost>>,
 ) -> Result<(), MikuiError> {
+    // Before the observer is taken: it is for a run that opens a window.
+    if std::env::var_os("HEADLESS").is_some() {
+        return run_headless(RetainedHost::new()?, application);
+    }
     match OBSERVER.with(RefCell::take) {
         Some(observe) => __debug_run_application_on_appkit(application, host, observe),
         None => __debug_run_application_on_appkit(application, host, |_, _, _| {}),
@@ -440,6 +444,9 @@ fn run_shell(
     if let Some(handler) = application.take_graphics_lost() {
         let app = retained.app.take();
         retained.app = app.map(|app| Box::new(app.on_graphics_lost(handler)));
+    }
+    if let Some(measure) = crate::measure::take() {
+        platform.measure(measure);
     }
     let shared = platform.shared();
     retained.shared = Rc::clone(&shared);

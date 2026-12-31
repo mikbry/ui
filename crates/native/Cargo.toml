@@ -5,8 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "Native windows, menus, tray icon, window effects and system font text for mikui."
 repository.workspace = true
-description = "Native OS menu bar + tray icon (#555) and window vibrancy (#558). macOS first: NSMenu/NSStatusItem/NSVisualEffectView via hand-written Objective-C FFI (objc_msgSend, manual class/selector lookup, manual retain/release), not muda/tray-icon/objc2/cacao/window-vibrancy. Off macOS, the same API compiles to documented no-ops so callers stay cfg-free. Text of the system's fonts: Core Text on macOS, DirectWrite on Windows, and on Linux fontconfig, FreeType and HarfBuzz, loaded at run time. The only external dependencies are the `windows` crates, on Windows."
+readme = "README.md"
+keywords = ["gui", "menu", "tray", "appkit", "directwrite"]
+categories = ["gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 

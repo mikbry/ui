@@ -29,8 +29,7 @@ pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_
 
 #[cfg(winit_shell)]
 pub use on_winit::{
-    __debug_backends_of_next_run, __debug_measure_next_run, __debug_observe_next_run,
-    __debug_run_application, DebugWindow,
+    __debug_backends_of_next_run, __debug_observe_next_run, __debug_run_application, DebugWindow,
 };
 
 #[cfg(all(test, winit_shell))]
@@ -42,9 +41,9 @@ use on_winit::WinitHost;
 type WinitShell = Shell<WinitHost>;
 
 /// Run `application`, which has one window, in the window of this build: on
-/// macOS the owned AppKit window, and winit only with `MIKUI_APPKIT=0` or
-/// `winit`; winit on Linux and Windows. With `HEADLESS` set, no window opens
-/// and the content is laid out once.
+/// macOS with the `appkit-host` feature the owned AppKit window, and winit only
+/// with `MIKUI_APPKIT=0` or `winit`; else winit. With `HEADLESS` set, no window
+/// opens and the content is laid out once.
 ///
 /// # Errors
 ///

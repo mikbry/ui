@@ -1,14 +1,14 @@
 //! What one delivered event did with the window's surface, for a run that
-//! records frame times. Off unless the winit loop turns it on, and then only
-//! on its thread.
+//! records frame times. Off unless a loop with a measuring hook turns it on,
+//! and then only on its thread.
 
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 use std::cell::Cell;
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 use std::time::{Duration, Instant};
 
 /// What happened to a frame that was asked for.
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameOutcome {
@@ -17,7 +17,7 @@ pub enum FrameOutcome {
     Skipped,
 }
 
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Probe {
     /// Time blocked until the system gave a drawable.
@@ -25,25 +25,25 @@ pub(crate) struct Probe {
     pub(crate) frame: Option<FrameOutcome>,
 }
 
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 thread_local! {
     static PROBE: Cell<Option<Probe>> = const { Cell::new(None) };
 }
 
 /// Look at what happens on this thread until [`finish`].
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 pub(crate) fn start() {
     PROBE.set(Some(Probe::default()));
 }
 
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 pub(crate) fn finish() -> Probe {
     PROBE.take().unwrap_or_default()
 }
 
 /// Run `acquire`, which asks for a drawable, and time it when looked at.
 pub(crate) fn drawable<R>(acquire: impl FnOnce() -> R) -> R {
-    #[cfg(winit_shell)]
+    #[cfg(native_shell)]
     if let Some(mut probe) = PROBE.get() {
         let asked = Instant::now();
         let given = acquire();
@@ -56,7 +56,7 @@ pub(crate) fn drawable<R>(acquire: impl FnOnce() -> R) -> R {
 
 /// A frame was presented, or the surface had nothing to draw into.
 pub(crate) fn frame(drawn: bool) {
-    #[cfg(winit_shell)]
+    #[cfg(native_shell)]
     if let Some(mut probe) = PROBE.get() {
         probe.frame = Some(if drawn {
             FrameOutcome::Drawn
@@ -65,6 +65,6 @@ pub(crate) fn frame(drawn: bool) {
         });
         PROBE.set(Some(probe));
     }
-    #[cfg(not(winit_shell))]
+    #[cfg(not(native_shell))]
     let _ = drawn;
 }

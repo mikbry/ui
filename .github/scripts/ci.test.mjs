@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { EXCEPTIONS, isDocument } from './changes.mjs';
+import { covers, EXCEPTIONS, isDocument } from './changes.mjs';
 import { GATES } from './ci-result.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -290,6 +290,6 @@ test('every file with a stored digest is code', () => {
 
 test('every exception still names a tracked file', () => {
   for (const entry of EXCEPTIONS) {
-    assert.ok(tracked.some(path => (entry.endsWith('/') ? path.startsWith(entry) : path === entry)), entry);
+    assert.ok(tracked.some(path => covers(entry, path)), entry);
   }
 });

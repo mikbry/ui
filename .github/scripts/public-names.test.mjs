@@ -67,7 +67,7 @@ function crate(name) {
  * adds one thing that the check can object to.
  */
 function world({
-  hiddenComponent, takes, rootOnly, shadow, featureOnly, featureMethod, alias, associated, visibility = 'public', hiddenMethod,
+  hiddenComponent, takes, rootOnly, shadow, featureOnly, featureMethod, featureType, renamed, alias, associated, visibility = 'public', hiddenMethod,
   formatVersion,
 } = {}) {
   const core = crate('mikui_core');
@@ -88,9 +88,9 @@ function world({
   }
   const components = core.module('components', inComponents);
   const prelude = core.module('prelude', [
-    core.use(shadow ? other : button, 'Button'), core.use(trait, 'Component'), core.use(size, 'Size'),
+    ...(renamed ? [] : [core.use(shadow ? other : button, 'Button')]), core.use(trait, 'Component'), core.use(size, 'Size'),
     ...(alias ? [core.use(other, 'SizeOfOther')] : []),
-    ...(shadow ? [core.use(button, 'Press')] : []),
+    ...(shadow || renamed ? [core.use(button, 'Press')] : []),
   ]);
   core.json.index[core.json.root].inner.module.items = [prelude, components];
 
@@ -104,6 +104,7 @@ function world({
     if (featureOnly && features.startsWith('wgpu')) {
       items.push(mikui.module('graphics', [mikui.struct('Font', { path: ['mikui', 'graphics', 'Font'] })]));
     }
+    if (featureType && features.startsWith('wgpu')) items.push(mikui.use(mikui.from(core, other), 'Other'));
     if (featureMethod) {
       // One struct, whose methods depend on the features.
       const methods = features.startsWith('wgpu') ? [['only_here', [mikui.from(core, other)]]] : [];
@@ -124,6 +125,9 @@ const document = ({ kept = ['Button', 'Component', 'Size'], changeable = [], mis
 
 const failures = (options, lists) => check(world(options), document(lists)).failures;
 
+const unexported = (users, sets = ['console', 'no features', 'web', 'wgpu,slug']) => sets
+  .map(features => `\`mikui_core::Other [${features}]\` is not exported and not listed as not exported; used by ${users}`);
+
 test('exports and document that agree pass', () => {
   assert.deepEqual(check(world(), document()), { failures: [], names: 3 });
 });
@@ -135,16 +139,14 @@ test('a component of a module of `components` that is not exported fails, unless
 });
 
 test('a type that a public method takes is exported or listed', () => {
-  assert.deepEqual(failures({ takes: true }),
-    ['`mikui_core::Other` is not exported and not listed as not exported; used by Button::other']);
+  assert.deepEqual(failures({ takes: true }), unexported('Button::other'));
   assert.deepEqual(failures({ takes: true }, { missing: ['mikui_core::Other'] }), []);
   assert.deepEqual(failures({ takes: true, visibility: 'crate' }), []);
   assert.deepEqual(failures({ takes: true, hiddenMethod: true }), []);
 });
 
 test('`Self::Name` of a trait implementation is the type that it names', () => {
-  assert.deepEqual(failures({ associated: true }),
-    ['`mikui_core::Other` is not exported and not listed as not exported; used by Button::out']);
+  assert.deepEqual(failures({ associated: true }), unexported('Button::out'));
 });
 
 test('a type is matched by what it is, not by the name it is exported under', () => {
@@ -181,8 +183,13 @@ test('a name that a feature adds must be in the document', () => {
 test('a method that only one set of features has is read too', () => {
   const lists = { kept: ['Button', 'Component', 'Size', 'App'] };
   const text = document(lists).replace('- `App`', '- `App` (root only)');
-  assert.deepEqual(check(world({ featureMethod: true }), text).failures,
-    ['`mikui_core::Other` is not exported and not listed as not exported; used by App::only_here']);
+  assert.deepEqual(check(world({ featureMethod: true }), text).failures, unexported('App::only_here', ['wgpu,slug']));
+});
+
+test('a type that only one renderer exports does not count for the other sets of features', () => {
+  const text = document({ kept: ['Button', 'Component', 'Size', 'Other'] }).replace('- `Other`', '- `Other` (root only)');
+  assert.deepEqual(check(world({ takes: true, featureType: true }), text).failures,
+    unexported('Button::other', ['console', 'no features', 'web']));
 });
 
 test('the root and the prelude differ only where the document says so', () => {
@@ -204,6 +211,11 @@ test('a listed component keeps its plain name free', () => {
   ['`Button` is a component (`mikui_core::components::button::Button`) and is exported as `mikui_core::Other`']);
 });
 
+test('a component that is exported only under another name fails', () => {
+  assert.deepEqual(failures({ renamed: true }, { kept: ['Component', 'Press', 'Size'] }),
+    ['the component `mikui_core::components::button::Button` is exported, but not as `Button`']);
+});
+
 test('a path that is listed as not exported must exist and not be exported', () => {
   assert.match(failures({}, { missing: ['mikui_core::Gone'] }).join(), /there is no such public item/);
   assert.match(failures({}, { missing: ['mikui_core::Size'] }).join(), /is listed as not exported and is exported/);
@@ -212,6 +224,15 @@ test('a path that is listed as not exported must exist and not be exported', () 
 test('a bullet that the script cannot read fails', () => {
   const { problems } = readDocument('## Kept in 0.11.x\n- `A` and `B`\n## Not exported\n- `mikui_core::C`\n## Other\n- free text');
   assert.equal(problems.length, 2);
+});
+
+test('a document with CRLF line ends is read as with LF', () => {
+  const text = document({ kept: ['Size'], missing: ['mikui_core::Other'] }) + '\n- `mikui_core::C`: why.';
+  const read = readDocument(text.replace('- `Size`', '- `Size` (root only)'));
+  assert.deepEqual(readDocument(text.replace('- `Size`', '- `Size` (root only)').replaceAll('\n', '\r\n')), read);
+  assert.equal(read.exported.length, 1);
+  assert.equal(read.missing.length, 2);
+  assert.deepEqual(read.problems, []);
 });
 
 test('another format of rustdoc stops the check', () => {

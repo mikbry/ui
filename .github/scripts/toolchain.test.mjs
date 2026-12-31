@@ -48,7 +48,7 @@ function stepsOfJobs(text) {
 const usesOf = step => /^\s*(?:- )?uses:\s*(\S+)/m.exec(step)?.[1];
 const commandsOf = step => runLines(step).map(([, line]) => line);
 
-const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b|run-test-legs\.mjs\b/;
+const RUST_COMMAND = /(^|[\s;&|(])(cargo|rustc|wasm-pack)(\s|$)|build\.sh\b|run-test-legs\.mjs\b|check-(publish|outside-project)\.mjs\b/;
 // Actions that call the Rust of the runner.
 const RUST_ACTIONS = /^rustsec\/audit-check@/;
 
@@ -137,6 +137,9 @@ test('`msrv` sets the version of Cargo.toml and asserts it before the checks', (
     'the version is not read from Cargo.toml');
   assert.ok(set < install, 'the version is set after the installation');
   assert.ok(install < assertion && assertion < check, 'no assertion between the installation and the checks');
+  // The lockfile hides a dependency whose newest version needs a newer Rust.
+  const fresh = find(/^node scripts\/check-outside-project\.mjs --minimum$/);
+  assert.ok(assertion < fresh, 'no check without the lockfile');
 
   // Only this job replaces the version of the file.
   for (const job of jobs.filter(job => !isMsrv(job))) {

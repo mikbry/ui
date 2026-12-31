@@ -46,7 +46,7 @@ mod visible;
 ))]
 mod cases {
     use std::cell::Cell;
-    use std::process::Command;
+    use std::process::{Child, Command, ExitStatus};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
@@ -198,37 +198,46 @@ mod cases {
             // macOS opens the winit window only when asked.
             command.env("MIKUI_APPKIT", "winit");
         }
-        let mut child = command.spawn().expect("a child process");
+        let child = command.spawn().expect("a child process");
+        let Some(status) = ended(child) else {
+            println!("test {label} ... FAILED: not done after {DEADLINE:?}");
+            return false;
+        };
+        if status.code() == Some(SKIPPED) {
+            println!("test {label} ... skipped, this machine cannot run it");
+            return !required();
+        }
+        #[cfg(target_os = "macos")]
+        if status.code() == Some(NO_FRAME) {
+            // A first redraw that got lost must not pass as a skip.
+            if can_draw() {
+                println!("test {label} ... FAILED: no frame, and this machine draws");
+                return false;
+            }
+            println!("test {label} ... skipped, this machine draws nothing");
+            return !required();
+        }
+        if status.success() {
+            println!("test {label} ... ok");
+        } else {
+            // A crash says nothing itself: its code is all there is.
+            println!("test {label} ... FAILED: {status}");
+        }
+        status.success()
+    }
+
+    /// How `child` ended, or `None` when it was not done in time: then it is
+    /// killed and reaped.
+    fn ended(mut child: Child) -> Option<ExitStatus> {
         let deadline = Instant::now() + DEADLINE;
         loop {
             if let Some(status) = child.try_wait().expect("the child's status") {
-                if status.code() == Some(SKIPPED) {
-                    println!("test {label} ... skipped, this machine cannot run it");
-                    return !required();
-                }
-                #[cfg(target_os = "macos")]
-                if status.code() == Some(NO_FRAME) {
-                    // A first redraw that got lost must not pass as a skip.
-                    if can_draw() {
-                        println!("test {label} ... FAILED: no frame, and this machine draws");
-                        return false;
-                    }
-                    println!("test {label} ... skipped, this machine draws nothing");
-                    return !required();
-                }
-                if status.success() {
-                    println!("test {label} ... ok");
-                } else {
-                    // A crash says nothing itself: its code is all there is.
-                    println!("test {label} ... FAILED: {status}");
-                }
-                return status.success();
+                return Some(status);
             }
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                println!("test {label} ... FAILED: not done after {DEADLINE:?}");
-                return false;
+                return None;
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -238,10 +247,13 @@ mod cases {
     /// process of its own without the application's code.
     #[cfg(target_os = "macos")]
     fn can_draw() -> bool {
-        let status = Command::new(std::env::current_exe().expect("this binary"))
+        let child = Command::new(std::env::current_exe().expect("this binary"))
             .env(CASE, PROBE)
-            .status()
+            .spawn()
             .expect("a child process");
+        let Some(status) = ended(child) else {
+            panic!("the probe was not done after {DEADLINE:?}");
+        };
         match status.code() {
             Some(0) => true,
             Some(SKIPPED) => false,

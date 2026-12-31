@@ -452,6 +452,16 @@ impl AppKitWindow {
         }
     }
 
+    /// Keep the window above the others, so that a recorded run is not
+    /// covered.
+    #[doc(hidden)]
+    pub fn __debug_keep_on_top(&self) {
+        // NSFloatingWindowLevel, which winit's "always on top" is too.
+        const FLOATING: isize = 3;
+        let _pool = AutoreleasePool::new();
+        unsafe { send1::<_, ()>(self.window.as_ptr(), sel("setLevel:"), FLOATING) };
+    }
+
     /// Close the window. The owner keeps its native references until drop.
     pub fn close(&self) {
         if !self.events.closed.replace(true) {

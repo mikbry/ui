@@ -46,7 +46,10 @@ mod cases {
     use mikui_core::platform::{PlatformEvent, PlatformHost, ShareRequest, TimerToken};
     use mikui_core::theme::ThemeMode;
     use mikui_graphics::appkit::AppKitTextWindow;
-    use mikui_graphics::{__debug_run_application_on_appkit, DebugApp};
+    use mikui_graphics::{
+        __debug_measure_next_run, __debug_observe_next_appkit_run,
+        __debug_run_application_on_appkit, run_application, DebugApp, DebugInput, FrameOutcome,
+    };
     use mikui_native::appkit::{pasteboard_text, AppKitApplication, AppKitEvent, AppKitWindow};
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
     use mikui_runtime::{NodeId, NodeKind, TextFieldKind};
@@ -202,6 +205,22 @@ mod cases {
         (
             "a_change_seen_with_the_input_of_a_retry_has_its_own_retry",
             retried_after_input,
+        ),
+        (
+            "the_measuring_hook_gets_each_event_once_and_closes_the_window",
+            measured,
+        ),
+        (
+            "a_close_asked_by_the_hook_before_the_loop_runs_ends_the_run",
+            measured_close_at_start,
+        ),
+        (
+            "an_input_the_appkit_window_does_not_take_fails_the_run",
+            measured_refused,
+        ),
+        (
+            "a_headless_run_leaves_the_hooks_for_the_next_window",
+            headless_leaves_the_hooks,
         ),
     ];
 
@@ -2282,5 +2301,116 @@ mod cases {
     /// The input half of the retry's turn sees the change.
     fn retried_after_input() {
         retried_change(|event| *event == PlatformEvent::Waiting);
+    }
+
+    /// Who was told of an event, and its kind.
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Observer(&'static str),
+        Hook(&'static str),
+    }
+
+    /// The hook's name for `event`.
+    fn kind(event: &PlatformEvent) -> &'static str {
+        match event {
+            PlatformEvent::Started => "started",
+            PlatformEvent::Wake => "wake",
+            PlatformEvent::Waiting => "waiting",
+            PlatformEvent::Timer(_) => "timer",
+            PlatformEvent::Redraw(_) => "redraw",
+            PlatformEvent::CloseRequested(_) => "close",
+            PlatformEvent::Native(_) => "native",
+            _ => "other",
+        }
+    }
+
+    fn measured() {
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let application = application
+            .window(Window::new().view(move |_| Text::new(format!("count {}", count.get()))));
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let drawn = Rc::new(Cell::new(false));
+        let due = Rc::new(Cell::new(false));
+        let (hooked, redrawn, close) = (Rc::clone(&told), Rc::clone(&drawn), Rc::clone(&due));
+        __debug_measure_next_run(move |event| {
+            hooked.borrow_mut().push(Told::Hook(event.kind));
+            if event.kind == "redraw" && event.frame == Some(FrameOutcome::Drawn) {
+                redrawn.set(true);
+            }
+            close.replace(false).then_some(DebugInput::Close)
+        });
+        let observed = Rc::clone(&told);
+        run(application, move |seen| {
+            observed
+                .borrow_mut()
+                .push(Told::Observer(kind(seen.context.event)));
+            if seen.timer(ACT) {
+                count.set(1);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                due.set(true);
+                // Only if the hook's answer does not close the window.
+                seen.after(SETTLE, ACT);
+            }
+            if seen.timer(ACT) && seen.shows("count 1") {
+                seen.window.close();
+            }
+        });
+        assert!(drawn.get(), "no drawn frame was reported on a redraw");
+
+        let told = told.borrow();
+        for pair in told.chunks(2) {
+            let [Told::Observer(seen), Told::Hook(reported)] = pair else {
+                panic!("an event was not reported once: {pair:?}");
+            };
+            assert_eq!(seen, reported);
+        }
+        let closes = told.iter().filter(|told| **told == Told::Hook("close"));
+        assert_eq!(closes.count(), 1);
+        assert_eq!(told.last(), Some(&Told::Hook("close")));
+    }
+
+    fn measured_close_at_start() {
+        let application = Application::new().window(Window::new().child(Text::new("shut")));
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let hooked = Rc::clone(&told);
+        __debug_measure_next_run(move |event| {
+            hooked.borrow_mut().push(event.kind);
+            (event.kind == "started").then_some(DebugInput::Close)
+        });
+        __debug_run_application_on_appkit(application, None, |_, _, _| {}).expect("run");
+        assert_eq!(*told.borrow(), ["started", "close"]);
+    }
+
+    fn measured_refused() {
+        let application = Application::new().window(Window::new().child(Text::new("open")));
+        __debug_measure_next_run(|_| Some(DebugInput::Press));
+        let error = __debug_run_application_on_appkit(application, None, |_, _, _| {})
+            .expect_err("the AppKit window takes no press");
+        assert!(error.to_string().contains("only Close"), "{error}");
+    }
+
+    fn headless_leaves_the_hooks() {
+        let application = || Application::new().window(Window::new().child(Text::new("next")));
+        let observed = Rc::new(Cell::new(false));
+        let measured = Rc::new(Cell::new(false));
+        let (seen, timed) = (Rc::clone(&observed), Rc::clone(&measured));
+        __debug_observe_next_appkit_run(move |_, _, _| seen.set(true));
+        __debug_measure_next_run(move |_| {
+            timed.set(true);
+            // So that the run with a window ends.
+            Some(DebugInput::Close)
+        });
+        std::env::remove_var("MIKUI_APPKIT");
+
+        std::env::set_var("HEADLESS", "1");
+        run_application(application()).expect("a headless run");
+        assert!(!observed.get() && !measured.get(), "no window, no hook");
+
+        std::env::remove_var("HEADLESS");
+        run_application(application()).expect("run");
+        assert!(observed.get(), "the observer was not kept");
+        assert!(measured.get(), "the measuring hook was not kept");
     }
 }

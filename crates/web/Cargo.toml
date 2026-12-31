@@ -2,20 +2,27 @@
 name = "mikui-web"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "The browser renderer of mikui, for WebAssembly applications."
+repository.workspace = true
+readme = "README.md"
+keywords = ["wasm", "web", "dom", "ui", "components"]
+categories = ["wasm", "gui", "web-programming"]
+include = ["/src/**", "/styles.css", "/high-contrast.css", "/plain-font.css", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-a11y = { path = "../a11y" }
-mikui-core = { path = "../core" }
-mikui-runtime = { path = "../runtime" }
-mikui-style = { path = "../style" }
+mikui-a11y = { version = "0.10.0", path = "../a11y" }
+mikui-core = { version = "0.10.0", path = "../core" }
+mikui-runtime = { version = "0.10.0", path = "../runtime" }
+mikui-style = { version = "0.10.0", path = "../style" }
 # `render::icon` builds an inline `<svg>` from the vector data of an `Icon`
 # element (#1199, #1250); there is no SVG text in the tree to reach a browser parser.
-mikui-vector = { path = "../vector" }
+mikui-vector = { version = "0.10.0", path = "../vector" }
 # Table (#274 review round 8) column-width negotiation routed through the
 # shared layout engine (F1) — see `measure.rs`'s own doc comment.
-mikui-layout = { path = "../layout" }
+mikui-layout = { version = "0.10.0", path = "../layout" }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
@@ -126,8 +133,8 @@ wasm-bindgen-futures = { workspace = true }
 # registered SFNT face through `EmbeddedRenderer::set_slug_font` the same
 # way the native `WgpuApp`/`host-embed-wgpu` do — see
 # `crates/graphics/Cargo.toml`'s own `slug` feature doc.
-mikui-graphics = { path = "../graphics", optional = true }
-mikui-text = { path = "../text", optional = true }
+mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true }
+mikui-text = { version = "0.10.0", path = "../text", optional = true }
 wgpu = { workspace = true, optional = true }
 
 [features]

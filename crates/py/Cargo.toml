@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Python bindings for mikui UI library"
+publish = false
 
 [lib]
 name = "mikui_py"
@@ -14,10 +15,10 @@ name = "mikui_py"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mikui = { path = "../mikui", default-features = false }
-mikui-core = { path = "../core" }
-mikui-runtime = { path = "../runtime", features = ["snapshot"] }
-mikui-console = { path = "../console", optional = true }
+mikui = { version = "0.10.0", path = "../mikui", default-features = false }
+mikui-core = { version = "0.10.0", path = "../core" }
+mikui-runtime = { version = "0.10.0", path = "../runtime", features = ["snapshot"] }
+mikui-console = { version = "0.10.0", path = "../console", optional = true }
 showcase-common = { path = "../../examples/showcase-common" }
 
 # PyO3 — `extension-module` is a feature below, not unconditional, so

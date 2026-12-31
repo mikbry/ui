@@ -320,3 +320,184 @@ fn a_replaced_one_with_insets_keeps_its_own_box() {
     let layout = compute_layout(&tree, Size::new(800.0, 600.0), &Replaced);
     assert_eq!(layout.get(replaced).unwrap().size.height, 8.0);
 }
+
+/// y and height of each of `ids`, then the height of their parent.
+fn capped(tree: &AppTree, parent: NodeId, ids: &[NodeId]) -> (Vec<(f32, f32)>, f32) {
+    (spans(tree, ids), spans(tree, &[parent])[0].1)
+}
+
+/// The separator of a row, after the box beside it if there is one.
+fn in_a_row(class: &str, beside: Option<&str>, sep: &str) -> (Vec<(f32, f32)>, f32) {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, class);
+    let beside = beside.map(|class| view(&mut tree, row, class));
+    let mut ids = vec![upright(&mut tree, row, sep)];
+    ids.extend(beside);
+    capped(&tree, row, &ids)
+}
+
+/// The separator of a column, then the 20 px box after it.
+fn in_a_column(class: &str, sep: &str) -> (Vec<(f32, f32)>, f32) {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let column = view(&mut tree, root, class);
+    let sep = upright(&mut tree, column, sep);
+    let next = view(&mut tree, column, "h-5");
+    capped(&tree, column, &[sep, next])
+}
+
+#[test]
+fn its_own_cap_holds_in_a_row_of_definite_height() {
+    assert_eq!(
+        in_a_row("flex h-10 items-center w-80", None, "max-h-4"),
+        (vec![(12.0, 16.0)], 40.0)
+    );
+    assert_eq!(
+        in_a_row("flex h-10 w-80", None, "max-h-4"),
+        (vec![(0.0, 16.0)], 40.0)
+    );
+}
+
+#[test]
+fn its_own_cap_holds_in_a_row_of_automatic_height() {
+    // A browser gives these 0; here a separator takes the line.
+    assert_eq!(
+        in_a_row("flex items-center w-80", Some("w-4 h-10"), "max-h-4"),
+        (vec![(12.0, 16.0), (0.0, 40.0)], 40.0)
+    );
+    assert_eq!(
+        in_a_row("flex w-80", Some("w-4 h-10"), "max-h-4"),
+        (vec![(0.0, 16.0), (0.0, 40.0)], 40.0)
+    );
+}
+
+#[test]
+fn its_own_cap_limits_an_authored_height() {
+    assert_eq!(
+        in_a_row("flex items-center w-80", Some("w-4 h-10"), "h-4 max-h-2"),
+        (vec![(16.0, 8.0), (0.0, 40.0)], 40.0)
+    );
+
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, "flex h-10 items-center w-80");
+    let props = json!({"orientation": "vertical", "height": 32.0});
+    let numeric = tree
+        .push_custom(row, "separator", props, "max-h-4")
+        .unwrap();
+    assert_eq!(capped(&tree, row, &[numeric]), (vec![(12.0, 16.0)], 40.0));
+}
+
+#[test]
+fn its_own_cap_holds_in_a_column() {
+    for sep in ["max-h-4", "flex-1 max-h-4"] {
+        assert_eq!(
+            in_a_column("flex flex-col h-40 w-80", sep),
+            (vec![(0.0, 16.0), (16.0, 20.0)], 160.0),
+            "{sep}"
+        );
+    }
+}
+
+#[test]
+fn the_cap_of_a_column_is_applied_before_its_children_are_placed() {
+    let class = "flex flex-col h-40 max-h-10 w-80";
+    assert_eq!(
+        in_a_column(class, ""),
+        (vec![(0.0, 40.0), (40.0, 20.0)], 40.0)
+    );
+    assert_eq!(
+        in_a_column(class, "flex-1"),
+        (vec![(0.0, 20.0), (20.0, 20.0)], 40.0)
+    );
+    assert_eq!(
+        in_a_column("flex flex-col h-40 max-h-10 p-2 w-80", ""),
+        (vec![(8.0, 24.0), (32.0, 20.0)], 40.0)
+    );
+}
+
+#[test]
+fn the_cap_of_a_row_is_applied_before_its_children_are_placed() {
+    for (class, sep, expected) in [
+        (
+            "flex flex-wrap h-40 max-h-10 w-80",
+            "",
+            [(0.0, 40.0), (0.0, 20.0)],
+        ),
+        (
+            "flex flex-wrap items-center h-40 max-h-10 w-80",
+            "",
+            [(0.0, 40.0), (10.0, 20.0)],
+        ),
+        (
+            "flex flex-wrap items-center h-40 max-h-10 w-80",
+            "max-h-4",
+            [(12.0, 16.0), (10.0, 20.0)],
+        ),
+        (
+            "flex items-center h-40 max-h-10 w-80",
+            "",
+            [(0.0, 40.0), (10.0, 20.0)],
+        ),
+    ] {
+        assert_eq!(
+            in_a_row(class, Some("w-4 h-5"), sep),
+            (expected.to_vec(), 40.0),
+            "{class} {sep}"
+        );
+    }
+}
+
+#[test]
+fn a_row_of_automatic_height_with_a_cap_gives_its_separator_no_more() {
+    for class in ["flex flex-wrap max-h-10 w-80", "flex max-h-10 w-80"] {
+        assert_eq!(
+            in_a_row(class, Some("w-4 h-40"), ""),
+            (vec![(0.0, 40.0), (0.0, 160.0)], 40.0),
+            "{class}"
+        );
+    }
+}
+
+#[test]
+fn its_own_cap_holds_in_a_row_stretched_by_its_parent() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let outer = view(&mut tree, root, "flex h-10 w-80");
+    let row = view(&mut tree, outer, "flex items-center");
+    let sep = upright(&mut tree, row, "max-h-4");
+    assert_eq!(capped(&tree, row, &[sep]), (vec![(12.0, 16.0)], 40.0));
+}
+
+#[test]
+fn its_own_cap_holds_in_a_row_that_learns_its_height_late() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let row = view(&mut tree, root, "flex items-center w-80");
+    tree.set_presentation(
+        row,
+        mikui_runtime::view_geometry::ViewGeometry {
+            equal_children: true,
+            ..Default::default()
+        },
+    );
+    let sep = upright(&mut tree, row, "max-h-4");
+    view(&mut tree, row, "h-10");
+    assert_eq!(capped(&tree, row, &[sep]), (vec![(12.0, 16.0)], 40.0));
+}
+
+#[test]
+fn its_own_cap_holds_in_a_button_group() {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let group = view(&mut tree, root, "flex");
+    let NodeKind::View(props) = &mut tree.get_mut(group).unwrap().kind else {
+        unreachable!()
+    };
+    props.button_group = Some("Edit".into());
+    tree.push_button(group, "a", ButtonVariant::Primary, "", None)
+        .unwrap();
+    let sep = upright(&mut tree, group, "max-h-4");
+    assert_eq!(capped(&tree, group, &[sep]), (vec![(0.0, 16.0)], 36.0));
+}

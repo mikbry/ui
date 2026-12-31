@@ -159,7 +159,8 @@ impl Application {
     ///
     /// On macOS the Graphics renderer opens the AppKit window. `MIKUI_APPKIT=0`
     /// or `winit` asks for winit, and is an error without the `macos-winit`
-    /// feature.
+    /// feature. Known limit of the AppKit window: a press by an assistive
+    /// technology between a run of a view and its frame is dropped.
     pub fn run(self) -> Result<(), MikuiError> {
         #[cfg(mikui_renderer = "console")]
         {

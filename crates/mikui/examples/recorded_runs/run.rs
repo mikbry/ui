@@ -3,8 +3,7 @@
 
 use crate::large_data::{self, Note};
 use mikui::prelude::*;
-use mikui_graphics::winit_platform::{DebugInput, Delivered};
-use mikui_graphics::FrameOutcome;
+use mikui_graphics::{DebugInput, Delivered, FrameOutcome};
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt::Write as _;
@@ -27,6 +26,10 @@ type Failure = Box<dyn Error>;
 const LIMIT: Duration = Duration::from_millis(16);
 /// Events before this are the start of the window, not the run at rest.
 const SETTLE: Duration = Duration::from_secs(5);
+/// Processor time at rest is counted from this long after the first event: a
+/// new AppKit window keeps its loop turning for about 9 s after it is shown,
+/// also without any code of ours.
+const REST: Duration = Duration::from_secs(10);
 /// The longest the large-data run streams before the window is closed.
 const STREAM: u64 = 30;
 /// Memory that must be free for the large data.
@@ -476,6 +479,22 @@ fn record(args: &Args) -> Result<(), Failure> {
         })
     };
 
+    // Both readings are off the interface thread.
+    let (first, first_seen) = mpsc::channel::<()>();
+    let rest_from = Arc::new(Mutex::new(None::<(Instant, f64)>));
+    let from = Arc::clone(&rest_from);
+    thread::spawn(move || {
+        if first_seen.recv().is_ok() {
+            thread::sleep(REST);
+            if let Ok(cpu) = cpu_seconds() {
+                *from.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), cpu));
+            }
+        }
+    });
+    // Stays `null` when the window is closed before the rest begins.
+    let at_rest = Arc::new(Mutex::new(String::from("null")));
+    let rested = Arc::clone(&at_rest);
+
     // Read off the interface thread, just before the window is closed. Not
     // while the data loads: the load would go on until the reading ends.
     let read_memory = args.mode != Mode::LargeCloseLoading;
@@ -485,6 +504,21 @@ fn record(args: &Args) -> Result<(), Failure> {
     thread::spawn(move || {
         if armed.recv().is_ok() {
             thread::sleep(delay);
+            // Before the memory reading, which takes processor time itself.
+            let from = rest_from
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((from, before)) = from {
+                if let Ok(after) = cpu_seconds() {
+                    let (cpu, wall) = (after - before, from.elapsed().as_secs_f64());
+                    *rested.lock().unwrap_or_else(PoisonError::into_inner) = format!(
+                        r#"{{"from_s":{},"cpu_s":{cpu:.2},"wall_s":{wall:.2},"percent_of_one_core":{:.2}}}"#,
+                        REST.as_secs(),
+                        cpu / wall * 100.0
+                    );
+                }
+            }
             if read_memory {
                 if let Ok(memory) = footprint_json() {
                     *last.lock().unwrap_or_else(PoisonError::into_inner) = memory;
@@ -509,7 +543,11 @@ fn record(args: &Args) -> Result<(), Failure> {
     // View runs up to the last redraw, and the most from one to the next.
     let between = Rc::new(Cell::new((0_u64, 0_u64)));
     let (asking, counting, ran) = (Rc::clone(&asked), Rc::clone(&between), Rc::clone(&runs));
+    let mut first = Some(first);
     mikui_graphics::__debug_measure_next_run(move |event| {
+        if let Some(first) = first.take() {
+            let _ = first.send(());
+        }
         if event.kind == "redraw" {
             let (before, most) = counting.get();
             counting.set((ran.get(), most.max(ran.get() - before)));
@@ -542,7 +580,7 @@ fn record(args: &Args) -> Result<(), Failure> {
 
     let stats = stats.borrow();
     if stats.busy.iter().all(|times| times.count == 0) {
-        return Err("no event was recorded: is the window on winit? (MIKUI_APPKIT=winit)".into());
+        return Err("no event was recorded: no window opened (is HEADLESS set?)".into());
     }
     if !asked.get() {
         return Err("the window was closed before the run was over".into());
@@ -600,9 +638,10 @@ fn record(args: &Args) -> Result<(), Failure> {
     }
     writeln!(
         json,
-        r#","memory":{{"at_start":{start_memory},"before_close":{},"after_run":{end_memory}}},"processor":{{"cpu_s":{cpu:.2},"wall_s":{wall:.2},"percent_of_one_core":{:.2}}}}}"#,
+        r#","memory":{{"at_start":{start_memory},"before_close":{},"after_run":{end_memory}}},"processor":{{"cpu_s":{cpu:.2},"wall_s":{wall:.2},"percent_of_one_core":{:.2}}},"processor_at_rest":{}}}"#,
         before_close.lock().unwrap_or_else(PoisonError::into_inner),
-        cpu / wall * 100.0
+        cpu / wall * 100.0,
+        at_rest.lock().unwrap_or_else(PoisonError::into_inner),
     )?;
     std::fs::write(&args.out, json)?;
     Ok(())

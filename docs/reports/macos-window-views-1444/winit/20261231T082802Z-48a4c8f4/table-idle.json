@@ -1,0 +1,374 @@
+{
+  "window": "winit",
+  "valid": true,
+  "trial_because": [],
+  "limit_met": false,
+  "commit": "14dba2fbf8d8f3eb947e37827900ce9f4ccab561",
+  "crates_tree": "48a4c8f40fdca45c1360883d8ce6e71ab334d02a",
+  "dirty_paths": 0,
+  "a_build_ran_meanwhile": true,
+  "features": "wgpu,macos-winit,slug",
+  "machine": {
+    "cpu": "Apple M4 Max",
+    "memory_bytes": 38654705664,
+    "logical_cores": 14,
+    "os": "macOS 15.7.3 (24G419)",
+    "power_source": "AC Power",
+    "low_power_mode": 0,
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
+  },
+  "load_average_before": [
+    9.10,
+    24.23,
+    31.91
+  ],
+  "load_average_after": [
+    8.73,
+    21.94,
+    30.66
+  ],
+  "samples": [
+    {
+      "from_epoch_ms": 1798705781076,
+      "to_epoch_ms": 1798705781141,
+      "footprint_bytes": 108791032,
+      "cpu_s": 0.28
+    }
+  ],
+  "mode": "table-idle",
+  "seconds": 45,
+  "build_profile": "release",
+  "available_bytes": 17751490560,
+  "events": 1111,
+  "events_after_settle": 580,
+  "settle_s": 5,
+  "by_kind": {
+    "started": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 38.32,
+        "p95": 38.32,
+        "p99": 38.32,
+        "max": 38.32
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 38.32,
+        "p95": 38.32,
+        "p99": 38.32,
+        "max": 38.32
+      }
+    },
+    "wake": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.01,
+        "p95": 0.01,
+        "p99": 0.01,
+        "max": 0.01
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 0.01,
+        "p95": 0.01,
+        "p99": 0.01,
+        "max": 0.01
+      }
+    },
+    "waiting": {
+      "count": 1033,
+      "after_settle": 580,
+      "busy_ms": {
+        "median": 0.05,
+        "p95": 0.05,
+        "p99": 0.05,
+        "max": 5.89
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 0.05,
+        "p95": 0.05,
+        "p99": 0.05,
+        "max": 5.89
+      }
+    },
+    "timer": {
+      "count": 2,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      }
+    },
+    "redraw": {
+      "count": 70,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 2.10,
+        "p95": 22.75,
+        "p99": 73.60,
+        "max": 73.60
+      },
+      "drawable_wait_ms": {
+        "median": 0.10,
+        "p95": 14.35,
+        "p99": 51.49,
+        "max": 51.49
+      },
+      "elapsed_ms": {
+        "median": 4.90,
+        "p95": 36.65,
+        "p99": 79.49,
+        "max": 79.49
+      }
+    },
+    "resized": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 4.76,
+        "p95": 4.76,
+        "p99": 4.76,
+        "max": 4.76
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 4.76,
+        "p95": 4.76,
+        "p99": 4.76,
+        "max": 4.76
+      }
+    },
+    "input": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.02,
+        "p95": 0.02,
+        "p99": 0.02,
+        "max": 0.02
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 0.02,
+        "p95": 0.02,
+        "p99": 0.02,
+        "max": 0.02
+      }
+    },
+    "close": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 4.55,
+        "p95": 4.55,
+        "p99": 4.55,
+        "max": 4.55
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 4.55,
+        "p95": 4.55,
+        "p99": 4.55,
+        "max": 4.55
+      }
+    },
+    "native": {
+      "count": 1,
+      "after_settle": 0,
+      "busy_ms": {
+        "median": 0.01,
+        "p95": 0.01,
+        "p99": 0.01,
+        "max": 0.01
+      },
+      "drawable_wait_ms": {
+        "median": 0.00,
+        "p95": 0.00,
+        "p99": 0.00,
+        "max": 0.00
+      },
+      "elapsed_ms": {
+        "median": 0.01,
+        "p95": 0.01,
+        "p99": 0.01,
+        "max": 0.01
+      }
+    }
+  },
+  "frames": {
+    "drawn": 60,
+    "skipped": 10,
+    "skipped_after_first_drawn": 0
+  },
+  "by_minute": [
+    {
+      "events": 1111,
+      "drawn": 60,
+      "skipped": 10,
+      "over_limit": 7,
+      "busy_max_ms": 73.60
+    }
+  ],
+  "over_limit": {
+    "limit_ms": 16,
+    "count": 7,
+    "after_first_frame": 5,
+    "with_drawable_wait_after_first_frame": 11,
+    "events": [
+      {
+        "epoch_ms": 1798705775518,
+        "at_s": 0.000,
+        "kind": "started",
+        "busy_ms": 38.32,
+        "drawable_wait_ms": 0.00,
+        "frame": "None",
+        "before_first_frame": true,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705775643,
+        "at_s": 0.125,
+        "kind": "redraw",
+        "busy_ms": 16.04,
+        "drawable_wait_ms": 1.39,
+        "frame": "Some(Drawn)",
+        "before_first_frame": true,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705775973,
+        "at_s": 0.456,
+        "kind": "redraw",
+        "busy_ms": 22.72,
+        "drawable_wait_ms": 13.91,
+        "frame": "Some(Drawn)",
+        "before_first_frame": false,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705776084,
+        "at_s": 0.567,
+        "kind": "redraw",
+        "busy_ms": 29.64,
+        "drawable_wait_ms": 0.06,
+        "frame": "Some(Drawn)",
+        "before_first_frame": false,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705776122,
+        "at_s": 0.605,
+        "kind": "redraw",
+        "busy_ms": 54.09,
+        "drawable_wait_ms": 0.04,
+        "frame": "Some(Drawn)",
+        "before_first_frame": false,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705776181,
+        "at_s": 0.664,
+        "kind": "redraw",
+        "busy_ms": 16.17,
+        "drawable_wait_ms": 0.08,
+        "frame": "Some(Drawn)",
+        "before_first_frame": false,
+        "during_memory_sample": false
+      },
+      {
+        "epoch_ms": 1798705776326,
+        "at_s": 0.809,
+        "kind": "redraw",
+        "busy_ms": 73.60,
+        "drawable_wait_ms": 5.89,
+        "frame": "Some(Drawn)",
+        "before_first_frame": false,
+        "during_memory_sample": false
+      }
+    ]
+  },
+  "close": {
+    "event_busy_ms": 4.55,
+    "until_run_returns_ms": 9.72
+  },
+  "view_runs": 1,
+  "most_view_runs_between_redraws": 1,
+  "updates": {
+    "accepted": 0,
+    "full": 0,
+    "last_applied_the_view_saw": 0,
+    "view_runs_with_new_data": 0
+  },
+  "memory": {
+    "at_start": {
+      "footprint_bytes": 2441552,
+      "footprint_peak_bytes": 2441552
+    },
+    "before_close": {
+      "footprint_bytes": 105661688,
+      "footprint_peak_bytes": 468829432
+    },
+    "after_run": {
+      "footprint_bytes": 35816672,
+      "footprint_peak_bytes": 468829432
+    }
+  },
+  "processor": {
+    "cpu_s": 0.30,
+    "wall_s": 45.22,
+    "percent_of_one_core": 0.66
+  },
+  "processor_at_rest": {
+    "from_s": 10,
+    "cpu_s": 0.00,
+    "wall_s": 34.92,
+    "percent_of_one_core": 0.00
+  }
+}

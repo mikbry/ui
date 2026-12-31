@@ -1291,6 +1291,15 @@ fn fills_line(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> 
         && !matches!(&node.kind, NodeKind::Custom { props, .. } if props["height"].is_number())
 }
 
+/// A vertical separator's own `max-h-*` in px, infinite without one.
+fn separator_cap(node: &Node, viewport_width: f32, measure: &dyn LeafMeasure) -> f32 {
+    node.resolved
+        .at_viewport(viewport_width)
+        .max_height
+        .filter(|_| upright_separator(node, measure) == Some(true))
+        .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX)
+}
+
 /// The share of `inner` a child asks for. A horizontal separator without a
 /// width of any kind is `w-full`.
 fn asked_width(
@@ -2209,6 +2218,9 @@ fn layout_subtree_inner(
                     .filter(|_| force_height)
                     .unwrap_or(size.width / VIDEO_ASPECT);
             }
+            size.height = size
+                .height
+                .min(separator_cap(node, viewport_width, measure));
             ComputedNode::leaf(size)
         }
         NodeKind::Root
@@ -2761,6 +2773,11 @@ fn layout_container(
     let explicit = square
         .or(geometry.height.map(|px| px as f32))
         .or_else(|| explicit_height_px(style));
+    // `max-h-*` limits the height before the children are placed in it.
+    let max_height = style
+        .max_height
+        .filter(|_| !fixed)
+        .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX);
     let definite_target = if force_height {
         avail_height
     } else {
@@ -2769,7 +2786,8 @@ fn layout_container(
         } else {
             avail_height
         })
-    };
+    }
+    .map(|h| h.min(max_height));
 
     // Older Field snapshots can retain the slot without the layout presentation.
     let responsive_width = tree
@@ -2853,11 +2871,8 @@ fn layout_container(
                 // even though the row's own box correctly shrank to 36px
                 // (`definite_target`, used below for `own_height`, already
                 // gets this right; only this children-facing override didn't).
-                let cross_override = if force_height {
-                    avail_height.map(|h| (h - vertical_padding).max(0.0))
-                } else {
-                    explicit.map(|h| (h - vertical_padding).max(0.0))
-                };
+                let cross_override = if force_height { avail_height } else { explicit }
+                    .map(|h| (h.min(max_height) - vertical_padding).max(0.0));
                 let (children, size) = layout_row_children(
                     tree,
                     measure,
@@ -2865,6 +2880,7 @@ fn layout_container(
                     node,
                     inner_width,
                     cross_override,
+                    (max_height - vertical_padding).max(0.0),
                 );
                 (children, size.height)
             }
@@ -2938,8 +2954,10 @@ fn layout_container(
             } else {
                 origin.y = 0.0;
                 // As in CSS, a Button with a size keeps its own height.
-                if !tree.get(*id).is_some_and(has_size) {
-                    child.size.height = content_height;
+                let node = tree.get(*id).expect("visible child must exist");
+                if !has_size(node) {
+                    child.size.height =
+                        content_height.min(separator_cap(node, viewport_width, measure));
                 }
             }
             fill_trigger(tree, *id, child, vertical);
@@ -2953,28 +2971,32 @@ fn layout_container(
     let height = definite_target
         .unwrap_or(content_height + vertical_padding)
         .max(geometry.min_height.map_or(0.0, |px| px as f32));
-    let own_height = if fixed {
-        height
-    } else {
-        style
-            .max_height
-            .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX))
-    };
+    let own_height = height.min(max_height);
 
-    // A row is only as high as its content until a parent stretches it or
-    // `max-h-*` caps it: its vertical separators follow the final height. The
-    // lines of a wrapping row and a button group have set theirs.
+    // A row may learn its height only here, from `min-h-*` or its equal
+    // columns: its vertical separators follow. The lines of a wrapping row and
+    // a button group have set theirs, and a column passed its height down.
     let inner_height = (own_height - vertical_padding).max(0.0);
     let in_group = is_button_group(node);
-    for (id, _, computed) in &mut children {
+    // An attachment wraps without `flex-wrap`: its lines keep their place.
+    let wraps = matches!(node.class.conversation(), Some(Slot::Attachment(..)));
+    for (id, origin, computed) in &mut children {
         let child = tree.get(*id).expect("visible child must exist");
-        if in_group || !fills_line(child, &child.resolved.at_viewport(viewport_width), measure) {
+        if dir == Direction::Column
+            || style.flex_wrap
+            || in_group
+            || !fills_line(child, &child.resolved.at_viewport(viewport_width), measure)
+        {
             continue;
         }
-        if dir == Direction::Column {
-            computed.size.height = computed.size.height.min(inner_height);
-        } else if !style.flex_wrap {
-            computed.size.height = inner_height;
+        let cap = separator_cap(child, viewport_width, measure);
+        computed.size.height = inner_height.min(cap);
+        if cap.is_finite() && !wraps {
+            let free = match align(&node.resolved) {
+                Align::Stretch => 0.0,
+                Align::Center => inner_height - computed.size.height,
+            };
+            origin.y = content_offset.y + free / 2.0;
         }
     }
 
@@ -4232,9 +4254,15 @@ fn layout_column_children(
             .zip(&heights)
             .map(|(p, &h)| if p.shrink_to_zero { 0.0 } else { h })
             .collect();
-        // No max-height scale exists (#380 is width/max-width only), so
-        // every child's growth ceiling on this axis is unbounded.
-        let max_heights = vec![f32::INFINITY; plans.len()];
+        // A capped vertical separator leaves the rest to the others. A
+        // container's `max-h-*` is no growth ceiling here.
+        let max_heights: Vec<f32> = plans
+            .iter()
+            .map(|p| {
+                let child = tree.get(p.id).expect("visible child");
+                separator_cap(child, viewport_width, measure)
+            })
+            .collect();
         let consumed = distribute_main_axis(&plans, &mut heights, &min_heights, &max_heights, free);
         leftover = free - consumed;
 
@@ -4396,6 +4424,7 @@ fn layout_row_children(
     node: &Node,
     inner_width: f32,
     cross_override: Option<f32>,
+    row_cap: f32,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
     let geometry = view_geometry::for_node(tree, node.id);
@@ -4615,11 +4644,18 @@ fn layout_row_children(
             }
         }
 
-        // Vertical separators get the height the others gave the line.
+        // Vertical separators get the height the others gave the line, within
+        // the row's cap and their own.
+        let separator_line = line_height.min(row_cap);
+        let fills = |id| {
+            let child = tree.get(id).expect("visible child");
+            fills_line(child, &child.resolved.at_viewport(viewport_width), measure)
+        };
         for (p, computed) in line_plans.iter().zip(&mut line_computed) {
-            let child = tree.get(p.id).expect("visible child");
-            if fills_line(child, &child.resolved.at_viewport(viewport_width), measure) {
-                computed.size.height = line_height;
+            if fills(p.id) {
+                let child = tree.get(p.id).expect("visible child");
+                let cap = separator_cap(child, viewport_width, measure);
+                computed.size.height = separator_line.min(cap);
             }
         }
 
@@ -4656,6 +4692,7 @@ fn layout_row_children(
             let h = child.size.height;
             let y = match align_mode {
                 Align::Stretch => 0.0,
+                Align::Center if fills(p.id) => (separator_line - h) / 2.0,
                 Align::Center => (line_height - h) / 2.0,
             };
             let x = if tree
