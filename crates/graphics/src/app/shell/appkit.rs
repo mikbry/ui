@@ -164,6 +164,12 @@ impl ShellHost for RetainedHost {
         }
     }
 
+    fn views_ran(&mut self) {
+        if let Some(host) = self.host.as_mut() {
+            host.views_ran();
+        }
+    }
+
     fn settle(&mut self, window: WindowId, platform: &mut dyn Platform) {
         let native = self.shared.borrow().window(window);
         let (Some(host), Some(native)) = (self.host.as_mut(), native) else {

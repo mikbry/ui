@@ -112,6 +112,73 @@ fn a_loan_of_a_borrowed_app_panics_once_and_changes_nothing() {
     assert!(checked.get());
 }
 
+/// A host that notes the runs it is told of and the redraws it gets.
+struct NotingHost(SharedHost, Rc<RefCell<Vec<&'static str>>>);
+
+impl ShellHost for NotingHost {
+    fn with_app<R>(&mut self, run: impl FnOnce(&mut WgpuApp) -> R) -> R {
+        self.0.with_app(run)
+    }
+    fn views_ran(&mut self) {
+        self.1.borrow_mut().push("ran");
+    }
+    fn start(&mut self, _: WindowId) -> Result<(), MikuiError> {
+        Ok(())
+    }
+    fn event(
+        &mut self,
+        _: WindowId,
+        event: &PlatformEvent,
+        _: &mut bool,
+    ) -> Result<(), MikuiError> {
+        if matches!(event, PlatformEvent::Redraw(_)) {
+            self.1.borrow_mut().push("redraw");
+        }
+        Ok(())
+    }
+    fn waiting(&mut self) -> Option<Instant> {
+        None
+    }
+    fn close(&mut self) {}
+    fn fail(&mut self, _: MikuiError) {}
+}
+
+/// The second change comes while the views wait for their redraw, so that run
+/// is told at the redraw itself, before the host draws.
+#[test]
+fn the_host_hears_of_every_run_before_it_draws() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let host = NotingHost(SharedHost::new(), Rc::clone(&heard));
+    let mut shell = Shell::with_host(host);
+    let application = Application::new();
+    let count = application.state(0);
+    let shown = count;
+    let application =
+        application.window(Window::new().view(move |_| Text::new(format!("{}", shown.get()))));
+    // Queued ahead of the redraw that the first one asks for.
+    let mut platform = TestPlatform::new();
+    platform.push_event(PlatformEvent::Wake);
+    platform.push_event(PlatformEvent::Wake);
+    let mut wakes = 0;
+    application
+        .run_on(&mut platform, move |mut context| {
+            let started = *context.event == PlatformEvent::Started;
+            let wake = *context.event == PlatformEvent::Wake;
+            shell.deliver(&mut context);
+            if started {
+                count.set(1);
+            } else if wake {
+                wakes += 1;
+                if wakes == 1 {
+                    count.set(2);
+                }
+            }
+        })
+        .expect("run");
+    let heard = heard.borrow();
+    assert_eq!(heard[..3], ["ran", "ran", "redraw"], "{heard:?}");
+}
+
 /// A host whose hand-over takes 30 ms, and that wants a turn in 100 ms.
 struct SlowHost {
     shared: SharedHost,

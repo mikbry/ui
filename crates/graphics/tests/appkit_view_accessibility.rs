@@ -51,6 +51,9 @@ mod cases {
     const SKIPPED: i32 = 3;
     /// Time for the frames of a window, and for what an input brings.
     const SETTLE: Duration = Duration::from_millis(700);
+    /// Time for the first frame, before the window counts as one that draws
+    /// nothing.
+    const FIRST_FRAME: Duration = Duration::from_secs(20);
     const STEP: TimerToken = TimerToken::new(100);
     const FOCUS_CHANGED: &str = "AXFocusedUIElementChanged";
 
@@ -76,6 +79,10 @@ mod cases {
         (
             "a_press_never_reaches_the_row_that_took_the_place_of_its_own",
             another,
+        ),
+        (
+            "a_press_never_follows_a_swap_that_changes_only_the_handlers",
+            swapped,
         ),
         ("a_written_field_keeps_its_value_and_selection", field),
         ("a_composition_goes_on_over_a_run", composition),
@@ -184,6 +191,9 @@ mod cases {
         /// Row 2 goes from a list without keys, where each button reads
         /// "Delete".
         RemoveUnkeyed,
+        /// Rows 1 and 2 change places in a list without keys that shows only
+        /// the buttons, so nothing but their handlers differs.
+        SwapUnkeyed,
         /// State the view reads and does not show.
         Unseen,
         /// The title above the table.
@@ -220,6 +230,7 @@ mod cases {
                 Change::Remove | Change::RemoveUnkeyed => rows.update(|rows| {
                     rows.remove(1);
                 }),
+                Change::SwapUnkeyed => rows.update(|rows| rows.swap(0, 1)),
                 Change::Unseen => unseen.set(1),
                 Change::Title => title.set(1),
             }
@@ -239,9 +250,12 @@ mod cases {
                 .into_iter()
                 .fold(View::new(), |list, (id, name)| {
                     let pressed = Rc::clone(&pressed);
-                    if change == Change::RemoveUnkeyed {
+                    if matches!(change, Change::RemoveUnkeyed | Change::SwapUnkeyed) {
                         let delete = Button::new("Delete");
                         let delete = delete.on_press(move || pressed.borrow_mut().push(id));
+                        if change == Change::SwapUnkeyed {
+                            return list.child(delete);
+                        }
                         return list.child(View::new().child(Text::new(name)).child(delete));
                     }
                     list.child(cx.component(u64::from(id), move |_| {
@@ -346,25 +360,28 @@ mod cases {
         application: Application,
         mut on: impl FnMut(&mut Seen<'_, '_, '_>, Option<u32>) + 'static,
     ) {
-        let mut started = false;
+        let mut started: Option<Instant> = None;
         let mut step = 0;
         let mut settling = (0, false);
         __debug_run_application_on_appkit(application, None, move |context, app, window| {
-            if !std::mem::replace(&mut started, true) {
+            let since = started.map(|at| at.elapsed());
+            if since.is_none() {
+                started = Some(Instant::now());
                 window.__debug_assume_shown();
                 report_visible(window);
                 context.platform.set_timer(SETTLE, STEP);
             }
             let mut now = None;
             if *context.event == PlatformEvent::Timer(STEP) {
-                if app.frames() == 0 {
+                let drawn = app.frames() > 0;
+                if !drawn && since.is_some_and(|since| since >= FIRST_FRAME) {
                     std::process::exit(SKIPPED);
                 }
                 context.platform.set_timer(SETTLE, STEP);
                 let before = std::mem::replace(&mut settling, (app.frames(), placed()));
                 // The first frame of a cold machine is slow, and AppKit can ask
                 // for another one after it.
-                if step > 0 || (placed() && before == settling) {
+                if step > 0 || (drawn && placed() && before == settling) {
                     now = Some(step);
                     step += 1;
                 }
@@ -601,6 +618,58 @@ mod cases {
 
     fn another() {
         assert_eq!(press_between(Change::RemoveUnkeyed, None), [0_u32; 0]);
+    }
+
+    /// The press before the frame reaches nobody. The one after it reaches the
+    /// row that is there now, so the run did not shut later presses out.
+    fn swapped() {
+        let Fixture {
+            application,
+            go,
+            runs,
+            presses,
+            ..
+        } = fixture(Change::SwapUnkeyed);
+        let second = |seen: &Seen<'_, '_, '_>| {
+            ax::all(seen.root())
+                .into_iter()
+                .filter(|element| element.name().as_deref() == Some("Delete"))
+                .nth(1)
+                .expect("the button of the second row")
+        };
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut waiting: Option<(Element, u32, u64)> = None;
+        let mut pressed = false;
+        run(application, move |seen, step| match step {
+            Some(0) => {
+                waiting = Some((second(seen), runs.get(), seen.app.frames()));
+                go.set();
+            }
+            Some(1) => {
+                assert!(pressed, "no wake came before the frame");
+                assert!(seen.app.frames() > waiting.as_ref().expect("set").2);
+                assert_eq!(*presses.borrow(), [0_u32; 0], "the overtaken press");
+                assert!(second(seen).press(), "the element took the press");
+            }
+            Some(_) => {
+                assert_eq!(*presses.borrow(), [1], "the press after the frame");
+                checked.set(true);
+                seen.window.close();
+            }
+            None => {
+                let Some((button, ran, frames)) = &waiting else {
+                    return;
+                };
+                let wake = *seen.context.event == PlatformEvent::Wake;
+                if wake && !pressed && runs.get() > *ran {
+                    assert_eq!(seen.app.frames(), *frames, "a frame came first");
+                    assert!(button.press(), "the element took the press");
+                    pressed = true;
+                }
+            }
+        });
+        assert!(done.get(), "every step ran");
     }
 
     fn field() {
