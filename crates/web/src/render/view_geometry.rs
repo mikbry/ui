@@ -98,7 +98,8 @@ fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(),
     let node = tree.get(id).expect("projection uses a live node");
     let geometry = matches!(node.kind, NodeKind::View(_))
         && tree.presentation::<ViewGeometry>(id).is_some()
-        && !super::slider::styled(tree, id);
+        && !super::slider::styled(tree, id)
+        && !super::tabs::styled(tree, id);
     let followed = FollowChildVisibility::source(tree, id);
     let shown = tree.presentation::<ShownAt>(id).copied();
     if !geometry && followed.is_none() && shown.is_none() {
@@ -218,6 +219,9 @@ pub(super) fn project_attributes(
     let current = tree
         .presentation::<ElementAttributes>(id)
         .map_or(&[][..], |attributes| attributes.0.as_slice());
+    if super::tabs::styled(tree, id) {
+        return write_attributes(&super::tabs::attributes(tree, current), element);
+    }
     if super::slider::part(tree, id) != Some(SliderPart::Thumb) {
         return write_attributes(current, element);
     }
@@ -333,14 +337,17 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("flex", "1 1 auto")?;
         style.set_property("overflow-y", "auto")?;
     }
-    if !super::slider::styled(tree, id) {
+    if !super::slider::styled(tree, id) && !super::tabs::styled(tree, id) {
         apply_geometry(tree, id, element)?;
     }
     if let Some(along) = tree.presentation::<Along>(id) {
         let on_top = tree.presentation::<OnTop>(id).is_some_and(|top| top.0);
         super::slider::place(element, along, on_top)?;
     }
-    if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id) {
+    if let Some(edges) = tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(id)
+        .filter(|_| !super::tabs::styled(tree, id))
+    {
         let style = super::table_element_style(element)?;
         style.set_property(
             "padding-inline",

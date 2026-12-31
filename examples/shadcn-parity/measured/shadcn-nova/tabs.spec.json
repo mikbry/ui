@@ -33,11 +33,11 @@
     },
     "tabs/panel": {
       "selector": "{specimen} [data-slot=tabs-content]",
-      "web": "[role=tabpanel][data-mikui-tabpanel]",
+      "web": "[role=tabpanel][data-slot=tabs-content]",
       "target": {
         "tag": "div",
         "role": "tabpanel",
-        "data-mikui-tabpanel": ""
+        "data-slot": "tabs-content"
       },
       "keep": {
         "font-size": "the recipe's, which the page's text happens to give a bare element too",

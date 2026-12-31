@@ -74,6 +74,7 @@ mod slider;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
+pub(crate) mod tabs;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
@@ -539,8 +540,9 @@ fn render_node(
             use mikui_core::headless::button::PressAction;
             let button = tree.binding::<PressAction>(id);
             let link = tree.binding::<mikui_core::headless::link::Link>(id);
+            let tab = tabs::part(tree, id) == Some(mikui_core::components::tabs::TabsPart::Trigger);
             let tag = match tree.field_slot(node.id) {
-                _ if button.is_some() => "button",
+                _ if button.is_some() || tab => "button",
                 _ if link.is_some() => "a",
                 _ if matches!(form_role, Some(mikui_core::headless::form::Role::Scope(_))) => {
                     "form"
@@ -556,6 +558,9 @@ fn render_node(
                 _ => inline_tag().or(structure).unwrap_or("div"),
             };
             let el = document.create_element(tag)?;
+            if tab {
+                el.set_attribute("type", "button")?;
+            }
             if button.is_some() {
                 el.set_attribute("type", "button")?;
                 el.set_attribute("data-mikui-press", "")?;
@@ -655,8 +660,10 @@ fn render_node(
             if let Some(direction) = tree.local_direction(id) {
                 el.set_attribute("dir", direction.as_str())?;
             }
-            if !node.class.raw().is_empty() {
-                el.set_class_name(node.class.raw());
+            let class = tabs::class(tree, id);
+            let class = class.as_deref().unwrap_or(node.class.raw());
+            if !class.is_empty() {
+                el.set_class_name(class);
             }
             if tree
                 .presentation::<mikui_style::avatar::GroupRecipe>(id)
@@ -765,7 +772,9 @@ fn render_node(
             // `wire_tabs_panel_aria`'s own doc for why this has to run
             // here, as a separate pass over the now-fully-built `el`,
             // rather than inside `render_tabs` itself.
-            wire_tabs_panel_aria(&el);
+            if tabs::part(tree, id).is_none() {
+                wire_tabs_panel_aria(&el);
+            }
             dialog::wire(document, tree, owner, node, &el)?;
             scroll_projection::wire(&el, tree, owner, id)?;
             view_input::wire(&el, tree, owner, id)?;
@@ -834,6 +843,8 @@ fn render_node(
             let pre = tree.presentation::<mikui_style::element::PreformattedText>(id);
             let tag = match tree.field_slot(node.id) {
                 _ if pre.is_some() => "pre",
+                // A button holds phrasing content only.
+                _ if tabs::in_trigger(tree, node) => "span",
                 Some(FieldSlot::Legend { .. }) => "legend",
                 Some(FieldSlot::Title) => "div",
                 Some(FieldSlot::Label) if t.for_id.is_none() => "span",
@@ -860,7 +871,10 @@ fn render_node(
                 },
             };
             let el = document.create_element(tag)?;
-            if let Some(class) = plain_class_attribute(node.class.raw()) {
+            // A trigger's label takes its type from the button.
+            if let Some(class) =
+                plain_class_attribute(node.class.raw()).filter(|_| !tabs::in_trigger(tree, node))
+            {
                 el.set_attribute("class", class)?;
             }
             if let Some(line) = tree.presentation::<mikui_style::element::Underline>(id) {
@@ -1162,6 +1176,7 @@ fn render_node(
         }
         NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        NodeKind::Icon(icon) if tabs::in_trigger(tree, node) => tabs::icon(document, node, icon)?,
         NodeKind::Icon(icon) => icon::render_icon(tree, node, icon, document)?,
         NodeKind::Custom { type_name, .. }
             if type_name == crate::toast::ToastViewport::TYPE_NAME =>
@@ -1468,6 +1483,8 @@ fn render_node(
     // A Slider's thumb speaks through its input, and its control not at all.
     use mikui_core::components::slider::SliderPart;
     if apply_generic_aria
+        && !tabs::styled(tree, id)
+        && !tabs::in_trigger(tree, node)
         && !matches!(
             slider::part(tree, id),
             Some(SliderPart::Control | SliderPart::Thumb)
@@ -4717,7 +4734,10 @@ pub(crate) fn class_has_token(class: &str, token: &str) -> bool {
 /// this exact review finding for however long that is.
 pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
     let window = crate::utils::window();
-    let Ok(panels) = wrapper.query_selector_all("[role=\"tabpanel\"]") else {
+    // A panel built from elements is a tab stop whatever it holds.
+    let Ok(panels) =
+        wrapper.query_selector_all("[role=\"tabpanel\"]:not([data-slot=\"tabs-content\"])")
+    else {
         return;
     };
     reconcile_tabpanels(&window, &panels);

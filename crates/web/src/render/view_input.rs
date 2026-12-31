@@ -22,11 +22,13 @@ pub(super) const BEFORE_SHOW: &str = "mikui-before-show";
 /// Asks a mounted view to write its elements again, after the tree changed.
 pub(crate) const SYNC: &str = "mikui-sync";
 
-struct Projection {
-    owner: Rc<RefCell<AppTree>>,
-    id: NodeId,
+pub(super) struct Projection {
+    pub(super) owner: Rc<RefCell<AppTree>>,
+    pub(super) id: NodeId,
     outputs: Rc<Vec<Output>>,
-    root: Element,
+    pub(super) root: Element,
+    /// A Tabs, whose triggers and panels can come and go.
+    tabs: bool,
     start: Cell<Option<(i32, i32, i32)>>,
     notifying: Cell<bool>,
     notifications: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
@@ -36,6 +38,9 @@ struct Projection {
 
 impl Projection {
     fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
+        if self.tabs {
+            return super::tabs::project(tree, self.id, &self.root);
+        }
         if let Some((control, element)) = &self.slider {
             super::slider::sync(tree, *control, element, &self.owner)?;
         }
@@ -66,7 +71,7 @@ impl Projection {
             || self.change(ViewEvent::Key(control, name))
     }
 
-    fn change(self: &Rc<Self>, action: ViewEvent<'_>) -> bool {
+    pub(super) fn change(self: &Rc<Self>, action: ViewEvent<'_>) -> bool {
         let width = crate::utils::window()
             .inner_width()
             .ok()
@@ -462,7 +467,7 @@ fn show_ring(input: &Element) {
     let _ = input.focus_with_options(options.unchecked_ref());
 }
 
-fn is_disabled(element: &Element) -> bool {
+pub(super) fn is_disabled(element: &Element) -> bool {
     element.get_attribute("aria-disabled").as_deref() == Some("true")
 }
 
@@ -574,6 +579,39 @@ fn wire_thumbs(
     Ok(())
 }
 
+/// A key on a control that is not a thumb.
+pub(super) fn on_key(projection: &Rc<Projection>, control: NodeId, event: &KeyboardEvent) {
+    if event.alt_key() || event.is_composing() {
+        return;
+    }
+    let modified = event.ctrl_key() || event.meta_key();
+    if event.repeat()
+        && (!modified || event.key() == "Enter")
+        && ViewInput::consume_repeat(&projection.owner.borrow(), control, &event.key())
+    {
+        event.prevent_default();
+        return;
+    }
+    if modified {
+        let routed = projection
+            .owner
+            .borrow()
+            .binding::<ViewResponse>(projection.id)
+            .is_some();
+        if !routed || event.key() != "Enter" || event.shift_key() {
+            return;
+        }
+    }
+    let key = if modified {
+        "Control+Enter".to_owned()
+    } else {
+        event.key()
+    };
+    if projection.key(control, &key, event.shift_key() && !modified) {
+        event.prevent_default();
+    }
+}
+
 pub(super) fn wire(
     root: &Element,
     tree: &AppTree,
@@ -602,10 +640,13 @@ pub(super) fn wire(
     let find = |target| {
         descendant(tree, id, root, target).ok_or_else(|| JsValue::from_str("View input missing"))
     };
+    let tabs = super::tabs::part(tree, id).is_some();
+    // A Tabs writes all its parts from the tree.
     let outputs = input
         .outputs
         .iter()
         .copied()
+        .filter(|_| !tabs)
         .map(|target| {
             let output = Output::mount(tree, id, root, target)
                 .ok_or_else(|| JsValue::from_str("View output missing"))?;
@@ -640,6 +681,7 @@ pub(super) fn wire(
         .transpose()?;
     let p = Rc::new(Projection {
         slider,
+        tabs,
         root: root.clone(),
         owner: owner.clone(),
         id,
@@ -673,13 +715,16 @@ pub(super) fn wire(
         listen_for_element(root, &target, BEFORE_SHOW, false, sync)?;
     }
     let grouped = tree.presentation::<TabindexFocus>(id).is_some();
-    if grouped {
+    if tabs {
+        super::tabs::wire(&p)?;
+    }
+    if grouped && !tabs {
         for &member in &input.interactive {
             wire_member(&p, &find(member)?, member)?;
         }
     }
     let drag = input.drag_surface.map(find).transpose()?;
-    for &control in &input.controls {
+    for &control in input.controls.iter().filter(|_| !tabs) {
         // A Slider's control hears its thumbs, which can change in number.
         if slider::part(tree, control).is_some() {
             continue;
@@ -707,34 +752,8 @@ pub(super) fn wire(
         listen_for_element(root, &element, "click", false, listener)?;
         let projection = p.clone();
         let key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-            if event.alt_key() || event.is_composing() || event.target() != event.current_target() {
-                return;
-            }
-            let modified = event.ctrl_key() || event.meta_key();
-            if event.repeat()
-                && (!modified || event.key() == "Enter")
-                && ViewInput::consume_repeat(&projection.owner.borrow(), control, &event.key())
-            {
-                event.prevent_default();
-                return;
-            }
-            if modified {
-                let routed = projection
-                    .owner
-                    .borrow()
-                    .binding::<ViewResponse>(projection.id)
-                    .is_some();
-                if !routed || event.key() != "Enter" || event.shift_key() {
-                    return;
-                }
-            }
-            let key = if modified {
-                "Control+Enter".to_owned()
-            } else {
-                event.key()
-            };
-            if projection.key(control, &key, event.shift_key() && !modified) {
-                event.prevent_default();
+            if event.target() == event.current_target() {
+                on_key(&projection, control, &event);
             }
         });
         listen_for_element(root, &element, "keydown", false, key)?;

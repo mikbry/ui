@@ -34,7 +34,7 @@
       "true": ":active"
     },
     "selected": {
-      "true": ".tabs-trigger-active"
+      "true": "[data-active]"
     },
     "variant": {
       "line": ":is([data-variant=line] > *)"
@@ -3430,7 +3430,7 @@
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
   "pressed": "the same as hover",
-  "served": "a0c8c742e0b7e53f2c1b6bba1ba1d5bb2edb404621359848de5bcc75342ac2fd",
+  "served": "f3d960ffab9bab6871e9074bfca9c7d5513703191c1050ea0aa910f03acfe899",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

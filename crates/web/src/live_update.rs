@@ -1183,6 +1183,101 @@ impl DomMount {
         self.sync_view(owner)
     }
 
+    /// Run the view of a mounted `Tabs` again. What a user chose and typed is
+    /// kept, as the tree keeps it, and so is the focus. `id` is the node the
+    /// component lowered to. A trigger or panel whose content changed is made
+    /// anew, and a custom renderer in it must be built in. Release any
+    /// `tree()` guard before calling.
+    pub fn update_tabs(
+        &self,
+        id: NodeId,
+        next: mikui_core::components::Tabs,
+    ) -> Result<(), DomUpdateError> {
+        use crate::render::tabs;
+        use mikui_core::components::tabs::{part, TabsPart};
+        let spare = mikui_core::components::Mikui::new()
+            .child(next)
+            .into_parts()
+            .0;
+        let spare_node = spare.get(spare.root()).unwrap().children[0];
+        // Declared before the borrow, so that old handlers are dropped after it.
+        let mut retired = Retired::default();
+        let subtree = |tree: &AppTree| {
+            let mut found = HashSet::new();
+            let mut pending = vec![id];
+            while let Some(id) = pending.pop() {
+                if let Some(node) = tree.get(id) {
+                    found.insert(id);
+                    pending.extend(&node.children);
+                }
+            }
+            found
+        };
+        let element = self.dom.targets.borrow().nodes.get(&id).cloned();
+        let element = element
+            .filter(|element| self.root().contains(Some(element)))
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        let (shown, old) = {
+            let mut tree = self
+                .owner
+                .try_borrow_mut()
+                .map_err(|_| DomUpdateError::Busy)?;
+            self.dom.check_surface(tree.root())?;
+            if part(&tree, id) != Some(TabsPart::Root) {
+                return Err(DomUpdateError::UnsupportedScope(id));
+            }
+            let shown =
+                tabs::shown(&tree, id, &element).ok_or(DomUpdateError::UnsupportedScope(id))?;
+            let old = subtree(&tree);
+            reconcile_node(&mut tree, id, spare, spare_node, &mut retired)
+                .map_err(|_| DomUpdateError::UnsupportedScope(id))?;
+            (shown, old)
+        };
+        let stale = tabs::stale(
+            &*self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?,
+            id,
+            &element,
+            &shown,
+        );
+        for element in &stale {
+            element.remove();
+            crate::render::dispose_windowed_collections(element);
+        }
+        let tree = self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?;
+        let (followed, made) = capture_targets(&self.owner, true, || {
+            tabs::follow(&tree, id, &element, &self.owner, &shown)
+        });
+        followed.map_err(DomUpdateError::Dom)?;
+        let kept = subtree(&tree);
+        let mut targets = self.dom.targets.borrow_mut();
+        for id in old.difference(&kept) {
+            targets.nodes.remove(id);
+            targets.text.remove(id);
+            targets.buttons.remove(id);
+            targets.text_fields.remove(id);
+            targets.composers.remove(id);
+            targets.checkboxes.remove(id);
+            targets.toasts.remove(id);
+            targets.comboboxes.remove(id);
+        }
+        targets.nodes.extend(made.nodes);
+        targets.text.extend(made.text);
+        targets.buttons.extend(made.buttons);
+        targets.text_fields.extend(made.text_fields);
+        targets.composers.extend(made.composers);
+        targets.checkboxes.extend(made.checkboxes);
+        targets.toasts.extend(made.toasts);
+        targets.comboboxes.extend(made.comboboxes);
+        drop(targets);
+        // A new checkbox finds this mount through its owner.
+        if let Some(binding) = made.checkbox_owner {
+            let _ = binding.0.set(Rc::downgrade(&self.dom));
+        }
+        drop(tree);
+        crate::render::refresh_selects(&self.owner);
+        Ok(())
+    }
+
     /// Run the view of a mounted `Slider` or `RangeSlider` again. What a user
     /// did is kept, as are the focus and a drag in progress. `id` is the node
     /// the component lowered to. Nothing but its thumbs can be added or

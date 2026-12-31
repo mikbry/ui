@@ -1,5 +1,5 @@
 //! Generated from the measured tabs-trigger of shadcn-nova; do not edit.
-//! Source: shadcn-nova/tabs-trigger.json, sha256 468a04033e3db8454abf324d4d7d67bf5b3092018f7e681cc1dc786319ccb963
+//! Source: shadcn-nova/tabs-trigger.json, sha256 356b62026750348a9cba2ad2d1d86d8fbe817e4a27237fda2241434c27e2e12f
 
 use crate::element::{Edges, Paint, PartialEdges, Radius, Shadow};
 use crate::motion::Transition;

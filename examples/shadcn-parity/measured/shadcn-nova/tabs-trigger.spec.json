@@ -92,7 +92,7 @@
       "vertical": "[data-orientation=vertical]"
     },
     "selected": {
-      "true": ".tabs-trigger-active"
+      "true": "[data-active]"
     },
     "disabled": {
       "true": ":is(:disabled, [aria-disabled=true])"

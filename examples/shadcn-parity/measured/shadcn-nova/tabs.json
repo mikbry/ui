@@ -2347,7 +2347,7 @@
         "theme=light,dir=rtl,state=rest,variant=line,orientation=vertical": {"box":{"height":32,"width":1075.16,"x":0,"y":0},"differs":{"add":["inline-size","width"],"drop":["block-size","height"]},"style":{"block-size":{"result":"32px"},"direction":"rtl","height":{"result":"32px"},"inline-size":{"result":"1075.16px"},"perspective-origin":{"result":"537.58px 16px"},"transform-origin":{"result":"537.58px 16px"},"width":{"result":"1075.16px"}},"target":{"add":["block-size","height"],"drop":["inline-size","width"]}}
       },
       "overrides": {},
-      "web": "[role=tabpanel][data-mikui-tabpanel]"
+      "web": "[role=tabpanel][data-slot=tabs-content]"
     },
     "tabs/root": {
       "base": {
@@ -3477,7 +3477,7 @@
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "a0c8c742e0b7e53f2c1b6bba1ba1d5bb2edb404621359848de5bcc75342ac2fd",
+  "served": "f3d960ffab9bab6871e9074bfca9c7d5513703191c1050ea0aa910f03acfe899",
   "system": "shadcn-nova",
   "variables": {
     "dark": {
