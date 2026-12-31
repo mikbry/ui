@@ -5,9 +5,9 @@
 //! something queued or a redraw is asked for, a pending wake, the due timers,
 //! [`PlatformEvent::Redraw`] for a window that can show it, then
 //! [`PlatformEvent::Waiting`]. Each native dispatch and a resignation of the
-//! key window are delivered as `Native` when they happen; a host that leaves
-//! the event of a dispatch in place gets it once more, after a wake and a
-//! redraw. A window the user closes, or Command-Q, ends the loop and then
+//! key window are delivered as `Native` when they happen; the host of a window
+//! can ask for the event of a dispatch once more, after a wake and a redraw.
+//! A program with its own handler gets it once. A window the user closes, or Command-Q, ends the loop and then
 //! delivers [`PlatformEvent::CloseRequested`].
 //!
 //! The clipboard is the general pasteboard unless the platform is given a
@@ -58,6 +58,8 @@ pub(crate) struct Shared {
     windows: Vec<(WindowId, &'static AppKitWindow)>,
     /// Set while the event it belongs to is delivered.
     pub(crate) native: Option<Native>,
+    /// The host put the event of a dispatch back to get it once more.
+    pub(crate) replay: bool,
     /// The event in `native` is delivered for the second and last time.
     pub(crate) again: bool,
     /// The host cannot return an error: it leaves it here, the loop ends, and
@@ -119,8 +121,8 @@ trait Turning {
     fn take_redraw(&mut self) -> bool;
     /// Take the host's urgent input, with the wake and redraw it needs.
     fn take_urgent(&mut self) -> bool;
-    /// Whether the host left the event of a dispatch in [`Shared`].
-    fn holds_event(&mut self) -> bool;
+    /// Whether the host asked for the event of a dispatch once more.
+    fn replay_asked(&mut self) -> bool;
     fn release_event(&mut self);
     /// False once the application has ended: deliver nothing more.
     fn deliver(&mut self, delivery: Delivery) -> bool;
@@ -150,15 +152,11 @@ fn before_waiting(turn: &mut impl Turning) -> Option<Instant> {
 }
 
 /// The `Native` of an event AppKit has yet to dispatch. A host with edits or
-/// commands waiting applies them and leaves the event: it is captured against
-/// the text session, so the views run and the frame is drawn before it is
-/// delivered again.
+/// commands waiting applies them and asks for the event again: it is captured
+/// against the text session, so the views run and the frame is drawn before it
+/// is delivered for the second time.
 fn before_dispatch(turn: &mut impl Turning) {
-    if turn.deliver(Delivery::Event)
-        && turn.holds_event()
-        && after_dispatch(turn)
-        && turn.holds_event()
-    {
+    if turn.deliver(Delivery::Event) && after_dispatch(turn) && turn.replay_asked() {
         turn.deliver(Delivery::Again);
     }
     turn.release_event();
@@ -612,14 +610,13 @@ impl Turning for InLoop<'_, '_> {
         urgent
     }
 
-    fn holds_event(&mut self) -> bool {
-        matches!(
-            self.driver.state.shared.borrow().native,
-            Some(Native::BeforeDispatch(_))
-        )
+    fn replay_asked(&mut self) -> bool {
+        std::mem::take(&mut self.driver.state.shared.borrow_mut().replay)
     }
 
     fn release_event(&mut self) {
+        // A request that was not served must not reach the next event.
+        self.driver.state.shared.borrow_mut().replay = false;
         self.driver.drop_native();
     }
 

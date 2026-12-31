@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use mikui_core::application::{Application, EventContext};
 use mikui_core::error::MikuiError;
-use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
+use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WakeHandle, WindowId};
 use mikui_native::appkit::AppKitWindow;
 use mikui_runtime::NodeId;
 
@@ -22,6 +22,9 @@ struct RetainedHost {
     app: Option<Box<WgpuApp>>,
     host: Option<Box<AppKitHost<'static>>>,
     shared: Rc<RefCell<Shared>>,
+    /// Wakes the loop for a clipboard result that comes late. `None` without a
+    /// window.
+    wake: Option<WakeHandle>,
     /// The platform is to be asked for a redraw at the next `settle`.
     ask: bool,
     /// The redraw asked for is the retry of a frame that did not settle.
@@ -38,6 +41,7 @@ impl RetainedHost {
             app: Some(Box::new(app)),
             host: None,
             shared: Rc::default(),
+            wake: None,
             ask: false,
             retry: false,
         })
@@ -83,6 +87,7 @@ impl RetainedHost {
                     let mut shared = self.shared.borrow_mut();
                     shared.urgent = true;
                     shared.native = Some(Native::BeforeDispatch(event));
+                    shared.replay = true;
                 } else {
                     host.capture(&event);
                 }
@@ -123,20 +128,26 @@ impl RetainedHost {
         Ok(())
     }
 
+    /// What waits for the next frame: commits and commands, else a client's
+    /// action alone. A commit can come with no event of the window, and the
+    /// text session cannot follow the frame before it is applied.
+    fn apply_waiting(host: &mut AppKitHost<'_>) -> Result<bool, MikuiError> {
+        if host.has_waiting() {
+            host.apply_input()
+        } else {
+            Ok(host.apply_action())
+        }
+    }
+
     fn redraw(&mut self) -> Result<(), MikuiError> {
         let Some(host) = self.host.as_mut() else {
             return Ok(());
         };
-        // The system's setting can change with the redraw it brings.
-        host.follow_dark();
-        // A commit can come with no event of the window, and the text session
-        // cannot follow the frame before it is applied.
-        let applied = if host.has_waiting() {
-            host.apply_input()?
-        } else {
-            host.apply_action()
-        };
-        if applied {
+        // The system's setting can change with the redraw it brings. What waits
+        // was made against the tree last presented, so it goes first. A changed
+        // theme is a new frame, with a retry of its own.
+        let applied = Self::apply_waiting(host)?;
+        if host.follow_dark() | applied {
             self.retry = false;
         }
         let fresh = !std::mem::take(&mut self.retry);
@@ -196,9 +207,12 @@ impl ShellHost for RetainedHost {
             .borrow()
             .window(window)
             .ok_or_else(|| MikuiError::initialization("no window"))?;
-        let Some(app) = self.app.take() else {
+        let Some(mut app) = self.app.take() else {
             return Ok(());
         };
+        if let Some(wake) = self.wake.clone() {
+            app.keep_late_clipboard(window, wake);
+        }
         // Made with the tree lent, so that accessibility knows it.
         let host = self
             .host
@@ -227,11 +241,38 @@ impl ShellHost for RetainedHost {
     }
 
     fn waiting(&mut self) -> Option<Instant> {
+        self.host.as_mut()?.watch_device();
+        // Before anything else changes the tree: the setting marks it as
+        // changed, and an action against a changed tree is dropped.
         let host = self.host.as_mut()?;
-        host.watch_device();
+        let mut acted = false;
+        if host.dark_changed() {
+            // A window that cannot be seen gets no redraw, so what waits there
+            // is applied with the frame that nothing shows.
+            let applied = if !Self::shows(host.window()) && host.has_waiting() {
+                self.apply(false).map(|()| true)
+            } else {
+                Self::apply_waiting(host)
+            };
+            match applied {
+                Ok(applied) => acted = applied,
+                Err(error) => self.shared.borrow_mut().failure = Some(error),
+            }
+        }
+        let host = self.host.as_mut()?;
+        let themed = host.follow_dark();
+        if acted || themed {
+            self.retry = false;
+        }
+        // Here, at the end of a turn: the frame it asks for is drawn in the
+        // next one, after the wake and the view that the change brings.
+        match host.apply_late_clipboard() {
+            Ok(changed) => self.ask |= changed,
+            Err(error) => self.shared.borrow_mut().failure = Some(error),
+        }
         let app = Rc::clone(host.app());
         let (due, deadline) = app.borrow_mut().owner_tick();
-        self.ask |= due | host.follow_dark();
+        self.ask |= due | acted | themed;
         deadline
     }
 
@@ -372,6 +413,7 @@ fn run_shell(
     }
     let shared = platform.shared();
     retained.shared = Rc::clone(&shared);
+    retained.wake = Some(platform.wake_handle());
     let mut shell = Shell::with_host(retained);
     let result = application.run_on(&mut platform, move |mut context| {
         shell.deliver(&mut context);
