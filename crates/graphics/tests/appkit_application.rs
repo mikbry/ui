@@ -34,7 +34,7 @@ mod cases {
     use std::process::Command;
     use std::ptr;
     use std::rc::Rc;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Arc, Mutex};
     use std::task::{Poll, Waker};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -324,8 +324,10 @@ mod cases {
             if seen.timer(ACT) && app.frames() == 0 {
                 std::process::exit(SKIPPED);
             }
-            if seen.timer(ACT) && !placed() {
-                // Not yet for the case: a click could miss its target.
+            if seen.timer(ACT) && (!placed() || settling != (app.frames(), true)) {
+                // Not yet for the case: a click could miss its target. A place
+                // that this timer is the first to see has had no quiet time.
+                settling = (app.frames(), placed());
                 seen.after(SETTLE, ACT);
                 return;
             }
@@ -864,6 +866,15 @@ mod cases {
             context: *mut TimerContext,
         ) -> Id;
         fn CFRunLoopAddTimer(run_loop: Id, timer: Id, mode: Id);
+        fn CFRunLoopObserverCreate(
+            allocator: Id,
+            activities: usize,
+            repeats: u8,
+            order: isize,
+            callback: unsafe extern "C" fn(Id, usize, *mut c_void),
+            context: *mut ObserverContext,
+        ) -> Id;
+        fn CFRunLoopAddObserver(run_loop: Id, observer: Id, mode: Id);
         fn CFRelease(object: Id);
     }
 
@@ -936,6 +947,48 @@ mod cases {
         }
     }
 
+    #[repr(C)]
+    struct ObserverContext {
+        version: isize,
+        info: *mut c_void,
+        retain: *const c_void,
+        release: *const c_void,
+        description: *const c_void,
+    }
+
+    unsafe extern "C" fn about_to_sleep(_: Id, _: usize, info: *mut c_void) {
+        // The worker can be gone.
+        let _ = (*info.cast::<mpsc::Sender<()>>()).send(());
+    }
+
+    /// Say through `sleeping` when the run loop is next about to sleep in
+    /// `mode`, after whatever else observes it then.
+    fn before_waiting_in(mode: Id, sleeping: mpsc::Sender<()>) {
+        /// `kCFRunLoopBeforeWaiting`.
+        const BEFORE_WAITING: usize = 1 << 5;
+        // Left in place: the process ends with its case.
+        let mut context = ObserverContext {
+            version: 0,
+            info: ptr::from_mut(Box::leak(Box::new(sleeping))).cast(),
+            retain: ptr::null(),
+            release: ptr::null(),
+            description: ptr::null(),
+        };
+        // SAFETY: on the main thread; the info outlives the observer.
+        unsafe {
+            let observer = CFRunLoopObserverCreate(
+                ptr::null_mut(),
+                BEFORE_WAITING,
+                0,
+                isize::MAX,
+                about_to_sleep,
+                &mut context,
+            );
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, mode);
+            CFRelease(observer);
+        }
+    }
+
     /// What the last event left behind.
     #[derive(Clone, Copy, Default)]
     struct Last {
@@ -996,11 +1049,16 @@ mod cases {
                         // SAFETY: the platform keeps its window for good.
                         unsafe { &*window }.set_content_size(size);
                     }
-                    // Late enough that entering the mode does not serve it.
+                    // Not before the mode is about to sleep, so that entering
+                    // it does not serve the wake.
+                    let (sleeping, asleep) = mpsc::channel();
                     thread::spawn(move || {
-                        thread::sleep(Duration::from_millis(300));
-                        signal.set();
+                        if asleep.recv_timeout(SETTLE).is_ok() {
+                            signal.set();
+                        }
                     });
+                    // SAFETY: a mode of AppKit.
+                    before_waiting_in(unsafe { NSEventTrackingRunLoopMode }, sleeping);
                     // SAFETY: a mode of AppKit, run on the main thread.
                     unsafe { CFRunLoopRunInMode(NSEventTrackingRunLoopMode, 1.0, 0) };
                     during.set(Some(last.get()));
