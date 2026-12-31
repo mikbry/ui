@@ -95,6 +95,12 @@ test('the tool, the generator and the check name nothing of a measured reference
   }
 });
 
+test('a line height is a ratio wherever the text size is known', () => {
+  const [, rules] = /\/\* generated: card, start \*\/(.*?)\/\* generated: card, end/s.exec(generate().get(stylesheet));
+  assert.deepEqual([...new Set(rules.match(/line-height: [^;]+/g))].sort(),
+    ['line-height: calc(19.25 / 14)', 'line-height: calc(20 / 14)', 'line-height: calc(22 / 16)']);
+});
+
 test('the rules of a spec with "panels" reach what holds parts outside the root', () => {
   const [, rules] = /\/\* generated: card, start \*\/(.*?)\/\* generated: card, end/s.exec(generate().get(stylesheet));
   const selectors = rules.split('\n').filter(line => line.trimStart().startsWith(':where('));

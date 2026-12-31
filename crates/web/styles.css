@@ -3991,7 +3991,7 @@
     display: flex;
     font-size: 14px;
     justify-content: space-between;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     outline-style: none;
     padding-bottom: 8px;
     padding-top: 8px;
@@ -4122,7 +4122,7 @@
     box-sizing: border-box;
     color: var(--muted-foreground, oklch(0.556 0 0));
     font-size: 12px;
-    line-height: 16px;
+    line-height: calc(16 / 12);
     padding-bottom: 4px;
     padding-left: 6px;
     padding-right: 6px;
@@ -4137,7 +4137,7 @@
     cursor: default;
     display: flex;
     font-size: 14px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     padding-bottom: 4px;
     padding-top: 4px;
     position: relative;
@@ -4496,7 +4496,7 @@
     box-sizing: border-box;
     color: var(--muted-foreground, oklch(0.556 0 0));
     font-size: 14px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     margin-bottom: 0px;
     margin-top: 0px;
   }
@@ -4540,7 +4540,7 @@
     display: flex;
     flex-direction: column;
     font-size: 14px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     overflow-block: hidden;
     overflow-inline: hidden;
     overflow-x: hidden;
@@ -4568,11 +4568,11 @@
   }
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-title]:not(:is([data-size=sm], .card[data-size=sm] :not(.card)))) {
     font-size: 16px;
-    line-height: 22px;
+    line-height: calc(22 / 16);
   }
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-title]:is([data-size=sm], .card[data-size=sm] :not(.card))) {
     font-size: 14px;
-    line-height: 19.25px;
+    line-height: calc(19.25 / 14);
   }
 }
 /* generated: card, end */

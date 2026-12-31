@@ -93,16 +93,30 @@ fn wrapper(width: f32) -> View {
     }
 }
 
+/// `?size=` and `?footer=` leave the others out: all of them on one page are
+/// too much for a software adapter.
+fn asked_for(one: &Specimen) -> bool {
+    let size = if one.size == CardSize::Sm {
+        "sm"
+    } else {
+        "default"
+    };
+    let is = |name: &str, value: &str| query(name).is_none_or(|asked| asked == value);
+    is("size", size) && is("footer", if one.footer { "true" } else { "false" })
+}
+
 pub(super) fn examples() -> View {
-    let grid = specimens().fold(View::new(), |grid, one| {
-        grid.child(wrapper(320.0).child(card(
-            one.size,
-            one.footer,
-            one.cover,
-            one.action,
-            if one.description { SHORT } else { "" },
-        )))
-    });
+    let grid = specimens()
+        .filter(asked_for)
+        .fold(View::new(), |grid, one| {
+            grid.child(wrapper(320.0).child(card(
+                one.size,
+                one.footer,
+                one.cover,
+                one.action,
+                if one.description { SHORT } else { "" },
+            )))
+        });
     #[cfg(feature = "webgpu-canvas")]
     let grid = grid.class("flex flex-wrap items-start gap-12 p-12");
     directed(grid)

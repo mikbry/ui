@@ -30,6 +30,10 @@ const MARGIN = 8;
 const TEXTS = ['card/title', 'card/description'];
 // How far along its diagonal a rounded corner cuts in, per pixel of radius.
 const CUT = 1 - Math.SQRT1_2;
+// The canvas shows the Cards of one size, with or without a footer, at a time: a
+// software adapter needs minutes for the first frame of all of them.
+const PAGES = ['size', 'footer'];
+const HEIGHT = 1200;
 // The tallest texture a WebGPU device has to take.
 const TEXTURE = 8192;
 
@@ -277,7 +281,6 @@ async function readReference(url, spec, instances, scale, read) {
     await evaluate(cdp, ready, { awaitPromise: true });
     [read.backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
     const height = await evaluate(cdp, 'document.documentElement.scrollHeight');
-    read.height = Math.max(read.height, height);
     await size(cdp, scale, Math.max(1600, height + 100));
     await evaluate(cdp, settle, { awaitPromise: true });
     for (const instance of instances) {
@@ -327,13 +330,14 @@ async function onCanvas(url, mode, scale, height, run) {
 }
 
 async function readCanvas(url, mode, scale, { spec, instances, reference, tally, differ, colors, mirrored }) {
-  const height = Math.max(1600, Math.ceil(reference.height) + 200);
-  await onCanvas(url, mode, scale, height, async (cdp, cards, rounds) => {
+  await onCanvas(url, mode, scale, HEIGHT, async (cdp, cards, rounds) => {
     const run = `${mode.name} ${scale}x`;
     if (cards.length !== instances.length) {
       differ('card/root', run, 'cards', instances.length, cards.length);
       return;
     }
+    const bottom = Math.max(...cards.map(({ box: [, y, , height] }) => y + height));
+    if (bottom + MARGIN > HEIGHT) throw new Error(`${url}: a Card ends at ${bottom}, below the page`);
     const origin = await evaluate(cdp, `(() => {
       const box = document.querySelector('canvas').getBoundingClientRect();
       return { x: box.x + scrollX, y: box.y + scrollY };
@@ -410,7 +414,7 @@ export function canvasCheck({ origin, system, spec, data, page, report }) {
   });
   const query = `?component=${spec.page}&${new URLSearchParams(page.query)}`;
   const address = fill(system.url, { component: spec.page, ...page.query });
-  const reference = { pixels: new Map(), backdrop: undefined, height: 0 };
+  const reference = { pixels: new Map(), backdrop: undefined };
   const colors = new Map();
   const readers = SCALES.map(scale => () => readReference(`${origin}/${address}`, spec, instances, scale, reference));
   const parseColors = async () => {
@@ -426,8 +430,10 @@ export function canvasCheck({ origin, system, spec, data, page, report }) {
   const options = { spec, instances, reference, tally, differ, colors, mirrored: page.dir !== 'ltr' };
   const bare = instances.find(instance => instance.cells['card/cover']).cells['card/cover'];
   const placed = `?component=card-placed&cover=ratio&${new URLSearchParams(page.query)}`;
+  const pages = [...Map.groupBy(instances, ({ axis }) => `${new URLSearchParams(PAGES.map(name => [name, axis[name]]))}`)];
   const tasks = MODES.flatMap(mode => [
-    ...SCALES.map(scale => () => readCanvas(`${origin}/webgpu.html${query}${mode.query}`, mode, scale, options)),
+    ...SCALES.flatMap(scale => pages.map(([shown, instances]) => () =>
+      readCanvas(`${origin}/webgpu.html${query}&${shown}${mode.query}`, mode, scale, { ...options, instances }))),
     () => readFramed(`${origin}/webgpu.html${placed}${mode.query}`, mode, { cell: bare, tally, differ }),
   ]);
   // Measured data that nothing was compared with is not checked by anything.

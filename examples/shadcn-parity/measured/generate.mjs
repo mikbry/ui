@@ -221,6 +221,19 @@ function condition(where, on, axes, axis, value) {
 }
 
 // Declarations by condition, without their order deciding anything.
+// A line height goes on to the elements inside, which may have a text size of
+// their own: as a ratio it follows that size, as lengths do not.
+function lineHeight(style) {
+  const [line, size] = [style['line-height'], style['font-size']]
+    .map(value => /^[\d.]+px$/.test(value) ? parseFloat(value) : NaN);
+  return line && size ? `calc(${line} / ${size})` : style['line-height'];
+}
+
+function styled(property, style) {
+  if (property === 'box-shadow') return drawn(style[property]);
+  return property === 'line-height' ? lineHeight(style) : style[property];
+}
+
 function declarations(where, data, part, cells, axes) {
   // A fallback is the light value in every rule, as in the hand-written ones.
   const { light } = data.variables;
@@ -231,7 +244,7 @@ function declarations(where, data, part, cells, axes) {
     if (said.includes(`border-${side}-style`) && !said.includes(`border-${side}-width`)) said.push(`border-${side}-width`);
   }
   const found = new Map(said.map(property =>
-    [property, decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property])]));
+    [property, decide(cells, axes, cell => styled(property, cell.style))]));
   for (const [shorthand, longhands] of Object.entries(shorthands)) {
     const all = longhands.map(name => found.get(name));
     if (all.every(one => one && isDeepStrictEqual(one, all[0]))) {
@@ -411,7 +424,7 @@ function unchanged(where, cells, axes) {
   for (const property of properties(where, cells, ['differs'])) {
     // The phases say these.
     if (animated.includes(property)) continue;
-    const { axes: chosen } = decide(cells, axes, cell => property === 'box-shadow' ? drawn(cell.style[property]) : cell.style[property]);
+    const { axes: chosen } = decide(cells, axes, cell => styled(property, cell.style));
     const other = chosen.find(axis => axis !== 'theme' && axis !== 'dir');
     if (other) fail(where, `the property ${property}, which follows ${other} beside the animation,`);
   }
