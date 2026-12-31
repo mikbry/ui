@@ -313,7 +313,8 @@ async function onCanvas(url, mode, scale, height, run) {
     });
     const previous = await evaluate(cdp, 'performance.timeOrigin');
     await cdp.send('Page.reload');
-    for (const end = Date.now() + 60000; ; await delay(100)) {
+    // The first frame of these Cards took 45 s on four slow cores.
+    for (const end = Date.now() + 180000; ; await delay(100)) {
       try {
         if (await evaluate(cdp, `performance.timeOrigin !== ${previous} && document.documentElement.dataset.smoke === 'pass'`)) break;
       } catch {} // The page is being replaced.
