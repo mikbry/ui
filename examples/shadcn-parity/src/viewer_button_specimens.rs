@@ -1,9 +1,10 @@
 //! Every combination of the Button and of a link drawn as one, for `measured/`.
 //! It is not an example: no viewer list names it.
 use mikui_core::components::element_command::ButtonState;
+use mikui_core::components::field::FieldWidth;
 use mikui_core::components::{
-    Button, ButtonGroup, ButtonGroupOrientation, ButtonIconPosition, ButtonSize, Component,
-    LowerToTree, LoweringRegistry, View,
+    Button, ButtonGroup, ButtonGroupOrientation, ButtonIconPosition, ButtonSize, Component, Field,
+    FieldGroup, InputGroup, InputGroupAlign, LowerToTree, LoweringRegistry, TextField, View,
 };
 use mikui_core::headless::ButtonVariant;
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -249,7 +250,61 @@ fn specimens() -> Vec<Specimen> {
             ));
         }
     }
+    for mix in MIXES {
+        for (variant_name, variant) in [VARIANTS[0], VARIANTS[1]] {
+            list.push(mixed(mix, variant_name, variant));
+        }
+    }
     list
+}
+
+const MIXES: [&str; 5] = [
+    "field-invalid",
+    "field-disabled",
+    "group-invalid",
+    "input-action-invalid",
+    "input-group-invalid",
+];
+
+/// A Button inside a Field, a Button Group or an Input Group, all of one width.
+fn mixed(mix: &'static str, variant_name: &'static str, variant: ButtonVariant) -> Specimen {
+    let plain = || button(variant, ButtonSize::Default);
+    let field = || {
+        Field::new(
+            "Label",
+            ButtonGroup::new()
+                .input(TextField::new("").accessible_name("Value"))
+                .child(plain()),
+        )
+    };
+    let action = |invalid| {
+        InputGroup::new(
+            TextField::new("")
+                .accessible_name("Value")
+                .invalid(!invalid),
+        )
+        .nova()
+        .action(
+            InputGroupAlign::InlineEnd,
+            button(variant, ButtonSize::Xs).invalid(invalid),
+        )
+    };
+    let column = FieldGroup::new().width(FieldWidth::Xs);
+    Specimen {
+        axes: vec![("data-mix", mix), ("data-mix-variant", variant_name)],
+        content: wrapper(match mix {
+            "field-invalid" => column.content(field().invalid(true)),
+            "field-disabled" => column.content(field().disabled(true)),
+            "group-invalid" => column.content(
+                ButtonGroup::new()
+                    .child(plain())
+                    .child(plain().invalid(true))
+                    .child(plain()),
+            ),
+            "input-action-invalid" => column.content(action(true)),
+            _ => column.content(action(false)),
+        }),
+    }
 }
 
 /// One value of the address's query.
@@ -294,6 +349,7 @@ pub(super) fn shown_names() -> Vec<String> {
                 ("data-specimen-position", "first") => (2, 0),
                 ("data-specimen-position", "last") => (2, 1),
                 ("data-specimen-position", _) => (3, 1),
+                ("data-mix", "group-invalid") => (3, 1),
                 _ => (1, 0),
             };
             (0..count).map(move |at| {

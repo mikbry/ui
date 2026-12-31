@@ -6,6 +6,9 @@ import { Button, buttonVariants } from "./ui/button"
 import { Button as ButtonRtl, buttonVariants as buttonVariantsRtl } from "./ui/button-rtl"
 import { ButtonGroup } from "./ui/button-group"
 import { ButtonGroup as ButtonGroupRtl } from "./button-group-rtl"
+import { Field, FieldLabel } from "./ui/field"
+import { Input } from "./ui/input"
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "./ui/input-group"
 
 const flags = [false, true]
 const variants = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const
@@ -25,6 +28,11 @@ const pairs = (["outline", "destructive", "link"] as const).flatMap(variant =>
 const linkLooks = variants.flatMap(variant => flags.flatMap(invalid =>
   flags.flatMap(popup => flags.map(expanded => ({ variant, invalid, popup, expanded })))))
 const linkMeasures = sizes.flatMap(size => (["none", "start", "end"] as const).map(icon => ({ size, icon })))
+
+// A Button inside a Field, a Button Group or an Input Group, all of one width.
+const mixes = (["field-invalid", "field-disabled", "group-invalid", "input-action-invalid",
+  "input-group-invalid"] as const).flatMap(mix =>
+  (["default", "outline"] as const).map(variant => ({ mix, variant })))
 
 function Mark({ at }: { at?: "start" | "end" }) {
   return (
@@ -48,6 +56,38 @@ export function ButtonSpecimens() {
       {icon === "none" && <Mark />}
     </>
   )
+  const mixed = (mix: (typeof mixes)[number]["mix"], variant: "default" | "outline") => {
+    if (mix === "field-invalid" || mix === "field-disabled") {
+      const disabled = mix === "field-disabled"
+      return (
+        <Field data-invalid={!disabled || undefined} data-disabled={disabled || undefined}>
+          <FieldLabel>Label</FieldLabel>
+          <Group>
+            <Input aria-label="Value" aria-invalid={!disabled || undefined} disabled={disabled} />
+            <Control variant={variant} disabled={disabled}>Button</Control>
+          </Group>
+        </Field>
+      )
+    }
+    if (mix === "group-invalid") {
+      return (
+        <Group>
+          <Control variant={variant}>Button</Control>
+          <Control variant={variant} aria-invalid>Button</Control>
+          <Control variant={variant}>Button</Control>
+        </Group>
+      )
+    }
+    const action = mix === "input-action-invalid"
+    return (
+      <InputGroup>
+        <InputGroupInput aria-label="Value" aria-invalid={!action || undefined} />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton variant={variant} aria-invalid={action || undefined}>Button</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    )
+  }
   return (
     <DirectionProvider direction={dir}>
       <div dir={dir} className="grid grid-cols-8 items-start gap-8 p-8">
@@ -101,6 +141,12 @@ export function ButtonSpecimens() {
         {linkMeasures.map(({ size, icon }) => (
           <div key={`link-${size}-${icon}`} data-link-size={size} data-link-icon={icon}>
             <a href="#" className={classes({ size })} data-size={size}>{content(size, icon)}</a>
+          </div>
+        ))}
+        {mixes.map(({ mix, variant }) => (
+          <div key={`${mix}-${variant}`} data-mix={mix} data-mix-variant={variant}
+            style={{ gridColumn: "1 / -1", width: 320 }}>
+            {mixed(mix, variant)}
           </div>
         ))}
       </div>
