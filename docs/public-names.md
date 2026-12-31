@@ -11,6 +11,11 @@ lists with the crate (`node .github/scripts/public-names.mjs`).
 ## Kept in 0.11.x
 
 A 0.11.x release does not remove or rename these.
+A function that takes or returns a name of the next section, such as
+`Drawer::recipe`, can change with that name.
+
+On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
+`spawn_blocking` and `Stop` are not available there.
 
 ### Application and state
 
@@ -194,6 +199,7 @@ A 0.11.x release does not remove or rename these.
 - `ImageSource`
 - `InputGroupAlign`
 - `InputOtpKey`
+- `InputOtpPattern`
 - `ItemMedia`
 - `ItemSize`
 - `ItemSpacing`
@@ -228,6 +234,7 @@ A 0.11.x release does not remove or rename these.
 - `Rect`
 - `SelectOption`
 - `SeparatorOrientation`
+- `Side`
 - `Size`
 - `SliderOrientation`
 - `SnapPoint`
@@ -319,7 +326,6 @@ The state and behavior of a component, with no drawing.
 - `HeadlessText`
 - `HeadlessToggle`
 - `InputOtpEdit`
-- `InputOtpPattern`
 - `KeyboardInteractable`
 - `MenubarFocus`
 - `MenubarKeyResult`
@@ -396,7 +402,6 @@ The state and behavior of a component, with no drawing.
 - `Routed`
 - `set_reduced_motion`
 - `ShareRequest`
-- `Side`
 - `Style`
 
 ### Deprecated entry points

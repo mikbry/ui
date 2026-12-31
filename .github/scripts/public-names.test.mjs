@@ -1,7 +1,7 @@
 // `public-names.mjs` on small made-up crates, in the form of rustdoc's JSON.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { check, FORMAT_VERSION, readDocument } from './public-names.mjs';
+import { check, FORMAT_VERSION, NEVER_KEPT, readDocument } from './public-names.mjs';
 
 // One crate: `add` defines an item, `use` re-exports one of this or another crate.
 function crate(name) {
@@ -158,6 +158,14 @@ test('a name that is in the document and not exported fails', () => {
 
 test('a name in two sections fails', () => {
   assert.match(failures({}, { changeable: ['Size'] }).join('\n'), /^`Size` is listed twice: /);
+});
+
+test('a test helper or the one-column table that is listed as kept fails', () => {
+  const kept = failures({}, { kept: ['Button', 'Component', 'Size', ...NEVER_KEPT] });
+  for (const name of NEVER_KEPT) {
+    assert.ok(kept.some(line => line.startsWith(`\`${name}\` is a test helper or the one-column table, and is listed as kept`)), name);
+  }
+  assert.ok(!failures({}, { kept: ['Button', 'Component', 'Size'], changeable: NEVER_KEPT }).some(line => line.includes('is listed as kept')));
 });
 
 test('a name that a feature adds must be in the document', () => {

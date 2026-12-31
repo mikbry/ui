@@ -5,6 +5,7 @@
 //   - a public function or method of an exported item takes or returns a type
 //     that is neither exported nor listed as not exported;
 //   - the document and the exports differ, or a name is listed twice;
+//   - a test helper or the one-column `DataTable` is listed as kept;
 //   - `mikui::` and `mikui::prelude` differ in a name that is not marked;
 //   - the plain name of a component is exported as something else.
 //
@@ -23,6 +24,9 @@ export const VARIANTS = ['', 'wgpu,slug', 'console'];
 const KEPT = 'Kept in 0.11.x';
 const CHANGEABLE = 'Exported, may change in 0.11.x';
 const NOT_EXPORTED = 'Not exported';
+// Names that no release promises to keep: test helpers and the one-column table.
+export const NEVER_KEPT = ['DataTable', 'DataTableRow', 'MenuFocus', 'MenuHarness', 'MenuObservation', 'PageSelection',
+  'run_menu_conformance', 'TableSort'];
 const ROOT_ONLY = 'root only';
 const PRELUDE_ONLY = 'prelude only';
 
@@ -45,7 +49,7 @@ export function readDocument(text) {
       else problems.push(`${where}: not "- \`path\`: reason": ${line}`);
     } else {
       const entry = /^- `([\w:]+!?)`(?: \((root only|prelude only)\))?$/.exec(line);
-      if (entry) exported.push({ name: entry[1], note: entry[2], where });
+      if (entry) exported.push({ name: entry[1], note: entry[2], where, kept: section === KEPT });
       else problems.push(`${where}: not "- \`name\`": ${line}`);
     }
   }
@@ -289,7 +293,8 @@ export function check(load, text) {
 
   // The document against the exports.
   const listed = new Map();
-  for (const { name, where } of exported) {
+  for (const { name, where, kept } of exported) {
+    if (kept && NEVER_KEPT.includes(name)) failures.push(`\`${name}\` is a test helper or the one-column table, and is listed as kept (${where})`);
     if (listed.has(name)) failures.push(`\`${name}\` is listed twice: ${listed.get(name)} and ${where}`);
     else listed.set(name, where);
     if (!names.has(name)) failures.push(`\`${name}\` is in the document and not exported (${where})`);
