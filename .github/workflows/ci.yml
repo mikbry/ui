@@ -1138,9 +1138,11 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
+      # One of these mounts a canvas, so they ask for Chrome's software adapter.
       - name: Run the canvas reveal tests
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::reveal
       - name: Run the canvas declared-transform tests
         env:
